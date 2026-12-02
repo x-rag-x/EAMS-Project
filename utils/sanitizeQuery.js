@@ -73,9 +73,9 @@ function sanitizeQuery(queryParams, allowedFields = []) {
  * @param {any} value - Query parameter value
  * @returns {string|undefined} The value as a string, or undefined if rejected
  */
-function sanitizeToString(value) {
+function sanitizeToString(value, defaultValue = undefined) {
   const sanitized = sanitizeQueryValue(value);
-  if (sanitized === undefined) return undefined;
+  if (sanitized === undefined) return defaultValue;
   if (typeof sanitized === 'string') return sanitized;
   return String(sanitized);
 }

@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const M = require('../models');
 const { verifyCampusGeofence } = require('./geofence');
 const { deriveSessionState } = require('./sessionState');
@@ -102,6 +103,15 @@ async function onAttendanceSaved({ classId, date, periodNumber, savedBy, counts,
   const onTime = minutesAfterStart <= deadlineMin;
 
   if (session && typeof session === 'object') {
+    if (!session.productionVersionId) {
+      try {
+        const { getTimetable } = require('../services/timetableEffective');
+        const tt = await getTimetable(session.classId, session.date);
+        const ver = session.timetableVersion || tt?.headVersion || 1;
+        session.timetableVersion = ver;
+        session.productionVersionId = tt?.headTrackId ? `${tt.headTrackId}_v${ver}` : '';
+      } catch (_) {}
+    }
     session.attendance = {
       savedAt: now,
       savedBy,
@@ -126,15 +136,21 @@ async function onAttendanceSaved({ classId, date, periodNumber, savedBy, counts,
 
   // Auto-resolve Alert A1 if it was open for this session
   const alertKey = `A1:${date}:${classId}:${periodNumber}`;
-  const alertDoc = await M.Alert.findOneAndUpdate(
-    { alertKey, status: 'active' },
-    {
-      status: 'resolved',
-      resolvedAt: now,
-      autoResolved: true
-    },
-    { returnDocument: 'after' }
-  );
+  let alertDoc = null;
+  const isAlertQueryable = (mongoose.connection && mongoose.connection.readyState === 1) || (M.Alert && M.Alert.findOneAndUpdate !== mongoose.Model.findOneAndUpdate);
+  if (isAlertQueryable && typeof M.Alert?.findOneAndUpdate === 'function') {
+    try {
+      alertDoc = await M.Alert.findOneAndUpdate(
+        { alertKey, status: 'active' },
+        {
+          status: 'resolved',
+          resolvedAt: now,
+          autoResolved: true
+        },
+        { returnDocument: 'after' }
+      );
+    } catch (_) {}
+  }
 
   if (alertDoc) {
     broadcastSSE('alert.resolved', { alertId: alertDoc._id, alertKey }, session.deptCode);

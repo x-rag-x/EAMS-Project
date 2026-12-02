@@ -1,29 +1,55 @@
 const express = require('express');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const bcrypt = require('@node-rs/bcrypt');
 const M = require('../models');
 const { authMiddleware, getRoleModel, requirePage, requireRole } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/settings.schema');
 const { logAction } = require('../utils/logAction');
 const { sendError } = require('../utils/sendError');
 const cfg = require('../config');
 const { deleteAuthLimiter, publicSettingsLimiter } = require('../utils/rateLimiters');
 
 const { DEFAULT_SETTINGS_MAP } = require('../config/defaultSettings');
+const { validateSettingDomain, VALID_SETTING_KEYS } = require('../config/settingsSchema');
 const { getSetting, getSettings, invalidateSettingsCache } = require('../utils/settingsCache');
-const { getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
+const { getStartOfInstitutionDaySync, getEndOfInstitutionDaySync, nowParts } = require('../utils/institutionTime');
 
 // GET /api/settings/public — Public endpoint for pre-auth status & portal availability
-router.get('/public', publicSettingsLimiter, async (req, res) => {
+router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (req, res) => {
   try {
-    const settingsMap = await getSettings(['pages', 'maintenance', 'institution', 'broadcast', 'security']);
+    const settingsMap = await getSettings(['pages', 'maintenance', 'institution', 'broadcast', 'security', 'models']);
     const sec = settingsMap.security || DEFAULT_SETTINGS_MAP.security?.value || {};
     const inst = settingsMap.institution || DEFAULT_SETTINGS_MAP.institution?.value || {};
+    const mods = settingsMap.models || DEFAULT_SETTINGS_MAP.models?.value || {};
     const isDev = cfg.NODE_ENV === 'development' || process.env.NODE_ENV === 'development';
+
+    let timetableMaintenance = { active: false };
+    try {
+      const maintenanceWindowService = require('../services/maintenanceWindow.service');
+      const activeTtWin = await maintenanceWindowService.getCachedActiveMaintenanceWindow();
+      if (activeTtWin) {
+        timetableMaintenance = {
+          active: true,
+          message: 'Timetable push deployment is in progress. System will reopen shortly.',
+          startedAt: activeTtWin.startTime,
+          endTime: activeTtWin.endTime,
+          windowTrackId: activeTtWin.trackId
+        };
+      }
+    } catch (_) {}
 
     res.json({
       pages: settingsMap.pages || DEFAULT_SETTINGS_MAP.pages.value,
       maintenance: settingsMap.maintenance || DEFAULT_SETTINGS_MAP.maintenance.value,
+      timetableMaintenance,
       broadcast: settingsMap.broadcast || DEFAULT_SETTINGS_MAP.broadcast.value,
+      models: {
+        modelExams: mods.modelExams !== false,
+        modelBlendSubjects: mods.modelBlendSubjects === true,
+      },
       institution: {
         institutionName: inst.institutionName || 'Muster',
         institutionShort: inst.institutionShort || '',
@@ -48,7 +74,7 @@ router.get('/public', publicSettingsLimiter, async (req, res) => {
 });
 
 // GET /api/settings/teacher-portal — Authenticated endpoint returning effective teacher portal policies
-router.get('/teacher-portal', authMiddleware, requireRole('teacher', 'admin', 'hod', 'principal'), async (req, res) => {
+router.get('/teacher-portal', authMiddleware, validate(S['GET /teacher-portal']), requireRole('teacher', 'admin', 'hod', 'principal'), async (req, res) => {
   try {
     const settingsMap = await getSettings(['attendance', 'academic', 'models', 'controller', 'institution', 'teachers', 'security']);
     const sec = settingsMap.security || DEFAULT_SETTINGS_MAP.security?.value || {};
@@ -63,8 +89,13 @@ router.get('/teacher-portal', authMiddleware, requireRole('teacher', 'admin', 'h
     const lowAttendance = Array.isArray(ctrl.condonationBandPct) ? Number(ctrl.condonationBandPct[0]) : Number(acad.lowAttendanceThreshold ?? 65);
     const condonationBand = Array.isArray(ctrl.condonationBandPct) ? ctrl.condonationBandPct : [lowAttendance, minAttendance];
 
+    // Server clock in the institution timezone: the page uses it for 'now', 'overdue' and 'opens at' (never the browser clock)
+    const clock = await nowParts();
+    const clockMin = (parseInt(clock.hhmm.slice(0, 2), 10) || 0) * 60 + (parseInt(clock.hhmm.slice(3, 5), 10) || 0);
+
     return res.json({
       ok: true,
+      server: { today: clock.dateStr, dayName: clock.day, hhmm: clock.hhmm, nowMin: clockMin, iso: clock.iso },
       security: {
         forcePasswordChange: sec.forcePasswordChange !== false
       },
@@ -109,7 +140,8 @@ router.get('/teacher-portal', authMiddleware, requireRole('teacher', 'admin', 'h
       models: {
         modelLeave: mods.modelLeave !== false,
         modelGrievances: mods.modelGrievances !== false,
-        modelExportSheet: mods.modelExportSheet !== false
+        modelExportSheet: mods.modelExportSheet !== false,
+        modelBlendSubjects: mods.modelBlendSubjects === true
       },
       teachers: {
         annualLeaveQuota: Number(tea.annualLeaveQuota ?? 15),
@@ -146,7 +178,7 @@ router.get('/teacher-portal', authMiddleware, requireRole('teacher', 'admin', 'h
 
 
 // GET /api/settings/student-portal — Policy & limits driving the student portal
-router.get('/student-portal', authMiddleware, async (req, res) => {
+router.get('/student-portal', authMiddleware, validate(S['GET /student-portal']), async (req, res) => {
   try {
     const settingsMap = await getSettings([
       'attendance',
@@ -226,7 +258,7 @@ router.get('/student-portal', authMiddleware, async (req, res) => {
 });
 
 // GET /api/settings/history — Change history audit log
-router.get('/history', authMiddleware, requirePage('settings', 'view'), async (req, res) => {
+router.get('/history', authMiddleware, validate(S['GET /history']), requirePage('settings', 'view'), async (req, res) => {
   try {
     const page = Math.max(1, parseInt(req.query.page || '1', 10) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || '50', 10) || 50));
@@ -271,7 +303,7 @@ router.get('/history', authMiddleware, requirePage('settings', 'view'), async (r
 });
 
 // GET /api/settings — Load all domain settings
-router.get('/', authMiddleware, requirePage('settings', 'view'), async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), requirePage('settings', 'view'), async (req, res) => {
   try {
     const rows = await M.Settings.find({ key: { $ne: 'special_delete_password' } }).lean();
     const grouped = {};
@@ -354,24 +386,16 @@ router.get('/', authMiddleware, requirePage('settings', 'view'), async (req, res
 });
 
 // POST /api/settings/verify-delete-password
-router.post('/verify-delete-password', authMiddleware, requirePage('settings', 'edit'), deleteAuthLimiter, async (req, res) => {
+router.post('/verify-delete-password', authMiddleware, validate(S['POST /verify-delete-password']), requirePage('settings', 'edit'), deleteAuthLimiter, async (req, res) => {
   try {
     const { password } = req.body;
     if (!password) return res.status(400).json({ error: 'Password required' });
 
-    if (password === cfg.DELETE_DATA_PASSWORD) {
-      return res.json({ valid: true });
-    }
-
-    const useAdminPass = (await M.Settings.findOne({ key: 'models' }))?.value?.moduleDelUseAdminPass 
-                      ?? (await M.Settings.findOne({ key: 'settings' }))?.value?.moduleDelUseAdminPass;
-    if (useAdminPass) {
-      const model = getRoleModel(req.user.role) || M.Teacher;
-      const adminUser = await model.findOne({ $or: [{ trackId: req.user.trackId }, { username: req.user.username }, { _id: req.user.roleDocId || req.user._id }] }).select('+password');
-      if (adminUser && adminUser.password) {
-        const adminMatch = await bcrypt.compare(password, adminUser.password);
-        if (adminMatch) return res.json({ valid: true });
-      }
+    const { issueDeleteToken, verifyDeleteOrAdminPassword } = require('../utils/deleteAuth');
+    const isValid = await verifyDeleteOrAdminPassword(req.user, String(password), { requireSettingForAdminPass: true });
+    if (isValid) {
+      const deleteToken = issueDeleteToken(req.user);
+      return res.json({ valid: true, deleteToken });
     }
     await logAction(
       req.user.trackId || req.user._id,
@@ -392,7 +416,7 @@ router.post('/verify-delete-password', authMiddleware, requirePage('settings', '
 });
 
 // POST /api/settings/reset — Factory Reset All Settings
-router.post('/reset', authMiddleware, requirePage('settings', 'edit'), async (req, res) => {
+router.post('/reset', authMiddleware, validate(S['POST /reset']), requirePage('settings', 'edit'), async (req, res) => {
   try {
     const { password } = req.body;
     if (!password) return res.status(400).json({ error: 'Admin password required to reset settings' });
@@ -447,7 +471,7 @@ router.post('/reset', authMiddleware, requirePage('settings', 'edit'), async (re
 });
 
 // GET /api/settings/:key
-router.get('/:key', authMiddleware, async (req, res) => {
+router.get('/:key', authMiddleware, validate(S['GET /:key']), requirePage('settings', 'view'), async (req, res) => {
   try {
     if (req.params.key === 'special_delete_password') return res.status(403).json({ error: 'Forbidden' });
     const key = req.params.key;
@@ -464,58 +488,45 @@ router.get('/:key', authMiddleware, async (req, res) => {
 });
 
 async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
-  if (!key || key === 'special_delete_password') {
-    throw new Error('Invalid setting key');
+  if (!key || key === 'special_delete_password' || !VALID_SETTING_KEYS.has(key)) {
+    const err = new Error('Unknown or restricted setting domain');
+    err.status = 400;
+    err.details = [{ path: 'key', code: 'invalid_key', message: 'Unknown or restricted setting domain' }];
+    throw err;
   }
 
-  let newValue = { ...(incomingValue || {}) };
-
-  // Handle shorthand aliases from control.html or legacy callers
-  if (key === 'institution') {
-    if (newValue.name && !newValue.institutionName) newValue.institutionName = newValue.name;
-    if (newValue.short && !newValue.institutionShort) newValue.institutionShort = newValue.short;
-    if (newValue.tagline && !newValue.institutionTagline) newValue.institutionTagline = newValue.tagline;
-    if (newValue.addr && !newValue.institutionAddress) newValue.institutionAddress = newValue.addr;
-    if (newValue.email && !newValue.institutionEmail) newValue.institutionEmail = newValue.email;
-    if (newValue.phone && !newValue.institutionPhone) newValue.institutionPhone = newValue.phone;
-    if (newValue.web && !newValue.institutionWebsite) newValue.institutionWebsite = newValue.web;
-  } else if (key === 'academic') {
-    if (newValue.year && !newValue.academicYear) newValue.academicYear = newValue.year;
-    if (newValue.sem && !newValue.currentSemesterType) newValue.currentSemesterType = newValue.sem;
-    if (newValue.minAtt !== undefined && newValue.minAttendance === undefined) newValue.minAttendance = Number(newValue.minAtt);
-    if (newValue.wdays !== undefined && newValue.workingDays === undefined) newValue.workingDays = Number(newValue.wdays);
-  } else if (key === 'security') {
-    if (newValue.forcePw !== undefined && newValue.forcePasswordChange === undefined) newValue.forcePasswordChange = newValue.forcePw;
-    if (newValue.strongPw !== undefined && newValue.requireStrongPassword === undefined) newValue.requireStrongPassword = newValue.strongPw;
-    if (newValue.timeout !== undefined && newValue.sessionTimeout === undefined) newValue.sessionTimeout = newValue.timeout;
-    if (newValue.timeoutMin !== undefined && newValue.sessionTimeoutMins === undefined) newValue.sessionTimeoutMins = Number(newValue.timeoutMin);
-    if (newValue.maxLogin !== undefined && newValue.maxLoginAttempts === undefined) newValue.maxLoginAttempts = Number(newValue.maxLogin);
+  const checked = validateSettingDomain(key, incomingValue);
+  if (!checked.ok) {
+    const err = new Error(checked.error || 'Validation failed');
+    err.status = 400;
+    err.details = checked.details;
+    throw err;
   }
+  const newValue = checked.value;
 
   const existing = await M.Settings.findOne({ key }).lean();
-  const prevValue = existing?.value || {};
-  const defaultVal = DEFAULT_SETTINGS_MAP[key]?.value || {};
+  const prevValue = existing?.value ?? (Array.isArray(newValue) ? [] : {});
+  const defaultVal = DEFAULT_SETTINGS_MAP[key]?.value;
 
-  // Shallow merge: default -> previous -> new values
-  const mergedValue = {
-    ...defaultVal,
-    ...prevValue,
-    ...newValue
-  };
+  // Preserve arrays verbatim; merge plain object domains safely (no {...array} spreading)
+  const mergedValue = Array.isArray(newValue)
+    ? newValue
+    : {
+        ...(defaultVal && typeof defaultVal === 'object' && !Array.isArray(defaultVal) ? defaultVal : {}),
+        ...(prevValue && typeof prevValue === 'object' && !Array.isArray(prevValue) ? prevValue : {}),
+        ...newValue
+      };
 
   // Audit field diffs
   const historyEntries = [];
-  const allFields = Array.from(new Set([...Object.keys(prevValue), ...Object.keys(mergedValue)]));
-  for (const field of allFields) {
-    const pVal = prevValue[field];
-    const nVal = mergedValue[field];
-    if (JSON.stringify(pVal) !== JSON.stringify(nVal)) {
+  if (Array.isArray(mergedValue)) {
+    if (JSON.stringify(prevValue) !== JSON.stringify(mergedValue)) {
       historyEntries.push({
         card: existing?.card || DEFAULT_SETTINGS_MAP[key]?.card || key,
         key,
-        field,
-        previousValue: pVal !== undefined ? pVal : null,
-        newValue: nVal !== undefined ? nVal : null,
+        field: key,
+        previousValue: prevValue,
+        newValue: mergedValue,
         updatedBy: {
           role: user?.role || 'admin',
           username: user?.username || 'admin',
@@ -525,6 +536,30 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
         },
         timestamp: new Date()
       });
+    }
+  } else {
+    const prevObj = prevValue && typeof prevValue === 'object' ? prevValue : {};
+    const allFields = Array.from(new Set([...Object.keys(prevObj), ...Object.keys(mergedValue)]));
+    for (const field of allFields) {
+      const pVal = prevObj[field];
+      const nVal = mergedValue[field];
+      if (JSON.stringify(pVal) !== JSON.stringify(nVal)) {
+        historyEntries.push({
+          card: existing?.card || DEFAULT_SETTINGS_MAP[key]?.card || key,
+          key,
+          field,
+          previousValue: pVal !== undefined ? pVal : null,
+          newValue: nVal !== undefined ? nVal : null,
+          updatedBy: {
+            role: user?.role || 'admin',
+            username: user?.username || 'admin',
+            name: user?.name || 'Admin',
+            trackId: user?.trackId || '',
+            ip: ip || '',
+          },
+          timestamp: new Date()
+        });
+      }
     }
   }
 
@@ -615,7 +650,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
 }
 
 // PUT /api/settings — Batch or Keyed Setting Update
-router.put('/', authMiddleware, requirePage('settings', 'edit'), async (req, res) => {
+router.put('/', authMiddleware, validate(S['PUT /']), requirePage('settings', 'edit'), async (req, res) => {
   try {
     const targetKey = req.body.key || req.body.card;
     if (targetKey) {
@@ -624,40 +659,46 @@ router.put('/', authMiddleware, requirePage('settings', 'edit'), async (req, res
       return res.json({ ok: true, message: `Setting ${targetKey} updated`, data: updated });
     }
 
-    const CARD_KEYS = [
-      'institution', 'pages', 'attendance', 'teachers', 'models', 'academic', 
-      'security', 'device', 'trust', 'broadcast', 'advanced', 'maintenance', 'settings',
-      'controller', 'studentLeave', 'od', 'approvals', 'substitution', 'facultyLeave', 'evidence', 'hostel',
-      'driveSync', 'mailer'
-    ];
     const sourceObj = req.body.settings || req.body.value || req.body;
-    const matchedKeys = Object.keys(sourceObj || {}).filter(k => CARD_KEYS.includes(k));
-
-    if (matchedKeys.length > 0) {
-      const results = {};
-      for (const k of matchedKeys) {
-        results[k] = await updateSettingDomain(k, sourceObj[k], req.user, req.ip, req.user.sessionId);
-      }
-      return res.json({ ok: true, message: `${matchedKeys.length} settings domain(s) updated`, data: results });
+    const rawKeys = Object.keys(sourceObj || {});
+    if (rawKeys.length === 0) {
+      return res.status(400).json({ error: 'No valid setting key or card provided in request' });
+    }
+    const invalidKeys = rawKeys.filter(k => !VALID_SETTING_KEYS.has(k));
+    if (invalidKeys.length > 0) {
+      return res.status(400).json({ error: `Unknown setting domain: ${invalidKeys[0]}` });
     }
 
-    return res.status(400).json({ error: 'No valid setting key or card provided in request' });
+    const results = {};
+    for (const k of rawKeys) {
+      results[k] = await updateSettingDomain(k, sourceObj[k], req.user, req.ip, req.user.sessionId);
+    }
+    return res.json({ ok: true, message: `${rawKeys.length} settings domain(s) updated`, data: results });
   } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ error: 'Invalid settings payload', details: err.details });
+    }
     sendError(res, err, 500);
   }
 });
 
 // PUT /api/settings/:key — Save & Audit Specific Setting Domain
-router.put('/:key', authMiddleware, requirePage('settings', 'edit'), async (req, res) => {
+router.put('/:key', authMiddleware, validate(S['PUT /:key']), requirePage('settings', 'edit'), async (req, res) => {
   try {
     if (req.params.key === 'special_delete_password') return res.status(403).json({ error: 'Forbidden' });
 
     const key = req.params.key;
+    if (!VALID_SETTING_KEYS.has(key)) {
+      return res.status(400).json({ error: 'Unknown setting domain' });
+    }
     const incoming = req.body.value !== undefined ? req.body.value : req.body;
     const updated = await updateSettingDomain(key, incoming, req.user, req.ip, req.user.sessionId);
 
     res.json(updated);
   } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ error: 'Invalid settings payload', details: err.details });
+    }
     sendError(res, err, 500);
   }
 });

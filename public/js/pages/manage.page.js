@@ -22,11 +22,7 @@ function pad2(n){ return String(n).padStart(2,'0'); }
 function todayStr(){ return typeof todayIST === 'function' ? todayIST() : (window.todayIST ? window.todayIST() : ''); }
 
 function openUserProfile() {
-  var user = (typeof getUser === 'function' ? getUser() : null) || JSON.parse(sessionStorage.getItem('eams_user') || '{}');
-  if (user.role === 'teacher') window.location.href = 'teacher.html?tab=profile';
-  else if (user.role === 'student') window.location.href = 'student.html';
-  else if (['admin', 'sudo'].includes(user.role) || Boolean(user.isAdmin)) window.location.href = 'admin.html';
-  else window.location.href = 'teacher.html?tab=profile';
+  if (window.MusterSidebar) window.MusterSidebar.openProfile();
 }
 window.openUserProfile = openUserProfile;
 function fmtDate(s){ if(!s) return '—'; var d=new Date(s+'T00:00:00'); return d.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}); }
@@ -103,7 +99,7 @@ function applyManageReadOnlyRestrictions() {
 
   // Loader message sequence (3 s total)
   var LOADER_STEPS = [
-    { t:    0, msg: 'Initializing EAMS…' },
+    { t:    0, msg: 'Initializing Muster…' },
     { t: 700, msg: 'Connecting to Database…' },
     { t: 1200, msg: 'Fetching from Database…' },
     { t: 2200, msg: 'Almost ready…' },
@@ -168,19 +164,12 @@ function applyManageReadOnlyRestrictions() {
   if (roleEl) {
     roleEl.textContent = isSudo ? 'Sudo Administrator' : (isAdm ? 'Administrator' : (currentUser && currentUser.role === 'teacher' ? 'Faculty Member' : 'Admin'));
   }
-  var backBtn = document.querySelector('.sb-back-btn');
-  if (backBtn) {
-    if (currentUser && (currentUser.role === 'teacher' || isAdm)) {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Hub';
-    } else {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Dashboard';
-    }
-  }
 
   // Dynamic Settings & Tri-State Guard
   fetch('/api/settings/public')
     .then(function (r) { return r.json(); })
     .then(function (pub) {
+      window._pubSettings = pub;
       if (pub.institution) {
         var instShort = pub.institution.institutionShort || '';
         document.title = instShort ? ('Muster – Manage | ' + instShort) : 'Muster – Manage';
@@ -188,20 +177,20 @@ function applyManageReadOnlyRestrictions() {
         if (logoImg && pub.institution.institutionLogoUrl) logoImg.src = pub.institution.institutionLogoUrl;
         var brandSub = document.getElementById('manage-brand-sub');
         if (brandSub && pub.institution.institutionShort) {
-          brandSub.textContent = pub.institution.institutionShort + ' EAMS';
+          brandSub.textContent = pub.institution.institutionShort + ' Muster';
         }
       }
       if (currentUser && !isAdminUser(currentUser)) {
         var pState = pub.pages ? pub.pages.pageManage : 'enabled';
         if (pState === 'hidden') {
-          window.location.href = 'teacher.html';
+          window.location.href = '/teacher';
           return;
         } else if (pState === 'disabled') {
           showPopup({
             title: 'Portal Disabled',
             message: 'Data & Exam Management portal is currently disabled for maintenance.',
             type: 'warn',
-            onConfirm: function () { window.location.href = 'selector.html'; }
+            onConfirm: function () { window.location.href = '/home'; }
           });
           return;
         }
@@ -229,21 +218,18 @@ function applyManageReadOnlyRestrictions() {
   loadYears();
 
   fetchDone = true;
-  var urlParams = new URLSearchParams(window.location.search);
+  var urlParams = window.MusterRoute.legacyParams();
   var initialTab = urlParams.get('tab') || urlParams.get('page');
-  if (initialTab && ['overview', 'calendar', 'exam', 'years', 'settings'].indexOf(initialTab) !== -1) {
+  if (window.PageRoutes) {
+    window.PageRoutes.start(); // URL plan 7e: /manage/years, /manage/exam/attendance
+  } else if (initialTab && ['overview', 'calendar', 'exam', 'years', 'settings'].indexOf(initialTab) !== -1) {
     nav(initialTab);
   }
   tryReveal();
 })();
 
 function goBack() {
-  var isAdm = typeof isAdminUser === 'function' ? isAdminUser(currentUser) : (currentUser && (['admin', 'sudo'].includes(currentUser.role) || Boolean(currentUser.isAdmin)));
-  if (currentUser && (currentUser.role === 'teacher' || isAdm)) {
-    window.location.href = "selector.html";
-  } else {
-    window.location.href = "admin.html";
-  }
+  if (window.MusterSidebar) window.MusterSidebar.goHome();
 }
 
 // Helpers
@@ -275,20 +261,7 @@ function goBack() {
 
 // Sidebar toggle
 function toggleSidebar() {
-  var isMobile = window.innerWidth <= 768;
-  if (isMobile) {
-    var sb = document.querySelector('.sb');
-    var ov = document.getElementById('sb-overlay');
-    var btn = document.getElementById('sbtoggle');
-    if (sb) sb.classList.toggle('sb-mobile-open');
-    if (ov) ov.classList.toggle('visible');
-    if (btn) btn.innerHTML = (sb && sb.classList.contains('sb-mobile-open')) ? '<re-icon icon="x"></re-icon>' : '<re-icon icon="menu"></re-icon>';
-  } else {
-    var sb = document.querySelector('.sb');
-    var mc = document.querySelector('.mc');
-    if (sb) sb.classList.toggle('sb-hidden');
-    if (mc) mc.classList.toggle('sb-expanded');
-  }
+  if (window.MusterSidebar) window.MusterSidebar.toggle();
 }
 
 // Navigation
@@ -296,9 +269,9 @@ function nav(page) {
   if (['overview', 'calendar', 'exam', 'years', 'settings', 'subjects'].indexOf(page) === -1) page = 'overview';
 
   if (window.history && window.history.replaceState) {
-    var url = new URL(window.location);
+    var url = window.MusterRoute.legacyUrl();
     url.searchParams.set('tab', page);
-    window.history.replaceState(null, '', url);
+    window.MusterRouter.legacy(url); // URL plan 7e-7f: a tab change is a new history entry
   }
 
   document.querySelectorAll('.pg').forEach(function(p){ p.classList.remove('act'); });
@@ -848,7 +821,7 @@ function saveDayModal(){
   var badge = document.getElementById('cal-finalized-badge');
   if (badge) { badge.innerHTML = '<re-icon icon="file-text"></re-icon> Local Draft'; badge.style.color = '#b45309'; }
   closeModal('day-modal-bg');
-  showToast('Day updated in session draft. Click Save Draft or Save & Finalize to push to DB.','success');
+  dbToast('Day updated in session draft. Click Save Draft or Save & Finalize to push to DB.','success');
 }
 
 // EXAMS
@@ -2412,13 +2385,13 @@ function renderActiveSetEditor(set, capacity) {
     '      <tbody>' +
     (!subjects.length ?
       '<tr><td colspan="11" style="text-align:center;padding:28px;color:var(--tdi);">No subjects added to this set yet. Click "+ Add Subject" to add courses from the catalog.</td></tr>' :
-      subjects.map(function(s) {
+      subjects.flatMap(function(s) {
         var subDoc = s.subjectId || {};
         var sCode = subDoc.code || subDoc.courseCode || '—';
         var sName = subDoc.name || 'Subject';
         var sType = subDoc.type || 'Theory';
-        var isBlend = s.isBlend || subDoc.isBlend;
-        var blendText = isBlend ? '<span class="pill" style="font-size:10px;background:#f3e8ff;color:#7e22ce;">Blend: ' + (s.blendTheorySlots || 0) + 'T + ' + (s.blendLabSlots || 0) + 'L</span>' : (s.slotsTarget || 5);
+        var blendEnabled = isSmBlendFeatureEnabled();
+        var isBlend = blendEnabled && Boolean(s.isBlend || subDoc.isBlend);
         var catCls = s.category === 'hard' ? 'dan' : (s.category === 'important' ? 'warn' : 'pri');
         var teachDept = s.teachingDeptName || (s.teachingDeptId ? s.teachingDeptId.name : 'Home Dept');
 
@@ -2430,23 +2403,51 @@ function renderActiveSetEditor(set, capacity) {
           '<span class="pill pri" style="font-size:11px;">' + cg.classNames.join(', ') + '</span>' :
           '<span style="color:var(--tdi);font-size:11px;">Single</span>';
 
-        return '<tr>' +
-          '<td><code>' + escapeHtml(sCode) + '</code></td>' +
-          '<td><b>' + escapeHtml(sName) + '</b></td>' +
-          '<td><span class="pill ' + (sType === 'Lab' ? 'warn' : 'pri') + '" style="font-size:11px;">' + escapeHtml(sType) + '</span></td>' +
-          '<td>' + (subDoc.credits ?? 3) + '</td>' +
-          '<td><b>' + blendText + '</b></td>' +
-          '<td>' + (s.slotsMin || 5) + ' – ' + (s.slotsMax || 7) + '</td>' +
-          '<td><span class="pill ' + catCls + '" style="font-size:11px;text-transform:capitalize;">' + escapeHtml(s.category || 'easy') + '</span></td>' +
-          '<td>' + (s.blockLength || 1) + '</td>' +
-          '<td style="font-size:12px;color:var(--tmu);">' + escapeHtml(teachDept) + '</td>' +
-          '<td>' + combinedInfo + '</td>' +
-          '<td style="text-align:right;">' +
-          (!isLocked ?
-            '<button class="btn-out btn-xs" style="color:#dc2626;" onclick="removeSubjectFromSet(\'' + subDoc._id + '\')"><re-icon icon="trash2" size="11"></re-icon></button>' :
-            '<span style="font-size:11px;color:var(--tmu);">Locked</span>') +
-          '</td>' +
-          '</tr>';
+        var hasSeparateLabRow = isBlend && sType !== 'Lab' && subjects.some(function(o) {
+          var oDoc = o.subjectId || {};
+          if (String(oDoc._id || o.subjectId) === String(subDoc._id || s.subjectId)) return false;
+          var oCode = (oDoc.code || oDoc.courseCode || '').toUpperCase();
+          return (oDoc.type === 'Lab') && sCode !== '—' && oCode === sCode.toUpperCase();
+        });
+
+        var makeRow = function(rowName, rowType, rowSlots, rowMin, rowMax, rowBlk, showBlendPill, allowDelete) {
+          var slotCell = showBlendPill
+            ? (rowSlots + ' <span class="pill" style="font-size:10px;background:#f3e8ff;color:#7e22ce;margin-left:4px;">Blend</span>')
+            : rowSlots;
+          return '<tr>' +
+            '<td><code>' + escapeHtml(sCode) + '</code></td>' +
+            '<td><b>' + escapeHtml(rowName) + '</b></td>' +
+            '<td><span class="pill ' + (rowType === 'Lab' ? 'warn' : 'pri') + '" style="font-size:11px;">' + escapeHtml(rowType) + '</span></td>' +
+            '<td>' + (subDoc.credits ?? 3) + '</td>' +
+            '<td><b>' + slotCell + '</b></td>' +
+            '<td>' + rowMin + ' – ' + rowMax + '</td>' +
+            '<td><span class="pill ' + catCls + '" style="font-size:11px;text-transform:capitalize;">' + escapeHtml(s.category || 'easy') + '</span></td>' +
+            '<td>' + rowBlk + '</td>' +
+            '<td style="font-size:12px;color:var(--tmu);">' + escapeHtml(teachDept) + '</td>' +
+            '<td>' + combinedInfo + '</td>' +
+            '<td style="text-align:right;">' +
+            (allowDelete
+              ? (!isLocked ?
+                  '<button class="btn-out btn-xs" style="color:#dc2626;" onclick="removeSubjectFromSet(\'' + subDoc._id + '\')"><re-icon icon="trash2" size="11"></re-icon></button>' :
+                  '<span style="font-size:11px;color:var(--tmu);">Locked</span>')
+              : '<span style="font-size:10.5px;color:var(--tmu);">Lab Part</span>') +
+            '</td>' +
+            '</tr>';
+        };
+
+        if (isBlend && sType !== 'Lab' && !hasSeparateLabRow) {
+          var tSlots = Number(s.blendTheorySlots || subDoc.blendTheorySlots || 4);
+          var lSlots = Number(s.blendLabSlots || subDoc.blendLabSlots || 3);
+          var labLabel = sName.toLowerCase().includes('lab') ? sName : (sName + ' Lab');
+          return [
+            makeRow(sName, 'Theory', tSlots, tSlots, Math.max(tSlots, (s.slotsMax || 7) - lSlots), s.blockLength || 1, true, true),
+            makeRow(labLabel, 'Lab', lSlots, lSlots, lSlots, 3, true, false)
+          ];
+        }
+
+        return [
+          makeRow(sName, sType, s.slotsTarget || 5, s.slotsMin || 5, s.slotsMax || 7, s.blockLength || 1, isBlend, true)
+        ];
       }).join('')) +
     '      </tbody>' +
     '    </table>' +
@@ -2520,6 +2521,7 @@ async function submitCreateNewSet() {
     return;
   }
 
+  dbToast('Creating semester set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets', {
@@ -2533,7 +2535,7 @@ async function submitCreateNewSet() {
     var data = await res.json();
     if (data.error) throw new Error(data.error);
 
-    showToast('Semester subject set created successfully!', 'success');
+    dbToast('Semester subject set created', 'success');
     closeModal('modal-sm-new-set');
 
     // Update filter selectors and load active set
@@ -2551,13 +2553,23 @@ async function submitCreateNewSet() {
 
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
+}
+
+function isSmBlendFeatureEnabled() {
+  return Boolean(window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelBlendSubjects === true);
 }
 
 function openAddSubjectModal() {
   var sel = document.getElementById('sm-add-subj-select');
   var teachSel = document.getElementById('sm-add-teaching-dept');
+  var blendRow = document.getElementById('sm-add-blend-toggle-row');
+  if (blendRow) blendRow.style.display = isSmBlendFeatureEnabled() ? '' : 'none';
+  if (!isSmBlendFeatureEnabled()) {
+    if (document.getElementById('sm-add-blend-chk')) document.getElementById('sm-add-blend-chk').checked = false;
+    toggleSmAddBlend(false);
+  }
 
   if (sel) {
     sel.innerHTML = '<option value="">Select subject to add…</option>' +
@@ -2587,10 +2599,13 @@ function onCatalogSubjPicked(id) {
   if (document.getElementById('sm-add-block-len')) document.getElementById('sm-add-block-len').value = sub.blockLength || 1;
   if (document.getElementById('sm-add-category')) document.getElementById('sm-add-category').value = sub.category || 'easy';
 
-  var isBlend = !!sub.isBlend;
+  var blendEnabled = isSmBlendFeatureEnabled();
+  var blendRow = document.getElementById('sm-add-blend-toggle-row');
+  if (blendRow) blendRow.style.display = blendEnabled ? '' : 'none';
+  var isBlend = blendEnabled && !!sub.isBlend;
   if (document.getElementById('sm-add-blend-chk')) document.getElementById('sm-add-blend-chk').checked = isBlend;
   toggleSmAddBlend(isBlend);
-  if (document.getElementById('sm-add-blend-theory')) document.getElementById('sm-add-blend-theory').value = sub.blendTheorySlots || 6;
+  if (document.getElementById('sm-add-blend-theory')) document.getElementById('sm-add-blend-theory').value = sub.blendTheorySlots || 4;
   if (document.getElementById('sm-add-blend-lab')) document.getElementById('sm-add-blend-lab').value = sub.blendLabSlots || 3;
 }
 
@@ -2613,9 +2628,9 @@ async function submitAddSubjectToSet() {
   var slotsMax = Number(document.getElementById('sm-add-slots-max')?.value) || 7;
   var blockLength = Number(document.getElementById('sm-add-block-len')?.value) || 1;
   var category = document.getElementById('sm-add-category')?.value || 'easy';
-  var isBlend = document.getElementById('sm-add-blend-chk')?.checked === true;
-  var blendTheorySlots = Number(document.getElementById('sm-add-blend-theory')?.value) || 0;
-  var blendLabSlots = Number(document.getElementById('sm-add-blend-lab')?.value) || 0;
+  var isBlend = isSmBlendFeatureEnabled() && (document.getElementById('sm-add-blend-chk')?.checked === true);
+  var blendTheorySlots = isBlend ? (Number(document.getElementById('sm-add-blend-theory')?.value) || 0) : 0;
+  var blendLabSlots = isBlend ? (Number(document.getElementById('sm-add-blend-lab')?.value) || 0) : 0;
 
   var existing = (_smData.currentSet.subjects || []).filter(function(s) {
     return String(s.subjectId?._id || s.subjectId) !== String(subjId);
@@ -2635,6 +2650,7 @@ async function submitAddSubjectToSet() {
     blendLabSlots: blendLabSlots
   });
 
+  dbToast('Adding subject to set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
@@ -2645,11 +2661,11 @@ async function submitAddSubjectToSet() {
     var data = await res.json();
     if (data.error) throw new Error(data.error);
 
-    showToast('Subject added to set', 'success');
+    dbToast('Subject added to set', 'success');
     closeModal('modal-sm-add-subj');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
@@ -2661,6 +2677,7 @@ async function removeSubjectFromSet(subjId) {
     return String(s.subjectId?._id || s.subjectId) !== String(subjId);
   });
 
+  dbToast('Removing subject…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
@@ -2671,14 +2688,15 @@ async function removeSubjectFromSet(subjId) {
     var data = await res.json();
     if (data.error) throw new Error(data.error);
 
-    showToast('Subject removed', 'success');
+    dbToast('Subject removed', 'success');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
 async function submitSetForApproval(id) {
+  dbToast('Submitting for approval…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + id + '/submit', {
@@ -2687,14 +2705,15 @@ async function submitSetForApproval(id) {
     });
     var data = await res.json();
     if (data.error) throw new Error(data.error);
-    showToast('Semester set submitted for HOD approval', 'success');
+    dbToast('Semester set submitted for HOD approval', 'success');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
 async function approveSet(id) {
+  dbToast('Approving semester set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + id + '/approve', {
@@ -2703,15 +2722,16 @@ async function approveSet(id) {
     });
     var data = await res.json();
     if (data.error) throw new Error(data.error);
-    showToast('Semester set approved by HOD', 'success');
+    dbToast('Semester set approved by HOD', 'success');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
 async function lockSet(id) {
   if (!confirm('Lock this semester set? Once locked, timetable auto-generation can safely execute against these approved requirements.')) return;
+  dbToast('Locking semester set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + id + '/lock', {
@@ -2720,10 +2740,10 @@ async function lockSet(id) {
     });
     var data = await res.json();
     if (data.error) throw new Error(data.error);
-    showToast('Semester set locked successfully!', 'success');
+    dbToast('Semester set locked', 'success');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
@@ -2737,6 +2757,7 @@ async function submitAmendSet() {
   var reason = document.getElementById('sm-amend-reason')?.value.trim();
   if (!reason) return showToast('Amendment reason is required', 'warn');
 
+  dbToast('Unlocking for amendment…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + _smData.currentSet._id + '/amend', {
@@ -2747,11 +2768,11 @@ async function submitAmendSet() {
     var data = await res.json();
     if (data.error) throw new Error(data.error);
 
-    showToast('Set unlocked for amendment', 'success');
+    dbToast('Set unlocked for amendment', 'success');
     closeModal('modal-sm-amend');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
@@ -2830,6 +2851,7 @@ async function submitCloneSet() {
     return showToast('Target batch, year, and semester are required', 'warn');
   }
 
+  dbToast('Cloning semester set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + sourceId + '/clone', {
@@ -2840,7 +2862,7 @@ async function submitCloneSet() {
     var data = await res.json();
     if (data.error) throw new Error(data.error);
 
-    showToast('Semester set cloned successfully!', 'success');
+    dbToast('Semester set cloned', 'success');
     closeModal('modal-sm-clone');
 
     // Switch filters to target
@@ -2856,12 +2878,13 @@ async function submitCloneSet() {
 
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
 async function deleteSemesterSet(id) {
   if (!confirm('Are you sure you want to delete this semester subject set?')) return;
+  dbToast('Deleting semester set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + id, {
@@ -2870,9 +2893,12 @@ async function deleteSemesterSet(id) {
     });
     var data = await res.json();
     if (data.error) throw new Error(data.error);
-    showToast('Semester set deleted', 'success');
+    dbToast('Semester set deleted', 'success');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
+
+// ── Account menu (shared sidebar) ── Profile keeps this page's own routing.
+if (window.MusterSidebar) window.MusterSidebar.configure({ profile: openUserProfile });

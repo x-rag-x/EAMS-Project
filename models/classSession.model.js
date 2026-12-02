@@ -4,22 +4,22 @@ const ClassSessionSchema = new mongoose.Schema({
   date: {
     type: String,
     required: true, // YYYY-MM-DD in IST
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   classId: {
     type: String,
     required: true,
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   className: {
     type: String,
-    default: ''
+    default: '', maxlength: 120, trim: true
   },
   deptCode: {
     type: String,
     required: true,
     uppercase: true,
-    index: true
+    index: true, maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/
   },
   year: {
     type: mongoose.Schema.Types.Mixed,
@@ -27,7 +27,7 @@ const ClassSessionSchema = new mongoose.Schema({
   },
   section: {
     type: String,
-    default: 'A'
+    default: 'A', maxlength: 120, trim: true
   },
   periodNumber: {
     type: Number,
@@ -40,52 +40,60 @@ const ClassSessionSchema = new mongoose.Schema({
   },
   start: {
     type: String,
-    required: true // HH:MM
+    required: true, maxlength: 64, trim: true // HH:MM
   },
   end: {
     type: String,
-    required: true // HH:MM
+    required: true, maxlength: 64, trim: true // HH:MM
   },
   timingSetId: {
     type: String,
-    default: null
+    default: null, maxlength: 64, trim: true
   },
   slotType: {
     type: String,
     enum: ['theory', 'lab', 'library', 'sports', 'training', 'seminar', 'exam'],
-    default: 'theory'
+    default: 'theory', maxlength: 64, trim: true
   },
   subjectId: {
     type: String,
-    default: null
+    default: null, maxlength: 64, trim: true
   },
   subjectName: {
     type: String,
-    default: ''
+    default: '', maxlength: 120, trim: true
   },
   room: {
     type: String,
-    default: ''
+    default: '', maxlength: 64, trim: true
   },
   scheduledTeacher: {
-    trackId: { type: String, default: '' },
-    name:    { type: String, default: '' }
+    trackId: { type: String, default: '', maxlength: 64, trim: true },
+    name:    { type: String, default: '', maxlength: 120, trim: true }
   },
   actualTeacher: {
-    trackId: { type: String, default: null },
-    name:    { type: String, default: null }
+    trackId: { type: String, default: null, maxlength: 64, trim: true },
+    name:    { type: String, default: null, maxlength: 120, trim: true }
   },
   slotKey: {
     type: String,
-    default: ''
+    default: '', maxlength: 64, trim: true
   },
   slotHash: {
     type: String,
-    default: ''
+    default: '', maxlength: 256
   },
   timetableTrackId: {
     type: String,
-    default: ''
+    default: '', maxlength: 64, trim: true
+  },
+  timetableVersion: {
+    type: Number,
+    default: 1
+  },
+  productionVersionId: {
+    type: String,
+    default: null, maxlength: 120, trim: true
   },
   roomId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -99,20 +107,20 @@ const ClassSessionSchema = new mongoose.Schema({
   source: {
     type: String,
     enum: ['timetable', 'substitution', 'extra'],
-    default: 'timetable'
+    default: 'timetable', maxlength: 64, trim: true
   },
   status: {
     type: String,
     enum: ['scheduled', 'cancelled', 'holiday', 'exam'],
-    default: 'scheduled'
+    default: 'scheduled', maxlength: 64, trim: true
   },
   startClass: {
     at:  { type: Date, default: null },
-    geo: { type: String, enum: ['ok', 'outside', 'denied'], default: null }
+    geo: { type: String, enum: ['ok', 'outside', 'denied'], default: null, maxlength: 120, trim: true }
   },
   attendance: {
     savedAt:           { type: Date, default: null },
-    savedBy:           { type: String, default: null },
+    savedBy:           { type: String, default: null, maxlength: 120, trim: true },
     minutesAfterStart: { type: Number, default: null },
     onTime:            { type: Boolean, default: null },
     present:           { type: Number, default: 0 },
@@ -126,13 +134,13 @@ const ClassSessionSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
-  notes: [{
-    by:   { type: String },
-    text: { type: String },
+  notes: { type: [{
+    by:   { type: String, maxlength: 64, trim: true },
+    text: { type: String, maxlength: 2000, trim: true },
     at:   { type: Date, default: Date.now }
-  }],
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'notes exceeds max length 200' } },
   flags: {
-    type: [String],
+    type: [{ type: String, maxlength: 500, trim: true }],
     default: []
   }
 }, { timestamps: true });

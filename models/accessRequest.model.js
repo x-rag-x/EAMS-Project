@@ -5,13 +5,13 @@ const mongoose = require('mongoose');
  * Formal approval workflow for sub-admin privileges requested by Super Admins or Staff.
  */
 const GrantItemSchema = new mongoose.Schema({
-  grantId:   { type: String, trim: true },
-  page:      { type: String, required: true, trim: true },
-  scope:     { type: String, enum: ['institution', 'department', 'class'], default: 'department' },
+  grantId:   { type: String, trim: true, maxlength: 64 },
+  page:      { type: String, required: true, trim: true, maxlength: 64 },
+  scope:     { type: String, enum: ['institution', 'department', 'class'], default: 'department', maxlength: 64, trim: true },
   deptId:    { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
-  deptName:  { type: String, default: '', trim: true },
-  actions:   { type: [String], default: ['view'] },
-  tabs:      { type: [String], default: [] },
+  deptName:  { type: String, default: '', trim: true, maxlength: 64 },
+  actions:   { type: [{ type: String, maxlength: 64, trim: true }], default: ['view'] },
+  tabs:      { type: [{ type: String, maxlength: 500, trim: true }], default: [] },
   validFrom: { type: Date, default: Date.now },
   validTo:   { type: Date, required: true },
   enabled:   { type: Boolean, default: true }
@@ -23,7 +23,7 @@ const AccessRequestSchema = new mongoose.Schema({
     required: true,
     unique: true,
     trim: true,
-    index: true
+    index: true, maxlength: 64
   },
   forTeacherId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -34,12 +34,12 @@ const AccessRequestSchema = new mongoose.Schema({
   forTeacherTrackId: {
     type: String,
     required: true,
-    trim: true
+    trim: true, maxlength: 64
   },
   forTeacherName: {
     type: String,
     required: true,
-    trim: true
+    trim: true, maxlength: 120
   },
   deptId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -50,37 +50,37 @@ const AccessRequestSchema = new mongoose.Schema({
   deptName: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 64
   },
   requestedBy: {
     teacherId: { type: mongoose.Schema.Types.ObjectId, ref: 'Teacher', required: true },
-    trackId:   { type: String, required: true, trim: true },
-    name:      { type: String, required: true, trim: true },
-    role:      { type: String, enum: ['superAdmin', 'sudoAdmin', 'teacher'], default: 'teacher' }
+    trackId:   { type: String, required: true, trim: true, maxlength: 64 },
+    name:      { type: String, required: true, trim: true, maxlength: 120 },
+    role:      { type: String, enum: ['superAdmin', 'sudoAdmin', 'teacher'], default: 'teacher', maxlength: 64, trim: true }
   },
   pages: {
-    type: [String],
+    type: [{ type: String, maxlength: 500, trim: true }],
     default: []
   },
   grants: {
     type: [GrantItemSchema],
-    default: []
+    default: [], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'grants exceeds max length 200' }
   },
   reason: {
     type: String,
     required: true,
-    trim: true
+    trim: true, maxlength: 500
   },
   hodApproval: {
     status: {
       type: String,
       enum: ['pending', 'approved', 'denied', 'skipped'],
-      default: 'pending'
+      default: 'pending', maxlength: 64, trim: true
     },
     decidedBy: {
       teacherId: { type: mongoose.Schema.Types.ObjectId, ref: 'Teacher', default: null },
-      trackId:   { type: String, default: '', trim: true },
-      name:      { type: String, default: '', trim: true }
+      trackId:   { type: String, default: '', trim: true, maxlength: 64 },
+      name:      { type: String, default: '', trim: true, maxlength: 120 }
     },
     decidedAt: {
       type: Date,
@@ -89,19 +89,19 @@ const AccessRequestSchema = new mongoose.Schema({
     decisionNote: {
       type: String,
       default: '',
-      trim: true
+      trim: true, maxlength: 2000
     }
   },
   status: {
     type: String,
     enum: ['pending', 'pending_hod', 'pending_sudo', 'approved', 'approved_with_changes', 'denied', 'denied_by_hod', 'withdrawn', 'expired'],
     default: 'pending_hod',
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   decidedBy: {
     teacherId: { type: mongoose.Schema.Types.ObjectId, ref: 'Teacher', default: null },
-    trackId:   { type: String, default: '', trim: true },
-    name:      { type: String, default: '', trim: true }
+    trackId:   { type: String, default: '', trim: true, maxlength: 64 },
+    name:      { type: String, default: '', trim: true, maxlength: 120 }
   },
   decidedAt: {
     type: Date,
@@ -110,11 +110,11 @@ const AccessRequestSchema = new mongoose.Schema({
   decisionNote: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 2000
   },
   approvedGrants: {
     type: [GrantItemSchema],
-    default: []
+    default: [], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'approvedGrants exceeds max length 200' }
   }
 }, { timestamps: true });
 

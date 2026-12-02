@@ -1,0 +1,97 @@
+'use strict';
+
+const { z } = require('zod');
+const f = require('./fields');
+const M = require('../models');
+const { optText, optCacheBuster } = require('./attendance.common');
+
+module.exports = {
+  'GET /conditions': {
+    query: z.object({}).strict()
+  },
+  'POST /test': {
+    body: z.object({
+      workspaceId: f.ref,
+      scope: f.enumOf(M.AutoGenRun, 'scope'),
+      targetClassId: f.ref.nullable().optional(),
+      strategy: f.enumOf(M.AutoGenRun, 'strategy'),
+      staffingMode: f.enumOf(M.AutoGenRun, 'staffingMode')
+        .refine(v => v === 'keep' || v === 'restaff', 'staffingMode must be keep or restaff')
+        .optional(),
+      saturdayMode: f.enumOf(M.AutoGenRun, 'saturdayMode').optional(),
+      conditions: z.array(f.enumOf(M.AutoGenRun, 'conditions.$')).max(64).optional(),
+      timeBudget: f.enumOf(M.AutoGenRun, 'timeBudget').optional(),
+      subjectSetConfirmed: z.boolean().optional()
+    }).strict()
+  },
+  'POST /runs': {
+    body: z.object({
+      workspaceId: f.ref,
+      scope: f.enumOf(M.AutoGenRun, 'scope'),
+      targetClassId: f.ref.nullable().optional(),
+      strategy: f.enumOf(M.AutoGenRun, 'strategy'),
+      staffingMode: f.enumOf(M.AutoGenRun, 'staffingMode')
+        .refine(v => v === 'keep' || v === 'restaff', 'staffingMode must be keep or restaff')
+        .optional(),
+      saturdayMode: f.enumOf(M.AutoGenRun, 'saturdayMode').optional(),
+      conditions: z.array(f.enumOf(M.AutoGenRun, 'conditions.$')).max(64).optional(),
+      timeBudget: f.enumOf(M.AutoGenRun, 'timeBudget').optional(),
+      subjectSetConfirmed: z.boolean().optional(),
+      seed: z.coerce.number().int().min(0).max(2147483647).optional()
+    }).strict()
+  },
+  'GET /runs': {
+    query: z.object({
+      workspaceId: f.ref.optional(),
+      status: optText(32, 'status').optional(),
+      q: f.search.optional(),
+      limit: f.limit.optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'GET /draft-workspaces': {
+    query: z.object({
+      workspaceId: f.ref.optional(),
+      includeArchived: z.enum(['true', 'false']).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'POST /runs/:runId/ensure-workspaces': {
+    params: z.object({ runId: f.ref }).strict(),
+    body: z.object({}).strict()
+  },
+  'POST /draft-workspaces/:workspaceId/archive': {
+    params: z.object({ workspaceId: f.ref }).strict(),
+    body: z.object({}).strict()
+  },
+  'GET /runs/:runId': {
+    params: z.object({ runId: f.ref }).strict(),
+    query: z.object({ _t: optCacheBuster }).strict()
+  },
+  'POST /runs/:runId/stop': {
+    params: z.object({ runId: f.ref }).strict(),
+    body: z.object({}).strict()
+  },
+  'POST /runs/:runId/validate-selection': {
+    params: z.object({ runId: f.ref }).strict(),
+    body: z.object({
+      selections: z.array(z.object({
+        classId: f.ref,
+        option: z.union([z.literal(1), z.literal(2)])
+      }).strict()).min(1).max(100)
+    }).strict()
+  },
+  'POST /runs/:runId/apply': {
+    params: z.object({ runId: f.ref }).strict(),
+    body: z.object({
+      selections: z.array(z.object({
+        classId: f.ref,
+        option: z.union([z.literal(1), z.literal(2)])
+      }).strict()).min(1).max(100),
+      confirmMixedClashes: z.boolean().optional(),
+      replace: z.boolean().optional(),
+      confirmReplaceEdits: z.boolean().optional(),
+      label: optText(120, 'label').optional()
+    }).strict()
+  }
+};

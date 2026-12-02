@@ -1,20 +1,25 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
 const { authMiddleware, requirePage } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/year.schema');
 const { logAction } = require('../utils/logAction');
 const { invalidateSettingsCache } = require('../utils/settingsCache');
 const { normalizeYearRange, isValidYearRange, toBatchTrackId } = require('../utils/yearFormat');
 
 // GET /api/year - Get all academic years
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     res.json(await M.Year.find().sort({ createdAt: -1 }));
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // GET /api/year/current - Get current academic year
-router.get('/current', authMiddleware, async (req, res) => {
+router.get('/current', authMiddleware, validate(S['GET /current']), asyncHandler(async (req, res, next) => {
   try {
     let currentYear = await M.Year.findOne({ isCurrent: true });
     if (!currentYear) {
@@ -29,11 +34,11 @@ router.get('/current', authMiddleware, async (req, res) => {
     }
     const curYear = new Date().getFullYear();
     res.json(`${curYear}-${curYear + 1}`);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // GET /api/year/batches - Get list of available batches
-router.get('/batches', authMiddleware, async (req, res) => {
+router.get('/batches', authMiddleware, validate(S['GET /batches']), asyncHandler(async (req, res, next) => {
   try {
     const batchSet = new Set();
     const currentYear = await M.Year.findOne({ isCurrent: true });
@@ -82,11 +87,11 @@ router.get('/batches', authMiddleware, async (req, res) => {
 
     const sortedBatches = Array.from(batchSet).filter(b => isValidYearRange(b)).sort().reverse();
     res.json(sortedBatches);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // GET /api/year/batch/:batchTrackId - Get currentYear and currentSem for a batchTrackId
-router.get('/batch/:batchTrackId', authMiddleware, async (req, res) => {
+router.get('/batch/:batchTrackId', authMiddleware, validate(S['GET /batch/:batchTrackId']), asyncHandler(async (req, res, next) => {
   try {
     const rawParam = req.params.batchTrackId;
     const normParam = normalizeYearRange(rawParam);
@@ -122,11 +127,11 @@ router.get('/batch/:batchTrackId', authMiddleware, async (req, res) => {
       currentSem: batch.currentSem,
       academicYear: normalizeYearRange(year.academicYear)
     });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // GET /api/year/regulations - Get list of curriculum regulations
-router.get('/regulations', authMiddleware, async (req, res) => {
+router.get('/regulations', authMiddleware, validate(S['GET /regulations']), asyncHandler(async (req, res, next) => {
   try {
     const acadSetting = await M.Settings.findOne({ key: 'academic' }).lean();
     const globalMinAtt = Number(acadSetting?.value?.minAttendance) || 75;
@@ -161,11 +166,11 @@ router.get('/regulations', authMiddleware, async (req, res) => {
     });
 
     res.json(mergedRegs);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // POST /api/year/regulations - Add or update a curriculum regulation
-router.post('/regulations', authMiddleware, requirePage('manage', 'create', { tab: 'years' }), async (req, res) => {
+router.post('/regulations', authMiddleware, requirePage('manage', 'create', { tab: 'years' }), validate(S['POST /regulations']), asyncHandler(async (req, res, next) => {
   try {
     const { code, name, year, isDefault, minAttendance } = req.body;
     if (!code) return res.status(400).json({ error: 'Regulation code is required (e.g. 2021, 2025)' });
@@ -213,11 +218,11 @@ router.post('/regulations', authMiddleware, requirePage('manage', 'create', { ta
       'Regulation Saved', regDoc.name, 'year', 'info', req.ip, req.user.sessionId
     );
     res.json({ ok: true, data: targetYear.regulations });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // DELETE /api/year/regulations/:code - Remove a curriculum regulation
-router.delete('/regulations/:code', authMiddleware, requirePage('manage', 'delete', { tab: 'years' }), async (req, res) => {
+router.delete('/regulations/:code', authMiddleware, requirePage('manage', 'delete', { tab: 'years' }), validate(S['DELETE /regulations/:code']), asyncHandler(async (req, res, next) => {
   try {
     const code = req.params.code;
     let targetYear = await M.Year.findOne({ isCurrent: true });
@@ -249,20 +254,20 @@ router.delete('/regulations/:code', authMiddleware, requirePage('manage', 'delet
       'Regulation Deleted', code, 'year', 'warning', req.ip, req.user.sessionId
     );
     res.json({ ok: true, deleted: code });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // GET /api/year/:id - Get specific year by ID
-router.get('/:id', authMiddleware, async (req, res) => {
+router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (req, res, next) => {
   try {
     const year = await M.Year.findById(req.params.id);
     if (!year) return res.status(404).json({ error: 'Academic year not found' });
     res.json(year);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // POST /api/year - Create new academic year
-router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'years' }), async (req, res) => {
+router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'years' }), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     const { academicYear, batches, semesterDates, regulations, isCurrent } = req.body;
 
@@ -326,12 +331,12 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'years' 
     res.status(201).json(year);
   } catch (err) {
     if (err.code === 11000) return res.status(400).json({ error: 'Academic year already exists' });
-    res.status(400).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // PUT /api/year/:id - Update academic year (including batch progress)
-router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'years' }), async (req, res) => {
+router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'years' }), validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
   try {
     const { academicYear, batches, semesterDates, regulations, isCurrent } = req.body;
     const existingYear = await M.Year.findById(req.params.id);
@@ -422,11 +427,11 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'years' 
       }
     );
     res.json(updatedYear);
-  } catch (err) { res.status(400).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // DELETE /api/year/:id - Delete academic year
-router.delete('/:id', authMiddleware, requirePage('manage', 'delete', { tab: 'years' }), async (req, res) => {
+router.delete('/:id', authMiddleware, requirePage('manage', 'delete', { tab: 'years' }), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
   try {
     const year = await M.Year.findById(req.params.id).lean();
     if (!year) return res.status(404).json({ error: 'Academic year not found' });
@@ -458,7 +463,7 @@ router.delete('/:id', authMiddleware, requirePage('manage', 'delete', { tab: 'ye
       }
     );
     res.json({ deleted: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 module.exports = router;

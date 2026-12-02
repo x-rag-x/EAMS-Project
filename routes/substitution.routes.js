@@ -1,9 +1,16 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
+const { sendNotice } = require('../services/notify/legacy');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/substitution.schema');
 const { isSudoAdmin } = require('../utils/access');
+const { isFacultyLeaveOwner, matchesUserDept } = require('../utils/leaveAuth');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { getFreeTeachers } = require('../utils/freeTeachers');
@@ -13,7 +20,7 @@ const { todayInInstitutionTz } = require('../utils/institutionTime');
  * GET /api/substitution/free-teachers
  * Search and rank available teachers for a specific date and period
  */
-router.get('/free-teachers', authMiddleware, async (req, res) => {
+router.get('/free-teachers', authMiddleware, validate(S['GET /free-teachers']), asyncHandler(async (req, res, next) => {
   try {
     const dateStr = sanitizeToString(req.query.date);
     const periodNumber = Number(req.query.period);
@@ -45,15 +52,15 @@ router.get('/free-teachers', authMiddleware, async (req, res) => {
     res.json({ ok: true, candidates });
   } catch (err) {
     console.error('Free teachers search error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/substitution/direct-assign
  * HOD, Acting HOD, Dept TT Coordinator direct assignment of a substitute
  */
-router.post('/direct-assign', authMiddleware, async (req, res) => {
+router.post('/direct-assign', authMiddleware, validate(S['POST /direct-assign']), asyncHandler(async (req, res, next) => {
   try {
     const { leaveId, slotId, substituteTrackId, reason } = req.body;
     if (!leaveId || !substituteTrackId) {
@@ -69,16 +76,20 @@ router.post('/direct-assign', authMiddleware, async (req, res) => {
 
     // Also check Acting HOD
     let isActingHod = false;
+    let actingDeptCodes = [];
     if (!isHodOrAdmin && req.user.trackId) {
       const today = await todayInInstitutionTz();
-      const actingRole = await M.ActingRole.findOne({
+      const actingRoles = await M.ActingRole.find({
         holderTrackId: req.user.trackId,
         role: 'hod',
         status: { $in: ['active', 'pending'] },
         from: { $lte: today },
         to: { $gte: today }
       }).lean();
-      if (actingRole) isActingHod = true;
+      if (actingRoles && actingRoles.length > 0) {
+        isActingHod = true;
+        actingDeptCodes = actingRoles.map(a => String(a.deptCode || '').trim().toUpperCase()).filter(Boolean);
+      }
     }
 
     if (!isHodOrAdmin && !isActingHod) {
@@ -96,6 +107,25 @@ router.post('/direct-assign', authMiddleware, async (req, res) => {
       return res.status(404).json({ error: 'Faculty leave request not found' });
     }
 
+    // B9: Reject direct-assign on rejected/cancelled/withdrawn/draft leaves, own leave, or cross-department leave
+    const leaveStatusLower = String(leaveReq.status || '').trim().toLowerCase();
+    if (['rejected', 'cancelled', 'withdrawn', 'draft'].includes(leaveStatusLower)) {
+      return res.status(400).json({ error: `Cannot assign substitute for a ${leaveReq.status} leave request` });
+    }
+
+    if (isFacultyLeaveOwner(leaveReq, req.user)) {
+      return res.status(403).json({ error: 'Cannot assign substitutes for your own leave request' });
+    }
+
+    const isInstPriv = isSudoAdmin(req.user) || req.user.isPrincipal === true || req.user.role === 'principal' || req.user.role === 'sudo';
+    if (!isInstPriv) {
+      const leaveDeptCode = String(leaveReq.deptCode || '').trim().toUpperCase();
+      const deptMatch = matchesUserDept(req.user, leaveReq) || (leaveDeptCode && actingDeptCodes.includes(leaveDeptCode));
+      if (!deptMatch) {
+        return res.status(403).json({ error: 'Access denied: Cannot direct-assign substitute for another department leave request' });
+      }
+    }
+
     const subTeacher = await M.Teacher.findOne({
       $or: [
         { trackId: substituteTrackId },
@@ -105,6 +135,14 @@ router.post('/direct-assign', authMiddleware, async (req, res) => {
 
     if (!subTeacher) {
       return res.status(404).json({ error: 'Substitute teacher not found' });
+    }
+
+    if (
+      (req.user.trackId && subTeacher.trackId && subTeacher.trackId === req.user.trackId) ||
+      (req.user._id && subTeacher._id && String(subTeacher._id) === String(req.user._id)) ||
+      isFacultyLeaveOwner(leaveReq, subTeacher)
+    ) {
+      return res.status(403).json({ error: 'Cannot self-assign yourself or the requesting teacher as substitute' });
     }
 
     // Find target substitution slot
@@ -150,7 +188,7 @@ router.post('/direct-assign', authMiddleware, async (req, res) => {
     await leaveReq.save();
 
     // Notify substitute teacher
-    await M.Notification.create({
+    await sendNotice('sub.assigned', {
       type: 'substitution-assigned',
       from: req.user.fullName || req.user.name,
       fromRole: 'hod',
@@ -158,7 +196,7 @@ router.post('/direct-assign', authMiddleware, async (req, res) => {
       message: `You have been assigned as substitute for ${leaveReq.teacherName} (Period ${slot.periodNumber}, ${slot.date}) by HOD.`,
       priority: 'Normal',
       time: new Date()
-    }).catch(() => {});
+    }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'substitution-assigned', err.name));
 
     await logAction(
       req.user.trackId || req.user._id,
@@ -181,15 +219,15 @@ router.post('/direct-assign', authMiddleware, async (req, res) => {
     res.json({ ok: true, message: 'Substitute assigned successfully', slot, leaveRequest: leaveReq });
   } catch (err) {
     console.error('Direct assign substitution error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/substitution/:id/accept or POST /api/substitution/accept
  * Substitute faculty accepts requested slot
  */
-router.post(['/:id/accept', '/accept'], authMiddleware, async (req, res) => {
+const handleAcceptSubstitution = asyncHandler(async (req, res, next) => {
   try {
     const targetId = req.params.id || req.body.slotId || req.body.leaveId;
     const leaveId = req.body.leaveId;
@@ -238,9 +276,13 @@ router.post(['/:id/accept', '/accept'], authMiddleware, async (req, res) => {
       return res.status(404).json({ error: 'Substitution request not found' });
     }
 
-    // Verify authorized user
-    if (slot.substituteTeacherTrackId !== req.user.trackId && !req.user.isAdmin) {
+    // Verify authorized user (strictly the designated substitute teacher; B9)
+    if (!req.user.trackId || slot.substituteTeacherTrackId !== req.user.trackId) {
       return res.status(403).json({ error: 'Unauthorized: You are not the requested substitute' });
+    }
+    const acceptLeaveStatus = String(leaveReq.status || '').trim().toLowerCase();
+    if (['rejected', 'cancelled', 'withdrawn', 'draft'].includes(acceptLeaveStatus)) {
+      return res.status(400).json({ error: `Cannot accept substitution for a ${leaveReq.status} leave request` });
     }
 
     slot.status = 'accepted';
@@ -257,8 +299,21 @@ router.post(['/:id/accept', '/accept'], authMiddleware, async (req, res) => {
 
     await leaveReq.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.fullName || req.user.name || 'Teacher',
+      req.user.role || 'teacher',
+      'Substitution Accepted',
+      `Accepted substitution for ${leaveReq.teacherName} on ${slot.date} P${slot.periodNumber}`,
+      'attendance',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { leaveId: leaveReq._id, slotId: slot._id, date: slot.date, periodNumber: slot.periodNumber }
+    );
+
     // Notify requesting teacher
-    await M.Notification.create({
+    await sendNotice('sub.accepted', {
       type: 'substitution-accepted',
       from: req.user.fullName || req.user.name,
       fromRole: 'teacher',
@@ -266,20 +321,23 @@ router.post(['/:id/accept', '/accept'], authMiddleware, async (req, res) => {
       message: `${req.user.fullName || req.user.name} ACCEPTED your substitution request for ${slot.date} (Period ${slot.periodNumber}).`,
       priority: 'Normal',
       time: new Date()
-    }).catch(() => {});
+    }, { reason: 'own_request' }).catch(err => console.warn('[notify] failed', 'substitution-accepted', err.name));
 
     res.json({ ok: true, message: 'Substitution accepted', slot });
   } catch (err) {
     console.error('Accept substitution error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
 });
+
+router.post('/:id/accept', authMiddleware, validate(S['POST /:id/accept']), handleAcceptSubstitution);
+router.post('/accept', authMiddleware, validate(S['POST /accept']), handleAcceptSubstitution);
 
 /**
  * POST /api/substitution/:id/reject or POST /api/substitution/reject
  * Substitute faculty rejects requested slot with mandatory reason
  */
-router.post(['/:id/reject', '/reject'], authMiddleware, async (req, res) => {
+const handleRejectSubstitution = asyncHandler(async (req, res, next) => {
   try {
     const targetId = req.params.id || req.body.slotId || req.body.leaveId;
     const leaveId = req.body.leaveId;
@@ -321,9 +379,13 @@ router.post(['/:id/reject', '/reject'], authMiddleware, async (req, res) => {
       return res.status(404).json({ error: 'Substitution request not found' });
     }
 
-    // Verify authorized user
-    if (slot.substituteTeacherTrackId !== req.user.trackId && !req.user.isAdmin) {
+    // Verify authorized user (strictly the designated substitute teacher; B9)
+    if (!req.user.trackId || slot.substituteTeacherTrackId !== req.user.trackId) {
       return res.status(403).json({ error: 'Unauthorized: You are not the requested substitute' });
+    }
+    const rejectLeaveStatus = String(leaveReq.status || '').trim().toLowerCase();
+    if (['rejected', 'cancelled', 'withdrawn', 'draft'].includes(rejectLeaveStatus)) {
+      return res.status(400).json({ error: `Cannot reject substitution for a ${leaveReq.status} leave request` });
     }
 
     slot.status = 'rejected';
@@ -341,8 +403,21 @@ router.post(['/:id/reject', '/reject'], authMiddleware, async (req, res) => {
 
     await leaveReq.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.fullName || req.user.name || 'Teacher',
+      req.user.role || 'teacher',
+      'Substitution Rejected',
+      `Rejected substitution for ${leaveReq.teacherName} on ${slot.date} P${slot.periodNumber}: ${reason.trim()}`,
+      'attendance',
+      'warning',
+      req.ip,
+      req.user.sessionId,
+      { leaveId: leaveReq._id, slotId: slot._id, date: slot.date, periodNumber: slot.periodNumber }
+    );
+
     // Notify requesting teacher
-    await M.Notification.create({
+    await sendNotice('sub.declined', {
       type: 'substitution-rejected',
       from: req.user.fullName || req.user.name,
       fromRole: 'teacher',
@@ -350,20 +425,23 @@ router.post(['/:id/reject', '/reject'], authMiddleware, async (req, res) => {
       message: `${req.user.fullName || req.user.name} DECLINED your substitution request for ${slot.date} (Period ${slot.periodNumber}): "${reason.trim()}". Please request another teacher.`,
       priority: 'Normal',
       time: new Date()
-    }).catch(() => {});
+    }, { reason: 'own_request' }).catch(err => console.warn('[notify] failed', 'substitution-rejected', err.name));
 
     res.json({ ok: true, message: 'Substitution rejected', slot });
   } catch (err) {
     console.error('Reject substitution error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
 });
+
+router.post('/:id/reject', authMiddleware, validate(S['POST /:id/reject']), handleRejectSubstitution);
+router.post('/reject', authMiddleware, validate(S['POST /reject']), handleRejectSubstitution);
 
 /**
  * GET /api/substitution/mine
  * List substitution requests and assignments for the logged-in teacher
  */
-router.get('/mine', authMiddleware, async (req, res) => {
+router.get('/mine', authMiddleware, validate(S['GET /mine']), asyncHandler(async (req, res, next) => {
   try {
     const trackId = req.user.trackId;
     if (!trackId) {
@@ -409,8 +487,8 @@ router.get('/mine', authMiddleware, async (req, res) => {
     res.json({ ok: true, substitutions: mySubstitutions });
   } catch (err) {
     console.error('Get my substitutions error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

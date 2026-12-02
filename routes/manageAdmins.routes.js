@@ -6,10 +6,16 @@
  */
 
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
 const { authMiddleware, requirePage, isSudo, assertInScope, scopeFilter } = require('../middleware/auth');
+const { isSudoAdmin, isSuperAdmin, isPrincipalUser } = require('../utils/access');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/manageAdmins.schema');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToObjectId } = require('../utils/sanitizeQuery');
 const { parseAllowedTabs } = require('../config/pageRegistry');
@@ -19,7 +25,7 @@ const { assertNotLastSudoAdmin } = require('../utils/adminGuards');
  * GET /api/manage-admins
  * Returns all teachers who have access to the Manage portal
  */
-router.get('/', authMiddleware, requirePage('manage', 'view', { tab: 'settings' }), async (req, res) => {
+router.get('/', authMiddleware, requirePage('manage', 'view', { tab: 'settings' }), validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const teachers = await M.Teacher.find({
       $or: [
@@ -89,15 +95,15 @@ router.get('/', authMiddleware, requirePage('manage', 'view', { tab: 'settings' 
     res.json(result);
   } catch (err) {
     console.error('[GET /api/manage-admins error]:', err);
-    res.status(500).json({ error: 'Failed to fetch manage portal admins', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/manage-admins
  * Grant Manage portal access to a teacher
  */
-router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'settings' }), async (req, res) => {
+router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'settings' }), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     const { teacherId, permissions } = req.body;
     const tId = sanitizeToObjectId(teacherId);
@@ -114,15 +120,54 @@ router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'settings'
       return res.status(403).json({ error: 'Access denied: faculty member is outside your department scope' });
     }
 
-    const selectedPerms = Array.isArray(permissions) && permissions.length > 0
-      ? permissions.filter(p => ['calendar', 'exam', 'attendance', 'settings'].includes(p))
-      : ['calendar', 'exam', 'attendance', 'settings'];
+    if (
+      String(teacher._id) === String(req.user._id) ||
+      (req.user.trackId && teacher.trackId && String(teacher.trackId) === String(req.user.trackId))
+    ) {
+      return res.status(403).json({ error: 'Access denied: cannot grant or elevate your own Manage portal access' });
+    }
+
+    const isCallerSudo = isSudo(req) || isSudoAdmin(req.user);
+    if (!isCallerSudo && (isSudoAdmin(teacher) || isSuperAdmin(teacher) || isPrincipalUser(teacher))) {
+      return res.status(403).json({ error: 'Access denied: cannot modify protected administrator privileges' });
+    }
+
+    const allManageTabs = ['calendar', 'exam', 'attendance', 'settings'];
+    const requestedPerms = Array.isArray(permissions) && permissions.length > 0
+      ? permissions.filter(p => allManageTabs.includes(p))
+      : allManageTabs;
+
+    let selectedPerms = requestedPerms;
+    let grantedActions = ['view', 'create', 'edit'];
+
+    if (!isCallerSudo) {
+      const callerManage = req.access?.pages?.manage;
+      if (!callerManage) {
+        return res.status(403).json({ error: 'Access denied: manage portal right required' });
+      }
+      const callerActions = Array.isArray(callerManage.actions) ? callerManage.actions : [];
+      const callerTabs = Array.isArray(callerManage.allowedTabs) ? callerManage.allowedTabs : [];
+      const callerHasAllTabs = callerTabs.includes('*') || allManageTabs.every(t => callerTabs.includes(t));
+
+      if (!callerHasAllTabs) {
+        const unauthorizedTab = requestedPerms.find(p => !callerTabs.includes(p));
+        if (Array.isArray(permissions) && permissions.length > 0 && unauthorizedTab) {
+          return res.status(403).json({ error: `Privilege ceiling exceeded: tab '${unauthorizedTab}' not held` });
+        }
+        selectedPerms = requestedPerms.filter(p => callerTabs.includes(p));
+      }
+      if (selectedPerms.length === 0) {
+        return res.status(403).json({ error: 'Privilege ceiling exceeded: no delegable manage tabs held' });
+      }
+      if (!callerActions.includes('*')) {
+        grantedActions = grantedActions.filter(a => callerActions.includes(a));
+      }
+      if (grantedActions.length === 0) grantedActions = ['view'];
+    }
 
     const grantId = new mongoose.Types.ObjectId();
-    const isAll = selectedPerms.length === 4;
-    const moduleRule = isAll ? '*' : selectedPerms.join(',');
-
-    const isCallerSudo = isSudo(req);
+    const isAll = selectedPerms.length === allManageTabs.length && isCallerSudo;
+    const moduleRule = isAll ? '*' : selectedPerms.map(t => `+${t}`).join(',');
 
     const newGrant = {
       _id: grantId,
@@ -131,10 +176,10 @@ router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'settings'
       scope: isCallerSudo ? 'institution' : 'department',
       deptId: teacher.deptId || null,
       dept: teacher.department || '',
-      actions: ['view', 'create', 'edit'],
+      actions: grantedActions,
       allowedTabs: selectedPerms,
       tabActions: selectedPerms.reduce((acc, tab) => {
-        acc[tab] = ['view', 'create', 'edit'];
+        acc[tab] = [...grantedActions];
         return acc;
       }, {}),
       enabled: true,
@@ -184,15 +229,15 @@ router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'settings'
     });
   } catch (err) {
     console.error('[POST /api/manage-admins error]:', err);
-    res.status(500).json({ error: 'Failed to grant manage portal access', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * DELETE /api/manage-admins/:id
  * Revoke Manage portal access from a teacher or grant
  */
-router.delete('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'settings' }), async (req, res) => {
+router.delete('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'settings' }), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
   try {
     const idStr = String(req.params.id);
     let teacher = null;
@@ -222,7 +267,7 @@ router.delete('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'sett
     if (isTargetSudo) {
       const lastCheck = await assertNotLastSudoAdmin(teacher._id);
       if (!lastCheck.allowed) {
-        return res.status(400).json({ error: `Cannot revoke: ${lastCheck.reason || 'Cannot remove last sudo admin'}` });
+        return res.status(400).json({ error: `Cannot revoke: ${lastCheck.error || lastCheck.reason || 'Cannot remove last sudo admin'}` });
       }
       if (!isSudo(req)) {
         return res.status(403).json({ error: 'Only Sudo Admin can revoke full administrator privileges' });
@@ -265,8 +310,8 @@ router.delete('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'sett
     });
   } catch (err) {
     console.error('[DELETE /api/manage-admins error]:', err);
-    res.status(500).json({ error: 'Failed to revoke manage portal access', details: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

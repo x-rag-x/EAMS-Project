@@ -7,7 +7,7 @@ const FacultyLeavePolicySchema = new mongoose.Schema({
     unique: true,
     uppercase: true,
     trim: true,
-    index: true
+    index: true, maxlength: 64, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/
   },
   deptId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -55,15 +55,15 @@ const FacultyLeavePolicySchema = new mongoose.Schema({
     default: 1
   },
   revisedBy: {
-    trackId: { type: String, default: '' },
-    name: { type: String, default: '' },
-    role: { type: String, default: '' }
+    trackId: { type: String, default: '', maxlength: 64, trim: true },
+    name: { type: String, default: '', maxlength: 120, trim: true },
+    role: { type: String, default: '', maxlength: 64, trim: true }
   },
   revisedAt: {
     type: Date,
     default: Date.now
   },
-  history: [{
+  history: { type: [{
     revision: Number,
     annualLeaveQuota: Number,
     allowances: {
@@ -78,13 +78,13 @@ const FacultyLeavePolicySchema = new mongoose.Schema({
     allowPeriodLeave: Boolean,
     autoEscalatePrincipal: Boolean,
     revisedBy: {
-      trackId: String,
-      name: String,
-      role: String
+      trackId: { type: String, maxlength: 64, trim: true },
+      name: { type: String, maxlength: 120, trim: true },
+      role: { type: String, maxlength: 64, trim: true }
     },
     revisedAt: { type: Date, default: Date.now },
-    reason: { type: String, default: '' }
-  }]
+    reason: { type: String, default: '', maxlength: 500, trim: true }
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'history exceeds max length 2000' } }
 }, { timestamps: true });
 
 const FacultyLeavePolicyModel = mongoose.models.FacultyLeavePolicy || mongoose.model('FacultyLeavePolicy', FacultyLeavePolicySchema);

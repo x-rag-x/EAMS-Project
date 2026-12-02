@@ -81,7 +81,119 @@ async function verifyCampusGeofence({ lat, lng, geoStatus = null, customGeofence
   };
 }
 
+/**
+ * Verify attendance geolocation requirements:
+ * 1) Require finite GPS coordinates and reject Null Island (0, 0) when enforced.
+ * 2) Enforce maxAccuracyM when accuracy is supplied.
+ * 3) Enforce campus geofence (via controller.campusGeofence setting).
+ * 4) Enforce classroom radius against session coordinates when available.
+ * @returns {Promise<{ ok: boolean, status?: number, isClassroomRadiusOk: boolean, isCampusGeofenceOk: boolean, locationOk: boolean, distanceM?: number|null, radiusM?: number, reason?: string }>}
+ */
+async function verifyAttendanceGeofence({ latitude, longitude, accuracy, session = null, attSettings = null }) {
+  const settings = attSettings || await getSettings(['attendance']).then(s => s?.attendance || {}).catch(() => ({}));
+  const enforceGeofence = settings.enforceAttendanceGeofence !== false;
+
+  if (!enforceGeofence) {
+    return {
+      ok: true,
+      isClassroomRadiusOk: true,
+      isCampusGeofenceOk: true,
+      locationOk: true,
+      distanceM: null
+    };
+  }
+
+  const hasLat = latitude !== undefined && latitude !== null && String(latitude).trim() !== '';
+  const hasLng = longitude !== undefined && longitude !== null && String(longitude).trim() !== '';
+  const latNum = hasLat ? Number(latitude) : NaN;
+  const lngNum = hasLng ? Number(longitude) : NaN;
+
+  if (!Number.isFinite(latNum) || !Number.isFinite(lngNum) || Math.abs(latNum) > 90 || Math.abs(lngNum) > 180 || (latNum === 0 && lngNum === 0)) {
+    return {
+      ok: false,
+      status: 400,
+      isClassroomRadiusOk: false,
+      isCampusGeofenceOk: false,
+      locationOk: false,
+      distanceM: null,
+      reason: 'Valid device geolocation (latitude and longitude) is required for attendance'
+    };
+  }
+
+  const maxAccuracyM = Number(settings.attendanceMaxAccuracyM) || 100;
+  if (accuracy !== undefined && accuracy !== null && String(accuracy).trim() !== '') {
+    const accNum = Number(accuracy);
+    if (!Number.isFinite(accNum) || accNum < 0 || accNum > maxAccuracyM) {
+      return {
+        ok: false,
+        status: 403,
+        isClassroomRadiusOk: false,
+        isCampusGeofenceOk: false,
+        locationOk: false,
+        distanceM: null,
+        reason: `Device GPS accuracy too low (${Number.isFinite(accNum) ? Math.round(accNum) : 'invalid'}m, max allowed: ${maxAccuracyM}m)`
+      };
+    }
+  }
+
+  const campusGeo = await verifyCampusGeofence({ lat: latNum, lng: lngNum });
+  if (!campusGeo.inside && !campusGeo.unconfigured) {
+    return {
+      ok: false,
+      status: 403,
+      isClassroomRadiusOk: false,
+      isCampusGeofenceOk: false,
+      locationOk: false,
+      distanceM: campusGeo.distanceM,
+      radiusM: campusGeo.radiusM,
+      reason: `Location outside campus geofence (${campusGeo.distanceM}m away, max allowed: ${campusGeo.radiusM}m)`
+    };
+  }
+
+  const rawSessionLat = session?.latitude ?? session?.location?.latitude ?? session?.location?.lat;
+  const rawSessionLng = session?.longitude ?? session?.location?.longitude ?? session?.location?.lng;
+  const hasSessionLat = rawSessionLat !== undefined && rawSessionLat !== null && String(rawSessionLat).trim() !== '';
+  const hasSessionLng = rawSessionLng !== undefined && rawSessionLng !== null && String(rawSessionLng).trim() !== '';
+  const sessionLat = hasSessionLat ? Number(rawSessionLat) : NaN;
+  const sessionLng = hasSessionLng ? Number(rawSessionLng) : NaN;
+
+  if (Number.isFinite(sessionLat) && Number.isFinite(sessionLng)) {
+    const maxRadiusM = Number(session?.maxRadiusMeters) || Number(settings.attendanceMaxRadiusM) || 200;
+    const distance = haversineDistanceMeters(latNum, lngNum, sessionLat, sessionLng);
+    if (!Number.isFinite(distance) || distance > maxRadiusM) {
+      return {
+        ok: false,
+        status: 403,
+        isClassroomRadiusOk: false,
+        isCampusGeofenceOk: Boolean(campusGeo.inside),
+        locationOk: false,
+        distanceM: Number.isFinite(distance) ? Math.round(distance) : null,
+        radiusM: maxRadiusM,
+        reason: `Location too far from classroom (${Number.isFinite(distance) ? Math.round(distance) : 'unknown'}m away, max allowed: ${maxRadiusM}m)`
+      };
+    }
+    return {
+      ok: true,
+      isClassroomRadiusOk: true,
+      isCampusGeofenceOk: Boolean(campusGeo.inside),
+      locationOk: true,
+      distanceM: Math.round(distance),
+      radiusM: maxRadiusM
+    };
+  }
+
+  return {
+    ok: true,
+    isClassroomRadiusOk: true,
+    isCampusGeofenceOk: Boolean(campusGeo.inside),
+    locationOk: true,
+    distanceM: campusGeo.distanceM,
+    radiusM: campusGeo.radiusM
+  };
+}
+
 module.exports = {
   haversineDistanceMeters,
-  verifyCampusGeofence
+  verifyCampusGeofence,
+  verifyAttendanceGeofence
 };

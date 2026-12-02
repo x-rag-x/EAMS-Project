@@ -38,7 +38,8 @@ function normalizeSlot(slot) {
     activityId: slot.activityId ? String(slot.activityId) : null,
     activityLabel: String(slot.activityLabel || '').trim(),
     combinedGroupId: slot.combinedGroupId ? String(slot.combinedGroupId) : null,
-    note: String(slot.note || slot.comment || '').trim()
+    // The timetable page keeps a slot's note in `state` (its `comment` field in the browser).
+    note: String(slot.note || slot.comment || slot.state || '').trim()
   };
 }
 
@@ -361,10 +362,79 @@ async function computePublishDiff(draftTemplate) {
   };
 }
 
+/**
+ * Extract ONLY changed slots (add / modify / remove) between Production and Draft grids (Rule PUB-17).
+ * Unchanged slots are excluded from the payload.
+ */
+function buildChangedSlotsPayload(prodGrid = [], draftGrid = []) {
+  const diff = diffGrids(prodGrid, draftGrid);
+  const changedSlots = [];
+
+  for (const s of (diff.added || [])) {
+    changedSlots.push({
+      op: 'add',
+      day: s.day,
+      period: Number(s.period),
+      span: Number(s.span || 1),
+      slot: s,
+      before: null,
+      changes: []
+    });
+  }
+  for (const m of (diff.modified || [])) {
+    changedSlots.push({
+      op: 'modify',
+      day: m.day,
+      period: Number(m.period),
+      span: Number(m.span || 1),
+      slot: m.after,
+      before: m.before,
+      changes: m.changes || []
+    });
+  }
+  for (const r of (diff.removed || [])) {
+    changedSlots.push({
+      op: 'remove',
+      day: r.day,
+      period: Number(r.period),
+      span: Number(r.span || 1),
+      slot: null,
+      before: r,
+      changes: []
+    });
+  }
+
+  return { changedSlots, diff };
+}
+
+/**
+ * Apply changed-slots delta onto a baseline Production grid, leaving all untouched Production slots intact (PUB-17).
+ */
+function applyChangedSlotsToGrid(baseProdGrid = [], changedSlots = []) {
+  let grid = TTBlocks.blocksOf(baseProdGrid || []);
+  for (const entry of (changedSlots || [])) {
+    if (!entry || !entry.day || !entry.period) continue;
+    const p = Number(entry.period);
+    if (entry.op === 'remove') {
+      grid = TTBlocks.removeAt(grid, entry.day, p).blocks;
+    } else if ((entry.op === 'add' || entry.op === 'modify') && entry.slot) {
+      grid = TTBlocks.removeAt(grid, entry.day, p).blocks;
+      grid = TTBlocks.place(grid, {
+        ...entry.slot,
+        day: entry.slot.day || entry.day,
+        period: entry.slot.period !== undefined && entry.slot.period !== null ? entry.slot.period : p
+      }).blocks;
+    }
+  }
+  return grid;
+}
+
 module.exports = {
   normalizeSlot,
   areSlotsEqual,
   getSlotChanges,
   diffGrids,
+  buildChangedSlotsPayload,
+  applyChangedSlotsToGrid,
   computePublishDiff
 };

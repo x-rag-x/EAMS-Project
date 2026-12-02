@@ -68,19 +68,13 @@
   async function init() {
     try {
       var res = await api('/api/devices/advisor-classes?_t=' + Date.now(), { headers: authHeaders() });
-      if (!res.ok) {
-        removeTabIfActive();
-        return;
-      }
-      var data = await res.json();
-      if (!data.ok || !Array.isArray(data.classes) || data.classes.length === 0) {
-        removeTabIfActive();
-        return;
-      }
+      var data = res.ok ? await res.json() : null;
 
-      // Teacher page only views Device Verification when registration window is opened by sudo/super admin
-      var openClasses = data.isAdmin ? data.classes : data.classes.filter(function (c) { return !!c.windowOpen; });
+      // Devices only while a registration window is open; disputes whenever the teacher advises a class.
+      var openClasses = !data || !data.ok || !Array.isArray(data.classes) ? []
+        : data.isAdmin ? data.classes : data.classes.filter(function (c) { return !!c.windowOpen; });
       if (openClasses.length === 0) {
+        if (await isClassAdvisor()) return showDisputesOnly();
         removeTabIfActive();
         return;
       }
@@ -96,7 +90,7 @@
       }
 
       // If URL explicitly requested device-verify tab, navigate now that access is validated
-      var urlParams = new URLSearchParams(window.location.search);
+      var urlParams = window.MusterRoute.legacyParams();
       if (urlParams.get('tab') === 'device-verify' && typeof window.nav === 'function') {
         var page = document.getElementById('pg-device-verify');
         if (page && !page.classList.contains('act')) {
@@ -368,7 +362,7 @@
         </div>
 
         <div style="font-size:12.5px;color:var(--td);line-height:1.5;margin-bottom:16px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px;">
-          <b>Step 1:</b> Student opens EAMS login on their phone, types username <b>${escapeHtml(data.username)}</b>, and enters the 12-char code above as password.<br>
+          <b>Step 1:</b> Student opens Muster login on their phone, types username <b>${escapeHtml(data.username)}</b>, and enters the 12-char code above as password.<br>
           <b>Step 2:</b> Once claimed, a 6-digit code will appear on their phone screen. Enter it below to trust the phone.
         </div>
 
@@ -491,12 +485,94 @@
       if (dispTab) dispTab.style.display = 'block';
       if (btnDev) { btnDev.className = 'btn-sm btn-out'; }
       if (btnDisp) { btnDisp.className = 'btn-sm btn-pri'; }
+      loadDisputable();
       loadDisputesQueue();
     } else {
       if (devTab) devTab.style.display = 'block';
       if (dispTab) dispTab.style.display = 'none';
       if (btnDev) { btnDev.className = 'btn-sm btn-pri'; }
       if (btnDisp) { btnDisp.className = 'btn-sm btn-out'; }
+    }
+  }
+
+  /* ── The class advisor raises disputes for students ── */
+  var disputable = [];
+
+  async function loadDisputable() {
+    try {
+      var res = await api('/api/trust/disputable?_t=' + Date.now(), { headers: authHeaders() });
+      var data = res.ok ? await res.json() : null;
+      disputable = (data && data.data) || [];
+      var bar = document.getElementById('dv-raise-bar');
+      if (bar) bar.style.display = data && data.isAdvisor ? 'flex' : 'none';
+      return data;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function isClassAdvisor() {
+    var data = await loadDisputable();
+    return Boolean(data && data.isAdvisor);
+  }
+
+  function showDisputesOnly() {
+    hasAccessToDeviceVerify = true;
+    var navBtn = document.getElementById('sn-device-verify');
+    if (navBtn) navBtn.style.display = 'flex';
+    ['dv-btn-subtab-devices', 'dv-window-badge'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    });
+    switchSubtab('disputes');
+    if (window.MusterRoute.legacyParams().get('tab') === 'device-verify' && typeof window.nav === 'function') {
+      window.nav('device-verify');
+    }
+  }
+
+  async function openRaiseModal() {
+    var modal = document.getElementById('dv-dispute-modal');
+    var body = document.getElementById('dv-dispute-modal-body');
+    if (!modal || !body) return;
+    await loadDisputable();
+
+    var head = '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;">'
+      + '<div style="font-size:16px;font-weight:800;color:var(--td);">Raise a dispute for a student</div>'
+      + '<button class="modal-close" onclick="DeviceVerificationAdvisor.closeDisputeModal()" style="border:none;background:none;cursor:pointer;font-size:18px;">✕</button></div>';
+    var options = disputable.map(function (e) {
+      var label = [e.studentName, e.regNo, d_type(e.type).replace(/_/g, ' ').toLowerCase(), e.delta + ' pts', new Date(e.at).toLocaleDateString()].join(' · ');
+      return '<option value="' + escapeHtml(e.eventId) + '">' + escapeHtml(label) + '</option>';
+    }).join('');
+
+    body.innerHTML = head + (disputable.length
+      ? '<div class="fg" style="margin-bottom:12px;"><label class="fl">Penalty</label><select class="fc2" id="dv-raise-event" style="width:100%;">' + options + '</select></div>'
+        + '<div class="fg" style="margin-bottom:14px;"><label class="fl">Why it should be reviewed <span style="color:#ef4444;">*</span></label>'
+        + '<textarea class="fc2" id="dv-raise-reason" rows="4" maxlength="500" style="width:100%;" placeholder="At least 10 characters. It goes to the department admin with the frozen evidence."></textarea></div>'
+        + '<button class="btn-pri" id="dv-raise-submit" style="width:100%;" onclick="DeviceVerificationAdvisor.submitRaise()">Raise dispute</button>'
+      : '<div style="font-size:12.5px;color:var(--tmu);text-align:center;padding:18px;">No recent penalties in your class can be disputed.</div>');
+    modal.style.display = 'flex';
+  }
+
+  async function submitRaise() {
+    var eventId = document.getElementById('dv-raise-event')?.value;
+    var reason = document.getElementById('dv-raise-reason')?.value?.trim() || '';
+    if (!eventId || reason.length < 10) {
+      if (typeof showToast === 'function') showToast('Write at least 10 characters', 'error');
+      return;
+    }
+    var button = document.getElementById('dv-raise-submit');
+    if (button) button.disabled = true;
+    try {
+      var res = await api('/api/trust/disputes', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ eventId: eventId, reason: reason }) });
+      var data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to raise the dispute');
+      if (typeof showToast === 'function') showToast('Dispute raised ✓', 'success');
+      closeDisputeModal();
+      await loadDisputable();
+      await loadDisputesQueue();
+    } catch (e) {
+      if (button) button.disabled = false;
+      if (typeof showToast === 'function') showToast(e.message, 'error');
     }
   }
 
@@ -526,7 +602,7 @@
     if (!tbody) return;
 
     if (!disputes || disputes.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:28px;color:var(--tdi);">No student disputes found.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:28px;color:var(--tdi);">No disputes found.</td></tr>';
       return;
     }
 
@@ -572,7 +648,7 @@
 
     // Disputed Reason Card
     html += '<div style="background:#f8fafc;border:1px solid var(--br);border-radius:10px;padding:12px;margin-bottom:14px;">'
-      + '<div style="font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Student Statement</div>'
+      + '<div style="font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">' + (dispute.advisorReview && dispute.advisorReview.note === dispute.reason ? 'Class advisor’s statement' : 'Student statement') + '</div>'
       + '<div style="font-size:13px;color:var(--td);margin-top:4px;line-height:1.45;">"' + escapeHtml(dispute.reason) + '"</div>'
       + '<div style="font-size:11px;color:#dc2626;font-weight:700;margin-top:6px;">Deduction: -' + (dispute.pointsDeducted || 0) + ' pts (' + escapeHtml(d_type(dispute.eventType)) + ')</div>'
       + '</div>';
@@ -592,7 +668,7 @@
         + '<div style="font-size:11px;font-weight:700;color:#166534;text-transform:uppercase;">Teacher Statement (' + escapeHtml(dispute.teacherInvolved.teacherName || 'Teacher') + ')</div>'
         + '<div style="font-size:12.5px;color:#14532d;margin-top:4px;">"' + escapeHtml(dispute.teacherInvolved.statement) + '"</div>'
         + '</div>';
-    } else if (dispute.teacherInvolved && ['PENDING_TEACHER', 'PENDING_ADVISOR'].includes(dispute.status)) {
+    } else if (dispute.teacherInvolved && ['PENDING_TEACHER', 'PENDING_ADVISOR', 'PENDING_ADMIN'].includes(dispute.status)) {
       html += '<div style="background:#fefce8;border:1px solid #fef08a;border-radius:10px;padding:12px;margin-bottom:14px;">'
         + '<div style="font-size:11px;font-weight:700;color:#854d0e;text-transform:uppercase;margin-bottom:6px;">Add Teacher Statement (Optional, ~50 words)</div>'
         + '<textarea id="dv-teacher-statement-input" class="fc2" rows="2" placeholder="e.g. Student arrived late / technical issue noted..." style="font-size:12px;margin-bottom:6px;width:100%;"></textarea>'
@@ -677,6 +753,8 @@
   // Export to window
   window.DeviceVerificationAdvisor = {
     init: init,
+    openRaiseModal: openRaiseModal,
+    submitRaise: submitRaise,
     hasAccess: function () { return hasAccessToDeviceVerify; },
     isWindowOpen: function () { return hasAccessToDeviceVerify; },
     removeTabIfActive: removeTabIfActive,

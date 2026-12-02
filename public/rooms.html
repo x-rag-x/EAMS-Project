@@ -4,17 +4,21 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Muster – Campus Facilities &amp; Smart Board Hub</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 
   
-  <script src="js/core/escape.js"></script>
-  <script src="js/core/icons.js"></script>
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/admin.css">
-  <link rel="stylesheet" href="css/rooms.css">
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/router.shared.js"></script>
+  <script src="/js/core/escape.js"></script>
+  <script src="/js/core/icons.js"></script>
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/admin.css">
+  <link rel="stylesheet" href="/css/rooms.css">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 
   
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
@@ -46,62 +50,60 @@
     <div class="sb-overlay" id="sb-overlay" onclick="toggleAdminSidebar()"></div>
 
     
-    <button class="sb-toggle-btn" id="sbtoggle" onclick="toggleAdminSidebar()" title="Toggle menu"><re-icon icon="x" size="16"></re-icon></button>
 
     
-    <nav class="sb" id="sidebar">
-      <div class="sb-logo">
-        <div class="sb-brand">🌿 Muster Admin</div>
-        <button class="btn-pri" onclick="refreshFacilitiesData()">Refresh</button>
+    <nav class="sb msb" id="sidebar" aria-label="Sidebar">
+      <div class="msb-head">
+        <div class="msb-brand">
+          <div class="msb-brand-row">
+            <svg class="msb-logo" viewBox="416 584 1215 961" width="34" height="27" aria-hidden="true"><polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"></polygon><polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"></polygon><path d="M576 1108.5H831M576 1300.5H831" fill="none" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"></path><path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <span class="msb-wordmark">Muster</span>
+          </div>
+          <span class="msb-sub">Facilities</span>
+        </div>
+        <span class="msb-railname msb-railname--solo" aria-hidden="true">Muster</span>
       </div>
 
-      <div class="nav-section" style="flex:1;overflow-y:auto;padding:6px 0;" id="sb-nav">
-        <div class="sb-section-label">Facilities Hub</div>
-        <button class="sb-item act" id="tab-btn-explorer" onclick="switchMainTab('explorer')">
-          <span class="sbi-ic"><re-icon icon="building"></re-icon></span>Blocks Explorer
-        </button>
-        <button class="sb-item" id="tab-btn-maintenance" onclick="switchMainTab('maintenance')">
-          <span class="sbi-ic"><re-icon icon="sledgehammer"></re-icon></span>Maintenance Blocks
-        </button>
-        <button class="sb-item" id="tab-btn-boards" onclick="switchMainTab('boards')">
-          <span class="sbi-ic"><re-icon icon="tv"></re-icon></span>Smart Board Center
-        </button>
-        <button class="sb-item" id="tab-btn-audit" onclick="switchMainTab('audit')">
-          <span class="sbi-ic"><re-icon icon="clipboard-list"></re-icon></span>Facility Audit Trail
-        </button>
+      <nav class="msb-nav" id="sb-nav" aria-label="Facilities sections">
+        <div class="msb-track">
+        <span class="msb-pill msb-pill--off" aria-hidden="true"></span>
+        <div class="msb-sec"><span class="msb-sec-text">Facilities Hub</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item act msb-item" id="tab-btn-explorer" onclick="switchMainTab('explorer')" type="button">
+            <span class="msb-ico"><re-icon icon="building"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Blocks Explorer</span></span>
+          </button>
+          <button class="sb-item msb-item" id="tab-btn-maintenance" onclick="switchMainTab('maintenance')" type="button">
+            <span class="msb-ico"><re-icon icon="sledgehammer"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Maintenance Blocks</span></span>
+          </button>
+          <button class="sb-item msb-item" id="tab-btn-boards" onclick="switchMainTab('boards')" type="button">
+            <span class="msb-ico"><re-icon icon="tv"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Smart Board Center</span></span>
+          </button>
+          <button class="sb-item msb-item" id="tab-btn-audit" onclick="switchMainTab('audit')" type="button">
+            <span class="msb-ico"><re-icon icon="clipboard-list"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Facility Audit Trail</span></span>
+          </button>
+        </div>
+        </div>
+      </nav>
 
-        <div class="sb-section-label" style="margin-top:16px;">Navigation</div>
-        <button class="sb-item" onclick="location.href='admin.html'">
-          <span class="sbi-ic"><re-icon icon="building2"></re-icon></span>Admin Dashboard
-        </button>
-        <button class="sb-item" onclick="location.href='timetable.html'">
-          <span class="sbi-ic"><re-icon icon="calendar-days"></re-icon></span>Timetable Workspace
-        </button>
-        <button class="sb-item" onclick="location.href='board.html'">
-          <span class="sbi-ic"><re-icon icon="tv"></re-icon></span>Smart Board Kiosk
-        </button>
-        <button class="sb-item" onclick="location.href='manage.html'">
-          <span class="sbi-ic"><re-icon icon="upload"></re-icon></span>Manage System
-        </button>
-      </div>
-
-      <div class="sb-bottom">
-        <div class="sb-user">
-          <div class="sb-uav" id="sb-av">A</div>
-          <div>
-            <div class="sb-uname" id="sb-name">Administrator</div>
-            <div class="sb-urole">Admin</div>
+      <div class="msb-foot">
+        <div class="msb-prof">
+          <button class="msb-pbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="msb-menu">
+            <span class="msb-av" id="sb-av">—</span>
+            <span class="msb-pbtn-clip"><span class="msb-pbtn-text"><b class="msb-name" id="sb-name">—</b><i class="msb-role sb-urole">—</i></span></span>
+            <svg class="msb-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
+            <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
+            <a class="msb-mi" role="menuitem" href="/home" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
+            <span class="msb-sep" aria-hidden="true"></span>
+            <button class="msb-mi msb-out" type="button" role="menuitem" data-msb="logout"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>Log out</button>
           </div>
         </div>
-        <button class="sb-back-btn" id="admin-hub-back-btn" onclick="location.href='admin.html'"><re-icon icon="arrow-left"></re-icon> Back to Admin</button>
-        <button class="sb-logout-btn" onclick="doLogout()" title="Logout">
-          <div class="logout-sign">
-            <svg viewBox="0 0 512 512">
-              <path d="M377.9 105.9L500.7 228.7c7.2 7.2 11.3 17.1 11.3 27.3s-4.1 20.1-11.3 27.3L377.9 406.1c-6.4 6.4-15 9.9-24 9.9c-18.7 0-33.9-15.2-33.9-33.9l0-62.1-128 0c-17.7 0-32-14.3-32-32l0-64c0-17.7 14.3-32 32-32l128 0 0-62.1c0-18.7 15.2-33.9 33.9-33.9c9 0 17.6 3.6 24 9.9zM160 96L96 96c-17.7 0-32 14.3-32 32l0 256c0 17.7 14.3 32 32 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-64 0c-53 0-96-43-96-96L0 128C0 75 43 32 96 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32z"></path>
-            </svg>
-          </div>
-          <div class="logout-text">Logout</div>
-        </button>
       </div>
     </nav>
 
@@ -110,7 +112,10 @@
       
       <div class="topbar">
         <div class="topbar-left">
-          <div style="width:32px;"></div>
+          <button class="msb-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect class="pn-fill" x="3" y="3" width="6" height="18" rx="2"></rect><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18"></path></svg>
+            <span class="msb-tip msb-tip--below" aria-hidden="true">Collapse sidebar</span>
+          </button>
           <div style="font-size:11px;color:var(--tmu);background:var(--gLt);padding:4px 12px;border-radius:12px;border:1px solid var(--br);font-weight:600;white-space:nowrap;" id="topbar-tag">
             🌿 Muster &bull; Facilities &amp; Smart Board Hub
           </div>
@@ -118,7 +123,7 @@
         <div class="topbar-right">
           <button class="btn-out btn-sm" onclick="refreshFacilitiesData()" title="Reload Data"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
           <button class="btn-pri btn-sm" id="btn-topbar-primary" onclick="openAddBlockModal()"><re-icon icon="plus" size="14"></re-icon> Add Block</button>
-          <div class="tb-icon" onclick="location.href='admin.html'" title="Admin Dashboard"><re-icon icon="settings"></re-icon></div>
+          <div class="tb-icon" onclick="location.href='/admin'" title="Admin Dashboard"><re-icon icon="settings"></re-icon></div>
         </div>
       </div>
 
@@ -368,7 +373,7 @@
               </div>
               <div class="ehc-actions">
                 <button class="btn-pri btn-sm" onclick="openRegisterBoardModal()">+ Register Smart Board</button>
-                <button class="btn-out btn-sm" onclick="location.href='board.html'">Open Board Kiosk Display <re-icon icon="arrow-right"></re-icon></button>
+                <button class="btn-out btn-sm" onclick="location.href='/board.html'">Open Board Kiosk Display <re-icon icon="arrow-right"></re-icon></button>
               </div>
             </div>
 
@@ -399,7 +404,7 @@
                 <div class="ehc-sub">Cryptographically audited history of room creations, capacity revisions, maintenance toggles, and hall bookings.</div>
               </div>
               <div class="ehc-actions">
-                <button class="btn-out btn-sm" onclick="location.href='logs.html'">Open Master Audit Center <re-icon icon="arrow-right"></re-icon></button>
+                <button class="btn-out btn-sm" onclick="location.href='/logs'">Open Master Audit Center <re-icon icon="arrow-right"></re-icon></button>
               </div>
             </div>
 
@@ -750,6 +755,68 @@
   </div>
 
 
+  <div class="modal-bg" id="modal-remove-board">
+    <div class="modal modal-md">
+      <div class="modal-hd">
+        <div>
+          <div class="modal-title"><re-icon icon="trash2" size="18"></re-icon> Remove Smart Board</div>
+          <div class="modal-sub" id="remove-board-target-info">Manage smart board removal</div>
+        </div>
+        <button type="button" class="modal-close" id="btn-close-remove-board" aria-label="Close Remove Smart Board modal"><re-icon icon="x" size="18"></re-icon></button>
+      </div>
+      <div class="mbody">
+        <input type="hidden" id="remove-board-id">
+        <input type="hidden" id="remove-board-room-id">
+
+        <div class="remove-board-summary">
+          <div>
+            <div class="remove-board-summary-lbl">Target Smart Board</div>
+            <div class="remove-board-summary-val" id="remove-board-device-label">—</div>
+          </div>
+          <div>
+            <div class="remove-board-summary-lbl">Current Room</div>
+            <div class="remove-board-summary-val" id="remove-board-room-label">Unassigned</div>
+          </div>
+        </div>
+
+        <div class="fg" style="margin-top:14px;">
+          <span class="fl" id="remove-board-mode-label">Removal Action</span>
+          <div class="remove-board-mode-grid" role="radiogroup" aria-labelledby="remove-board-mode-label">
+            <label class="remove-board-mode-card active" id="remove-board-opt-unlink" for="remove-board-mode-unlink">
+              <input type="radio" name="remove-board-mode" id="remove-board-mode-unlink" value="unlink" checked>
+              <div class="remove-board-mode-body">
+                <div class="remove-board-mode-title">Unlink from Room</div>
+                <div class="remove-board-mode-desc">Detaches this board from the unit and marks it Unassigned. Registration and credentials stay intact.</div>
+              </div>
+            </label>
+            <label class="remove-board-mode-card danger" id="remove-board-opt-delete" for="remove-board-mode-delete">
+              <input type="radio" name="remove-board-mode" id="remove-board-mode-delete" value="delete">
+              <div class="remove-board-mode-body">
+                <div class="remove-board-mode-title">Permanently Delete Board</div>
+                <div class="remove-board-mode-desc">Deregisters the device and revokes its access key immediately. This cannot be undone.</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="fg" style="margin-top:14px;">
+          <label class="fl" for="remove-board-reason">Reason / Note (Optional)</label>
+          <input type="text" class="fc2" id="remove-board-reason" maxlength="300" placeholder="e.g. Board relocated or replaced">
+        </div>
+
+        <div class="remove-board-warn" id="remove-board-warn" role="alert" style="display:none;">
+          <re-icon icon="alert-triangle" size="16"></re-icon>
+          <span>Permanent deletion removes this Smart Board record from Smart Board Center and disconnects any active kiosk display immediately.</span>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn-out" id="btn-cancel-remove-board">Cancel</button>
+        <button type="button" class="btn-danger" id="btn-confirm-remove-board"><re-icon icon="trash2" size="14"></re-icon> Remove from Room</button>
+      </div>
+    </div>
+  </div>
+
+
   <div class="modal-bg" id="modal-board-logs">
     <div class="modal modal-md">
       <div class="modal-hd">
@@ -1015,14 +1082,17 @@
   <div id="db-toast"></div>
 
   
-  <script src="js/core/session.js"></script>
-  <script src="js/core/api.js"></script>
-  <script src="js/core/modal.js"></script>
-  <script src="js/core/popup.js"></script>
-  <script src="js/core/toast.js"></script>
-  <script src="js/core/guard.js"></script>
+  <script src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/fieldRules.js"></script>
+  <script src="/js/core/api.js"></script>
+  <script src="/js/core/modal.js"></script>
+  <script src="/js/core/popup.js"></script>
+  <script src="/js/core/toast.js"></script>
+  <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
 
   
-  <script src="js/pages/rooms.page.js"></script>
+  <script src="/js/pages/pages.routes.js"></script>
+  <script src="/js/pages/rooms.page.js?v=3.0.0-sb1"></script>
 </body>
 </html>

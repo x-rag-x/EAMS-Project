@@ -1,0 +1,152 @@
+/**
+ * services/bulk/mail.js
+ * Login emails for approved bulk rows.
+ *
+ * Mail switch: Settings 'mailer'.enabled only (user decision 2026-11-27).
+ *  - On:  approving a row sends the login now (sendWelcomeCredentialsMail) -> mailStatus 'sent'.
+ *  - Off: the temporary password is sealed with BULK_SECRET_KEY into pendingSecret -> mailStatus 'queued'.
+ *         Sudo Admins send it later from "Login emails waiting" (once, without turning mail on).
+ *  - A simulated or failed send counts as not sent -> mailStatus 'failed' (retryable from the queue).
+ */
+const M = require('../../models');
+const { getSetting } = require('../../utils/settingsCache');
+const { sendWelcomeCredentialsMail } = require('../../utils/mailer');
+const secret = require('./secret');
+
+async function isMailEnabled() {
+  try {
+    const v = await getSetting('mailer');
+    return v ? v.enabled !== false : true;
+  } catch (_) {
+    return true;
+  }
+}
+
+function portalUrlFrom(req) {
+  if (process.env.PORTAL_URL && String(process.env.PORTAL_URL).trim()) {
+    let p = String(process.env.PORTAL_URL).trim().replace(/\/+$/, '');
+    if (!p.endsWith('.html')) p = `${p}/index.html`;
+    return p;
+  }
+  if (!req) return '';
+  const origin = req.get ? req.get('origin') : (req.headers && req.headers.origin);
+  if (origin) return `${origin.replace(/\/+$/, '')}/index.html`;
+  const host = (req.get ? req.get('host') : (req.headers && req.headers.host)) || 'localhost:3000';
+  const protocol = req.protocol || (req.secure ? 'https' : 'http');
+  return `${protocol}://${host}/index.html`;
+}
+
+function passwordFor(entry) {
+  if (entry.data && entry.data.password && String(entry.data.password).trim()) return String(entry.data.password);
+  if (entry.pendingSecret) return secret.open(entry.pendingSecret);
+  return '';
+}
+
+/** Sends one row's login. Mutates entry; never throws for a mail failure. */
+async function deliver(batch, entry, portalUrl) {
+  const password = passwordFor(entry);
+  const to = entry.data && entry.data.email;
+  if (!to || !password) {
+    entry.mailStatus = 'failed';
+    return { sent: false, error: !to ? 'No email address on this row' : 'The first password is no longer stored' };
+  }
+  let result;
+  try {
+    result = await sendWelcomeCredentialsMail({
+      to,
+      fullName: entry.data.fullName || entry.data.name || '',
+      username: entry.data.username,
+      password,
+      role: batch.type === 'teacher' ? 'teacher' : 'student',
+      institutionName: 'Muster Institution',
+      portalUrl
+    });
+  } catch (err) {
+    result = { sent: false, error: err.message };
+  }
+  const ok = Boolean(result && result.sent && !result.simulated);
+  entry.emailRecipient = String(to).toLowerCase();
+  entry.emailSentAt = new Date();
+  if (ok) {
+    entry.emailSent = true;
+    entry.mailStatus = 'sent';
+    entry.pendingSecret = '';
+  } else {
+    entry.emailSent = false;
+    entry.mailStatus = 'failed';
+    // Keep a sealed copy so the queue can retry after the commit wipes data.password.
+    if (!entry.pendingSecret && secret.hasKey()) entry.pendingSecret = secret.seal(password);
+  }
+  return { sent: ok, error: ok ? '' : ((result && result.error) || 'The mail server did not accept the message') };
+}
+
+/**
+ * Called when a row is approved. Mail on: send now. Mail off: queue (seal the password).
+ * Throws secret.MissingKeyError when mail is off and BULK_SECRET_KEY is missing (route returns 500).
+ * @returns {Promise<{mail:'sent'|'queued'|'failed'|'none', error?:string}>}
+ */
+async function onRowApproved(batch, entry, { portalUrl, resend = false } = {}) {
+  if (!entry.data || !entry.data.email) return { mail: 'none' };
+  if (entry.mailStatus === 'sent' && !resend) return { mail: 'sent' };
+  if (entry.emailSent && !resend) return { mail: 'sent' };
+  const enabled = await isMailEnabled();
+  if (!enabled) {
+    const password = passwordFor(entry);
+    entry.pendingSecret = secret.seal(password);
+    entry.mailStatus = 'queued';
+    entry.mailQueuedAt = entry.mailQueuedAt || new Date();
+    return { mail: 'queued' };
+  }
+  const r = await deliver(batch, entry, portalUrl);
+  return { mail: r.sent ? 'sent' : 'failed', error: r.error };
+}
+
+function waitingRows(batch) {
+  return (batch.eligibleRows || []).filter(r => r && r.isVerified && !r.returned && ['queued', 'failed'].includes(r.mailStatus));
+}
+
+/**
+ * Sends every waiting login of one batch. Saves the batch.
+ * @returns {Promise<{sent:number, failed:number, errors:string[]}>}
+ */
+async function sendWaiting(batchId, { portalUrl } = {}) {
+  const batch = await M.BulkImportBatch.findById(batchId, { fileBufferBase64: 0 });
+  if (!batch) return { sent: 0, failed: 0, errors: ['Import not found'] };
+  let sent = 0;
+  let failed = 0;
+  const errors = [];
+  for (const entry of waitingRows(batch)) {
+    let r;
+    try {
+      r = await deliver(batch, entry, portalUrl);
+    } catch (err) {
+      r = { sent: false, error: err.message };
+      entry.mailStatus = 'failed';
+    }
+    if (r.sent) sent++;
+    else {
+      failed++;
+      if (errors.length < 5 && r.error) errors.push(`Row ${entry.rowNumber}: ${r.error}`);
+    }
+  }
+  batch.mail = batch.mail || {};
+  batch.mail.sentCount = (batch.mail.sentCount || 0) + sent;
+  if (!waitingRows(batch).length) {
+    batch.mail.sendAt = null;
+    batch.mail.onFinalize = false;
+  }
+  batch.markModified('eligibleRows');
+  await batch.save();
+  return { sent, failed, errors };
+}
+
+function mailCounts(batch) {
+  const rows = (batch.eligibleRows || []).filter(r => r && !r.returned);
+  return {
+    sent: rows.filter(r => r.mailStatus === 'sent' || (r.emailSent && r.mailStatus !== 'queued')).length,
+    queued: rows.filter(r => r.isVerified && r.mailStatus === 'queued').length,
+    failed: rows.filter(r => r.isVerified && r.mailStatus === 'failed').length
+  };
+}
+
+module.exports = { isMailEnabled, portalUrlFrom, onRowApproved, sendWaiting, waitingRows, mailCounts, deliver };

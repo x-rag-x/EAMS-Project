@@ -20,6 +20,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initHostelPage();
   setupTabs();
   setupCorridorMode();
+  if (window.PageRoutes) window.PageRoutes.start(); // URL plan 7g: /hostel/leaves
 });
 
 async function initHostelPage() {

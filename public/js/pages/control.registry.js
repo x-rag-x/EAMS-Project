@@ -69,7 +69,7 @@
   }
 
   function readUrlParams() {
-    var p = new URLSearchParams(window.location.search);
+    var p = window.MusterRoute.legacyParams();
     var defaultRange = getRangeDates('this-month');
     return {
       classId: p.get('classId') || '',
@@ -81,7 +81,7 @@
 
   function updateUrlParams() {
     if (!window.history || !window.history.replaceState) return;
-    var url = new URL(window.location);
+    var url = window.MusterRoute.legacyUrl();
     var curTab = url.searchParams.get('tab');
     if (curTab && curTab !== 'registry') return;
 
@@ -101,11 +101,22 @@
     if (registryState.from) url.searchParams.set('from', registryState.from);
     if (registryState.to) url.searchParams.set('to', registryState.to);
     if (registryState.viewMode) url.searchParams.set('view', registryState.viewMode);
-    window.history.replaceState(null, '', url);
+    var nowRoute = window.MusterRouter && window.MusterRouter.now ? window.MusterRouter.now() : null;
+    if (nowRoute && nowRoute.portal === 'teacher' && nowRoute.legacyTab === 'registry') {
+      var query = {};
+      url.searchParams.forEach(function (v, k) { if (k !== 'tab') query[k] = v; });
+      window.MusterRouter.go({
+        legacyTab: 'registry',
+        legacySub: registryState.viewMode === 'roster' ? 'roster' : (nowRoute.legacySub || 'forensic'),
+        query: query
+      }, { replace: true });
+    } else {
+      window.MusterRouter.legacy(url, { replace: true });
+    }
   }
 
   function registryInit() {
-    var curTab = (new URL(window.location)).searchParams.get('tab');
+    var curTab = (window.MusterRoute.legacyUrl()).searchParams.get('tab');
     var p = readUrlParams();
     registryState.selectedClassId = p.classId;
     registryState.from = p.from;
@@ -142,7 +153,7 @@
   }
 
   function loadRegistryOptions() {
-    var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && window.location.pathname.toLowerCase().indexOf('teacher') !== -1;
+    var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && (window.MusterRoute ? window.MusterRoute.isTeacherPortal(window.location.pathname) : /(^|\/)teacher(\.html)?$/i.test(window.location.pathname));
     var url = '/attendance-records/roster/options' + (isTeacherPortal ? '?scope=advisor' : '');
     return apiCall('GET', url)
       .then(function (res) {
@@ -162,7 +173,7 @@
   function renderDeptSelector() {
     var sel = document.getElementById('reg-dept-sel');
     if (!sel) return;
-    var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && window.location.pathname.toLowerCase().indexOf('teacher') !== -1;
+    var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && (window.MusterRoute ? window.MusterRoute.isTeacherPortal(window.location.pathname) : /(^|\/)teacher(\.html)?$/i.test(window.location.pathname));
     var depts = registryState.departments || [];
 
     var html = '';
@@ -229,7 +240,7 @@
     } else if (filtered.length > 0) {
       registryState.selectedClassId = filtered[0].trackId || filtered[0].name || filtered[0].id;
       sel.value = registryState.selectedClassId;
-      var curTab = (new URL(window.location)).searchParams.get('tab');
+      var curTab = (window.MusterRoute.legacyUrl()).searchParams.get('tab');
       if (curTab === 'registry') updateUrlParams();
     } else {
       registryState.selectedClassId = '';
@@ -551,8 +562,9 @@
                String(c.name) === String(registryState.selectedClassId);
       });
       var classTrackId = classObj ? (classObj.trackId || classObj.name || classObj.id) : registryState.selectedClassId;
-      var currentFile = window.location.pathname.split('/').pop() || 'control.html';
-      window.history.pushState(null, '', currentFile + '?tab=roster&classId=' + encodeURIComponent(classTrackId) + '&date=' + encodeURIComponent(date) + '&period=' + encodeURIComponent(periodNum));
+      // URL plan: /control/roster?classId=..&date=..&period=.. (or /teacher/roster?... on the teacher portal)
+      var rosterPortal = window.MusterRoute.portalOf(window.location.pathname) || 'control';
+      window.history.pushState(null, '', window.MusterRoute.build({ portal: rosterPortal, legacyTab: 'roster', query: { classId: classTrackId, date: date, period: periodNum } }));
       nav('roster');
     }
   };

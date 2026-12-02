@@ -34,7 +34,7 @@
   }
 
   function readUrlParams() {
-    var p = new URLSearchParams(window.location.search);
+    var p = window.MusterRoute.legacyParams();
     return {
       classId: p.get('classId') || '',
       date: p.get('date') || '',
@@ -44,7 +44,7 @@
 
   function updateUrlParams() {
     if (!window.history || !window.history.replaceState) return;
-    var url = new URL(window.location);
+    var url = window.MusterRoute.legacyUrl();
     var curTab = url.searchParams.get('tab');
     if (curTab && curTab !== 'roster') return;
 
@@ -67,11 +67,11 @@
     if (rosterState.selectedPeriod) url.searchParams.set('period', rosterState.selectedPeriod);
     else url.searchParams.delete('period');
 
-    window.history.replaceState(null, '', url);
+    window.MusterRouter.legacy(url, { replace: true });
   }
 
   function rosterInit() {
-    var curTab = (new URL(window.location)).searchParams.get('tab');
+    var curTab = (window.MusterRoute.legacyUrl()).searchParams.get('tab');
     var urlP = readUrlParams();
     rosterState.selectedClassId = urlP.classId;
     rosterState.selectedDate = urlP.date || getTodayIST();
@@ -113,7 +113,7 @@
   }
 
   function loadRosterOptions() {
-    var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && window.location.pathname.toLowerCase().indexOf('teacher') !== -1;
+    var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && (window.MusterRoute ? window.MusterRoute.isTeacherPortal(window.location.pathname) : /(^|\/)teacher(\.html)?$/i.test(window.location.pathname));
     var url = '/attendance-records/roster/options' + (isTeacherPortal ? '?scope=advisor' : '');
     return apiCall('GET', url)
       .then(function (res) {
@@ -143,7 +143,7 @@
   function renderDeptSelector() {
     var sel = document.getElementById('roster-dept-sel');
     if (!sel) return;
-    var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && window.location.pathname.toLowerCase().indexOf('teacher') !== -1;
+    var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && (window.MusterRoute ? window.MusterRoute.isTeacherPortal(window.location.pathname) : /(^|\/)teacher(\.html)?$/i.test(window.location.pathname));
     var depts = rosterState.departments || [];
 
     var html = '';
@@ -210,7 +210,7 @@
     } else if (filtered.length > 0) {
       rosterState.selectedClassId = filtered[0].trackId || filtered[0].name || filtered[0].id;
       sel.value = rosterState.selectedClassId;
-      var curTab = (new URL(window.location)).searchParams.get('tab');
+      var curTab = (window.MusterRoute.legacyUrl()).searchParams.get('tab');
       if (curTab === 'roster') updateUrlParams();
     } else {
       rosterState.selectedClassId = '';

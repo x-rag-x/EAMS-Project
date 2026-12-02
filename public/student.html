@@ -4,124 +4,114 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Muster – Student Portal</title>
-<link rel="icon" type="image/png" href="assets/logo.png">
+<link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
-  <script src="js/core/escape.js" defer></script>
-  <script src="js/core/icons.js" defer></script>
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/student.css">
-  <link rel="stylesheet" href="css/requestTracker.css">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=Libre+Baskerville:wght@700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/router.shared.js"></script>
+  <script src="/js/shared/fieldRules.js"></script>
+  <script src="/js/core/escape.js" defer></script>
+  <script src="/js/core/icons.js" defer></script>
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/student.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/requestTracker.css">
+  <link rel="stylesheet" href="/css/student-redesign.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
+  <link rel="stylesheet" href="/css/role-colours.css">
+  <link rel="stylesheet" href="/css/notifications.css">
 </head>
-<body>
+<body class="sxr">
 
 
 <div class="sb-overlay" id="sb-overlay" data-action="close-sidebar"></div>
 
-<div class="app-shell">
+<div class="app">
 
-
-<aside class="sb" id="sidebar">
-
-  
-  <div class="sb-brand">
-    <div class="sb-logo">S</div>
-    <div>
-      <div class="sb-title">Muster</div>
-      <div class="sb-subtitle">Student Portal</div>
-    </div>
-  </div>
-
-  
-  <div class="sb-student-chip" data-action="show-view" data-view="profile" style="cursor:pointer;" title="My Profile">
-    <div class="sb-uav" id="sb-av">S</div>
-    <div style="overflow:hidden;">
-      <div class="sb-uname" id="sb-name">Loading…</div>
-      <div class="sb-urole" id="sb-reg">—</div>
-    </div>
-  </div>
-
-  
-  <nav class="sb-nav">
-    <div class="sb-section-label">Main Menu</div>
-    <button class="sb-item active" id="nav-dashboard" data-action="show-view" data-view="dashboard">
-      <span class="sbi-ic"><re-icon icon="grid"></re-icon></span>Dashboard
-    </button>
-    <button class="sb-item" id="nav-attendance" data-action="show-view" data-view="attendance">
-      <span class="sbi-ic"><re-icon icon="calendar"></re-icon></span>Attendance
-    </button>
-    <button class="sb-item" id="nav-mark-att" data-action="navigate" data-url="attendance.html">
-      <span class="sbi-ic"><re-icon icon="bolt"></re-icon></span>Mark Attendance
-    </button>
-    <button class="sb-item" id="nav-rep-att" data-action="show-view" data-view="rep-att" style="display:none;">
-      <span class="sbi-ic"><re-icon icon="clipboard-list"></re-icon></span>Rep Attendance
-      <span id="rep-badge" style="display:none;margin-left:auto;background:#ef4444;color:#fff;font-size:9px;font-weight:800;padding:2px 7px;border-radius:10px;">1</span>
-    </button>
-    <button class="sb-item" id="nav-leave" data-action="show-view" data-view="leave">
-      <span class="sbi-ic"><re-icon icon="file-text"></re-icon></span>Apply Leave
-    </button>
-    <button class="sb-item" id="nav-od" data-action="show-view" data-view="od">
-      <span class="sbi-ic"><re-icon icon="grid"></re-icon></span>On-Duty (OD)
-      <span id="st-od-badge" style="display:none;margin-left:auto;background:#0284c7;color:#fff;font-size:9px;font-weight:800;padding:2px 7px;border-radius:10px;">0</span>
-    </button>
-    <button class="sb-item" id="nav-timetable" data-action="show-view" data-view="timetable">
-      <span class="sbi-ic"><re-icon icon="calendar-days"></re-icon></span>Timetable
-    </button>
-  </nav>
-
-  
-  <div class="sb-bottom">
-    <button class="sb-logout-btn" data-action="logout" title="Logout">
-      <div class="logout-sign">
-        <svg viewBox="0 0 512 512"><path d="M377.9 105.9L500.7 228.7c7.2 7.2 11.3 17.1 11.3 27.3s-4.1 20.1-11.3 27.3L377.9 406.1c-6.4 6.4-15 9.9-24 9.9c-18.7 0-33.9-15.2-33.9-33.9l0-62.1-128 0c-17.7 0-32-14.3-32-32l0-64c0-17.7 14.3-32 32-32l128 0 0-62.1c0-18.7 15.2-33.9 33.9-33.9c9 0 17.6 3.6 24 9.9zM160 96L96 96c-17.7 0-32 14.3-32 32l0 256c0 17.7 14.3 32 32 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-64 0c-53 0-96-43-96-96L0 128C0 75 43 32 96 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32z"></path></svg>
-      </div>
-      <div class="logout-text">Logout</div>
-    </button>
-  </div>
-</aside>
-
-
-<div class="mc">
-
-  
-  <div class="topbar">
-    <div class="tb-brand">
-      <div class="tb-hamburger" id="hamburger" data-action="toggle-sidebar"><re-icon icon="menu"></re-icon></div>
-      <div id="tb-page-label" class="topbar-title">Dashboard</div>
-    </div>
-    <div class="topbar-right">
-      <div class="trust-chip" id="st-trust-chip" style="display:none;align-items:center;gap:6px;padding:5px 12px;border-radius:20px;font-size:11.5px;font-weight:700;border:1px solid var(--br);background:#f8fafc;cursor:default;">
-        <span id="st-trust-icon">📱</span>
-        <span id="st-trust-text">Loading…</span>
-      </div>
-      <div style="position:relative;">
-        <div class="tb-icon" id="st-notif-btn" data-action="toggle-notifs" title="Notifications" style="cursor:pointer;position:relative;">
-          <re-icon icon="bell"></re-icon><span id="st-nbadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#ef4444;color:#fff;font-size:9px;font-weight:700;padding:1px 5px;border-radius:10px;line-height:1.2;">0</span>
-        </div>
-        
-        <div id="st-ndrop" style="display:none;position:absolute;right:0;top:42px;width:330px;background:#fff;border-radius:14px;box-shadow:0 12px 36px rgba(0,0,0,0.16);border:1px solid var(--br);z-index:999;overflow:hidden;">
-          <div style="padding:12px 16px;border-bottom:1px solid var(--brl);display:flex;align-items:center;justify-content:space-between;background:var(--gLt);">
-            <strong style="font-size:13px;color:var(--td);display:flex;align-items:center;gap:6px;"><re-icon icon="bell"></re-icon> Notifications</strong>
-            <button data-action="clear-notifs" style="background:none;border:none;color:var(--gD);font-size:11px;font-weight:700;cursor:pointer;">Mark all read</button>
+<aside class="sb msb" id="sidebar" aria-label="Student navigation">
+      <div class="msb-head">
+        <div class="msb-brand">
+          <div class="msb-brand-row">
+            <svg class="msb-logo" viewBox="416 584 1215 961" width="34" height="27" aria-hidden="true"><polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"></polygon><polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"></polygon><path d="M576 1108.5H831M576 1300.5H831" fill="none" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"></path><path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <span class="msb-wordmark">Muster</span>
           </div>
-          <div id="st-ndlist" style="max-height:300px;overflow-y:auto;padding:6px 0;">
-            <div style="padding:22px;text-align:center;color:var(--tdi);font-size:12px;">No notifications</div>
+          <span class="msb-sub">Student Portal</span>
+        </div>
+        <span class="msb-railname msb-railname--solo" aria-hidden="true">Muster</span>
+      </div>
+
+      <nav class="msb-nav" aria-label="Main menu">
+        <div class="msb-track">
+        <span class="msb-pill msb-pill--off" aria-hidden="true"></span>
+        <div class="msb-sec"><span class="msb-sec-text">Main Menu</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <a class="nv on sb-item msb-item" id="nav-dashboard" href="#dashboard" aria-current="page">
+            <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Dashboard</span></span>
+          </a>
+          <a class="nv sb-item msb-item" id="nav-attendance" href="#attendance">
+            <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M9 3v4M15 3v4"></path></svg></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Attendance</span></span>
+          </a>
+          <a class="nv sb-item msb-item" id="nav-requests" href="#requests/leave">
+            <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5M9 13h6M9 17h4"></path></svg></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Leave &amp; OD</span></span>
+            <span class="sb-badge msb-badge" id="st-od-badge" hidden></span>
+          </a>
+          <a class="nv sb-item msb-item" id="nav-timetable" href="#timetable">
+            <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Timetable</span></span>
+          </a>
+          <a class="nv sb-item msb-item" id="nav-rep-att" href="#rep-att" style="display:none;">
+            <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"></rect><path d="M9 4V3h6v1M9 11h6M9 15h4"></path></svg></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Rep Attendance</span></span>
+            <span class="sb-badge msb-badge" id="rep-badge" hidden></span>
+          </a>
+        </div>
+        </div>
+      </nav>
+
+      <div class="msb-foot">
+        <div class="msb-prof">
+          <button class="msb-pbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="msb-menu">
+            <span class="msb-av" id="sb-av">—</span>
+            <span class="msb-pbtn-clip"><span class="msb-pbtn-text"><b class="msb-name" id="sb-name">—</b><i class="msb-role sb-urole" id="sb-reg">—</i></span></span>
+            <svg class="msb-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
+            <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="notifications" data-msb-count="st-nbadge"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></svg>Notifications<span class="msb-mi-count" hidden></span></button>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
+            <span class="msb-sep" aria-hidden="true"></span>
+            <button class="msb-mi msb-out" type="button" role="menuitem" data-msb="logout"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>Log out</button>
           </div>
         </div>
       </div>
-      <div class="profile-chip" data-action="show-view" data-view="profile" title="My Profile" style="cursor:pointer;">
-        <div class="profile-av" id="av-initials">S</div>
-        <div>
-          <div class="profile-name" id="tb-name">Loading…</div>
-          <div class="profile-role">Student</div>
-        </div>
-      </div>
-    </div>
-  </div>
+    </aside>
 
-  
-  <div class="pg act" id="view-dashboard">
+<div class="main">
+
+  <header class="top">
+    <button class="msb-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect class="pn-fill" x="3" y="3" width="6" height="18" rx="2"></rect><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18"></path></svg>
+      <span class="msb-tip msb-tip--below" aria-hidden="true">Collapse sidebar</span>
+    </button>
+    <h1 id="tb-page-label">Dashboard</h1>
+    <span class="sp"></span>
+    <span class="trust" id="st-trust-chip" style="display:none;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18h.01"></path></svg><span id="st-trust-icon" hidden></span><span id="st-trust-text">Loading…</span></span>
+    <div style="position:relative;">
+      <button type="button" class="bell" id="st-notif-btn" data-action="toggle-notifs" aria-label="Notifications" title="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21a2 2 0 0 0 4 0"></path></svg><em id="st-nbadge" style="display:none;">0</em></button>
+    </div>
+  </header>
+
+  <!-- Redesigned views (rendered by js/pages/student/*.js) -->
+  <div class="pg sx-view act" id="view-sx-dashboard"><div class="sx-pg sx-dashboard" id="sx-dashboard-root"><p role="status" style="color:var(--tmu);font-size:13px;">Loading your day…</p></div></div>
+  <div class="pg sx-view" id="view-sx-attendance"><div class="sx-pg sx-attendance" id="sx-attendance-root"><p role="status" style="color:var(--tmu);font-size:13px;">Loading attendance…</p></div></div>
+  <div class="pg sx-view" id="view-sx-requests"><div class="sx-pg sx-requests" id="sx-requests-root"><p role="status" style="color:var(--tmu);font-size:13px;">Loading requests…</p></div></div>
+
+  <!-- Previous views: kept in the DOM for the old page script, never shown -->
+  <div class="pg" id="view-dashboard">
     
     <div id="st-trust-lock-banner" style="display:none;margin:18px 24px 0 24px;background:#fef2f2;border:1.5px solid #fecaca;border-radius:14px;padding:14px 18px;align-items:center;gap:12px;box-shadow:0 4px 14px rgba(239,68,68,0.12);">
       <span style="font-size:24px;color:#dc2626;"><re-icon icon="shield-lock"></re-icon></span>
@@ -141,7 +131,7 @@
           <div style="font-size:12px;color:#b45309;margin-top:2px;" id="st-banner-desc">Live attendance session is ongoing. Click to mark your presence.</div>
         </div>
       </div>
-      <button class="btn-pri" data-action="navigate" data-url="attendance.html" style="background:#d97706;padding:8px 18px;font-size:12.5px;"><re-icon icon="bolt" size="14"></re-icon> Mark Attendance <re-icon icon="arrow-right"></re-icon></button>
+      <button class="btn-pri" data-action="navigate" data-url="/attendance.html" style="background:#d97706;padding:8px 18px;font-size:12.5px;"><re-icon icon="bolt" size="14"></re-icon> Mark Attendance <re-icon icon="arrow-right"></re-icon></button>
     </div>
 
     
@@ -156,6 +146,7 @@
   </div>
 
   
+  <div class="pg" id="view-notifications"></div>
   <div class="pg" id="view-profile">
     <div class="profile-page" id="profile-content">
       <div class="loading-screen">
@@ -891,46 +882,6 @@
 </div>
 
 
-<div class="modal-bg" id="modal-dispute-event">
-  <div class="modal" style="max-width:520px;padding:24px;">
-    <div class="modal-hd" style="margin-bottom:14px;">
-      <div class="modal-title" style="font-size:17px;display:flex;align-items:center;gap:8px;">
-        <span><re-icon icon="shield-alert"></re-icon></span> Submit Attendance &amp; Trust Dispute
-      </div>
-      <div class="modal-close" data-action="close-modal" data-modal="modal-dispute-event"><re-icon icon="x" size="18"></re-icon></div>
-    </div>
-
-    <input type="hidden" id="dispute-event-id">
-
-    <div style="background:#f8fafc;border:1px solid var(--br);border-radius:12px;padding:14px;margin-bottom:16px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-        <span style="font-size:12px;font-weight:700;color:var(--tmu);" id="dispute-event-date">—</span>
-        <span style="font-size:13px;font-weight:800;color:#dc2626;" id="dispute-event-delta">—</span>
-      </div>
-      <div style="font-size:14px;font-weight:700;color:var(--td);" id="dispute-event-type">—</div>
-      <div style="font-size:12px;color:var(--tdi);margin-top:4px;" id="dispute-event-reason">—</div>
-    </div>
-
-    <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px;margin-bottom:16px;font-size:11.5px;color:#1e40af;line-height:1.45;">
-      <re-icon icon="info-circle"></re-icon> <b>Automated Evidence Attached:</b> Your attendance session record, teacher verification log, device signal snapshot, network IP, and GPS coords will be automatically frozen and attached to this dispute.
-    </div>
-
-    <div class="fg" style="margin-bottom:18px;">
-      <label class="fl">Reason / Statement for Dispute <span style="color:#ef4444;">*</span> <span style="font-size:11px;color:var(--tmu);font-weight:normal;">(50–100 words recommended)</span></label>
-      <textarea class="fc2" id="dispute-student-reason" rows="4" placeholder="Explain clearly why this penalty should be reviewed (e.g. why you were present, medical/technical reason)..." style="resize:vertical;font-size:13px;line-height:1.4;"></textarea>
-      <div style="font-size:11px;color:var(--tmu);margin-top:4px;">Disputes are reviewed by your Class Advisor within 48h, then finalized by Department Administration.</div>
-    </div>
-
-    <div style="display:flex;gap:10px;">
-      <button type="button" class="btn-out" data-action="close-modal" data-modal="modal-dispute-event" style="flex:1;">Cancel</button>
-      <button type="button" class="btn-pri" id="btn-submit-dispute" data-action="submit-dispute-form" style="flex:2;background:#0284c7;">
-        <re-icon icon="send" size="14"></re-icon> Submit Dispute
-      </button>
-    </div>
-  </div>
-</div>
-
-
 <div class="modal-bg" id="modal-replacement-request" style="display:none;" data-action="close-modal-backdrop" data-modal="modal-replacement-request">
   <div class="modal" style="max-width:480px;padding:24px;">
     <div class="modal-hd" style="margin-bottom:14px;">
@@ -1039,14 +990,23 @@
 <div class="toast" id="toast"></div>
 <div id="db-toast"></div>
 
-<script src="js/core/session.js"></script>
-<script src="js/core/toast.js"></script>
-<script src="js/core/modal.js"></script>
-<script src="js/core/popup.js"></script>
-<script src="js/core/deviceKey.js"></script>
-<script src="js/core/guard.js"></script>
-<script src="js/shared/requestTracker.js"></script>
-<script src="js/pages/student.page.js"></script>
+<script src="/js/core/session.js?v=3.0.0-sb1"></script>
+<script src="/js/core/toast.js"></script>
+<script src="/js/core/modal.js"></script>
+<script src="/js/core/popup.js"></script>
+<script src="/js/core/deviceKey.js"></script>
+<script src="/js/core/guard.js?v=3.0.0-sb1"></script>
+<script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+<script src="/js/shared/requestTracker.js"></script>
+<script src="/js/shared/studentDay.shared.js"></script>
+<script src="/js/shared/ttNotice.shared.js"></script>
+<script src="/js/pages/student.page.js?v=3.0.0-sb1"></script>
+<script src="/js/pages/student/sx.core.js"></script>
+<script src="/js/pages/student/sx.dashboard.js"></script>
+<script src="/js/pages/student/sx.attendance.js"></script>
+<script src="/js/pages/student/sx.requests.js"></script>
+<script src="/js/pages/student.routes.js"></script>
 
+<script src="/js/core/notifications.page.js" defer></script>
 </body>
 </html>

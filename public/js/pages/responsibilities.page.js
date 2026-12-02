@@ -4,6 +4,8 @@ let allTeachers = [];
 let selectedResponsibility = null;
 
 document.addEventListener('DOMContentLoaded', async () => {
+  // URL plan 7g: single view (/roles); started before the data loads so a failed load cannot stop it
+  if (window.PageRoutes) window.PageRoutes.start();
   await Promise.all([
     loadDepartments(),
     loadTeachers(),

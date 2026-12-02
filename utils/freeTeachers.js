@@ -1,5 +1,6 @@
 const M = require('../models');
 const { todayIST } = require('./institutionTime');
+const { getTimetable } = require('../services/timetableEffective');
 
 /**
  * Free-Teacher Finder Engine
@@ -74,15 +75,16 @@ async function getFreeTeachers({
     }
   }
 
-  // Fallback to SectionTimetable heads if no ClassSessions generated yet (future date / Section 10.7)
-  if (dateSessions.length === 0 && M.SectionTimetable) {
+  // Fallback to date-aware timetable resolver (Production + visible committed push for targetDate, PUB-15/16)
+  if (dateSessions.length === 0) {
     const dObj = new Date(targetDate + 'T00:00:00.000Z');
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const dName = dayNames[dObj.getUTCDay()];
     if (dName !== 'Sunday') {
-      const prodSections = await M.SectionTimetable.find({}).lean();
-      for (const st of prodSections) {
-        const slots = st.slots || {};
+      const classes = M.Class && typeof M.Class.find === 'function' ? await M.Class.find({}).select('_id').lean() : [];
+      for (const cls of classes) {
+        const resolved = cls && cls._id ? await getTimetable(cls._id, targetDate) : null;
+        const slots = resolved?.slots || {};
         for (const slot of Object.values(slots)) {
           if (!slot || slot.day !== dName) continue;
           const sP = Number(slot.period);

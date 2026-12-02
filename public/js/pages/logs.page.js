@@ -85,7 +85,8 @@ document.addEventListener('DOMContentLoaded', function () {
   checkAuthentication();
   setupEventListeners();
   loadStats();
-  switchSection('overview');
+  if (window.PageRoutes) window.PageRoutes.start(); // URL plan 7f: /logs/system
+  else switchSection('overview');
 });
 
 function checkAuthentication() {
@@ -110,29 +111,10 @@ function checkAuthentication() {
     if (clearBtn) clearBtn.style.display = 'inline-flex';
   }
 
-  // Back button text & routing
-  var backBtn = document.getElementById('btn-back-hub');
-  if (backBtn) {
-    var ref = (document.referrer || '').toLowerCase();
-    if (ref.includes('control.html')) {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Control Panel';
-    } else {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Hub';
-    }
-  }
 }
 
 function goBackHub() {
-  if (currentUser && currentUser.role === 'teacher') {
-    window.location.href = 'selector.html';
-  } else {
-    var ref = (document.referrer || '').toLowerCase();
-    if (ref.includes('control.html')) {
-      window.location.href = 'control.html';
-    } else {
-      window.location.href = 'admin.html';
-    }
-  }
+  if (window.MusterSidebar) window.MusterSidebar.goHome();
 }
 
 function freezeUIOnLogout(reason) {
@@ -177,7 +159,7 @@ function doLogout(reasonType) {
     body: JSON.stringify({ method: isAutoTimeout ? 'auto' : 'manual' })
   }).finally(function () {
     sessionStorage.clear();
-    var targetUrl = isAutoTimeout ? 'index.html?logout=timeout' : 'index.html?logout=manual';
+    var targetUrl = isAutoTimeout ? '/index.html?logout=timeout' : '/index.html?logout=manual';
     history.replaceState(null, '', targetUrl);
     setTimeout(function() {
       window.location.replace(targetUrl);
@@ -186,14 +168,7 @@ function doLogout(reasonType) {
 }
 
 function toggleSidebar() {
-  var sb = document.getElementById('sidebar');
-  var backdrop = document.getElementById('sb-backdrop');
-  if (sb) {
-    sb.classList.toggle('open');
-    if (backdrop) {
-      backdrop.style.display = sb.classList.contains('open') ? 'block' : 'none';
-    }
-  }
+  if (window.MusterSidebar) window.MusterSidebar.toggle();
 }
 
 // STATS LOADING & RENDERING
@@ -906,7 +881,7 @@ function exportFilteredCSV() {
       var url = window.URL.createObjectURL(blob);
       var a = document.createElement('a');
       a.href = url;
-      a.download = 'EAMS_Audit_Logs_' + currentSection + '_' + Date.now() + '.csv';
+      a.download = 'Muster_Audit_Logs_' + currentSection + '_' + Date.now() + '.csv';
       document.body.appendChild(a);
       a.click();
       a.remove();

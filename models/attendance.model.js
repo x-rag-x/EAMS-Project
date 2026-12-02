@@ -1,51 +1,55 @@
 const mongoose = require('mongoose');
 
 const ClassAttendanceSchema = new mongoose.Schema({
-    batch: { type: String, required: true },
+    batch: { type: String, required: true, maxlength: 64, trim: true },
     year: { type: Number, required: true },
     sem: { type: Number, required: true },
-    classId: { type: String, required: true },
-    departmentCode: { type: String, required: true },
+    classId: { type: String, required: true, maxlength: 64, trim: true },
+    departmentCode: { type: String, required: true, maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
     date: { type: Date, required: true },
-    periods: [{
+    periods: { type: [{
         periodNumber: { type: Number },
         periodNumbers: { type: [Number], required: true },
         sessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'ClassSession', default: null },
-        slotKey: { type: String, default: '' },
-        timetableTrackId: { type: String, default: '' },
-        scheduledTeacherTrackId: { type: String, default: '' },
+        slotKey: { type: String, default: '', maxlength: 64, trim: true },
+        timetableTrackId: { type: String, default: '', maxlength: 64, trim: true },
+        timetableVersion: { type: Number, default: null },
+        productionVersionId: { type: String, default: null, maxlength: 120, trim: true },
+        scheduledTeacherTrackId: { type: String, default: '', maxlength: 64, trim: true },
         source: {
-            method: { type: String, enum: ['Manual', 'QuickPass Code', 'Live QR', 'Rep Share', 'Admin Edit', 'Unknown (legacy)'], default: 'Manual' },
-            sessionTrackId: { type: String, default: '' },
-            sessionModel: { type: String, default: '' },
-            via: { type: String, enum: ['direct', 'substitution', 'admin'], default: 'direct' }
+            method: { type: String, enum: ['Manual', 'QuickPass Code', 'Live QR', 'Rep Share', 'Admin Edit', 'Unknown (legacy)'], default: 'Manual', maxlength: 64, trim: true },
+            sessionTrackId: { type: String, default: '', maxlength: 64, trim: true },
+            sessionModel: { type: String, default: '', maxlength: 64, trim: true },
+            via: { type: String, enum: ['direct', 'substitution', 'admin'], default: 'direct', maxlength: 64, trim: true }
         },
-        subjectTrackId: { type: String, required: true },
-        teacherTrackId: { type: String, required: true },
-        markedBy: { type: String, required: true },
+        subjectTrackId: { type: String, required: true, maxlength: 64, trim: true },
+        teacherTrackId: { type: String, required: true, maxlength: 64, trim: true },
+        markedBy: { type: String, required: true, maxlength: 120, trim: true },
         markedAt: { type: Date, required: true },
-        topic: { type: String, default: '', trim: true },
-        notes: { type: String, default: '', trim: true },
-        records: [{
-            studentTrackId: { type: String, required: true },
-            status: { type: String, enum: ['P', 'AB'], required: true },
-            reason: { type: String, enum: [null, 'od', 'leave'], default: null },
+        topic: { type: String, default: '', trim: true, maxlength: 120 },
+        notes: { type: String, default: '', trim: true, maxlength: 2000 },
+        records: { type: [{
+            studentTrackId: { type: String, required: true, maxlength: 64, trim: true },
+            status: { type: String, enum: ['P', 'AB'], required: true, maxlength: 64, trim: true },
+            reason: { type: String, enum: [null, 'od', 'leave'], default: null, maxlength: 500, trim: true },
             source: {
-                type: { type: String, enum: ['OD_REQUEST', 'LEAVE_REQUEST', 'HOSTEL_LEAVE'] },
-                id: { type: String }
+                type: { type: String, enum: ['OD_REQUEST', 'LEAVE_REQUEST', 'HOSTEL_LEAVE'], maxlength: 64, trim: true },
+                id: { type: String, maxlength: 64, trim: true }
             },
             locked: { type: Boolean, default: false },
-            history: [{
-                status: { type: String },
-                reason: { type: String },
-                by: { type: String },
-                role: { type: String },
+            history: { type: [{
+                status: { type: String, maxlength: 64, trim: true },
+                reason: { type: String, maxlength: 500, trim: true },
+                by: { type: String, maxlength: 64, trim: true },
+                role: { type: String, maxlength: 64, trim: true },
                 at: { type: Date, default: Date.now },
-                note: { type: String }
-            }]
-        }]
-    }],
+                note: { type: String, maxlength: 2000, trim: true }
+            }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'history exceeds max length 2000' } }
+        }], validate: { validator: v => !Array.isArray(v) || v.length <= 500, message: 'records exceeds max length 500' } }
+    }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'periods exceeds max length 200' } },
     isFinalized: { type: Boolean, default: false },
+    productionVersionId: { type: String, default: null, maxlength: 120, trim: true },
+    timetableVersion: { type: Number, default: null },
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now }
 });
@@ -53,18 +57,20 @@ const ClassAttendanceSchema = new mongoose.Schema({
 ClassAttendanceSchema.index({ classId: 1, date: 1 }, { unique: true });
 
 const StudentAttendanceSchema = new mongoose.Schema({
-    studentTrackId: { type: String, required: true, unique: true },
-    batch: { type: String, required: true },
-    departmentCode: { type: String, required: true },
-    classId: { type: String, required: true },
+    studentTrackId: { type: String, required: true, unique: true, maxlength: 64, trim: true },
+    batch: { type: String, required: true, maxlength: 64, trim: true },
+    departmentCode: { type: String, required: true, maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
+    classId: { type: String, required: true, maxlength: 64, trim: true },
     overallPercentage: { type: Number, default: 100 },
-    records: [{
-        subjectTrackId: { type: String, required: true },
+    // Set for arrear students once their class registers are archived: the totals are never recalculated.
+    frozenAt: { type: Date, default: null },
+    records: { type: [{
+        subjectTrackId: { type: String, required: true, maxlength: 64, trim: true },
         sem: { type: Number, required: true },
         classesHeld: { type: Number, required: true },
         classesAttended: { type: Number, required: true },
         updatedAt: { type: Date, required: true }
-    }]
+    }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'records exceeds max length 2000' } }
 });
 
 StudentAttendanceSchema.index({ overallPercentage: 1 });
@@ -72,20 +78,20 @@ StudentAttendanceSchema.index({ classId: 1 });
 
 
 const ExamAttendanceSchema = new mongoose.Schema({
-    examTrackId: { type: String, required: true },
-    examTitle: { type: String, default: '' },
-    examType: { type: String, default: '' },
+    examTrackId: { type: String, required: true, maxlength: 64, trim: true },
+    examTitle: { type: String, default: '', maxlength: 120, trim: true },
+    examType: { type: String, default: '', maxlength: 64, trim: true },
     date: { type: Date, required: true },
-    hallNo: { type: String, required: true, trim: true },
-    teacherTrackId: { type: String, required: true },
-    teacherName: { type: String, required: true },
+    hallNo: { type: String, required: true, trim: true, maxlength: 64 },
+    teacherTrackId: { type: String, required: true, maxlength: 64, trim: true },
+    teacherName: { type: String, required: true, maxlength: 120, trim: true },
     markedAt: { type: Date, required: true },
 
-    records: [{
-        studentTrackId: { type: String, required: true },
-        regNo: { type: String, required: true },
-        status: { type: String, enum: ['P', 'AB'], default: 'P' }
-    }, { _id: false }],
+    records: { type: [new mongoose.Schema({
+        studentTrackId: { type: String, required: true, maxlength: 64, trim: true },
+        regNo: { type: String, required: true, maxlength: 64, trim: true },
+        status: { type: String, enum: ['P', 'AB'], default: 'P', maxlength: 64, trim: true }
+    }, { _id: false })], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'records exceeds max length 2000' } },
 
     totalPresent: { type: Number, default: 0 },
     totalAbsent: { type: Number, default: 0 },
@@ -97,14 +103,17 @@ ExamAttendanceSchema.index({ examTrackId: 1, hallNo: 1 }, { unique: true });
 
 // Quick Pass Session Schema (Item 13 & 14)
 const QuickPassSessionSchema = new mongoose.Schema({
-    sessionTrackId: { type: String, required: true, unique: true, index: true },
+    sessionTrackId: { type: String, required: true, unique: true, index: true, maxlength: 64, trim: true },
     teacherId: { type: mongoose.Schema.Types.ObjectId, ref: 'Teacher' },
-    teacherTrackId: { type: String, required: true },
+    teacherTrackId: { type: String, required: true, maxlength: 64, trim: true },
     classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', required: true },
     subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', required: true },
-    date: { type: String, required: true },
+    date: { type: String, required: true, maxlength: 64, trim: true },
     periodNumber: { type: Number, default: 1 },
     periodNumbers: { type: [Number], default: [] },
+    latitude: { type: Number },
+    longitude: { type: Number },
+    maxRadiusMeters: { type: Number },
 
     // Rotation config (snapshot from settings at creation time)
     rotationCount: { type: Number, default: 2 },
@@ -112,52 +121,56 @@ const QuickPassSessionSchema = new mongoose.Schema({
     currentRotation: { type: Number, default: 1 },
 
     // Code history — one per rotation
-    codes: [{
-        code: { type: String, required: true }, // 12-char uppercase alphanumeric
+    codes: { type: [{
+        code: { type: String, required: true, maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ }, // 12-char uppercase alphanumeric
         rotation: { type: Number, required: true },
         generatedAt: { type: Date, default: Date.now },
         expiresAt: { type: Date, required: true },
-    }],
+    }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'codes exceeds max length 200' } },
 
     active: { type: Boolean, default: true },
     startedAt: { type: Date, default: Date.now },
     endedAt: { type: Date },
 
     // Student records
-    records: [{
+    records: { type: [{
         studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student' },
-        studentTrackId: { type: String, required: true },
-        regNo: { type: String, default: '' },
-        studentName: { type: String, default: '' },
-        codeUsed: { type: String },       // which 12-char code they entered
+        studentTrackId: { type: String, required: true, maxlength: 64, trim: true },
+        regNo: { type: String, default: '', maxlength: 64, trim: true },
+        studentName: { type: String, default: '', maxlength: 120, trim: true },
+        codeUsed: { type: String, maxlength: 64, trim: true },       // which 12-char code they entered
         rotation: { type: Number },       // which rotation they joined in
         markedAt: { type: Date, default: Date.now },
         latitude: { type: Number },
         longitude: { type: Number },
         locationAccuracy: { type: Number },
-        ipAddress: { type: String, default: '' },
-        deviceId: { type: String, default: '' },
-        deviceSessionId: { type: String, default: '' },
-        idempotencyKey: { type: String, default: null },
-        userAgent: { type: String, default: '' },
-        status: { type: String, enum: ['pending', 'completed'], default: 'completed' },
+        ipAddress: { type: String, default: '', maxlength: 500, trim: true },
+        deviceId: { type: String, default: '', maxlength: 64, trim: true },
+        deviceSessionId: { type: String, default: '', maxlength: 64, trim: true },
+        idempotencyKey: { type: String, default: null, maxlength: 64, trim: true },
+        userAgent: { type: String, default: '', maxlength: 2048, trim: true },
+        status: { type: String, enum: ['pending', 'completed'], default: 'completed', maxlength: 64, trim: true },
         security: {
-            deviceTrackId: { type: String, default: '' },
+            deviceTrackId: { type: String, default: '', maxlength: 64, trim: true },
             deviceProofOk: { type: Boolean, default: false },
             trustScoreAtMark: { type: Number, default: 100 },
             deviceScoreAtMark: { type: Number, default: 0 },
             combinedScoreAtMark: { type: Number, default: 50 },
-            riskLevelAtMark: { type: String, enum: ['low', 'medium', 'high', 'very_high'], default: 'low' },
-            riskReasons: { type: [String], default: [] },
+            riskLevelAtMark: { type: String, enum: ['low', 'medium', 'high', 'very_high'], default: 'low', maxlength: 64, trim: true },
+            riskReasons: { type: [{ type: String, maxlength: 500, trim: true }], default: [] },
             teacherVerification: {
                 required: { type: Boolean, default: false },
-                result: { type: String, default: null },
-                by: { type: String, default: null },
+                result: { type: String, default: null, maxlength: 64, trim: true },
+                by: { type: String, default: null, maxlength: 64, trim: true },
                 at: { type: Date, default: null }
             }
         }
-    }],
+    }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'records exceeds max length 2000' } },
 
+    // Extra pass for latecomers: one per session, only after the last rotation (utils/extraPass.js)
+    extraPassUsed: { type: Boolean, default: false },
+    extraPassSeconds: { type: Number, default: 0 },
+    extraPassAt: { type: Date },
     isFinalSaved: { type: Boolean, default: false },
 }, { timestamps: true });
 
@@ -166,43 +179,46 @@ QuickPassSessionSchema.index({ teacherTrackId: 1, active: 1 });
 
 // Scan Live Session Schema (Item 14 - migrated and expanded from LiveSessionsAtt)
 const ScanLiveSessionSchema = new mongoose.Schema({
-    sessionTrackId: { type: String, required: true, unique: true, index: true },
+    sessionTrackId: { type: String, required: true, unique: true, index: true, maxlength: 64, trim: true },
     teacherId: { type: mongoose.Schema.Types.ObjectId, ref: 'Teacher' },
-    teacherTrackId: { type: String, required: true },
+    teacherTrackId: { type: String, required: true, maxlength: 64, trim: true },
     classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', required: true },
     subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', required: true },
-    date: { type: String, required: true },
+    date: { type: String, required: true, maxlength: 64, trim: true },
     periodNumber: { type: Number, default: 1 },
     periodNumbers: { type: [Number], default: [] },
+    latitude: { type: Number },
+    longitude: { type: Number },
+    maxRadiusMeters: { type: Number },
 
     // Rotation config (snapshot from settings at creation time)
     rotationCount: { type: Number, default: 2 },
     rotationTimeSec: { type: Number, default: 60 },
     currentRotation: { type: Number, default: 1 },
 
-    qrSecret: { type: String, default: '' },
+    qrSecret: { type: String, default: '', maxlength: 2048, trim: true },
     active: { type: Boolean, default: true },
     startedAt: { type: Date, default: Date.now },
     endedAt: { type: Date },
 
     // QR code history — one per rotation
-    qrCodes: [{
-        qrTrackId: { type: String, required: true },
+    qrCodes: { type: [{
+        qrTrackId: { type: String, required: true, maxlength: 64, trim: true },
         rotation: { type: Number, required: true },
         generatedAt: { type: Date, default: Date.now },
         expiresAt: { type: Date, required: true },
         loadedAt: { type: Date },  // when teacher's browser rendered it
-    }],
+    }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'qrCodes exceeds max length 200' } },
 
     // Student records
-    records: [{
+    records: { type: [{
         studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student' },
-        studentTrackId: { type: String, required: true },
-        studentName: { type: String, default: '' },
-        regNo: { type: String, default: '' },
-        qrTrackId: { type: String, required: true },
+        studentTrackId: { type: String, required: true, maxlength: 64, trim: true },
+        studentName: { type: String, default: '', maxlength: 120, trim: true },
+        regNo: { type: String, default: '', maxlength: 64, trim: true },
+        qrTrackId: { type: String, required: true, maxlength: 64, trim: true },
         qrWindowIndex: { type: Number },
-        qrWindowType: { type: String, enum: ['current', 'grace', 'expired', 'invalid'], default: 'current' },
+        qrWindowType: { type: String, enum: ['current', 'grace', 'expired', 'invalid'], default: 'current', maxlength: 64, trim: true },
         qrDetails: { type: mongoose.Schema.Types.Mixed },
         rotation: { type: Number },
         markedAt: { type: Date, default: Date.now },
@@ -210,31 +226,36 @@ const ScanLiveSessionSchema = new mongoose.Schema({
         latitude: { type: Number },
         longitude: { type: Number },
         locationAccuracy: { type: Number },
-        ipAddress: { type: String, default: '' },
-        deviceId: { type: String, default: '' },
-        deviceSessionId: { type: String, default: '' },
-        idempotencyKey: { type: String, default: null },
-        userAgent: { type: String, default: '' },
-        status: { type: String, enum: ['pending', 'completed'], default: 'pending' },
+        ipAddress: { type: String, default: '', maxlength: 500, trim: true },
+        deviceId: { type: String, default: '', maxlength: 64, trim: true },
+        deviceSessionId: { type: String, default: '', maxlength: 64, trim: true },
+        idempotencyKey: { type: String, default: null, maxlength: 64, trim: true },
+        userAgent: { type: String, default: '', maxlength: 2048, trim: true },
+        status: { type: String, enum: ['pending', 'completed'], default: 'pending', maxlength: 64, trim: true },
         verificationDetails: { type: mongoose.Schema.Types.Mixed },
         verificationCompletedAt: { type: Date },
         security: {
-            deviceTrackId: { type: String, default: '' },
+            deviceTrackId: { type: String, default: '', maxlength: 64, trim: true },
             deviceProofOk: { type: Boolean, default: false },
             trustScoreAtMark: { type: Number, default: 100 },
             deviceScoreAtMark: { type: Number, default: 0 },
             combinedScoreAtMark: { type: Number, default: 50 },
-            riskLevelAtMark: { type: String, enum: ['low', 'medium', 'high', 'very_high'], default: 'low' },
-            riskReasons: { type: [String], default: [] },
+            riskLevelAtMark: { type: String, enum: ['low', 'medium', 'high', 'very_high'], default: 'low', maxlength: 64, trim: true },
+            riskReasons: { type: [{ type: String, maxlength: 500, trim: true }], default: [] },
             teacherVerification: {
                 required: { type: Boolean, default: false },
-                result: { type: String, default: null },
-                by: { type: String, default: null },
+                result: { type: String, default: null, maxlength: 64, trim: true },
+                by: { type: String, default: null, maxlength: 64, trim: true },
                 at: { type: Date, default: null }
             }
         }
-    }],
+    }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'records exceeds max length 2000' } },
 
+    // Extra pass for latecomers: one per session, only after the last rotation (utils/extraPass.js)
+    extraPassUsed: { type: Boolean, default: false },
+    extraPassSeconds: { type: Number, default: 0 },
+    extraPassAt: { type: Date },
+    extraPassEndsAt: { type: Date },
     isFinalSaved: { type: Boolean, default: false },
 }, { timestamps: true });
 
@@ -243,46 +264,76 @@ ScanLiveSessionSchema.index({ teacherTrackId: 1, active: 1 });
 
 // Rep Share Session Schema (Item 12 & 14)
 const RepShareSessionSchema = new mongoose.Schema({
-    sessionTrackId: { type: String, required: true, unique: true, index: true },
+    sessionTrackId: { type: String, required: true, unique: true, index: true, maxlength: 64, trim: true },
     teacherId: { type: mongoose.Schema.Types.ObjectId, ref: 'Teacher' },
-    teacherTrackId: { type: String, required: true },
-    teacherName: { type: String, default: '' },
+    teacherTrackId: { type: String, required: true, maxlength: 64, trim: true },
+    teacherName: { type: String, default: '', maxlength: 120, trim: true },
     classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', required: true },
-    className: { type: String, default: '' },
+    className: { type: String, default: '', maxlength: 120, trim: true },
     subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', required: true },
-    subjectName: { type: String, default: '' },
-    date: { type: String, required: true },
+    subjectName: { type: String, default: '', maxlength: 120, trim: true },
+    date: { type: String, required: true, maxlength: 64, trim: true },
     periodNumber: { type: Number, default: 1 },
     periodNumbers: { type: [Number], default: [] },
-    topic: { type: String, default: '' },
+    latitude: { type: Number },
+    longitude: { type: Number },
+    maxRadiusMeters: { type: Number },
+    topic: { type: String, default: '', maxlength: 120, trim: true },
 
     // Selected Rep
     repStudentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student' },
-    repStudentTrackId: { type: String, default: '' },
-    repStudentName: { type: String, default: '' },
-    repRegNo: { type: String, default: '' },
+    repStudentTrackId: { type: String, default: '', maxlength: 64, trim: true },
+    repStudentName: { type: String, default: '', maxlength: 120, trim: true },
+    repRegNo: { type: String, default: '', maxlength: 64, trim: true },
     notifiedAt: { type: Date, default: Date.now },
 
     // Status flow: pending -> in-progress -> submitted -> finalized -> rejected
-    status: { type: String, enum: ['pending', 'in-progress', 'submitted', 'finalized', 'rejected'], default: 'pending' },
+    status: { type: String, enum: ['pending', 'in-progress', 'submitted', 'finalized', 'rejected'], default: 'pending', maxlength: 64, trim: true },
 
     // Anti-fraud: rep-confirmed class count must match actual marked present student count
     actualClassCount: { type: Number, default: 0 },        // total roster count or marked present count
     repConfirmedCount: { type: Number },                    // entered by rep in confirmation modal
 
     // Attendance records marked by rep
-    records: [{
+    records: { type: [{
         studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student' },
-        studentTrackId: { type: String, required: true },
-        regNo: { type: String, default: '' },
-        studentName: { type: String, default: '' },
-        status: { type: String, default: 'Present' },
-        remarks: { type: String, default: '' },
-        markedBy: { type: String, default: 'rep' },
+        studentTrackId: { type: String, required: true, maxlength: 64, trim: true },
+        regNo: { type: String, default: '', maxlength: 64, trim: true },
+        studentName: { type: String, default: '', maxlength: 120, trim: true },
+        status: { type: String, default: 'Present', maxlength: 64, trim: true },
+        remarks: { type: String, default: '', maxlength: 500, trim: true },
+        markedBy: { type: String, default: 'rep', maxlength: 120, trim: true },
         markedAt: { type: Date, default: Date.now },
-    }],
+    }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'records exceeds max length 2000' } },
 
     submittedAt: { type: Date },
+    // Shared draft (Rep Share v2): every recipient rep edits the same draft; last write wins per student.
+    repStudentIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    reps: { type: [{
+        studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student' },
+        trackId: { type: String, default: '', maxlength: 64, trim: true },
+        name: { type: String, default: '', maxlength: 120, trim: true },
+        regNo: { type: String, default: '', maxlength: 64, trim: true },
+        isSubstitute: { type: Boolean, default: false },
+        substituteForTrackId: { type: String, default: '', maxlength: 64, trim: true },
+        substituteForName: { type: String, default: '', maxlength: 120, trim: true },
+        reason: { type: String, default: '', maxlength: 500, trim: true },
+        lastSeenAt: { type: Date }
+    }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'reps exceeds max length 200' } },
+    draft: { type: [{
+        studentTrackId: { type: String, required: true, maxlength: 64, trim: true },
+        status: { type: String, enum: ['Present', 'Absent'], required: true, maxlength: 64, trim: true },
+        markedBy: { type: String, default: '', maxlength: 120, trim: true },
+        updatedBy: { type: String, default: '', maxlength: 64, trim: true },
+        updatedAt: { type: Date, default: Date.now }
+    }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'draft exceeds max length 200' } },
+    teacherDecisions: { type: [{
+        studentTrackId: { type: String, required: true, maxlength: 64, trim: true },
+        status: { type: String, enum: ['Present', 'Absent'], required: true, maxlength: 64, trim: true },
+        at: { type: Date, default: Date.now }
+    }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'teacherDecisions exceeds max length 200' } },
+    sentBackAt: { type: Date },
+    remindedAt: { type: Date },
     isFinalSaved: { type: Boolean, default: false },
 }, { timestamps: true });
 

@@ -12,7 +12,7 @@
 
 'use strict';
 
-const CACHE_VERSION = 'tt-shell-v1.0.2';
+const CACHE_VERSION = 'tt-shell-v1.0.4';
 const PRECACHE_ASSETS = [
   '/timetable.html',
   '/css/base.css',

@@ -1,0 +1,89 @@
+/* Scoped copy of 00-shared/role-colours.css: add class "rolec" to a container to use it. */
+/* Muster role colours: avatars and role pills.
+   One source for every portal. Copy into public/css/role-colours.css and link it
+   from each portal that shows people (admin, teacher, student, control, hod).
+   Use only these classes for a person's avatar or role pill. Never random colours.
+
+   Markup:
+     <span class="av r-fac" aria-hidden="true">DS</span>           avatar, 40px
+     <span class="av av-s r-sudo" aria-hidden="true">JR</span>     small, 28px
+     <span class="rp r-fac">Faculty</span>                          role pill
+   The person's name is always written next to the avatar, so the avatar is decoration
+   (aria-hidden) and the pill carries the role as text. Colour is never the only cue. */
+
+:where(.ntf,.rolec) .av{
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;          /* rounded square, not a circle */
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  line-height: 1;               /* keeps the initials centred */
+  text-align: center;
+  user-select: none;
+}
+:where(.ntf,.rolec) .av-s{ width: 28px; height: 28px; border-radius: 8px;  font-size: 10.5px; }
+:where(.ntf,.rolec) .av-m{ width: 34px; height: 34px; border-radius: 10px; font-size: 12px; }
+:where(.ntf,.rolec) .av-l{ width: 56px; height: 56px; border-radius: 15px; font-size: 18px; }
+
+/* Avatar fills: initials in the role colour on its tint. Sudo Admin is the only solid one. */
+:where(.ntf,.rolec) .av.r-sudo{ background: #7e22ce; color: #ffffff; }
+:where(.ntf,.rolec) .av.r-prin{ background: #fee2e2; color: #b91c1c; }
+:where(.ntf,.rolec) .av.r-adm{ background: #e0e7ff; color: #4338ca; }
+:where(.ntf,.rolec) .av.r-hod{ background: #fef3c7; color: #b45309; }
+:where(.ntf,.rolec) .av.r-tt{ background: #ffedd5; color: #c2410c; }
+:where(.ntf,.rolec) .av.r-fac{ background: #dcfce7; color: #15803d; }
+:where(.ntf,.rolec) .av.r-stu{ background: #c8e6c9; color: #1b5e20; }   /* owner's choice: light green */
+:where(.ntf,.rolec) .av.r-sys{ background: #eef2ee; color: #3f5a42; }   /* Muster itself; show an icon, not initials */
+:where(.ntf,.rolec) .av.r-sec{ background: #fdeeec; color: #c62828; }   /* security notices; icon */
+
+/* Role pills */
+:where(.ntf,.rolec) .rp{
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+:where(.ntf,.rolec) .rp.r-sudo{ background: #f6efff; color: #7e22ce; box-shadow: inset 0 0 0 1px #dcc4f7; }
+:where(.ntf,.rolec) .rp.r-prin{ background: #fee2e2; color: #b91c1c; box-shadow: inset 0 0 0 1px #fbcaca; }
+:where(.ntf,.rolec) .rp.r-adm{ background: #e0e7ff; color: #4338ca; box-shadow: inset 0 0 0 1px #c7d2fe; }
+:where(.ntf,.rolec) .rp.r-hod{ background: #fef3c7; color: #b45309; box-shadow: inset 0 0 0 1px #fde68a; }
+:where(.ntf,.rolec) .rp.r-tt{ background: #ffedd5; color: #c2410c; box-shadow: inset 0 0 0 1px #fed7aa; }
+:where(.ntf,.rolec) .rp.r-fac{ background: #dcfce7; color: #15803d; box-shadow: inset 0 0 0 1px #bbf7d0; }
+:where(.ntf,.rolec) .rp.r-stu{ background: #e8f5e9; color: #1b5e20; box-shadow: inset 0 0 0 1px #b9dcbc; }
+:where(.ntf,.rolec) .rp.r-sys{ background: #eef2ee; color: #3f5a42; box-shadow: inset 0 0 0 1px #dbe4da; }
+:where(.ntf,.rolec) .rp.r-sec{ background: #fdeeec; color: #c62828; box-shadow: inset 0 0 0 1px #f6cfc9; }
+
+/* In Windows high-contrast mode the fills disappear, so keep an outline. */
+@media (forced-colors: active) {
+  .av, .rp { forced-color-adjust: auto; outline: 1px solid CanvasText; }
+}
+
+/* Helper for the client: pick the class from a person's grants, highest role first.
+   (Put this in public/js/core/roleColour.js and use it everywhere.)
+
+   function roleClass(p) {
+     if (!p) return 'r-fac';
+     if (p.kind === 'system')   return 'r-sys';
+     if (p.kind === 'security') return 'r-sec';
+     if (p.role === 'student')  return 'r-stu';
+     if (p.isSudo || p.isRootAdmin) return 'r-sudo';
+     if (p.isPrincipal)         return 'r-prin';
+     if (p.isAdmin || p.isSuperAdmin) return 'r-adm';
+     if (p.isHod)               return 'r-hod';
+     if (p.isTtCoordinator)     return 'r-tt';
+     return 'r-fac';
+   }
+   Labels: Sudo Admin, Principal, Admin, HOD, TT Coord, Faculty, Student.
+   The server sends the person's role key (sudo|prin|adm|hod|tt|fac|stu), worked out
+   on the server from the grants; the client never works out a role from loose flags. */

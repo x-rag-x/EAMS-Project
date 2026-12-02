@@ -1,18 +1,99 @@
-const { escapeRegex } = require('../utils/sanitizeQuery');
+const { buildSearch, escapeRegex } = require('../utils/search');
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
-const { authMiddleware, requirePage } = require('../middleware/auth');
+const { authMiddleware, requirePage, assertInScope, isSudo } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/undo.schema');
 const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
+const { isAdminUser, isSudoAdmin, isSuperAdmin, isSubAdmin, isPrincipalUser, hasSpecial } = require('../utils/access');
+
+function getUndoEntryDept(entry) {
+  const snap = entry?.snapshot;
+  if (!snap || typeof snap !== 'object') return null;
+  return snap.deptId || snap.department || snap.deptName ||
+    snap.roleDoc?.deptId || snap.roleDoc?.department || snap.roleDoc?.deptName ||
+    snap.user?.deptId || snap.user?.department || null;
+}
+
+function isUndoEntryAdmin(entry) {
+  const col = String(entry?.collectionName || '').toLowerCase().trim();
+  const snap = entry?.snapshot;
+  if (!snap || typeof snap !== 'object') return false;
+  if (!['teachers', 'teacher', 'users', 'user'].includes(col)) return false;
+  const targets = [snap, snap.roleDoc, snap.user].filter(Boolean);
+  return targets.some(t =>
+    isAdminUser(t) ||
+    isSudoAdmin(t) ||
+    isSuperAdmin(t) ||
+    isSubAdmin(t) ||
+    isPrincipalUser(t) ||
+    hasSpecial(t, 'isAdmin') ||
+    hasSpecial(t, 'isPrincipal') ||
+    ['admin', 'sudo'].includes(t.role) ||
+    (t.pageRights && Array.isArray(t.pageRights.grants) && t.pageRights.grants.length > 0) ||
+    (Array.isArray(t.pageRights) && t.pageRights.length > 0)
+  );
+}
+
+function canAccessUndoEntry(req, entry) {
+  if (isSudo(req)) return true;
+  if (isUndoEntryAdmin(entry)) return false;
+  if (req.scope?.type === 'institution') return true;
+  const dept = getUndoEntryDept(entry);
+  if (!dept) return false;
+  return assertInScope(req, dept);
+}
 
 /**
  * Helper: Restore a single UndoLog entry into its corresponding database collection
  */
-async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId) {
+async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId, req = null) {
+  if (isUndoEntryAdmin(entry) && !isSudo(req || reqUser)) {
+    const err = new Error('Access denied: Only Sudo Admin can restore administrator accounts');
+    err.status = 403;
+    throw err;
+  }
+  if (req && !canAccessUndoEntry(req, entry)) {
+    const err = new Error('Access denied: Recycle bin entry is outside your department scope');
+    err.status = 403;
+    throw err;
+  }
   const snap = entry.snapshot;
   if (!snap || typeof snap !== 'object') {
     throw new Error('Corrupted or empty snapshot in recycle bin entry');
+  }
+
+  const callerIsSudo = isSudo(req || reqUser);
+  function assertSafeUserReactivation(existingUser, expectedTrackId, expectedRole = null) {
+    if (!existingUser) return;
+    if (existingUser.trackId && expectedTrackId && String(existingUser.trackId) !== String(expectedTrackId)) {
+      const err = new Error('Username already belongs to a different account');
+      err.status = 409;
+      throw err;
+    }
+    if (expectedRole && existingUser.role && existingUser.role !== expectedRole && !['teacher', 'hod', 'admin'].includes(expectedRole)) {
+      const err = new Error(`Username belongs to an incompatible role (${existingUser.role})`);
+      err.status = 409;
+      throw err;
+    }
+    const hasElevatedUserPriv = Boolean(
+      isSudoAdmin(existingUser) ||
+      isPrincipalUser(existingUser) ||
+      isSuperAdmin(existingUser) ||
+      isSubAdmin(existingUser) ||
+      isAdminUser(existingUser) ||
+      ['admin', 'sudo', 'principal'].includes(existingUser.role)
+    );
+    if (hasElevatedUserPriv && !callerIsSudo) {
+      const err = new Error('Access denied: Cannot reactivate an administrator or privileged account without Sudo Admin privilege');
+      err.status = 403;
+      throw err;
+    }
   }
 
   const { _id, __v, createdAt, updatedAt, ...cleanBody } = snap;
@@ -51,6 +132,7 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId) {
     if (uName) {
       const existingUser = await M.User.findOne({ username: uName });
       if (existingUser) {
+        assertSafeUserReactivation(existingUser, restored.trackId || cleanBody.trackId, 'student');
         existingUser.status = 'active';
         existingUser.failedLogins = 0;
         existingUser.lockedUntil = null;
@@ -80,6 +162,7 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId) {
     if (uName) {
       const existingUser = await M.User.findOne({ username: uName });
       if (existingUser) {
+        assertSafeUserReactivation(existingUser, restored.trackId || cleanBody.trackId, 'student');
         existingUser.status = 'active';
         existingUser.failedLogins = 0;
         existingUser.lockedUntil = null;
@@ -102,6 +185,7 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId) {
 
     let targetUser = await M.User.findOne({ username: userSnapshot.username });
     if (targetUser) {
+      assertSafeUserReactivation(targetUser, userSnapshot.trackId, userSnapshot.role || null);
       targetUser.status = 'active';
       targetUser.online = false;
       targetUser.failedLogins = 0;
@@ -198,7 +282,7 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId) {
  * GET /api/undo or /api/recycle-bin
  * Returns all active recycle bin entries with filtering, search, and metrics
  */
-router.get('/', authMiddleware, requirePage('control', 'view'), async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), requirePage('control', 'view'), asyncHandler(async (req, res, next) => {
   try {
     const now = new Date();
     const filter = {
@@ -217,33 +301,40 @@ router.get('/', authMiddleware, requirePage('control', 'view'), async (req, res)
     }
 
     // Search query
-    const q = (req.query.q || req.query.search || '').trim();
-    if (q) {
-      filter.$and = filter.$and || [];
-      filter.$and.push({
-        $or: [
-          { label: { $regex: q, $options: 'i' } },
-          { deletedBy: { $regex: q, $options: 'i' } },
-          { collectionName: { $regex: q, $options: 'i' } }
-        ]
-      });
+    const rawSearch = req.query.q !== undefined && req.query.q !== '' ? req.query.q : req.query.search;
+    if (rawSearch !== undefined && rawSearch !== '') {
+      if (typeof rawSearch !== 'string') {
+        return res.status(400).json({ error: 'Search term must be a string' });
+      }
+      let clauses;
+      try {
+        clauses = buildSearch(['label', 'deletedBy', 'collectionName'], rawSearch);
+      } catch (searchErr) {
+        return next(searchErr);
+      }
+      if (clauses) {
+        filter.$and = filter.$and || [];
+        filter.$and.push({ $or: clauses });
+      }
     }
 
     const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 200));
-    const items = await M.UndoLog.find(filter)
+    const rawItems = await M.UndoLog.find(filter)
       .sort({ createdAt: -1 })
       .limit(limit)
       .lean();
+    const items = rawItems.filter(it => canAccessUndoEntry(req, it));
 
-    // Compute live stats across all unexpired entries
-    const allActive = await M.UndoLog.find({
+    // Compute live stats across all unexpired entries in scope
+    const rawAllActive = await M.UndoLog.find({
       $or: [
         { expiresAt: { $gt: now } },
         { expiresAt: { $gt: now.toISOString() } },
         { expiresAt: null },
         { expiresAt: { $exists: false } }
       ]
-    }).select('collectionName expiresAt createdAt label').lean();
+    }).select('collectionName expiresAt createdAt label snapshot').lean();
+    const allActive = rawAllActive.filter(it => canAccessUndoEntry(req, it));
 
     const categoryCounts = {};
     let expiringSoonCount = 0;
@@ -279,31 +370,34 @@ router.get('/', authMiddleware, requirePage('control', 'view'), async (req, res)
       stats
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * GET /api/undo/:id
  * Retrieve details and raw snapshot of a single deleted item for inspection
  */
-router.get('/:id', authMiddleware, requirePage('control', 'view'), async (req, res) => {
+router.get('/:id', authMiddleware, validate(S['GET /:id']), requirePage('control', 'view'), asyncHandler(async (req, res, next) => {
   try {
     const entry = await M.UndoLog.findById(req.params.id).lean();
     if (!entry) {
       return res.status(404).json({ error: 'Recycle bin item not found or expired' });
     }
+    if (!canAccessUndoEntry(req, entry)) {
+      return res.status(403).json({ error: 'Access denied: Recycle bin item is outside your scope or requires Sudo Admin' });
+    }
     res.json({ ok: true, entry });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/undo/bulk-restore
  * Restore multiple items in batch
  */
-router.post('/bulk-restore', authMiddleware, requirePage('control', 'edit'), async (req, res) => {
+router.post('/bulk-restore', authMiddleware, validate(S['POST /bulk-restore']), requirePage('control', 'edit'), asyncHandler(async (req, res, next) => {
   try {
     const { ids } = req.body;
     if (!Array.isArray(ids) || !ids.length) {
@@ -318,7 +412,7 @@ router.post('/bulk-restore', authMiddleware, requirePage('control', 'edit'), asy
           results.failed.push({ id, error: 'Item not found' });
           continue;
         }
-        const outcome = await restoreSingleEntry(entry, req.user, req.ip, req.user.sessionId);
+        const outcome = await restoreSingleEntry(entry, req.user, req.ip, req.user.sessionId, req);
         results.restored.push({ id, label: outcome.label });
       } catch (e) {
         results.failed.push({ id, error: e.message });
@@ -332,15 +426,15 @@ router.post('/bulk-restore', authMiddleware, requirePage('control', 'edit'), asy
       results
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/undo/bulk-delete or DELETE /api/undo/bulk
  * Permanently delete multiple items
  */
-const bulkDeleteHandler = async (req, res) => {
+const bulkDeleteHandler = asyncHandler(async (req, res, next) => {
   try {
     const ids = req.body?.ids || req.query?.ids;
     const idArray = Array.isArray(ids) ? ids : (typeof ids === 'string' ? ids.split(',') : []);
@@ -349,6 +443,10 @@ const bulkDeleteHandler = async (req, res) => {
     }
 
     const items = await M.UndoLog.find({ _id: { $in: idArray } }).lean();
+    const unauthorized = items.find(it => !canAccessUndoEntry(req, it));
+    if (unauthorized) {
+      return res.status(403).json({ error: 'Access denied: One or more recycle bin items are outside your scope or require Sudo Admin' });
+    }
     for (const item of items) {
       if (item.collectionName === 'users' && item.snapshot?.user?.username) {
         const u = await M.User.findOne({ username: item.snapshot.user.username });
@@ -376,19 +474,22 @@ const bulkDeleteHandler = async (req, res) => {
 
     res.json({ ok: true, deletedCount: result.deletedCount });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-};
+});
 
-router.post('/bulk-delete', authMiddleware, requirePage('control', 'delete'), bulkDeleteHandler);
-router.delete('/bulk', authMiddleware, requirePage('control', 'delete'), bulkDeleteHandler);
+router.post('/bulk-delete', authMiddleware, validate(S['POST /bulk-delete']), requirePage('control', 'delete'), bulkDeleteHandler);
+router.delete('/bulk', authMiddleware, validate(S['DELETE /bulk']), requirePage('control', 'delete'), bulkDeleteHandler);
 
 /**
  * DELETE /api/undo/empty or POST /api/undo/empty
  * Permanently empty all items from Recycle Bin
  */
-const emptyBinHandler = async (req, res) => {
+const emptyBinHandler = asyncHandler(async (req, res, next) => {
   try {
+    if (!isSudo(req) && req.scope?.type !== 'institution') {
+      return res.status(403).json({ error: 'Access denied: Emptying the recycle bin requires institution scope or Sudo Admin' });
+    }
     const category = (req.query.category || req.body?.category || '').trim();
     const filter = category && category !== 'all' ? { collectionName: new RegExp(`^${escapeRegex(category)}`, 'i') } : {};
 
@@ -423,50 +524,59 @@ const emptyBinHandler = async (req, res) => {
 
     res.json({ ok: true, purgedCount: count });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-};
+});
 
-router.delete('/empty', authMiddleware, requirePage('control', 'delete'), emptyBinHandler);
-router.post('/empty', authMiddleware, requirePage('control', 'delete'), emptyBinHandler);
+router.delete('/empty', authMiddleware, validate(S['DELETE /empty']), requirePage('control', 'delete'), emptyBinHandler);
+router.post('/empty', authMiddleware, validate(S['POST /empty']), requirePage('control', 'delete'), emptyBinHandler);
 
 /**
  * POST /api/undo/:id or /api/undo/:id/restore
  * Restore an individual record back to active database
  */
-router.post('/:id/restore', authMiddleware, requirePage('control', 'edit'), async (req, res) => {
+router.post('/:id/restore', authMiddleware, validate(S['POST /:id/restore']), requirePage('control', 'edit'), asyncHandler(async (req, res, next) => {
   try {
     const entry = await M.UndoLog.findById(req.params.id).lean();
     if (!entry) return res.status(404).json({ error: 'Recycle bin entry not found or expired' });
+    if (!canAccessUndoEntry(req, entry)) {
+      return res.status(403).json({ error: 'Access denied: Recycle bin item is outside your scope or requires Sudo Admin' });
+    }
 
-    const result = await restoreSingleEntry(entry, req.user, req.ip, req.user.sessionId);
+    const result = await restoreSingleEntry(entry, req.user, req.ip, req.user.sessionId, req);
     res.json({ ok: true, restored: true, label: result.label, collectionName: result.collectionName });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/:id', authMiddleware, requirePage('control', 'edit'), async (req, res) => {
+router.post('/:id', authMiddleware, validate(S['POST /:id']), requirePage('control', 'edit'), asyncHandler(async (req, res, next) => {
   try {
     const entry = await M.UndoLog.findById(req.params.id).lean();
     if (!entry) return res.status(404).json({ error: 'Recycle bin entry not found or expired' });
+    if (!canAccessUndoEntry(req, entry)) {
+      return res.status(403).json({ error: 'Access denied: Recycle bin item is outside your scope or requires Sudo Admin' });
+    }
 
-    const result = await restoreSingleEntry(entry, req.user, req.ip, req.user.sessionId);
+    const result = await restoreSingleEntry(entry, req.user, req.ip, req.user.sessionId, req);
     res.json({ ok: true, restored: true, label: result.label, collectionName: result.collectionName });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * DELETE /api/undo/:id
  * Permanently purge a single item from the database
  */
-router.delete('/:id', authMiddleware, requirePage('control', 'delete'), async (req, res) => {
+router.delete('/:id', authMiddleware, validate(S['DELETE /:id']), requirePage('control', 'delete'), asyncHandler(async (req, res, next) => {
   try {
     const entry = await M.UndoLog.findById(req.params.id).lean();
     if (!entry) {
       return res.status(404).json({ error: 'Item not found or already deleted' });
+    }
+    if (!canAccessUndoEntry(req, entry)) {
+      return res.status(403).json({ error: 'Access denied: Recycle bin item is outside your scope or requires Sudo Admin' });
     }
 
     // If soft-deleted user, purge user record permanently
@@ -495,8 +605,8 @@ router.delete('/:id', authMiddleware, requirePage('control', 'delete'), async (r
 
     res.json({ ok: true, deleted: true, permanent: true, label: entry.label });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

@@ -1,14 +1,20 @@
 const express = require('express');
+const mongoose = require('mongoose');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
 const bcrypt = require('@node-rs/bcrypt');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const cfg = require('../config');
 const M = require('../models');
-const { authMiddleware, getRoleModel } = require('../middleware/auth');
+const { authMiddleware, getRoleModel, isShadowStatusAdminBlocked, computeSessionPolicy } = require('../middleware/auth');
+const { verifyBoardApiKey } = require('../utils/boardKey');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/auth.schema');
 const { logAction, parseUserAgent, normalizeIp, sanitizeLogField } = require('../utils/logAction');
 const { authLimiter, loginLimiter, loginUsernameLimiter } = require('../utils/rateLimiters');
 const { validatePassword } = require('../utils/passwordValidator');
+const { setPassword } = require('../utils/passwordService');
 
 const { reverseGeocode } = require('../utils/reverseGeocode');
 const { getSettings } = require('../utils/settingsCache');
@@ -210,7 +216,12 @@ async function lockForLocation(shadowUser, settingsMap, req, res, reason) {
 }
 
 // Unified authenticate: resolve identity, verify credentials, create session (S6.3: protected by IP and per-username limiters)
-router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
+router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLimiter, async (req, res) => {
+  // Backup restore in progress with "pause sign-ins and edits": no new sign-ins until it finishes
+  const restoreLock = require('../services/restoreLock');
+  if (restoreLock.isActive()) {
+    return res.status(503).json({ error: restoreLock.MESSAGE, maintenance: true, restoring: true });
+  }
   const timer = createServerTimer();
   let isDebug = false;
   const origJson = res.json.bind(res);
@@ -261,13 +272,15 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
     //  SMART BOARD HARDWARE PATH
     // ═══════════════════════════════════════════
     if (identifier.startsWith('sb-') || identifier.startsWith('tr-')) {
-      const boardDoc = await M.SmartBoard.findOne({
+      const bQuery = M.SmartBoard.findOne({
         deviceId: req.body.identifier?.trim().toUpperCase() || req.body.username?.trim().toUpperCase() || identifier.toUpperCase(),
-      }).lean().maxTimeMS(4000);
+      }, null, { sanitizeFilter: true });
+      if (bQuery && typeof bQuery.select === 'function') bQuery.select('+boardApiKey +boardApiKeyHash');
+      const boardDoc = await bQuery.lean().maxTimeMS(4000);
 
       // Only authenticate as board if record exists and API key matches;
       // otherwise fall through to human identity path so accounts starting with tr- or sb- can log in (Checklist B6)
-      if (boardDoc && boardDoc.boardApiKey && boardDoc.boardApiKey === password.trim()) {
+      if (boardDoc && verifyBoardApiKey(boardDoc, password)) {
 
       const settingsMap = await getSettings(['models']);
       if (settingsMap?.models?.modelSmartBoards === false) {
@@ -379,7 +392,7 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
         lastActivity: now,
         expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
         active: true,
-        authToken: boardSessionToken
+        authToken: crypto.createHash('sha256').update(boardSessionToken).digest('hex')
       }).catch(err => console.error('[board LoginSession create error]', err));
       timer.mark('db_write', 'Board State Write', Number(process.hrtime.bigint() - boardDbStart) / 1e6);
 
@@ -432,10 +445,10 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
     const initReadStart = process.hrtime.bigint();
     const [blockResult, shadowUser, teacherDoc, studentDoc, passwordDoc, settingsMap] = await Promise.all([
       isDev ? Promise.resolve({ blocked: false }) : checkBlock(identifier, deviceId, clientDetails.ip),
-      M.User.findOne({ username: identifier }).select('username role trackId status failedLogins lockedUntil bootstrapPending').lean().maxTimeMS(4000),
-      M.Teacher.findOne({ username: identifier }).select('+password username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword isDefaultPassword firstBootAt').lean().maxTimeMS(4000),
-      M.Student.findOne({ username: identifier }).select('+password fullName name department deptName registerNo rollNo trackId').lean().maxTimeMS(4000),
-      M.Password ? M.Password.findOne({ username: identifier }).lean().maxTimeMS(4000) : Promise.resolve(null),
+      M.User.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('username role trackId status failedLogins lockedUntil bootstrapPending').lean().maxTimeMS(4000),
+      M.Teacher.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword isDefaultPassword firstBootAt +passwordChangedAt').lean().maxTimeMS(4000),
+      M.Student.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password fullName name department deptName registerNo rollNo trackId').lean().maxTimeMS(4000),
+      M.Password ? M.Password.findOne({ username: identifier }, null, { sanitizeFilter: true }).lean().maxTimeMS(4000) : Promise.resolve(null),
       getSettings(['security', 'pages', 'advanced', 'maintenance', 'device']),
     ]);
     timer.mark('db_read', 'DB Read Batch (1 Round Trip)', Number(process.hrtime.bigint() - initReadStart) / 1e6);
@@ -490,6 +503,16 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
     const lockoutMins = security.lockoutDurationMins || 15;
     const lockedUntil = shadowUser.lockedUntil;
 
+    const isAdminTarget = Boolean(
+      access && (
+        access.isAdmin ||
+        access.isSudoAdmin ||
+        access.isSuperAdmin ||
+        access.isSubAdmin ||
+        (access.flags && (access.flags.isSudo || access.flags.isSuper || access.flags.isSub))
+      )
+    );
+
     // Dev auto-unlock
     if (isDev && (shadowUser.status === 'locked' || (lockedUntil && new Date(lockedUntil) > new Date()))) {
       shadowUser.status = 'active';
@@ -499,17 +522,13 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
       ]).catch(() => {});
     }
 
-    // Account lockout check
+    // Account lockout check (H4: manual admin lock without lockedUntil must NOT auto-unlock;
+    // L6: spend identical bcrypt timing and return generic reply so lockout status does not enumerate usernames)
     if (!isDev && (shadowUser.status === 'locked' || (lockedUntil && new Date(lockedUntil) > new Date()))) {
       if (lockedUntil && new Date(lockedUntil) > new Date()) {
-        const remainingTimeMs = new Date(lockedUntil) - new Date();
-        const remainingTimeMins = Math.ceil(remainingTimeMs / 60000);
-        return res.status(401).json({
-          error: `Account locked due to too many failed attempts. Try again in ${remainingTimeMins} minute(s).`,
-          code: 'ACCOUNT_LOCKED',
-          remainingMinutes: remainingTimeMins
-        });
-      } else {
+        await bcrypt.compare(password, DUMMY_HASH);
+        return res.status(401).json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' });
+      } else if (lockedUntil && new Date(lockedUntil) <= new Date()) {
         Promise.all([
           M.User.updateOne({ _id: shadowUser._id }, { $set: { status: 'active', failedLogins: 0, lockedUntil: null } }),
           M.LoginHistory.updateOne({ trackId: shadowUser.trackId }, { $set: { failedLogins: 0, lockedUntil: null } })
@@ -518,7 +537,8 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
       }
     }
 
-    if (shadowUser.status !== 'active') {
+    if (String(shadowUser.status || '').toLowerCase() !== 'active') {
+      await bcrypt.compare(password, DUMMY_HASH);
       setImmediate(() => {
         logAction(
           shadowUser.trackId || shadowUser._id,
@@ -560,8 +580,11 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
         });
       }
     }
-    // ── Verify password (bcrypt) ──
-    const passwordHash = passwordDoc?.hash || userDoc.password;
+    // ── Verify password (bcrypt) (B13: verify M.Password belongs to same trackId) ──
+    const validPasswordDoc = (passwordDoc && passwordDoc.trackId && shadowUser.trackId && passwordDoc.trackId === shadowUser.trackId)
+      ? passwordDoc
+      : null;
+    const passwordHash = validPasswordDoc?.hash || userDoc.password;
 
     let match = false;
 
@@ -588,9 +611,9 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
 
         const activeTicket = await M.DeviceRegistrationTicket.findOne({
           studentId: studentDoc._id,
-          stage: { $in: ['ISSUED', 'CLAIMED', 'CODE_SHOWN'] },
-          expiresAt: { $gt: new Date() }
-        });
+          stage: mongoose.trusted({ $in: ['ISSUED', 'CLAIMED', 'CODE_SHOWN'] }),
+          expiresAt: mongoose.trusted({ $gt: new Date() })
+        }, null, { sanitizeFilter: true });
 
         if (activeTicket) {
           if (activeTicket.attempts >= activeTicket.maxAttempts) {
@@ -697,7 +720,7 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
         currentFailed = updatedUser ? updatedUser.failedLogins : 1;
       }
 
-      if (!isDev && currentFailed >= maxAttempts) {
+      if (!isDev && !isAdminTarget && currentFailed >= maxAttempts) {
         const lockDuration = new Date(Date.now() + lockoutMins * 60 * 1000);
         await M.User.updateOne({ _id: shadowUser._id }, { $set: { status: 'locked', lockedUntil: lockDuration } });
 
@@ -731,10 +754,10 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
           ).catch(() => {});
         });
 
+        // L6: Return generic reply so lockout timing/messages do not reveal valid usernames
         return res.status(401).json({
-          error: `Account locked due to too many failed attempts. Try again in ${lockoutMins} minute(s).`,
-          code: 'ACCOUNT_LOCKED',
-          remainingMinutes: lockoutMins
+          error: 'Invalid credentials',
+          code: 'INVALID_CREDENTIALS'
         });
       }
 
@@ -926,11 +949,36 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
       trustedDeviceDoc = await M.StudentDevice.findOne({
         studentId: studentDoc._id,
         status: 'TRUSTED'
-      }).lean();
+      }, null, { sanitizeFilter: true }).lean();
 
       const candidateInstallId = (deviceInstallId || clientDevice?.installId || '').trim();
-      if (trustedDeviceDoc && candidateInstallId && trustedDeviceDoc.installId === candidateInstallId) {
-        // Registered trusted phone: 15-day absolute session
+      let proofVerified = false;
+      if (
+        trustedDeviceDoc &&
+        candidateInstallId &&
+        trustedDeviceDoc.installId === candidateInstallId &&
+        trustedDeviceDoc.publicKeyJwk &&
+        deviceProof &&
+        typeof deviceProof.signature === 'string' &&
+        deviceProof.ts
+      ) {
+        const proofTs = Number(deviceProof.ts);
+        const proofInstall = String(deviceProof.installId || candidateInstallId).trim();
+        if (proofInstall === candidateInstallId && Number.isFinite(proofTs) && Math.abs(Date.now() - proofTs) <= 60000) {
+          try {
+            const pubKey = crypto.createPublicKey({ key: trustedDeviceDoc.publicKeyJwk, format: 'jwk' });
+            const signedPayload = JSON.stringify({ username: identifier, installId: candidateInstallId });
+            const verifier = crypto.createVerify('SHA256');
+            verifier.update(`${signedPayload}:${proofTs}`);
+            proofVerified = verifier.verify({ key: pubKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(deviceProof.signature, 'hex'));
+          } catch (_) {
+            proofVerified = false;
+          }
+        }
+      }
+
+      if (proofVerified) {
+        // Registered trusted phone with verified ECDSA device proof (M10): 15-day session
         sessionClass = 'student-device';
         const studentDays = settingsMap?.device?.studentSessionDays || 15;
         durationMins = studentDays * 24 * 60;
@@ -1319,7 +1367,7 @@ router.post('/login', loginLimiter, loginUsernameLimiter, async (req, res) => {
 //  DEVELOPMENT QUICK-LOGIN ENDPOINTS (DEV MODE ONLY)
 // ══════════════════════════════════════════════════════
 
-router.get('/dev-users', async (req, res) => {
+router.get('/dev-users', validate(S['GET /dev-users']), async (req, res) => {
   if (!isDev) {
     return res.status(403).json({ error: 'Available only in development mode' });
   }
@@ -1436,7 +1484,7 @@ router.get('/dev-users', async (req, res) => {
   }
 });
 
-router.post('/dev-login', async (req, res) => {
+router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
   if (!isDev) {
     return res.status(403).json({ error: 'Available only in development mode' });
   }
@@ -1847,7 +1895,7 @@ router.post('/dev-login', async (req, res) => {
   }
 });
 
-router.post('/logout', authMiddleware, async (req, res) => {
+router.post('/logout', authMiddleware, validate(S['POST /logout']), async (req, res) => {
   try {
     const { trackId, sessionId } = req.user;
     const method = req.body && req.body.method === 'auto' ? 'auto' : 'manual';
@@ -1935,7 +1983,7 @@ setInterval(() => {
  * GET /api/auth/device-challenge
  * Returns fresh HMAC-signed challenge nonce for device signature verification
  */
-router.get('/device-challenge', (req, res) => {
+router.get('/device-challenge', validate(S['GET /device-challenge']), (req, res) => {
   const random = crypto.randomBytes(16).toString('hex');
   const ts = Date.now();
   const hmac = crypto.createHmac('sha256', cfg.JWT_SECRET).update(`${random}:${ts}`).digest('hex');
@@ -1948,7 +1996,7 @@ router.get('/device-challenge', (req, res) => {
  * Requires both refresh cookie and valid ECDSA device signature over nonce
  * Returns fresh 24-hour access token without password prompt for 15 days
  */
-router.post('/refresh', async (req, res) => {
+router.post('/refresh', validate(S['POST /refresh']), async (req, res) => {
   try {
     const rawRefreshToken = getRefreshCookie(req);
     if (!rawRefreshToken) {
@@ -1987,7 +2035,7 @@ router.post('/refresh', async (req, res) => {
       refreshHash,
       active: true,
       sessionClass: 'student-device'
-    });
+    }, null, { sanitizeFilter: true });
 
     if (!loginSession) {
       return res.status(401).json({ error: 'Active student device session not found. Please sign in again.', code: 'SESSION_NOT_FOUND' });
@@ -1997,16 +2045,24 @@ router.post('/refresh', async (req, res) => {
       return res.status(401).json({ error: '15-day session limit reached. Please sign in again with your password.', code: 'SESSION_EXPIRED' });
     }
 
-    // Resolve trusted device record
-    const targetDeviceTrackId = deviceTrackId || loginSession.deviceTrackId;
-    const deviceQuery = { status: 'TRUSTED' };
-    if (targetDeviceTrackId) {
-      deviceQuery.deviceTrackId = targetDeviceTrackId;
-    } else if (studentTrackId || loginSession.trackId) {
-      deviceQuery.studentTrackId = studentTrackId || loginSession.trackId;
+    // M11: Bind device & student identity strictly to the refresh session owner
+    if (studentTrackId && loginSession.trackId && String(studentTrackId) !== String(loginSession.trackId)) {
+      return res.status(401).json({ error: 'Student mismatch for session', code: 'STUDENT_MISMATCH' });
+    }
+    if (deviceTrackId && loginSession.deviceTrackId && String(deviceTrackId) !== String(loginSession.deviceTrackId)) {
+      return res.status(401).json({ error: 'Device mismatch for session', code: 'DEVICE_MISMATCH' });
     }
 
-    const studentDevice = await M.StudentDevice.findOne(deviceQuery).lean();
+    const targetDeviceTrackId = loginSession.deviceTrackId || deviceTrackId;
+    if (!loginSession.trackId || !targetDeviceTrackId) {
+      return res.status(401).json({ error: 'Session is missing bound device identity', code: 'DEVICE_NOT_BOUND' });
+    }
+
+    const studentDevice = await M.StudentDevice.findOne({
+      status: 'TRUSTED',
+      studentTrackId: loginSession.trackId,
+      deviceTrackId: targetDeviceTrackId
+    }, null, { sanitizeFilter: true }).lean();
     if (!studentDevice || !studentDevice.publicKeyJwk) {
       return res.status(401).json({ error: 'Registered trusted device not found or inactive', code: 'DEVICE_NOT_TRUSTED' });
     }
@@ -2024,11 +2080,17 @@ router.post('/refresh', async (req, res) => {
       return res.status(401).json({ error: 'Error verifying cryptographic signature', code: 'INVALID_SIGNATURE' });
     }
 
-    // Verify student & user status
+    // A1: Allow temporary login locks (with lockedUntil), block only administrative inactive/suspended/manual locks
     const studentDoc = await M.Student.findById(studentDevice.studentId).lean();
-    const userDoc = await M.User.findOne({ trackId: studentDoc?.trackId || studentDevice.studentTrackId }).lean();
-    if (!studentDoc || !userDoc || userDoc.status === 'locked') {
-      return res.status(401).json({ error: 'Account is locked or not found', code: 'ACCOUNT_LOCKED' });
+    const userDoc = await M.User.findOne({ trackId: loginSession.trackId }).lean();
+    if (
+      !studentDoc ||
+      studentDoc.trackId !== loginSession.trackId ||
+      !userDoc ||
+      isShadowStatusAdminBlocked(userDoc) ||
+      studentDoc.active === false
+    ) {
+      return res.status(401).json({ error: 'Account is inactive, locked, or not found', code: 'ACCOUNT_INACTIVE' });
     }
 
     // Refresh lastActivity on session
@@ -2079,13 +2141,29 @@ router.post('/refresh', async (req, res) => {
 });
 
 // ── GET /api/auth/access — Active Access Authority ──
-router.get('/access', authMiddleware, async (req, res) => {
+router.get('/access', authMiddleware, validate(S['GET /access']), asyncHandler(async (req, res, next) => {
   try {
-    const access = req.access || resolveAccess(req.user?.role || 'teacher', req.user, { env: cfg.NODE_ENV });
+    const userRole = req.user?.role || (req.session?.sessionClass === 'student-device' ? 'student' : 'teacher');
+    const access = req.access || resolveAccess(userRole, req.user, { env: cfg.NODE_ENV });
     const pages = buildPagesDictionary ? buildPagesDictionary(req.user, access) : (access.pages || {});
-    const accessRole = access.tier || req.user?.role || 'staff';
+    // Bulk imports: class advisors in a department where "Class advisors can use Bulk imports" is on,
+    // and staff an import is shared with, may open the page. Every bulk route still checks the
+    // action on the server (services/bulk/access.js requireBulk + loadBatch).
+    if (pages && !pages.bulk && req.user && req.user.role === 'teacher') {
+      try {
+        const bulkAccess = require('../services/bulk/access');
+        const adv = await bulkAccess.enabledAdvisorScope(req.user, req);
+        const shared = adv ? false : await M.BulkImportBatch.exists({ 'shares.userId': req.user._id });
+        if (adv || shared) {
+          pages.bulk = { module: '-dept', actions: ['view', 'create'], scope: 'own', dept: req.user.department || null, allowedTabs: ['*'], via: adv ? 'advisor' : 'shared' };
+        }
+      } catch (bulkErr) {
+        console.warn('[GET /api/auth/access] bulk advisor check failed:', bulkErr.message);
+      }
+    }
+    const accessRole = access.tier || req.user?.role || (userRole === 'student' ? 'student' : 'staff');
     const flags = access.flags || {};
-    const landing = access.landing || 'teacher.html';
+    const landing = access.landing || (userRole === 'student' ? 'student.html' : 'teacher.html');
     const accessVersion = Number(req.user?.accessVersion || req.user?.pageRights?.version || access.version || 0);
     const sessionExpiresAt = req.session?.expiresAt || null;
 
@@ -2148,12 +2226,13 @@ router.get('/access', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('[GET /api/auth/access error]:', err);
-    res.status(500).json({ error: 'Failed to resolve access permissions', details: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/ping', authMiddleware, async (req, res) => {
-  const access = req.access || resolveAccess(req.user, { env: cfg.NODE_ENV });
+router.post('/ping', authMiddleware, validate(S['POST /ping']), async (req, res) => {
+  const userRole = req.user?.role || (req.session?.sessionClass === 'student-device' ? 'student' : 'teacher');
+  const access = req.access || resolveAccess(userRole, req.user, { env: cfg.NODE_ENV });
   const accessVersion = Number(req.user?.accessVersion || req.user?.pageRights?.version || access.version || 0);
   res.json({
     success: true,
@@ -2162,7 +2241,7 @@ router.post('/ping', authMiddleware, async (req, res) => {
   });
 });
 
-router.post('/change-password', authLimiter, authMiddleware, async (req, res) => {
+router.post('/change-password', authMiddleware, validate(S['POST /change-password']), authLimiter, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body;
 
@@ -2173,10 +2252,12 @@ router.post('/change-password', authLimiter, authMiddleware, async (req, res) =>
     const model = getRoleModel(req.user.role);
     if (!model) return res.status(400).json({ error: 'Invalid role model' });
 
-    const user = await model.findOne({ username: req.user.username }).select('+password +passwordHistory');
+    const user = await model.findOne({ username: req.user.username }, null, { sanitizeFilter: true }).select('+password +passwordHistory');
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const match = await bcrypt.compare(currentPassword, user.password);
+    const passwordDoc = user.trackId ? await M.Password.findOne({ trackId: user.trackId }).lean() : null;
+    const currentHash = passwordDoc?.hash || user.password;
+    const match = currentHash ? await bcrypt.compare(currentPassword, currentHash) : false;
     if (!match) return res.status(401).json({ error: 'Current password incorrect' });
     
     // Verify new password differs from current password
@@ -2193,7 +2274,7 @@ router.post('/change-password', authLimiter, authMiddleware, async (req, res) =>
     }
 
     // Prevent reuse of recent passwords from history
-    const history = user.passwordHistory || [];
+    const history = (passwordDoc?.passwordHistory?.length ? passwordDoc.passwordHistory : user.passwordHistory) || [];
     for (const prev of history.slice(-5)) {
       const prevMatch = await bcrypt.compare(newPassword, prev.hash);
       if (prevMatch) {
@@ -2201,40 +2282,13 @@ router.post('/change-password', authLimiter, authMiddleware, async (req, res) =>
       }
     }
 
-    const hashed = await bcrypt.hash(newPassword, cfg.BCRYPT_ROUNDS);
-    
-    // Append current password hash to history capped at 5
-    if (!user.passwordHistory) user.passwordHistory = [];
-    user.passwordHistory.push({ hash: user.password, changedAt: new Date() });
-    if (user.passwordHistory.length > 5) {
-      user.passwordHistory = user.passwordHistory.slice(-5);
-    }
-
-    user.password = hashed;
-    user.mustChangePassword = false;
-    await user.save();
-
-    // Invalidate all OTHER sessions for this user (force re-login on other devices)
-    await M.LoginHistory.updateOne(
-      { trackId: user.trackId },
-      {
-        $set: {
-          'history.$[elem].active': false,
-          'history.$[elem].current': 'Logged Out',
-          'history.$[elem].logoutTime': new Date(),
-          'history.$[elem].logoutMethod': 'password_change'
-        }
-      },
-      { arrayFilters: [{ 'elem.sessionId': { $ne: req.user.sessionId } }] }
-    );
-
-    // Update User.online if no active sessions remain
-    const activeSessions = await M.LoginHistory.findOne(
-      { trackId: user.trackId, 'history.active': true }
-    );
-    if (!activeSessions) {
-      await M.User.updateOne({ trackId: user.trackId }, { $set: { online: false } });
-    }
+    // Update both role document and M.Password, and terminate all OTHER active LoginSession + LoginHistory sessions (H1, H2)
+    await setPassword(user, newPassword, {
+      mustChangePassword: false,
+      excludeSessionId: req.user.sessionId,
+      logoutMethod: 'password_change',
+      userId: req.user._id
+    });
 
     await logAction(
       user.trackId || req.user._id,
@@ -2253,7 +2307,7 @@ router.post('/change-password', authLimiter, authMiddleware, async (req, res) =>
 });
 
 // POST /api/auth/report-unknown - Report suspicious login and terminate sessions
-router.post('/report-unknown', authLimiter, authMiddleware, async (req, res) => {
+router.post('/report-unknown', authMiddleware, validate(S['POST /report-unknown']), authLimiter, async (req, res) => {
   try {
     const { sessionId } = req.body;
 
@@ -2298,7 +2352,7 @@ router.post('/report-unknown', authLimiter, authMiddleware, async (req, res) => 
   }
 });
 
-router.post('/verify-password', authLimiter, authMiddleware, async (req, res) => {
+router.post('/verify-password', authMiddleware, validate(S['POST /verify-password']), authLimiter, async (req, res) => {
   try {
     const { password } = req.body;
     if (!password) return res.status(400).json({ verified: false, error: 'Password required' });
@@ -2306,21 +2360,23 @@ router.post('/verify-password', authLimiter, authMiddleware, async (req, res) =>
     const model = getRoleModel(req.user.role);
     if (!model) return res.status(400).json({ verified: false, error: 'Invalid role model' });
 
-    const user = await model.findOne({ username: req.user.username }).select('+password');
+    const user = await model.findOne({ username: req.user.username }, null, { sanitizeFilter: true }).select('+password');
     if (!user) return res.status(404).json({ verified: false, error: 'User not found' });
 
-    const match = await bcrypt.compare(password, user.password);
+    const passwordDoc = user.trackId ? await M.Password.findOne({ trackId: user.trackId }).lean() : null;
+    const currentHash = passwordDoc?.hash || user.password;
+    const match = currentHash ? await bcrypt.compare(password, currentHash) : false;
     if (!match) return res.status(401).json({ verified: false, error: 'Incorrect password' });
 
     res.json({ verified: true });
   } catch (err) { res.status(500).json({ verified: false, error: 'Password verification failed.' }); }
 });
 
-router.get('/check', authMiddleware, async (req, res) => {
+router.get('/check', authMiddleware, validate(S['GET /check']), async (req, res) => {
   try {
     const { trackId, sessionId } = req.user;
 
-    let session = await M.LoginSession.findOne({ sessionId }).lean();
+    let session = await M.LoginSession.findOne({ sessionId }, null, { sanitizeFilter: true }).lean();
     if (!session) {
       const loginHistory = await M.LoginHistory.findOne({ trackId }).lean();
       const histObj = (loginHistory?.history || []).find(h => h.sessionId === sessionId);
@@ -2332,13 +2388,21 @@ router.get('/check', authMiddleware, async (req, res) => {
       return res.status(401).json({ error: 'Session is inactive' });
     }
 
-    // Enforce absolute maximum session lifetime from settings
+    // F7 + F1: Use shared session policy (default 24h max, preserve student-device expiresAt, check expiry BEFORE extending)
     const secSettings = (await getSettings(['security'])).security || {};
-    const isStudentDevice = session.sessionClass === 'student-device';
-    const maxSessionHours = isStudentDevice ? (15 * 24) : (secSettings.maxSessionLifetimeHours !== undefined ? Number(secSettings.maxSessionLifetimeHours) : 1);
-    const MAX_SESSION_LIFETIME = maxSessionHours * 60 * 60 * 1000;
+    const {
+      isStudentDevice,
+      isSessionTimeoutEnabled,
+      idleTimeoutMs,
+      maxSessionLifetimeMs
+    } = computeSessionPolicy(session, {
+      role: req.user?.role,
+      isSudo: Boolean(req.user?.isSudoAdmin || req.access?.flags?.isSudo),
+      secSettings
+    });
+
     const sessionAge = Date.now() - new Date(session.createdAt || session.loginTime || session.time).getTime();
-    if (sessionAge > MAX_SESSION_LIFETIME) {
+    if (isSessionTimeoutEnabled && sessionAge > maxSessionLifetimeMs) {
       await Promise.all([
         M.LoginSession.updateOne({ sessionId }, { $set: { active: false, logoutAt: new Date(), logoutMethod: 'auto' } }),
         M.LoginHistory.updateOne(
@@ -2350,16 +2414,8 @@ router.get('/check', authMiddleware, async (req, res) => {
       return res.status(401).json({ error: 'Session maximum lifetime exceeded. Please login again.' });
     }
 
-    if (new Date(session.expiresAt) - Date.now() <= 5 * 60 * 1000) {
-      const newExpires = new Date(Date.now() + 10 * 60 * 1000);
-      session.expiresAt = newExpires;
-      await Promise.all([
-        M.LoginSession.updateOne({ sessionId }, { $set: { expiresAt: newExpires, lastActivity: new Date() } }),
-        M.LoginHistory.updateOne({ trackId, "history.sessionId": sessionId }, { $set: { "history.$.expiresAt": newExpires } })
-      ]);
-    }
-
-    if (new Date(session.expiresAt) < new Date()) {
+    // Check explicit expiresAt and idle timeout BEFORE extending
+    if (session.expiresAt && new Date(session.expiresAt).getTime() <= Date.now()) {
       await Promise.all([
         M.LoginSession.updateOne({ sessionId }, { $set: { active: false, logoutAt: new Date(), logoutMethod: 'auto' } }),
         M.LoginHistory.updateOne(
@@ -2373,6 +2429,31 @@ router.get('/check', authMiddleware, async (req, res) => {
       });
     }
 
+    if (isSessionTimeoutEnabled && !isStudentDevice) {
+      const lastAct = session.lastActivity ? new Date(session.lastActivity).getTime() : new Date(session.createdAt || session.loginTime || session.time || Date.now()).getTime();
+      if (Date.now() - lastAct > idleTimeoutMs) {
+        await Promise.all([
+          M.LoginSession.updateOne({ sessionId }, { $set: { active: false, logoutAt: new Date(), logoutMethod: 'auto' } }),
+          M.LoginHistory.updateOne(
+            { trackId, "history.sessionId": sessionId },
+            { $set: { "history.$.current": "Logged Out", "history.$.active": false, "history.$.logoutTime": new Date(), "history.$.logoutMethod": "auto" } }
+          ),
+          M.User.updateOne({ trackId }, { $set: { online: false } })
+        ]);
+        return res.status(401).json({ error: 'Session expired due to inactivity. Please login again.' });
+      }
+    }
+
+    // Extend only valid, non-device sessions when near expiry (never touch 15-day student-device expiresAt)
+    if (!isStudentDevice && isSessionTimeoutEnabled && session.expiresAt && (new Date(session.expiresAt).getTime() - Date.now() <= 5 * 60 * 1000)) {
+      const newExpires = new Date(Date.now() + idleTimeoutMs);
+      session.expiresAt = newExpires;
+      await Promise.all([
+        M.LoginSession.updateOne({ sessionId }, { $set: { expiresAt: newExpires, lastActivity: new Date() } }),
+        M.LoginHistory.updateOne({ trackId, "history.sessionId": sessionId }, { $set: { "history.$.expiresAt": newExpires, "history.$.lastActivity": new Date() } })
+      ]);
+    }
+
     res.json({
       active: true,
       expiresAt: session.expiresAt
@@ -2382,7 +2463,7 @@ router.get('/check', authMiddleware, async (req, res) => {
   }
 });
 
-router.get('/login-history', authMiddleware, async (req, res) => {
+router.get('/login-history', authMiddleware, validate(S['GET /login-history']), async (req, res) => {
   try {
     const loginHistory = await M.LoginHistory.findOne({ trackId: req.user.trackId });
     if (!loginHistory) return res.json({ history: [], firstLogin: null, lastLogin: null });
@@ -2406,7 +2487,7 @@ router.get('/login-history', authMiddleware, async (req, res) => {
   }
 });
 
-router.post('/logout-all', authMiddleware, async (req, res) => {
+router.post('/logout-all', authMiddleware, validate(S['POST /logout-all']), async (req, res) => {
   try {
     const { trackId, role, username } = req.user;
     const now = new Date();

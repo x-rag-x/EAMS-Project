@@ -145,20 +145,16 @@ function hasInstitutionReach(u) {
   if (isSudoAdmin(u)) return true;
 
   const pageRights = normalizePageRights(u.pageRights);
-  const enabledAdminEntries = pageRights.filter(e => e.enabled && ['sudoAdmin', 'superAdmin', 'staff'].includes(e.accessRole));
-  
+  const enabledAdminEntries = pageRights.filter(
+    e => e.enabled && ['sudoAdmin', 'superAdmin', 'staff', 'principal'].includes(e.accessRole)
+  );
+
+  // M5: Fail closed when no valid/unexpired institution-scoped admin entry exists
   if (enabledAdminEntries.length === 0) {
-    // If no specific rights are configured yet, preserve baseline admin status
-    return true;
+    return false;
   }
 
-  // If ANY enabled entry has institution scope, institution reach is granted
-  const hasInstitutionScope = enabledAdminEntries.some(e => e.scope === 'institution');
-  if (hasInstitutionScope) return true;
-
-  // If EVERY enabled entry is department-scoped, institution reach is denied
-  const allDeptScoped = enabledAdminEntries.every(e => e.scope === 'department');
-  return !allDeptScoped;
+  return enabledAdminEntries.some(e => e.scope === 'institution');
 }
 
 /**
@@ -169,14 +165,18 @@ function isSuperAdmin(u) {
   if (isSudoAdmin(u)) return false;
   if (!isAdminUser(u)) return false;
 
-  if (u.pageRights && typeof u.pageRights === 'object' && !Array.isArray(u.pageRights) && u.pageRights.accessRole === 'superAdmin') {
+  if (u.isSuperAdmin === true || (u.access && u.access.flags && u.access.flags.isSuper) || u.accessRole === 'superAdmin') {
     return true;
   }
-  const rawList = Array.isArray(u.pageRights) ? u.pageRights : (u.pageRights && Array.isArray(u.pageRights.grants) ? u.pageRights.grants : []);
+  const rawPr = u.rawPageRights || u.pageRights;
+  if (rawPr && typeof rawPr === 'object' && !Array.isArray(rawPr) && rawPr.accessRole === 'superAdmin') {
+    return true;
+  }
+  const rawList = Array.isArray(rawPr) ? rawPr : (rawPr && Array.isArray(rawPr.grants) ? rawPr.grants : []);
   if (rawList.some(e => e && e.enabled !== false && e.accessRole === 'superAdmin')) {
     return true;
   }
-  const pageRights = normalizePageRights(u.pageRights);
+  const pageRights = normalizePageRights(rawPr);
   if (pageRights.some(e => e.enabled && e.accessRole === 'superAdmin')) {
     return true;
   }
@@ -192,14 +192,18 @@ function isSuperAdmin(u) {
 function isSuperAdminForDept(u, deptId) {
   if (!u) return false;
   if (isSudoAdmin(u)) return true;
-  if (!isAdminUser(u)) return false;
-  if (u.deptId && deptId && String(u.deptId) === String(deptId)) return true;
-  const pageRights = normalizePageRights(u.pageRights);
-  return pageRights.some(entry =>
-    entry.enabled &&
-    entry.accessRole === 'superAdmin' &&
-    (entry.scope === 'institution' || (entry.scope === 'department' && deptId && String(entry.deptId) === String(deptId)))
-  );
+  if (!isSuperAdmin(u)) return false;
+
+  const rawPr = u.rawPageRights || u.pageRights;
+  const pageRights = normalizePageRights(rawPr);
+  const superEntries = pageRights.filter(entry => entry.enabled && entry.accessRole === 'superAdmin');
+  if (superEntries.length > 0) {
+    return superEntries.some(entry =>
+      entry.scope === 'institution' ||
+      (entry.scope === 'department' && deptId && String(entry.deptId) === String(deptId))
+    );
+  }
+  return Boolean(u.deptId && deptId && String(u.deptId) === String(deptId));
 }
 
 /**

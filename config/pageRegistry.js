@@ -42,9 +42,9 @@ const PAGE_REGISTRY = {
   admin: {
     file: 'admin.html',
     name: 'Admin Dashboard',
-    tabs: ['dash', 'depts', 'struct', 'students', 'teachers', 'roles', 'reports', 'logs', 'trust'],
+    tabs: ['dash', 'depts', 'struct', 'students', 'teachers', 'roles', 'reports', 'logs', 'trust', 'grievance'],
     actions: ['view', 'create', 'edit', 'delete', 'assign', 'export'],
-    tabAliases: { dept: 'depts', department: 'depts', departments: 'depts' }
+    tabAliases: { dept: 'depts', department: 'depts', departments: 'depts', grievances: 'grievance' }
   },
   manage: {
     file: 'manage.html',
@@ -55,7 +55,7 @@ const PAGE_REGISTRY = {
   control: {
     file: 'control.html',
     name: 'Control Panel',
-    tabs: ['overview', 'usergrid', 'broadcasts', 'data', 'backup', 'undo', 'maintenance', 'recycle-bin'],
+    tabs: ['overview', 'usergrid', 'broadcasts', 'data', 'backup', 'undo', 'maintenance', 'recycle-bin', 'archive'],
     actions: ['view', 'create', 'edit', 'delete', 'export', 'change'],
     tabAliases: { 'recycle-bin': 'undo', recyclebin: 'undo', trash: 'undo', undo: 'recycle-bin' }
   },

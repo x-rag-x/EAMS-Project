@@ -1,0 +1,266 @@
+/* public/js/pages/teacher/griev.js
+ * "My Grievances" (muster-features Grievances §6): the teacher's own tickets, each opened as a
+ * conversation, plus the filing form. Everything shown comes from the filer view of the API.
+ */
+(function () {
+  'use strict';
+
+  var G = window.MusterGriev;
+  var API = '/api/grievances';
+  var list = [];
+  var filter = 'all';
+  var search = '';
+  var current = null;
+
+  var el = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return window.escapeHtml(s === null || s === undefined ? '' : String(s)); };
+
+  /** Resolves with the response's `data`, or rejects with the server's sentence. */
+  function call(path, options) {
+    return window.api(API + path, options || {}).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (body) {
+        if (!r.ok || body.error) throw new Error(body.error || ('Server error ' + r.status));
+        return body.data;
+      });
+    });
+  }
+  function post(path, body) {
+    var json = !(body instanceof FormData);
+    return call(path, { method: 'POST', headers: json ? { 'Content-Type': 'application/json' } : {}, body: json ? JSON.stringify(body || {}) : body });
+  }
+
+  var statusLabel = function (status) { return status === 'waiting' ? 'Waiting on you' : G.STATUS[status] || status; };
+  var pill = function (status) { return '<span class="gv-st gv-st-' + esc(status) + '">' + esc(statusLabel(status)) + '</span>'; };
+  function chip(ticket) {
+    var c = G.dueChip(ticket);
+    if (!c) return '';
+    var text = ticket.status === 'waiting' ? 'Waiting on you' : c.text;
+    return '<span class="gv-due gv-due-' + c.tone + '"><re-icon icon="clock" size="12"></re-icon> ' + esc(text) + '</span>';
+  }
+
+  /* ── List ── */
+  function render() {
+    var box = el('grievlist');
+    if (!box) return;
+    box.innerHTML = '<div class="est"><span class="ei"><re-icon icon="clock"></re-icon></span><p style="font-size:12px;">Loading grievances…</p></div>';
+    call('?view=filed&limit=200').then(function (rows) {
+      list = rows || [];
+      stats();
+      paint();
+    }).catch(function (err) {
+      box.innerHTML = '<div class="est"><span class="ei"><re-icon icon="x-circle"></re-icon></span><p style="font-size:12px;">Could not load grievances: ' + esc(err.message) + '</p></div>';
+    });
+    loadLinks();
+  }
+
+  function stats() {
+    var count = function (states) { return list.filter(function (g) { return states.indexOf(g.status) !== -1; }).length; };
+    if (el('griev-stat-total')) el('griev-stat-total').textContent = list.length;
+    if (el('griev-stat-pending')) el('griev-stat-pending').textContent = count(G.OPEN);
+    if (el('griev-stat-resolved')) el('griev-stat-resolved').textContent = count(['resolved', 'closed']);
+  }
+
+  function matches(g) {
+    if (filter === 'resolved' && g.status !== 'resolved' && g.status !== 'closed') return false;
+    if (filter !== 'all' && filter !== 'resolved' && g.status !== filter) return false;
+    if (!search) return true;
+    return [g.ticketNo, g.subject, g.detail, g.categoryLabel].join(' ').toLowerCase().indexOf(search) !== -1;
+  }
+
+  function paint() {
+    var box = el('grievlist');
+    if (!box) return;
+    var rows = list.filter(matches);
+    if (!rows.length) {
+      box.innerHTML = '<div class="est"><span class="ei"><re-icon icon="pin"></re-icon></span><p style="font-size:12px;">' +
+        (list.length ? 'No grievances match your search or filter.' : 'No grievances raised yet.') + '</p></div>';
+      return;
+    }
+    box.innerHTML = rows.map(function (g) {
+      var priority = g.priority !== 'Normal' ? '<span class="gv-pr gv-pr-' + esc(g.priority) + '">' + esc(g.priority) + '</span>' : '';
+      var ask = g.confirmAsked ? '<span class="gv-ask">Is it fixed? Open to answer</span>' : '';
+      return '<button type="button" class="gcard gv-card" data-gv-open="' + esc(g.id) + '">' +
+        '<div class="gv-top"><span class="gv-no">' + esc(g.ticketNo || '') + '</span>' + pill(g.status) +
+        '<span class="bge">' + esc(g.categoryLabel) + '</span>' + priority + chip(g) + ask + '</div>' +
+        '<div class="gv-subject">' + esc(g.subject) + '</div>' +
+        '<div class="gv-meta">Filed ' + esc(G.dateTime(g.createdAt)) + ' · Last activity ' + esc(G.age(g.updatedAt)) + ' ago</div>' +
+        '</button>';
+    }).join('');
+  }
+
+  /* ── One ticket ── */
+  function files(attachments) {
+    return (attachments || []).map(function (a) {
+      return '<button type="button" class="gv-file" data-gv-file="' + esc(a.id) + '" data-name="' + esc(a.name) + '">' + esc(a.name) + '</button>';
+    }).join('');
+  }
+
+  function bubble(name, roleKey, when, body, attachments) {
+    return '<div class="gv-msg rolec"><span class="av av-m r-' + esc(roleKey) + '">' + esc(G.initials(name)) + '</span><div>' +
+      '<div class="gv-by"><b>' + esc(name) + '</b> <span class="rp r-' + esc(roleKey) + '">' + esc(G.ROLES[roleKey] || 'Faculty') + '</span> <span>' + esc(G.dateTime(when)) + '</span></div>' +
+      (body ? '<div class="gv-body">' + esc(body) + '</div>' : '') + files(attachments) + '</div></div>';
+  }
+
+  function threadHtml(g) {
+    var messages = (g.messages || []).slice();
+    // Files sent with the ticket itself arrive as an empty first message: show them under the detail.
+    var filed = messages.length && messages[0].kind === 'reply' && !messages[0].body ? messages.shift() : null;
+    var me = (filed && filed.author.name) || 'You';
+    var html = bubble(me === 'You' ? 'You' : me, 'fac', g.createdAt, g.detail, filed && filed.attachments);
+    messages.forEach(function (m) {
+      if (m.kind === 'event') {
+        html += '<div class="gv-event">Status: ' + esc(statusLabel(m.event.to)) + ' · ' + esc(G.dateTime(m.createdAt)) + '</div>';
+      } else {
+        html += bubble(m.author.name, m.author.roleKey, m.createdAt, m.body, m.attachments);
+      }
+    });
+    return html;
+  }
+
+  function actionsHtml(g) {
+    var box = function (placeholder) {
+      return '<textarea class="fc2" id="gv-text" rows="2" maxlength="4000" placeholder="' + esc(placeholder) + '"></textarea>';
+    };
+    var attach = '<label class="gv-attach">Attach (PDF, JPG, PNG, up to 3, 5 MB each)<input type="file" id="gv-files" multiple accept=".pdf,.jpg,.jpeg,.png"></label>';
+    var button = function (action, label, ghost) {
+      return '<button type="button" class="' + (ghost ? 'btn-form-ghost' : 'btn-form-pri') + '" data-gv-do="' + action + '">' + esc(label) + '</button>';
+    };
+    if (G.OPEN.indexOf(g.status) !== -1) {
+      var asked = g.status === 'waiting';
+      return (asked ? '<div class="gv-note gv-note-wait">The admin asked you something</div>' : '') +
+        box(asked ? 'Your answer' : 'Add a reply') + attach + '<div class="gv-actions">' + button('reply', 'Send reply') + '</div>';
+    }
+    var html = '';
+    if (g.outcome && g.outcome.type === 'declined') {
+      return '<div class="gv-note gv-note-no"><b>Declined: ' + esc(g.outcome.reason) + '</b><br>' + esc(g.outcome.message) + '</div>';
+    }
+    if (g.confirmAsked) html += '<div class="gv-note gv-note-ok">Is your grievance fixed?</div>';
+    else if (g.status === 'closed') html += '<div class="gv-note gv-note-ok">This grievance is closed.</div>';
+    if (g.canReopen) html += box('If it is not fixed, say what is still wrong (needed to reopen)');
+    var buttons = (g.canReopen ? button('reopen', 'It’s not fixed (reopen)', true) : '') + (g.canConfirm ? button('confirm', 'Confirm it’s fixed') : '');
+    return html + (buttons ? '<div class="gv-actions">' + buttons + '</div>' : '');
+  }
+
+  function show(g) {
+    current = g;
+    el('gv-title').textContent = g.subject;
+    el('gv-sub').textContent = [g.ticketNo, g.categoryLabel, g.priority + ' priority'].filter(Boolean).join(' · ');
+    el('gv-state').innerHTML = pill(g.status) + chip(g) + (g.link ? '<span class="bge">' + esc(g.link.label) + '</span>' : '');
+    el('gv-thread').innerHTML = threadHtml(g);
+    el('gv-foot').innerHTML = actionsHtml(g);
+    var thread = el('gv-thread');
+    thread.scrollTop = thread.scrollHeight;
+  }
+
+  function open(id) {
+    call('/' + encodeURIComponent(id)).then(function (g) {
+      show(g);
+      window.openModal('mgriev-thread');
+    }).catch(function (err) { window.showToast('Could not open it: ' + err.message, 'error'); });
+  }
+
+  function act(action) {
+    if (!current) return;
+    var textBox = el('gv-text');
+    var text = textBox ? textBox.value.trim() : '';
+    var path = '/' + encodeURIComponent(current.id);
+    var request;
+    if (action === 'reply') {
+      var picked = el('gv-files') ? el('gv-files').files : [];
+      if (!text && !picked.length) { window.showToast('Write a reply or attach a file', 'warn'); return; }
+      var form = new FormData();
+      form.append('kind', 'reply');
+      form.append('body', text);
+      Array.prototype.forEach.call(picked, function (f) { form.append('files', f); });
+      request = post(path + '/messages', form);
+    } else if (action === 'reopen') {
+      if (!text) { window.showToast('Say what is still wrong', 'warn'); return; }
+      request = post(path + '/reopen', { message: text });
+    } else {
+      request = post(path + '/confirm', {});
+    }
+    var buttons = el('gv-foot').querySelectorAll('button');
+    buttons.forEach(function (b) { b.disabled = true; });
+    request.then(function () {
+      window.showToast(action === 'confirm' ? 'Thank you, the grievance is closed' : action === 'reopen' ? 'Reopened' : 'Reply sent', 'success');
+      return call(path).then(show).then(render);
+    }).catch(function (err) {
+      buttons.forEach(function (b) { b.disabled = false; });
+      window.showToast(err.message, 'error');
+    });
+  }
+
+  function download(id, name) {
+    window.api(API + '/' + encodeURIComponent(current.id) + '/attachments/' + encodeURIComponent(id))
+      .then(function (r) { if (!r.ok) throw new Error('File is not available'); return r.blob(); })
+      .then(function (blob) {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+      })
+      .catch(function (err) { window.showToast(err.message, 'error'); });
+  }
+
+  /* ── Filing ── */
+  function loadLinks() {
+    var select = el('glink');
+    if (!select) return;
+    call('/link-options').then(function (options) {
+      select.innerHTML = '<option value="">No linked record</option>' + (options || []).map(function (o) {
+        return '<option value="' + esc(o.kind + ':' + o.id) + '">' + esc((o.kind === 'leave' ? 'Leave: ' : 'Class: ') + o.label) + '</option>';
+      }).join('');
+    }).catch(function () { /* the picker is optional */ });
+  }
+
+  var filing = false;
+  function submit() {
+    if (filing) return;
+    var subject = (el('gsubj').value || '').trim();
+    var detail = (el('gdetail').value || '').trim();
+    if (subject.length < 5 || !detail) { window.showToast('Give a title of at least 5 characters and the details', 'warn'); return; }
+    var form = new FormData();
+    form.append('subject', subject);
+    form.append('detail', detail);
+    form.append('category', el('gcat').value);
+    form.append('priority', el('gpriority').value);
+    var link = (el('glink').value || '').split(':');
+    if (link.length === 2) { form.append('linkKind', link[0]); form.append('linkId', link[1]); }
+    Array.prototype.forEach.call(el('gfiles').files, function (f) { form.append('files', f); });
+
+    filing = true;
+    window.showToast('Submitting grievance…', 'saving');
+    post('', form).then(function (g) {
+      el('gsubj').value = '';
+      el('gdetail').value = '';
+      el('gfiles').value = '';
+      el('glink').value = '';
+      window.closeModal('mgriev');
+      window.showToast('Grievance ' + g.ticketNo + ' submitted', 'success');
+      render();
+    }).catch(function (err) {
+      window.showToast('Could not submit grievance: ' + err.message, 'error');
+    }).then(function () { filing = false; });
+  }
+
+  document.addEventListener('click', function (e) {
+    var target = e.target.closest ? e.target.closest('[data-gv-open],[data-gv-do],[data-gv-file],[data-gv-filter],[data-gv-submit]') : null;
+    if (!target) return;
+    if (target.hasAttribute('data-gv-open')) return open(target.getAttribute('data-gv-open'));
+    if (target.hasAttribute('data-gv-do')) return act(target.getAttribute('data-gv-do'));
+    if (target.hasAttribute('data-gv-file')) return download(target.getAttribute('data-gv-file'), target.getAttribute('data-name'));
+    if (target.hasAttribute('data-gv-submit')) return submit();
+    filter = target.getAttribute('data-gv-filter');
+    document.querySelectorAll('[data-gv-filter]').forEach(function (p) { p.classList.toggle('act', p === target); });
+    paint();
+  });
+  document.addEventListener('input', function (e) {
+    if (e.target && e.target.id === 'gv-search') {
+      search = e.target.value.toLowerCase().trim();
+      paint();
+    }
+  });
+
+  window.renderGrievances = render;
+})();

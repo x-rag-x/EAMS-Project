@@ -1,32 +1,48 @@
 const { sanitizeFullName } = require('../../../utils/nameFormat');
-const { normalizeYearRange, isValidYearRange } = require('../../../utils/yearFormat');
+const { normalizeYearRange } = require('../../../utils/yearFormat');
+const f = require('../../../validation/fields');
 
-const validCourses = ['UG', 'PG', 'M.E', 'M.TECH', 'B.E', 'B.TECH'];
+const validCourses = ['UG', 'PG', 'None'];
+const validBranches = ['B.E', 'B.TECH', 'M.E', 'M.TECH', 'None'];
 
 const columns = [
   {
     key: 'fullName',
     label: 'FullName',
     required: true,
-    aliases: ['fullname', 'name', 'studentname'],
+    aliases: ['fullname', 'name', 'studentname', 'studentnameasincertificate', 'nameofstudent', 'candidatename'],
     example: 'Alex Mercer',
     help: 'Full legal name of the student',
     normalize: v => sanitizeFullName(v),
     validate: (v) => {
       if (!v) return 'FullName missing';
+      if (!f.name.safeParse(v).success) return 'FullName invalid or exceeds 100 characters';
       return null;
     }
   },
   {
     key: 'registerNo',
     label: 'RegisterNo',
-    required: true,
-    aliases: ['registerno', 'regno', 'rollno', 'studentregisterno', 'studentregno'],
+    required: false,
+    aliases: ['registerno', 'regno', 'studentregisterno', 'studentregno'],
     example: '7376222CS101',
-    help: 'Unique university register / roll number',
+    help: 'Unique university register number (either RegisterNo or RollNo is required)',
     normalize: v => String(v || '').trim(),
     validate: (v) => {
-      if (!v) return 'RegisterNo missing';
+      if (v && !f.regNo.safeParse(v).success) return `RegisterNo "${v}" invalid`;
+      return null;
+    }
+  },
+  {
+    key: 'rollNo',
+    label: 'RollNo',
+    required: false,
+    aliases: ['rollno', 'rollnumber', 'classrollno'],
+    example: '25CS001',
+    help: 'Class roll number (either RegisterNo or RollNo is required)',
+    normalize: v => String(v || '').trim().toUpperCase(),
+    validate: (v) => {
+      if (v && v.length > 32) return 'RollNo exceeds 32 characters';
       return null;
     }
   },
@@ -53,13 +69,13 @@ const columns = [
     key: 'academicYear',
     label: 'AcademicYear',
     required: true,
-    aliases: ['academicyear', 'ay'],
+    aliases: ['academicyear', 'ay', 'yearofadmission', 'yearofadmissiontothisprogrammeyyyyyyyy'],
     example: '2025-2026',
     help: 'Admission/current academic year range (YYYY-YYYY format)',
     normalize: v => normalizeYearRange(v),
     validate: (v) => {
       if (!v) return 'AcademicYear missing';
-      if (!isValidYearRange(v)) {
+      if (!f.academicYear.safeParse(v).success) {
         return `AcademicYear "${v}" invalid: must follow YYYY-YYYY format (e.g. 2025-2026)`;
       }
       return null;
@@ -75,7 +91,7 @@ const columns = [
     normalize: v => normalizeYearRange(v),
     validate: (v) => {
       if (!v) return 'Batch missing';
-      if (!isValidYearRange(v)) {
+      if (!f.batch.safeParse(v).success) {
         return `Batch "${v}" invalid: must follow YYYY-YYYY format (e.g. 2025-2029)`;
       }
       return null;
@@ -85,14 +101,18 @@ const columns = [
     key: 'courseType',
     label: 'CourseType',
     required: true,
-    aliases: ['coursetype', 'course'],
+    aliases: ['coursetype', 'course', 'coursetypeugpg'],
     example: 'UG',
-    help: 'UG, PG, B.E, B.TECH, M.E, or M.TECH',
-    normalize: v => String(v || '').trim().toUpperCase(),
+    help: 'UG, PG, or None',
+    normalize: v => {
+      const s = String(v || '').trim().toUpperCase();
+      if (s === 'NONE') return 'None';
+      return s;
+    },
     validate: (v) => {
       if (!v) return 'CourseType missing';
       if (!validCourses.includes(v)) {
-        return `CourseType "${v}" unknown`;
+        return `CourseType "${v}" invalid: must be UG, PG, or None`;
       }
       return null;
     }
@@ -101,12 +121,19 @@ const columns = [
     key: 'branch',
     label: 'Branch',
     required: true,
-    aliases: ['branch', 'degreebranch', 'degree'],
+    aliases: ['branch', 'degreebranch', 'degree', 'branchnameasindoteapproval'],
     example: 'B.E',
-    help: 'Degree branch specialization',
-    normalize: v => String(v || '').trim().toUpperCase(),
+    help: 'B.E, B.TECH, M.E, M.TECH, or None',
+    normalize: v => {
+      const s = String(v || '').trim().toUpperCase();
+      if (s === 'NONE') return 'None';
+      return s;
+    },
     validate: (v) => {
       if (!v) return 'Branch missing';
+      if (!validBranches.includes(v)) {
+        return `Branch "${v}" invalid: must be B.E, B.TECH, M.E, M.TECH, or None`;
+      }
       return null;
     }
   },
@@ -140,13 +167,13 @@ const columns = [
     key: 'email',
     label: 'Email',
     required: true,
-    aliases: ['email', 'mail', 'emailaddress'],
+    aliases: ['email', 'mail', 'emailaddress', 'emailid', 'mailid', 'studentemail'],
     example: 'alex.m@student.edu',
     help: 'Student contact/login email',
     normalize: v => String(v || '').trim().toLowerCase(),
     validate: (v) => {
       if (!v) return 'Email missing';
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) {
+      if (!f.email.safeParse(v).success) {
         return 'Invalid email format';
       }
       return null;
@@ -171,21 +198,22 @@ const columns = [
   {
     key: 'residency',
     label: 'Residency',
-    required: false,
+    required: true,
     aliases: ['residency', 'residencetype', 'residence', 'stay', 'staytype', 'hostelordayscholar', 'dayscholarorhosteller'],
     example: 'dayscholar',
-    help: 'dayscholar or hosteller (defaults to dayscholar)',
+    help: 'dayscholar or hosteller',
     normalize: (v) => {
       const s = String(v || '').toLowerCase().trim();
+      if (!s) return '';
       if (s.includes('hostel')) return 'hostel';
-      return 'dayscholar';
+      if (s.includes('day') || s.includes('scholar')) return 'dayscholar';
+      return s;
     },
     validate: (v, raw) => {
-      if (raw) {
-        const s = String(raw).toLowerCase().trim();
-        if (!s.includes('hostel') && !s.includes('day') && !s.includes('scholar')) {
-          return `Residency "${raw}" invalid: must be Dayscholar or Hosteller`;
-        }
+      const s = String(raw || '').toLowerCase().trim();
+      if (!s) return 'Residency missing';
+      if (!s.includes('hostel') && !s.includes('day') && !s.includes('scholar')) {
+        return `Residency "${raw}" invalid: must be Dayscholar or Hosteller`;
       }
       return null;
     }
@@ -193,21 +221,22 @@ const columns = [
   {
     key: 'admissionType',
     label: 'AdmissionType',
-    required: false,
+    required: true,
     aliases: ['admissiontype', 'entrytype', 'admission', 'entry', 'regularorlateral', 'lateralentry'],
     example: 'Regular',
-    help: 'Regular or Lateral Entry (defaults to Regular)',
+    help: 'Regular or Lateral Entry',
     normalize: (v) => {
       const s = String(v || '').toLowerCase().trim();
+      if (!s) return '';
       if (s.includes('lateral')) return 'Lateral Entry';
-      return 'Regular';
+      if (s.includes('regular')) return 'Regular';
+      return String(v || '').trim();
     },
     validate: (v, raw) => {
-      if (raw) {
-        const s = String(raw).toLowerCase().trim();
-        if (!s.includes('lateral') && !s.includes('regular')) {
-          return `AdmissionType "${raw}" invalid: must be Regular or Lateral Entry`;
-        }
+      const s = String(raw || '').toLowerCase().trim();
+      if (!s) return 'AdmissionType missing';
+      if (!s.includes('lateral') && !s.includes('regular')) {
+        return `AdmissionType "${raw}" invalid: must be Regular or Lateral Entry`;
       }
       return null;
     }

@@ -1,17 +1,23 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const M = require('../models');
+const { sendNotices } = require('../services/notify/legacy');
 const { authMiddleware, requirePage } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/system.schema');
 const { logAction } = require('../utils/logAction');
 const { _serverStartTime, _serverLogs } = require('../utils/serverState');
 const { criticalDeleteLimiter } = require('../utils/rateLimiters');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { checkModuleGuard } = require('../middleware/portalGuard');
 const { invalidateSettingsCache } = require('../utils/settingsCache');
+const { resolveBroadcastCategory, getBroadcastCategoryLabel } = require('../utils/broadcastCategory');
 
-const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -19,13 +25,13 @@ const uploadDir = path.join(os.tmpdir(), 'eams-uploads');
 if (!fs.existsSync(uploadDir)) {
   try { fs.mkdirSync(uploadDir, { recursive: true }); } catch (e) {}
 }
-const diskUpload = multer({
-  dest: uploadDir,
-  limits: { fileSize: 100 * 1024 * 1024 }
-});
+const { uploadFor, inspectUploadedFile } = require('../utils/uploadPolicy');
+const diskUpload = uploadFor('backup', { dest: uploadDir, maxMB: 100 });
 
 const { isSudoAdmin } = require('../utils/access');
-const { createFullBackup, inspectBackupArchive, executeBackupRestore } = require('../services/backupRestoreService');
+const { createFullBackup } = require('../services/backupRestoreService');
+const { encryptBackupPayload } = require('../utils/backupCrypto');
+const { verifyDestructiveAuth } = require('../utils/deleteAuth');
 
 function requireSudoAdmin(req, res, next) {
   if (req.access?.flags?.isSudo || isSudoAdmin(req.user)) {
@@ -35,7 +41,7 @@ function requireSudoAdmin(req, res, next) {
 }
 
 // POST /api/system/backup - Create full database snapshot backup with AES-256-GCM encryption, GDrive upload, and Sudo Admin mail
-router.post('/backup', authMiddleware, requirePage('control', 'create', { tab: 'backup' }), criticalDeleteLimiter, checkModuleGuard('modelBackup', 'Database Backup'), async (req, res) => {
+router.post('/backup', authMiddleware, validate(S['POST /backup']), requirePage('control', 'create', { tab: 'backup' }), criticalDeleteLimiter, checkModuleGuard('modelBackup', 'Database Backup'), asyncHandler(async (req, res, next) => {
   try {
     const result = await createFullBackup({
       user: req.user,
@@ -47,12 +53,12 @@ router.post('/backup', authMiddleware, requirePage('control', 'create', { tab: '
     res.json(result);
   } catch (err) {
     console.error('[System Backup Route Error]:', err);
-    res.status(500).json({ error: err.message || 'Failed to generate system backup' });
+    return next(err);
   }
-});
+}));
 
 // GET /api/system/backup/download/:backupId - Redirect to Google Drive cloud backup
-router.get('/backup/download/:backupId', authMiddleware, requirePage('control', 'view', { tab: 'backup' }), async (req, res) => {
+router.get('/backup/download/:backupId', authMiddleware, validate(S['GET /backup/download/:backupId']), requirePage('control', 'view', { tab: 'backup' }), asyncHandler(async (req, res, next) => {
   try {
     const backupId = sanitizeToString(req.params.backupId);
     if (!backupId || !backupId.startsWith('EAMS_BK_')) {
@@ -65,84 +71,140 @@ router.get('/backup/download/:backupId', authMiddleware, requirePage('control', 
     }
     return res.status(404).json({ error: 'Backup archive stored in Google Drive. Check notification email or Google Drive backup folder.' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.get('/backup/history', authMiddleware, requirePage('control', 'view', { tab: 'backup' }), async (req, res) => {
+router.get('/backup/history', authMiddleware, validate(S['GET /backup/history']), requirePage('control', 'view', { tab: 'backup' }), asyncHandler(async (req, res, next) => {
   try {
     const logs = await M.Log.find({ action: 'System Backup Created' }).sort({ time: -1 }).limit(20).lean();
     res.json(logs);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
-// POST /api/system/restore/inspect - Upload encrypted ZIP and inspect conflicts (Sudo Admin only)
-router.post('/restore/inspect', authMiddleware, requireSudoAdmin, diskUpload.single('backupFile'), async (req, res) => {
+// ── Restore from backup (Bulk imports › Restore, Sudo Admin only): services/restoreSession.js ──
+const restore = require('../services/restoreSession');
+const { bulkHeavyLimiter } = require('../utils/rateLimiters');
+
+// Restore errors are readable (status + expose); the central error handler shows them as they are.
+function restoreError(res, next, err) {
+  return next(err);
+}
+
+// GET /api/system/backups - backups the restore screen can open (no keys)
+router.get('/backups', authMiddleware, requireSudoAdmin, validate(S['GET /backups']), asyncHandler(async (req, res, next) => {
+  try {
+    const backups = await restore.backups();
+    res.json({ ok: true, data: { backups }, backups });
+  } catch (err) { return restoreError(res, next, err); }
+}));
+
+// POST /api/system/restore/inspect - a listed backup (backupId) or an uploaded .zip, plus its key.
+// Verifies it, opens a 1-hour restore session and compares every collection with today.
+router.post('/restore/inspect', authMiddleware, requireSudoAdmin, bulkHeavyLimiter, diskUpload.single('backupFile'), validate(S['POST /restore/inspect']), asyncHandler(async (req, res, next) => {
   let tempFilePath = null;
   try {
-    if (!req.file || !req.file.path) {
-      return res.status(400).json({ error: 'No backup archive uploaded. Please select a genuine .zip backup file.' });
+    let buffer;
+    if (req.file && req.file.path) {
+      tempFilePath = req.file.path;
+      const backupCheck = inspectUploadedFile(req.file, 'backup');
+      if (!backupCheck.ok) return res.status(400).json({ error: backupCheck.error });
+      buffer = await fs.promises.readFile(tempFilePath);
+    } else if (req.body.backupId) {
+      buffer = await restore.bufferForBackup(sanitizeToString(req.body.backupId));
+    } else {
+      return res.status(400).json({ error: 'Pick a backup, or upload a Muster backup .zip.' });
     }
-    tempFilePath = req.file.path;
-    const backupPassword = sanitizeToString(req.body.backupPassword || '');
-    const fileBuffer = await fs.promises.readFile(tempFilePath);
-    const report = await inspectBackupArchive(fileBuffer, backupPassword);
-    res.json(report);
-  } catch (err) {
-    console.error('[Restore Inspect Error]:', err);
-    res.status(400).json({ error: err.message || 'Failed to inspect backup file' });
-  } finally {
-    if (tempFilePath) {
-      fs.promises.unlink(tempFilePath).catch(() => {});
-    }
-  }
-});
-
-// POST /api/system/restore/execute - Execute restoration with conflict resolution strategy (Sudo Admin only)
-router.post('/restore/execute', authMiddleware, requireSudoAdmin, diskUpload.single('backupFile'), async (req, res) => {
-  let tempFilePath = null;
-  try {
-    if (!req.file || !req.file.path) {
-      return res.status(400).json({ error: 'No backup archive uploaded.' });
-    }
-    tempFilePath = req.file.path;
-    const backupPassword = sanitizeToString(req.body.backupPassword || '');
-    const strategy = sanitizeToString(req.body.strategy || 'overwrite');
-    let selectedCollections = [];
-    if (req.body.selectedCollections) {
-      try {
-        selectedCollections = typeof req.body.selectedCollections === 'string'
-          ? JSON.parse(req.body.selectedCollections)
-          : req.body.selectedCollections;
-      } catch (e) {
-        selectedCollections = [];
-      }
-    }
-
-    const fileBuffer = await fs.promises.readFile(tempFilePath);
-    const result = await executeBackupRestore({
-      zipBuffer: fileBuffer,
-      backupPassword,
-      strategy,
-      selectedCollections,
+    const report = await restore.inspect({
+      buffer,
+      password: sanitizeToString(req.body.backupPassword || ''),
       user: req.user,
-      ip: req.ip
+      backupId: req.body.backupId ? sanitizeToString(req.body.backupId) : ''
     });
-
-    res.json(result);
+    logAction({
+      userId: req.user.trackId || req.user._id, userName: req.user.name || 'Sudo Admin', role: req.user.role || 'sudo',
+      action: 'Backup Opened For Restore', details: `${report.meta.backupId || 'uploaded file'} opened for comparison`,
+      category: 'system', severity: 'warning', req, module: 'bulk', subType: 'restore'
+    }).catch(() => {});
+    res.json({ ok: true, data: report, ...report });
   } catch (err) {
-    console.error('[Restore Execute Error]:', err);
-    res.status(500).json({ error: err.message || 'Failed to execute restoration' });
+    return restoreError(res, next, err);
   } finally {
-    if (tempFilePath) {
-      fs.promises.unlink(tempFilePath).catch(() => {});
-    }
+    if (tempFilePath) fs.promises.unlink(tempFilePath).catch(() => {});
   }
+}));
+
+// GET /api/system/restore/history
+router.get('/restore/history', authMiddleware, requireSudoAdmin, validate(S['GET /restore/history']), asyncHandler(async (req, res, next) => {
+  try {
+    const history = await restore.history();
+    res.json({ ok: true, data: { history }, history });
+  } catch (err) { return restoreError(res, next, err); }
+}));
+
+// GET /api/system/restore/:sessionId/diff?collection=&page= - records that differ (secret fields hidden)
+router.get('/restore/:sessionId/diff', authMiddleware, requireSudoAdmin, validate(S['GET /restore/:sessionId/diff']), asyncHandler(async (req, res, next) => {
+  try {
+    const out = await restore.diff(req.params.sessionId, req.user, req.query.collection, Number(req.query.page) || 1);
+    res.json({ ok: true, data: out, ...out });
+  } catch (err) { return restoreError(res, next, err); }
+}));
+
+// POST /api/system/restore/:sessionId/plan - dependency checks and a dry run (nothing is written)
+router.post('/restore/:sessionId/plan', authMiddleware, requireSudoAdmin, validate(S['POST /restore/:sessionId/plan']), asyncHandler(async (req, res, next) => {
+  try {
+    const out = await restore.plan(req.params.sessionId, req.user, req.body);
+    res.json({ ok: true, data: out, ...out });
+  } catch (err) { return restoreError(res, next, err); }
+}));
+
+// POST /api/system/restore/:sessionId/execute - safety snapshot first, then the plan; runs in the background
+router.post('/restore/:sessionId/execute', authMiddleware, requireSudoAdmin, bulkHeavyLimiter, validate(S['POST /restore/:sessionId/execute']), asyncHandler(async (req, res, next) => {
+  try {
+    const out = await restore.execute(req.params.sessionId, req.user, {
+      maintenance: req.body.maintenance !== false,
+      notify: req.body.notify !== false,
+      typed: req.body.typed || ''
+    }, { ip: req.ip });
+    res.status(202).json({ ok: true, message: 'Restoring…', data: out, ...out });
+  } catch (err) { return restoreError(res, next, err); }
+}));
+
+// GET /api/system/restore/:sessionId/progress - polling fallback
+router.get('/restore/:sessionId/progress', authMiddleware, requireSudoAdmin, validate(S['GET /restore/:sessionId/progress']), (req, res, next) => {
+  try {
+    const p = restore.progressOf(req.params.sessionId, req.user);
+    res.json({ ok: true, data: p, ...p });
+  } catch (err) { return restoreError(res, next, err); }
 });
+
+// GET /api/system/restore/:sessionId/events - progress over SSE
+router.get('/restore/:sessionId/events', authMiddleware, requireSudoAdmin, validate(S['GET /restore/:sessionId/events']), (req, res, next) => {
+  let first;
+  try { first = restore.progressOf(req.params.sessionId, req.user); } catch (err) { return restoreError(res, next, err); }
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  const send = (p) => { try { res.write(`event: progress\ndata: ${JSON.stringify(p || {})}\n\n`); } catch (_) {} };
+  send(first);
+  const channel = 'restore:' + req.params.sessionId;
+  restore.bus.on(channel, send);
+  const hb = setInterval(() => { try { res.write(':hb\n\n'); } catch (_) {} }, 15000);
+  req.on('close', () => { clearInterval(hb); restore.bus.off(channel, send); });
+});
+
+// POST /api/system/restore/:runId/undo - put the safety snapshot back (once, within 24 hours)
+router.post('/restore/:runId/undo', authMiddleware, requireSudoAdmin, bulkHeavyLimiter, validate(S['POST /restore/:runId/undo']), asyncHandler(async (req, res, next) => {
+  try {
+    const out = await restore.undo(req.params.runId, req.user, { ip: req.ip });
+    res.json({ ok: true, message: 'Undone. Everything the restore changed is back as it was.', data: out, ...out });
+  } catch (err) { return restoreError(res, next, err); }
+}));
 
 // POST /api/system/export - Export database collections with password protection
-router.post('/export', authMiddleware, requirePage('control', 'export', { tab: 'data' }), async (req, res) => {
+router.post('/export', authMiddleware, validate(S['POST /export']), requirePage('control', 'export', { tab: 'data' }), asyncHandler(async (req, res, next) => {
   try {
+    if (!isSudoAdmin(req.user) && req.scope?.type !== 'institution') {
+      return res.status(403).json({ error: 'Access denied: Institution-wide scope or Sudo Admin required' });
+    }
     const type = req.body.type || 'all';
     const studentCount = await M.Student.countDocuments();
     let payload;
@@ -173,36 +235,44 @@ router.post('/export', authMiddleware, requirePage('control', 'export', { tab: '
         }, data
       };
     }
-    const exportPassword = crypto.randomBytes(6).toString('hex').toUpperCase();
-    // Export notification email dispatch stub
+    const exportPassword = crypto.randomBytes(12).toString('hex').toUpperCase();
+    const enc = encryptBackupPayload(payload, exportPassword);
+    const encryptedPayload = {
+      encrypted: true,
+      algorithm: 'AES-256-GCM',
+      salt: enc.salt,
+      iv: enc.iv,
+      authTag: enc.authTag,
+      ciphertext: enc.ciphertext.toString('base64')
+    };
     await logAction(
       req.user.trackId || req.user._id,
       req.user.name,
       req.user.role,
       'Data Exported',
-      `Type: ${type} — password mailed (stub)`,
+      `Type: ${type} (AES-256-GCM encrypted export)`,
       'system',
       'info',
       req.ip,
       req.user.sessionId,
       { module: 'control', subType: 'export', trackId: req.user.trackId }
     );
-    res.json({ ok: true, payload, exportPassword, totalStudents: studentCount });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+    res.json({ ok: true, payload: encryptedPayload, exportPassword, totalStudents: studentCount });
+  } catch (err) { return next(err); }
+}));
 
 // GET /api/system/dbstats - Return database storage and collection statistics
-router.get('/dbstats', authMiddleware, requirePage('control', 'view', { tab: 'overview' }), async (req, res) => {
+router.get('/dbstats', authMiddleware, validate(S['GET /dbstats']), requirePage('control', 'view', { tab: 'overview' }), asyncHandler(async (req, res, next) => {
   try {
     const db = mongoose.connection.db;
     const stats = await db.command({ dbStats: 1, scale: 1024 * 1024 });
     const collList = await db.listCollections().toArray();
     const collStats = await Promise.all(collList.map(async c => ({ name: c.name, count: await db.collection(c.name).countDocuments() })));
     res.json({ dbName: stats.db, collections: stats.collections, totalDocs: stats.objects, dataSize: stats.dataSize.toFixed(2), storageSize: stats.storageSize.toFixed(2), indexSize: stats.indexSize ? stats.indexSize.toFixed(2) : '0.00', fsTotalSize: stats.fsTotalSize ? (stats.fsTotalSize / 1024 / 1024).toFixed(0) : null, fsUsedSize: stats.fsUsedSize ? (stats.fsUsedSize / 1024 / 1024).toFixed(0) : null, collStats });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
-router.get('/serverlogs', authMiddleware, requirePage('control', 'view'), (req, res) => {
+router.get('/serverlogs', authMiddleware, validate(S['GET /serverlogs']), requirePage('control', 'view'), (req, res) => {
   const sinceStr = sanitizeToString(req.query.since);
   const since = sinceStr ? new Date(sinceStr) : null;
   const logs = since ? _serverLogs.filter(l => new Date(l.time) > since) : _serverLogs.slice(-100);
@@ -217,7 +287,7 @@ router.get('/serverlogs', authMiddleware, requirePage('control', 'view'), (req, 
 });
 
 // GET /api/system/health - Return system runtime health and overview metrics
-router.get('/health', authMiddleware, requirePage('control', 'view', { tab: 'overview' }), async (req, res) => {
+router.get('/health', authMiddleware, validate(S['GET /health']), requirePage('control', 'view', { tab: 'overview' }), asyncHandler(async (req, res, next) => {
   try {
     const dbState = mongoose.connection.readyState;
     const dbStateMap = { 0: 'Disconnected', 1: 'Connected', 2: 'Connecting', 3: 'Disconnecting' };
@@ -250,8 +320,8 @@ router.get('/health', authMiddleware, requirePage('control', 'view', { tab: 'ove
       memoryMB: (process.memoryUsage().heapUsed / 1024 / 1024).toFixed(1),
       nodeVersion: process.version,
     });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // POST /api/system/delete-adder - Bulk wipe selected core collections and shadow accounts
 const ADDER_MODELS = {
@@ -262,8 +332,17 @@ const ADDER_MODELS = {
   teachers:    M.Teacher,
 };
 
-router.post('/delete-adder', authMiddleware, requirePage('control', 'delete', { tab: 'data' }), criticalDeleteLimiter, async (req, res) => {
+router.post('/delete-adder', authMiddleware, validate(S['POST /delete-adder']), requirePage('control', 'delete', { tab: 'data' }), criticalDeleteLimiter, asyncHandler(async (req, res, next) => {
   try {
+    if (!isSudoAdmin(req.user) && req.scope?.type !== 'institution') {
+      return res.status(403).json({ success: false, error: 'Access denied: Institution-wide scope or Sudo Admin required' });
+    }
+
+    const authCheck = await verifyDestructiveAuth(req);
+    if (!authCheck.ok) {
+      return res.status(403).json({ success: false, error: authCheck.error });
+    }
+
     const { collections } = req.body;
     if (!Array.isArray(collections) || collections.length === 0) {
       return res.status(400).json({ success: false, error: 'No collections specified' });
@@ -273,17 +352,61 @@ router.post('/delete-adder', authMiddleware, requirePage('control', 'delete', { 
       return res.status(400).json({ success: false, error: 'Unknown collection(s): ' + invalid.join(', ') });
     }
 
+    // Take a safety backup before destructive wipe
+    try {
+      await createFullBackup({
+        user: req.user,
+        ip: req.ip,
+        userAgent: req.headers['user-agent'] || ''
+      });
+    } catch (bkErr) {
+      // Fallback: store per-collection UndoLog snapshots if cloud backup is unavailable
+      for (const name of collections) {
+        const docs = await ADDER_MODELS[name].find().select('-password').lean();
+        for (const doc of docs) {
+          if (name === 'teachers' && isSudoAdmin(doc)) continue;
+          await M.UndoLog.create({
+            collectionName: name,
+            action: 'delete',
+            label: `Pre-wipe backup (${name}): ${doc.fullName || doc.name || doc.username || doc._id}`,
+            snapshot: doc,
+            deletedBy: req.user?.username || 'admin',
+            expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
+          }).catch(() => {});
+        }
+      }
+    }
+
     let deleted = 0;
     for (const name of collections) {
-      const result = await ADDER_MODELS[name].deleteMany({});
-      deleted += result.deletedCount || 0;
-      // Clean up associated shadow user accounts for deleted students and teachers
-      if (name === 'students') {
-        const shadow = await M.User.deleteMany({ role: 'student' });
+      if (name === 'teachers') {
+        // Preserve Sudo Admin accounts and their shadow User rows
+        const allTeachers = await M.Teacher.find().select('_id trackId username specials pageRights').lean();
+        const sudoTeachers = allTeachers.filter(isSudoAdmin);
+        const sudoIds = sudoTeachers.map(t => t._id);
+        const sudoTrackIds = sudoTeachers.map(t => t.trackId).filter(Boolean);
+        const sudoUsernames = sudoTeachers.map(t => t.username).filter(Boolean);
+
+        const teacherFilter = sudoIds.length ? { _id: { $nin: sudoIds } } : {};
+        const result = await M.Teacher.deleteMany(teacherFilter);
+        deleted += result.deletedCount || 0;
+
+        const userFilter = { role: 'teacher' };
+        if (sudoTrackIds.length || sudoUsernames.length) {
+          userFilter.$and = [
+            ...(sudoTrackIds.length ? [{ trackId: { $nin: sudoTrackIds } }] : []),
+            ...(sudoUsernames.length ? [{ username: { $nin: sudoUsernames } }] : [])
+          ];
+        }
+        const shadow = await M.User.deleteMany(userFilter);
         deleted += shadow.deletedCount || 0;
-      } else if (name === 'teachers') {
-        const shadow = await M.User.deleteMany({ role: 'teacher' });
-        deleted += shadow.deletedCount || 0;
+      } else {
+        const result = await ADDER_MODELS[name].deleteMany({});
+        deleted += result.deletedCount || 0;
+        if (name === 'students') {
+          const shadow = await M.User.deleteMany({ role: 'student' });
+          deleted += shadow.deletedCount || 0;
+        }
       }
     }
 
@@ -300,19 +423,21 @@ router.post('/delete-adder', authMiddleware, requirePage('control', 'delete', { 
       { module: 'control', subType: 'danger', trackId: req.user.trackId }
     );
     res.json({ success: true, deleted, collections });
-  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // POST /api/system/broadcast/send - Dispatch broadcast banner and notifications
-router.post('/broadcast/send', authMiddleware, requirePage('control', 'create', { tab: 'broadcasts' }), async (req, res) => {
+router.post('/broadcast/send', authMiddleware, validate(S['POST /broadcast/send']), requirePage('control', 'create', { tab: 'broadcasts' }), asyncHandler(async (req, res, next) => {
   try {
-    const { message, level = 'info', targetRoles = ['all'], isForcedAll = false, popupDurationSec = 10 } = req.body;
+    const { message, category, level = 'info', targetRoles = ['all'], isForcedAll = false, popupDurationSec = 10 } = req.body;
     if (!message || !message.trim()) {
       return res.status(400).json({ error: 'Broadcast message content is required' });
     }
 
     const duration = Math.min(120, Math.max(3, parseInt(popupDurationSec, 10) || 10));
     const validLevel = ['info', 'warning', 'urgent', 'success', 'message'].includes(level) ? level : 'info';
+    const validCategory = resolveBroadcastCategory(category, validLevel);
+    const categoryLabel = getBroadcastCategoryLabel(validCategory, validLevel);
 
     // Update active broadcast in settings
     await M.Settings.findOneAndUpdate(
@@ -322,6 +447,7 @@ router.post('/broadcast/send', authMiddleware, requirePage('control', 'create', 
         value: {
           systemBannerActive: true,
           systemBannerMessage: message.trim(),
+          systemBannerCategory: validCategory,
           systemBannerLevel: validLevel,
           defaultPopupDurationSec: duration,
           targetRoles: isForcedAll ? ['all'] : targetRoles,
@@ -397,7 +523,9 @@ router.post('/broadcast/send', authMiddleware, requirePage('control', 'create', 
         });
       }
       if (notifDocs.length > 0) {
-        await M.Notification.insertMany(notifDocs).catch(err => {
+        await sendNotices('ann.broadcast', notifDocs, {
+          params: { title: categoryLabel, message: message.trim() }
+        }).catch(err => {
           console.error('[Broadcast Notification Push Error]:', err.message);
         });
       }
@@ -406,6 +534,7 @@ router.post('/broadcast/send', authMiddleware, requirePage('control', 'create', 
     // Save to BroadcastHistory
     const broadcastRecord = await M.BroadcastHistory.create({
       message: message.trim(),
+      category: validCategory,
       level: validLevel,
       targetRoles: isForcedAll ? ['all'] : targetRoles,
       isForcedAll: !!isForcedAll,
@@ -429,7 +558,7 @@ router.post('/broadcast/send', authMiddleware, requirePage('control', 'create', 
       req.user.name,
       req.user.role,
       'Broadcast Sent',
-      `Level: ${validLevel} | Duration: ${duration}s | Sent to ${sentUserIds.length} users | Msg: "${message.slice(0, 50)}"`,
+      `Category: ${categoryLabel} | Level: ${validLevel} | Duration: ${duration}s | Sent to ${sentUserIds.length} users | Msg: "${message.slice(0, 50)}"`,
       'system',
       'info',
       req.ip,
@@ -447,11 +576,11 @@ router.post('/broadcast/send', authMiddleware, requirePage('control', 'create', 
       popupDurationSec: duration
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.get('/broadcast/history', authMiddleware, requirePage('control', 'view', { tab: 'broadcasts' }), async (req, res) => {
+router.get('/broadcast/history', authMiddleware, validate(S['GET /broadcast/history']), requirePage('control', 'view', { tab: 'broadcasts' }), asyncHandler(async (req, res, next) => {
   try {
     const history = await M.BroadcastHistory.find()
       .sort({ dispatchedAt: -1 })
@@ -459,11 +588,11 @@ router.get('/broadcast/history', authMiddleware, requirePage('control', 'view', 
       .lean();
     res.json(history);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/broadcast/clear', authMiddleware, requirePage('control', 'delete', { tab: 'broadcasts' }), async (req, res) => {
+router.post('/broadcast/clear', authMiddleware, validate(S['POST /broadcast/clear']), requirePage('control', 'delete', { tab: 'broadcasts' }), asyncHandler(async (req, res, next) => {
   try {
     await M.Settings.findOneAndUpdate(
       { key: 'broadcast' },
@@ -473,8 +602,8 @@ router.post('/broadcast/clear', authMiddleware, requirePage('control', 'delete',
     await logAction(req.user._id, req.user.name, req.user.role, 'Broadcast Cleared', 'Active banner deactivated', 'system', 'info', req.ip);
     res.json({ success: true, message: 'Broadcast banner deactivated' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

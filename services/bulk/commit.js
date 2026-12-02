@@ -27,7 +27,7 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
     await tracker.start('rows', 'Saving records to database');
 
     const eligibleRows = batch.eligibleRows || [];
-    const rowsToCommit = eligibleRows.filter(r => !r.committed && (['dept', 'class', 'subject'].includes(batch.type) || r.isVerified));
+    const rowsToCommit = eligibleRows.filter(r => !r.committed && !r.returned && (['dept', 'class', 'subject'].includes(batch.type) || r.isVerified));
     const allDepts = await M.Department.find({}).lean();
 
     let addedCount = eligibleRows.filter(r => r.committed).length;
@@ -64,6 +64,7 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
               firstName,
               lastName,
               registerNo: data.registerNo,
+              rollNo: data.rollNo || '',
               gender: data.gender,
               batch: normBatch,
               batchTrackId: toBatchTrackId(normBatch),
@@ -162,14 +163,14 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
           entry.committedAt = new Date();
           addedCount++;
         } else if (batch.type === 'dept') {
+          const codeUpper = String(data.code || '').trim().toUpperCase();
           await M.Department.create({
             name: data.name,
-            code: data.code,
-            icon: data.icon || 'building2',
+            code: codeUpper,
+            twoLetterCode: data.twoLetterCode ? String(data.twoLetterCode).trim().toLowerCase() : '',
+            threeLetterCode: data.threeLetterCode || codeUpper,
             number: data.number || '',
-            courseType: data.courseType || 'UG',
-            branch: data.branch || 'B.E',
-            category: (data.category && String(data.category).toLowerCase().includes('supp')) ? 'supporting' : 'programme'
+            category: (data.category && (String(data.category).toLowerCase().includes('serv') || String(data.category).toLowerCase().includes('supp'))) ? 'supporting' : 'programme'
           });
           entry.committed = true;
           entry.committedAt = new Date();
@@ -184,18 +185,31 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
             year: data.year,
             sem: data.sem || data.semester || 'I',
             hallNo: data.hallNo || data.hall || '',
+            roomId: data.roomId || null,
             batch: normalizeYearRange(data.batch)
           });
           entry.committed = true;
           entry.committedAt = new Date();
           addedCount++;
         } else if (batch.type === 'subject') {
+          const courseCode = data.courseCode || data.code;
+          const shortForm = data.shortForm || data.shortName || '';
+          const subjectCode = data.subjectCode || (shortForm ? `${courseCode}-${shortForm}` : courseCode);
           await M.Subject.create({
             name: data.name,
             code: data.code,
-            subjectCode: data.subjectCode,
+            courseCode,
+            shortForm,
+            shortName: data.shortName || shortForm,
+            subjectCode,
             credits: data.credits,
             type: data.type,
+            regulation: data.regulation || '',
+            blockLength: data.blockLength || (data.type === 'Lab' ? 3 : 1),
+            slotsMin: data.slotsMin !== undefined ? data.slotsMin : (data.type === 'Lab' ? 3 : 1),
+            slotsTarget: data.slotsTarget !== undefined ? data.slotsTarget : 3,
+            slotsMax: data.slotsMax !== undefined ? data.slotsMax : (data.type === 'Lab' ? 3 : 6),
+            component: data.component || (data.type === 'Lab' ? 'lab' : 'theory'),
             deptId: data.deptId,
             deptName: data.deptName,
             deptCode: data.deptCode
@@ -369,6 +383,9 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
     batch.status = 'committed';
 
     // Post completion card to transcript
+    const fa = batch.finalApproval || {};
+    const returnedRows = (batch.eligibleRows || []).filter(r => r.returned)
+      .map(r => ({ rowNumber: r.rowNumber, name: (r.data && (r.data.fullName || r.data.name)) || '' }));
     await postMessage(batch._id, {
       kind: 'card',
       card: 'complete',
@@ -376,9 +393,27 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
       payload: {
         addedCount,
         backupStatus: backupMeta.status,
-        driveUrl: backupMeta.driveWebViewLink
+        driveUrl: backupMeta.driveWebViewLink,
+        returnedRows,
+        rejectedEdits: (fa.rejectedEdits || []).length,
+        reason: fa.reason || '',
+        editsApplied: (batch.eligibleRows || []).filter(r => !r.returned).reduce((n, r) => n + ((r.edits || []).length), 0)
       }
     });
+
+    // "When I finalize this import": send the waiting login emails now
+    if (batch.mail && batch.mail.onFinalize) {
+      setImmediate(async () => {
+        try {
+          const { sendWaiting } = require('./mail');
+          const { postEvent } = require('./messages');
+          const r = await sendWaiting(batch._id, { portalUrl: reqMeta.portalUrl || '' });
+          await postEvent(batch._id, null, `${r.sent} login email${r.sent === 1 ? '' : 's'} sent after finalizing${r.failed ? ` · ${r.failed} could not be sent` : ''}`, { ev: 'mail', tone: r.failed ? 'amber' : '' });
+        } catch (e) {
+          console.warn('[BulkCommit] onFinalize mail failed:', e.message);
+        }
+      });
+    }
 
     // Audit log
     logAction(
@@ -407,14 +442,16 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
     };
   } catch (err) {
     console.error('[BulkCommit Error]:', err);
-    await tracker.fail('commit', err);
+    const activePhase = tracker.getState().phase || 'rows';
+    await tracker.fail(activePhase, err);
+    const errMsg = String(err?.message || err || 'Commit failed').slice(0, 2000);
 
     await M.BulkImportBatch.updateOne(
       { _id: batchId },
       {
         $set: {
           status: 'failed',
-          'progress.error': err.message
+          'progress.error': errMsg
         }
       }
     ).catch(() => {});
@@ -424,7 +461,7 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
       card: 'error',
       author: 'system',
       payload: {
-        error: err.message,
+        error: errMsg,
         stage: 'commit'
       }
     }).catch(() => {});

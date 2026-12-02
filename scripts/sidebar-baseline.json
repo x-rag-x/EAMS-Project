@@ -1,0 +1,400 @@
+{
+ "timetable": [
+  {
+   "id": "sb-nav-hub",
+   "data-view": "hub"
+  },
+  {
+   "data-view": "dashboard"
+  },
+  {
+   "data-view": "grid"
+  },
+  {
+   "data-view": "workload"
+  },
+  {
+   "data-view": "free"
+  },
+  {
+   "data-view": "rooms"
+  },
+  {
+   "data-view": "overview"
+  },
+  {
+   "data-view": "exports"
+  },
+  {
+   "id": "sb-nav-autogen",
+   "data-view": "autogen"
+  },
+  {
+   "data-view": "subjects"
+  },
+  {
+   "id": "sb-nav-approvals",
+   "data-view": "approvals"
+  },
+  {
+   "data-view": "history"
+  },
+  {
+   "data-view": "attendance"
+  }
+ ],
+ "admin": [
+  {
+   "data-page": "dash",
+   "onclick": "nav('dash')"
+  },
+  {
+   "data-page": "depts",
+   "onclick": "nav('depts')"
+  },
+  {
+   "data-page": "struct",
+   "onclick": "nav('struct')"
+  },
+  {
+   "data-page": "students",
+   "onclick": "nav('students')"
+  },
+  {
+   "data-page": "teachers",
+   "onclick": "nav('teachers')"
+  },
+  {
+   "data-page": "roles",
+   "onclick": "nav('roles')"
+  },
+  {
+   "data-page": "trust",
+   "onclick": "nav('trust')"
+  },
+  {
+   "data-page": "grievance",
+   "onclick": "nav('grievance')"
+  },
+  {
+   "data-page": "reports",
+   "onclick": "nav('reports')"
+  },
+  {
+   "onclick": "window.location.href='/manage'"
+  },
+  {
+   "onclick": "window.location.href='/bulk'"
+  },
+  {
+   "onclick": "window.location.href='/control'"
+  }
+ ],
+ "control": [
+  {
+   "data-page": "overview",
+   "onclick": "nav('overview')"
+  },
+  {
+   "data-page": "usergrid",
+   "onclick": "nav('usergrid')"
+  },
+  {
+   "data-page": "roster",
+   "onclick": "nav('roster')"
+  },
+  {
+   "data-page": "registry",
+   "onclick": "nav('registry')"
+  },
+  {
+   "data-page": "broadcasts",
+   "onclick": "nav('broadcasts')"
+  },
+  {
+   "data-page": "data",
+   "onclick": "nav('data')"
+  },
+  {
+   "data-page": "backup",
+   "onclick": "nav('backup')"
+  },
+  {
+   "id": "sb-nav-recycle-bin",
+   "data-page": "recycle-bin",
+   "onclick": "nav('recycle-bin')"
+  },
+  {
+   "data-page": "maintenance",
+   "onclick": "nav('maintenance')"
+  }
+ ],
+ "settings": [
+  {
+   "onclick": "nav('institution')"
+  },
+  {
+   "onclick": "nav('pages')"
+  },
+  {
+   "onclick": "nav('attendance')"
+  },
+  {
+   "onclick": "nav('teachers')"
+  },
+  {
+   "onclick": "nav('models')"
+  },
+  {
+   "onclick": "nav('academic')"
+  },
+  {
+   "onclick": "window.location.href='/manage/years'"
+  },
+  {
+   "onclick": "nav('broadcast')"
+  },
+  {
+   "onclick": "nav('driveSync')"
+  },
+  {
+   "onclick": "nav('mailer')"
+  },
+  {
+   "onclick": "nav('security')"
+  },
+  {
+   "onclick": "nav('trust')"
+  },
+  {
+   "onclick": "nav('history')"
+  },
+  {
+   "onclick": "nav('advanced')"
+  }
+ ],
+ "manage": [
+  {
+   "data-page": "overview",
+   "onclick": "nav('overview')"
+  },
+  {
+   "data-page": "years",
+   "onclick": "nav('years')"
+  },
+  {
+   "data-page": "subjects",
+   "onclick": "nav('subjects')"
+  },
+  {
+   "data-page": "calendar",
+   "onclick": "nav('calendar')"
+  },
+  {
+   "data-page": "exam",
+   "onclick": "nav('exam')"
+  },
+  {
+   "data-page": "settings",
+   "onclick": "nav('settings')"
+  }
+ ],
+ "export": [
+  {
+   "data-page": "dash",
+   "onclick": "nav('dash')"
+  },
+  {
+   "data-page": "student",
+   "onclick": "nav('student')"
+  },
+  {
+   "data-page": "class",
+   "onclick": "nav('class')"
+  },
+  {
+   "data-page": "subject",
+   "onclick": "nav('subject')"
+  },
+  {
+   "data-page": "teacher",
+   "onclick": "nav('teacher')"
+  },
+  {
+   "data-page": "dept",
+   "onclick": "nav('dept')"
+  },
+  {
+   "data-page": "bulk",
+   "onclick": "nav('bulk')"
+  },
+  {
+   "data-page": "tt",
+   "onclick": "nav('tt')"
+  },
+  {
+   "data-page": "scheduled",
+   "onclick": "nav('scheduled')"
+  },
+  {
+   "data-page": "templates",
+   "onclick": "nav('templates')"
+  },
+  {
+   "data-page": "history",
+   "onclick": "nav('history')"
+  }
+ ],
+ "logs": [
+  {
+   "data-section": "overview",
+   "onclick": "switchSection('overview')"
+  },
+  {
+   "data-section": "admin",
+   "onclick": "switchSection('admin')"
+  },
+  {
+   "data-section": "teacher",
+   "onclick": "switchSection('teacher')"
+  },
+  {
+   "data-section": "student",
+   "onclick": "switchSection('student')"
+  },
+  {
+   "data-section": "system",
+   "onclick": "switchSection('system')"
+  }
+ ],
+ "rooms": [
+  {
+   "id": "tab-btn-explorer",
+   "onclick": "switchMainTab('explorer')"
+  },
+  {
+   "id": "tab-btn-maintenance",
+   "onclick": "switchMainTab('maintenance')"
+  },
+  {
+   "id": "tab-btn-boards",
+   "onclick": "switchMainTab('boards')"
+  },
+  {
+   "id": "tab-btn-audit",
+   "onclick": "switchMainTab('audit')"
+  }
+ ],
+ "controller": [
+  {
+   "data-page": "dashboard",
+   "onclick": "nav('dashboard')"
+  },
+  {
+   "data-page": "inbox",
+   "onclick": "nav('inbox')"
+  },
+  {
+   "data-page": "timetable",
+   "onclick": "nav('timetable')"
+  },
+  {
+   "data-page": "attendance",
+   "onclick": "nav('attendance')"
+  },
+  {
+   "data-page": "students",
+   "onclick": "nav('students')"
+  },
+  {
+   "data-page": "staff",
+   "onclick": "nav('staff')"
+  },
+  {
+   "data-page": "broadcast",
+   "onclick": "nav('broadcast')"
+  },
+  {
+   "data-page": "policy-audit",
+   "onclick": "nav('policy-audit')"
+  }
+ ],
+ "teacher": [
+  {
+   "id": "sn-dash",
+   "onclick": "nav('dash')"
+  },
+  {
+   "id": "sn-sched",
+   "onclick": "nav('sched')"
+  },
+  {
+   "id": "sn-att",
+   "onclick": "nav('att')"
+  },
+  {
+   "id": "sn-my-classes",
+   "onclick": "nav('my-classes')"
+  },
+  {
+   "id": "sn-approvals",
+   "onclick": "nav('approvals')"
+  },
+  {
+   "id": "sn-roster",
+   "onclick": "nav('roster')"
+  },
+  {
+   "id": "sn-registry",
+   "onclick": "nav('registry')"
+  },
+  {
+   "id": "sn-my-leaves",
+   "data-feature": "leave",
+   "onclick": "nav('my-leaves')"
+  },
+  {
+   "id": "sn-griev",
+   "data-feature": "grievances",
+   "onclick": "nav('griev')"
+  },
+  {
+   "id": "sn-tt",
+   "onclick": "goToTimetable()"
+  },
+  {
+   "id": "sn-fac-workload",
+   "onclick": "nav('workload')"
+  },
+  {
+   "id": "sn-controller",
+   "onclick": "window.location.href='/hod'"
+  },
+  {
+   "id": "sn-admin-hub",
+   "onclick": "window.location.href='/home'"
+  }
+ ],
+ "student": [
+  {
+   "id": "nav-dashboard",
+   "href": "#dashboard"
+  },
+  {
+   "id": "nav-attendance",
+   "href": "#attendance"
+  },
+  {
+   "id": "nav-requests",
+   "href": "#requests/leave"
+  },
+  {
+   "id": "nav-timetable",
+   "href": "#timetable"
+  },
+  {
+   "id": "nav-rep-att",
+   "href": "#rep-att"
+  }
+ ]
+}

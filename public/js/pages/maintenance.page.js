@@ -86,16 +86,38 @@
   }
 
   function loadMaintData() {
-    fetch('/api/settings/maintenance')
+    fetch('/api/settings/public')
       .then(function(r) { return r.json(); })
       .then(function(data) {
-        if (!data.active) {
-          window.location.href = 'index.html';
+        var globalMaint = data && data.maintenance && data.maintenance.active;
+        var ttMaint = data && data.timetableMaintenance && data.timetableMaintenance.active;
+
+        if (!globalMaint && !ttMaint) {
+          // If a countdown is running and endTime has not passed, keep waiting
+          if (endTime && Date.now() < endTime) {
+            return;
+          }
+          window.location.href = '/index.html';
           return;
         }
-        renderMaint(data);
+
+        if (ttMaint) {
+          renderMaint({
+            active: true,
+            message: data.timetableMaintenance.message || 'Timetable push deployment is in progress. System will reopen shortly.',
+            startedAt: data.timetableMaintenance.startedAt,
+            endTime: data.timetableMaintenance.endTime,
+            windowTrackId: data.timetableMaintenance.windowTrackId,
+            affectedRoles: ['teacher', 'student'],
+            isTimetable: true
+          });
+        } else if (globalMaint) {
+          renderMaint(data.maintenance);
+        }
       })
-      .catch(function() {});
+      .catch(function() {
+        // Keep maintenance display on network or offline glitch
+      });
   }
 
   function startRefreshCounter() {
@@ -115,8 +137,18 @@
   var stored = sessionStorage.getItem('maint_data');
   if (stored) {
     try {
-      renderMaint(JSON.parse(stored));
-      sessionStorage.removeItem('maint_data');
+      var parsed = JSON.parse(stored);
+      if (parsed) {
+        renderMaint({
+          active: true,
+          message: parsed.message || parsed.error || 'Timetable push deployment is in progress.',
+          startedAt: parsed.startedAt || Date.now(),
+          endTime: parsed.endTime || null,
+          windowTrackId: parsed.windowTrackId || null,
+          affectedRoles: ['teacher', 'student'],
+          isTimetable: true
+        });
+      }
     } catch(e) {}
   }
 

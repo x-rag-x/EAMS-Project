@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const M = require('../models');
+const { sendNotice } = require('../services/notify/legacy');
 const { getTodayIST } = require('../middleware/scope');
 const { getSettings } = require('../utils/settingsCache');
 const { recordApprovalHistory } = require('../utils/approvalWorkflow');
@@ -82,7 +83,7 @@ async function runODCompletionJob() {
 
         if (M.Notification) {
           try {
-            await M.Notification.create({
+            await sendNotice('od.reminder', {
               type: 'info',
               from: 'OD System',
               fromRole: 'system',
@@ -92,7 +93,7 @@ async function runODCompletionJob() {
               message: `Reminder: Please submit outcome evidence for your OD request [${od.requestId}] by ${toIST(od.outcome.dueAt)} (${daysLeft} day(s) remaining).`,
               priority: 'High',
               status: 'Delivered'
-            });
+            }, { reason: 'own_request' });
           } catch (notifErr) {
             console.warn('[OD Reminder Notification Error]:', notifErr.message);
           }

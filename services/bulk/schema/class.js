@@ -1,4 +1,26 @@
-const { normalizeYearRange, isValidYearRange } = require('../../../utils/yearFormat');
+const { normalizeYearRange } = require('../../../utils/yearFormat');
+const f = require('../../../validation/fields');
+
+const ROMAN_SEMS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+const YEAR_NUM_MAP = { '1': 'I Year', '2': 'II Year', '3': 'III Year', '4': 'IV Year', '5': 'V Year', '6': 'VI Year' };
+const VALID_YEARS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'I Year', 'II Year', 'III Year', 'IV Year', 'V Year', 'VI Year'];
+
+function normalizeClassYear(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  if (YEAR_NUM_MAP[s]) return YEAR_NUM_MAP[s];
+  const upper = s.toUpperCase();
+  if (['I', 'II', 'III', 'IV', 'V', 'VI'].includes(upper)) return `${upper} Year`;
+  const match = VALID_YEARS.find(y => y.toLowerCase() === s.toLowerCase());
+  return match || s;
+}
+
+function normalizeSem(v) {
+  const s = String(v || '').trim().toUpperCase();
+  const num = Number(s);
+  if (Number.isInteger(num) && num >= 1 && num <= 8) return ROMAN_SEMS[num - 1];
+  return s;
+}
 
 const columns = [
   {
@@ -33,10 +55,11 @@ const columns = [
     required: true,
     aliases: ['semester', 'sem'],
     example: 'III',
-    help: 'Semester identifier (e.g. I, II, III or 1, 2, 3)',
-    normalize: v => String(v || '').trim(),
+    help: 'Semester identifier (I–VIII or 1–8)',
+    normalize: v => normalizeSem(v),
     validate: (v) => {
       if (!v) return 'Semester missing';
+      if (!ROMAN_SEMS.includes(v)) return `Semester "${v}" invalid: use I–VIII or 1–8`;
       return null;
     }
   },
@@ -50,19 +73,23 @@ const columns = [
     normalize: v => normalizeYearRange(v),
     validate: (v) => {
       if (!v) return 'Batch missing';
-      if (!isValidYearRange(v)) return `Batch "${v}" invalid: must follow YYYY-YYYY format (e.g. 2025-2029)`;
+      if (!f.batch.safeParse(v).success) return `Batch "${v}" invalid: must follow YYYY-YYYY format (e.g. 2025-2029)`;
       return null;
     }
   },
   {
     key: 'year',
     label: 'Year',
-    required: false,
+    required: true,
     aliases: ['year', 'classyear'],
     example: 'II Year',
-    help: 'Optional cohort year label',
-    normalize: v => String(v || 'I Year').trim() || 'I Year',
-    validate: () => null
+    help: 'Cohort year label (I Year – VI Year)',
+    normalize: v => normalizeClassYear(v),
+    validate: (v) => {
+      if (!v) return 'Year missing';
+      if (!VALID_YEARS.includes(v)) return `Year "${v}" invalid: use I Year – VI Year`;
+      return null;
+    }
   },
   {
     key: 'name',
@@ -70,7 +97,7 @@ const columns = [
     required: false,
     aliases: ['classname', 'name'],
     example: '25-29 CSE',
-    help: 'Explicit section name (defaults to short-batch + dept code)',
+    help: 'Explicit class name (defaults to short-batch + dept code)',
     normalize: v => String(v || '').trim(),
     validate: () => null
   }

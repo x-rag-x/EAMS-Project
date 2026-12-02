@@ -273,6 +273,14 @@ ws.onopen = function () {
       setConnectionStatus('disconnected');
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (contextRefreshTimer) clearInterval(contextRefreshTimer);
+      if (event.code === 4003) {
+        sessionStorage.removeItem('eams_board_token');
+        localStorage.removeItem('eams_board_token');
+        boardToken = '';
+        boardApiKey = '';
+        if (window.openSetupModal) window.openSetupModal();
+        return;
+      }
       scheduleReconnect();
     };
 
@@ -362,8 +370,59 @@ ws.onopen = function () {
         renderContext(msg.context);
         break;
 
+      case 'board_unlinked':
+        logDiag('Smart board unlinked from room. Switching to pairing mode...', 'WARN');
+        activeContext = null;
+        if (el.classBadge) el.classBadge.style.display = 'none';
+        checkBoardPairingStatus();
+        break;
+
+      case 'board_deleted':
+        logDiag('Smart board was deregistered by administrator.', 'ERROR');
+        sessionStorage.removeItem('eams_board_token');
+        localStorage.removeItem('eams_board_token');
+        boardToken = '';
+        boardApiKey = '';
+        if (window.openSetupModal) window.openSetupModal();
+        break;
+
       case 'command':
         handleRemoteCommand(msg);
+        break;
+
+      case 'maintenance':
+        logDiag(`Timetable maintenance status update: active=${msg.active}`, 'WARN');
+        const maintEl = document.getElementById('maintenanceOverlay');
+        if (maintEl) {
+          if (window._boardMaintTimer) {
+            clearTimeout(window._boardMaintTimer);
+            window._boardMaintTimer = null;
+          }
+          if (msg.active) {
+            maintEl.style.display = 'flex';
+            const msgEl = document.getElementById('boardMaintMessage');
+            if (msgEl && msg.message) msgEl.textContent = msg.message;
+            const endEl = document.getElementById('boardMaintEndTime');
+            if (endEl && msg.endTime) {
+              const dt = new Date(msg.endTime);
+              endEl.textContent = `Estimated reopening: ${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+              const remainingMs = dt.getTime() - Date.now();
+              if (remainingMs > 0) {
+                window._boardMaintTimer = setTimeout(() => {
+                  maintEl.style.display = 'none';
+                  fetchTimetableContext();
+                }, remainingMs + 1000);
+              }
+            }
+            const winEl = document.getElementById('boardMaintWindowId');
+            if (winEl && msg.windowTrackId) {
+              winEl.textContent = `Window: ${msg.windowTrackId}`;
+            }
+          } else {
+            maintEl.style.display = 'none';
+            fetchTimetableContext();
+          }
+        }
         break;
 
       default:
@@ -419,6 +478,12 @@ ws.onopen = function () {
         headers: { 'Authorization': `Bearer ${boardToken}` }
       });
       const data = await res.json();
+      if (data.unlinked) {
+        activeContext = null;
+        if (el.classBadge) el.classBadge.style.display = 'none';
+        checkBoardPairingStatus();
+        return;
+      }
       if (data.ok && data.context) {
         renderContext(data.context);
       }
@@ -823,6 +888,7 @@ ws.onopen = function () {
 
       window.closeSetupModal();
       logDiag(`Board paired successfully as ${deviceId}. Connecting...`);
+      checkBoardPairingStatus();
       connectWebSocket();
     } catch (err) {
       if (errBox) { errBox.textContent = err.message; errBox.style.display = 'block'; }
@@ -863,9 +929,19 @@ ws.onopen = function () {
   let pairingCountdownTimer = null;
   let pairingPollTimer = null;
 
+  function getBoardPairingHeaders() {
+    const h = {};
+    if (boardToken) h['Authorization'] = `Bearer ${boardToken}`;
+    if (boardApiKey) h['x-board-key'] = boardApiKey;
+    return h;
+  }
+
   async function checkBoardPairingStatus() {
+    if (!boardToken && !boardApiKey) return;
     try {
-      const res = await fetch(`/api/timetable/boards/pairing-code?device=${encodeURIComponent(deviceId)}`);
+      const res = await fetch(`/api/timetable/boards/pairing-code?device=${encodeURIComponent(deviceId)}`, {
+        headers: getBoardPairingHeaders()
+      });
       const data = await res.json();
       if (!res.ok) return;
 
@@ -922,7 +998,9 @@ ws.onopen = function () {
     if (pairingPollTimer) clearInterval(pairingPollTimer);
     pairingPollTimer = setInterval(async () => {
       try {
-        const res = await fetch(`/api/timetable/boards/pairing-code?device=${encodeURIComponent(deviceId)}`);
+        const res = await fetch(`/api/timetable/boards/pairing-code?device=${encodeURIComponent(deviceId)}`, {
+          headers: getBoardPairingHeaders()
+        });
         const data = await res.json();
         if (data.linked) {
           clearInterval(pairingPollTimer);
@@ -937,7 +1015,9 @@ ws.onopen = function () {
   }
 
   // ── Initialize ──
-  checkBoardPairingStatus();
+  if (boardToken || boardApiKey) {
+    checkBoardPairingStatus();
+  }
   connectWebSocket();
   logDiag(`Muster Smart Board initialized for device: ${deviceId}`);
 

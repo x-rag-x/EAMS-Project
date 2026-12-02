@@ -1,16 +1,23 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
-const { liveSessionMarkLimiter, liveSessionMarkIpLimiter } = require('../utils/rateLimiters');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/quickPass.schema');
+const { liveSessionMarkLimiter, liveSessionMarkIpLimiter, attendanceUpdateLimiter } = require('../utils/rateLimiters');
+const { checkExtraPass } = require('../utils/extraPass');
 const { checkLiveSessionGuard } = require('../middleware/portalGuard');
 const { getSetting } = require('../utils/settingsCache');
 const { verifyTeacherAssignment, verifySessionOwner } = require('../utils/assignmentAuth');
 const { isCampusIpAllowed } = require('../utils/ipCheck');
 const { logAction } = require('../utils/logAction');
 const { evaluateDeviceTrust } = require('../utils/deviceTrust');
+const { verifyAttendanceGeofence } = require('../utils/geofence');
 
 function generate12CharCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -24,13 +31,13 @@ function generate12CharCode() {
 const isValidObjId = (id) => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id) && id.length === 24;
 
 // Start Quick Pass session
-router.post('/start', authMiddleware, checkLiveSessionGuard, async (req, res) => {
+router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /start']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only teachers can start Quick Pass sessions' });
   }
 
   try {
-    const { classId, subjectId, date, periodNumber = 1 } = req.body;
+    const { classId, subjectId, date, periodNumber = 1, latitude, longitude, maxRadiusMeters } = req.body;
     const targetPeriodNumbers = Array.isArray(req.body.periodNumbers) && req.body.periodNumbers.length
       ? req.body.periodNumbers.map(Number).filter(n => !isNaN(n) && n > 0)
       : [Number(periodNumber) || 1];
@@ -93,6 +100,11 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, async (req, res) =>
       date,
       periodNumber: targetPeriodNumber,
       periodNumbers: targetPeriodNumbers,
+      ...(latitude !== undefined && latitude !== null && longitude !== undefined && longitude !== null && Number.isFinite(Number(latitude)) && Number.isFinite(Number(longitude)) ? {
+        latitude: Number(latitude),
+        longitude: Number(longitude),
+        ...(maxRadiusMeters !== undefined && Number.isFinite(Number(maxRadiusMeters)) ? { maxRadiusMeters: Number(maxRadiusMeters) } : {})
+      } : {}),
       rotationCount,
       rotationTimeSec,
       currentRotation: 1,
@@ -148,12 +160,12 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, async (req, res) =>
     });
   } catch (err) {
     console.error('Quick Pass start error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Poll Quick Pass status
-router.get('/status/:sessionId', authMiddleware, async (req, res) => {
+router.get('/status/:sessionId', authMiddleware, validate(S['GET /status/:sessionId']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only teachers and admins can view Quick Pass session status' });
   }
@@ -223,16 +235,23 @@ router.get('/status/:sessionId', authMiddleware, async (req, res) => {
       completedCount: session.records.length,
       remainingCount: Math.max(0, totalStudents - session.records.length),
       records: session.records,
-      isFinalSaved: session.isFinalSaved
+      isFinalSaved: session.isFinalSaved,
+      extraPass: { used: !!session.extraPassUsed, seconds: session.extraPassSeconds || 0 },
+      canOfferExtra: checkExtraPass({
+        seconds: 20, extraPassUsed: session.extraPassUsed, isFinalSaved: session.isFinalSaved,
+        currentRotation: session.currentRotation, rotationCount: session.rotationCount,
+        rotationsFinishedAt: currentCodeObj ? currentCodeObj.expiresAt : null
+      }).ok,
+      serverNow: now
     });
   } catch (err) {
     console.error('Quick Pass status error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Rotate code manually / triggered
-router.post('/rotate/:sessionId', authMiddleware, async (req, res) => {
+router.post('/rotate/:sessionId', authMiddleware, validate(S['POST /rotate/:sessionId']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only teachers and admins can rotate Quick Pass codes' });
   }
@@ -280,12 +299,12 @@ router.post('/rotate/:sessionId', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Quick Pass rotate error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Mark attendance with Quick Pass code (Student)
-router.post('/mark', authMiddleware, liveSessionMarkIpLimiter, liveSessionMarkLimiter, checkLiveSessionGuard, async (req, res) => {
+router.post('/mark', authMiddleware, checkLiveSessionGuard, validate(S['POST /mark']), liveSessionMarkIpLimiter, liveSessionMarkLimiter, asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
 
   try {
@@ -330,7 +349,7 @@ router.post('/mark', authMiddleware, liveSessionMarkIpLimiter, liveSessionMarkLi
       });
     }
 
-    const session = await M.QuickPassSession.findOne({ $and: sessionQueries });
+    const session = await M.QuickPassSession.findOne({ $and: mongoose.trusted(sessionQueries) }, null, { sanitizeFilter: true });
     if (!session) {
       return res.status(404).json({ error: 'No active Quick Pass session found for your class' });
     }
@@ -360,31 +379,26 @@ router.post('/mark', authMiddleware, liveSessionMarkIpLimiter, liveSessionMarkLi
       return res.json({ ok: true, alreadyMarked: true, message: 'You have already marked attendance for this session.' });
     }
 
-    // Anti-proxy cross device check
+    // Require device identification (M12)
     const effectiveDeviceId = (deviceId || req.headers['x-device-id'] || deviceProof?.installId || '').trim();
-    if (effectiveDeviceId) {
-      const proxyCheck = session.records.some(r =>
-        (r.deviceId === effectiveDeviceId || (deviceProof?.installId && r.security?.deviceTrackId === deviceProof.installId)) &&
-        String(r.studentId) !== String(student._id) &&
-        r.status === 'completed'
-      );
-      if (proxyCheck) {
-        return res.status(403).json({ error: 'This physical device was already used by another student for this session.' });
-      }
+    if (!effectiveDeviceId || effectiveDeviceId.length > 150) {
+      return res.status(400).json({ error: 'Device identification is required for Quick Pass attendance verification' });
     }
 
-    // Evaluate Device Trust & Risk Gate
+    // Verify GPS coordinates, accuracy, campus geofence & classroom distance (M12)
     const attSettings = await getSetting('attendance').catch(() => ({}));
-    const enforceGeofence = attSettings.enforceAttendanceGeofence !== false;
-    const maxAccuracyM = Number(attSettings.attendanceMaxAccuracyM) || 100;
-    let isClassroomRadiusOk = true;
-    let isLocationOk = true;
-
-    if (enforceGeofence && locationAccuracy !== undefined && !isNaN(Number(locationAccuracy)) && Number(locationAccuracy) > maxAccuracyM) {
-      isClassroomRadiusOk = false;
-      isLocationOk = false;
+    const geoCheck = await verifyAttendanceGeofence({
+      latitude,
+      longitude,
+      accuracy: locationAccuracy,
+      session,
+      attSettings
+    });
+    if (!geoCheck.ok) {
+      return res.status(geoCheck.status || 403).json({ error: geoCheck.reason });
     }
 
+    // Evaluate Device Trust & Risk Gate before shared-device check so we get DB-backed deviceTrackId
     const trustEval = await evaluateDeviceTrust({
       student,
       deviceProof,
@@ -393,8 +407,9 @@ router.post('/mark', authMiddleware, liveSessionMarkIpLimiter, liveSessionMarkLi
         latitude: latitude !== undefined ? Number(latitude) : undefined,
         longitude: longitude !== undefined ? Number(longitude) : undefined,
         accuracy: locationAccuracy !== undefined ? Number(locationAccuracy) : undefined,
-        isClassroomRadiusOk,
-        locationOk: isLocationOk
+        isClassroomRadiusOk: geoCheck.isClassroomRadiusOk,
+        isCampusGeofenceOk: geoCheck.isCampusGeofenceOk,
+        locationOk: geoCheck.locationOk
       },
       ip: req.ip,
       deviceId: effectiveDeviceId
@@ -409,6 +424,21 @@ router.post('/mark', authMiddleware, liveSessionMarkIpLimiter, liveSessionMarkLi
       });
     }
 
+    // Anti-proxy cross-device check keyed on trustedDevice.deviceTrackId & installId/deviceId (M12)
+    const trustedDeviceTrackId = trustEval.security?.deviceTrackId || '';
+    const proxyCheck = session.records.some(r =>
+      String(r.studentId) !== String(student._id) &&
+      r.status === 'completed' &&
+      (
+        (trustedDeviceTrackId && r.security?.deviceTrackId && r.security.deviceTrackId === trustedDeviceTrackId) ||
+        (effectiveDeviceId && (r.deviceId === effectiveDeviceId || r.security?.deviceTrackId === effectiveDeviceId)) ||
+        (deviceProof?.installId && (r.deviceId === deviceProof.installId || r.security?.deviceTrackId === deviceProof.installId))
+      )
+    );
+    if (proxyCheck) {
+      return res.status(403).json({ error: 'This physical device was already used by another student for this session.' });
+    }
+
     const recordStatus = trustEval.requiresTeacherVerification ? 'pending' : 'completed';
 
     // Record attendance
@@ -420,9 +450,9 @@ router.post('/mark', authMiddleware, liveSessionMarkIpLimiter, liveSessionMarkLi
       codeUsed: cleanCode,
       rotation: session.currentRotation,
       markedAt: new Date(),
-      latitude: latitude ? Number(latitude) : undefined,
-      longitude: longitude ? Number(longitude) : undefined,
-      locationAccuracy: locationAccuracy ? Number(locationAccuracy) : undefined,
+      latitude: latitude !== undefined && latitude !== null ? Number(latitude) : undefined,
+      longitude: longitude !== undefined && longitude !== null ? Number(longitude) : undefined,
+      locationAccuracy: locationAccuracy !== undefined && locationAccuracy !== null ? Number(locationAccuracy) : undefined,
       ipAddress: req.ip || '',
       deviceId: effectiveDeviceId,
       deviceSessionId: req.user?.sessionId || '',
@@ -447,12 +477,12 @@ router.post('/mark', authMiddleware, liveSessionMarkIpLimiter, liveSessionMarkLi
     });
   } catch (err) {
     console.error('Quick Pass mark error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Check active session for student (Student portal check)
-router.get('/active', authMiddleware, async (req, res) => {
+router.get('/active', authMiddleware, validate(S['GET /active']), asyncHandler(async (req, res, next) => {
   try {
     let student = null;
     if (req.user.trackId) student = await M.Student.findOne({ trackId: req.user.trackId });
@@ -466,7 +496,7 @@ router.get('/active', authMiddleware, async (req, res) => {
     const session = await M.QuickPassSession.findOne({
       classId: studentClassId,
       active: true
-    }).populate('subjectId', 'name subjectCode').lean();
+    }, null, { sanitizeFilter: true }).populate('subjectId', 'name subjectCode').lean();
 
     if (!session) return res.json({ active: false });
 
@@ -485,12 +515,77 @@ router.get('/active', authMiddleware, async (req, res) => {
       alreadyMarked
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
+
+// Add the one extra pass for latecomers (after the last rotation, once per session, 20/30/45 s)
+router.post('/extra/:sessionId', authMiddleware, checkLiveSessionGuard, validate(S['POST /extra/:sessionId']), attendanceUpdateLimiter, asyncHandler(async (req, res, next) => {
+  if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Only teachers and admins can add an extra pass' });
+  }
+  try {
+    const { sessionId } = req.params;
+    const query = isValidObjId(sessionId)
+      ? { $or: [{ _id: sessionId }, { sessionTrackId: sessionId }] }
+      : { sessionTrackId: sessionId };
+    const session = await M.QuickPassSession.findOne(query);
+    if (!session) return res.status(404).json({ error: 'Quick Pass session not found' });
+    if (!verifySessionOwner(session, req.user)) {
+      return res.status(403).json({ error: 'You can only add an extra pass to your own Quick Pass sessions' });
+    }
+    const last = session.codes[session.codes.length - 1];
+    const verdict = checkExtraPass({
+      seconds: req.body && req.body.seconds,
+      extraPassUsed: session.extraPassUsed,
+      isFinalSaved: session.isFinalSaved,
+      currentRotation: session.currentRotation,
+      rotationCount: session.rotationCount,
+      rotationsFinishedAt: last ? last.expiresAt : null
+    });
+    if (!verdict.ok) return res.status(verdict.status).json({ error: verdict.error, code: verdict.code });
+
+    // Claim the single extra pass atomically so two clicks cannot open two.
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + verdict.seconds * 1000);
+    const code = generate12CharCode();
+    const claimed = await M.QuickPassSession.findOneAndUpdate(
+      { _id: session._id, extraPassUsed: { $ne: true }, isFinalSaved: { $ne: true } },
+      {
+        $set: { extraPassUsed: true, extraPassSeconds: verdict.seconds, extraPassAt: now, active: true, endedAt: null, currentRotation: session.rotationCount + 1 },
+        $push: { codes: { code, rotation: session.rotationCount + 1, generatedAt: now, expiresAt } }
+      },
+      { returnDocument: 'after' }
+    );
+    if (!claimed) return res.status(409).json({ error: 'The extra pass for this session has already been used.', code: 'already_used' });
+
+    try {
+      await logAction(
+        req.user.trackId || String(req.user._id), req.user.fullName || req.user.username, req.user.role || 'teacher',
+        'Quick Pass Extra Pass', `Extra pass of ${verdict.seconds}s added to Quick Pass session ${claimed.sessionTrackId}`,
+        'attendance', 'info', req.ip, req.user.sessionId,
+        { module: 'attendance', subType: 'extra-pass', sessionTrackId: claimed.sessionTrackId, seconds: verdict.seconds, req }
+      );
+    } catch (logErr) { console.error('[QuickPass Extra Log Error]:', logErr.message); }
+
+    res.json({
+      ok: true,
+      active: true,
+      currentCode: code,
+      currentRotation: claimed.currentRotation,
+      rotationCount: claimed.rotationCount,
+      extraPass: { used: true, seconds: verdict.seconds },
+      expiresAt,
+      remainingSec: verdict.seconds
+    });
+  } catch (err) {
+    console.error('Quick Pass extra error:', err);
+    return next(err);
+  }
+}));
 
 // End Quick Pass session manually
-router.post('/end/:sessionId', authMiddleware, async (req, res) => {
+router.post('/end/:sessionId', authMiddleware, validate(S['POST /end/:sessionId']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only teachers and admins can end Quick Pass sessions' });
   }
@@ -513,12 +608,12 @@ router.post('/end/:sessionId', authMiddleware, async (req, res) => {
 
     res.json({ ok: true, message: 'Quick Pass session ended' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Save Draft / Finalize
-router.post('/save-draft/:sessionId', authMiddleware, async (req, res) => {
+router.post('/save-draft/:sessionId', authMiddleware, validate(S['POST /save-draft/:sessionId']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only teachers and admins can save drafts' });
   }
@@ -540,8 +635,8 @@ router.post('/save-draft/:sessionId', authMiddleware, async (req, res) => {
 
     res.json({ ok: true, message: 'Draft saved', records: session.records });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

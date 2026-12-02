@@ -1,14 +1,35 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
-const { authMiddleware, requirePage, scopeFilter, assertInScope } = require('../middleware/auth');
+const { authMiddleware, requirePage, scopeFilter, assertInScope, isSudo } = require('../middleware/auth');
 const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
-const { sanitizeToString } = require('../utils/sanitizeQuery');
+const { sanitizeToString, escapeRegex } = require('../utils/sanitizeQuery');
 const { normalizeYearRange } = require('../utils/yearFormat');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/classes.schema');
 
-router.get('/', authMiddleware, async (req, res) => {
+function normalizeClassName(val) {
+  return String(val || '').trim().replace(/\s+/g, ' ');
+}
+
+async function findDuplicateClassByName(name, excludeId = null) {
+  const normalized = normalizeClassName(name);
+  if (!normalized) return null;
+  const filter = {
+    name: new RegExp(`^${escapeRegex(normalized)}$`, 'i')
+  };
+  if (excludeId) filter._id = { $ne: excludeId };
+  const query = M.Class.findOne(filter, '_id name');
+  if (!query) return null;
+  return typeof query.lean === 'function' ? query.lean() : query;
+}
+
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const filter = {};
     if (req.query.deptId) filter.deptId = sanitizeToString(req.query.deptId);
@@ -62,8 +83,8 @@ router.get('/', authMiddleware, async (req, res) => {
     await enrichClassRepresentatives(classes);
 
     res.json(classes);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 async function enrichClassRepresentatives(classes) {
   if (!Array.isArray(classes) || classes.length === 0) return;
@@ -183,7 +204,7 @@ async function enrichClassRepresentatives(classes) {
   });
 }
 
-router.get('/:id', authMiddleware, async (req, res) => {
+router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (req, res, next) => {
   try {
     const classId = req.params.id;
     let cls = null;
@@ -211,8 +232,8 @@ router.get('/:id', authMiddleware, async (req, res) => {
       if (board) cls.roomId.board = board;
     }
     res.json(cls);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 const allowedClassFields = [
   'name', 'deptId', 'deptName', 'deptCode', 'year', 'batch',
@@ -226,7 +247,7 @@ const allowedClassFields = [
   'representative2Id', 'representative2Name', 'representative2TrackId', 'representative2RegisterNo'
 ];
 
-router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'struct' }), async (req, res) => {
+router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'struct' }), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     if (req.scope && req.scope.type === 'department' && req.scope.deptId) {
       req.body.deptId = req.scope.deptId;
@@ -234,6 +255,12 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'struct' 
     const safeData = {};
     for (const f of allowedClassFields) {
       if (req.body[f] !== undefined) safeData[f] = req.body[f];
+    }
+    if (safeData.name !== undefined) {
+      safeData.name = normalizeClassName(safeData.name);
+    }
+    if (!safeData.name) {
+      return res.status(400).json({ error: 'Class name is required' });
     }
     if (!safeData.roomId || safeData.roomId === '' || safeData.roomId === 'null') {
       safeData.roomId = null;
@@ -246,6 +273,12 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'struct' 
     if (!safeData.section && safeData.name) {
       const m = safeData.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
       if (m) safeData.section = m[1].toUpperCase();
+    }
+    const existingClass = await findDuplicateClassByName(safeData.name);
+    if (existingClass) {
+      return res.status(409).json({
+        error: `Class "${existingClass.name}" already exists. Class Name must be unique.`
+      });
     }
     let cls = await M.Class.create(safeData);
     await countService.modifyCount('classes', 1).catch(() => {});
@@ -277,10 +310,16 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'struct' 
       }
     );
     res.status(201).json(cls);
-  } catch (err) { res.status(400).json({ error: err.message }); }
-});
+  } catch (err) {
+    if (err && err.code === 11000) {
+      const dupName = normalizeClassName(req.body && req.body.name) || 'entered';
+      return res.status(409).json({ error: `Class "${dupName}" already exists. Class Name must be unique.` });
+    }
+    return next(err);
+  }
+}));
 
-router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'struct' }), async (req, res) => {
+router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'struct' }), validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
   try {
     const before = await M.Class.findById(req.params.id).lean();
     if (before && !assertInScope(req, before.deptId)) {
@@ -289,6 +328,18 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'struct' 
     const safeUpdate = {};
     for (const f of allowedClassFields) {
       if (req.body[f] !== undefined) safeUpdate[f] = req.body[f];
+    }
+    if (safeUpdate.name !== undefined) {
+      safeUpdate.name = normalizeClassName(safeUpdate.name);
+      if (!safeUpdate.name) {
+        return res.status(400).json({ error: 'Class name is required' });
+      }
+      const existingClass = await findDuplicateClassByName(safeUpdate.name, req.params.id);
+      if (existingClass) {
+        return res.status(409).json({
+          error: `Class "${existingClass.name}" already exists. Class Name must be unique.`
+        });
+      }
     }
     if (safeUpdate.roomId !== undefined && (!safeUpdate.roomId || safeUpdate.roomId === '' || safeUpdate.roomId === 'null')) {
       safeUpdate.roomId = null;
@@ -392,10 +443,16 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'struct' 
       }
     );
     res.json(cls);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) {
+    if (err && err.code === 11000) {
+      const dupName = normalizeClassName(req.body && req.body.name) || 'entered';
+      return res.status(409).json({ error: `Class "${dupName}" already exists. Class Name must be unique.` });
+    }
+    return next(err);
+  }
+}));
 
-router.put('/:id/advisor', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), async (req, res) => {
+router.put('/:id/advisor', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /:id/advisor']), asyncHandler(async (req, res, next) => {
   try {
     const classId = req.params.id;
     const { teacherId } = req.body;
@@ -529,12 +586,12 @@ router.put('/:id/advisor', authMiddleware, requirePage('admin', 'assign', { tab:
     });
   } catch (err) {
     console.error('Assign class advisor error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.put('/:id/representatives', authMiddleware, async (req, res, next) => {
-  if (req.user && (req.user.role === 'sudo' || req.user.role === 'admin' || req.user.isSuperAdmin)) {
+router.put('/:id/representatives', authMiddleware, validate(S['PUT /:id/representatives']), async (req, res, next) => {
+  if (isSudo(req)) {
     return next();
   }
   const structGuard = requirePage('admin', 'edit', { tab: 'struct' });
@@ -543,7 +600,7 @@ router.put('/:id/representatives', authMiddleware, async (req, res, next) => {
     if (!err && !res.headersSent) return next();
     rolesGuard(req, res, next);
   });
-}, async (req, res) => {
+}, asyncHandler(async (req, res, next) => {
   try {
     const classId = req.params.id;
     let cls = null;
@@ -679,11 +736,11 @@ router.put('/:id/representatives', authMiddleware, async (req, res, next) => {
     });
   } catch (err) {
     console.error('Assign class representatives error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'struct' }), async (req, res) => {
+router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'struct' }), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
   try {
     const cls = await M.Class.findById(req.params.id).lean();
     if (cls) {
@@ -716,7 +773,7 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'str
       }
     );
     res.json({ deleted: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 module.exports = router;

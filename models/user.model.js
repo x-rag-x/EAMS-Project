@@ -3,24 +3,24 @@ const { normalizeYearRange, toBatchTrackId } = require('../utils/yearFormat');
 
 // Teacher user schema definition
 const TeacherSchema = new mongoose.Schema({
-  fullName:     { type: String, required: true, trim: true },
-  firstName:    { type: String, default: '', trim: true },
-  lastName:     { type: String, trim: true, default: null },
-  trackId:      { type: String, required: true, unique: true, trim: true },
-  gender:           { type: String, enum: ['female', 'male', 'other', 'unspecified', 'Female', 'Male'], default: 'unspecified' },
+  fullName:     { type: String, required: true, trim: true, maxlength: 120 },
+  firstName:    { type: String, default: '', trim: true, maxlength: 120 },
+  lastName:     { type: String, trim: true, default: null, maxlength: 120 },
+  trackId:      { type: String, required: true, unique: true, trim: true, maxlength: 64 },
+  gender:           { type: String, enum: ['female', 'male', 'other', 'unspecified', 'Female', 'Male'], default: 'unspecified', maxlength: 64, trim: true },
   bootstrapPending: { type: Boolean, default: false },
   isDefaultPassword: { type: Boolean, default: false },
   firstBootAt:      { type: Date, default: null },
-  employeeNo:   { type: String, default: '', trim: true },
-  department:   { type: String, default: '', trim: true },
+  employeeNo:   { type: String, default: '', trim: true, maxlength: 64 },
+  department:   { type: String, default: '', trim: true, maxlength: 64 },
   deptId:       { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
-  deptCode:     { type: String, default: '', trim: true, uppercase: true },
-  designation:  { type: String, default: '', trim: true },
-  email:        { type: String, default: '', lowercase: true, trim: true, set: v => (v ? String(v).replace(/\s+/g, '').toLowerCase() : '') },
-  username:     { type: String, required: true, unique: true, trim: true, lowercase: true, set: v => (v ? String(v).replace(/\s+/g, '').toLowerCase() : '') },
-  password:     { type: String, required: true, select: false },
+  deptCode:     { type: String, default: '', trim: true, uppercase: true, maxlength: 64, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
+  designation:  { type: String, default: '', trim: true, maxlength: 120 },
+  email:        { type: String, default: '', lowercase: true, trim: true, set: v => (v ? String(v).replace(/\s+/g, '').toLowerCase() : ''), maxlength: 254, match: /^(?:$|[^\s@]+@[^\s@]+\.[^\s@]+)$/ },
+  username:     { type: String, required: true, unique: true, trim: true, lowercase: true, set: v => (v ? String(v).replace(/\s+/g, '').toLowerCase() : ''), maxlength: 120 },
+  password:     { type: String, required: true, select: false, maxlength: 256 },
 
-  specials: [{
+  specials: { type: [{
     option:     { 
       type: String, 
       enum: [
@@ -29,11 +29,11 @@ const TeacherSchema = new mongoose.Schema({
         'HodDeptTrackId', 'ClassAdvisorTrackId', 'TTDeptTrackId',
         'isSecondaryHod', 'isSecondaryTimeTableCoordinator', 'isSecondaryClassAdvisor',
         'SecondaryHodDeptTrackId', 'SecondaryClassAdvisorTrackId', 'SecondaryTTDeptTrackId'
-      ]
+      ], maxlength: 64, trim: true
     },
-    key:        { type: String, default: '', trim: true },
+    key:        { type: String, default: '', trim: true, maxlength: 64 },
     value:      { type: mongoose.Schema.Types.Mixed, default: true },
-  }],
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'specials exceeds max length 200' } },
 
   pageRights: {
     type: mongoose.Schema.Types.Mixed,
@@ -44,18 +44,17 @@ const TeacherSchema = new mongoose.Schema({
 
   responsibilities: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Responsibility' }],
 
-  joiningDate: { type: Date, default: null },
   strongSubjects: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Subject' }],
-  unavailableSlots: [{
-    day: { type: String, enum: ['Mon','Tue','Wed','Thu','Fri','Sat'] },
+  unavailableSlots: { type: [{
+    day: { type: String, enum: ['Mon','Tue','Wed','Thu','Fri','Sat'], maxlength: 64, trim: true },
     period: { type: Number },
-    reason: { type: String, default: '' },
+    reason: { type: String, default: '', maxlength: 500, trim: true },
     hodApproved: { type: Boolean, default: false },
-    approvedBy: { type: String, default: '' },
-  }],
+    approvedBy: { type: String, default: '', maxlength: 120, trim: true },
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'unavailableSlots exceeds max length 2000' } },
 
   preferences: {
-    defaultAttendanceStatus: { type: String, enum: ['Present', 'Absent', 'Unmarked'], default: 'Present' },
+    defaultAttendanceStatus: { type: String, enum: ['Present', 'Absent', 'Unmarked'], default: 'Present', maxlength: 64, trim: true },
     autoAttendancePrompt: { type: Boolean, default: true },
     promptLeadMinutes: { type: Number, enum: [0, 5, 10], default: 5 },
   },
@@ -64,11 +63,11 @@ const TeacherSchema = new mongoose.Schema({
 
   passwordHistory: {
     type: [{
-      hash:      { type: String, required: true },
+      hash:      { type: String, required: true, maxlength: 256 },
       changedAt: { type: Date, default: Date.now }
     }],
     select: false,
-    default: []
+    default: [], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'passwordHistory exceeds max length 2000' }
   },
 
 }, { timestamps: true });
@@ -85,9 +84,9 @@ TeacherSchema.index({ bootstrapPending: 1 });
 
 // Student user schema definition
 const StudentSchema = new mongoose.Schema({
-  fullName:     { type: String, required: true, trim: true },
-  firstName:    { type: String, default: '', trim: true },
-  lastName:     { type: String, trim: true, default: null },
+  fullName:     { type: String, required: true, trim: true, maxlength: 120 },
+  firstName:    { type: String, default: '', trim: true, maxlength: 120 },
+  lastName:     { type: String, trim: true, default: null, maxlength: 120 },
   gender:       {
     type: String,
     enum: ['Male', 'Female', 'Other'],
@@ -99,31 +98,33 @@ const StudentSchema = new mongoose.Schema({
       if (s === 'male') return 'Male';
       if (s === 'other') return 'Other';
       return v.charAt(0).toUpperCase() + v.slice(1).toLowerCase();
-    }
+    }, maxlength: 64, trim: true
   },
-  trackId: { type: String, required: true, unique: true, trim: true },
-  registerNo:   { type: String, default: '', trim: true },
-  rollNo:       { type: String, default: '', trim: true },
-  class:        { type: String, default: '' },
+  trackId: { type: String, required: true, unique: true, trim: true, maxlength: 64 },
+  registerNo:   { type: String, default: '', trim: true, maxlength: 64 },
+  rollNo:       { type: String, default: '', trim: true, maxlength: 64 },
+  class:        { type: String, default: '', maxlength: 64, trim: true },
   classId:      { type: mongoose.Schema.Types.ObjectId, ref: 'Class' },
-  courseType:    { type: String, enum: ['None', 'UG','PG'], default: 'None'},
-  branch:       { type: String, enum: ['None', 'M.E','M.TECH','B.E','B.TECH'], default: 'None' },
-  department:   { type: String, default: '' },
+  courseType:    { type: String, enum: ['None', 'UG','PG'], default: 'None', maxlength: 64, trim: true},
+  branch:       { type: String, enum: ['None', 'M.E','M.TECH','B.E','B.TECH'], default: 'None', maxlength: 120, trim: true },
+  department:   { type: String, default: '', maxlength: 64, trim: true },
   deptId:       { type: mongoose.Schema.Types.ObjectId, ref: 'Department', required: true },
-  admissionYear: { type: String, default: '', set: v => normalizeYearRange(v) },
-  batchTrackId:  { type: String, default: '', trim: true },
-  batch:         { type: String, default: '', trim: true, set: v => normalizeYearRange(v) },
+  admissionYear: { type: String, default: '', set: v => normalizeYearRange(v), maxlength: 64, trim: true },
+  batchTrackId:  { type: String, default: '', trim: true, maxlength: 64 },
+  batch:         { type: String, default: '', trim: true, set: v => normalizeYearRange(v), maxlength: 64 },
+  // Set when a finished batch is archived and this student stays to clear arrears.
+  arrearOf:      { type: String, default: '', trim: true, maxlength: 32 },
   manageId:      { type: mongoose.Schema.Types.ObjectId, ref: 'DataManagement' },
-  email:        { type: String, default: '', lowercase: true, trim: true },
-  username:     { type: String, required: true, unique: true, trim: true, lowercase: true },
-  password:     { type: String, required: true, select: false },
+  email:        { type: String, default: '', lowercase: true, trim: true, maxlength: 254, match: /^(?:$|[^\s@]+@[^\s@]+\.[^\s@]+)$/ },
+  username:     { type: String, required: true, unique: true, trim: true, lowercase: true, maxlength: 120 },
+  password:     { type: String, required: true, select: false, maxlength: 256 },
   isRep:        { type: Boolean, default: false },
   attendancePercentage: { type: Number, default: 100 },
   residency:            {
     type: String,
     enum: ['hostel', 'dayscholar'],
     default: 'dayscholar',
-    set: v => (v && String(v).toLowerCase().includes('hostel') ? 'hostel' : (v ? String(v).toLowerCase().trim() : 'dayscholar'))
+    set: v => (v && String(v).toLowerCase().includes('hostel') ? 'hostel' : (v ? String(v).toLowerCase().trim() : 'dayscholar')), maxlength: 64, trim: true
   },
   admissionType:        {
     type: String,
@@ -134,27 +135,27 @@ const StudentSchema = new mongoose.Schema({
       const s = String(v).trim().toLowerCase();
       if (s.includes('lateral')) return 'Lateral Entry';
       return 'Regular';
-    }
+    }, maxlength: 64, trim: true
   },
   hostelId:             { type: mongoose.Schema.Types.ObjectId, ref: 'Hostel', default: null },
   blockId:              { type: mongoose.Schema.Types.ObjectId, ref: 'Block', default: null },
   currentAllocationId:  { type: mongoose.Schema.Types.ObjectId, ref: 'HostelAllocation', default: null },
-  guardians: [{
-    name:       { type: String, trim: true, default: '' },
-    relation:   { type: String, trim: true, default: '' },
-    phone:      { type: String, trim: true, default: '' },
+  guardians: { type: [{
+    name:       { type: String, trim: true, default: '', maxlength: 120 },
+    relation:   { type: String, trim: true, default: '', maxlength: 64 },
+    phone:      { type: String, trim: true, default: '', maxlength: 64 },
     isPrimary:  { type: Boolean, default: false },
-  }],
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'guardians exceeds max length 200' } },
   mustChangePassword:   { type: Boolean, default: true },
-  passwordHistory:      { type: [{ hash: { type: String, required: true }, changedAt: { type: Date, default: Date.now } }], select: false, default: [] },
+  passwordHistory:      { type: [{ hash: { type: String, required: true, maxlength: 256 }, changedAt: { type: Date, default: Date.now } }], select: false, default: [], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'passwordHistory exceeds max length 2000' } },
 
   // Trust Score cache of ledger
   trust: {
     score:       { type: Number, default: 100, min: 0, max: 100 },
-    band:        { type: String, enum: ['normal', 'monitor', 'verify', 'disabled'], default: 'normal' },
+    band:        { type: String, enum: ['normal', 'monitor', 'verify', 'disabled'], default: 'normal', maxlength: 64, trim: true },
     lockedUntil: { type: Date, default: null },
-    lockReason:  { type: String, default: '', trim: true },
-    lockEventId: { type: String, default: '', trim: true },
+    lockReason:  { type: String, default: '', trim: true, maxlength: 500 },
+    lockEventId: { type: String, default: '', trim: true, maxlength: 64 },
     updatedAt:   { type: Date, default: Date.now },
   },
 }, { timestamps: true });
@@ -188,10 +189,10 @@ StudentSchema.index({ gender: 1 });
 
 // Base shadow user schema for session and status tracking
 const UserSchema = new mongoose.Schema({
-  username:   { type: String, required: true, unique: true, trim: true, lowercase: true },
-  role:       { type: String, enum: ['teacher','student'], required: true },
-  trackId:    { type: String,  unique: true, sparse: true },
-  status:     { type: String, enum: ['active', 'inactive', 'locked', 'restricted', 'suspended'], default: 'active' },
+  username:   { type: String, required: true, unique: true, trim: true, lowercase: true, maxlength: 120 },
+  role:       { type: String, enum: ['teacher','student'], required: true, maxlength: 64, trim: true },
+  trackId:    { type: String,  unique: true, sparse: true, maxlength: 64, trim: true },
+  status:     { type: String, enum: ['active', 'inactive', 'locked', 'restricted', 'suspended'], default: 'active', maxlength: 64, trim: true },
   online:     { type: Boolean, default: false },
   failedLogins: { type: Number, default: 0 },
   lockedUntil:  { type: Date, default: null },

@@ -8,18 +8,22 @@
 const crypto = require('crypto');
 
 function getMasterKey() {
-  const key =
-    process.env.BACKUP_ENCRYPTION_KEY ||
-    process.env.FIELD_ENCRYPTION_KEY ||
-    process.env.JWT_SECRET;
+  const backupKey = process.env.BACKUP_ENCRYPTION_KEY;
+  if (backupKey && typeof backupKey === 'string' && backupKey.trim()) {
+    return backupKey.trim();
+  }
 
-  if (!key || typeof key !== 'string' || !key.trim()) {
+  const fallback = process.env.FIELD_ENCRYPTION_KEY || process.env.JWT_SECRET;
+  if (!fallback || typeof fallback !== 'string' || !fallback.trim()) {
     throw new Error(
-      'Backup encryption key is not configured. BACKUP_ENCRYPTION_KEY (or FIELD_ENCRYPTION_KEY / JWT_SECRET) must be set in the environment. Hardcoded key fallback is disabled.'
+      'Backup encryption key is not configured. BACKUP_ENCRYPTION_KEY must be set in the environment. Hardcoded key fallback is disabled.'
     );
   }
 
-  return key.trim();
+  // Domain-separate backup encryption key when deriving from JWT_SECRET / FIELD_ENCRYPTION_KEY (L3)
+  return crypto.createHmac('sha256', fallback.trim())
+    .update('eams:backup-encryption-key-v1')
+    .digest('hex');
 }
 
 /**

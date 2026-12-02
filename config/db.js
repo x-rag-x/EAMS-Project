@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 
 const mongoose = require('mongoose');
+mongoose.set('runValidators', true);
 const cfg = require('./index');
 const bcrypt = require('@node-rs/bcrypt');
 const M = require('../models');
@@ -22,113 +23,166 @@ mongoose.connection.on('reconnected', () => {
   console.log('   ✓ MongoDB reconnected successfully');
 });
 
+const isDevFastBoot = process.env.MUSTER_DEV_RUNNER === '1' ||
+  process.env.FAST_DEV_BOOT === 'true' ||
+  cfg.NODE_ENV === 'development';
+
 mongoose.connect(cfg.MONGO_URI, {
   dbName: cfg.DB_NAME,
   maxPoolSize: 20,
-  minPoolSize: 2,
+  minPoolSize: isDevFastBoot ? 1 : 2,
   socketTimeoutMS: 45000,
   connectTimeoutMS: 30000,
   serverSelectionTimeoutMS: 15000,
   bufferTimeoutMS: 30000,
-  autoIndex: true
+  autoIndex: process.env.AUTO_INDEX === 'true' ? true : !isDevFastBoot
 })
   .then(async() => {
     console.log(`  [3/4] Database      →  MongoDB connected (${cfg.DB_NAME})`);
-    await seedAdmin();
-    await seedSettings();
-    await seedAcademicYear();
-    await seedStudent();
-    await seedTeacher();
-    await syncActiveLoginSessions();
-    await mergeDuplicateClassAttendance();
-    await backfillLeaveRequestIds();
-    await initAggregatedCounts();
+    const [, settingsByKey] = await Promise.all([
+      seedAdmin(),
+      seedSettings()
+    ]);
+    await Promise.all([
+      seedAcademicYear(settingsByKey),
+      seedStudent(settingsByKey),
+      seedTeacher(settingsByKey),
+      initAggregatedCounts()
+    ]);
     startSessionMonitor();
+    if (isDevFastBoot) {
+      if (process.env.SKIP_STARTUP_MIGRATIONS !== 'true') {
+        const bgTimer = setTimeout(() => {
+          Promise.all([
+            syncActiveLoginSessions(),
+            backfillLeaveRequestIds()
+          ]).catch(() => {});
+        }, 12000);
+        if (bgTimer.unref) bgTimer.unref();
+      }
+    } else {
+      await Promise.all([
+        syncActiveLoginSessions(),
+        mergeDuplicateClassAttendance(),
+        backfillLeaveRequestIds()
+      ]);
+    }
     console.log(`  [4/4] System State  →  Admin user verified · Default settings loaded · Telemetry synced`);
     console.log(`\n  ✔ Muster Server is ready for access → http://localhost:${process.env.PORT || cfg.PORT || 3000}\n`);
   })
   .catch(err => { console.error('  [!] MongoDB error:', err.message); process.exit(1); });
 
-async function seedSettings() {  
-  let seeded = 0;
+async function seedSettings() {
+  const existingDocs = await M.Settings.find({}).lean();
+  const byKey = new Map(existingDocs.map(doc => [doc.key, doc]));
+
+  const toCreate = [];
+  const bulkOps = [];
+
   for (const d of DEFAULT_SETTINGS_LIST) {
-    const exists = await M.Settings.findOne({ key: d.key });
+    const exists = byKey.get(d.key);
     if (!exists) {
-      await M.Settings.create({ card: d.card, key: d.key, value: d.value, updatedBy: 'system' });
-      seeded++;
+      const doc = { card: d.card, key: d.key, value: d.value, updatedBy: 'system' };
+      toCreate.push(doc);
+      byKey.set(d.key, doc);
     } else {
-      // Ensure card matches latest enum and backfill missing keys
-      const updatedVal = { ...d.value, ...(exists.value || {}) };
-      await M.Settings.findOneAndUpdate({ key: d.key }, { $set: { card: d.card, value: updatedVal } });
+      const curVal = exists.value || {};
+      const missingKeys = Object.keys(d.value).filter(k => curVal[k] === undefined);
+      if (exists.card !== d.card || missingKeys.length > 0) {
+        const updatedVal = { ...d.value, ...curVal };
+        bulkOps.push({
+          updateOne: {
+            filter: { key: d.key },
+            update: { $set: { card: d.card, value: updatedVal } }
+          }
+        });
+        exists.card = d.card;
+        exists.value = updatedVal;
+      }
     }
   }
 
-    // Migrate legacy boolean settings into grouped card format
-    const legacySettings = await M.Settings.findOne({ key: 'settings' });
-    if (legacySettings && legacySettings.value) {
-      const leg = legacySettings.value;
-      
-      // Migrate page visibility settings
-      const pagesDoc = await M.Settings.findOne({ key: 'pages' });
-      if (pagesDoc) {
-        const toTri = (val) => (typeof val === 'string' ? val : (val === false ? 'disabled' : 'enabled'));
-        const pVal = {
-          pageStudents:   toTri(leg.pageStudents || pagesDoc.value?.pageStudents),
-          pageTeachers:   toTri(leg.pageTeachers || pagesDoc.value?.pageTeachers),
-          pageController: toTri(leg.pageController || pagesDoc.value?.pageController || 'enabled'),
-          pageRooms:      toTri(leg.pageRooms || pagesDoc.value?.pageRooms || 'enabled'),
-          pageManage:     toTri(leg.pageManage || pagesDoc.value?.pageManage),
-          pageBulk:       toTri(leg.pageBulk || pagesDoc.value?.pageBulk),
-          pageTimeTable:  toTri(leg.pageTimeTable || pagesDoc.value?.pageTimeTable || 'enabled'),
-          pageSelector:   toTri(leg.pageSelector || pagesDoc.value?.pageSelector || 'enabled'),
-        };
-        await M.Settings.findOneAndUpdate({ key: 'pages' }, { $set: { value: pVal } });
-      }
+  if (toCreate.length > 0) {
+    await M.Settings.insertMany(toCreate, { ordered: false }).catch(() => {});
+  }
+  if (bulkOps.length > 0) {
+    await M.Settings.bulkWrite(bulkOps, { ordered: false });
+  }
 
-      // Migrate attendance policy settings
-      const attDoc = await M.Settings.findOne({ key: 'attendance' });
-      if (attDoc) {
-        const aVal = {
-          ...attDoc.value,
-          markAttendance: leg.markAttendance !== undefined ? leg.markAttendance : attDoc.value.markAttendance,
-          liveSessions: leg.liveSessions !== undefined ? leg.liveSessions : attDoc.value.liveSessions,
-          forwardToRep: leg.forwardToRep !== undefined ? leg.forwardToRep : attDoc.value.forwardToRep,
-        };
-        await M.Settings.findOneAndUpdate({ key: 'attendance' }, { $set: { value: aVal } });
-      }
+  // Migrate legacy boolean settings into grouped card format (only if legacy doc exists)
+  const legacySettings = byKey.get('settings');
+  if (legacySettings && legacySettings.value) {
+    const leg = legacySettings.value;
+    const legacyUpdates = [];
 
-      // Migrate model feature flags
-      const modDoc = await M.Settings.findOne({ key: 'models' });
-      if (modDoc) {
-        const mVal = {
-          ...modDoc.value,
-          modelBackup: leg.modelBackup !== undefined ? leg.modelBackup : modDoc.value.modelBackup,
-          modelUndo: leg.modelUndo !== undefined ? leg.modelUndo : modDoc.value.modelUndo,
-          modelAddStudent: leg.modelAddStudent !== undefined ? leg.modelAddStudent : modDoc.value.modelAddStudent,
-          modelExportSheet: leg.modelExportSheet !== undefined ? leg.modelExportSheet : modDoc.value.modelExportSheet,
-          moduleDelUseAdminPass: leg.moduleDelUseAdminPass !== undefined ? leg.moduleDelUseAdminPass : modDoc.value.moduleDelUseAdminPass,
-        };
-        await M.Settings.findOneAndUpdate({ key: 'models' }, { $set: { value: mVal } });
-      }
+    const pagesDoc = byKey.get('pages');
+    if (pagesDoc) {
+      const toTri = (val) => (typeof val === 'string' ? val : (val === false ? 'disabled' : 'enabled'));
+      const pVal = {
+        pageStudents:   toTri(leg.pageStudents || pagesDoc.value?.pageStudents),
+        pageTeachers:   toTri(leg.pageTeachers || pagesDoc.value?.pageTeachers),
+        pageController: toTri(leg.pageController || pagesDoc.value?.pageController || 'enabled'),
+        pageRooms:      toTri(leg.pageRooms || pagesDoc.value?.pageRooms || 'enabled'),
+        pageManage:     toTri(leg.pageManage || pagesDoc.value?.pageManage),
+        pageBulk:       toTri(leg.pageBulk || pagesDoc.value?.pageBulk),
+        pageTimeTable:  toTri(leg.pageTimeTable || pagesDoc.value?.pageTimeTable || 'enabled'),
+        pageSelector:   toTri(leg.pageSelector || pagesDoc.value?.pageSelector || 'enabled'),
+      };
+      legacyUpdates.push(M.Settings.findOneAndUpdate({ key: 'pages' }, { $set: { value: pVal } }));
     }
 
-  
-    // Set default maintenance fields if missing in legacy records
+    const attDoc = byKey.get('attendance');
+    if (attDoc) {
+      const aVal = {
+        ...attDoc.value,
+        markAttendance: leg.markAttendance !== undefined ? leg.markAttendance : attDoc.value.markAttendance,
+        liveSessions: leg.liveSessions !== undefined ? leg.liveSessions : attDoc.value.liveSessions,
+        forwardToRep: leg.forwardToRep !== undefined ? leg.forwardToRep : attDoc.value.forwardToRep,
+      };
+      legacyUpdates.push(M.Settings.findOneAndUpdate({ key: 'attendance' }, { $set: { value: aVal } }));
+    }
+
+    const modDoc = byKey.get('models');
+    if (modDoc) {
+      const mVal = {
+        ...modDoc.value,
+        modelBackup: leg.modelBackup !== undefined ? leg.modelBackup : modDoc.value.modelBackup,
+        modelUndo: leg.modelUndo !== undefined ? leg.modelUndo : modDoc.value.modelUndo,
+        modelAddStudent: leg.modelAddStudent !== undefined ? leg.modelAddStudent : modDoc.value.modelAddStudent,
+        modelExportSheet: leg.modelExportSheet !== undefined ? leg.modelExportSheet : modDoc.value.modelExportSheet,
+        moduleDelUseAdminPass: leg.moduleDelUseAdminPass !== undefined ? leg.moduleDelUseAdminPass : modDoc.value.moduleDelUseAdminPass,
+      };
+      legacyUpdates.push(M.Settings.findOneAndUpdate({ key: 'models' }, { $set: { value: mVal } }));
+    }
+
+    if (legacyUpdates.length > 0) {
+      await Promise.all(legacyUpdates);
+    }
+  }
+
+  // Set default maintenance fields if missing in legacy records
+  const maintDoc = byKey.get('maintenance');
+  if (maintDoc && maintDoc.value && maintDoc.value.affectedRoles === undefined) {
     await M.Settings.findOneAndUpdate(
       { key: 'maintenance', 'value.affectedRoles': { $exists: false } },
       { $set: { 'value.affectedRoles': ['teacher', 'student'], 'value.endTime': null, 'value.startedAt': null } }
     );
-  
-    // Log server initialization event
-    await logAction(
-      null, 'SYSTEM', 'system',
-      'Server Started',
-      'Muster server started successfully.',
-      'system', 'info', '127.0.0.1', '',
-      { module: 'system', subType: 'action', trackId: 'TR-SYS-001' }
-    );
-
   }
+
+  // Log server initialization event without blocking dev fast boot
+  const logPromise = logAction(
+    null, 'SYSTEM', 'system',
+    'Server Started',
+    'Muster server started successfully.',
+    'system', 'info', '127.0.0.1', '',
+    { module: 'system', subType: 'action', trackId: 'TR-SYS-001' }
+  ).catch(() => {});
+  if (!isDevFastBoot) {
+    await logPromise;
+  }
+
+  return byKey;
+}
 
   async function seedAdmin() {
     // Seed default admin account in Teacher and User collections
@@ -185,8 +239,8 @@ async function seedSettings() {
     }
   }
 
-  async function seedStudent(){
-    const autoSeedData = await M.Settings.findOne({ key: 'autoSeedData'});
+  async function seedStudent(settingsByKey){
+    const autoSeedData = settingsByKey ? settingsByKey.get('autoSeedData') : await M.Settings.findOne({ key: 'autoSeedData'}).lean();
     
     if(autoSeedData && autoSeedData.value && autoSeedData.value.autoSeedData) {
       const stdExists = await M.User.findOne({ role: 'student' });
@@ -222,8 +276,8 @@ async function seedSettings() {
     }
   }
 
-  async function seedTeacher(){
-    const autoSeedData = await M.Settings.findOne({ key: 'autoSeedData'});
+  async function seedTeacher(settingsByKey){
+    const autoSeedData = settingsByKey ? settingsByKey.get('autoSeedData') : await M.Settings.findOne({ key: 'autoSeedData'}).lean();
     
     if(autoSeedData && autoSeedData.value && autoSeedData.value.autoSeedData) {
       const tecExists = await M.User.findOne({ role: 'teacher' });
@@ -249,12 +303,12 @@ async function seedSettings() {
     }
   }
 
-  async function seedAcademicYear() {
+  async function seedAcademicYear(settingsByKey) {
     try {
       const yearCount = await M.Year.countDocuments();
       if (yearCount === 0) {
         console.log(`> Checking Academic Year...`);
-        const acadSetting = await M.Settings.findOne({ key: 'academic' }).lean();
+        const acadSetting = settingsByKey ? settingsByKey.get('academic') : await M.Settings.findOne({ key: 'academic' }).lean();
         const rawAcadYear = (acadSetting && acadSetting.value && acadSetting.value.academicYear) || '2026-2027';
         const acadYear = normalizeYearRange(rawAcadYear);
         const m = acadYear.match(/^(\d{4})-(\d{4})$/);

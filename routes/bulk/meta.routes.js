@@ -1,15 +1,37 @@
 const express = require('express');
+const asyncHandler = require('../../utils/asyncHandler');
 const router = express.Router();
 const M = require('../../models');
-const { authMiddleware, requirePage } = require('../../middleware/auth');
-const { isSudoCaller } = require('../../services/bulk/access');
+const { authMiddleware } = require('../../middleware/auth');
+const { validate } = require('../../middleware/validate');
+const S = require('../../validation/bulk.schema');
+const { isSudoCaller, isSuperCaller, enabledAdvisorScope } = require('../../services/bulk/access');
+const { currentWindow, windowInfo, allowsClass } = require('../../services/bulk/window');
+const { isMailEnabled } = require('../../services/bulk/mail');
+const { ADVISOR_LOCKED_KEYS } = require('../../services/bulk/scan');
+
+/**
+ * The caller's bulk role for the page: 'sudo' | 'advisor' | 'super' | 'helper' | 'admin' | null.
+ * 'admin' = a holder of a bulk page grant who is none of the others (today's full flow, no Sudo pages).
+ */
+async function bulkRole(req, canBulk) {
+  if (isSudoCaller(req.user)) return { role: 'sudo', scope: null };
+  const scope = await enabledAdvisorScope(req.user, req);
+  if (scope) return { role: 'advisor', scope };
+  if (isSuperCaller(req.user)) return { role: 'super', scope: null };
+  const shared = await M.BulkImportBatch.exists({ 'shares.userId': req.user._id });
+  if (shared) return { role: 'helper', scope: null };
+  if (canBulk) return { role: 'admin', scope: null };
+  return { role: null, scope: null };
+}
+const { requireBulk } = require('../../services/bulk/access');
 const { normalizeYearRange } = require('../../utils/yearFormat');
 
 /**
  * GET /api/bulk/capabilities
  * Returns type enablement, prerequisites, and setup checklist
  */
-router.get('/capabilities', authMiddleware, async (req, res) => {
+router.get('/capabilities', authMiddleware, validate(S['GET /capabilities']), asyncHandler(async (req, res, next) => {
   try {
     const isSudo = isSudoCaller(req.user);
     const userRole = req.user.role;
@@ -95,7 +117,50 @@ router.get('/capabilities', authMiddleware, async (req, res) => {
       types.student = { enabled: true, reason: '' };
     }
 
+    const { role, scope } = await bulkRole(req, canBulk);
+    const winInfo = windowInfo(await currentWindow());
+    let advisorScope = null;
+    if (scope) {
+      const ids = scope.classes.map(c => c.classId);
+      const latest = await M.BulkImportBatch.find({
+        type: 'student',
+        'uploadedBy.scope.classId': { $in: ids },
+        status: { $ne: 'cancelled' }
+      }).select('status uploadedBy.scope.classId verifiedCount eligibleCount createdAt').sort({ createdAt: -1 }).lean();
+      const byClass = new Map();
+      for (const b of latest) {
+        const id = String(b.uploadedBy.scope.classId);
+        if (!byClass.has(id)) byClass.set(id, b);
+      }
+      advisorScope = {
+        deptId: scope.deptId,
+        deptName: scope.deptName,
+        classes: scope.classes.map(c => {
+          const b = byClass.get(c.classId);
+          return {
+            classId: c.classId,
+            name: c.name,
+            batch: c.batch,
+            deptId: c.deptId,
+            deptName: c.deptName,
+            deptCode: c.deptCode,
+            advisorKind: c.advisorKind,
+            importBatchId: b ? String(b._id) : null,
+            importStatus: b ? b.status : null,
+            verifiedCount: b ? b.verifiedCount : 0,
+            eligibleCount: b ? b.eligibleCount : 0,
+            windowAllows: allowsClass(winInfo, c)
+          };
+        })
+      };
+    }
+
     const payload = {
+      role,
+      advisorScope,
+      window: winInfo,
+      mailEnabled: await isMailEnabled(),
+      lockedColumns: ADVISOR_LOCKED_KEYS,
       isSudo,
       user: {
         _id: req.user._id,
@@ -115,9 +180,9 @@ router.get('/capabilities', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('[BulkCapabilities Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 const { schemas } = require('../../services/bulk/schema');
 
@@ -125,7 +190,7 @@ const { schemas } = require('../../services/bulk/schema');
  * GET /api/bulk/schema
  * Returns column reference and validation schema for all 5 data types
  */
-router.get('/schema', authMiddleware, requirePage('bulk', 'view'), (req, res) => {
+router.get('/schema', authMiddleware, validate(S['GET /schema']), requireBulk('view'), (req, res) => {
   const result = {};
   for (const [key, def] of Object.entries(schemas)) {
     result[key] = {

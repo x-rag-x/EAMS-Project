@@ -16,6 +16,14 @@
 const mongoose = require('mongoose');
 const M = require('../models');
 const { logAction } = require('../utils/logAction');
+const TTBlocks = require('../utils/spanBlocks');
+
+function isModelQueryable(model, method = 'findOne') {
+  if (!model || typeof model[method] !== 'function') return false;
+  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
+  return Object.prototype.hasOwnProperty.call(model, method) ||
+    (mongoose.Model && model[method] !== mongoose.Model[method]);
+}
 
 /**
  * Checks if two slot objects are substantially equal.
@@ -175,9 +183,12 @@ function threeWayMerge(baseGrid = [], mineGrid = [], theirsGrid = []) {
 
 async function createPreMergeCheckpoint(workspaceId, classId, draft, currentHeadTrackId, user = {}) {
   try {
-    if (!M.WorkspaceCheckpoint) return null;
+    if (!isModelQueryable(M.WorkspaceCheckpoint, 'create') || !isModelQueryable(M.WorkspaceCheckpoint, 'findOne')) {
+      return null;
+    }
 
-    const lastCp = await M.WorkspaceCheckpoint.findOne({ workspaceId }).sort({ seq: -1 }).lean();
+    const lastQ = M.WorkspaceCheckpoint.findOne({ workspaceId }).sort({ seq: -1 });
+    const lastCp = await (typeof lastQ?.lean === 'function' ? lastQ.lean() : lastQ);
     const nextSeq = (lastCp?.seq || 0) + 1;
 
     return await M.WorkspaceCheckpoint.create({
@@ -260,7 +271,12 @@ async function executeAutoMerge({ workspaceId, classId, user = {} } = {}) {
   await draft.save();
 
   await logAction({
-    userId: user._id || null,
+    user,
+    userId: user?.trackId || user?._id || null,
+    action: 'Timetable Auto-Merge',
+    details: `Auto-merged class ${draft.className} to head ${currentHeadTrackId}`,
+    category: 'timetable',
+    severity: 'info',
     module: 'timetable',
     subType: 'merge-auto',
     status: 'success',
@@ -348,7 +364,12 @@ async function executeResolveMerge({ workspaceId, classId, resolutions = {}, cus
   await draft.save();
 
   await logAction({
-    userId: user._id || null,
+    user,
+    userId: user?.trackId || user?._id || null,
+    action: 'Timetable Manual Merge Resolved',
+    details: `Manually resolved merge conflicts for class ${draft.className} to head ${currentHeadTrackId}`,
+    category: 'timetable',
+    severity: 'info',
     module: 'timetable',
     subType: 'merge-auto',
     status: 'success',
@@ -392,7 +413,12 @@ async function executeKeepMine({ workspaceId, classId, reason, user = {} } = {})
   await draft.save();
 
   await logAction({
-    userId: user._id || null,
+    user,
+    userId: user?.trackId || user?._id || null,
+    action: 'Timetable Keep Mine',
+    details: `Kept workspace draft over production for class ${draft.className}: ${reason.trim()}`,
+    category: 'timetable',
+    severity: 'info',
     module: 'timetable',
     subType: 'merge-keep-mine',
     status: 'success',
@@ -432,7 +458,12 @@ async function executeTakeProduction({ workspaceId, classId, user = {} } = {}) {
   await draft.save();
 
   await logAction({
-    userId: user._id || null,
+    user,
+    userId: user?.trackId || user?._id || null,
+    action: 'Timetable Workspace Fork',
+    details: `Took production timetable for class ${draft.className} at head ${currentHeadTrackId}`,
+    category: 'timetable',
+    severity: 'info',
     module: 'timetable',
     subType: 'workspace-fork',
     status: 'success',
@@ -443,6 +474,182 @@ async function executeTakeProduction({ workspaceId, classId, user = {} } = {}) {
   return { ok: true, clean: true, draft };
 }
 
+/**
+ * Phase 8.2 Reload Base (Rule PUB-18):
+ * Performs a 3-way merge against current Production (base / theirs(Production now) / mine(draft)):
+ * - Pulls non-conflicting Production updates into the draft.
+ * - ALWAYS keeps coordinator ('mine') edits on conflicted cells (never silently overwrites).
+ * - Reports all cells changed on both sides (`conflicts`).
+ * - Advances `baseTrackId` / `baseSeq` once clean (or all conflicts explicitly resolved).
+ */
+async function executeReloadBase({ workspaceId, classId, resolutions = {}, customSlots = {}, user = {} } = {}) {
+  const wsQ = M.TimetableWorkspace.findById(workspaceId);
+  const ws = await (typeof wsQ?.lean === 'function' ? wsQ.lean() : wsQ);
+  if (!ws) {
+    const err = new Error('Workspace not found');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const draft = await M.WorkspaceClassDraft.findOne({ workspaceId, classId });
+  if (!draft) {
+    const err = new Error('Class draft not found in workspace');
+    err.statusCode = 404;
+    throw err;
+  }
+  if (draft.state === 'submitted') {
+    const err = new Error('Draft is locked after submit for HoD approval (Rule SCR-6)');
+    err.statusCode = 409;
+    err.code = 'SCR-6';
+    throw err;
+  }
+
+  const secQ = M.SectionTimetable.findOne({ classId });
+  const sec = await (typeof secQ?.lean === 'function' ? secQ.lean() : secQ);
+  const currentHeadTrackId = sec?.headTrackId || 'TT-0000-000000';
+  const currentHeadSeq = sec?.headSeq || 0;
+
+  let baseGrid = [];
+  if (draft.baseTrackId && isModelQueryable(M.TimetableCommitClass, 'findOne')) {
+    const ccQ = M.TimetableCommitClass.findOne({ commitTrackId: draft.baseTrackId, classId });
+    const commitClass = await (typeof ccQ?.lean === 'function' ? ccQ.lean() : ccQ);
+    if (commitClass && Array.isArray(commitClass.grid)) {
+      baseGrid = commitClass.grid;
+    }
+  }
+
+  const mineGrid = TTBlocks.blocksOf(draft.grid || []);
+  const theirsGrid = sec?.slots ? TTBlocks.blocksOf(sec.slots) : [];
+  const mergeResult = threeWayMerge(baseGrid, mineGrid, theirsGrid);
+
+  await createPreMergeCheckpoint(ws._id, classId, draft, currentHeadTrackId, user);
+
+  if (mergeResult.clean) {
+    draft.grid = mergeResult.mergedGrid;
+    draft.baseTrackId = currentHeadTrackId;
+    draft.baseSeq = currentHeadSeq;
+    draft.revision = (draft.revision || 1) + 1;
+    draft.updatedBy = user._id || null;
+    draft.updatedByName = user.name || 'Reload Base';
+    await draft.save();
+
+    if (isModelQueryable(M.Log, 'create')) {
+      await logAction({
+        user,
+        userId: user?.trackId || user?._id || null,
+        action: 'Timetable Reload Base',
+        details: `Reloaded base for ${draft.className || classId} cleanly to ${currentHeadTrackId}`,
+        category: 'timetable',
+        severity: 'info',
+        module: 'timetable',
+        subType: 'merge-reload-base',
+        status: 'success',
+        description: `Reloaded base for ${draft.className || classId} cleanly to ${currentHeadTrackId}`,
+        metadata: { workspaceId: ws._id, classId, baseTrackId: currentHeadTrackId }
+      }).catch(() => {});
+    }
+
+    return {
+      ok: true,
+      clean: true,
+      reloaded: true,
+      hasConflicts: false,
+      conflicts: [],
+      baseTrackId: draft.baseTrackId,
+      currentHeadTrackId,
+      headSeq: currentHeadSeq,
+      draft
+    };
+  }
+
+  // Conflicts present: build merged base map preserving EVERY coordinator ('mine') slot by default,
+  // pulling non-conflicting Production ('theirs') updates only where coordinator did not collide.
+  const baseMap = buildSlotMap(baseGrid);
+  const mineMap = buildSlotMap(mineGrid);
+  const theirsMap = buildSlotMap(theirsGrid);
+  const resolvedMap = new Map();
+  let unresolvedCount = 0;
+
+  // 1. Add non-conflicting slots cleanly (Cases 1..4)
+  const conflictKeys = new Set(mergeResult.conflicts.map(c => c.key));
+  for (const key of new Set([...baseMap.keys(), ...mineMap.keys(), ...theirsMap.keys()])) {
+    if (conflictKeys.has(key)) continue;
+    const B = baseMap.get(key) || null;
+    const M_slot = mineMap.get(key) || null;
+    const T = theirsMap.get(key) || null;
+    const bEqM = slotsEqual(B, M_slot);
+    const bEqT = slotsEqual(B, T);
+    if (bEqM && bEqT) { if (B) resolvedMap.set(key, B); }
+    else if (bEqM && !bEqT) { if (T) resolvedMap.set(key, T); }
+    else if (!bEqM && bEqT) { if (M_slot) resolvedMap.set(key, M_slot); }
+    else if (slotsEqual(M_slot, T)) { if (M_slot) resolvedMap.set(key, M_slot); }
+  }
+
+  // 2. Apply explicit resolution or keep coordinator ('mine') untouched (never silently overwrite mine!)
+  for (const c of mergeResult.conflicts) {
+    const choice = resolutions && resolutions[c.key];
+    if (choice === 'theirs') {
+      if (c.theirs) resolvedMap.set(c.key, c.theirs);
+    } else if (choice === 'custom' && customSlots && customSlots[c.key]) {
+      resolvedMap.set(c.key, customSlots[c.key]);
+    } else if (choice === 'mine') {
+      if (c.mine) resolvedMap.set(c.key, c.mine);
+    } else {
+      // Unresolved conflict -> keep coordinator's slot intact!
+      unresolvedCount++;
+      if (c.mine) resolvedMap.set(c.key, c.mine);
+    }
+  }
+
+  // Filter overlapping multi-period slots keeping mine on collision
+  let finalGrid = [];
+  for (const slot of resolvedMap.values()) {
+    if (!slot || !slot.day || !slot.period) continue;
+    if (!finalGrid.some(existing => TTBlocks.overlaps(existing, slot))) {
+      finalGrid.push(slot);
+    }
+  }
+  finalGrid.sort((a, b) => (a.day !== b.day ? String(a.day).localeCompare(String(b.day)) : Number(a.period) - Number(b.period)));
+
+  draft.grid = finalGrid;
+  if (unresolvedCount === 0) {
+    draft.baseTrackId = currentHeadTrackId;
+    draft.baseSeq = currentHeadSeq;
+  }
+  draft.revision = (draft.revision || 1) + 1;
+  draft.updatedBy = user._id || null;
+  draft.updatedByName = user.name || 'Reload Base';
+  await draft.save();
+
+  if (isModelQueryable(M.Log, 'create')) {
+    await logAction({
+      user,
+      userId: user?.trackId || user?._id || null,
+      action: 'Timetable Reload Base (Keep Mine)',
+      details: `Reloaded base for ${draft.className || classId} keeping mine edits (${mergeResult.conflicts.length} conflict(s))`,
+      category: 'timetable',
+      severity: 'info',
+      module: 'timetable',
+      subType: 'merge-reload-base',
+      status: 'success',
+      description: `Reloaded base for ${draft.className || classId} keeping mine edits (${mergeResult.conflicts.length} conflict(s))`,
+      metadata: { workspaceId: ws._id, classId, conflictCount: mergeResult.conflicts.length }
+    }).catch(() => {});
+  }
+
+  return {
+    ok: true,
+    clean: unresolvedCount === 0,
+    reloaded: true,
+    hasConflicts: unresolvedCount > 0,
+    conflicts: mergeResult.conflicts,
+    baseTrackId: draft.baseTrackId,
+    currentHeadTrackId,
+    headSeq: currentHeadSeq,
+    draft
+  };
+}
+
 module.exports = {
   threeWayMerge,
   slotsEqual,
@@ -450,5 +657,6 @@ module.exports = {
   executeAutoMerge,
   executeResolveMerge,
   executeKeepMine,
-  executeTakeProduction
+  executeTakeProduction,
+  executeReloadBase
 };

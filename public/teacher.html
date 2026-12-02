@@ -4,74 +4,142 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Muster – Teacher Portal</title>
-<link rel="icon" type="image/png" href="assets/logo.png">
+<link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
-  <script src="js/core/escape.js" defer></script>
-  <script src="js/core/icons.js" defer></script>
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/teacher.css">
-  <link rel="stylesheet" href="css/control.attendance.css">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/router.shared.js"></script>
+  <script src="/js/core/escape.js" defer></script>
+  <script src="/js/core/icons.js" defer></script>
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/teacher.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/control.attendance.css">
+  <link rel="stylesheet" href="/css/teacher.attendance.css">
 
-  <link rel="stylesheet" href="css/requestTracker.css">
+  <link rel="stylesheet" href="/css/requestTracker.css">
+  <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
+  <link rel="stylesheet" href="/css/role-colours.css">
+  <link rel="stylesheet" href="/css/notifications.css">
 </head>
 <body>
 
 
 <div id="app">
 <div class="sb-overlay" id="sb-overlay-t" onclick="toggleSidebar()"></div>
-<button class="sb-toggle-btn" id="sbtoggle" onclick="toggleSidebar()" title="Toggle menu"><re-icon icon="x" size="16"></re-icon></button>
-<nav class="sb" id="sidebar">
-  <div class="sb-logo">
-    <div class="sb-brand">Muster<small>Teacher Portal</small></div>
-  </div>
-  <div class="navs">
-    
-    <div class="sb-group-label">Today</div>
-    <button class="sb-item act" id="sn-dash" onclick="nav('dash')"><span class="ic"><re-icon icon="grid"></re-icon></span>Dashboard</button>
-    <button class="sb-item" id="sn-sched" onclick="nav('sched')"><span class="ic"><re-icon icon="calendar-days"></re-icon></span>My Schedule</button>
-    <button class="sb-item" id="sn-att" onclick="nav('att')"><span class="ic"><re-icon icon="bolt"></re-icon></span>Take Attendance</button>
-    <button class="sb-item" id="sn-my-classes" onclick="nav('my-classes')"><span class="ic"><re-icon icon="users"></re-icon></span>My Classes</button>
-
-    
-    <button class="sb-item" id="sn-approvals" onclick="nav('approvals')"><span class="ic"><re-icon icon="clipboard-check"></re-icon></span>Approvals Inbox<span class="sb-badge" id="sn-appr-total-badge" style="display:none;background:var(--accent,#10b981);">0</span></button>
-
-    
-    <div id="sb-group-advisor" style="display:none;">
-      <div class="sb-group-label" id="sb-advisor-label">Class Advisor</div>
-      <button class="sb-item" id="sn-roster" onclick="nav('roster')"><span class="ic"><re-icon icon="calendar"></re-icon></span>Attendance Roster<span class="sb-badge" style="margin-left:auto;font-size:10px;font-weight:700;padding:2px 6px;border-radius:10px;background:var(--gD,#16a34a);color:#fff;">ADV</span></button>
-      <button class="sb-item" id="sn-registry" onclick="nav('registry')"><span class="ic"><re-icon icon="table"></re-icon></span>Attendance Registry<span class="sb-badge" style="margin-left:auto;font-size:10px;font-weight:700;padding:2px 6px;border-radius:10px;background:var(--gD,#16a34a);color:#fff;">ADV</span></button>
-    </div>
-
-    
-    <div class="sb-group-label">Me</div>
-    <button class="sb-item" id="sn-my-leaves" data-feature="leave" onclick="nav('my-leaves')"><span class="ic"><re-icon icon="plane"></re-icon></span>My Leaves &amp; Subs</button>
-    <button class="sb-item" id="sn-griev" data-feature="grievances" onclick="nav('griev')"><span class="ic"><re-icon icon="ticket"></re-icon></span>Grievance</button>
-
-    
-    <div id="sb-group-role-tools" style="display:none;">
-      <div class="sb-group-label sb-role-tools-hdr" onclick="toggleRoleToolsGroup()" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
-        <span>Role Tools</span>
-        <span class="sb-chevron" id="sb-role-chevron" style="transition:transform 0.2s;"><re-icon icon="chevron-down" size="12"></re-icon></span>
+<nav class="sb msb" id="sidebar" aria-label="Sidebar">
+      <div class="msb-head">
+        <div class="msb-brand">
+          <div class="msb-brand-row">
+            <svg class="msb-logo" viewBox="416 584 1215 961" width="34" height="27" aria-hidden="true"><polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"></polygon><polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"></polygon><path d="M576 1108.5H831M576 1300.5H831" fill="none" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"></path><path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <span class="msb-wordmark">Muster</span>
+          </div>
+          <span class="msb-sub">Teacher Portal</span>
+        </div>
+        <span class="msb-railname msb-railname--solo" aria-hidden="true">Muster</span>
       </div>
-      <div id="sb-sub-role-tools" style="overflow:hidden;">
-        <button class="sb-item" id="sn-tt" style="display:none;" onclick="goToTimetable()"><span class="ic"><re-icon icon="calendar-days"></re-icon></span>Timetable<span id="sn-tt-badge" style="display:none;margin-left:auto;font-size:11px;font-weight:700;padding:2px 7px;border-radius:10px;background:var(--gM);color:#fff;">COORD</span></button>
-        <button class="sb-item" id="sn-fac-workload" style="display:none;" onclick="nav('workload')"><span class="ic"><re-icon icon="users"></re-icon></span>Faculty Workload<span id="sn-workload-badge" style="margin-left:auto;font-size:11px;font-weight:700;padding:2px 7px;border-radius:10px;background:var(--gM);color:#fff;">HOD</span></button>
-        <button class="sb-item" id="sn-controller" style="display:none;" onclick="window.location.href='controller.html'"><span class="ic"><re-icon icon="radio"></re-icon></span>Controller<span id="sn-controller-badge" style="margin-left:auto;font-size:11px;font-weight:700;padding:2px 7px;border-radius:10px;background:#4f46e5;color:#fff;">HOD</span></button>
-        <button class="sb-item" id="sn-admin-hub" style="display:none;" onclick="window.location.href='selector.html'"><span class="ic"><re-icon icon="shield-lock"></re-icon></span>Admin Hub<span style="margin-left:auto;font-size:11px;font-weight:700;padding:2px 7px;border-radius:10px;background:var(--purple);color:#fff;">ADMIN</span></button>
+
+      <nav class="msb-nav" aria-label="Teacher sections">
+        <div class="msb-track">
+        <span class="msb-pill msb-pill--off" aria-hidden="true"></span>
+        <div class="msb-sec"><span class="msb-sec-text">Today</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item act msb-item" id="sn-dash" onclick="nav('dash')" type="button">
+            <span class="msb-ico"><re-icon icon="grid"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Dashboard</span></span>
+          </button>
+          <button class="sb-item msb-item" id="sn-sched" onclick="nav('sched')" type="button">
+            <span class="msb-ico"><re-icon icon="calendar-days"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">My Schedule</span></span>
+          </button>
+          <button class="sb-item msb-item" id="sn-att" onclick="nav('att')" type="button">
+            <span class="msb-ico"><re-icon icon="bolt"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Take Attendance</span></span>
+          </button>
+          <button class="sb-item msb-item" id="sn-my-classes" onclick="nav('my-classes')" type="button">
+            <span class="msb-ico"><re-icon icon="users"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">My Classes</span></span>
+          </button>
+          <button class="sb-item msb-item" id="sn-approvals" onclick="nav('approvals')" type="button">
+            <span class="msb-ico"><re-icon icon="clipboard-check"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Approvals Inbox</span></span>
+            <span class="sb-badge msb-badge" id="sn-appr-total-badge" style="display:none;">0</span>
+          </button>
+        </div>
+        <div id="sb-group-advisor" style="display:none;">
+          <div class="msb-sec" id="sb-advisor-label"><span class="msb-sec-text">Class Advisor</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+          <div class="msb-group">
+            <button class="sb-item msb-item" id="sn-roster" onclick="nav('roster')" type="button">
+              <span class="msb-ico"><re-icon icon="calendar"></re-icon></span>
+              <span class="msb-lbl-clip"><span class="msb-lbl">Attendance Roster</span></span>
+              <span class="sb-badge msb-badge">ADV</span>
+            </button>
+            <button class="sb-item msb-item" id="sn-registry" onclick="nav('registry')" type="button">
+              <span class="msb-ico"><re-icon icon="table"></re-icon></span>
+              <span class="msb-lbl-clip"><span class="msb-lbl">Attendance Registry</span></span>
+              <span class="sb-badge msb-badge">ADV</span>
+            </button>
+          </div>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Me</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" id="sn-my-leaves" data-feature="leave" onclick="nav('my-leaves')" type="button">
+            <span class="msb-ico"><re-icon icon="plane"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">My Leaves &amp; Subs</span></span>
+          </button>
+          <button class="sb-item msb-item" id="sn-griev" data-feature="grievances" onclick="nav('griev')" type="button">
+            <span class="msb-ico"><re-icon icon="ticket"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Grievance</span></span>
+          </button>
+        </div>
+        <div id="sb-group-role-tools" style="display:none;">
+          <div class="msb-sec msb-sec--toggle sb-role-tools-hdr" onclick="toggleRoleToolsGroup()" role="button" tabindex="0" aria-expanded="true" aria-controls="sb-sub-role-tools"><span class="msb-sec-text">Role Tools</span><span class="msb-sec-line" aria-hidden="true"></span><span class="sb-chevron msb-sec-chev" id="sb-role-chevron"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></span></div>
+          <div class="msb-group" id="sb-sub-role-tools">
+            <button class="sb-item msb-item" id="sn-tt" style="display:none;" onclick="goToTimetable()" type="button">
+              <span class="msb-ico"><re-icon icon="calendar-days"></re-icon></span>
+              <span class="msb-lbl-clip"><span class="msb-lbl">Timetable</span></span>
+              <span class="sb-badge msb-badge" id="sn-tt-badge" style="display:none;">COORD</span>
+            </button>
+            <button class="sb-item msb-item" id="sn-fac-workload" style="display:none;" onclick="nav('workload')" type="button">
+              <span class="msb-ico"><re-icon icon="users"></re-icon></span>
+              <span class="msb-lbl-clip"><span class="msb-lbl">Faculty Workload</span></span>
+              <span class="sb-badge msb-badge" id="sn-workload-badge">HOD</span>
+            </button>
+            <button class="sb-item msb-item" id="sn-controller" style="display:none;" onclick="window.location.href='/hod'" type="button">
+              <span class="msb-ico"><re-icon icon="radio"></re-icon></span>
+              <span class="msb-lbl-clip"><span class="msb-lbl">Controller</span></span>
+              <span class="sb-badge msb-badge" id="sn-controller-badge">HOD</span>
+            </button>
+            <button class="sb-item msb-item" id="sn-admin-hub" style="display:none;" onclick="window.location.href='/home'" type="button">
+              <span class="msb-ico"><re-icon icon="shield-lock"></re-icon></span>
+              <span class="msb-lbl-clip"><span class="msb-lbl">Admin Hub</span></span>
+              <span class="sb-badge msb-badge">ADMIN</span>
+            </button>
+          </div>
+        </div>
+        </div>
+      </nav>
+
+      <div class="msb-foot">
+        <div class="msb-prof">
+          <button class="msb-pbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="msb-menu">
+            <span class="msb-av">—</span>
+            <span class="msb-pbtn-clip"><span class="msb-pbtn-text"><b class="msb-name">—</b><i class="msb-role sb-urole">—</i></span></span>
+            <svg class="msb-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
+            <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="notifications" data-msb-count="nbadge"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></svg>Notifications<span class="msb-mi-count" hidden></span></button>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
+            <a class="msb-mi" role="menuitem" href="/home" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
+            <span class="msb-sep" aria-hidden="true"></span>
+            <button class="msb-mi msb-out" type="button" role="menuitem" data-msb="logout"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>Log out</button>
+          </div>
+        </div>
       </div>
-    </div>
-  </div>
-  <div class="sb-bottom">
-    <button class="sb-logout-btn" onclick="doLogout('manual', 'success', '7000')" title="Logout">
-      <div class="logout-sign">
-        <svg viewBox="0 0 512 512"><path d="M377.9 105.9L500.7 228.7c7.2 7.2 11.3 17.1 11.3 27.3s-4.1 20.1-11.3 27.3L377.9 406.1c-6.4 6.4-15 9.9-24 9.9c-18.7 0-33.9-15.2-33.9-33.9l0-62.1-128 0c-17.7 0-32-14.3-32-32l0-64c0-17.7 14.3-32 32-32l128 0 0-62.1c0-18.7 15.2-33.9 33.9-33.9c9 0 17.6 3.6 24 9.9zM160 96L96 96c-17.7 0-32 14.3-32 32l0 256c0 17.7 14.3 32 32 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-64 0c-53 0-96-43-96-96L0 128C0 75 43 32 96 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32z"></path></svg>
-      </div>
-      <div class="logout-text">Logout</div>
-    </button>
-  </div>
-</nav>
+    </nav>
 
 <div class="mc" id="maincontent">
 <div id="overdue-banner" style="display:none;background:#b91c1c;color:#fff;padding:10px 16px;text-align:center;font-size:13px;font-weight:600;position:sticky;top:0;z-index:9000;box-shadow:0 2px 8px rgba(0,0,0,0.2);">
@@ -81,35 +149,16 @@
 
 <div class="topbar">
   <div style="display:flex;align-items:center;gap:10px;">
-    <div style="width:32px;flex-shrink:0;"></div>
+    <button class="msb-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect class="pn-fill" x="3" y="3" width="6" height="18" rx="2"></rect><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18"></path></svg>
+      <span class="msb-tip msb-tip--below" aria-hidden="true">Collapse sidebar</span>
+    </button>
     <div style="font-size:11px;color:var(--tmu);background:var(--gLt);padding:4px 12px;border-radius:11px;border:1px solid var(--br);font-weight:500;white-space:nowrap;" id="datelbl"></div>
   </div>
   <div style="display:flex;align-items:center;gap:10px;">
     <div class="tb-icon" style="position:relative;" onclick="togNotif(event)" role="button" tabindex="0" aria-label="Open notifications panel" onkeydown="if(event.key==='Enter'||event.key===' '){togNotif(event);event.preventDefault();}">
       <re-icon icon="bell"></re-icon>
       <div class="tb-badge" id="nbadge">0</div>
-      <div class="ndrop" id="ndrop" onclick="event.stopPropagation()" role="region" aria-label="Notifications Center">
-        <div class="nd-header">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <div class="ndht">Notifications</div>
-            <span class="nd-unread-pill" id="nd-unread-count-pill" style="display:none;">0 unread</span>
-          </div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <button type="button" class="btn-ghost btn-sm" onclick="clearNotifs(event)" style="font-size:11.5px;padding:4px 8px;color:var(--accent,#10b981);font-weight:600;">Mark all read</button>
-            <button type="button" class="btn-ghost btn-sm" onclick="togNotif(event)" style="padding:4px 6px;color:var(--tmu);" aria-label="Close notifications"><re-icon icon="x" size="14"></re-icon></button>
-          </div>
-        </div>
-        <div class="nd-filter-strip">
-          <button type="button" class="nd-filter-btn act" data-filter="all" onclick="filterNotifications('all', event)">All</button>
-          <button type="button" class="nd-filter-btn" data-filter="approvals" onclick="filterNotifications('approvals', event)">Approvals <span class="badge" id="notif-badge-approvals" style="display:none;font-size:11px;padding:1px 5px;background:#10b981;color:#fff;border-radius:10px;margin-left:3px;">0</span></button>
-          <button type="button" class="nd-filter-btn" data-filter="alerts" onclick="filterNotifications('alerts', event)">Alerts <span class="badge" id="notif-badge-alerts" style="display:none;font-size:11px;padding:1px 5px;background:#f59e0b;color:#fff;border-radius:10px;margin-left:3px;">0</span></button>
-        </div>
-        <div class="ndl" id="ndlist"></div>
-      </div>
-    </div>
-    <div class="profile-chip" onclick="nav('profile')" title="My Profile" style="cursor:pointer;">
-      <div class="profile-av" id="tpav">T</div>
-      <div><div class="profile-name" id="tpname">Teacher</div><div class="profile-role" id="tpdept">Faculty</div></div>
     </div>
   </div>
 </div>
@@ -213,6 +262,7 @@
 </div>
 
 
+      <div class="pg" id="pg-notifications"></div>
 <div class="pg" id="pg-sched">
   
   <div class="sched-header-row">
@@ -258,6 +308,7 @@
   </div>
 
   
+  <div id="sched-pub19-notice"></div>
   <div id="schedule-health-strip" class="sched-health-strip" style="display:none;"></div>
 
   
@@ -276,6 +327,7 @@
   
   <div id="sched-week-view">
     <div class="week-grid" id="schedbyday"></div>
+    <div id="sched-what-changed-for-me"></div>
   </div>
 
   
@@ -316,6 +368,15 @@
 
 
 <div class="pg" id="pg-att">
+  <!-- Redesigned Take Attendance: start screen and the four session views (public/js/pages/teacher/ta.*.js) -->
+  <div class="ta-view ta-v-start" id="ta-v-start" aria-live="polite"></div>
+  <div class="ta-view ta-v-roll" id="ta-v-roll" hidden></div>
+  <div class="ta-view ta-v-qp" id="ta-v-qp" hidden></div>
+  <div class="ta-view ta-v-sl" id="ta-v-sl" hidden></div>
+  <div class="ta-view ta-v-rs" id="ta-v-rs" hidden></div>
+
+  <!-- Previous Take Attendance markup. Hidden and unused by the tab; kept because other code still reads these ids. -->
+  <div id="ta-legacy" hidden>
   <div class="page-hd"><div><div class="page-title"><re-icon icon="bolt" size="20"></re-icon> Take Attendance</div><div class="page-sub">Select class and subject to mark attendance.</div></div></div>
 
   
@@ -514,6 +575,7 @@
       </div>
     </div>
   </div>
+  </div><!-- /#ta-legacy -->
 </div>
 
 
@@ -530,19 +592,26 @@
   </div>
 
   
-  <div class="classes-tabs-bar" id="my-classes-tabs">
-    <button type="button" class="classes-tab-btn act" id="mctab-stu" onclick="switchMyClassesTab('stu')">
-      <re-icon icon="users" size="15"></re-icon> Student Directory
-    </button>
-    <button type="button" class="classes-tab-btn" id="mctab-att" onclick="switchMyClassesTab('att')">
-      <re-icon icon="clipboard-list" size="15"></re-icon> Attendance Record
-    </button>
-    <button type="button" class="classes-tab-btn" id="mctab-def" onclick="switchMyClassesTab('def')">
-      <re-icon icon="user-x" size="15"></re-icon> Defaulters List
-    </button>
-    <button type="button" class="classes-tab-btn" id="mctab-insights" onclick="switchMyClassesTab('insights')">
-      <re-icon icon="grid" size="15"></re-icon> Attendance Insights
-    </button>
+  <div class="exec-nav-bar" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;margin-bottom:16px;">
+    <div class="sw exec-sw classes-tabs-bar" id="my-classes-tabs" role="group" aria-label="My Classes and Reports sections">
+      <i class="ind exec-tab-ind" id="mc-tab-ind" aria-hidden="true"></i>
+      <button type="button" class="tab exec-tab-btn classes-tab-btn act" id="mctab-stu" data-tab="stu" onclick="switchMyClassesTab('stu')">
+        <re-icon icon="users" size="18"></re-icon>
+        <span>Student Directory</span>
+      </button>
+      <button type="button" class="tab exec-tab-btn classes-tab-btn" id="mctab-att" data-tab="att" onclick="switchMyClassesTab('att')">
+        <re-icon icon="clipboard-list" size="18"></re-icon>
+        <span>Attendance Record</span>
+      </button>
+      <button type="button" class="tab exec-tab-btn classes-tab-btn" id="mctab-def" data-tab="def" onclick="switchMyClassesTab('def')">
+        <re-icon icon="user-x" size="18"></re-icon>
+        <span>Defaulters List</span>
+      </button>
+      <button type="button" class="tab exec-tab-btn classes-tab-btn" id="mctab-insights" data-tab="insights" onclick="switchMyClassesTab('insights')">
+        <re-icon icon="grid" size="18"></re-icon>
+        <span>Attendance Insights</span>
+      </button>
+    </div>
   </div>
 
   
@@ -1363,65 +1432,9 @@
 
 
 <div class="pg" id="pg-tt-verify">
-  <div class="page-hd">
-    <div>
-      <div class="page-title" style="display:flex;align-items:center;gap:8px;">
-        <re-icon icon="clipboard-list" size="20"></re-icon> Timetable Verification &amp; Approvals
-      </div>
-      <div class="page-sub">Review submitted class schedules for your department, inspect full schedule matrices, verify atomic diffs, and approve or reject.</div>
-    </div>
-    <div class="page-actions" style="display:flex;align-items:center;gap:8px;">
-      <button type="button" class="btn-out" onclick="loadHodTimetableVerificationPage()">
-        <re-icon icon="refresh" size="14"></re-icon> Refresh Queue
-      </button>
-    </div>
-  </div>
-
-  
-  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:14px;margin-bottom:18px;">
-    <div class="card" style="padding:14px 18px;display:flex;align-items:center;gap:14px;border-left:4px solid #f59e0b;">
-      <div style="width:42px;height:42px;border-radius:10px;background:#fef3c7;display:flex;align-items:center;justify-content:center;color:#b45309;font-size:18px;">
-        <re-icon icon="hourglass"></re-icon>
-      </div>
-      <div>
-        <div style="font-size:22px;font-weight:700;color:var(--td);" id="hod-tt-kpi-pending">0</div>
-        <div style="font-size:12px;color:var(--tmu);font-weight:600;">Pending HoD Review</div>
-      </div>
-    </div>
-    <div class="card" style="padding:14px 18px;display:flex;align-items:center;gap:14px;border-left:4px solid #16a34a;">
-      <div style="width:42px;height:42px;border-radius:10px;background:#dcfce7;display:flex;align-items:center;justify-content:center;color:#15803d;font-size:18px;">
-        <re-icon icon="check"></re-icon>
-      </div>
-      <div>
-        <div style="font-size:22px;font-weight:700;color:var(--td);" id="hod-tt-kpi-approved">0</div>
-        <div style="font-size:12px;color:var(--tmu);font-weight:600;">Approved Schedules</div>
-      </div>
-    </div>
-    <div class="card" style="padding:14px 18px;display:flex;align-items:center;gap:14px;border-left:4px solid #2563eb;">
-      <div style="width:42px;height:42px;border-radius:10px;background:#dbeafe;display:flex;align-items:center;justify-content:center;color:#1d4ed8;font-size:18px;">
-        <re-icon icon="rocket"></re-icon>
-      </div>
-      <div>
-        <div style="font-size:22px;font-weight:700;color:var(--td);" id="hod-tt-kpi-published">0</div>
-        <div style="font-size:12px;color:var(--tmu);font-weight:600;">Live in Production</div>
-      </div>
-    </div>
-  </div>
-
-  
-  <div class="card" style="padding:0;overflow:hidden;">
-    <div style="padding:14px 18px;border-bottom:1px solid var(--br);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:var(--bg2,#f8faf8);">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <span style="font-weight:700;font-size:13px;color:var(--td);">Department Verification Requests</span>
-      </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <button type="button" class="sched-tab act" id="hod-tt-filter-pending" onclick="filterHodTtRequests('pending')">Pending Review</button>
-        <button type="button" class="sched-tab" id="hod-tt-filter-all" onclick="filterHodTtRequests('all')">All Requests</button>
-      </div>
-    </div>
-    <div id="hod-tt-table-container" style="overflow-x:auto;">
-      <div style="text-align:center;padding:36px;color:var(--tmu);font-size:13px;">Loading verification requests…</div>
-    </div>
+  <div class="card" style="padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+    <div style="font-size:13.5px;color:var(--td);">Timetable verification and approvals now live on the <b>Approvals</b> tab in the Timetable workspace.</div>
+    <a href="/timetable/approvals" class="btn-pri" style="white-space:nowrap;">Open Timetable Approvals</a>
   </div>
 </div>
 
@@ -1470,14 +1483,15 @@
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
         <span style="font-size:12px;font-weight:700;color:var(--tmu);margin-right:4px;">Filter:</span>
-        <button class="sched-tab act griev-filter-pill" data-status="all" onclick="filterTeacherGrievances('all')" style="padding:4px 12px;font-size:11.5px;">All</button>
-        <button class="sched-tab griev-filter-pill" data-status="Pending" onclick="filterTeacherGrievances('Pending')" style="padding:4px 12px;font-size:11.5px;">Pending</button>
-        <button class="sched-tab griev-filter-pill" data-status="In Progress" onclick="filterTeacherGrievances('In Progress')" style="padding:4px 12px;font-size:11.5px;">In Progress</button>
-        <button class="sched-tab griev-filter-pill" data-status="Resolved" onclick="filterTeacherGrievances('Resolved')" style="padding:4px 12px;font-size:11.5px;">Resolved</button>
-        <button class="sched-tab griev-filter-pill" data-status="Cancelled" onclick="filterTeacherGrievances('Cancelled')" style="padding:4px 12px;font-size:11.5px;">Declined</button>
+        <button type="button" class="sched-tab act griev-filter-pill" data-gv-filter="all" style="padding:4px 12px;font-size:11.5px;">All</button>
+        <button type="button" class="sched-tab griev-filter-pill" data-gv-filter="new" style="padding:4px 12px;font-size:11.5px;">New</button>
+        <button type="button" class="sched-tab griev-filter-pill" data-gv-filter="progress" style="padding:4px 12px;font-size:11.5px;">In progress</button>
+        <button type="button" class="sched-tab griev-filter-pill" data-gv-filter="waiting" style="padding:4px 12px;font-size:11.5px;">Waiting on you</button>
+        <button type="button" class="sched-tab griev-filter-pill" data-gv-filter="resolved" style="padding:4px 12px;font-size:11.5px;">Resolved</button>
+        <button type="button" class="sched-tab griev-filter-pill" data-gv-filter="declined" style="padding:4px 12px;font-size:11.5px;">Declined</button>
       </div>
       <div style="min-width:240px;flex:1;max-width:360px;">
-        <input type="text" class="fc" placeholder="Search grievance subject or detail…" oninput="searchTeacherGrievances(this.value)" style="font-size:12px;padding:6px 12px;">
+        <input type="search" class="fc" id="gv-search" placeholder="Search ticket, subject or detail…" style="font-size:12px;padding:6px 12px;">
       </div>
     </div>
   </div>
@@ -1488,153 +1502,7 @@
 
 <div class="pg" id="pg-profile">
   <div class="page-hd"><div><div class="page-title"><re-icon icon="user" size="20"></re-icon> My Profile</div><div class="page-sub">View your details and update your password.</div></div></div>
-  <div class="profile-page" id="profile-content">
-    <div class="prof-hero">
-      <div class="prof-hero-av" id="profav">T</div>
-      <div class="prof-hero-info">
-        <div class="prof-hero-name" id="profname">—</div>
-        <div class="prof-hero-reg" id="pdrdesig">—</div>
-        <div class="prof-hero-tags">
-          <span class="prof-hero-tag">Faculty</span>
-          <span class="prof-hero-tag rep" id="prof-hod-tag" style="display:none;">HOD</span>
-        </div>
-      </div>
-    </div>
-    <div class="prof-section">
-      <div class="prof-section-hd"><div class="prof-section-title"><re-icon icon="personalcard"></re-icon> Identity Information</div></div>
-      <div class="prof-section-body">
-        <div class="fields-grid">
-          <div class="field-group"><div class="field-label">Employee ID</div><div class="field-val" id="pdremp">—</div></div>
-          <div class="field-group"><div class="field-label">Username</div><div class="field-val" id="pdrusr">—</div></div>
-          <div class="field-group"><div class="field-label">Email</div><div class="field-val" id="pdremail">—</div></div>
-        </div>
-      </div>
-    </div>
-    <div class="prof-section">
-      <div class="prof-section-hd"><div class="prof-section-title"><re-icon icon="graduation-cap"></re-icon> Roles &amp; Academic Details</div></div>
-      <div class="prof-section-body">
-        <div class="fields-grid">
-          <div class="field-group"><div class="field-label">Department</div><div class="field-val" id="pdrdept">—</div></div>
-          <div class="field-group"><div class="field-label">Assigned Classes</div><div class="field-val" id="pdrcls">—</div></div>
-          <div class="field-group"><div class="field-label">HOD</div><div id="pdrhod"></div></div>
-          <div class="field-group"><div class="field-label">Class Advisor</div><div id="pdrclassadv"></div></div>
-          <div class="field-group"><div class="field-label">Timetable Coordinator</div><div id="pdrttcoord"></div></div>
-          <div class="field-group"><div class="field-label">Admin Rights</div><div id="pdradmin"></div></div>
-        </div>
-      </div>
-    </div>
-    <div class="prof-section">
-      <div class="prof-section-hd"><div class="prof-section-title"><re-icon icon="settings"></re-icon> Preferences &amp; Defaults</div></div>
-      <div class="prof-section-body">
-        <div class="fields-grid">
-          <div class="field-group" style="grid-column:1/-1;">
-            <label class="fl" style="font-size:12px;font-weight:600;color:var(--td);margin-bottom:6px;display:block;">Default Attendance Status on Take Attendance</label>
-            <select class="fc2" id="prof-def-att-status" style="max-width:320px;">
-              <option value="Present">Present (Default All Present)</option>
-              <option value="Absent">Absent (Default All Absent)</option>
-              <option value="Unmarked">Neutral / Unmarked (Explicit Click)</option>
-            </select>
-            <span style="font-size:11px;color:var(--tmu);margin-top:4px;display:block;">Configure your preferred default starting status when opening a class attendance roster.</span>
-          </div>
-          <div class="field-group" style="grid-column:1/-1;margin-top:10px;">
-            <label class="fl" style="font-size:12px;font-weight:600;color:var(--td);margin-bottom:6px;display:flex;align-items:center;gap:8px;cursor:pointer;">
-              <input type="checkbox" id="prof-auto-att-prompt" style="width:16px;height:16px;accent-color:var(--gD);">
-              <span>Enable Automatic Attendance Prompts when class starts</span>
-            </label>
-            <span style="font-size:11px;color:var(--tmu);margin-top:2px;display:block;">Displays an on-screen prompt when your scheduled period begins to take attendance quickly.</span>
-          </div>
-          <div class="field-group" id="prof-lead-wrap" style="grid-column:1/-1;margin-top:6px;">
-            <label class="fl" style="font-size:12px;font-weight:600;color:var(--td);margin-bottom:6px;display:block;">Prompt Lead Time</label>
-            <select class="fc2" id="prof-prompt-lead" style="max-width:320px;">
-              <option value="0">At class start (0 min)</option>
-              <option value="5" selected>5 minutes before class</option>
-              <option value="10">10 minutes before class</option>
-            </select>
-            <span style="font-size:11px;color:var(--tmu);margin-top:4px;display:block;">How early to notify you before the period commences.</span>
-          </div>
-        </div>
-        <div style="margin-top:14px;">
-          <button class="btn-form-pri" onclick="saveTeacherPreferences()" style="padding:8px 22px;"><re-icon icon="save" size="14"></re-icon> Save Preferences</button>
-        </div>
-      </div>
-    </div>
-
-    
-    <div class="prof-section">
-      <div class="prof-section-hd"><div class="prof-section-title"><re-icon icon="book-open"></re-icon> Academic Specializations &amp; Strong Subjects</div></div>
-      <div class="prof-section-body">
-        <div style="font-size:12px;color:var(--tmu);margin-bottom:12px;">Select subjects from the catalog where you possess primary subject matter expertise. The timetable engine factors this into quality allocation scoring.</div>
-        <div id="prof-strong-chips" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;"></div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-          <select id="prof-strong-subj-select" class="fc2" style="max-width:320px;font-size:13px;">
-            <option value="">Select subject to add…</option>
-          </select>
-          <button type="button" class="btn-out" onclick="addStrongSubject()"><re-icon icon="plus" size="13"></re-icon> Add Subject</button>
-          <button type="button" class="btn-form-pri" onclick="saveStrongSubjects()"><re-icon icon="save" size="13"></re-icon> Save Strong Subjects</button>
-        </div>
-      </div>
-    </div>
-
-    
-    <div class="prof-section">
-      <div class="prof-section-hd"><div class="prof-section-title"><re-icon icon="calendar-x"></re-icon> Unavailable Scheduling Slots</div></div>
-      <div class="prof-section-body">
-        <div style="font-size:12px;color:var(--tmu);margin-bottom:12px;">Specify days and periods when you are unavailable due to research or institutional duties. Slots require HOD approval before being enforced.</div>
-        <div id="prof-unavail-slots-list" style="margin-bottom:12px;"></div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--bg2,#f8fafc);padding:12px;border-radius:8px;">
-          <select id="prof-unavail-day" class="fc2" style="max-width:140px;">
-            <option value="Mon">Monday</option>
-            <option value="Tue">Tuesday</option>
-            <option value="Wed">Wednesday</option>
-            <option value="Thu">Thursday</option>
-            <option value="Fri">Friday</option>
-            <option value="Sat">Saturday</option>
-          </select>
-          <select id="prof-unavail-period" class="fc2" style="max-width:140px;">
-            <option value="1">Period 1</option>
-            <option value="2">Period 2</option>
-            <option value="3">Period 3</option>
-            <option value="4">Period 4</option>
-            <option value="5">Period 5</option>
-            <option value="6">Period 6</option>
-            <option value="7">Period 7</option>
-            <option value="8">Period 8</option>
-            <option value="9">Period 9</option>
-          </select>
-          <input type="text" id="prof-unavail-reason" class="fc2" placeholder="Reason (e.g. Research Lab)" style="flex:1;min-width:180px;">
-          <button type="button" class="btn-form-pri" onclick="addUnavailableSlot()"><re-icon icon="plus" size="13"></re-icon> Request Slot</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="prof-section">
-      <div class="prof-section-hd"><div class="prof-section-title"><re-icon icon="shield-lock"></re-icon> Change Password</div></div>
-      <div class="prof-section-body">
-        <div id="pwerr" style="display:none;background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.25);border-radius:9px;padding:9px 13px;font-size:12px;color:#dc2626;margin-bottom:12px;"></div>
-        <form autocomplete="off" onsubmit="event.preventDefault();changePw();">
-          
-          <input type="text" name="username" autocomplete="username" style="display:none;" tabindex="-1" aria-hidden="true">
-          <div class="chpw-grid">
-            <div class="field-group" style="margin-bottom:0;">
-              <label class="fl">Current Password</label>
-              <input type="password" class="fc2" id="pwcur" name="current_password" autocomplete="current-password" placeholder="Current password">
-            </div>
-            <div class="field-group" style="margin-bottom:0;">
-              <label class="fl">New Password</label>
-              <input type="password" class="fc2" id="pwnew" name="new_password" autocomplete="new-password" placeholder="Min 6 characters">
-            </div>
-            <div class="field-group" style="margin-bottom:0;">
-              <label class="fl">Confirm New Password</label>
-              <input type="password" class="fc2" id="pwconf" name="confirm_new_password" autocomplete="new-password" placeholder="Re-enter new password">
-            </div>
-          </div>
-          <div style="margin-top:16px;">
-            <button type="button" class="btn-form-pri" onclick="changePw()" style="padding:10px 28px;">Update Password</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  </div>
+  <div id="profile-content"></div>
 </div>
 
 
@@ -1703,6 +1571,9 @@
 
   
   <div id="dv-subtab-disputes" style="display:none;">
+    <div id="dv-raise-bar" style="display:none;justify-content:flex-end;margin-bottom:10px;">
+      <button type="button" class="btn-sm btn-pri" id="dv-raise-btn" onclick="DeviceVerificationAdvisor.openRaiseModal()">Raise dispute for a student</button>
+    </div>
     <div class="card" style="padding:0;overflow:hidden;">
       <div style="overflow-x:auto;">
         <table class="tbl" style="width:100%;margin:0;">
@@ -1884,25 +1755,25 @@
     </div>
     <div class="mbody">
       <div style="margin-bottom:14px;">
-        <label class="fl">Title / Subject <span style="color:#ef4444;">*</span></label>
-        <input type="text" class="fc2" id="gsubj" placeholder="e.g. Attendance locked for CSE-B Period 2" required>
+        <label class="fl" for="gsubj">Title / Subject <span style="color:#ef4444;">*</span></label>
+        <input type="text" class="fc2" id="gsubj" maxlength="140" placeholder="e.g. Attendance locked for CSE-B Period 2" required>
       </div>
       <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:12px;margin-bottom:14px;">
         <div>
-          <label class="fl">Category</label>
+          <label class="fl" for="gcat">Category</label>
           <select class="fc2" id="gcat">
-            <option value="Attendance Correction">Attendance Correction</option>
-            <option value="Timetable Issue">Timetable / Scheduling</option>
-            <option value="Leave Request Issue">Leave / Substitution</option>
-            <option value="OD Approval Issue">OD Approval Issue</option>
-            <option value="Facilities / Infrastructure">Facilities / Infrastructure</option>
-            <option value="Student Behaviour">Student Behaviour</option>
-            <option value="Administrative">Administrative</option>
-            <option value="Other">Other</option>
+            <option value="attendance">Attendance correction</option>
+            <option value="timetable">Timetable / scheduling</option>
+            <option value="leave_sub">Leave and substitution</option>
+            <option value="od">OD approval</option>
+            <option value="facilities">Facilities / infrastructure</option>
+            <option value="behaviour">Student behaviour</option>
+            <option value="admin">Administrative</option>
+            <option value="other">Other</option>
           </select>
         </div>
         <div>
-          <label class="fl">Priority</label>
+          <label class="fl" for="gpriority">Priority</label>
           <select class="fc2" id="gpriority">
             <option value="Normal" selected>Normal</option>
             <option value="High">High</option>
@@ -1911,14 +1782,39 @@
           </select>
         </div>
       </div>
+      <div style="margin-bottom:14px;">
+        <label class="fl" for="gdetail">Details / Explanation <span style="color:#ef4444;">*</span></label>
+        <textarea class="fc2" id="gdetail" rows="4" maxlength="4000" placeholder="Describe the discrepancy, class, date, or administrative assistance required…" required></textarea>
+      </div>
+      <div style="margin-bottom:14px;">
+        <label class="fl" for="glink">Link a record (optional)</label>
+        <select class="fc2" id="glink"><option value="">No linked record</option></select>
+      </div>
       <div>
-        <label class="fl">Details / Explanation <span style="color:#ef4444;">*</span></label>
-        <textarea class="fc2" id="gdetail" rows="4" placeholder="Describe the discrepancy, class, date, or administrative assistance required…" required></textarea>
+        <label class="fl" for="gfiles">Attachments (optional, up to 3 PDF, JPG or PNG files, 5 MB each)</label>
+        <input type="file" class="fc2" id="gfiles" multiple accept=".pdf,.jpg,.jpeg,.png">
       </div>
     </div>
     <div class="modal-actions">
       <button class="btn-form-ghost" onclick="closeModal('mgriev')">Cancel</button>
-      <button class="btn-form-pri" onclick="submitGriev()"><re-icon icon="upload" size="14"></re-icon> Submit Ticket</button>
+      <button type="button" class="btn-form-pri" data-gv-submit><re-icon icon="upload" size="14"></re-icon> Submit Ticket</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="mgriev-thread">
+  <div class="modal" style="max-width:640px;">
+    <div class="modal-hd">
+      <div>
+        <div class="modal-title" id="gv-title"></div>
+        <div class="modal-sub" id="gv-sub"></div>
+      </div>
+      <button class="modal-close" onclick="closeModal('mgriev-thread')" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+    </div>
+    <div class="mbody">
+      <div class="gv-state" id="gv-state"></div>
+      <div class="gv-thread" id="gv-thread"></div>
+      <div class="gv-foot" id="gv-foot"></div>
     </div>
   </div>
 </div>
@@ -2895,21 +2791,35 @@
   </div>
 </div>
 
-<script src="js/core/session.js" defer></script>
-<script src="js/core/api.js" defer></script>
-<script src="js/core/toast.js" defer></script>
-<script src="js/core/modal.js" defer></script>
-<script src="js/core/popup.js" defer></script>
-<script src="js/core/guard.js" defer></script>
-<script src="js/core/qrCodeHelper.js" defer></script>
+<script src="/js/core/session.js?v=3.0.0-sb1" defer></script>
+<script src="/js/shared/fieldRules.js"></script>
+<script src="/js/core/api.js" defer></script>
+<script src="/js/core/toast.js" defer></script>
+<script src="/js/core/modal.js" defer></script>
+<script src="/js/core/popup.js" defer></script>
+<script src="/js/core/guard.js?v=3.0.0-sb1" defer></script>
+<script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1" defer></script>
+<script defer src="/js/shared/profile.shared.js?v=3.0.0-sb1"></script>
+<script src="/js/core/qrCodeHelper.js" defer></script>
 
-<script src="js/shared/requestTracker.js" defer></script>
-<script src="js/core/searchableDropdown.js" defer></script>
-<script src="js/pages/teacherTimetable.module.js" defer></script>
-<script src="js/pages/teacher.page.js" defer></script>
-<script src="js/pages/deviceVerification.teacher.js" defer></script>
-<script src="js/pages/control.roster.js" defer></script>
-<script src="js/pages/control.registry.js" defer></script>
+<script src="/js/shared/requestTracker.js" defer></script>
+<script src="/js/core/searchableDropdown.js" defer></script>
+<script src="/js/pages/teacherTimetable.module.js?v=3.0.0-sb1" defer></script>
+<script src="/js/shared/ttNotice.shared.js" defer></script>
+<script src="/js/shared/grievance.shared.js" defer></script>
+<script src="/js/pages/teacher/griev.js" defer></script>
+<script src="/js/pages/teacher.page.js?v=3.0.0-sb1" defer></script>
+<script src="/js/shared/taLogic.shared.js" defer></script>
+<script src="/js/pages/teacher/ta.core.js" defer></script>
+<script src="/js/pages/teacher/ta.start.js" defer></script>
+<script src="/js/pages/teacher/ta.rollcall.js" defer></script>
+<script src="/js/pages/teacher/ta.quickpass.js" defer></script>
+<script src="/js/pages/teacher/ta.scanlive.js" defer></script>
+<script src="/js/pages/teacher/ta.repshare.js" defer></script>
+<script src="/js/pages/deviceVerification.teacher.js?v=3.0.0-sb1" defer></script>
+<script src="/js/pages/control.roster.js" defer></script>
+<script src="/js/pages/control.registry.js" defer></script>
+<script src="/js/pages/teacher.routes.js" defer></script>
 
 
 <div class="att-drawer-overlay" id="roster-drawer-overlay"></div>
@@ -2925,5 +2835,6 @@
     
   </div>
 </div>
+<script src="/js/core/notifications.page.js" defer></script>
 </body>
 </html>

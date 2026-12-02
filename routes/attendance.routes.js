@@ -1,27 +1,36 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
 const { authMiddleware, requireRole, requirePage, scopeFilter, assertInScope } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/attendance.schema');
 const {
   attendanceClearLimiter,
   attendanceMarkLimiter,
   attendanceMarkIpLimiter,
   attendanceUpdateLimiter,
-  attendanceUpdateIpLimiter
+  attendanceUpdateIpLimiter,
+  liveSessionMarkLimiter,
+  liveSessionMarkIpLimiter
 } = require('../utils/rateLimiters');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const countService = require('../services/countService');
-const { checkAttendanceMarkGuard, getCachedSettings } = require('../middleware/portalGuard');
+const { checkAttendanceMarkGuard, checkLiveSessionGuard, getCachedSettings } = require('../middleware/portalGuard');
 const { verifyTeacherAssignment } = require('../utils/assignmentAuth');
 const { isSudoAdmin, isAdminUser, hasInstitutionReach } = require('../utils/access');
 const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const { resolveEntitlements, enforceAttendancePolicy } = require('../utils/attendancePolicy');
 const { onAttendanceSaved } = require('../utils/sessionHooks');
-const { logAction } = require('../utils/logAction');
+const { logAction, getNextLogTrackId } = require('../utils/logAction');
+const { markLiveAttendanceByPasscode } = require('../services/liveAttendanceMark');
 const { getSetting } = require('../utils/settingsCache');
 const { sendError } = require('../utils/sendError');
 const { todayInInstitutionTz, todayIST, getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
+const { verifyDestructiveAuth } = require('../utils/deleteAuth');
 
 function parseYearNum(val) {
   if (typeof val === 'number') return val;
@@ -66,7 +75,7 @@ async function syncStudentAttendanceCounters(studentTrackId, targetClassId) {
 
 
 // GET /api/attendance/entitlements - Fetch active entitlements (OD / Leave) for a class session
-router.get('/entitlements', authMiddleware, async (req, res) => {
+router.get('/entitlements', authMiddleware, validate(S['GET /entitlements']), async (req, res) => {
   try {
     const classId = sanitizeToString(req.query.classId);
     const date = sanitizeToString(req.query.date);
@@ -380,7 +389,7 @@ function isPeriodAllowedForTeacher(period, classId, scope) {
 }
 
 // GET /api/attendance - Query attendance records with search, filters, and pagination
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
   try {
     const qFrom = sanitizeToString(req.query.from);
     const qTo = sanitizeToString(req.query.to);
@@ -390,9 +399,10 @@ router.get('/', authMiddleware, async (req, res) => {
     const qSubjectId = sanitizeToString(req.query.subjectId);
     const qStatus = sanitizeToString(req.query.status);
     const qSearch = sanitizeToString(req.query.search);
-    const page = Math.max(1, parseInt(req.query.page || '1', 10));
+    const page = Math.max(1, parseInt(req.query.page || '1', 10) || 1);
     const limitParam = req.query.limit;
-    const limit = (limitParam === '0' || limitParam === 'all') ? 0 : Math.max(1, parseInt(limitParam || '50', 10));
+    const parsedLimit = (limitParam === '0' || limitParam === 'all') ? 200 : parseInt(limitParam || '50', 10);
+    const limit = Math.min(200, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : 50));
 
     // S2 fix: Scope attendance records by role, department, and teacher class assignment
     const scope = await resolveAttendanceScope(req, qClassId, qTeacherId);
@@ -601,7 +611,7 @@ router.get('/', authMiddleware, async (req, res) => {
 });
 
 // GET /api/attendance/period-notes - Query period notes with filters
-router.get('/period-notes', authMiddleware, async (req, res) => {
+router.get('/period-notes', authMiddleware, validate(S['GET /period-notes']), async (req, res) => {
   try {
     const qFrom = sanitizeToString(req.query.from);
     const qTo = sanitizeToString(req.query.to);
@@ -720,7 +730,7 @@ router.get('/period-notes', authMiddleware, async (req, res) => {
 });
 
 // PUT /api/attendance/period-notes/:docId/:periodIndex - Update period notes
-router.put('/period-notes/:docId/:periodIndex', authMiddleware, requireRole('teacher', 'admin'), attendanceUpdateIpLimiter, attendanceUpdateLimiter, checkAttendanceMarkGuard, async (req, res) => {
+router.put('/period-notes/:docId/:periodIndex', authMiddleware, requireRole('teacher', 'admin'), validate(S['PUT /period-notes/:docId/:periodIndex']), attendanceUpdateIpLimiter, attendanceUpdateLimiter, checkAttendanceMarkGuard, async (req, res) => {
   try {
     const { docId, periodIndex } = req.params;
     const { topic, notes } = req.body;
@@ -744,7 +754,9 @@ router.put('/period-notes/:docId/:periodIndex', authMiddleware, requireRole('tea
         return res.status(403).json({ error: 'Editing attendance or period notes is locked by administrator policy.' });
       }
 
-      if (attConfig.autoLockAttendanceHours && Number(attConfig.autoLockAttendanceHours) > 0) {
+      const pDateStr = doc.date ? (typeof doc.date === 'string' ? doc.date.split('T')[0] : todayIST(doc.date)) : '';
+      const pExtended = await hasActiveLockExtension(doc.classId, pDateStr, period.periodNumber);
+      if (!pExtended && attConfig.autoLockAttendanceHours && Number(attConfig.autoLockAttendanceHours) > 0) {
         const lockHours = Number(attConfig.autoLockAttendanceHours);
         const recordTime = period.markedAt || doc.createdAt || doc.date;
         if (recordTime) {
@@ -756,7 +768,7 @@ router.put('/period-notes/:docId/:periodIndex', authMiddleware, requireRole('tea
         }
       }
 
-      if (attConfig.maxAttendanceBackdateDays !== undefined && attConfig.maxAttendanceBackdateDays !== null) {
+      if (!pExtended && attConfig.maxAttendanceBackdateDays !== undefined && attConfig.maxAttendanceBackdateDays !== null) {
         const maxBackDays = Number(attConfig.maxAttendanceBackdateDays);
         if (maxBackDays >= 0 && doc.date) {
           const docDateOnly = new Date(doc.date).toISOString().slice(0, 10);
@@ -772,12 +784,15 @@ router.put('/period-notes/:docId/:periodIndex', authMiddleware, requireRole('tea
         }
       }
 
-      // S3 Period Author / Teacher Assignment check
+      // S3 Period Author / Teacher Assignment check (M3: verifyTeacherAssignment returns { allowed })
       const teacherTrackId = req.user.trackId || String(req.user._id);
       const isPeriodAuthor = period.teacherTrackId === teacherTrackId;
       if (!isPeriodAuthor) {
-        const isAssigned = await verifyTeacherAssignment(req.user, doc.classId, period.subjectTrackId || period.subjectId);
-        if (!isAssigned) {
+        const assignRes = await verifyTeacherAssignment(req.user, doc.classId, period.subjectTrackId || period.subjectId, {
+          date: doc.date,
+          periodNumber: period.periodNumber
+        });
+        if (!assignRes || !assignRes.allowed) {
           return res.status(403).json({ error: 'You are not authorized to edit notes for this attendance period.' });
         }
       }
@@ -802,17 +817,28 @@ router.put('/period-notes/:docId/:periodIndex', authMiddleware, requireRole('tea
     doc.updatedAt = new Date();
     await doc.save();
 
-    // Audit log
-    await logAction(req, 'Period Notes Updated', {
-      module: 'attendance',
-      subType: 'period-notes-edit',
-      classId: doc.classId,
-      date: doc.date,
-      periodIndex: pIdx,
-      periodNumber: period.periodNumber,
-      topicChanged: previousTopic !== cleanTopic,
-      notesChanged: previousNotes !== cleanNotes
-    });
+    // Audit log (F8: positional arguments)
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.fullName || req.user.username,
+      req.user.role,
+      'Period Notes Updated',
+      `Updated notes for class ${doc.classId} on ${doc.date} period ${period.periodNumber}`,
+      'attendance',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      {
+        module: 'attendance',
+        subType: 'period-notes-edit',
+        classId: doc.classId,
+        date: doc.date,
+        periodIndex: pIdx,
+        periodNumber: period.periodNumber,
+        topicChanged: previousTopic !== cleanTopic,
+        notesChanged: previousNotes !== cleanNotes
+      }
+    );
 
     res.json({ ok: true, success: true, message: 'Period notes updated successfully', period: doc.periods[pIdx] });
   } catch (err) {
@@ -880,20 +906,151 @@ async function appendAttendanceChangeToDailyLog(classId, dateStr, periodNum, stu
   }
 }
 
+/**
+ * Shared authorization, lock, policy, mutation, and counter-sync helper
+ * for updating a single attendance record (used by both POST /update and PUT /:id).
+ */
+async function hasActiveLockExtension(classId, dateStr, periodNumber) {
+  if (!M.ClassSession || typeof M.ClassSession.findOne !== 'function' || !classId || !dateStr) return false;
+  const classCandidates = [String(classId)];
+  if (M.Class && typeof M.Class.findOne === 'function') {
+    let cls = null;
+    try {
+      cls = await M.Class.findOne({
+        $or: [
+          ...(mongoose.isValidObjectId(classId) ? [{ _id: classId }] : []),
+          { trackId: classId },
+          { classTrackId: classId }
+        ]
+      }).select('_id trackId classTrackId').lean();
+    } catch (_) {
+      cls = null;
+    }
+    if (cls) {
+      if (cls._id) classCandidates.push(String(cls._id));
+      if (cls.trackId) classCandidates.push(String(cls.trackId));
+      if (cls.classTrackId) classCandidates.push(String(cls.classTrackId));
+    }
+  }
+  const query = { classId: { $in: [...new Set(classCandidates)] }, date: dateStr, flags: 'lock_extended' };
+  if (periodNumber) query.periodNumber = Number(periodNumber);
+  let sess = null;
+  try {
+    sess = await M.ClassSession.findOne(query).select('flags notes updatedAt').lean();
+  } catch (_) {
+    sess = null;
+  }
+  if (!sess || !Array.isArray(sess.flags) || !sess.flags.includes('lock_extended')) return false;
+  const extNotes = (sess.notes || []).filter(n => n && typeof n.text === 'string' && /lock extended by (\d+)\s*mins?/i.test(n.text));
+  if (!extNotes.length) return true;
+  const latest = extNotes[extNotes.length - 1];
+  const m = latest.text.match(/lock extended by (\d+)\s*mins?/i);
+  const mins = m ? Math.max(1, Number(m[1])) : 60;
+  const atMs = latest.at ? new Date(latest.at).getTime() : (sess.updatedAt ? new Date(sess.updatedAt).getTime() : Date.now());
+  return Date.now() <= atMs + mins * 60 * 1000;
+}
+
+/**
+ * Shared authorization, lock, policy, mutation, and counter-sync helper
+ * for updating a single attendance record (used by both POST /update and PUT /:id).
+ */
+async function authorizeAndApplyRecordEdit(req, attDoc, period, rec, { status, remarks, pIdx = 0, dateFallback = '', statusNormalizer = normalizeStatus }) {
+  const settingsDoc = await M.Settings.findOne({ key: 'attendance' }).lean();
+  const attConfig = settingsDoc?.value || {};
+  const dStr = attDoc.date ? (typeof attDoc.date === 'string' ? attDoc.date.split('T')[0] : todayIST(attDoc.date)) : (dateFallback || '');
+  const pNum = period.periodNumber || (pIdx + 1);
+
+  if (!isSudoAdmin(req.user)) {
+    if (attConfig.allowAttendanceEdit === false) {
+      return { status: 403, error: 'Attendance editing has been locked by institution policy.' };
+    }
+
+    const extended = await hasActiveLockExtension(attDoc.classId, dStr, pNum);
+    if (!extended) {
+      const autoLockHours = Number(attConfig.autoLockAttendanceHours);
+      if (autoLockHours > 0) {
+        const classDate = attDoc.date ? new Date(attDoc.date) : (period.markedAt ? new Date(period.markedAt) : null);
+        if (classDate) {
+          const lockThreshold = new Date(Date.now() - autoLockHours * 3600 * 1000);
+          if (classDate < lockThreshold) {
+            return { status: 403, error: `Attendance is locked. Edits are only permitted within ${autoLockHours} hours of the class.` };
+          }
+        }
+      }
+
+      if (attConfig.maxAttendanceBackdateDays !== undefined && attConfig.maxAttendanceBackdateDays !== null && dStr) {
+        const maxBackDays = Number(attConfig.maxAttendanceBackdateDays);
+        if (maxBackDays >= 0) {
+          const todayStr = await todayInInstitutionTz();
+          const [tY, tM, tD] = todayStr.split('-').map(Number);
+          const [dY, dM, dD] = dStr.split('-').map(Number);
+          if (!isNaN(dY) && !isNaN(dM) && !isNaN(dD)) {
+            const diffDays = Math.floor((Date.UTC(tY, tM - 1, tD) - Date.UTC(dY, dM - 1, dD)) / (1000 * 60 * 60 * 24));
+            if (diffDays > maxBackDays) {
+              return { status: 403, error: `Date exceeds maximum backdate allowance of ${maxBackDays} day(s).` };
+            }
+          }
+        }
+      }
+    }
+
+    const teacherTrackId = req.user.trackId || String(req.user._id);
+    const isPeriodAuthor = Boolean(period.teacherTrackId && period.teacherTrackId === teacherTrackId);
+    if (!isPeriodAuthor) {
+      const assignCheck = await verifyTeacherAssignment(req.user, attDoc.classId, period.subjectTrackId, {
+        date: attDoc.date,
+        periodNumber: pNum
+      });
+      if (!assignCheck.allowed) {
+        return { status: 403, error: 'You are not authorized to edit this attendance period.' };
+      }
+    }
+
+    if (rec.locked) {
+      return {
+        status: 403,
+        error: `Cannot modify record: Student has an approved ${rec.reason ? rec.reason.toUpperCase() : 'entitlement'} locked on this period.`
+      };
+    }
+  }
+
+  const prevStatus = rec.status;
+  if (status) rec.status = statusNormalizer(status);
+  if (remarks !== undefined) rec.remarks = sanitizeToString(remarks);
+  if (req.user && (req.user.role === 'admin' || isSudoAdmin(req.user))) {
+    if (!period.source) period.source = { method: 'Admin Edit', via: 'admin' };
+    else period.source.via = 'admin';
+  }
+  attDoc.updatedAt = new Date();
+  await attDoc.save();
+
+  const logTrackId = await getNextLogTrackId();
+  await logAction(
+    req.user.trackId || req.user._id,
+    req.user.fullName || req.user.name || req.user.username || 'User',
+    req.user.role || 'teacher',
+    'Attendance Record Updated',
+    `Updated ${rec.studentTrackId || 'student'} in class ${attDoc.classId} (${dStr} P${pNum}): ${prevStatus} -> ${rec.status}`,
+    'attendance',
+    'info',
+    req.ip,
+    req.user.sessionId,
+    { trackId: logTrackId, classId: attDoc.classId, date: dStr, periodNumber: pNum, studentTrackId: rec.studentTrackId, before: { status: prevStatus }, after: { status: rec.status } }
+  );
+
+  if (rec.studentTrackId) {
+    syncStudentAttendanceCounters(rec.studentTrackId, attDoc.classId).catch(() => {});
+    appendAttendanceChangeToDailyLog(attDoc.classId, dStr, pNum, rec.studentTrackId, rec.status, req).catch(() => {});
+  }
+
+  return { ok: true, record: rec };
+}
+
 // POST /api/attendance/update - Update an individual attendance record
-router.post('/update/:id?', authMiddleware, requireRole('teacher', 'admin'), attendanceUpdateIpLimiter, attendanceUpdateLimiter, checkAttendanceMarkGuard, async (req, res) => {
+router.post('/update/:id?', authMiddleware, requireRole('teacher', 'admin'), validate(S['POST /update/:id?']), attendanceUpdateIpLimiter, attendanceUpdateLimiter, checkAttendanceMarkGuard, async (req, res) => {
   try {
     const { status, remarks, studentTrackId, date, periodNumber } = req.body;
     const idParam = req.params.id;
-
-    // Check institutional attendance editing policy
-    const settingsDoc = await M.Settings.findOne({ key: 'attendance' }).lean();
-    const attConfig = settingsDoc?.value || {};
-    if (!isSudoAdmin(req.user)) {
-      if (attConfig.allowAttendanceEdit === false) {
-        return res.status(403).json({ error: 'Attendance editing has been locked by institution policy.' });
-      }
-    }
 
     // Support composite ID: {docId}_{pIdx}_{rIdx}
     let classAttDoc = null;
@@ -905,122 +1062,59 @@ router.post('/update/:id?', authMiddleware, requireRole('teacher', 'admin'), att
       const docId = parts[0];
       pIdx = parseInt(parts[1], 10);
       rIdx = parseInt(parts[2], 10);
-      classAttDoc = await M.ClassAttendance.findById(docId);
+      if (mongoose.isValidObjectId(docId)) {
+        classAttDoc = await M.ClassAttendance.findById(docId);
+      }
       if (classAttDoc && classAttDoc.periods && classAttDoc.periods[pIdx] && classAttDoc.periods[pIdx].records && classAttDoc.periods[pIdx].records[rIdx]) {
         const period = classAttDoc.periods[pIdx];
-
-        // Policy & assignment check for non-admins
-        if (!isSudoAdmin(req.user)) {
-          const autoLockHours = Number(attConfig.autoLockAttendanceHours);
-          if (autoLockHours > 0) {
-            const classDate = classAttDoc.date ? new Date(classAttDoc.date) : (period.markedAt ? new Date(period.markedAt) : null);
-            if (classDate) {
-              const lockThreshold = new Date(Date.now() - autoLockHours * 3600 * 1000);
-              if (classDate < lockThreshold) {
-                return res.status(403).json({ error: `Attendance is locked. Edits are only permitted within ${autoLockHours} hours of the class.` });
-              }
-            }
-          }
-
-          const teacherTrackId = req.user.trackId || String(req.user._id);
-          const isPeriodAuthor = period.teacherTrackId === teacherTrackId;
-          if (!isPeriodAuthor) {
-            const assignCheck = await verifyTeacherAssignment(req.user, classAttDoc.classId, period.subjectTrackId, {
-              date: classAttDoc.date,
-              periodNumber: period.periodNumber || (pIdx + 1)
-            });
-            if (!assignCheck.allowed) {
-              return res.status(403).json({ error: 'You are not authorized to edit this attendance period.' });
-            }
-          }
-        }
-
         const rec = period.records[rIdx];
-        if (rec.locked && !isSudoAdmin(req.user)) {
-          return res.status(403).json({
-            error: `Cannot modify record: Student has an approved ${rec.reason ? rec.reason.toUpperCase() : 'entitlement'} locked on this period.`
-          });
+        const editRes = await authorizeAndApplyRecordEdit(req, classAttDoc, period, rec, {
+          status,
+          remarks,
+          pIdx,
+          dateFallback: date || ''
+        });
+        if (!editRes.ok) {
+          return res.status(editRes.status).json({ error: editRes.error });
         }
-        if (status) rec.status = normalizeStatus(status);
-        if (remarks !== undefined) rec.remarks = remarks;
-        if (req.user && (req.user.role === 'admin' || isSudoAdmin(req.user))) {
-          if (!period.source) period.source = { method: 'Admin Edit', via: 'admin' };
-          else period.source.via = 'admin';
-        }
-        classAttDoc.periods[pIdx].records[rIdx] = rec;
-        classAttDoc.updatedAt = new Date();
-        await classAttDoc.save();
-
-        if (rec.studentTrackId) {
-          syncStudentAttendanceCounters(rec.studentTrackId, classAttDoc.classId).catch(() => {});
-          const pNum = period.periodNumber || (pIdx + 1);
-          const dStr = classAttDoc.date ? (typeof classAttDoc.date === 'string' ? classAttDoc.date.split('T')[0] : todayIST(classAttDoc.date)) : (date || '');
-          appendAttendanceChangeToDailyLog(classAttDoc.classId, dStr, pNum, rec.studentTrackId, rec.status, req).catch(() => {});
-        }
-        return res.json({ success: true, message: 'Attendance record updated successfully', record: rec });
+        return res.json({ success: true, message: 'Attendance record updated successfully', record: editRes.record });
       }
     }
 
-    // Find record matching studentTrackId across all periods
+    // Require BOTH date and periodNumber when matching by studentTrackId to avoid hitting arbitrary stale records (A4)
     const effectiveStudentTrackId = studentTrackId || idParam;
+    if (!effectiveStudentTrackId || !date || periodNumber === undefined || periodNumber === null || periodNumber === '') {
+      return res.status(400).json({ error: 'Both date and periodNumber are required when updating attendance by studentTrackId' });
+    }
+    const cleanDate = String(date).trim().slice(0, 10);
+    const reqPeriodNum = Number(periodNumber);
+    const dayStart = new Date(cleanDate + 'T00:00:00.000Z');
+    const dayEnd = new Date(cleanDate + 'T23:59:59.999Z');
     const attDoc = await M.ClassAttendance.findOne({
-      "periods.records.studentTrackId": effectiveStudentTrackId,
-      ...(date ? { date } : {})
+      'periods.records.studentTrackId': effectiveStudentTrackId,
+      $or: [
+        { date: cleanDate },
+        ...(!isNaN(dayStart.getTime()) ? [{ date: { $gte: dayStart, $lte: dayEnd } }] : [])
+      ]
     });
 
     if (attDoc) {
-      let found = false;
-      let matchedRec = null;
-      let matchedPeriodNumber = 1;
-      for (const p of attDoc.periods) {
-        if (periodNumber && p.periodNumber !== Number(periodNumber)) continue;
+      for (let i = 0; i < (attDoc.periods || []).length; i++) {
+        const p = attDoc.periods[i];
+        if (Number(p.periodNumber) !== reqPeriodNum) continue;
         const rec = p.records.find(r => r.studentTrackId === effectiveStudentTrackId);
         if (rec) {
-          if (!isSudoAdmin(req.user)) {
-            const autoLockHours = Number(attConfig.autoLockAttendanceHours);
-            if (autoLockHours > 0) {
-              const classDate = attDoc.date ? new Date(attDoc.date) : (p.markedAt ? new Date(p.markedAt) : null);
-              if (classDate) {
-                const lockThreshold = new Date(Date.now() - autoLockHours * 3600 * 1000);
-                if (classDate < lockThreshold) {
-                  return res.status(403).json({ error: `Attendance is locked. Edits are only permitted within ${autoLockHours} hours of the class.` });
-                }
-              }
-            }
-
-            const teacherTrackId = req.user.trackId || String(req.user._id);
-            const isPeriodAuthor = p.teacherTrackId === teacherTrackId;
-            if (!isPeriodAuthor) {
-              const assignCheck = await verifyTeacherAssignment(req.user, attDoc.classId, p.subjectTrackId, {
-                date: attDoc.date,
-                periodNumber: p.periodNumber || 1
-              });
-              if (!assignCheck.allowed) {
-                return res.status(403).json({ error: 'You are not authorized to edit this attendance period.' });
-              }
-            }
+          const editRes = await authorizeAndApplyRecordEdit(req, attDoc, p, rec, {
+            status,
+            remarks,
+            pIdx: i,
+            dateFallback: cleanDate
+          });
+          if (!editRes.ok) {
+            return res.status(editRes.status).json({ error: editRes.error });
           }
-
-          if (rec.locked && !isSudoAdmin(req.user)) {
-            return res.status(403).json({
-              error: `Cannot modify record: Student has an approved ${rec.reason ? rec.reason.toUpperCase() : 'entitlement'} locked on this period.`
-            });
-          }
-          if (status) rec.status = normalizeStatus(status);
-          if (remarks !== undefined) rec.remarks = remarks;
-          matchedRec = rec;
-          matchedPeriodNumber = p.periodNumber || 1;
-          found = true;
-          break;
+          return res.json({ success: true, message: 'Attendance record updated successfully', record: editRes.record });
         }
-      }
-      if (found) {
-        attDoc.updatedAt = new Date();
-        await attDoc.save();
-        syncStudentAttendanceCounters(effectiveStudentTrackId, attDoc.classId).catch(() => {});
-        const dStr = attDoc.date ? (typeof attDoc.date === 'string' ? attDoc.date.split('T')[0] : todayIST(attDoc.date)) : (date || '');
-        appendAttendanceChangeToDailyLog(attDoc.classId, dStr, matchedPeriodNumber, effectiveStudentTrackId, matchedRec.status, req).catch(() => {});
-        return res.json({ success: true, message: 'Attendance record updated successfully', record: matchedRec });
       }
     }
 
@@ -1031,7 +1125,7 @@ router.post('/update/:id?', authMiddleware, requireRole('teacher', 'admin'), att
 });
 
 // POST /api/attendance - Save or batch update class attendance records
-router.post('/', authMiddleware, requireRole('teacher', 'admin'), attendanceMarkIpLimiter, attendanceMarkLimiter, checkAttendanceMarkGuard, async (req, res) => {
+router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['POST /']), attendanceMarkIpLimiter, attendanceMarkLimiter, checkAttendanceMarkGuard, asyncHandler(async (req, res, next) => {
   try {
     const isBatch = Array.isArray(req.body.records);
     const rawRecords = isBatch ? req.body.records : [req.body];
@@ -1096,13 +1190,16 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), attendanceMark
         });
       }
 
-      // Verify max attendance backdate limit
+      // Verify max attendance backdate limit (honors lock_extended flag on matching ClassSession; F5)
       const maxBackdate = attSettings.maxAttendanceBackdateDays !== undefined ? Number(attSettings.maxAttendanceBackdateDays) : 3;
       if (diffDays > maxBackdate) {
-        return res.status(403).json({
-          error: `Attendance marking for dates older than ${maxBackdate} day(s) is locked by administrator.`,
-          backdateLocked: true
-        });
+        const extended = await hasActiveLockExtension(classIdInput, dateInput, periodNumInput);
+        if (!extended) {
+          return res.status(403).json({
+            error: `Attendance marking for dates older than ${maxBackdate} day(s) is locked by administrator.`,
+            backdateLocked: true
+          });
+        }
       }
 
       // Verify required period remark or topic
@@ -1303,12 +1400,28 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), attendanceMark
       ? 'admin'
       : (req.body.isSubstitution ? 'substitution' : 'direct');
 
+    let currentVerNum = sessionDoc?.timetableVersion || null;
+    let currentProdVerId = sessionDoc?.productionVersionId || null;
+    if (!currentProdVerId) {
+      try {
+        const { getTimetable } = require('../services/timetableEffective');
+        const currentTt = await getTimetable(targetClassId, dateInput);
+        currentVerNum = currentTt?.headVersion || 1;
+        currentProdVerId = currentTt?.headTrackId ? `${currentTt.headTrackId}_v${currentVerNum}` : `v${currentVerNum}`;
+      } catch (_) {
+        currentVerNum = 1;
+        currentProdVerId = 'v1';
+      }
+    }
+
     const periodObj = {
       periodNumber: periodNumInput,
       periodNumbers: targetPeriodNumbers,
       sessionId: sessionDoc ? sessionDoc._id : null,
       slotKey: sessionDoc ? (sessionDoc.slotKey || '') : '',
       timetableTrackId: sessionDoc?.timetableTrackId || '',
+      timetableVersion: currentVerNum,
+      productionVersionId: currentProdVerId,
       scheduledTeacherTrackId: sessionDoc?.scheduledTeacher?.trackId || '',
       subjectTrackId: targetSubjectTrackId,
       teacherTrackId,
@@ -1378,6 +1491,8 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), attendanceMark
         {
           $set: {
             'periods.$[elem]': periodObj,
+            productionVersionId: currentProdVerId,
+            timetableVersion: currentVerNum,
             updatedAt: new Date()
           }
         },
@@ -1410,10 +1525,16 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), attendanceMark
               departmentCode,
               date: sessionDate,
               isFinalized: false,
+              productionVersionId: currentProdVerId,
+              timetableVersion: currentVerNum,
               createdAt: new Date()
             },
             $push: { periods: periodObj },
-            $set: { updatedAt: new Date() }
+            $set: {
+              productionVersionId: currentProdVerId,
+              timetableVersion: currentVerNum,
+              updatedAt: new Date()
+            }
           },
           { upsert: true, returnDocument: 'after' }
         );
@@ -1705,13 +1826,20 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), attendanceMark
     res.status(201).json({ ok: true, classAttendanceId: classAttDoc._id, savedCount: formattedRecords.length });
   } catch (err) {
     console.error('Error saving attendance:', err);
-    res.status(400).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Bulk delete all attendance (admin only)
-router.delete('/all', authMiddleware, requirePage('control', 'delete', { tab: 'data' }), attendanceClearLimiter, async (req, res) => {
+router.delete('/all', authMiddleware, requirePage('control', 'delete', { tab: 'data' }), validate(S['DELETE /all']), attendanceClearLimiter, async (req, res) => {
   try {
+    if (!isSudoAdmin(req.user) && req.scope?.type !== 'institution') {
+      return res.status(403).json({ error: 'Access denied: Institution-wide scope or Sudo Admin required' });
+    }
+    const authCheck = await verifyDestructiveAuth(req);
+    if (!authCheck.ok) {
+      return res.status(403).json({ error: authCheck.error });
+    }
     const res1 = await M.ClassAttendance.deleteMany({});
     const res2 = await M.StudentAttendance.deleteMany({});
     await countService.setCount('attendanceRecords', 0).catch(() => {});
@@ -1732,8 +1860,15 @@ router.delete('/all', authMiddleware, requirePage('control', 'delete', { tab: 'd
 });
 
 // Delete attendance records within a date range (inclusive)
-router.delete('/clear', authMiddleware, requirePage('control', 'delete', { tab: 'data' }), attendanceClearLimiter, async (req, res) => {
+router.delete('/clear', authMiddleware, requirePage('control', 'delete', { tab: 'data' }), validate(S['DELETE /clear']), attendanceClearLimiter, async (req, res) => {
   try {
+    if (!isSudoAdmin(req.user) && req.scope?.type !== 'institution') {
+      return res.status(403).json({ error: 'Access denied: Institution-wide scope or Sudo Admin required' });
+    }
+    const authCheck = await verifyDestructiveAuth(req);
+    if (!authCheck.ok) {
+      return res.status(403).json({ error: authCheck.error });
+    }
     const { from, to } = req.body;
     if (!from || !to) return res.status(400).json({ error: 'from and to dates are required' });
     const start = getStartOfInstitutionDaySync(from);
@@ -1759,7 +1894,7 @@ router.delete('/clear', authMiddleware, requirePage('control', 'delete', { tab: 
 });
 
 // PUT /api/attendance/:id — Update individual attendance record status or remarks
-router.put('/:id', authMiddleware, requireRole('teacher', 'admin'), attendanceUpdateIpLimiter, attendanceUpdateLimiter, async (req, res) => {
+router.put('/:id', authMiddleware, requireRole('teacher', 'admin'), validate(S['PUT /:id']), attendanceUpdateIpLimiter, attendanceUpdateLimiter, checkAttendanceMarkGuard, async (req, res) => {
   try {
     const rawId = req.params.id;
     let docId = rawId;
@@ -1784,45 +1919,46 @@ router.put('/:id', authMiddleware, requireRole('teacher', 'admin'), attendanceUp
 
     const { status, remarks, studentTrackId } = req.body || {};
     let targetRecord = null;
+    let targetPeriod = null;
+    let targetPIdx = 0;
 
     if (pIdx !== null && rIdx !== null && !isNaN(pIdx) && !isNaN(rIdx) && doc.periods?.[pIdx]?.records?.[rIdx]) {
-      targetRecord = doc.periods[pIdx].records[rIdx];
+      targetPeriod = doc.periods[pIdx];
+      targetRecord = targetPeriod.records[rIdx];
+      targetPIdx = pIdx;
     } else if (studentTrackId && Array.isArray(doc.periods)) {
-      for (const p of doc.periods) {
+      for (let i = 0; i < doc.periods.length; i++) {
+        const p = doc.periods[i];
         const found = (p.records || []).find(r => r.studentTrackId === studentTrackId);
         if (found) {
+          targetPeriod = p;
           targetRecord = found;
+          targetPIdx = i;
           break;
         }
       }
     }
 
-    if (!targetRecord) {
+    if (!targetRecord || !targetPeriod) {
       return res.status(404).json({ error: 'Student attendance record not found in session' });
     }
 
-    if (status) {
-      const s = String(status).toUpperCase();
-      if (['PRESENT', 'P'].includes(s)) targetRecord.status = 'P';
-      else if (['ABSENT', 'A'].includes(s)) targetRecord.status = 'A';
-      else if (['OD'].includes(s)) targetRecord.status = 'OD';
-      else if (['LEAVE', 'L'].includes(s)) targetRecord.status = 'LEAVE';
-    }
-
-    if (remarks !== undefined) {
-      targetRecord.remarks = sanitizeToString(remarks);
-    }
-
-    await doc.save();
-
-    await logAction({
-      req,
-      user: req.user,
-      action: 'attendance-update',
-      details: `Updated attendance record in session ${docId} for student ${studentTrackId || targetRecord.studentTrackId || 'unknown'}: status=${targetRecord.status}`,
-      category: 'attendance',
-      module: 'attendance'
+    const editRes = await authorizeAndApplyRecordEdit(req, doc, targetPeriod, targetRecord, {
+      status,
+      remarks,
+      pIdx: targetPIdx,
+      statusNormalizer: (val) => {
+        const s = String(val).toUpperCase();
+        if (['PRESENT', 'P'].includes(s)) return 'P';
+        if (['ABSENT', 'A', 'AB'].includes(s)) return 'A';
+        if (s === 'OD') return 'OD';
+        if (['LEAVE', 'L'].includes(s)) return 'LEAVE';
+        return normalizeStatus(val);
+      }
     });
+    if (!editRes.ok) {
+      return res.status(editRes.status).json({ error: editRes.error });
+    }
 
     return res.json({ ok: true, message: 'Attendance record updated successfully' });
   } catch (err) {
@@ -1831,10 +1967,15 @@ router.put('/:id', authMiddleware, requireRole('teacher', 'admin'), attendanceUp
 });
 
 // Delete single session/record
-router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'reports' }), async (req, res) => {
+router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'reports' }), validate(S['DELETE /:id']), async (req, res) => {
   try {
     const att = await M.ClassAttendance.findById(req.params.id).lean();
     if (att) {
+      const classDoc = att.classId ? await M.Class.findById(att.classId).select('deptId deptName').lean() : null;
+      const targetDept = att.deptId || classDoc?.deptId || att.department || classDoc?.deptName;
+      if (!assertInScope(req, targetDept)) {
+        return res.status(403).json({ error: 'Access denied: Attendance session is outside your department scope' });
+      }
       await M.UndoLog.create({
         collectionName: 'attendance',
         label: `Attendance Session: ${att.className || att.classId || 'Class'} (${att.date ? new Date(att.date).toLocaleDateString('en-IN') : 'Date'}) - Period ${att.period || ''}`,
@@ -1844,12 +1985,24 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'rep
       }).catch(err => console.warn('[UndoLog Error]:', err.message));
       await M.ClassAttendance.findByIdAndDelete(req.params.id);
       await countService.modifyCount('attendanceRecords', -1).catch(() => {});
+      await logAction(
+        req.user.trackId || req.user._id,
+        req.user.name || req.user.username,
+        req.user.role,
+        'Attendance Session Deleted',
+        `Deleted attendance session ${att._id} for class ${att.className || att.classId || 'Class'}`,
+        'attendance',
+        'warning',
+        req.ip,
+        req.user.sessionId,
+        { module: 'attendance', subType: 'session-delete', attendanceId: String(att._id), classId: att.classId }
+      );
     }
     res.json({ deleted: true });
   } catch (e) { return sendError(res, e, 500, 'Failed to process attendance request'); }
 });
 
-router.get('/unmarked-teachers', authMiddleware, requirePage('admin', 'view', { tab: 'reports' }), async (req, res) => {
+router.get('/unmarked-teachers', authMiddleware, requirePage('admin', 'view', { tab: 'reports' }), validate(S['GET /unmarked-teachers']), async (req, res) => {
   try {
     const todayStr = await todayInInstitutionTz();
     const [tY, tM, tD] = todayStr.split('-').map(Number);
@@ -1890,212 +2043,7 @@ router.get('/unmarked-teachers', authMiddleware, requirePage('admin', 'view', { 
 });
 
 // POST /api/attendance/passcode - Live Session Passcode Attendance Marking (N16, C15, C16, L3, L4)
-router.post('/passcode', authMiddleware, async (req, res) => {
-  if (req.user.role !== 'student') {
-    return res.status(403).json({ error: 'Students only' });
-  }
-
-  const { sessionId, passcode, deviceId, deviceProof, latitude, longitude, accuracy } = req.body;
-  const cleanSessionId = String(sessionId || '').trim();
-  const cleanPasscode = String(passcode || '').trim();
-  const effectiveDeviceId = String(deviceId || deviceProof?.installId || '').trim();
-
-  if (!cleanSessionId || cleanSessionId.length > 50) {
-    return res.status(400).json({ error: 'Valid session ID required' });
-  }
-  if (!cleanPasscode || cleanPasscode.length > 50) {
-    return res.status(400).json({ error: 'Valid passcode required' });
-  }
-
-  try {
-    let student = null;
-    if (req.user.trackId) student = await M.Student.findOne({ trackId: req.user.trackId });
-    if (!student && req.user.username) student = await M.Student.findOne({ username: req.user.username });
-    if (!student && req.user._id) student = await M.Student.findById(req.user._id);
-    if (!student) return res.status(404).json({ error: 'Student profile not found' });
-
-    const session = await M.LiveSession.findById(cleanSessionId);
-    if (!session || !session.active || session.expiresAt < new Date()) {
-      return res.status(400).json({ error: 'Session is no longer active' });
-    }
-
-    if (session.attendanceMode !== 'code') {
-      return res.status(400).json({ error: 'This session does not accept passcode submissions. Please scan the live QR code.' });
-    }
-
-    // N16, L3: Server-side enrollment verification
-    const studentClassId = student.classId || student.class;
-    const sessionClassId = String(session.classId);
-    let isEnrolled = studentClassId && (
-      String(studentClassId) === sessionClassId ||
-      (student.class && String(student.class) === sessionClassId)
-    );
-    if (!isEnrolled && studentClassId) {
-      const cls = await M.Class.findOne({
-        $or: [
-          ...(mongoose.isValidObjectId(studentClassId) ? [{ _id: studentClassId }] : []),
-          { classTrackId: studentClassId },
-          { name: studentClassId }
-        ]
-      }).lean();
-      if (cls && (String(cls._id) === sessionClassId || cls.classTrackId === sessionClassId)) {
-        isEnrolled = true;
-      }
-    }
-    if (!isEnrolled) {
-      return res.status(403).json({ error: 'You are not enrolled in the class for this attendance session.' });
-    }
-
-    // C16: Idempotency Key Check
-    const idempotencyKey = String(req.body.idempotencyKey || req.headers['idempotency-key'] || '').trim();
-    if (idempotencyKey) {
-      const existingByKey = session.markedStudents.find(st => st.idempotencyKey === idempotencyKey);
-      if (existingByKey) {
-        return res.json({
-          success: true,
-          message: 'Attendance already marked (idempotent retry).',
-          alreadyMarked: true,
-          status: existingByKey.status,
-          security: existingByKey.security
-        });
-      }
-    }
-
-    // L3: Campus Wi-Fi / IP restriction (empty list must not allow everyone)
-    const { isCampusIpAllowed } = require('../utils/network');
-    const settings = await M.Settings.findOne({ key: 'college_ips' }).lean();
-    const allowedIps = settings ? settings.value : [];
-    if (!isCampusIpAllowed(req.ip, allowedIps)) {
-      return res.status(403).json({ error: 'Must connect via College Wi-Fi network' });
-    }
-
-    // Passcode validation
-    if (!session.passcode || session.passcode !== cleanPasscode) {
-      return res.status(400).json({ error: 'Incorrect Passcode' });
-    }
-
-    // Check duplicate
-    const alreadyMarked = session.markedStudents.some(st => String(st.studentId) === String(student._id));
-    if (alreadyMarked) return res.json({ success: true, message: 'Already marked', alreadyMarked: true });
-
-    // Location verification on server (N16, L4): remove hardcoded bypasses
-    const attSettingsDoc = await M.Settings.findOne({ key: 'attendance' }).lean();
-    const attSettings = attSettingsDoc?.value || {};
-    const enforceGeofence = attSettings.enforceAttendanceGeofence !== false;
-    const maxRadiusM = Number(session.maxRadiusMeters) || Number(attSettings.classroomRadiusM) || 200;
-    const maxAccuracyM = Number(attSettings.attendanceMaxAccuracyM) || 150;
-
-    let isClassroomRadiusOk = true;
-    let isLocationOk = true;
-
-    const latNum = latitude !== undefined && latitude !== null ? Number(latitude) : null;
-    const lonNum = longitude !== undefined && longitude !== null ? Number(longitude) : null;
-    const accNum = accuracy !== undefined && accuracy !== null ? Number(accuracy) : null;
-
-    if (enforceGeofence) {
-      if (latNum === null || lonNum === null || isNaN(latNum) || isNaN(lonNum)) {
-        isLocationOk = false;
-        isClassroomRadiusOk = false;
-      } else if (accNum !== null && !isNaN(accNum) && accNum > maxAccuracyM) {
-        isLocationOk = false;
-        isClassroomRadiusOk = false;
-      } else if (session.latitude !== null && session.latitude !== undefined && session.longitude !== null && session.longitude !== undefined) {
-        const R = 6371000;
-        const dLat = (Number(session.latitude) - latNum) * Math.PI / 180;
-        const dLon = (Number(session.longitude) - lonNum) * Math.PI / 180;
-        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-          Math.cos(latNum * Math.PI / 180) * Math.cos(Number(session.latitude) * Math.PI / 180) *
-          Math.sin(dLon / 2) * Math.sin(dLon / 2);
-        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        const dist = R * c;
-        if (dist > maxRadiusM) {
-          isClassroomRadiusOk = false;
-          isLocationOk = false;
-        }
-      }
-    }
-
-    const { evaluateDeviceTrust } = require('../utils/deviceTrust');
-    const trustEval = await evaluateDeviceTrust({
-      student,
-      deviceProof: req.body.deviceProof,
-      payload: { sessionId: session.trackId || String(session._id), passcode: cleanPasscode },
-      location: {
-        latitude: latNum !== null ? latNum : undefined,
-        longitude: lonNum !== null ? lonNum : undefined,
-        accuracy: accNum !== null ? accNum : undefined,
-        isClassroomRadiusOk,
-        locationOk: isLocationOk
-      },
-      ip: req.ip,
-      deviceId: effectiveDeviceId
-    });
-
-    if (!trustEval.allowed) {
-      return res.status(403).json({
-        error: trustEval.error,
-        code: trustEval.code,
-        trustScore: trustEval.trustScore,
-        isLocked: trustEval.isLocked
-      });
-    }
-
-    const markStatus = trustEval.requiresTeacherVerification ? 'pending' : 'completed';
-
-    // C15, N16: Atomic write with $ne check
-    const markRecord = {
-      studentId: student._id,
-      regNo: student.registerNo || student.regNo || '',
-      time: new Date(),
-      ip: req.ip,
-      deviceId: effectiveDeviceId,
-      source: 'passcode',
-      status: markStatus,
-      idempotencyKey: idempotencyKey || undefined,
-      security: trustEval.security
-    };
-
-    const updateFilter = {
-      _id: session._id,
-      active: true,
-      'markedStudents.studentId': { $ne: student._id }
-    };
-    if (idempotencyKey) {
-      updateFilter['markedStudents.idempotencyKey'] = { $ne: idempotencyKey };
-    }
-
-    const updateResult = await M.LiveSession.updateOne(
-      updateFilter,
-      { $push: { markedStudents: markRecord } }
-    );
-
-    if (updateResult.matchedCount === 0 || updateResult.modifiedCount === 0) {
-      const freshSession = await M.LiveSession.findById(session._id).lean();
-      if (freshSession) {
-        const alreadyMarkedNow = freshSession.markedStudents.some(
-          st => String(st.studentId) === String(student._id) || (idempotencyKey && st.idempotencyKey === idempotencyKey)
-        );
-        if (alreadyMarkedNow) {
-          return res.json({ success: true, message: 'Already marked', alreadyMarked: true });
-        }
-      }
-      return res.status(409).json({ error: 'Failed to record attendance. Session may be inactive or already marked.' });
-    }
-
-    return res.json({
-      success: true,
-      status: markStatus,
-      pendingVerification: trustEval.requiresTeacherVerification,
-      requiresTeacherVerification: trustEval.requiresTeacherVerification,
-      riskLevel: trustEval.security.riskLevelAtMark,
-      message: trustEval.requiresTeacherVerification
-        ? 'Attendance recorded and pending teacher verification.'
-        : 'Attendance successfully marked!',
-      security: trustEval.security
-    });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
+// POST /api/attendance/passcode - Delegate to shared live-session passcode marking handler (M4)
+router.post('/passcode', authMiddleware, checkLiveSessionGuard, validate(S['POST /passcode']), liveSessionMarkIpLimiter, liveSessionMarkLimiter, asyncHandler(markLiveAttendanceByPasscode));
 
 module.exports = router;

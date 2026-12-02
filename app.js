@@ -1,0 +1,379 @@
+'use strict';
+
+/**
+ * app.js
+ * Core Express Application Construction & Middleware Pipeline
+ * Exported for testing with supertest and instantiated by server.js.
+ */
+
+require('dotenv').config();
+const express = require('express');
+const mongoose = require('mongoose');
+const helmet = require('helmet');
+const cors = require('cors');
+const crypto = require('crypto');
+const zlib = require('zlib');
+const path = require('path');
+const fs = require('fs');
+const compression = require('compression');
+const cfg = require('./config');
+
+// In non-test environments or when explicitly requested in tests, connect to DB
+if (process.env.NODE_ENV !== 'test' || process.env.CONNECT_DB === 'true') {
+  require('./config/db');
+  require('./utils/serverState');
+}
+
+const app = express();
+
+// Prevent NoSQL query-operator injection from nested query parameters (Checklist N10)
+app.set('query parser', 'simple');
+
+// Test-only mock user injector (L12: requires explicit second opt-in flag in addition to NODE_ENV=test)
+if (process.env.NODE_ENV === 'test' && process.env.ALLOW_TEST_USER_HEADER === 'true') {
+  app.use((req, res, next) => {
+    if (req.headers['x-test-user']) {
+      try {
+        req.user = JSON.parse(req.headers['x-test-user']);
+      } catch (_) {}
+    }
+    next();
+  });
+}
+
+// Trust reverse proxy if explicitly enabled, running on Railway, or in production (unless explicitly false)
+const isBehindProxy = process.env.TRUST_PROXY === 'true' ||
+  Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+  Boolean(process.env.RAILWAY_STATIC_URL) ||
+  (cfg.NODE_ENV === 'production' && process.env.TRUST_PROXY !== 'false');
+
+if (isBehindProxy) {
+  app.set('trust proxy', 1);
+} else {
+  app.set('trust proxy', false);
+}
+
+// Nonce generation middleware for Content Security Policy
+app.use((req, res, next) => {
+  res.locals.cspNonce = crypto.randomBytes(16).toString('base64');
+  next();
+});
+
+function safeWsOriginForReq(proto) {
+  return (req) => {
+    const rawHost = req && typeof req.get === 'function' ? String(req.get('host') || '').trim() : '';
+    if (!rawHost || !/^[A-Za-z0-9.\-:]+$/.test(rawHost)) return "'self'";
+    return `${proto}://${rawHost}`;
+  };
+}
+
+// Configure global application middleware (M22: pinned CDN paths & restricted connect-src without ws:/wss: wildcards)
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc:    ["'self'"],
+      scriptSrc:     ["'self'", (req, res) => `'nonce-${res.locals.cspNonce}'`, "'unsafe-inline'", "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/", "https://unpkg.com/qrcode-generator@1.4.4/", "https://unpkg.com/leaflet@1.9.4/"],
+      scriptSrcElem: ["'self'", (req, res) => `'nonce-${res.locals.cspNonce}'`, "'unsafe-inline'", "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/", "https://unpkg.com/qrcode-generator@1.4.4/", "https://unpkg.com/leaflet@1.9.4/"],
+      scriptSrcAttr: ["'unsafe-inline'"],
+      styleSrc:      ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://unpkg.com/leaflet@1.9.4/"],
+      styleSrcElem:  ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://unpkg.com/leaflet@1.9.4/"],
+      styleSrcAttr:  ["'unsafe-inline'"],
+      fontSrc:       ["'self'", "https://fonts.gstatic.com", "data:"],
+      imgSrc:        ["'self'", "data:", "blob:", "http://localhost:*", "http://127.0.0.1:*", "https://*.tile.openstreetmap.org", "https://*.basemaps.cartocdn.com", "https://server.arcgisonline.com", "https://unpkg.com/leaflet@1.9.4/"],
+      connectSrc:    ["'self'", "http://localhost:*", "http://127.0.0.1:*", "ws://localhost:*", "wss://localhost:*", "ws://127.0.0.1:*", "wss://127.0.0.1:*", safeWsOriginForReq('wss'), safeWsOriginForReq('ws'), "https://*.tile.openstreetmap.org", "https://*.basemaps.cartocdn.com", "https://server.arcgisonline.com"],
+      upgradeInsecureRequests: null,
+    },
+  },
+  crossOriginResourcePolicy: { policy: "cross-origin" },
+}));
+
+// S7 / M22: Tighten CSP for migrated portals
+const { pageFor, isStrictCspPath, assetRedirect } = require('./utils/pageRoutes');
+app.use((req, res, next) => {
+  // Every student address (/student, /student/att, /student/req/od ...) and QR attendance (URL plan Task 2)
+  if (isStrictCspPath(req.path)) {
+    const nonce = res.locals.cspNonce;
+    const rawHost = typeof req.get === 'function' ? String(req.get('host') || '').trim() : '';
+    const sameHostWs = (rawHost && /^[A-Za-z0-9.\-:]+$/.test(rawHost)) ? `wss://${rawHost} ws://${rawHost}` : '';
+    res.setHeader('Content-Security-Policy', [
+      "default-src 'self'",
+      `script-src 'self' 'nonce-${nonce}'`,
+      `script-src-elem 'self' 'nonce-${nonce}'`,
+      "script-src-attr 'none'",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "style-src-attr 'unsafe-inline'",
+      "font-src 'self' https://fonts.gstatic.com data:",
+      "img-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com",
+      `connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* wss://localhost:* ws://127.0.0.1:* wss://127.0.0.1:* ${sameHostWs} https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com`.replace(/\s+/g, ' ')
+    ].join('; '));
+  }
+  next();
+});
+
+app.use(cors({ origin: cfg.CORS_ORIGIN, credentials: true }));
+
+const { normalizeRequestId, headerRulesMiddleware } = require('./middleware/headerRules');
+
+// Attach unique request ID for distributed tracing and secure error reporting
+app.use((req, res, next) => {
+  req.id = normalizeRequestId(req.headers['x-request-id']);
+  res.setHeader('X-Request-Id', req.id);
+  next();
+});
+app.use(headerRulesMiddleware);
+
+// JSON body parsing with 1MB limit and malformed JSON handler
+app.use(express.json({ limit: '1mb' }));
+app.use((err, req, res, next) => {
+  if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+    return res.status(400).json({ error: 'Malformed JSON payload' });
+  }
+  next(err);
+});
+
+// Global input guard (IV0-T1: operator refusal, prototype keys, depth & query checks)
+const inputGuard = require('./middleware/inputGuard');
+app.use(inputGuard);
+
+const APP_VERSION = require('./package.json').version || '1.0.0';
+
+// Public Health & Operational Probes (Checklist R4)
+app.get('/healthz', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({ ok: true, status: 'ok', uptime: process.uptime(), timestamp: new Date().toISOString() });
+});
+
+app.get('/readyz', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const isConnected = mongoose.connection && mongoose.connection.readyState === 1;
+  if (!isConnected) {
+    return res.status(503).json({ ok: false, status: 'not_ready', db: 'disconnected' });
+  }
+  res.status(200).json({ ok: true, status: 'ready', db: 'connected', version: APP_VERSION });
+});
+
+const globalBuildVersion = `${APP_VERSION}-${Date.now().toString(36)}`;
+const htmlCache = new Map();
+
+function stampUrl(url) {
+  if (!url || typeof url !== 'string') return url;
+  if (/^(?:https?:)?\/\//i.test(url) || url.startsWith('data:') || url.startsWith('#')) {
+    return url;
+  }
+  const cleanUrl = url.split('?')[0].split('#')[0];
+  if (!/\.(?:js|css|svg|png|jpg|jpeg|ico|webp)$/i.test(cleanUrl)) {
+    return url;
+  }
+  const relPath = cleanUrl.replace(/^\/+/, '');
+  const absPath = path.join(__dirname, 'public', relPath);
+  let v = globalBuildVersion;
+  try {
+    const stat = fs.statSync(absPath);
+    v = Math.floor(stat.mtimeMs).toString(36);
+  } catch (_) {}
+  return `${cleanUrl}?v=${v}`;
+}
+
+function stampHtmlAssets(html) {
+  return html
+    .replace(/(<script\b[^>]*\bsrc=["'])([^"']+)(["'][^>]*>)/gi, (match, prefix, src, suffix) => {
+      return `${prefix}${stampUrl(src)}${suffix}`;
+    })
+    .replace(/(<link\b[^>]*\bhref=["'])([^"']+)(["'][^>]*>)/gi, (match, prefix, href, suffix) => {
+      return `${prefix}${stampUrl(href)}${suffix}`;
+    });
+}
+
+function serveStampedHtml(filePath, res) {
+  try {
+    const isProd = cfg.NODE_ENV === 'production';
+    const stat = fs.statSync(filePath);
+    const cached = htmlCache.get(filePath);
+    if (isProd && cached && cached.mtimeMs === stat.mtimeMs) {
+      return res.type('html').send(cached.content);
+    }
+    let html = fs.readFileSync(filePath, 'utf8');
+    html = stampHtmlAssets(html);
+    if (isProd) {
+      htmlCache.set(filePath, { mtimeMs: stat.mtimeMs, content: html });
+    }
+    return res.type('html').send(html);
+  } catch (err) {
+    return res.status(404).send('Not Found');
+  }
+}
+
+// Intercept HTML page requests to dynamically stamp asset URLs for cache busting
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  let relPath = req.path;
+  if (relPath === '/') relPath = '/index.html';
+  if (relPath.endsWith('.html')) {
+    const safePath = path.normalize(relPath).replace(/^(\.\.[\/\\])+/, '');
+    const fullPath = path.join(__dirname, 'public', safePath);
+    if (fs.existsSync(fullPath)) {
+      return serveStampedHtml(fullPath, res);
+    }
+  }
+  next();
+});
+
+// In-Memory Gzip Cache for High-Traffic Static Assets in Low-Bandwidth Networks
+const staticGzipCache = new Map();
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const p = req.path;
+  if (!/\.(?:js|css|svg)$/i.test(p)) return next();
+  const enc = req.headers['accept-encoding'] || '';
+  if (!enc.includes('gzip')) return next();
+
+  const safePath = path.normalize(p).replace(/^(\.\.[\/\\])+/, '');
+  const fullPath = path.join(__dirname, 'public', safePath);
+  if (!fs.existsSync(fullPath)) return next();
+
+  try {
+    const stat = fs.statSync(fullPath);
+    if (stat.size < 1024) return next();
+
+    const ct = p.endsWith('.js') ? 'application/javascript; charset=utf-8' : (p.endsWith('.css') ? 'text/css; charset=utf-8' : 'image/svg+xml');
+    const cached = staticGzipCache.get(fullPath);
+    if (cached && cached.mtimeMs === stat.mtimeMs) {
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(cached.buffer);
+    }
+
+    const raw = fs.readFileSync(fullPath);
+    zlib.gzip(raw, (err, gzipped) => {
+      if (err || !gzipped) return next();
+      staticGzipCache.set(fullPath, { mtimeMs: stat.mtimeMs, buffer: gzipped });
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(gzipped);
+    });
+  } catch (_) {
+    next();
+  }
+});
+
+app.use(compression());
+
+// Immutable caching middleware for version-fingerprinted assets (static only, Checklist N19)
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api') && req.query && req.query.v) {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  }
+  next();
+});
+
+// Backward compatibility route for legacy timetable service worker registrations
+app.get('/tt-sw.js', (req, res) => {
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.sendFile(path.resolve(__dirname, 'public/js/tt-sw.js'));
+});
+
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+    if (filePath.endsWith('tt-sw.js')) {
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
+  },
+  maxAge: cfg.NODE_ENV === 'production' ? '1d' : 3600000,
+  etag: true,
+  lastModified: true
+}));
+
+// A file or page asked for relative to a portal address (/admin/dept/css/x.css, /timetable/grid/a/index.html)
+// is sent to its real address. Before /timetable, whose mount would otherwise answer it with the page.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const to = assetRedirect(req.path);
+  return to ? res.redirect(301, to) : next();
+});
+
+const { writeIpCeilingLimiter } = require('./middleware/rateLimiter');
+
+// Prevent authenticated API responses from being publicly cached (Checklist N19, M8)
+function setNoStoreHeaders(req, res, next) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+}
+
+// M7: Apply high IP ceiling pre-auth so campus NAT bursts aren't throttled; strict per-user writeRateLimiter runs inside authMiddleware
+app.use('/api', writeIpCeilingLimiter, setNoStoreHeaders, require('./routes/index'));
+
+// Forward direct /timetable API requests to index router with write limiter + no-store, or serve timetable shell for HTML navigation (P3-T9, SHR-9, M8)
+app.use('/timetable', (req, res, next) => {
+  if (req.accepts('html') && (req.method === 'GET' || req.method === 'HEAD') && !req.url.startsWith('/api') && !req.headers['x-requested-with']) {
+    return serveStampedHtml(path.join(__dirname, 'public', 'timetable.html'), res);
+  }
+  writeIpCeilingLimiter(req, res, (limitErr) => {
+    if (limitErr) return next(limitErr);
+    setNoStoreHeaders(req, res, () => {
+      req.url = '/timetable' + req.url;
+      require('./routes/index')(req, res, next);
+    });
+  });
+});
+
+// Helper to identify non-fatal transient Mongo/Mongoose network or buffering errors (B12)
+function isTransientMongoError(err) {
+  if (!err) return false;
+  const msg = String(err.message || '');
+  return err.name === 'MongoServerSelectionError' ||
+    err.name === 'MongoNetworkError' ||
+    err.name === 'MongoNetworkTimeoutError' ||
+    err.name === 'MongooseError' ||
+    /buffering timed out|topology was destroyed|ECONNRESET|ETIMEDOUT/i.test(msg) ||
+    err.code === 'ECONNRESET' ||
+    err.code === 'ETIMEDOUT';
+}
+
+// Process-level handling: log and exit on unhandled rejections / uncaught exceptions (except transient Mongo drops)
+process.on('unhandledRejection', (reason) => {
+  console.error('[Muster Unhandled Rejection]:', reason);
+  if (isTransientMongoError(reason)) {
+    return;
+  }
+  process.exit(1);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Muster Uncaught Exception]:', err);
+  if (isTransientMongoError(err)) {
+    return;
+  }
+  process.exit(1);
+});
+
+// QR Attendance entry point (attendance page only; its address never changes)
+app.get('/attendance', (req, res) => {
+  serveStampedHtml(path.join(__dirname, 'public', 'attendance.html'), res);
+});
+
+// Portal pages by address (URL plan Task 2): /admin, /admin/dept/q7m4x2k, /hod/att/daily, /student/req/od ...
+// The registry is public/js/shared/route.shared.js. Registered after /api, static files and /timetable.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const page = pageFor(req.path);
+  if (!page) return next();
+  return serveStampedHtml(path.join(__dirname, 'public', page), res);
+});
+
+// Global Express error handler (N15, C5, S13, B11)
+const errorHandler = require('./middleware/errorHandler');
+app.use(errorHandler);
+
+module.exports = app;

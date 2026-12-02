@@ -343,6 +343,9 @@ document.addEventListener('DOMContentLoaded', function () {
     // Reject absolute URLs, scheme-relative URLs, backslashes, and script URIs
     if (/^(?:[a-z]+:|\/\/|\\)/i.test(trimmed)) return null;
     if (/^(?:javascript|data|vbscript):/i.test(trimmed)) return null;
+    // New-form address (/hod/attendance/daily?pop=...): rebuilt from its parsed parts, so it can only be a
+    // same-site portal path (URL plan Task 3). Anything else starting with '/' is refused.
+    if (trimmed.charAt(0) === '/') return window.MusterRoute ? window.MusterRoute.safeReturn(trimmed) : null;
 
     var allowedPages = [
       'attendance.html',
@@ -445,12 +448,12 @@ document.addEventListener('DOMContentLoaded', function () {
           var sid = params.get('sid') || '';
           var qid = params.get('qid') || '';
           var t = params.get('t') || btoa(String(Date.now()));
-          window.location.href = 'attendance.html?sid=' + encodeURIComponent(sid) + '&qid=' + encodeURIComponent(qid) + '&t=' + encodeURIComponent(t);
-        } else if (returnUrl && returnUrl.indexOf('admin') === -1 && returnUrl.indexOf('teacher') === -1) {
+          window.location.href = '/attendance.html?sid=' + encodeURIComponent(sid) + '&qid=' + encodeURIComponent(qid) + '&t=' + encodeURIComponent(t);
+        } else if (returnUrl && !/^\/?(admin|teacher)(\.html|\/|\?|$)/.test(returnUrl)) {
           sessionStorage.removeItem('eams_return_url');
           window.location.href = returnUrl;
         } else {
-          window.location.href = 'student.html';
+          window.location.href = '/student';
         }
       }
     }).catch(function () {});
@@ -524,17 +527,44 @@ function hideMsgToast() {
 
       // Active Broadcast Banner
       if (d.broadcast && d.broadcast.systemBannerActive && d.broadcast.systemBannerMessage) {
+        var bMeta = (typeof MusterBroadcast !== 'undefined')
+          ? MusterBroadcast.getMeta(d.broadcast.systemBannerCategory, d.broadcast.systemBannerLevel)
+          : { key: 'announcement', label: 'Announcement', badge: 'ANNOUNCEMENT', icon: 'bullhorn' };
+        var bTheme = (typeof MusterBroadcast !== 'undefined')
+          ? MusterBroadcast.getBannerTheme(d.broadcast.systemBannerLevel, bMeta.key)
+          : { bg: '#fef3c7', border: '#fde68a', text: '#92400e', pillBg: '#b45309', pillText: '#ffffff' };
+
         var bannerBox = document.getElementById('login-broadcast-banner');
         if (!bannerBox) {
           bannerBox = document.createElement('div');
           bannerBox.id = 'login-broadcast-banner';
-          bannerBox.style.cssText = 'background:#fef3c7;border:1px solid #fde68a;border-radius:10px;padding:10px 14px;font-size:12px;color:#92400e;margin-bottom:14px;display:flex;align-items:center;gap:8px;font-weight:500;';
+          bannerBox.setAttribute('role', 'status');
+          bannerBox.setAttribute('aria-live', 'polite');
           var formBox = document.querySelector('.lc') || document.body;
           if (formBox && formBox.firstChild) {
             formBox.insertBefore(bannerBox, formBox.firstChild);
           }
         }
-        bannerBox.innerHTML = '<span><re-icon icon="bullhorn"></re-icon></span> <span>' + escapeHtml(d.broadcast.systemBannerMessage) + '</span>';
+        bannerBox.style.cssText = 'background:' + bTheme.bg + ';border:1px solid ' + bTheme.border + ';border-radius:10px;padding:10px 14px;font-size:12px;color:' + bTheme.text + ';margin-bottom:14px;display:flex;align-items:center;gap:8px;font-weight:500;flex-wrap:wrap;';
+        while (bannerBox.firstChild) bannerBox.removeChild(bannerBox.firstChild);
+
+        var iconWrap = document.createElement('span');
+        iconWrap.style.cssText = 'display:inline-flex;align-items:center;flex-shrink:0;';
+        var reIco = document.createElement('re-icon');
+        reIco.setAttribute('icon', bMeta.icon);
+        iconWrap.appendChild(reIco);
+
+        var badgeEl = document.createElement('span');
+        badgeEl.textContent = bMeta.badge;
+        badgeEl.style.cssText = 'background:' + bTheme.pillBg + ';color:' + bTheme.pillText + ';font-size:10px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;padding:2px 7px;border-radius:6px;flex-shrink:0;line-height:1.4;';
+
+        var msgEl = document.createElement('span');
+        msgEl.textContent = d.broadcast.systemBannerMessage;
+        msgEl.style.cssText = 'min-width:0;word-break:break-word;line-height:1.45;';
+
+        bannerBox.appendChild(iconWrap);
+        bannerBox.appendChild(badgeEl);
+        bannerBox.appendChild(msgEl);
       }
 
       if (d.institution) {
@@ -543,7 +573,7 @@ function hideMsgToast() {
         }
         // The API falls back to "EAMS" when no institution name is configured;
         // keep the product name "Muster" in that case and show real names as-is.
-        if (d.institution.institutionName && d.institution.institutionName !== 'EAMS') {
+        if (d.institution.institutionName && d.institution.institutionName !== 'EAMS' && d.institution.institutionName !== 'Muster') {
           var lb = document.getElementById('login-inst-name') || document.querySelector('.lb');
           if (lb) lb.textContent = d.institution.institutionName;
         }
@@ -644,7 +674,9 @@ async function doSignIn() {
       locationPayload = {
         latitude: locState.p.coords.latitude,
         longitude: locState.p.coords.longitude,
-        accuracy: locState.p.coords.accuracy,
+        accuracy: (typeof locState.p.coords.accuracy === 'number' && Number.isFinite(locState.p.coords.accuracy))
+          ? Math.max(0, locState.p.coords.accuracy)
+          : null,
         ageMs: Math.max(0, Date.now() - (locState.at || Date.now()))
       };
     } else if (locState.s === 'error') {
@@ -665,6 +697,18 @@ async function doSignIn() {
     locationError: locationErrorPayload
   };
 
+  if (window.DeviceKey && typeof window.DeviceKey.createDeviceProof === 'function') {
+    try {
+      var proof = await window.DeviceKey.createDeviceProof({
+        username: String(usernameInput || '').trim().toLowerCase(),
+        installId: clientDevice.installId
+      });
+      if (proof && proof.signature && proof.ts) {
+        payload.deviceProof = proof;
+      }
+    } catch (_) {}
+  }
+
   try {
     var response = await fetch('/api/auth/login', {
       method: 'POST',
@@ -681,7 +725,7 @@ async function doSignIn() {
 
     if (response.status === 503 || data.maintenance) {
       sessionStorage.setItem('maint_data', JSON.stringify(data));
-      doRedirect('maintenance.html');
+      doRedirect('/maintenance.html');
       return;
     }
 
@@ -729,8 +773,12 @@ async function doSignIn() {
 
     if (!response.ok || data.error) {
       resetSignInUI();
+      var errorMsg = data.error || 'Invalid credentials. Please try again.';
+      if (data.fields && Array.isArray(data.fields) && data.fields.length > 0) {
+        errorMsg = data.fields.map(function (f) { return (f.path ? f.path + ': ' : '') + f.message; }).join('; ');
+      }
       if (errorBox) {
-        errorBox.textContent = data.error || 'Invalid credentials. Please try again.';
+        errorBox.textContent = errorMsg;
         errorBox.style.display = 'block';
       }
       if (pInp) pInp.value = '';
@@ -989,7 +1037,7 @@ function handleLoginResponse(data) {
       sessionStorage.setItem('eams_board_token', data.token);
       sessionStorage.setItem('eams_token', data.token);
     }
-    doRedirect('board.html');
+    doRedirect('/board.html');
     return;
   }
 
@@ -1003,7 +1051,7 @@ function handleLoginResponse(data) {
     sessionStorage.removeItem('eams_verify_return');
     // admin.html and teacher.html don't keep next (open default landing page)
     var cleanReturn = returnUrl.split('?')[0].replace(/^\//, '');
-    if (cleanReturn === 'admin.html' || cleanReturn === 'teacher.html') {
+    if (cleanReturn === 'admin.html' || cleanReturn === 'teacher.html' || cleanReturn === 'admin' || cleanReturn === 'teacher') {
       // Discard and proceed to server redirectTo below
     } else {
       if (verifyReturn && returnUrl.indexOf('timetable') !== -1) {
@@ -1045,7 +1093,7 @@ function handleLoginResponse(data) {
   }
 
   if (data.role === 'student' || (data.user && data.user.role === 'student')) {
-    doRedirect('student.html');
+    doRedirect('/student');
     return;
   }
 
@@ -1057,9 +1105,9 @@ function handleLoginResponse(data) {
   );
 
   if (isAdminTeacher) {
-    doRedirect('selector.html');
+    doRedirect('/home');
   } else {
-    doRedirect('teacher.html');
+    doRedirect('/teacher');
   }
 }
 
@@ -1300,8 +1348,6 @@ function submitBootstrapStep2() {
   var name = (document.getElementById('bw-dept-name')?.value || '').trim();
   var code = (document.getElementById('bw-dept-code')?.value || '').trim().toUpperCase();
   var number = (document.getElementById('bw-dept-num')?.value || '').trim();
-  var courseType = document.getElementById('bw-dept-course')?.value || 'UG';
-  var branch = document.getElementById('bw-dept-branch')?.value || 'B.E';
 
   if (!name) return showBootstrapError('Please enter department name.');
   if (!code) return showBootstrapError('Please enter department code.');
@@ -1313,7 +1359,7 @@ function submitBootstrapStep2() {
   fetch('/api/bootstrap/department', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ name: name, code: code, number: number, courseType: courseType, branch: branch })
+    body: JSON.stringify({ name: name, code: code, number: number })
   })
   .then(function(r) { return r.json(); })
   .then(function(res) {
@@ -1443,7 +1489,9 @@ async function doDevSignIn(username) {
     var devLocation = (locState && locState.s === 'ready' && locState.p) ? {
       latitude: locState.p.coords.latitude,
       longitude: locState.p.coords.longitude,
-      accuracy: locState.p.coords.accuracy,
+      accuracy: (typeof locState.p.coords.accuracy === 'number' && Number.isFinite(locState.p.coords.accuracy))
+        ? Math.max(0, locState.p.coords.accuracy)
+        : null,
       ageMs: Math.max(0, Date.now() - (locState.at || Date.now()))
     } : null;
     var res = await fetch('/api/auth/dev-login', {
@@ -1461,7 +1509,11 @@ async function doDevSignIn(username) {
 
     var data = await res.json();
     if (!res.ok || data.error) {
-      throw new Error(data.error || 'Dev sign-in failed');
+      var devErrorMsg = data.error || 'Dev sign-in failed';
+      if (data.fields && Array.isArray(data.fields) && data.fields.length > 0) {
+        devErrorMsg = data.fields.map(function (f) { return (f.path ? f.path + ': ' : '') + f.message; }).join('; ');
+      }
+      throw new Error(devErrorMsg);
     }
 
     if (activeItem) activeItem.classList.remove('loading');

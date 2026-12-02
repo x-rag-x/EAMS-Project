@@ -5,33 +5,33 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Muster – Sign In</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link
     href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/login.css">
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/login.css">
 </head>
 <body>
 
   <main class="lp">
   <aside class="lp-brand">
     <div class="ll">
-      <img src="assets/logo.png" alt="Muster Logo" class="lg" style="object-fit:contain;border-radius:10px;">
+      <img src="/assets/logo.png" alt="Muster Logo" class="lg" style="object-fit:contain;border-radius:10px;">
       <span class="lb" id="login-inst-name">Muster</span>
     </div>
     <div class="lp-pitch">
       <!-- Typed in by login.page.js; the aria-label carries the full headline for screen readers -->
       <h1 class="lp-headline" aria-label="You're here. That counts."><span id="lp-typed" aria-hidden="true">You're here.<br>That counts.</span><span id="lp-caret" class="lp-caret blink" aria-hidden="true"></span></h1>
-      <p class="lp-lede" id="lp-lede">Sign in to take the roll<br>or check your attendance.</p>
+      <p class="lp-lede" id="lp-lede">Sign in to take the roll or check your attendance.</p>
     </div>
-    <div class="lp-version">Muster 2.5.3</div>
+    <div class="lp-version">Muster 3.0.0</div>
   </aside>
 
   <section class="lp-form">
   <div class="lc">
     <div class="lh" id="login-heading">Sign In</div>
-    <div class="lh-sub" id="login-sub">Use your roll number or staff ID.</div>
+    <div class="lh-sub" id="login-sub">Use your credentials to login</div>
 
     
     <div id="maint-notice"
@@ -44,7 +44,7 @@
     <form id="login-form" onsubmit="event.preventDefault(); doSignIn();" novalidate>
       <div class="lf2">
         <label id="lbl-u" for="lu">Username</label>
-        <input type="text" id="lu" name="username" placeholder="Roll number or staff ID"
+        <input type="text" id="lu" name="username" placeholder="Enter Username"
           autocomplete="username" autofocus required>
       </div>
 
@@ -158,7 +158,7 @@
             <label class="fl">Department Name *</label>
             <input type="text" id="bw-dept-name" class="fc" placeholder="e.g. Computer Science and Engineering">
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
             <div class="fg">
               <label class="fl">Department Code *</label>
               <input type="text" id="bw-dept-code" class="fc" placeholder="e.g. CSE" style="text-transform:uppercase;">
@@ -166,24 +166,6 @@
             <div class="fg">
               <label class="fl">Department Number</label>
               <input type="text" id="bw-dept-num" class="fc" placeholder="e.g. 104">
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
-            <div class="fg">
-              <label class="fl">Course Type</label>
-              <select id="bw-dept-course" class="fc">
-                <option value="UG" selected>UG (Undergraduate)</option>
-                <option value="PG">PG (Postgraduate)</option>
-              </select>
-            </div>
-            <div class="fg">
-              <label class="fl">Branch Degree</label>
-              <select id="bw-dept-branch" class="fc">
-                <option value="B.E" selected>B.E</option>
-                <option value="B.TECH">B.TECH</option>
-                <option value="M.E">M.E</option>
-                <option value="M.TECH">M.TECH</option>
-              </select>
             </div>
           </div>
           <div class="form-actions" style="margin-top:16px;display:flex;justify-content:flex-end;">
@@ -203,7 +185,7 @@
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
             <div class="fg">
               <label class="fl">Employee ID / No</label>
-              <input type="text" id="bw-prof-emp" class="fc" placeholder="e.g. ADM001">
+              <input type="text" id="bw-prof-emp" class="fc" placeholder="e.g. TR-EMP-001">
             </div>
             <div class="fg">
               <label class="fl">Designation</label>
@@ -240,9 +222,12 @@
     </div>
   </div>
 
-  <script src="js/core/escape.js"></script>
-  <script src="js/core/icons.js"></script>
-  <script src="js/core/deviceKey.js"></script>
-  <script src="js/pages/login.page.js"></script>
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/fieldRules.js"></script>
+  <script src="/js/core/escape.js"></script>
+  <script src="/js/core/icons.js"></script>
+  <script src="/js/core/deviceKey.js"></script>
+  <script src="/js/shared/broadcast.shared.js"></script>
+  <script src="/js/pages/login.page.js?v=3.0.0-sb1"></script>
 </body>
 </html>

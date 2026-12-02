@@ -10,9 +10,12 @@
  */
 
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
 const mongoose = require('mongoose');
 const M = require('../models');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/attendanceRecords.schema');
 const { authMiddleware, adminOnly } = require('../middleware/auth');
 const { registryExportLimiter } = require('../utils/rateLimiters');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
@@ -28,6 +31,9 @@ const { resolveClassDaySchedule } = require('../utils/timetableResolver');
 router.use(authMiddleware);
 router.use((req, res, next) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  if (req.user && req.user.role === 'student') {
+    return res.status(403).json({ error: 'Access denied: staff role required' });
+  }
   next();
 });
 
@@ -97,7 +103,7 @@ async function checkAdvisorAccess(user, cls, req) {
  * GET /api/attendance-records/roster/options
  * Cascading selectors: Departments and Classes
  */
-router.get('/roster/options', async (req, res) => {
+router.get('/roster/options', validate(S['GET /roster/options']), asyncHandler(async (req, res, next) => {
   try {
     const qDeptId = sanitizeToString(req.query.deptId);
     const isTeacherPortal = (req.headers && (req.headers['x-portal'] === 'teacher' || req.headers['x-portal'] === 'teacher.html')) ||
@@ -241,15 +247,15 @@ router.get('/roster/options', async (req, res) => {
     });
   } catch (err) {
     console.error('Roster options error:', err);
-    return res.status(500).json({ error: 'Failed to fetch roster options', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * GET /api/attendance-records/roster
  * Day matrix (light) or Period Forensic Details
  */
-router.get('/roster', async (req, res) => {
+router.get('/roster', validate(S['GET /roster']), asyncHandler(async (req, res, next) => {
   try {
     const qClassId = sanitizeToString(req.query.classId);
     const qDate = sanitizeToString(req.query.date);
@@ -875,15 +881,15 @@ router.get('/roster', async (req, res) => {
 
   } catch (err) {
     console.error('Roster fetch error:', err);
-    return res.status(500).json({ error: 'Failed to fetch attendance roster', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * GET /api/attendance-records/roster/student
  * Full-day Student Drawer with Trust Breakdown
  */
-router.get('/roster/student', async (req, res) => {
+router.get('/roster/student', validate(S['GET /roster/student']), asyncHandler(async (req, res, next) => {
   try {
     const qClassId = sanitizeToString(req.query.classId);
     const qDate = sanitizeToString(req.query.date);
@@ -1005,15 +1011,15 @@ router.get('/roster/student', async (req, res) => {
 
   } catch (err) {
     console.error('Student drawer fetch error:', err);
-    return res.status(500).json({ error: 'Failed to fetch student forensic details', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * GET /api/attendance-records/registry
  * Attendance Registry Grid Matrix
  */
-router.get('/registry', async (req, res) => {
+router.get('/registry', validate(S['GET /registry']), asyncHandler(async (req, res, next) => {
   try {
     const classId = sanitizeToString(req.query.classId);
     const from = sanitizeToString(req.query.from);
@@ -1038,15 +1044,15 @@ router.get('/registry', async (req, res) => {
     return res.json({ ok: true, data: matrix });
   } catch (err) {
     console.error('Registry matrix error:', err);
-    return res.status(400).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * GET /api/attendance-records/registry/export
  * Excel (.xlsx) and PDF (.pdf) Registry Exports
  */
-router.get('/registry/export', registryExportLimiter, async (req, res) => {
+router.get('/registry/export', registryExportLimiter, validate(S['GET /registry/export']), asyncHandler(async (req, res, next) => {
   try {
     const classId = sanitizeToString(req.query.classId);
     const from = sanitizeToString(req.query.from);
@@ -1088,8 +1094,8 @@ router.get('/registry/export', registryExportLimiter, async (req, res) => {
 
   } catch (err) {
     console.error('Registry export error:', err);
-    return res.status(400).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

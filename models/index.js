@@ -1,4 +1,5 @@
 const timetableCommitModels = require('./timetableCommit.model');
+const maintenanceWindowModels = require('./maintenanceWindow.model');
 const timetableWorkspaceModels = require('./timetableWorkspace.model');
 const timetablePhase4Models = require('./timetablePhase4.model');
 const userModels = require('./user.model');
@@ -13,6 +14,8 @@ const examModels = require('./exam.model');
 const yearModels = require('./year.model');
 const settingsModels = require('./settings.model');
 const systemModels = require('./system.model');
+const notifyModels = require('./notify.model');
+const archiveModels = require('./archive.model');
 const leaveModels = require('./leave.model');
 const liveAttModels = require('./liveSessionAtt.model');
 const exportModels = require('./export.model');
@@ -44,7 +47,10 @@ const deviceReplacementRequestModels = require('./deviceReplacementRequest.model
 const trustDisputeModels = require('./trustDispute.model');
 const attendanceAdjustmentModels = require('./attendanceAdjustment.model');
 const deviceShareCaseModels = require('./deviceShareCase.model');
+const linkCodeModels = require('./linkCode.model');
 const bulkImportBatchModels = require('./bulkImportBatch.model');
+const importWindowModels = require('./importWindow.model');
+const restoreRunModels = require('./restoreRun.model');
 const responsibilityModels = require('./responsibility.model');
 const workloadPolicyModels = require('./workloadPolicy.model');
 const autoGenModels = require('./autoGen.model');
@@ -59,6 +65,8 @@ module.exports = {
   ...aggregatedCountModels,
   ...userTimetableScratchpadModels,
   ...bulkImportBatchModels,
+  ...importWindowModels,
+  ...restoreRunModels,
   ...responsibilityModels,
   ...workloadPolicyModels,
   ...autoGenModels,
@@ -75,6 +83,7 @@ module.exports = {
   ...yearModels,
   ...settingsModels,
   ...systemModels,
+  ...archiveModels,
   ...leaveModels,
   ...liveAttModels,
   ...exportModels,
@@ -106,4 +115,7 @@ module.exports = {
   ...trustDisputeModels,
   ...attendanceAdjustmentModels,
   ...deviceShareCaseModels,
+  ...linkCodeModels,
+  ...notifyModels,
+  ...maintenanceWindowModels,
 };

@@ -3,6 +3,29 @@
 var _apiInFlight = new Map();
 var _apiCache = new Map();
 var _lowBandwidthBannerTimeout = null;
+var API_CACHE_TTL_MS = 10 * 60 * 1000;
+var API_CACHE_MAX_ENTRIES = 150;
+
+function cloneCachedPayload(cachedData) {
+  if (Array.isArray(cachedData)) {
+    return cachedData.slice();
+  }
+  if (cachedData && typeof cachedData === 'object') {
+    return Object.assign({}, cachedData);
+  }
+  return cachedData;
+}
+
+function isNetworkOrTimeoutError(err, timedOut, callerAborted) {
+  if (callerAborted || !err) return false;
+  if (err.status || err.isHttpError || err.isParseError) return false;
+  if (timedOut) return true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (err instanceof TypeError) return true;
+  if (err.name === 'AbortError') return true;
+  if (typeof err.message === 'string' && /request timeout/i.test(err.message)) return true;
+  return false;
+}
 
 function isLowBandwidthEnvironment() {
   try {
@@ -109,10 +132,10 @@ function api(arg1, arg2, arg3, arg4) {
 
   var cacheKey = method + ':' + cleanPath;
 
-  // Deduplicate identical in-flight GET requests
+  // Deduplicate identical in-flight GET requests (only when not bound to a caller AbortSignal)
   var dedupeKey = null;
-  if (method === 'GET' && options.dedupe !== false && typeof cleanPath === 'string') {
-    dedupeKey = 'GET:' + cleanPath;
+  if (method === 'GET' && options.dedupe !== false && !options.signal && typeof cleanPath === 'string') {
+    dedupeKey = 'GET:' + cleanPath + (options.throwOnError ? ':strict' : '');
     if (_apiInFlight.has(dedupeKey)) {
       return _apiInFlight.get(dedupeKey);
     }
@@ -125,8 +148,15 @@ function api(arg1, arg2, arg3, arg4) {
   if (!tok && typeof TOKEN !== 'undefined') tok = TOKEN;
   if (!tok && typeof getToken === 'function') tok = getToken();
 
-  var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && window.location.pathname.toLowerCase().indexOf('teacher') !== -1;
-  var headers = Object.assign({}, options.headers || {});
+  var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && (window.MusterRoute ? window.MusterRoute.isTeacherPortal(window.location.pathname) : /(^|\/)teacher(\.html)?$/i.test(window.location.pathname));
+  var headers = {};
+  if (options.headers) {
+    if (typeof Headers !== 'undefined' && options.headers instanceof Headers) {
+      options.headers.forEach(function (v, k) { headers[k] = v; });
+    } else {
+      headers = Object.assign({}, options.headers);
+    }
+  }
   if (isTeacherPortal && !headers['X-Portal'] && !headers['x-portal']) {
     headers['X-Portal'] = 'teacher';
   }
@@ -155,7 +185,12 @@ function api(arg1, arg2, arg3, arg4) {
 
   function executeFetchWithRetry(attempt) {
     var controller = new AbortController();
+    var timedOut = false;
+    var callerAborted = Boolean(options.signal && options.signal.aborted);
+    var onExternalAbort = null;
+
     var timeoutId = setTimeout(function () {
+      timedOut = true;
       try {
         controller.abort(new Error('Request timeout (' + timeoutMs + 'ms)'));
       } catch (e) {
@@ -163,15 +198,33 @@ function api(arg1, arg2, arg3, arg4) {
       }
     }, timeoutMs);
 
+    function cleanupSignals() {
+      clearTimeout(timeoutId);
+      if (options.signal && onExternalAbort && typeof options.signal.removeEventListener === 'function') {
+        options.signal.removeEventListener('abort', onExternalAbort);
+        onExternalAbort = null;
+      }
+    }
+
     if (options.signal) {
       if (options.signal.aborted) {
         clearTimeout(timeoutId);
-        controller.abort();
-      } else {
-        options.signal.addEventListener('abort', function () {
-          clearTimeout(timeoutId);
+        try {
+          controller.abort(options.signal.reason);
+        } catch (e) {
           controller.abort();
-        });
+        }
+      } else {
+        onExternalAbort = function () {
+          callerAborted = true;
+          clearTimeout(timeoutId);
+          try {
+            controller.abort(options.signal.reason);
+          } catch (e) {
+            controller.abort();
+          }
+        };
+        options.signal.addEventListener('abort', onExternalAbort, { once: true });
       }
     }
 
@@ -181,18 +234,25 @@ function api(arg1, arg2, arg3, arg4) {
       body: finalBody,
       signal: controller.signal
     }).then(function (r) {
-      clearTimeout(timeoutId);
+      cleanupSignals();
 
       // Unauthorized / Expired session
       if (r.status === 401) {
-        if (typeof doLogout === 'function') {
+        var neverSignedIn = false;
+        try { neverSignedIn = !sessionStorage.getItem('eams_token'); } catch (e) {}
+        if (neverSignedIn && window.MusterRoute && window.MusterRoute.portalOf(window.location.pathname)) {
+          // URL plan: a typed or shared link opened in a tab with no sign-in: sign in, then come back here
+          var back = window.MusterRoute.safeReturn(window.location.pathname + window.location.search);
+          window.location.replace('/index.html' + (back ? '?next=' + encodeURIComponent(back) : ''));
+        } else if (typeof doLogout === 'function') {
           doLogout('timeout');
         } else {
           try { sessionStorage.clear(); } catch (e) {}
-          window.location.replace('index.html');
+          window.location.replace('/index.html');
         }
         var err401 = new Error('Authentication failed / Session expired');
         err401.status = 401;
+        err401.isHttpError = true;
         throw err401;
       }
 
@@ -216,21 +276,28 @@ function api(arg1, arg2, arg3, arg4) {
           try {
             data = JSON.parse(rawText);
           } catch (e) {
-            throw new Error('Malformed JSON response from ' + cleanPath);
+            var parseErr = new Error('Malformed JSON response from ' + cleanPath);
+            parseErr.status = r.status;
+            parseErr.isParseError = true;
+            throw parseErr;
           }
         } else {
-          if (!r.ok) {
-            throw new Error('HTTP ' + r.status + ' from ' + cleanPath);
-          }
-          throw new Error('Non-JSON response (' + r.status + ') from ' + cleanPath);
+          var nonJsonErr = new Error(!r.ok ? ('HTTP ' + r.status + ' from ' + cleanPath) : ('Non-JSON response (' + r.status + ') from ' + cleanPath));
+          nonJsonErr.status = r.status;
+          nonJsonErr.isHttpError = !r.ok;
+          nonJsonErr.isParseError = r.ok;
+          throw nonJsonErr;
         }
 
         // Forbidden with specific codes
         if (r.status === 403 && data) {
           if (data.code === 'BOOTSTRAP_REQUIRED' || data.bootstrapPending) {
             try { sessionStorage.setItem('eams_bootstrapPending', '1'); } catch (e) {}
-            window.location.replace('index.html');
-            throw new Error(data.error || 'Bootstrap required');
+            window.location.replace('/index.html');
+            var bootErr = new Error(data.error || 'Bootstrap required');
+            bootErr.status = 403;
+            bootErr.isHttpError = true;
+            throw bootErr;
           }
           if (data.code === 'PASSWORD_CHANGE_REQUIRED') {
             if (typeof showForcePwModal === 'function') {
@@ -243,7 +310,10 @@ function api(arg1, arg2, arg3, arg4) {
               openModal('m-change-password');
             }
             if (typeof showToast === 'function') showToast(data.error || 'Password change required before proceeding.', 'warn');
-            throw new Error(data.error || 'Password change required');
+            var pwErr = new Error(data.error || 'Password change required');
+            pwErr.status = 403;
+            pwErr.isHttpError = true;
+            throw pwErr;
           }
           if (data.portalDisabled && typeof showToast === 'function') {
             showToast(data.error || 'Portal disabled by administrator', 'warn');
@@ -257,6 +327,7 @@ function api(arg1, arg2, arg3, arg4) {
           if (typeof showToast === 'function') showToast(retryMsg, 'warning');
           var err429 = new Error(retryMsg);
           err429.status = 429;
+          err429.isHttpError = true;
           err429.retryAfter = retryAfter;
           throw err429;
         }
@@ -265,34 +336,65 @@ function api(arg1, arg2, arg3, arg4) {
         if (r.status === 503) {
           if (data && data.maintenance) {
             try { sessionStorage.setItem('maint_data', JSON.stringify(data)); } catch (e) {}
-            window.location.replace('maintenance.html');
-            throw new Error('System under maintenance');
+            window.location.replace('/maintenance.html');
+            var maintErr = new Error('System under maintenance');
+            maintErr.status = 503;
+            maintErr.isHttpError = true;
+            throw maintErr;
           }
           var msg503 = (data && data.error) || 'Service temporarily unavailable. Please retry.';
           show503Banner(msg503);
           if (typeof showToast === 'function') showToast(msg503, 'danger');
           var err503 = new Error(msg503);
           err503.status = 503;
+          err503.isHttpError = true;
           throw err503;
         }
 
         decorateData(data, r);
 
+        if (r.status === 400 && data && Array.isArray(data.fields) && typeof window !== 'undefined' && window.FieldRules && typeof window.FieldRules.renderFieldErrors === 'function') {
+          try { window.FieldRules.renderFieldErrors(document, data.fields); } catch (_) {}
+        }
+
         if (options.throwOnError && (!r.ok || (data && data.error))) {
-          var throwErr = new Error((data && data.error) || ('Request failed with status ' + r.status));
+          var errMsg = (data && data.error) || ('Request failed with status ' + r.status);
+          if (data && Array.isArray(data.fields) && data.fields.length) {
+            errMsg = data.fields.map(function (f) {
+              var fn = String(f.path || '').replace(/^body\./, '');
+              return (fn ? fn + ': ' : '') + (f.message || 'Invalid value');
+            }).join(' · ');
+          } else if (data && Array.isArray(data.details) && data.details.length) {
+            errMsg = data.details.map(function (d) {
+              return (d.path ? d.path + ': ' : '') + (d.message || d);
+            }).join(' · ');
+          }
+          var throwErr = new Error(errMsg);
           throwErr.status = r.status;
+          throwErr.isHttpError = true;
           throwErr.data = data;
           throw throwErr;
         }
 
-        // Cache successful GET responses for low-bandwidth resilience
-        if (method === 'GET' && options.cache !== false) {
+        // Cache only genuinely successful GET responses for low-bandwidth resilience
+        if (method === 'GET' && options.cache !== false && r.ok && !(data && data.error)) {
           _apiCache.set(cacheKey, { data: data, timestamp: Date.now() });
-        } else if (method !== 'GET') {
+          if (_apiCache.size > API_CACHE_MAX_ENTRIES) {
+            var oldestKey = _apiCache.keys().next().value;
+            if (oldestKey !== undefined) _apiCache.delete(oldestKey);
+          }
+        } else if (method !== 'GET' && r.ok) {
           // Mutating action succeeded: invalidate related cache entries
           var prefix = cleanPath.split('?')[0];
+          var modulePrefix = prefix.split('/').slice(0, 3).join('/');
           _apiCache.forEach(function (val, key) {
-            if (key.includes(prefix) || key.includes('leave') || key.includes('od') || key.includes('attendance')) {
+            if (
+              key.includes(prefix) ||
+              (modulePrefix.length > 4 && key.includes(modulePrefix)) ||
+              key.includes('leave') ||
+              key.includes('od') ||
+              key.includes('attendance')
+            ) {
               _apiCache.delete(key);
             }
           });
@@ -301,13 +403,20 @@ function api(arg1, arg2, arg3, arg4) {
         return data;
       });
     }).catch(function (err) {
-      clearTimeout(timeoutId);
+      cleanupSignals();
 
-      // Auto-retry on network dropouts or timeouts if retries remain
-      var isTimeoutOrNetworkError = (err.name === 'AbortError' || (err.message && err.message.includes('timeout')) || err instanceof TypeError);
+      // Explicit caller cancellation (AbortController) must never retry or fall back to stale cache
+      if (callerAborted || (options.signal && options.signal.aborted)) {
+        throw err;
+      }
+
+      // Only genuine network dropouts or request timeouts may retry or serve cached fallback
+      var isTimeoutOrNetworkError = isNetworkOrTimeoutError(err, timedOut, callerAborted);
       if (isTimeoutOrNetworkError && attempt < maxRetries) {
         var backoffMs = Math.min(1000 * Math.pow(1.5, attempt), 3000);
-        showNetworkWarning('Weak connection: retrying (' + (attempt + 1) + '/' + maxRetries + ')...', 'warn');
+        if (!isBg) {
+          showNetworkWarning('Weak connection: retrying (' + (attempt + 1) + '/' + maxRetries + ')...', 'warn');
+        }
         return new Promise(function (resolve) {
           setTimeout(resolve, backoffMs);
         }).then(function () {
@@ -315,15 +424,23 @@ function api(arg1, arg2, arg3, arg4) {
         });
       }
 
-      // If network fails completely but cached data is available, return cached data
-      if (method === 'GET' && _apiCache.has(cacheKey)) {
+      // If network fails completely (genuine timeout/dropout) and fresh cached data is available, return cached data
+      if (isTimeoutOrNetworkError && method === 'GET' && options.cache !== false && _apiCache.has(cacheKey)) {
         var cachedEntry = _apiCache.get(cacheKey);
-        showNetworkWarning('Slow network: Showing cached records', 'warn');
-        var fallbackData = Object.assign({}, cachedEntry.data);
-        fallbackData.__isCached = true;
-        fallbackData.__isStale = true;
-        decorateData(fallbackData, { ok: true, status: 200, headers: new Headers() });
-        return fallbackData;
+        var cacheAgeMs = (cachedEntry && cachedEntry.timestamp) ? (Date.now() - cachedEntry.timestamp) : Infinity;
+        if (cachedEntry && cacheAgeMs <= API_CACHE_TTL_MS) {
+          if (!isBg) {
+            showNetworkWarning('Slow network: Showing cached records', 'warn');
+          }
+          var fallbackData = cloneCachedPayload(cachedEntry.data);
+          if (fallbackData && typeof fallbackData === 'object') {
+            fallbackData.__isCached = true;
+            fallbackData.__isStale = true;
+          }
+          decorateData(fallbackData, { ok: true, status: 200, headers: new Headers() });
+          return fallbackData;
+        }
+        _apiCache.delete(cacheKey);
       }
 
       throw err;
@@ -334,9 +451,10 @@ function api(arg1, arg2, arg3, arg4) {
 
   if (dedupeKey) {
     _apiInFlight.set(dedupeKey, fetchPromise);
-    fetchPromise.finally(function () {
-      _apiInFlight.delete(dedupeKey);
-    });
+    fetchPromise.then(
+      function () { _apiInFlight.delete(dedupeKey); },
+      function () { _apiInFlight.delete(dedupeKey); }
+    );
   }
 
   return fetchPromise;
@@ -389,7 +507,7 @@ function apiDownload(path, defaultFilename) {
     method: 'GET',
     headers: {
       'Authorization': tok ? 'Bearer ' + tok : '',
-      'X-Portal': (typeof window !== 'undefined' && window.location && window.location.pathname && window.location.pathname.toLowerCase().indexOf('teacher') !== -1) ? 'teacher' : ''
+      'X-Portal': (typeof window !== 'undefined' && window.location && window.location.pathname && (window.MusterRoute ? window.MusterRoute.isTeacherPortal(window.location.pathname) : /(^|\/)teacher(\.html)?$/i.test(window.location.pathname))) ? 'teacher' : ''
     }
   }).then(function (r) {
     if (r.status === 401) {

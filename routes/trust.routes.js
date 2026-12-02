@@ -1,8 +1,13 @@
 const express = require('express');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
+const { sendNotice } = require('../services/notify/legacy');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/trust.schema');
 const {
   applyTrustEvent,
   computeTrustBand,
@@ -17,6 +22,8 @@ const { checkTrustPortalGuard } = require('../middleware/portalGuard');
 
 const { escapeRegex } = require('../utils/sanitizeQuery');
 const { trustActionLimiter } = require('../utils/rateLimiters');
+const { advisorClassIds, isAdvisorOfClass } = require('../services/trust/advisor');
+const { verifySessionOwner } = require('../utils/assignmentAuth');
 
 router.use(authMiddleware);
 
@@ -32,7 +39,7 @@ const denyStudents = async (req, res, next) => {
  * GET /api/trust/me
  * Student endpoint: Returns student's own trust score, band, lock details, and ledger history
  */
-router.get('/me', async (req, res) => {
+router.get('/me', validate(S['GET /me']), async (req, res) => {
   try {
     if (req.user.role !== 'student') {
       return res.status(403).json({ error: 'This endpoint is for students only', code: 'ROLE_FORBIDDEN' });
@@ -101,7 +108,7 @@ router.get('/me', async (req, res) => {
  * Teacher endpoint: Verify pending student attendance during live session
  * Body: { sessionTrackId, studentId, result: 'present' | 'not_in_class' }
  */
-router.post('/verify', denyStudents, trustActionLimiter, async (req, res) => {
+router.post('/verify', denyStudents, validate(S['POST /verify']), trustActionLimiter, async (req, res) => {
   try {
     const { sessionTrackId, studentId, result } = req.body;
 
@@ -141,6 +148,30 @@ router.post('/verify', denyStudents, trustActionLimiter, async (req, res) => {
       return res.status(404).json({
         error: 'Pending attendance record not found for this session',
         code: 'RECORD_NOT_FOUND'
+      });
+    }
+
+    // Verify session ownership (H11: only session owner or Sudo Admin may verify)
+    let sessionDoc = qpSession;
+    if (liveRecord) {
+      sessionDoc = (await M.ScanLiveSession.findOne({ sessionTrackId }).lean()) ||
+                   (await M.LiveSession.findOne({ sessionTrackId }).lean());
+    }
+    if (!verifySessionOwner(sessionDoc, req.user)) {
+      return res.status(403).json({
+        error: 'Access denied: Only the session owner may verify student presence for this session',
+        code: 'SESSION_OWNER_REQUIRED'
+      });
+    }
+
+    // Require record to actually have a pending teacher verification
+    const targetRec = liveRecord || qpRecord;
+    const tv = targetRec?.security?.teacherVerification;
+    const isPendingVerification = targetRec.status === 'pending' && Boolean(tv?.required) && (!tv?.result || tv.result === 'pending');
+    if (!isPendingVerification) {
+      return res.status(400).json({
+        error: 'Record does not have a pending teacher verification',
+        code: 'NOT_PENDING_VERIFICATION'
       });
     }
 
@@ -288,7 +319,7 @@ router.post('/verify', denyStudents, trustActionLimiter, async (req, res) => {
  * Staff endpoint: List students with trust status
  * Scoped by department or class (Advisor sees own class, Super Admin sees own dept, Sudo sees all)
  */
-router.get('/students', denyStudents, async (req, res) => {
+router.get('/students', denyStudents, validate(S['GET /students']), async (req, res) => {
   try {
     const isAdvisor = req.user.role === 'teacher' && req.user.specials?.some(s => s.option === 'isClassAdvisor');
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
@@ -386,7 +417,7 @@ router.get('/students', denyStudents, async (req, res) => {
  * GET /api/trust/students/:id
  * Staff endpoint: Detailed view of a student's trust status and ledger
  */
-router.get('/students/:id', denyStudents, async (req, res) => {
+router.get('/students/:id', denyStudents, validate(S['GET /students/:id']), async (req, res) => {
   try {
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
     const student = await M.Student.findById(req.params.id)
@@ -444,7 +475,7 @@ router.get('/students/:id', denyStudents, async (req, res) => {
  * Advisor endpoint: Give consent to reset or unlock student
  * Body: { note: string }
  */
-router.post('/students/:id/consent', denyStudents, trustActionLimiter, async (req, res) => {
+router.post('/students/:id/consent', denyStudents, validate(S['POST /students/:id/consent']), trustActionLimiter, async (req, res) => {
   try {
     const isAdvisor = req.user.role === 'teacher' && req.user.specials?.some(s => s.option === 'isClassAdvisor');
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
@@ -503,7 +534,7 @@ router.post('/students/:id/consent', denyStudents, trustActionLimiter, async (re
  * Admin action: Unlock self-attendance (requires advisor consent)
  * Body: { reason: string }
  */
-router.post('/students/:id/unlock', denyStudents, trustActionLimiter, async (req, res) => {
+router.post('/students/:id/unlock', denyStudents, validate(S['POST /students/:id/unlock']), trustActionLimiter, async (req, res) => {
   try {
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
@@ -566,7 +597,7 @@ router.post('/students/:id/unlock', denyStudents, trustActionLimiter, async (req
  * Admin action: Manually adjust student trust score
  * Body: { delta: number, reason: string }
  */
-router.post('/students/:id/adjust', denyStudents, trustActionLimiter, async (req, res) => {
+router.post('/students/:id/adjust', denyStudents, validate(S['POST /students/:id/adjust']), trustActionLimiter, async (req, res) => {
   try {
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
@@ -641,7 +672,7 @@ router.post('/students/:id/adjust', denyStudents, trustActionLimiter, async (req
  * Admin action: Reset trust score to 100 and clear lock (requires advisor consent)
  * Body: { reason: string }
  */
-router.post('/students/:id/reset', denyStudents, trustActionLimiter, async (req, res) => {
+router.post('/students/:id/reset', denyStudents, validate(S['POST /students/:id/reset']), trustActionLimiter, async (req, res) => {
   try {
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
@@ -706,46 +737,81 @@ router.post('/students/:id/reset', denyStudents, trustActionLimiter, async (req,
 
 async function sendNotificationSafe(data) {
   try {
-    await M.Notification.create({
+    await sendNotice('att.dispute', {
       time: new Date(),
       status: 'Pending',
       read: false,
       priority: 'Normal',
       ...data
-    });
+    }, { reason: 'chosen' });
   } catch (e) {
     console.warn('[Notification Warning]:', e.message);
   }
 }
 
+const disputeWindowDays = async () => {
+  const trustSetting = await getSettings('trust');
+  return (trustSetting && trustSetting.disputeWindowDays) ? Number(trustSetting.disputeWindowDays) : 7;
+};
+const DISPUTE_TAKEN = ['PENDING_TEACHER', 'PENDING_ADVISOR', 'PENDING_ADMIN', 'ACCEPTED'];
+
+/**
+ * GET /api/trust/disputable
+ * The penalties a class advisor may still dispute for the students of their classes.
+ */
+router.get('/disputable', denyStudents, validate(S['GET /disputable']), async (req, res) => {
+  try {
+    const classIds = await advisorClassIds(req.user);
+    const windowDays = await disputeWindowDays();
+    if (!classIds.length) return res.json({ ok: true, isAdvisor: false, windowDays, data: [] });
+
+    const students = await M.Student.find({ classId: { $in: classIds } }).select('fullName registerNo class classId').lean();
+    const byId = new Map(students.map(st => [String(st._id), st]));
+    const studentIds = students.map(st => st._id);
+    const cutoff = new Date(Date.now() - (windowDays * 24 * 60 * 60 * 1000));
+    const [events, taken] = await Promise.all([
+      M.TrustEvent.find({ studentId: { $in: studentIds }, delta: { $lt: 0 }, at: { $gte: cutoff } }).sort({ at: -1 }).limit(200).lean(),
+      M.TrustDispute.find({ studentId: { $in: studentIds }, status: { $in: DISPUTE_TAKEN } }).select('eventId').lean()
+    ]);
+    const disputed = new Set(taken.map(d => String(d.eventId)));
+
+    return res.json({
+      ok: true,
+      isAdvisor: true,
+      windowDays,
+      data: events.filter(e => !disputed.has(String(e._id))).map(e => {
+        const st = byId.get(String(e.studentId)) || {};
+        return {
+          eventId: String(e._id),
+          studentName: st.fullName || '',
+          regNo: st.registerNo || '',
+          className: st.class || '',
+          type: e.type,
+          delta: e.delta,
+          reason: e.reason || '',
+          at: e.at
+        };
+      })
+    });
+  } catch (err) {
+    console.error('[Trust Disputable Error]:', err);
+    return res.status(500).json({ error: 'Internal server error loading penalties' });
+  }
+});
+
 /**
  * POST /api/trust/disputes
- * Student endpoint: Submit a dispute for a penalised trust event
+ * The student's class advisor raises a dispute for them. Students cannot raise one themselves.
  * Body: { eventId: string, reason: string }
  */
-router.post('/disputes', trustActionLimiter, async (req, res) => {
+router.post('/disputes', denyStudents, validate(S['POST /disputes']), trustActionLimiter, async (req, res) => {
   try {
-    if (req.user.role !== 'student') {
-      return res.status(403).json({ error: 'Only students can file attendance & trust disputes', code: 'ROLE_FORBIDDEN' });
-    }
-
     const { eventId, reason } = req.body;
     if (!eventId || !reason || typeof reason !== 'string' || reason.trim().length < 10) {
       return res.status(400).json({
         error: 'eventId and an explanatory statement (at least 10 characters) are required',
         code: 'INVALID_INPUT'
       });
-    }
-
-    // Look up student
-    const student = await M.Student.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.user._id) ? req.user._id : undefined },
-        { trackId: req.user.trackId }
-      ].filter(Boolean)
-    });
-    if (!student) {
-      return res.status(404).json({ error: 'Student record not found', code: 'STUDENT_NOT_FOUND' });
     }
 
     // Look up trust event
@@ -755,17 +821,14 @@ router.post('/disputes', trustActionLimiter, async (req, res) => {
         { _id: mongoose.isValidObjectId(eventId) ? eventId : undefined }
       ].filter(Boolean)
     });
-    if (!event) {
+    const student = event ? await M.Student.findById(event.studentId) : null;
+    // Anything outside the advisor's own classes reads as not there.
+    if (!student || !(await isAdvisorOfClass(req.user, student.classId))) {
       return res.status(404).json({ error: 'Trust event not found', code: 'EVENT_NOT_FOUND' });
     }
 
-    if (String(event.studentId) !== String(student._id)) {
-      return res.status(403).json({ error: 'Cannot dispute an event that does not belong to your record', code: 'FORBIDDEN' });
-    }
-
     // Check dispute window (default 7 days)
-    const trustSetting = await getSettings('trust');
-    const windowDays = (trustSetting && trustSetting.disputeWindowDays) ? Number(trustSetting.disputeWindowDays) : 7;
+    const windowDays = await disputeWindowDays();
     const cutoff = new Date(Date.now() - (windowDays * 24 * 60 * 60 * 1000));
     if (new Date(event.at) < cutoff) {
       return res.status(400).json({
@@ -875,7 +938,8 @@ router.post('/disputes', trustActionLimiter, async (req, res) => {
     }
 
     const hasTeacher = Boolean(teacherInfo && (teacherInfo.teacherId || teacherInfo.teacherTrackId));
-    const initialStatus = hasTeacher ? 'PENDING_TEACHER' : 'PENDING_ADVISOR';
+    // Raising it is the advisor's support, so it goes straight to the department admin.
+    const advisorName = req.user.fullName || req.user.name || 'Class Advisor';
 
     const dispute = await M.TrustDispute.create({
       studentId: student._id,
@@ -893,7 +957,15 @@ router.post('/disputes', trustActionLimiter, async (req, res) => {
       pointsDeducted: Math.abs(event.delta || 0),
       eventDate: event.at,
       reason: reason.trim(),
-      status: initialStatus,
+      status: 'PENDING_ADMIN',
+      advisorReview: {
+        advisorId: req.user._id,
+        advisorTrackId: req.user.trackId || '',
+        advisorName,
+        action: 'SUPPORT',
+        note: reason.trim(),
+        reviewedAt: new Date()
+      },
       evidenceSnapshot: {
         attendanceSession: sessionInfo,
         teacherVerification: teacherVerification,
@@ -917,24 +989,24 @@ router.post('/disputes', trustActionLimiter, async (req, res) => {
     // Send notifications
     await sendNotificationSafe({
       type: 'trust-dispute',
-      from: student.fullName || student.name,
-      fromRole: 'Student',
+      from: advisorName,
+      fromRole: 'Teacher',
       toStudentId: student._id,
       toStudentTrackId: student.trackId,
       toStudentName: student.fullName || student.name,
-      message: `Your dispute for ${event.type} (#${dispute.disputeTrackId}) has been submitted and is under review.`,
+      message: `Your class advisor raised a dispute (#${dispute.disputeTrackId}) for your ${event.type} penalty. It is with department administration.`,
       priority: 'Normal'
     });
 
     if (hasTeacher && teacherInfo.teacherId) {
       await sendNotificationSafe({
         type: 'trust-dispute',
-        from: student.fullName || student.name,
-        fromRole: 'Student',
+        from: advisorName,
+        fromRole: 'Teacher',
         toTeacherId: teacherInfo.teacherId,
         toTeacherTrackId: teacherInfo.teacherTrackId,
         toTeacherName: teacherInfo.teacherName,
-        message: `Student ${student.fullName || student.name} has filed a dispute (#${dispute.disputeTrackId}). An optional teacher statement can be provided within 48h.`,
+        message: `${advisorName} raised a dispute (#${dispute.disputeTrackId}) for ${student.fullName || student.name}. You may add a statement.`,
         priority: 'Normal'
       });
     }
@@ -945,7 +1017,7 @@ router.post('/disputes', trustActionLimiter, async (req, res) => {
       req.user.fullName || req.user.name,
       req.user.role,
       'Trust Dispute Filed',
-      `Student ${student.fullName || student.name} filed dispute #${dispute.disputeTrackId} for event ${event.eventId} (${event.type}).`,
+      `Class advisor ${advisorName} raised dispute #${dispute.disputeTrackId} for ${student.trackId}, event ${event.eventId} (${event.type}).`,
       'audit',
       'info',
       req.ip,
@@ -961,7 +1033,7 @@ router.post('/disputes', trustActionLimiter, async (req, res) => {
 
     return res.status(201).json({
       ok: true,
-      message: 'Dispute submitted successfully and evidence frozen.',
+      message: 'Dispute raised and evidence frozen.',
       data: dispute
     });
   } catch (err) {
@@ -974,7 +1046,7 @@ router.post('/disputes', trustActionLimiter, async (req, res) => {
  * GET /api/trust/disputes
  * List disputes filtered by role and permissions
  */
-router.get('/disputes', async (req, res) => {
+router.get('/disputes', validate(S['GET /disputes']), async (req, res) => {
   try {
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
@@ -982,25 +1054,15 @@ router.get('/disputes', async (req, res) => {
 
     if (req.user.role === 'student') {
       filter.studentId = req.user._id;
-    } else if (req.user.role === 'teacher') {
-      // Find classes where teacher is advisor or acting advisor
-      const classes = await M.Class.find({
-        $or: [
-          { advisorId: req.user._id },
-          { advisorTrackId: req.user.trackId }
-        ]
-      }).select('_id');
-      const classIds = classes.map(c => c._id);
-
-      filter.$or = [
-        { classId: { $in: classIds } },
-        { 'teacherInvolved.teacherId': req.user._id },
-        { 'teacherInvolved.teacherTrackId': req.user.trackId }
-      ];
-    } else if (isSuper && !isSudoUser) {
-      if (req.user.deptId) {
-        filter.deptId = req.user.deptId;
-      }
+    } else if (isSudoUser) {
+      // everything
+    } else if (isSuper && req.user.deptId) {
+      filter.deptId = req.user.deptId;
+    } else {
+      // Their advisory classes, and disputes about attendance they took.
+      const involved = [{ 'teacherInvolved.teacherId': req.user._id }];
+      if (req.user.trackId) involved.push({ 'teacherInvolved.teacherTrackId': req.user.trackId });
+      filter.$or = [{ classId: { $in: await advisorClassIds(req.user) } }, ...involved];
     }
 
     if (req.query.status) {
@@ -1034,7 +1096,7 @@ router.get('/disputes', async (req, res) => {
  * GET /api/trust/disputes/:id
  * Retrieve detail of a dispute
  */
-router.get('/disputes/:id', async (req, res) => {
+router.get('/disputes/:id', validate(S['GET /disputes/:id']), async (req, res) => {
   try {
     const dispute = await M.TrustDispute.findOne({
       $or: [
@@ -1072,7 +1134,7 @@ router.get('/disputes/:id', async (req, res) => {
  * Teacher endpoint: Submit optional statement (~50 words) within 48h
  * Body: { statement: string }
  */
-router.post('/disputes/:id/teacher-statement', denyStudents, trustActionLimiter, async (req, res) => {
+router.post('/disputes/:id/teacher-statement', denyStudents, validate(S['POST /disputes/:id/teacher-statement']), trustActionLimiter, async (req, res) => {
   try {
     const { statement } = req.body;
     if (!statement || typeof statement !== 'string' || statement.trim().length === 0) {
@@ -1089,7 +1151,14 @@ router.post('/disputes/:id/teacher-statement', denyStudents, trustActionLimiter,
       return res.status(404).json({ error: 'Dispute not found', code: 'DISPUTE_NOT_FOUND' });
     }
 
-    if (!['PENDING_TEACHER', 'PENDING_ADVISOR'].includes(dispute.status)) {
+    const involved = dispute.teacherInvolved || {};
+    const isInvolved = (involved.teacherId && String(involved.teacherId) === String(req.user._id)) ||
+      Boolean(req.user.trackId && involved.teacherTrackId === req.user.trackId);
+    if (!isInvolved) {
+      return res.status(403).json({ error: 'Only the teacher involved can add a statement', code: 'FORBIDDEN' });
+    }
+
+    if (!['PENDING_TEACHER', 'PENDING_ADVISOR', 'PENDING_ADMIN'].includes(dispute.status)) {
       return res.status(400).json({ error: `Cannot add teacher statement to dispute in ${dispute.status} state`, code: 'INVALID_STATE' });
     }
 
@@ -1131,7 +1200,7 @@ router.post('/disputes/:id/teacher-statement', denyStudents, trustActionLimiter,
  * Class Advisor endpoint: Support (forward to Super Admin) or Reject
  * Body: { action: 'SUPPORT' | 'REJECT', note: string }
  */
-router.post('/disputes/:id/advisor', denyStudents, trustActionLimiter, async (req, res) => {
+router.post('/disputes/:id/advisor', denyStudents, validate(S['POST /disputes/:id/advisor']), trustActionLimiter, async (req, res) => {
   try {
     const { action, note } = req.body;
     if (!['SUPPORT', 'REJECT'].includes(action)) {
@@ -1149,6 +1218,11 @@ router.post('/disputes/:id/advisor', denyStudents, trustActionLimiter, async (re
     });
     if (!dispute) {
       return res.status(404).json({ error: 'Dispute not found', code: 'DISPUTE_NOT_FOUND' });
+    }
+
+    const isSudoUser = req.user.isSudoAdmin || isSudo(req);
+    if (!isSudoUser && !(await isAdvisorOfClass(req.user, dispute.classId))) {
+      return res.status(403).json({ error: 'Only the class advisor can review this dispute', code: 'FORBIDDEN' });
     }
 
     if (!['PENDING_ADVISOR', 'PENDING_TEACHER'].includes(dispute.status)) {
@@ -1221,7 +1295,7 @@ router.post('/disputes/:id/advisor', denyStudents, trustActionLimiter, async (re
  * Department Super Admin / Sudo endpoint: Accept (execute correction transaction) or Reject
  * Body: { decision: 'ACCEPT' | 'REJECT', note: string, newTrustScore?: number }
  */
-router.post('/disputes/:id/decide', denyStudents, trustActionLimiter, async (req, res) => {
+router.post('/disputes/:id/decide', denyStudents, validate(S['POST /disputes/:id/decide']), trustActionLimiter, async (req, res) => {
   try {
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
@@ -1477,11 +1551,13 @@ router.post('/disputes/:id/decide', denyStudents, trustActionLimiter, async (req
         kind: 'trust-dispute',
         disputeId: dispute._id,
         subject: `Dispute Accepted: ${dispute.eventType || 'Trust Penalty'} (#${dispute.disputeTrackId})`,
-        category: 'Attendance',
+        category: 'attendance',
         detail: `Dispute filed by ${student.fullName || student.name} accepted by ${req.user.fullName || req.user.name}. Decision: ${note.trim()}`,
-        status: 'Resolved',
+        status: 'closed',
+        ticketNo: await require('../services/grievances/ticketNo').nextTicketNo(),
         resolvedBy: req.user.fullName || req.user.name,
-        resolvedAt: new Date()
+        resolvedAt: new Date(),
+        closedAt: new Date()
       });
       dispute.resolution.grievanceId = grievance._id;
     } catch (grievErr) {
@@ -1561,7 +1637,7 @@ router.post('/disputes/:id/decide', denyStudents, trustActionLimiter, async (req
  * POST /api/trust/disputes/:id/withdraw
  * Student endpoint: Withdraw an open dispute
  */
-router.post('/disputes/:id/withdraw', trustActionLimiter, async (req, res) => {
+router.post('/disputes/:id/withdraw', denyStudents, validate(S['POST /disputes/:id/withdraw']), trustActionLimiter, async (req, res) => {
   try {
     const dispute = await M.TrustDispute.findOne({
       $or: [
@@ -1573,11 +1649,11 @@ router.post('/disputes/:id/withdraw', trustActionLimiter, async (req, res) => {
       return res.status(404).json({ error: 'Dispute not found', code: 'DISPUTE_NOT_FOUND' });
     }
 
-    if (String(dispute.studentId) !== String(req.user._id)) {
-      return res.status(403).json({ error: 'Only the submitting student can withdraw this dispute', code: 'FORBIDDEN' });
+    if (!(await isAdvisorOfClass(req.user, dispute.classId))) {
+      return res.status(403).json({ error: 'Only the class advisor can withdraw this dispute', code: 'FORBIDDEN' });
     }
 
-    if (!['PENDING_TEACHER', 'PENDING_ADVISOR'].includes(dispute.status)) {
+    if (!['PENDING_TEACHER', 'PENDING_ADVISOR', 'PENDING_ADMIN'].includes(dispute.status)) {
       return res.status(400).json({ error: `Cannot withdraw dispute in ${dispute.status} status`, code: 'INVALID_STATUS' });
     }
 
@@ -1589,7 +1665,7 @@ router.post('/disputes/:id/withdraw', trustActionLimiter, async (req, res) => {
       req.user.fullName || req.user.name,
       req.user.role,
       'Trust Dispute Withdrawn',
-      `Student withdrew dispute #${dispute.disputeTrackId}.`,
+      `Class advisor withdrew dispute #${dispute.disputeTrackId}.`,
       'audit',
       'info',
       req.ip,
@@ -1612,7 +1688,7 @@ router.post('/disputes/:id/withdraw', trustActionLimiter, async (req, res) => {
  * GET /api/trust/cases
  * Super Admin (own department) or Sudo Admin (all) list device share cases
  */
-router.get('/cases', denyStudents, async (req, res) => {
+router.get('/cases', denyStudents, validate(S['GET /cases']), async (req, res) => {
   try {
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
@@ -1646,7 +1722,7 @@ router.get('/cases', denyStudents, async (req, res) => {
  * GET /api/trust/cases/:id
  * Retrieve details of a device share case
  */
-router.get('/cases/:id', denyStudents, async (req, res) => {
+router.get('/cases/:id', denyStudents, validate(S['GET /cases/:id']), async (req, res) => {
   try {
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
@@ -1686,7 +1762,7 @@ router.get('/cases/:id', denyStudents, async (req, res) => {
  * Applies: past marks to Absent, 15-day lock, -5% attendance adjustment, DEVICE_SHARED events
  * Body: { note: string, absentDays?: number, lockDays?: number, penaltyPct?: number }
  */
-router.post('/cases/:id/confirm', denyStudents, trustActionLimiter, async (req, res) => {
+router.post('/cases/:id/confirm', denyStudents, validate(S['POST /cases/:id/confirm']), trustActionLimiter, async (req, res) => {
   try {
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
@@ -1879,7 +1955,7 @@ router.post('/cases/:id/confirm', denyStudents, trustActionLimiter, async (req, 
  * Super Admin or Sudo dismisses device share case (e.g. verified legitimate sharing or lab PC)
  * Body: { note: string }
  */
-router.post('/cases/:id/dismiss', denyStudents, trustActionLimiter, async (req, res) => {
+router.post('/cases/:id/dismiss', denyStudents, validate(S['POST /cases/:id/dismiss']), trustActionLimiter, async (req, res) => {
   try {
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);

@@ -17,6 +17,7 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
+const { buildSearch } = require('../utils/search');
 
 const ELIGIBLE_BUILDING_TYPES = new Set(['Academic', 'Laboratory']);
 
@@ -267,12 +268,10 @@ async function getEligibleRooms(query = {}) {
   };
 
   if (search && String(search).trim()) {
-    const s = String(search).trim();
-    roomFilter.$or = [
-      { hallNo: { $regex: s, $options: 'i' } },
-      { name: { $regex: s, $options: 'i' } },
-      { deptName: { $regex: s, $options: 'i' } }
-    ];
+    const clauses = buildSearch(['hallNo', 'name', 'deptName'], String(search));
+    if (clauses) {
+      roomFilter.$or = clauses;
+    }
   }
 
   if (effectiveMinCapacity > 0) {

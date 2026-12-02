@@ -1,8 +1,14 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
+const { sendNotice } = require('../services/notify/legacy');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/controller.schema');
 const { controllerAuth } = require('../middleware/hodAuth');
 const { scopeMiddleware } = require('../middleware/scope');
 const { logAction } = require('../utils/logAction');
@@ -10,16 +16,58 @@ const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { getLiveBoardSnapshot, getDayMatrixSnapshot } = require('../utils/liveBoard');
 const { createStreamTicket, consumeStreamTicket, registerClient, broadcastSSE } = require('../utils/eventBus');
 const { generateDailyClassSessions } = require('../jobs/dayStart');
+
+function csvCell(val) {
+  let s = val === null || val === undefined ? '' : String(val);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+async function getScopedDeptSets(req) {
+  const deptCodes = Array.isArray(req.scope?.deptCodes) ? req.scope.deptCodes : [];
+  if (deptCodes.includes('ALL')) return null;
+  const upperCodes = deptCodes.map(c => String(c).trim().toUpperCase()).filter(Boolean);
+  const depts = await M.Department.find({ code: { $in: upperCodes } }).select('_id code').lean();
+  return {
+    codes: new Set(upperCodes),
+    ids: new Set((depts || []).map(d => String(d._id)))
+  };
+}
+
+function isEntityInDeptScope(entity, cls, scopeSets) {
+  if (!scopeSets) return true;
+  const eDeptId = entity?.deptId ? String(entity.deptId._id || entity.deptId) : '';
+  const cDeptId = cls?.deptId ? String(cls.deptId._id || cls.deptId) : '';
+  if (eDeptId && scopeSets.ids.has(eDeptId)) return true;
+  if (cDeptId && scopeSets.ids.has(cDeptId)) return true;
+  const code = String(
+    cls?.departmentCode || cls?.deptCode || entity?.deptCode || entity?.departmentCode || entity?.department || ''
+  ).trim().toUpperCase();
+  return Boolean(code && scopeSets.codes.has(code));
+}
+
+function isAlertInScope(alert, req) {
+  const deptCodes = Array.isArray(req.scope?.deptCodes) ? req.scope.deptCodes : [];
+  if (deptCodes.includes('ALL')) return true;
+  const alertDept = String(alert?.deptCode || '').trim().toUpperCase();
+  if (!alertDept) return false;
+  return deptCodes.map(c => String(c).trim().toUpperCase()).includes(alertDept);
+}
 const { evaluateLiveAlerts, generatePrincipalDigest, getCurrentTimeHM, timeToMinutes } = require('../utils/alertRules');
 const { getFreeTeachers } = require('../utils/freeTeachers');
 const { calculateAttendancePct, calculateDefaulterBand, calculateClassesNeeded } = require('../utils/attendanceMath');
 const { getTodayIST } = require('../middleware/scope');
 const { decryptLog } = require('../utils/logCrypto');
 const { todayIST } = require('../utils/institutionTime');
-const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const { buildSearch, escapeRegex } = require('../utils/search');
+const { resolveBroadcastCategory } = require('../utils/broadcastCategory');
+const ttAccess = require('../services/ttAccess');
+const commitApproval = require('../services/commitApproval');
+const { getTimetable } = require('../services/timetableEffective');
+const { isFacultyLeaveOwner, canHodActOnFacultyLeave, cancelLeaveOverridesAndActing } = require('../utils/leaveAuth');
 
 // GET /api/controller/stream — Browser EventSource stream (authenticated via one-time ticket)
-router.get('/stream', async (req, res) => {
+router.get('/stream', validate(S['GET /stream']), async (req, res) => {
   const ticket = sanitizeToString(req.query.ticket);
   const clientInfo = consumeStreamTicket(ticket);
   if (!clientInfo) {
@@ -36,13 +84,12 @@ router.get('/stream', async (req, res) => {
   registerClient(res, clientInfo);
 });
 
-// Apply base authentication and controller role gate to all remaining controller routes
+// Apply base authentication to all remaining controller routes;
+// scopeMiddleware + controllerAuth run after validate() so malformed inputs return 400 before DB queries.
 router.use(authMiddleware);
-router.use(scopeMiddleware);
-router.use(controllerAuth);
 
 // POST /api/controller/stream-ticket — Issue one-time ticket for EventSource connection
-router.post('/stream-ticket', async (req, res) => {
+router.post('/stream-ticket', validate(S['POST /stream-ticket']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const ticket = createStreamTicket({
       trackId: req.user.trackId,
@@ -56,7 +103,7 @@ router.post('/stream-ticket', async (req, res) => {
 });
 
 // GET /api/controller/board — Live Board real-time snapshot with KPI counters & tile states
-router.get('/board', async (req, res) => {
+router.get('/board', validate(S['GET /board']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const dateStr = sanitizeToString(req.query.date) || null;
     const atTime = sanitizeToString(req.query.at) || null;
@@ -76,7 +123,7 @@ router.get('/board', async (req, res) => {
 });
 
 // GET /api/controller/day-matrix — Day matrix view (sections × today's periods)
-router.get('/day-matrix', async (req, res) => {
+router.get('/day-matrix', validate(S['GET /day-matrix']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const dateStr = sanitizeToString(req.query.date) || null;
     const matrix = await getDayMatrixSnapshot({
@@ -91,19 +138,19 @@ router.get('/day-matrix', async (req, res) => {
 });
 
 // POST /api/controller/sessions/generate — Generate today's ClassSession records from timetables
-router.post('/sessions/generate', async (req, res) => {
+router.post('/sessions/generate', validate(S['POST /sessions/generate']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const targetDate = sanitizeToString(req.body.date) || null;
-    const result = await generateDailyClassSessions(targetDate);
+    const result = await generateDailyClassSessions(targetDate, { deptCodes: req.scope?.deptCodes });
     return res.json({ ok: true, message: 'Class sessions generated successfully', ...result });
   } catch (err) {
     console.error('[Generate Sessions Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to generate class sessions' });
+    return next(err);
   }
-});
+}));
 
 // Alerts Endpoints (GET /alerts, POST /alerts/:id/ack, snooze, resolve)
-router.get('/alerts', async (req, res) => {
+router.get('/alerts', validate(S['GET /alerts']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const status = sanitizeToString(req.query.status) || 'active';
     const query = { status };
@@ -117,10 +164,13 @@ router.get('/alerts', async (req, res) => {
   }
 });
 
-router.post('/alerts/:id/ack', async (req, res) => {
+router.post('/alerts/:id/ack', validate(S['POST /alerts/:id/ack']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const alert = await M.Alert.findById(req.params.id);
     if (!alert) return res.status(404).json({ error: 'Alert not found' });
+    if (!isAlertInScope(alert, req)) {
+      return res.status(403).json({ error: 'Access denied: Alert belongs to another department' });
+    }
     alert.status = 'acknowledged';
     alert.acknowledgedBy = {
       trackId: req.user.trackId,
@@ -128,43 +178,85 @@ router.post('/alerts/:id/ack', async (req, res) => {
       at: new Date()
     };
     await alert.save();
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.fullName || req.user.name || 'Controller',
+      req.user.role || 'teacher',
+      'Alert Acknowledged',
+      `Acknowledged alert ${alert._id} (${alert.deptCode || 'ALL'})`,
+      'controller',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'controller', subType: 'alert-ack', entityId: alert._id, deptCode: alert.deptCode || '' }
+    );
     return res.json({ ok: true, alert });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/alerts/:id/snooze', async (req, res) => {
+router.post('/alerts/:id/snooze', validate(S['POST /alerts/:id/snooze']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const alert = await M.Alert.findById(req.params.id);
     if (!alert) return res.status(404).json({ error: 'Alert not found' });
+    if (!isAlertInScope(alert, req)) {
+      return res.status(403).json({ error: 'Access denied: Alert belongs to another department' });
+    }
     const mins = Number(req.body.minutes) || 10;
     alert.status = 'snoozed';
     alert.snoozedUntil = new Date(Date.now() + mins * 60 * 1000);
     await alert.save();
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.fullName || req.user.name || 'Controller',
+      req.user.role || 'teacher',
+      'Alert Snoozed',
+      `Snoozed alert ${alert._id} for ${mins} mins`,
+      'controller',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'controller', subType: 'alert-snooze', entityId: alert._id, deptCode: alert.deptCode || '' }
+    );
     return res.json({ ok: true, alert });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/alerts/:id/resolve', async (req, res) => {
+router.post('/alerts/:id/resolve', validate(S['POST /alerts/:id/resolve']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const alert = await M.Alert.findById(req.params.id);
     if (!alert) return res.status(404).json({ error: 'Alert not found' });
+    if (!isAlertInScope(alert, req)) {
+      return res.status(403).json({ error: 'Access denied: Alert belongs to another department' });
+    }
     alert.status = 'resolved';
     alert.resolvedAt = new Date();
     await alert.save();
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.fullName || req.user.name || 'Controller',
+      req.user.role || 'teacher',
+      'Alert Resolved',
+      `Resolved alert ${alert._id} (${alert.deptCode || 'ALL'})`,
+      'controller',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'controller', subType: 'alert-resolve', entityId: alert._id, deptCode: alert.deptCode || '' }
+    );
     return res.json({ ok: true, alert });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── C4. Class Live View & Drawer Endpoints ─
 
 // GET /api/controller/class/:classId/live — Detailed Live View Drawer / Full Page
-router.get('/class/:classId/live', async (req, res) => {
+router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const classIdParam = req.params.classId;
     const dateStr = sanitizeToString(req.query.date) || getTodayIST();
@@ -431,7 +523,7 @@ router.get('/class/:classId/live', async (req, res) => {
 });
 
 // POST /api/controller/sessions/:id/nudge — Nudge faculty for overdue or upcoming attendance
-router.post('/sessions/:id/nudge', async (req, res) => {
+router.post('/sessions/:id/nudge', validate(S['POST /sessions/:id/nudge']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Class session not found' });
@@ -474,12 +566,12 @@ router.post('/sessions/:id/nudge', async (req, res) => {
     });
   } catch (err) {
     console.error('[Nudge Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to nudge faculty' });
+    return next(err);
   }
-});
+}));
 
 // POST /api/controller/sessions/:id/substitute — Assign substitute faculty to session
-router.post('/sessions/:id/substitute', async (req, res) => {
+router.post('/sessions/:id/substitute', validate(S['POST /sessions/:id/substitute']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Class session not found' });
@@ -539,12 +631,12 @@ router.post('/sessions/:id/substitute', async (req, res) => {
     });
   } catch (err) {
     console.error('[Assign Substitute Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to assign substitute' });
+    return next(err);
   }
-});
+}));
 
 // POST /api/controller/sessions/:id/cancel — Cancel period session for today
-router.post('/sessions/:id/cancel', async (req, res) => {
+router.post('/sessions/:id/cancel', validate(S['POST /sessions/:id/cancel']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Class session not found' });
@@ -589,12 +681,12 @@ router.post('/sessions/:id/cancel', async (req, res) => {
     });
   } catch (err) {
     console.error('[Cancel Session Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to cancel session' });
+    return next(err);
   }
-});
+}));
 
 // POST /api/controller/sessions/:id/room — Move classroom for today's session
-router.post('/sessions/:id/room', async (req, res) => {
+router.post('/sessions/:id/room', validate(S['POST /sessions/:id/room']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Class session not found' });
@@ -643,12 +735,12 @@ router.post('/sessions/:id/room', async (req, res) => {
     });
   } catch (err) {
     console.error('[Move Room Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to change room' });
+    return next(err);
   }
-});
+}));
 
 // POST /api/controller/sessions/:id/note — Append controller note to session
-router.post('/sessions/:id/note', async (req, res) => {
+router.post('/sessions/:id/note', validate(S['POST /sessions/:id/note']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Class session not found' });
@@ -658,7 +750,7 @@ router.post('/sessions/:id/note', async (req, res) => {
       return res.status(403).json({ error: 'Access denied: Session outside your department' });
     }
 
-    const text = sanitizeToString(req.body.text);
+    const text = sanitizeToString(req.body.text ?? req.body.note);
     if (!text) {
       return res.status(400).json({ error: 'Note text is required' });
     }
@@ -681,25 +773,82 @@ router.post('/sessions/:id/note', async (req, res) => {
       notes: session.notes
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Failed to add note' });
+    return next(err);
   }
-});
+}));
+
+/**
+ * Shared guard for attendance unlock approve/reject:
+ * HOD-only, strictly scoped to the unlock alert's department; returns 404 when unknown.
+ */
+async function authorizeUnlockRequestDecision(req, res) {
+  const caller = await ttAccess.resolveCallerContext(req);
+  if (
+    ttAccess.isRealSudoUser(req.user) ||
+    ttAccess.isPrincipalUser(req.user) ||
+    req.controllerContext?.role === 'principal' ||
+    !ttAccess.isHodUserRole(req.user, caller)
+  ) {
+    res.status(403).json({ error: 'Only a department HoD may approve or reject attendance unlock requests.' });
+    return null;
+  }
+
+  const reqId = req.params.id;
+  if (!reqId || !mongoose.isValidObjectId(reqId)) {
+    res.status(404).json({ error: 'Unlock request not found' });
+    return null;
+  }
+
+  const alert = await M.Alert.findById(reqId);
+  if (!alert) {
+    res.status(404).json({ error: 'Unlock request not found' });
+    return null;
+  }
+
+  const hodDeptIds = await commitApproval.resolveCallerHodDeptIds(req.user, caller);
+  const callerDeptCodes = new Set(
+    (req.scope?.deptCodes || [])
+      .map(c => String(c || '').trim().toUpperCase())
+      .filter(c => c && c !== 'ALL')
+  );
+  if (req.controllerContext?.deptCode) {
+    callerDeptCodes.add(String(req.controllerContext.deptCode).trim().toUpperCase());
+  }
+
+  let alertDeptId = alert.deptId ? String(alert.deptId) : '';
+  let alertDeptCode = alert.deptCode ? String(alert.deptCode).trim().toUpperCase() : '';
+  if (alert.classId && (!alertDeptId || !alertDeptCode)) {
+    const cls = await M.Class.findById(alert.classId).select('deptId deptCode').lean();
+    if (cls) {
+      if (!alertDeptId && cls.deptId) alertDeptId = String(cls.deptId);
+      if (!alertDeptCode && cls.deptCode) alertDeptCode = String(cls.deptCode).trim().toUpperCase();
+    }
+  }
+
+  const deptIdMatch = Boolean(alertDeptId && hodDeptIds.has(alertDeptId));
+  const deptCodeMatch = Boolean(alertDeptCode && callerDeptCodes.has(alertDeptCode));
+  if (!deptIdMatch && !deptCodeMatch) {
+    res.status(403).json({ error: 'Access denied: Unlock request is outside your department.' });
+    return null;
+  }
+
+  return alert;
+}
 
 // POST /api/controller/unlock-requests/:id/approve — Controller approves teacher's unlock request
-router.post('/unlock-requests/:id/approve', async (req, res) => {
+router.post('/unlock-requests/:id/approve', validate(S['POST /unlock-requests/:id/approve']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
-    const reqId = req.params.id;
-    // Find alert or session associated with unlock request
-    const alert = await M.Alert.findById(reqId);
-    let classId = alert?.classId;
-    let periodNumber = alert?.context?.periodNumber;
-    let targetDate = alert?.context?.date || getTodayIST();
+    const alert = await authorizeUnlockRequestDecision(req, res);
+    if (!alert) return;
 
-    if (alert) {
-      alert.status = 'resolved';
-      alert.resolvedAt = new Date();
-      await alert.save();
-    }
+    const reqId = req.params.id;
+    const classId = alert.classId;
+    const periodNumber = alert.context?.periodNumber;
+    const targetDate = alert.context?.date || getTodayIST();
+
+    alert.status = 'resolved';
+    alert.resolvedAt = new Date();
+    await alert.save();
 
     // Unlock attendance record in ClassAttendance so the teacher can make the edit
     if (classId && periodNumber) {
@@ -739,26 +888,26 @@ router.post('/unlock-requests/:id/approve', async (req, res) => {
     });
   } catch (err) {
     console.error('[Approve Unlock Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to approve unlock request' });
+    return next(err);
   }
-});
+}));
 
 // POST /api/controller/unlock-requests/:id/reject — Controller rejects teacher's unlock request
-router.post('/unlock-requests/:id/reject', async (req, res) => {
+router.post('/unlock-requests/:id/reject', validate(S['POST /unlock-requests/:id/reject']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
+    const alert = await authorizeUnlockRequestDecision(req, res);
+    if (!alert) return;
+
     const reqId = req.params.id;
-    const alert = await M.Alert.findById(reqId);
-    if (alert) {
-      alert.status = 'resolved';
-      alert.resolvedAt = new Date();
-      await alert.save();
-    }
+    alert.status = 'resolved';
+    alert.resolvedAt = new Date();
+    await alert.save();
 
     await logAction({
       req,
       action: 'REJECT_ATTENDANCE_UNLOCK',
-      target: alert?.classId || 'Class',
-      details: { reqId, reason: req.body.reason }
+      target: alert.classId || 'Class',
+      details: { reqId, reason: req.body?.reason }
     });
 
     return res.json({
@@ -766,14 +915,14 @@ router.post('/unlock-requests/:id/reject', async (req, res) => {
       message: 'Attendance unlock request rejected.'
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Failed to reject unlock request' });
+    return next(err);
   }
-});
+}));
 
 // ── C5. Free-Teacher Finder & Alerts Digest
 
 // GET /api/controller/free-teachers — Ranked candidate faculty for period substitution
-router.get('/free-teachers', async (req, res) => {
+router.get('/free-teachers', validate(S['GET /free-teachers']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const dateStr = sanitizeToString(req.query.date) || getTodayIST();
     const periodNumber = Number(req.query.period) || 1;
@@ -805,7 +954,7 @@ router.get('/free-teachers', async (req, res) => {
 });
 
 // GET /api/controller/alerts/digest — 30-min Executive Digest for Principal / Executive oversight
-router.get('/alerts/digest', async (req, res) => {
+router.get('/alerts/digest', validate(S['GET /alerts/digest']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const digest = await generatePrincipalDigest(req.scope.deptCodes);
     return res.json({ ok: true, digest });
@@ -816,7 +965,7 @@ router.get('/alerts/digest', async (req, res) => {
 });
 
 // GET /api/controller/me — Identity, acting roles, scope and capabilities
-router.get('/me', async (req, res) => {
+router.get('/me', validate(S['GET /me']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     return res.json({
       ok: true,
@@ -850,7 +999,7 @@ function getDeptFilter(req, requestedDeptId) {
 }
 
 // GET /api/controller/init — Bootstrap context, profile and badge counts
-router.get('/init', async (req, res) => {
+router.get('/init', validate(S['GET /init']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
@@ -887,12 +1036,12 @@ router.get('/init', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Init Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/dashboard — Aggregated dashboard statistics & trends
-router.get('/dashboard', async (req, res) => {
+router.get('/dashboard', validate(S['GET /dashboard']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
@@ -1068,12 +1217,12 @@ router.get('/dashboard', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Dashboard Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/attendance/daily — Detailed attendance by date & class
-router.get('/attendance/daily', async (req, res) => {
+router.get('/attendance/daily', validate(S['GET /attendance/daily']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
@@ -1173,12 +1322,12 @@ router.get('/attendance/daily', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Daily Attendance Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/leaves/student — Student leave requests
-router.get('/leaves/student', async (req, res) => {
+router.get('/leaves/student', validate(S['GET /leaves/student']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
@@ -1207,12 +1356,12 @@ router.get('/leaves/student', async (req, res) => {
     res.json(leaves);
   } catch (err) {
     console.error('[Controller Student Leaves Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/leaves/teacher — Faculty leave requests
-router.get('/leaves/teacher', async (req, res) => {
+router.get('/leaves/teacher', validate(S['GET /leaves/teacher']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
@@ -1245,12 +1394,12 @@ router.get('/leaves/teacher', async (req, res) => {
     res.json(teacherLeaves);
   } catch (err) {
     console.error('[Controller Teacher Leaves Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/controller/leaves/approve — Single or Bulk Leave Approval
-router.post('/leaves/approve', async (req, res) => {
+router.post('/leaves/approve', validate(S['POST /leaves/approve']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const { ids, type, remarks } = req.body;
@@ -1265,14 +1414,19 @@ router.post('/leaves/approve', async (req, res) => {
     if (leaveType === 'student') {
       for (const id of ids) {
         const leave = await M.LeaveRequest.findById(id);
-        if (!leave) continue;
-
-        // Security check for HOD
-        if (ctx.role === 'hod' && String(leave.deptId) !== String(ctx.deptId)) {
+        if (!leave) {
+          if (ids.length === 1) return res.status(404).json({ error: 'Leave request not found' });
           continue;
         }
 
-        if (leave.status === 'Approved') {
+        // Security check for HOD
+        if (ctx.role === 'hod' && String(leave.deptId) !== String(ctx.deptId)) {
+          if (ids.length === 1) return res.status(403).json({ error: 'Access denied: Leave request belongs to another department' });
+          continue;
+        }
+
+        if (!['Pending', 'pending', 'pending_hod'].includes(leave.status)) {
+          if (ids.length === 1) return res.status(400).json({ error: `Cannot approve leave in status '${leave.status}'` });
           continue;
         }
 
@@ -1289,7 +1443,7 @@ router.post('/leaves/approve', async (req, res) => {
         updatedCount++;
 
         // Notify Student
-        await M.Notification.create({
+        await sendNotice('leave.decided', {
           type: 'leave-approval',
           from: ctx.name,
           fromRole: ctx.role,
@@ -1300,17 +1454,33 @@ router.post('/leaves/approve', async (req, res) => {
           toStudentName: leave.studentName,
           leaveRequestId: leave._id,
           time: new Date()
-        }).catch(() => {});
+        }, { reason: 'own_request', params: { status: 'approved' } }).catch(err => console.warn('[notify] failed', 'leave-approval', err.name));
       }
     } else {
       // Teacher Leaves
       for (const id of ids) {
         const tLeave = await M.TeacherLeaveRequest.findById(id);
-        if (!tLeave) continue;
+        if (!tLeave) {
+          if (ids.length === 1) return res.status(404).json({ error: 'Leave request not found' });
+          continue;
+        }
+
+        // A2: Block self-approval by HOD or Principal
+        if (isFacultyLeaveOwner(req.user, tLeave)) {
+          if (ids.length === 1) return res.status(403).json({ error: 'Access denied: You cannot approve your own leave request' });
+          continue;
+        }
 
         if (ctx.role === 'hod') {
-          if (String(tLeave.deptId) !== String(ctx.deptId)) continue;
-          if (tLeave.hodStatus === 'Approved') continue;
+          const hodCheck = canHodActOnFacultyLeave(req.user, tLeave);
+          if (!hodCheck.allowed) {
+            if (ids.length === 1) return res.status(403).json({ error: hodCheck.error });
+            continue;
+          }
+          if (!['pending_hod', 'Pending', 'pending'].includes(tLeave.status)) {
+            if (ids.length === 1) return res.status(400).json({ error: `Cannot endorse leave in status '${tLeave.status}'` });
+            continue;
+          }
 
           // Endorsed by HOD, forwarded to Principal per LD9 (including emergency)
           tLeave.hodStatus = 'Approved';
@@ -1323,7 +1493,10 @@ router.post('/leaves/approve', async (req, res) => {
           await tLeave.save();
           updatedCount++;
         } else if (ctx.role === 'principal') {
-          if (tLeave.status === 'Approved') continue;
+          if (!['pending_principal', 'pending_hod', 'Pending', 'pending'].includes(tLeave.status)) {
+            if (ids.length === 1) return res.status(400).json({ error: `Cannot approve leave in status '${tLeave.status}'` });
+            continue;
+          }
           // Principal Final Approval (LD9)
           tLeave.principalStatus = 'Approved';
           tLeave.principalReviewedBy = ctx.name;
@@ -1335,7 +1508,8 @@ router.post('/leaves/approve', async (req, res) => {
 
           if (Array.isArray(tLeave.substitutions) && tLeave.substitutions.length > 0) {
             for (const sub of tLeave.substitutions) {
-              if (!sub.classId || !sub.date || !sub.periodNumber) continue;
+              // A2: Write overrides ONLY for substitutes that actually accepted
+              if (!sub.classId || !sub.date || !sub.periodNumber || !sub.substituteTeacherTrackId || sub.status !== 'accepted') continue;
               try {
                 const subDate = new Date(sub.date + (String(sub.date).includes('T') ? '' : 'T00:00:00.000Z'));
                 const pNum = Number(sub.periodNumber);
@@ -1394,7 +1568,7 @@ router.post('/leaves/approve', async (req, res) => {
                 );
 
               // Notify the substitute teacher
-              await M.Notification.create({
+              await sendNotice('sub.assigned', {
                 type: 'leave-approval',
                 from: ctx.name,
                 fromRole: ctx.role,
@@ -1403,7 +1577,7 @@ router.post('/leaves/approve', async (req, res) => {
                 toTeacherTrackId: sub.substituteTeacherTrackId,
                 toTeacherName: sub.substituteTeacherName,
                 time: new Date()
-              }).catch(() => {});
+              }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'leave-approval', err.name));
             } catch (ovErr) {
               console.error('[Substitution DayOverride Error]:', ovErr);
             }
@@ -1412,7 +1586,7 @@ router.post('/leaves/approve', async (req, res) => {
       }
 
         // Notify Teacher
-        await M.Notification.create({
+        await sendNotice('leave.decided', {
           type: 'leave-approval',
           from: ctx.name,
           fromRole: ctx.role,
@@ -1422,7 +1596,7 @@ router.post('/leaves/approve', async (req, res) => {
           toTeacherTrackId: tLeave.teacherTrackId,
           toTeacherName: tLeave.teacherName,
           time: new Date()
-        }).catch(() => {});
+        }, { reason: 'own_request' }).catch(err => console.warn('[notify] failed', 'leave-approval', err.name));
       }
     }
 
@@ -1442,12 +1616,12 @@ router.post('/leaves/approve', async (req, res) => {
     res.json({ success: true, count: updatedCount });
   } catch (err) {
     console.error('[Controller Leave Approve Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/controller/leaves/reject — Single or Bulk Leave Rejection
-router.post('/leaves/reject', async (req, res) => {
+router.post('/leaves/reject', validate(S['POST /leaves/reject']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const { ids, type, remarks } = req.body;
@@ -1461,9 +1635,19 @@ router.post('/leaves/reject', async (req, res) => {
     if (leaveType === 'student') {
       for (const id of ids) {
         const leave = await M.LeaveRequest.findById(id);
-        if (!leave) continue;
-        if (ctx.role === 'hod' && String(leave.deptId) !== String(ctx.deptId)) continue;
-        if (leave.status === 'Rejected') continue;
+        if (!leave) {
+          if (ids.length === 1) return res.status(404).json({ error: 'Leave request not found' });
+          continue;
+        }
+        if (ctx.role === 'hod' && String(leave.deptId) !== String(ctx.deptId)) {
+          if (ids.length === 1) return res.status(403).json({ error: 'Access denied: Leave request belongs to another department' });
+          continue;
+        }
+        if (['Rejected', 'rejected', 'Cancelled', 'cancelled'].includes(leave.status) ||
+            (ctx.role === 'hod' && ['Approved', 'approved'].includes(leave.status))) {
+          if (ids.length === 1) return res.status(400).json({ error: `Cannot reject leave in status '${leave.status}'` });
+          continue;
+        }
 
         leave.hodStatus = 'Rejected';
         leave.hodReviewedBy = ctx.name;
@@ -1478,7 +1662,7 @@ router.post('/leaves/reject', async (req, res) => {
         updatedCount++;
 
         // Notify Student
-        await M.Notification.create({
+        await sendNotice('leave.decided', {
           type: 'leave-rejection',
           from: ctx.name,
           fromRole: ctx.role,
@@ -1489,20 +1673,41 @@ router.post('/leaves/reject', async (req, res) => {
           toStudentName: leave.studentName,
           leaveRequestId: leave._id,
           time: new Date()
-        }).catch(() => {});
+        }, { reason: 'own_request', params: { status: 'rejected' } }).catch(err => console.warn('[notify] failed', 'leave-rejection', err.name));
       }
     } else {
       for (const id of ids) {
         const tLeave = await M.TeacherLeaveRequest.findById(id);
-        if (!tLeave) continue;
-        if (ctx.role === 'hod' && String(tLeave.deptId) !== String(ctx.deptId)) continue;
-
+        if (!tLeave) {
+          if (ids.length === 1) return res.status(404).json({ error: 'Leave request not found' });
+          continue;
+        }
+        if (isFacultyLeaveOwner(req.user, tLeave)) {
+          if (ids.length === 1) return res.status(403).json({ error: 'Access denied: You cannot reject your own leave request' });
+          continue;
+        }
         if (ctx.role === 'hod') {
+          const hodCheck = canHodActOnFacultyLeave(req.user, tLeave);
+          if (!hodCheck.allowed) {
+            if (ids.length === 1) return res.status(403).json({ error: hodCheck.error });
+            continue;
+          }
+          if (!['pending_hod', 'Pending', 'pending'].includes(tLeave.status)) {
+            if (ids.length === 1) return res.status(400).json({ error: `HOD cannot reject leave in status '${tLeave.status}'` });
+            continue;
+          }
           tLeave.hodStatus = 'Rejected';
           tLeave.hodReviewedBy = ctx.name;
           tLeave.hodReviewedAt = new Date();
           tLeave.hodRemarks = remarks || 'Rejected by HOD';
         } else {
+          if (['Rejected', 'rejected', 'Cancelled', 'cancelled'].includes(tLeave.status)) {
+            if (ids.length === 1) return res.status(400).json({ error: `Cannot reject leave in status '${tLeave.status}'` });
+            continue;
+          }
+          if (['Approved', 'approved'].includes(tLeave.status)) {
+            await cancelLeaveOverridesAndActing(tLeave, M);
+          }
           tLeave.principalStatus = 'Rejected';
           tLeave.principalReviewedBy = ctx.name;
           tLeave.principalReviewedAt = new Date();
@@ -1513,7 +1718,7 @@ router.post('/leaves/reject', async (req, res) => {
         updatedCount++;
 
         // Notify Teacher
-        await M.Notification.create({
+        await sendNotice('leave.decided', {
           type: 'leave-rejection',
           from: ctx.name,
           fromRole: ctx.role,
@@ -1523,19 +1728,32 @@ router.post('/leaves/reject', async (req, res) => {
           toTeacherTrackId: tLeave.teacherTrackId,
           toTeacherName: tLeave.teacherName,
           time: new Date()
-        }).catch(() => {});
+        }, { reason: 'own_request', params: { status: 'rejected' } }).catch(err => console.warn('[notify] failed', 'leave-rejection', err.name));
       }
     }
+
+    await logAction(
+      ctx.trackId,
+      ctx.name,
+      ctx.role === 'principal' ? 'admin' : 'teacher',
+      'Leave Bulk Rejected',
+      `Rejected ${updatedCount} ${leaveType} leave request(s)`,
+      'data',
+      'warning',
+      req.ip,
+      req.user.sessionId,
+      { module: 'controller', subType: 'leave-reject', role: ctx.role, count: updatedCount }
+    );
 
     res.json({ success: true, count: updatedCount });
   } catch (err) {
     console.error('[Controller Leave Reject Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/faculty — Faculty directory with today's marking status
-router.get('/faculty', async (req, res) => {
+router.get('/faculty', validate(S['GET /faculty']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
@@ -1599,12 +1817,12 @@ router.get('/faculty', async (req, res) => {
     res.json(enriched);
   } catch (err) {
     console.error('[Controller Faculty Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/students — Student directory with cumulative attendance % & server pagination
-router.get('/students', async (req, res) => {
+router.get('/students', validate(S['GET /students']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
@@ -1727,14 +1945,14 @@ router.get('/students', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Students Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── C6. Student Records & Defaulter Actions
 
 // GET /api/controller/students/:trackId/record — Comprehensive student profile with heatmap and projections
-router.get('/students/:trackId/record', async (req, res) => {
+router.get('/students/:trackId/record', validate(S['GET /students/:trackId/record']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const trackIdParam = req.params.trackId;
 
@@ -1931,7 +2149,7 @@ router.get('/students/:trackId/record', async (req, res) => {
 });
 
 // POST /api/controller/students/warning-letter — Generate official attendance warning letter payload
-router.post('/students/warning-letter', async (req, res) => {
+router.post('/students/warning-letter', validate(S['POST /students/warning-letter']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const studentTrackId = sanitizeToString(req.body.studentTrackId);
     const customNote = sanitizeToString(req.body.customNote) || '';
@@ -1947,6 +2165,10 @@ router.post('/students/warning-letter', async (req, res) => {
     }
 
     const cls = student.classId ? await M.Class.findById(student.classId).lean() : null;
+    const scopeSets = await getScopedDeptSets(req);
+    if (!isEntityInDeptScope(student, cls, scopeSets)) {
+      return res.status(403).json({ error: 'Access denied: Student is outside your department scope' });
+    }
     const attDoc = await M.StudentAttendance.findOne({ studentTrackId }).lean();
     const records = attDoc?.records || [];
 
@@ -2022,7 +2244,7 @@ router.post('/students/warning-letter', async (req, res) => {
 });
 
 // GET /api/controller/export/defaulters.csv — Stream CSV export of defaulters
-router.get('/export/defaulters.csv', async (req, res) => {
+router.get('/export/defaulters.csv', validate(S['GET /export/defaulters.csv']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const settingsDoc = await M.Settings.findOne({ key: 'attendancePolicy' }).lean();
     const minThreshold = Number(settingsDoc?.value?.minAttendancePct) || 75;
@@ -2065,8 +2287,8 @@ router.get('/export/defaulters.csv', async (req, res) => {
 
         rows.push([
           s.registerNo || '—',
-          `"${(s.fullName || s.name).replace(/"/g, '""')}"`,
-          `"${(s.department || '').replace(/"/g, '""')}"`,
+          s.fullName || s.name || '',
+          s.department || '',
           s.class || '—',
           s.section || '—',
           att.totalHeld,
@@ -2078,7 +2300,7 @@ router.get('/export/defaulters.csv', async (req, res) => {
       }
     }
 
-    const csvContent = rows.map(r => r.join(',')).join('\n');
+    const csvContent = rows.map(r => r.map(csvCell).join(',')).join('\n');
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename="defaulters-${getTodayIST()}.csv"`);
     return res.send(csvContent);
@@ -2089,7 +2311,7 @@ router.get('/export/defaulters.csv', async (req, res) => {
 });
 
 // GET /api/controller/records — Period-wise teaching notes and topics covered
-router.get('/records', async (req, res) => {
+router.get('/records', validate(S['GET /records']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
@@ -2155,12 +2377,12 @@ router.get('/records', async (req, res) => {
     res.json(periodRecords);
   } catch (err) {
     console.error('[Controller Records Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/defaulters — Defaulters list below policy threshold with condonation bands
-router.get('/defaulters', async (req, res) => {
+router.get('/defaulters', validate(S['GET /defaulters']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const classId = sanitizeToString(req.query.classId) || null;
     const bandFilter = sanitizeToString(req.query.band) || 'all'; // 'all' | 'condonation' | 'critical'
@@ -2257,12 +2479,12 @@ router.get('/defaulters', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Defaulters Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/controller/defaulters/meet — Bulk "Meet Me" Notice Action
-router.post('/defaulters/meet', async (req, res) => {
+router.post('/defaulters/meet', validate(S['POST /defaulters/meet']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const { studentTrackIds, message, customNote } = req.body;
@@ -2272,6 +2494,16 @@ router.post('/defaulters/meet', async (req, res) => {
     }
 
     const students = await M.Student.find({ trackId: { $in: studentTrackIds } }).lean();
+    const scopeSets = await getScopedDeptSets(req);
+    if (scopeSets && students.length) {
+      const classIds = students.map(s => s.classId).filter(Boolean);
+      const clsList = classIds.length ? await M.Class.find({ _id: { $in: classIds } }).lean() : [];
+      const clsMap = new Map(clsList.map(c => [String(c._id), c]));
+      const outOfScope = students.find(st => !isEntityInDeptScope(st, st.classId ? clsMap.get(String(st.classId)) : null, scopeSets));
+      if (outOfScope) {
+        return res.status(403).json({ error: 'Access denied: One or more selected students belong to another department' });
+      }
+    }
     const noticeText = message || `URGENT NOTICE: You are required to meet the ${ctx.role === 'principal' ? 'Principal' : 'HOD'} immediately regarding your low attendance. ${customNote ? 'Note: ' + customNote : ''}`;
 
     let sentCount = 0;
@@ -2279,7 +2511,7 @@ router.post('/defaulters/meet', async (req, res) => {
 
     for (const student of students) {
       // Notify Student
-      await M.Notification.create({
+      await sendNotice('att.alert', {
         type: 'attendance-alert',
         from: `${ctx.name} (${ctx.role.toUpperCase()})`,
         fromRole: ctx.role === 'principal' ? 'admin' : 'teacher',
@@ -2289,7 +2521,7 @@ router.post('/defaulters/meet', async (req, res) => {
         toStudentTrackId: student.trackId,
         toStudentName: student.fullName,
         time: new Date()
-      }).catch(() => {});
+      }, { reason: 'own_request' }).catch(err => console.warn('[notify] failed', 'attendance-alert', err.name));
 
       sentCount++;
 
@@ -2307,7 +2539,7 @@ router.post('/defaulters/meet', async (req, res) => {
       const advTeacher = await M.Teacher.findOne({ trackId: advTrackId }).lean();
       if (!advTeacher) continue;
 
-      await M.Notification.create({
+      await sendNotice('att.alert', {
         type: 'attendance-alert',
         from: `${ctx.name} (${ctx.role.toUpperCase()})`,
         fromRole: ctx.role === 'principal' ? 'admin' : 'teacher',
@@ -2317,7 +2549,7 @@ router.post('/defaulters/meet', async (req, res) => {
         toTeacherTrackId: advTeacher.trackId,
         toTeacherName: advTeacher.fullName,
         time: new Date()
-      }).catch(() => {});
+      }, { reason: 'class_advisor' }).catch(err => console.warn('[notify] failed', 'attendance-alert', err.name));
     }
 
     // Record in BroadcastHistory
@@ -2356,12 +2588,12 @@ router.post('/defaulters/meet', async (req, res) => {
     res.json({ success: true, sentCount, advisorsNotified: advisorTrackIds.size });
   } catch (err) {
     console.error('[Controller Meet Notice Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/reports/monthly — Aggregated monthly class attendance
-router.get('/reports/monthly', async (req, res) => {
+router.get('/reports/monthly', validate(S['GET /reports/monthly']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
@@ -2422,12 +2654,12 @@ router.get('/reports/monthly', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Monthly Report Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/reports/semester — Subject-wise semester summary
-router.get('/reports/semester', async (req, res) => {
+router.get('/reports/semester', validate(S['GET /reports/semester']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
@@ -2476,12 +2708,12 @@ router.get('/reports/semester', async (req, res) => {
     res.json(Object.values(subjectStats));
   } catch (err) {
     console.error('[Controller Semester Report Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/reports/weekly — Monday-to-Saturday calendar week report
-router.get('/reports/weekly', async (req, res) => {
+router.get('/reports/weekly', validate(S['GET /reports/weekly']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
@@ -2570,12 +2802,12 @@ router.get('/reports/weekly', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Weekly Report Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/attendance/overview — Headline KPI, Delta, SVG Trend Series & Class Rankings
-router.get('/attendance/overview', async (req, res) => {
+router.get('/attendance/overview', validate(S['GET /attendance/overview']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
@@ -2745,12 +2977,12 @@ router.get('/attendance/overview', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Attendance Overview Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/staff/compliance — 30-day punctuality & role coverage gap analysis
-router.get('/staff/compliance', async (req, res) => {
+router.get('/staff/compliance', validate(S['GET /staff/compliance']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
@@ -2837,12 +3069,12 @@ router.get('/staff/compliance', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Staff Compliance Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/search — Global Search (Students, Faculty, Classes)
-router.get('/search', async (req, res) => {
+router.get('/search', validate(S['GET /search']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
@@ -2932,15 +3164,15 @@ router.get('/search', async (req, res) => {
     res.json({ ok: true, results });
   } catch (err) {
     console.error('[Controller Global Search Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/controller/broadcast — Dispatch tagged announcement
-router.post('/broadcast', async (req, res) => {
+router.post('/broadcast', validate(S['POST /broadcast']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
-    const { message, level, targetRoles, popupDurationSec } = req.body;
+    const { message, category, level, targetRoles, popupDurationSec } = req.body;
 
     if (!message || !message.trim()) {
       return res.status(400).json({ error: 'Broadcast message content cannot be empty' });
@@ -2948,6 +3180,7 @@ router.post('/broadcast', async (req, res) => {
 
     const roles = Array.isArray(targetRoles) && targetRoles.length ? targetRoles : ['all'];
     const urgency = ['info', 'warning', 'urgent', 'success', 'message'].includes(level) ? level : 'info';
+    const validCategory = resolveBroadcastCategory(category, urgency);
 
     // Department scoping
     const targetDeptId = ctx.role === 'hod' ? ctx.deptId : (req.body.targetDeptId || null);
@@ -2955,6 +3188,7 @@ router.post('/broadcast', async (req, res) => {
 
     const broadcast = await M.BroadcastHistory.create({
       message: message.trim(),
+      category: validCategory,
       level: urgency,
       tag: ctx.role,
       targetRoles: roles,
@@ -2987,12 +3221,12 @@ router.post('/broadcast', async (req, res) => {
     res.status(201).json(broadcast);
   } catch (err) {
     console.error('[Controller Broadcast Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/broadcast/history — Broadcast dispatch logs
-router.get('/broadcast/history', async (req, res) => {
+router.get('/broadcast/history', validate(S['GET /broadcast/history']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const filter = {};
@@ -3013,12 +3247,12 @@ router.get('/broadcast/history', async (req, res) => {
     res.json(history);
   } catch (err) {
     console.error('[Controller Broadcast History Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/calendar — Academic calendar viewer (read-only)
-router.get('/calendar', async (req, res) => {
+router.get('/calendar', validate(S['GET /calendar']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const CalendarModel = M.CalendarDay || M.AcademicCalendar;
     const calendarDays = await CalendarModel.find({})
@@ -3052,31 +3286,71 @@ router.get('/calendar', async (req, res) => {
     res.json(calendarEvents);
   } catch (err) {
     console.error('[Controller Calendar Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/timetable — Class timetable master viewer (read-only)
-router.get('/timetable', async (req, res) => {
+router.get('/timetable', validate(S['GET /timetable']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isHod = ctx.role === 'hod';
     const deptId = isHod ? ctx.deptId : (sanitizeToString(req.query.deptId) || null);
     const classId = sanitizeToString(req.query.classId) || null;
 
-    const query = {};
-    if (deptId && mongoose.isValidObjectId(deptId)) query.deptId = deptId;
-    if (classId && mongoose.isValidObjectId(classId)) query.classId = classId;
+    if (isHod && (!deptId || !mongoose.isValidObjectId(deptId))) {
+      return res.json([]);
+    }
 
-    let timetables = await M.SectionTimetable.find(query).lean();
+    const validDeptId = deptId && mongoose.isValidObjectId(deptId) ? deptId : null;
+    const validClassId = classId && mongoose.isValidObjectId(classId) ? classId : null;
+
+    let deptClasses = [];
+    let deptClassIds = [];
+    if (validDeptId) {
+      deptClasses = await M.Class.find({ deptId: validDeptId }).select('_id name deptId deptName').lean();
+      deptClassIds = deptClasses.map(c => c._id);
+    }
+
+    let targetClassList = [];
+    if (validClassId) {
+      const clsQuery = { _id: validClassId };
+      if (validDeptId) clsQuery.deptId = validDeptId;
+      targetClassList = await M.Class.find(clsQuery).select('_id name deptId deptName').lean();
+    } else if (validDeptId) {
+      targetClassList = deptClasses.length ? deptClasses : await M.Class.find({ deptId: validDeptId }).select('_id name deptId deptName').lean();
+    } else {
+      targetClassList = await M.Class.find({}).select('_id name deptId deptName').lean();
+    }
+
+    const resolvedDocs = await Promise.all(
+      targetClassList.map(async c => {
+        const tt = await getTimetable(c._id, req.query.date || null);
+        if (!tt || !tt.slots || Object.keys(tt.slots).length === 0) return null;
+        return {
+          classId: c._id,
+          className: tt.className || c.name,
+          deptId: tt.deptId || c.deptId,
+          deptName: tt.deptName || c.deptName,
+          slots: tt.slots,
+          headTrackId: tt.headTrackId,
+          headSeq: tt.headSeq,
+          headVersion: tt.headVersion,
+          notice: tt.notice
+        };
+      })
+    );
+    let timetables = resolvedDocs.filter(Boolean);
 
     if (!timetables || timetables.length === 0) {
       let tQuery = {};
-      if (classId) {
-        tQuery.classId = classId;
-      } else if (deptId) {
-        const clsList = await M.Class.find({ deptId }).select('_id').lean();
-        tQuery.classId = { $in: clsList.map(c => c._id) };
+      if (validClassId) {
+        if (validDeptId && !deptClassIds.some(id => String(id) === String(validClassId))) {
+          return res.json([]);
+        }
+        tQuery.classId = validClassId;
+      } else if (validDeptId) {
+        tQuery.classId = { $in: deptClassIds };
       }
       const rawSlots = await M.Timetable.find(tQuery).lean();
       const groupedByClass = {};
@@ -3101,7 +3375,19 @@ router.get('/timetable', async (req, res) => {
       });
       timetables = Object.values(groupedByClass);
     } else {
+      const classMetaById = new Map(deptClasses.map(c => [String(c._id), c]));
+      const missingIds = [...new Set(
+        timetables
+          .filter(st => st.classId && (!st.deptId || !st.deptName || !st.className) && !classMetaById.has(String(st.classId)))
+          .map(st => st.classId)
+      )];
+      if (missingIds.length) {
+        const extraClasses = await M.Class.find({ _id: { $in: missingIds } }).select('_id name deptId deptName').lean();
+        for (const c of extraClasses) classMetaById.set(String(c._id), c);
+      }
+
       timetables = timetables.map(st => {
+        const clsMeta = st.classId ? classMetaById.get(String(st.classId)) : null;
         const schedule = { monday: [], tuesday: [], wednesday: [], thursday: [], friday: [], saturday: [] };
         const slots = st.slots || {};
         const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -3130,6 +3416,9 @@ router.get('/timetable', async (req, res) => {
 
         return {
           ...st,
+          className: st.className || clsMeta?.name || 'Class',
+          deptId: st.deptId || clsMeta?.deptId,
+          deptName: st.deptName || clsMeta?.deptName || st.department || '',
           schedule
         };
       });
@@ -3138,24 +3427,38 @@ router.get('/timetable', async (req, res) => {
     res.json(timetables);
   } catch (err) {
     console.error('[Controller Timetable Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/workload - Faculty Workload & Schedule slot source & metrics
-router.get('/workload', async (req, res) => {
+router.get('/workload', validate(S['GET /workload']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
     const reqDeptId = sanitizeToString(req.query.deptId);
     const deptId = !isPrincipal ? ctx.deptId : (reqDeptId && mongoose.isValidObjectId(reqDeptId) ? reqDeptId : null);
 
-    const query = {};
-    if (deptId && mongoose.isValidObjectId(deptId)) query.deptId = deptId;
+    const candidateClasses = deptId
+      ? await M.Class.find({ deptId }).select('_id name deptId deptName').lean()
+      : await M.Class.find({}).select('_id name deptId deptName').lean();
 
-    let slotSources = await M.SectionTimetable.find(query).lean();
+    const resolvedDocs = await Promise.all(
+      candidateClasses.map(async c => {
+        const tt = await getTimetable(c._id, req.query.date || null);
+        if (!tt || !tt.slots || Object.keys(tt.slots).length === 0) return null;
+        return {
+          classId: c._id,
+          className: tt.className || c.name,
+          deptId: tt.deptId || c.deptId,
+          deptName: tt.deptName || c.deptName,
+          slots: tt.slots
+        };
+      })
+    );
+    let slotSources = resolvedDocs.filter(Boolean);
 
-    // If no SectionTimetable, fallback to M.Timetable grouped by class
+    // If no timetable found, fallback to M.Timetable grouped by class
     if (!slotSources || slotSources.length === 0) {
       let tQuery = {};
       if (deptId) {
@@ -3213,12 +3516,12 @@ router.get('/workload', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Workload Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/inbox — Approvals Inbox
-router.get('/inbox', async (req, res) => {
+router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
@@ -3476,60 +3779,84 @@ router.get('/inbox', async (req, res) => {
       });
     });
 
-    // Timetable Verification requests awaiting review
-    const ttFilter = { verificationStatus: 'pending' };
-    if (!isPrincipal) {
-      const orBranches = [];
-      if (req.user && req.user._id) {
-        orBranches.push({ 'verificationRequest.hodId': req.user._id });
-      }
-      const deptIdTarget = ctx.deptId || req.user.deptId;
-      const deptCodesTarget = (req.scope?.deptCodes?.length ? req.scope.deptCodes : [ctx.deptCode, req.user.deptCode]).filter(Boolean);
-      const classOr = [];
-      if (deptIdTarget && mongoose.isValidObjectId(deptIdTarget)) {
-        classOr.push({ deptId: deptIdTarget });
-      }
-      if (deptCodesTarget.length) {
-        classOr.push({ deptCode: { $in: deptCodesTarget.map(c => new RegExp('^' + escapeRegex(c) + '$', 'i')) } });
-      }
-      if (ctx.deptName) {
-        classOr.push({ department: new RegExp('^' + escapeRegex(ctx.deptName) + '$', 'i') });
-      }
-      let cIds = [];
-      if (classOr.length) {
-        const deptClasses = await M.Class.find({ $or: classOr }).select('_id').lean();
-        cIds = deptClasses.map(c => c._id);
-      }
-      if (cIds.length) {
-        orBranches.push({ classId: { $in: cIds } });
-      }
-      if (orBranches.length) {
-        ttFilter.$or = orBranches;
+    // Timetable commits waiting for this signed-in HOD's approval (legacy TimetableVersion queue retired)
+    const caller = ttAccess.isModelQueryable(M.Teacher, 'findById') || ttAccess.isModelQueryable(M.RoleAssignment, 'find')
+      ? await ttAccess.resolveCallerContext(req)
+      : { role: String(req.user?.role || ''), deptId: ctx.deptId || req.user?.deptId || null, teacherId: req.user?.teacherId || req.user?._id || null, isHod: !!req.user?.isHod };
+    const callerIsPrincipal = isPrincipal || ttAccess.isPrincipalUser(req.user) || ttAccess.isRealSudoUser(req.user);
+    if (!callerIsPrincipal && ttAccess.isHodUserRole(req.user, caller) && ttAccess.isModelQueryable(M.TimetableCommit, 'find')) {
+      const hodDeptIds = await commitApproval.resolveCallerHodDeptIds(req.user, caller);
+      const hodMatchIds = [caller?.teacherId, req.user?.teacherId, req.user?._id]
+        .filter(Boolean)
+        .map(v => (mongoose.isValidObjectId(String(v)) ? new mongoose.Types.ObjectId(String(v)) : v));
+      const deptMatchIds = Array.from(hodDeptIds)
+        .filter(Boolean)
+        .map(v => (mongoose.isValidObjectId(String(v)) ? new mongoose.Types.ObjectId(String(v)) : v));
+
+      const approvalOr = [];
+      if (deptMatchIds.length) approvalOr.push({ deptId: { $in: deptMatchIds } });
+      if (hodMatchIds.length) approvalOr.push({ hodId: { $in: hodMatchIds } });
+
+      if (approvalOr.length > 0) {
+        const commitQuery = {
+          status: 'pending_approval',
+          approvals: {
+            $elemMatch: {
+              status: 'pending',
+              $or: approvalOr
+            }
+          }
+        };
+        if (req.user?._id) {
+          commitQuery['author.id'] = { $ne: req.user._id };
+        }
+
+        const pendingCommits = await M.TimetableCommit.find(commitQuery)
+          .sort({ createdAt: 1 })
+          .limit(30)
+          .lean();
+
+        (pendingCommits || []).forEach(c => {
+          if (commitApproval.isCommitAuthor(c, req.user, caller)) return;
+          const approvals = Array.isArray(c.approvals) ? c.approvals : [];
+          const myPendingRow = approvals.find(r =>
+            r && r.status === 'pending' && commitApproval.rowMatchesCaller(r, hodDeptIds, req.user, caller)
+          );
+          if (!myPendingRow) return;
+
+          const classNames = Array.isArray(c.classNames) ? c.classNames.filter(Boolean) : [];
+          const deptLabel = myPendingRow.deptName || classNames.join(', ') || 'Timetable';
+          const commitMessage = c.message || '';
+          const commitNotes = c.notes || '';
+          const summaryText = commitMessage || commitNotes || 'Awaiting HoD approval';
+
+          items.push({
+            id: c.trackId || String(c._id),
+            type: 'timetable_verification',
+            title: `Timetable Commit: ${deptLabel} (${c.trackId || 'Pending'})`,
+            subtitle: `Submitted by ${c.author?.name || 'Coordinator'} · ${summaryText}`,
+            badge: 'Timetable',
+            badgeClass: 'warning',
+            createdAt: c.createdAt,
+            requester: c.author?.name || 'Coordinator',
+            department: myPendingRow.deptName || '',
+            isUrgent: false,
+            isOverdue: false,
+            isEscalated: false,
+            context: {
+              trackId: c.trackId || '',
+              classNames,
+              submitter: c.author?.name || 'Coordinator',
+              message: commitMessage,
+              notes: commitNotes,
+              effectiveDate: c.effectiveDate || null,
+              effectiveDateKey: c.effectiveDateKey || ''
+            },
+            actions: []
+          });
+        });
       }
     }
-    const ttRequests = await M.TimetableVersion.find(ttFilter).sort({ 'verificationRequest.requestedAt': 1 }).limit(20).lean();
-    ttRequests.forEach(tt => {
-      items.push({
-        id: tt._id,
-        type: 'timetable_verification',
-        title: `Timetable Verification: ${tt.className || 'Class'} (${tt.versionName || `v${tt.version}`})`,
-        subtitle: `Submitted by ${tt.verificationRequest?.requestedBy || tt.savedBy || 'Coordinator'} · ${tt.verificationRequest?.notes || tt.changeSummary || 'Ready for review'}`,
-        badge: 'Timetable',
-        badgeClass: 'warning',
-        createdAt: tt.verificationRequest?.requestedAt || tt.createdAt,
-        requester: tt.verificationRequest?.requestedBy || tt.savedBy || 'Coordinator',
-        isUrgent: false,
-        isOverdue: false,
-        isEscalated: false,
-        context: {
-          className: tt.className || '',
-          versionName: tt.versionName || `v${tt.version}`,
-          submitter: tt.verificationRequest?.requestedBy || tt.savedBy || 'Coordinator',
-          notes: tt.verificationRequest?.notes || tt.changeSummary || ''
-        },
-        actions: ['approve', 'reject']
-      });
-    });
 
     // Priority Sorting (Urgent & Overdue first, then by createdAt)
     const sortOrder = req.query.sort === 'newest' ? 'newest' : 'oldest';
@@ -3551,12 +3878,12 @@ router.get('/inbox', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Inbox Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/reports/daily
-router.get('/reports/daily', async (req, res) => {
+router.get('/reports/daily', validate(S['GET /reports/daily']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
@@ -3714,12 +4041,12 @@ router.get('/reports/daily', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Daily Report Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/reports/punctuality — Faculty Punctuality & Coverage Report
-router.get('/reports/punctuality', async (req, res) => {
+router.get('/reports/punctuality', validate(S['GET /reports/punctuality']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
@@ -3817,12 +4144,12 @@ router.get('/reports/punctuality', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Punctuality Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/reports/heatmap — Weekday × Period & Section × Date Presence Heatmaps
-router.get('/reports/heatmap', async (req, res) => {
+router.get('/reports/heatmap', validate(S['GET /reports/heatmap']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
@@ -3872,12 +4199,12 @@ router.get('/reports/heatmap', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Heatmap Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/reports/subjects — Subject-level Performance and Defaulter Risk
-router.get('/reports/subjects', async (req, res) => {
+router.get('/reports/subjects', validate(S['GET /reports/subjects']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
@@ -3931,26 +4258,29 @@ router.get('/reports/subjects', async (req, res) => {
     res.json({ ok: true, count: subjects.length, subjects });
   } catch (err) {
     console.error('[Controller Subjects Report Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/reports/export/:kind — Export Reports to CSV
-router.get('/reports/export/:kind', async (req, res) => {
+router.get('/reports/export/:kind', validate(S['GET /reports/export/:kind']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const kind = req.params.kind;
     const today = getTodayIST();
+    const deptScopeFilter = (!req.scope.deptCodes.includes('ALL'))
+      ? { deptCode: { $in: req.scope.deptCodes } }
+      : {};
 
     if (kind === 'daily') {
-      const sessions = await M.ClassSession.find({ date: today }).lean();
+      const sessions = await M.ClassSession.find({ date: today, ...deptScopeFilter }).lean();
       const headers = ['Period', 'Class', 'Subject', 'Teacher', 'Status', 'Start Class Tapped', 'Attendance Marked', 'On Time', 'Present', 'Total Roster'];
       const rows = [headers];
       sessions.forEach(s => {
         rows.push([
           `P${s.periodNumber || 1}`,
-          `"${s.className || ''}"`,
-          `"${s.subjectName || ''}"`,
-          `"${s.actualTeacher?.name || s.scheduledTeacher?.name || ''}"`,
+          s.className || '',
+          s.subjectName || '',
+          s.actualTeacher?.name || s.scheduledTeacher?.name || '',
           s.status || 'scheduled',
           s.startClass?.at ? 'Yes' : 'No',
           s.attendance?.savedAt ? 'Yes' : 'No',
@@ -3961,11 +4291,11 @@ router.get('/reports/export/:kind', async (req, res) => {
       });
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="daily-attendance-report-${today}.csv"`);
-      return res.send(rows.map(r => r.join(',')).join('\n'));
+      return res.send(rows.map(r => r.map(csvCell).join(',')).join('\n'));
     }
 
     if (kind === 'punctuality') {
-      const sessions = await M.ClassSession.find({}).limit(500).lean();
+      const sessions = await M.ClassSession.find(deptScopeFilter).limit(500).lean();
       const teacherStats = {};
       sessions.forEach(s => {
         const tTrackId = s.actualTeacher?.trackId || s.scheduledTeacher?.trackId;
@@ -3987,12 +4317,12 @@ router.get('/reports/export/:kind', async (req, res) => {
       Object.values(teacherStats).forEach(t => {
         const tapRate = t.assigned > 0 ? Math.round((t.taps / t.assigned) * 100) : 0;
         const onTimeRate = t.conducted > 0 ? Math.round((t.onTime / t.conducted) * 100) : 0;
-        rows.push([`"${t.name}"`, `"${t.dept}"`, t.assigned, t.conducted, `${tapRate}%`, `${onTimeRate}%`]);
+        rows.push([t.name, t.dept, t.assigned, t.conducted, `${tapRate}%`, `${onTimeRate}%`]);
       });
 
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="faculty-punctuality-${today}.csv"`);
-      return res.send(rows.map(r => r.join(',')).join('\n'));
+      return res.send(rows.map(r => r.map(csvCell).join(',')).join('\n'));
     }
 
     return res.status(400).json({ error: 'Unsupported export kind' });
@@ -4003,7 +4333,7 @@ router.get('/reports/export/:kind', async (req, res) => {
 });
 
 // POST /api/controller/calendar/holiday — Declare Holiday / Half-Day
-router.post('/calendar/holiday', async (req, res) => {
+router.post('/calendar/holiday', validate(S['POST /calendar/holiday']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const { date, type, comments, scope, deptCode } = req.body;
@@ -4011,43 +4341,71 @@ router.post('/calendar/holiday', async (req, res) => {
     if (!date) {
       return res.status(400).json({ error: 'Date is required to declare holiday' });
     }
+    const todayIst = getTodayIST();
+    if (String(date).trim() < todayIst) {
+      return res.status(400).json({ error: 'Cannot declare a holiday or modify calendar for a past date' });
+    }
 
     const dayType = ['holiday', 'half-day', 'leave'].includes(type) ? type : 'holiday';
+    const isInstitutionAdmin = Boolean(req.scope?.asRole === 'principal' || req.scope?.deptCodes?.includes('ALL'));
+    const requestedDept = deptCode ? String(deptCode).trim().toUpperCase() : '';
+
+    if (!isInstitutionAdmin && requestedDept && !req.scope.deptCodes.map(c => String(c).toUpperCase()).includes(requestedDept)) {
+      return res.status(403).json({ error: 'Access denied: Cannot declare holiday for another department' });
+    }
+
     const targetDate = new Date(date + 'T00:00:00.000Z');
     const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
     const dayStr = dayNames[targetDate.getUTCDay()];
 
     const CalendarModel = M.CalendarDay || M.AcademicCalendar;
-    let calDay = await CalendarModel.findOne({ date: targetDate });
+    let calDay = null;
+    let prevCalSnapshot = null;
 
-    if (!calDay) {
-      calDay = new CalendarModel({
-        CalendarTrackId: `CAL-${date}`,
-        date: targetDate,
-        day: dayStr,
-        details: [
-          { year: 'I', dayType, comments: comments || `${dayType} declared by ${ctx.name}` },
-          { year: 'II', dayType, comments: comments || `${dayType} declared by ${ctx.name}` },
-          { year: 'III', dayType, comments: comments || `${dayType} declared by ${ctx.name}` },
-          { year: 'IV', dayType, comments: comments || `${dayType} declared by ${ctx.name}` }
-        ],
-        createdBy: ctx.name
-      });
-    } else {
-      calDay.details = ['I', 'II', 'III', 'IV'].map(yr => ({
-        year: yr,
-        dayType,
-        comments: comments || `${dayType} declared by ${ctx.name}`
-      }));
+    if (isInstitutionAdmin) {
+      calDay = await CalendarModel.findOne({ date: targetDate });
+      if (calDay) {
+        prevCalSnapshot = typeof calDay.toObject === 'function' ? calDay.toObject() : { ...calDay };
+        if (M.UndoLog && typeof M.UndoLog.create === 'function') {
+          await M.UndoLog.create({
+            collectionName: 'calendar',
+            label: `Calendar Pre-Holiday Snapshot: ${date}`,
+            snapshot: prevCalSnapshot,
+            deletedBy: ctx.name || req.user?.username || 'admin',
+            expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
+          }).catch(() => {});
+        }
+      }
+
+      if (!calDay) {
+        calDay = new CalendarModel({
+          CalendarTrackId: `CAL-${date}`,
+          date: targetDate,
+          day: dayStr,
+          details: [
+            { year: 'I', dayType, comments: comments || `${dayType} declared by ${ctx.name}` },
+            { year: 'II', dayType, comments: comments || `${dayType} declared by ${ctx.name}` },
+            { year: 'III', dayType, comments: comments || `${dayType} declared by ${ctx.name}` },
+            { year: 'IV', dayType, comments: comments || `${dayType} declared by ${ctx.name}` }
+          ],
+          createdBy: ctx.name
+        });
+      } else {
+        calDay.details = ['I', 'II', 'III', 'IV'].map(yr => ({
+          year: yr,
+          dayType,
+          comments: comments || `${dayType} declared by ${ctx.name}`
+        }));
+      }
+      await calDay.save();
     }
-    await calDay.save();
 
-    // Update ClassSession records on this date
+    // Update ClassSession records on this date (strictly scoped for HODs; B6)
     const sessionFilter = { date };
-    if (ctx.role === 'hod') {
-      sessionFilter.deptCode = ctx.deptCode;
-    } else if (deptCode) {
-      sessionFilter.deptCode = deptCode;
+    if (!isInstitutionAdmin) {
+      sessionFilter.deptCode = { $in: req.scope.deptCodes };
+    } else if (requestedDept) {
+      sessionFilter.deptCode = requestedDept;
     }
 
     await M.ClassSession.updateMany(
@@ -4065,29 +4423,44 @@ router.post('/calendar/holiday', async (req, res) => {
       ctx.name,
       ctx.role === 'principal' ? 'admin' : 'teacher',
       'Declared Academic Event',
-      `${dayType.toUpperCase()} on ${date}: ${comments || 'No comments'}`,
+      `${dayType.toUpperCase()} on ${date}${!isInstitutionAdmin ? ` (Dept: ${req.scope.deptCodes.join(',')})` : ''}: ${comments || 'No comments'}`,
       'academic',
       'warning',
       req.ip,
       req.user.sessionId,
-      { module: 'controller', subType: 'calendar-holiday', date, dayType }
+      {
+        module: 'controller',
+        subType: 'calendar-holiday',
+        date,
+        dayType,
+        deptCode: !isInstitutionAdmin ? (req.scope.deptCodes[0] || ctx.deptCode || '') : (requestedDept || 'ALL'),
+        before: prevCalSnapshot ? { details: prevCalSnapshot.details } : null
+      }
     );
 
-    broadcastSSE('calendar:holiday', { date, dayType, comments, by: ctx.name });
+    broadcastSSE('calendar:holiday', {
+      date,
+      dayType,
+      comments,
+      by: ctx.name,
+      scoped: !isInstitutionAdmin ? 'department' : 'institution',
+      deptCodes: !isInstitutionAdmin ? req.scope.deptCodes : (requestedDept ? [requestedDept] : ['ALL'])
+    });
 
     res.json({
       ok: true,
       message: `Successfully declared ${dayType} for ${date}`,
+      scoped: isInstitutionAdmin ? 'institution' : 'department',
       calendarDay: calDay
     });
   } catch (err) {
     console.error('[Controller Holiday Declaration Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/controller/attendance/extend-lock — Extend Attendance Marking Lock Window
-router.post('/attendance/extend-lock', async (req, res) => {
+router.post('/attendance/extend-lock', validate(S['POST /attendance/extend-lock']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const { date, minutes, reason } = req.body;
@@ -4134,12 +4507,12 @@ router.post('/attendance/extend-lock', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Extend Lock Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/controller/audit — Executive Audit Log
-router.get('/audit', async (req, res) => {
+router.get('/audit', validate(S['GET /audit']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const isPrincipal = ctx.role === 'principal';
@@ -4148,14 +4521,14 @@ router.get('/audit', async (req, res) => {
     const skip = (page - 1) * limit;
 
     const filter = {};
-    if (!isPrincipal) {
-      filter.$or = [
-        { 'details.deptCode': ctx.deptCode },
-        { tag: ctx.role },
-        { trackId: ctx.trackId },
-        { module: 'controller' }
-      ];
-    }
+    const scopedDeptCodes = Array.isArray(req.scope?.deptCodes) ? req.scope.deptCodes : [];
+    const scopeClauses = (!isPrincipal && !scopedDeptCodes.includes('ALL'))
+      ? [
+          { 'details.deptCode': { $in: scopedDeptCodes } },
+          { 'opts.deptCode': { $in: scopedDeptCodes } },
+          ...(ctx.trackId ? [{ trackId: ctx.trackId }] : [])
+        ]
+      : null;
 
     if (req.query.severity) {
       filter.severity = req.query.severity;
@@ -4163,13 +4536,25 @@ router.get('/audit', async (req, res) => {
     if (req.query.module) {
       filter.module = req.query.module;
     }
+    let searchClauses = null;
     if (req.query.search) {
-      const s = String(req.query.search).trim();
-      filter.$or = [
-        { action: { $regex: s, $options: 'i' } },
-        { userName: { $regex: s, $options: 'i' } },
-        { trackId: { $regex: s, $options: 'i' } }
-      ];
+      const s = sanitizeToString(req.query.search);
+      if (s === undefined) {
+        return res.status(400).json({ error: 'Search term must be a string' });
+      }
+      try {
+        searchClauses = buildSearch(['action', 'userName', 'trackId'], s);
+      } catch (searchErr) {
+        return next(searchErr);
+      }
+    }
+
+    if (scopeClauses && searchClauses) {
+      filter.$and = [{ $or: scopeClauses }, { $or: searchClauses }];
+    } else if (scopeClauses) {
+      filter.$or = scopeClauses;
+    } else if (searchClauses) {
+      filter.$or = searchClauses;
     }
 
     const [total, rawLogs] = await Promise.all([
@@ -4215,8 +4600,8 @@ router.get('/audit', async (req, res) => {
     });
   } catch (err) {
     console.error('[Controller Audit Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

@@ -4,14 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Muster Smart Board Kiosk</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,400;0,500;1,400&family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
-  <script src="js/core/escape.js"></script>
-  <script src="js/core/icons.js"></script>
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/board.css">
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/core/escape.js"></script>
+  <script src="/js/core/icons.js"></script>
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/board.css">
 </head>
 <body>
 
@@ -49,6 +50,19 @@
 
       <div class="pairing-help">
         Waiting for administrator to pair this screen. Once paired, the classroom timetable will appear automatically.
+      </div>
+    </div>
+  </div>
+
+  <!-- Timetable Push Maintenance Overlay (Phase 11 Task 11.2, Rule PUB-23) -->
+  <div class="pairing-code-overlay" id="maintenanceOverlay" style="display:none; z-index:99999; background:rgba(10,15,29,0.97);">
+    <div class="pairing-code-card" style="border-color:rgba(245,158,11,0.5); max-width:520px;">
+      <div class="pairing-icon" style="background:rgba(245,158,11,0.15); color:#f59e0b;"><re-icon icon="tool" size="32"></re-icon></div>
+      <div class="pairing-title" style="color:#f59e0b; margin-top:12px;">System Maintenance</div>
+      <div class="pairing-sub" id="boardMaintMessage" style="margin-top:8px;">Timetable push deployment is in progress. The classroom display will resume automatically once complete.</div>
+      <div class="pairing-meta" style="margin-top:20px; border-top:1px solid rgba(255,255,255,0.08); padding-top:14px;">
+        <div id="boardMaintWindowId">Maintenance Window Active</div>
+        <div id="boardMaintEndTime" style="margin-top:4px; font-size:12px; color:var(--text-dim);">Estimated reopening: Shortly</div>
       </div>
     </div>
   </div>
@@ -287,10 +301,10 @@
   </div>
 
   
-  <script src="js/core/modal.js"></script>
-  <script src="js/core/popup.js"></script>
+  <script src="/js/core/modal.js"></script>
+  <script src="/js/core/popup.js"></script>
 
   
-  <script src="js/pages/board.page.js"></script>
+  <script src="/js/pages/board.page.js"></script>
 </body>
 </html>

@@ -173,19 +173,50 @@ function scopeFilter(req, fieldName = 'deptId') {
  *  - Sudo or Institution scope: returns true
  *  - Department scope: returns true if targetDeptId matches req.scope.deptId or req.scope.deptName, false otherwise.
  */
-function assertInScope(req, targetDeptId) {
+function assertInScope(req, targetDeptId, pageName = null) {
   if (isSudo(req)) {
     return true;
   }
-  if (!req || !req.scope) {
+  if (!req) {
     return false;
   }
-  if (req.scope.type === 'institution') {
+
+  let effectiveScope = req.scope || null;
+  if (!effectiveScope && req.user) {
+    const pageGrant = (pageName && req.access?.pages?.[pageName])
+      || req.access?.pages?.admin
+      || req.access?.pages?.students
+      || req.access?.pages?.export;
+    if (pageGrant) {
+      effectiveScope = pageGrant.scope === 'institution'
+        ? { type: 'institution', deptId: null, deptName: null }
+        : {
+            type: 'department',
+            deptId: pageGrant.deptId || req.user.deptId || req.user.departmentId || null,
+            deptName: pageGrant.dept || req.user.department || req.user.deptName || null
+          };
+    } else if (req.access?.flags?.isPrincipal || req.user.isPrincipal || req.user.role === 'principal') {
+      effectiveScope = { type: 'institution', deptId: null, deptName: null };
+    } else if (req.access?.flags?.isHod || req.user.isHod || req.user.role === 'hod' || req.access?.flags?.isSuper) {
+      if (req.user.deptId || req.user.departmentId || req.user.department || req.user.deptName) {
+        effectiveScope = {
+          type: 'department',
+          deptId: req.user.deptId || req.user.departmentId || null,
+          deptName: req.user.department || req.user.deptName || null
+        };
+      }
+    }
+  }
+
+  if (!effectiveScope) {
+    return false;
+  }
+  if (effectiveScope.type === 'institution') {
     return true;
   }
   if (!targetDeptId) return false;
-  const userDeptId = String(req.scope.deptId || req.access?.pages?.admin?.deptId || req.access?.pages?.timetable?.deptId || req.user?.deptId || req.user?.departmentId || '').trim();
-  const userDeptName = String(req.scope.deptName || req.access?.pages?.admin?.dept || req.access?.pages?.timetable?.dept || req.user?.department || req.user?.deptName || req.user?.TTdeptName || '').trim().toLowerCase();
+  const userDeptId = String(effectiveScope.deptId || req.access?.pages?.admin?.deptId || req.access?.pages?.timetable?.deptId || req.user?.deptId || req.user?.departmentId || '').trim();
+  const userDeptName = String(effectiveScope.deptName || req.access?.pages?.admin?.dept || req.access?.pages?.timetable?.dept || req.user?.department || req.user?.deptName || req.user?.TTdeptName || '').trim().toLowerCase();
   const target = String(targetDeptId._id || targetDeptId).trim();
   if (userDeptId && userDeptId === target) {
     return true;

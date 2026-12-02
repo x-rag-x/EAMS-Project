@@ -62,13 +62,18 @@
   ];
 
   function getCurrentPageKey() {
-    var raw = window.location.pathname.split('/').pop().replace(/\.html$/, '').toLowerCase() || 'index';
+    // URL plan: /admin/department/q7m4x2k is the 'admin' page, /hod/attendance is 'controller' (route.shared.js)
+    var raw = window.MusterRoute
+      ? window.MusterRoute.pageKeyOf(window.location.pathname)
+      : (window.location.pathname.split('/').pop().replace(/\.html$/, '').toLowerCase() || 'index');
     return PAGE_ALIASES[raw] || raw;
   }
 
   function sanitizeNextPath(url) {
     if (!url || typeof url !== 'string') return null;
     var trimmed = url.trim();
+    // New-form address (/hod/attendance/daily): rebuilt from its parts, so it can only be a same-site portal path
+    if (trimmed.charAt(0) === '/' && window.MusterRoute) return window.MusterRoute.safeReturn(trimmed);
     if (/^(?:[a-z]+:|\/\/|\\)/i.test(trimmed)) return null;
     if (/^(?:javascript|data|vbscript):/i.test(trimmed)) return null;
 
@@ -117,7 +122,7 @@
       return;
     }
     try { sessionStorage.clear(); } catch (e) {}
-    window.location.replace('index.html?logout=' + encodeURIComponent(reason || 'timeout'));
+    window.location.replace('/index.html?logout=' + encodeURIComponent(reason || 'timeout'));
   }
 
   var Guard = {
@@ -230,9 +235,13 @@
         var pageButtons = document.querySelectorAll('.sb-item:not([data-page])');
         pageButtons.forEach(function (btn) {
           var onclickStr = btn.getAttribute('onclick') || '';
-          var hrefMatch = onclickStr.match(/(?:window\.location(?:\.href)?|location\.href)\s*=\s*['"]([a-zA-Z0-9_\-]+)\.html['"]/);
+          // old form 'manage.html' or new form '/manage', '/timetable/dashboard' (URL plan Task 4)
+          var hrefMatch = onclickStr.match(/(?:window\.location(?:\.href)?|location\.href)\s*=\s*['"]([a-zA-Z0-9_\-]+)\.html['"]/) ||
+            onclickStr.match(/(?:window\.location(?:\.href)?|location\.href)\s*=\s*['"](\/[a-zA-Z0-9_\-\/]+)(?:\?[^'"]*)?['"]/);
           if (hrefMatch && hrefMatch[1]) {
-            var targetPageKey = hrefMatch[1].toLowerCase();
+            var targetPageKey = hrefMatch[1].charAt(0) === '/'
+              ? window.MusterRoute.pageKeyOf(hrefMatch[1])
+              : hrefMatch[1].toLowerCase();
             if (!self.access.pages[targetPageKey]) {
               btn.remove();
             }
@@ -242,15 +251,21 @@
 
       // Handle deep-linked tab in URL (?tab=...)
       var params = new URLSearchParams(window.location.search);
-      var currentTab = params.get('tab') || params.get('page');
-      if (currentTab && !self.canTab(pageKey, currentTab)) {
+      // New-form address (/admin/trust): the tab is the page's own id from the route registry (URL plan)
+      var routed = window.MusterRoute && window.MusterRoute.parse(window.location.pathname, window.location.search);
+      var currentTab = params.get('tab') || params.get('page') ||
+        (routed && window.location.pathname.split('/').filter(Boolean).length > 1 ? routed.legacyTab : null);
+      // 'profile' is the user's own account view (its data comes from /api/profile/me), not a permissioned tab
+        if (currentTab && currentTab !== 'profile' && currentTab !== 'notifications' && !self.canTab(pageKey, currentTab)) {
         var fallbackTab = (allowedTabs && allowedTabs.length && allowedTabs[0] !== '*')
           ? allowedTabs[0]
           : 'overview';
 
-        params.set('tab', fallbackTab);
-        var newSearch = params.toString() ? ('?' + params.toString()) : '';
-        window.history.replaceState(null, '', window.location.pathname + newSearch);
+        if (!routed) {
+          params.set('tab', fallbackTab);
+          var newSearch = params.toString() ? ('?' + params.toString()) : '';
+          window.history.replaceState(null, '', window.location.pathname + newSearch);
+        }
 
         if (typeof window.nav === 'function') {
           try { window.nav(fallbackTab); } catch (e) {}
@@ -384,11 +399,21 @@
         if (data.bootstrapPending) {
           try { sessionStorage.setItem('eams_bootstrapPending', '1'); } catch (e) {}
           if (pageKey !== 'index') {
-            window.location.replace('index.html');
+            window.location.replace('/index.html');
             return;
           }
         } else {
           try { sessionStorage.removeItem('eams_bootstrapPending'); } catch (e) {}
+        }
+
+        var isStudentRole = data && (data.accessRole === 'student' || data.kind === 'student' || (data.access && data.access.kind === 'student') || (data.user && data.user.role === 'student'));
+        if (isStudentRole && pageKey !== 'student' && pageKey !== 'attendance' && pageKey !== 'index') {
+          sessionStorage.setItem('eams_flash_toast', JSON.stringify({
+            msg: "You don't have access to " + pageKey,
+            type: 'error'
+          }));
+          window.location.replace('/student');
+          return;
         }
 
         var isAllowed = data.pages && (Boolean(data.pages[pageKey]) || Boolean(data.pages[pageKey.replace(/\.html$/, '')]));
@@ -398,7 +423,8 @@
             msg: "You don't have access to " + pageKey,
             type: 'error'
           }));
-          window.location.replace(data.landing || 'teacher.html');
+          var fallback = isStudentRole ? '/student' : '/teacher';
+          window.location.replace(window.MusterRoute.toAddress(data.landing || fallback));
           return;
         }
 
@@ -516,14 +542,24 @@
             var qid = sp.get('qid');
             var t = sp.get('t');
             if (sid || qid) {
-              window.location.replace('index.html?method=att&sid=' + encodeURIComponent(sid || '') + '&qid=' + encodeURIComponent(qid || '') + '&t=' + encodeURIComponent(t || ''));
+              window.location.replace('/index.html?method=att&sid=' + encodeURIComponent(sid || '') + '&qid=' + encodeURIComponent(qid || '') + '&t=' + encodeURIComponent(t || ''));
               return;
             }
           }
 
+          // A typed or shared new-form address (/admin/department/q7m4x2k?pop=sttzg5) is kept through sign-in on every
+          // portal: the token lives per browser tab, so without this a link opened in a new tab never works.
+          // The page still checks access after sign-in (URL plan Task 3).
+          var routed = window.MusterRoute && window.MusterRoute.parse(window.location.pathname, window.location.search);
+          if (routed && window.location.pathname.split('/').filter(Boolean).length > 1) {
+            var routedNext = sanitizeNextPath(window.location.pathname + (window.location.search || ''));
+            window.location.replace(routedNext ? '/index.html?next=' + encodeURIComponent(routedNext) : '/index.html');
+            return;
+          }
+
           // admin.html and teacher.html do not keep next (rule)
           if (pageKey === 'admin' || pageKey === 'teacher') {
-            window.location.replace('index.html');
+            window.location.replace('/index.html');
             return;
           }
 
@@ -531,9 +567,9 @@
           var relativeUrl = pageKey + '.html' + (window.location.search || '');
           var cleanNext = sanitizeNextPath(relativeUrl);
           if (cleanNext) {
-            window.location.replace('index.html?next=' + encodeURIComponent(cleanNext));
+            window.location.replace('/index.html?next=' + encodeURIComponent(cleanNext));
           } else {
-            window.location.replace('index.html');
+            window.location.replace('/index.html');
           }
         };
 
@@ -556,7 +592,7 @@
       }
 
       if (sessionStorage.getItem('eams_bootstrapPending') === '1' && pageKey !== 'index') {
-        window.location.replace('index.html');
+        window.location.replace('/index.html');
         return;
       }
 
@@ -619,7 +655,7 @@
         if (data.bootstrapPending) {
           try { sessionStorage.setItem('eams_bootstrapPending', '1'); } catch (e) {}
           if (pageKey !== 'index') {
-            window.location.replace('index.html');
+            window.location.replace('/index.html');
             return;
           }
         } else {
@@ -627,6 +663,16 @@
         }
 
         // ── Authorization Gate ──
+        var isStudentRole = data && (data.accessRole === 'student' || data.kind === 'student' || (data.access && data.access.kind === 'student') || (data.user && data.user.role === 'student'));
+        if (isStudentRole && pageKey !== 'student' && pageKey !== 'attendance' && pageKey !== 'index') {
+          sessionStorage.setItem('eams_flash_toast', JSON.stringify({
+            msg: "You don't have access to " + pageKey,
+            type: 'error'
+          }));
+          window.location.replace('/student');
+          return;
+        }
+
         var isAllowed = data.pages && (Boolean(data.pages[pageKey]) || Boolean(data.pages[pageKey.replace(/\.html$/, '')]));
 
         if (!isAllowed) {
@@ -634,7 +680,8 @@
             msg: "You don't have access to " + pageKey,
             type: 'error'
           }));
-          window.location.replace(data.landing || 'teacher.html');
+          var fallback = isStudentRole ? '/student' : '/teacher';
+          window.location.replace(window.MusterRoute.toAddress(data.landing || fallback));
           return;
         }
 

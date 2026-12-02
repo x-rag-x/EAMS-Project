@@ -1,14 +1,26 @@
 const { escapeRegex } = require('../utils/sanitizeQuery');
 const express = require('express');
+const mongoose = require('mongoose');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const cfg = require('../config');
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/device.schema');
 const { logAction } = require('../utils/logAction');
 const { getSettings } = require('../utils/settingsCache');
-const { isSudo, isSuperAdminForDept } = require('../utils/access');
+const { isSudo, isSuperAdmin, isSuperAdminForDept } = require('../utils/access');
+
+function idOrTrackQuery(field, rawId) {
+  return mongoose.isValidObjectId(rawId)
+    ? { $or: [{ [field]: rawId }, { _id: rawId }] }
+    : { [field]: rawId };
+}
 const { todayInInstitutionTz, getStartOfInstitutionDaySync } = require('../utils/institutionTime');
 const {
   deviceTicketGenerateLimiter,
@@ -53,11 +65,16 @@ async function canManageClass(req, classDoc) {
   // Class Advisor
   const isAdvisorId = classDoc.advisorTeacherId && classDoc.advisorTeacherId.toString() === req.user._id.toString();
   const isAdvisorTrack = classDoc.advisorTeacherTrackId && classDoc.advisorTeacherTrackId === req.user.trackId;
-  const hasAdvisorSpecial = specials.some(s => s && s.option === 'isClassAdvisor' && (s.key === classDoc.trackId || s.key === classDoc.name || s.value !== false));
+  const isSecondaryId = classDoc.secondaryAdvisorTeacherId && classDoc.secondaryAdvisorTeacherId.toString() === req.user._id.toString();
+  const isSecondaryTrack = classDoc.secondaryAdvisorTeacherTrackId && classDoc.secondaryAdvisorTeacherTrackId === req.user.trackId;
+  const hasAdvisorSpecial = specials.some(s =>
+    s && s.option === 'isClassAdvisor' && s.value !== false &&
+    (s.key === classDoc.trackId || s.key === classDoc.name)
+  );
 
   // Check Acting Advisor role if any
   let isActingAdvisor = false;
-  if (!isAdvisorId && !isAdvisorTrack) {
+  if (!isAdvisorId && !isAdvisorTrack && !isSecondaryId && !isSecondaryTrack) {
     const today = await todayInInstitutionTz();
     const actingDoc = await M.ActingRole.findOne({
       holderTrackId: req.user.trackId,
@@ -70,7 +87,7 @@ async function canManageClass(req, classDoc) {
     if (actingDoc) isActingAdvisor = true;
   }
 
-  if (isAdvisorId || isAdvisorTrack || hasAdvisorSpecial || isActingAdvisor) {
+  if (isAdvisorId || isAdvisorTrack || isSecondaryId || isSecondaryTrack || hasAdvisorSpecial || isActingAdvisor) {
     return { allowed: true, role: 'advisor' };
   }
 
@@ -103,12 +120,11 @@ async function isRegistrationWindowOpen(deptId, classId) {
 // ─
 //  ADVISOR CLASSES LIST
 // ─
-router.get('/advisor-classes', authMiddleware, async (req, res) => {
+router.get('/advisor-classes', authMiddleware, validate(S['GET /advisor-classes']), asyncHandler(async (req, res, next) => {
   try {
     let classes = [];
     const isSudoUser = isSudo(req);
-    const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
-    const isSuper = specials.some(s => s && s.option === 'isAdmin' && s.value !== false);
+    const isSuper = isSuperAdmin(req.user);
 
     if (isSudoUser) {
       classes = await M.Class.find({}).sort({ deptName: 1, name: 1 }).lean();
@@ -171,14 +187,14 @@ router.get('/advisor-classes', authMiddleware, async (req, res) => {
       isAdmin: isSudoUser || isSuper
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  CLASS STUDENTS WITH DEVICE REGISTRATION STATUS
 // ─
-router.get('/classes/:classId/students', authMiddleware, async (req, res) => {
+router.get('/classes/:classId/students', authMiddleware, validate(S['GET /classes/:classId/students']), asyncHandler(async (req, res, next) => {
   try {
     const classDoc = await M.Class.findById(req.params.classId).lean();
     if (!classDoc) {
@@ -272,14 +288,14 @@ router.get('/classes/:classId/students', authMiddleware, async (req, res) => {
       students: result
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  ISSUE REGISTRATION TICKET
 // ─
-router.post('/tickets', authMiddleware, deviceTicketGenerateLimiter, async (req, res) => {
+router.post('/tickets', authMiddleware, validate(S['POST /tickets']), deviceTicketGenerateLimiter, asyncHandler(async (req, res, next) => {
   try {
     const { studentId, kind = 'new' } = req.body;
     if (!studentId) {
@@ -315,7 +331,7 @@ router.post('/tickets', authMiddleware, deviceTicketGenerateLimiter, async (req,
     const existingTrusted = await M.StudentDevice.findOne({
       studentId: student._id,
       status: 'TRUSTED'
-    }).lean();
+    }, null, { sanitizeFilter: true }).lean();
 
     if (existingTrusted && kind !== 'replacement') {
       return res.status(400).json({
@@ -395,25 +411,30 @@ router.post('/tickets', authMiddleware, deviceTicketGenerateLimiter, async (req,
       expiresInSec: credTtlMin * 60
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  CANCEL REGISTRATION TICKET
 // ─
-router.post('/tickets/:id/cancel', authMiddleware, async (req, res) => {
+router.post('/tickets/:id/cancel', authMiddleware, validate(S['POST /tickets/:id/cancel']), asyncHandler(async (req, res, next) => {
   try {
-    const ticket = await M.DeviceRegistrationTicket.findOne({
-      $or: [{ ticketId: req.params.id }, { _id: req.params.id }]
-    });
+    const ticket = await M.DeviceRegistrationTicket.findOne(idOrTrackQuery('ticketId', req.params.id));
     if (!ticket) {
       return res.status(404).json({ error: 'Ticket not found' });
     }
 
-    const isSudoUser = isSudo(req);
-    const isSuper = isSuperAdminForDept(req.user, ticket.deptId);
-    if (!isSudoUser && !isSuper) {
+    const classDoc = ticket.classId ? await M.Class.findById(ticket.classId).lean() : null;
+    const auth = classDoc
+      ? await canManageClass(req, classDoc)
+      : { allowed: isSudo(req) || isSuperAdminForDept(req.user, ticket.deptId), role: isSudo(req) ? 'sudo' : 'superAdmin' };
+
+    if (req.user.role === 'student' || !auth.allowed) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    if (auth.role === 'advisor') {
       const windowOpen = await isRegistrationWindowOpen(ticket.deptId, ticket.classId);
       if (!windowOpen) {
         return res.status(403).json({
@@ -441,14 +462,14 @@ router.post('/tickets/:id/cancel', authMiddleware, async (req, res) => {
 
     return res.json({ ok: true, message: 'Ticket cancelled' });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  SUBMIT PUBLIC KEY & INFO (Phone with regToken, T1.1)
 // ─
-router.post('/register/key', deviceClaimIpLimiter, async (req, res) => {
+router.post('/register/key', validate(S['POST /register/key']), deviceClaimIpLimiter, asyncHandler(async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : req.body.regToken;
@@ -468,7 +489,7 @@ router.post('/register/key', deviceClaimIpLimiter, async (req, res) => {
       return res.status(403).json({ error: 'Invalid registration token payload', code: 'FORBIDDEN' });
     }
 
-    const ticket = await M.DeviceRegistrationTicket.findOne({ ticketId: decoded.ticketId });
+    const ticket = await M.DeviceRegistrationTicket.findOne({ ticketId: decoded.ticketId }, null, { sanitizeFilter: true });
     if (!ticket) {
       return res.status(404).json({ error: 'Registration ticket not found' });
     }
@@ -502,16 +523,20 @@ router.post('/register/key', deviceClaimIpLimiter, async (req, res) => {
     const installConflict = await M.StudentDevice.findOne({
       installId: installId.trim(),
       status: 'TRUSTED',
-      studentId: { $ne: ticket.studentId }
-    }).lean();
+      studentId: mongoose.trusted({ $ne: ticket.studentId })
+    }, null, { sanitizeFilter: true }).lean();
 
-    // Signal 2: Does any stored key thumbprint match another student's TRUSTED device?
-    const keyConflict = (Array.isArray(storedKeyThumbprints) && storedKeyThumbprints.length > 0)
+    // Signal 2: Does THIS keyThumbprint OR any storedKeyThumbprint match another student's active/trusted device? (M13)
+    const candidateThumbprints = [...new Set([
+      keyThumbprint,
+      ...(Array.isArray(storedKeyThumbprints) ? storedKeyThumbprints : [])
+    ].filter(Boolean))];
+    const keyConflict = candidateThumbprints.length > 0
       ? await M.StudentDevice.findOne({
-          keyThumbprint: { $in: storedKeyThumbprints },
-          status: 'TRUSTED',
-          studentId: { $ne: ticket.studentId }
-        }).lean()
+          keyThumbprint: mongoose.trusted({ $in: candidateThumbprints }),
+          status: mongoose.trusted({ $in: ['TRUSTED', 'PENDING'] }),
+          studentId: mongoose.trusted({ $ne: ticket.studentId })
+        }, null, { sanitizeFilter: true }).lean()
       : null;
 
     if (installConflict || keyConflict) {
@@ -666,14 +691,14 @@ router.post('/register/key', deviceClaimIpLimiter, async (req, res) => {
       expiresInSec: 300
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  POLL REGISTRATION STATUS (Phone polling)
 // ─
-router.get('/register/status', async (req, res) => {
+router.get('/register/status', validate(S['GET /register/status']), asyncHandler(async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : req.query.regToken;
@@ -719,31 +744,36 @@ router.get('/register/status', async (req, res) => {
       verified: false
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  ADVISOR VERIFIES 6-DIGIT CODE
 // ─
-router.post('/tickets/:id/verify', authMiddleware, deviceVerifyLimiter, async (req, res) => {
+router.post('/tickets/:id/verify', authMiddleware, validate(S['POST /tickets/:id/verify']), deviceVerifyLimiter, asyncHandler(async (req, res, next) => {
   try {
     const { code } = req.body;
     if (!code) {
       return res.status(400).json({ error: '6-digit verification code is required' });
     }
 
-    const ticket = await M.DeviceRegistrationTicket.findOne({
-      $or: [{ ticketId: req.params.id }, { _id: req.params.id }]
-    });
+    const ticket = await M.DeviceRegistrationTicket.findOne(idOrTrackQuery('ticketId', req.params.id));
 
     if (!ticket) {
       return res.status(404).json({ error: 'Registration ticket not found' });
     }
 
-    const isSudoUser = isSudo(req);
-    const isSuper = isSuperAdminForDept(req.user, ticket.deptId);
-    if (!isSudoUser && !isSuper) {
+    const classDoc = ticket.classId ? await M.Class.findById(ticket.classId).lean() : null;
+    const auth = classDoc
+      ? await canManageClass(req, classDoc)
+      : { allowed: isSudo(req) || isSuperAdminForDept(req.user, ticket.deptId), role: isSudo(req) ? 'sudo' : 'superAdmin' };
+
+    if (req.user.role === 'student' || !auth.allowed) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    if (auth.role === 'advisor') {
       const windowOpen = await isRegistrationWindowOpen(ticket.deptId, ticket.classId);
       if (!windowOpen) {
         return res.status(403).json({
@@ -794,7 +824,7 @@ router.post('/tickets/:id/verify', authMiddleware, deviceVerifyLimiter, async (r
     await ticket.save();
 
     // Activate device
-    const pendingDevice = await M.StudentDevice.findOne({ deviceTrackId: ticket.deviceTrackId });
+    const pendingDevice = await M.StudentDevice.findOne({ deviceTrackId: ticket.deviceTrackId }, null, { sanitizeFilter: true });
     if (!pendingDevice) {
       return res.status(500).json({ error: 'Pending device record not found' });
     }
@@ -870,14 +900,14 @@ router.post('/tickets/:id/verify', authMiddleware, deviceVerifyLimiter, async (r
       deviceTrackId: pendingDevice.deviceTrackId
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  QUEUE REQUEST OUTSIDE WINDOW (Send to Super Adm)
 // ─
-router.post('/queue-request', authMiddleware, async (req, res) => {
+router.post('/queue-request', authMiddleware, validate(S['POST /queue-request']), asyncHandler(async (req, res, next) => {
   try {
     const { studentId, reason = 'Outside registration window' } = req.body;
     const student = await M.Student.findById(studentId).lean();
@@ -936,14 +966,14 @@ router.post('/queue-request', authMiddleware, async (req, res) => {
       message: 'Registration request successfully queued for Department Super Admin approval.'
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  REGISTRATION WINDOWS CRUD
 // ─
-router.get('/windows', authMiddleware, async (req, res) => {
+router.get('/windows', authMiddleware, validate(S['GET /windows']), asyncHandler(async (req, res, next) => {
   try {
     const filter = { active: true };
     if (!isSudo(req) && req.user.deptId) {
@@ -956,15 +986,14 @@ router.get('/windows', authMiddleware, async (req, res) => {
       .lean();
     return res.json({ ok: true, windows });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/windows', authMiddleware, async (req, res) => {
+router.post('/windows', authMiddleware, validate(S['POST /windows']), asyncHandler(async (req, res, next) => {
   try {
     const isSudoUser = isSudo(req);
-    const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
-    const isSuper = specials.some(s => s && s.option === 'isAdmin' && s.value !== false);
+    const isSuper = isSuperAdmin(req.user);
 
     if (!isSudoUser && !isSuper) {
       return res.status(403).json({ error: 'Only Super Admin or Sudo can create registration windows' });
@@ -977,6 +1006,9 @@ router.post('/windows', authMiddleware, async (req, res) => {
 
     const windowTrackId = 'RW-' + crypto.randomBytes(4).toString('hex').toUpperCase();
     const targetDeptId = isSudoUser ? (deptId || null) : req.user.deptId;
+    if (!isSudoUser && !targetDeptId) {
+      return res.status(403).json({ error: 'Super Admin must belong to a department to create a registration window' });
+    }
 
     const windowDoc = await M.RegistrationWindow.create({
       windowTrackId,
@@ -1008,60 +1040,59 @@ router.post('/windows', authMiddleware, async (req, res) => {
 
     return res.json({ ok: true, window: windowDoc });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.delete('/windows/:id', authMiddleware, async (req, res) => {
+router.delete('/windows/:id', authMiddleware, validate(S['DELETE /windows/:id']), asyncHandler(async (req, res, next) => {
   try {
     const isSudoUser = isSudo(req);
-    const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
-    const isSuper = specials.some(s => s && s.option === 'isAdmin' && s.value !== false);
+    const isSuper = isSuperAdmin(req.user);
 
     if (!isSudoUser && !isSuper) {
       return res.status(403).json({ error: 'Only Super Admin or Sudo can close registration windows' });
     }
 
-    const windowDoc = await M.RegistrationWindow.findOneAndUpdate(
-      { $or: [{ windowTrackId: req.params.id }, { _id: req.params.id }] },
-      { $set: { active: false } },
-      { returnDocument: 'after' }
-    );
+    const windowDoc = await M.RegistrationWindow.findOne(idOrTrackQuery('windowTrackId', req.params.id));
 
     if (!windowDoc) {
       return res.status(404).json({ error: 'Registration window not found' });
     }
 
+    if (!isSudoUser && (!req.user.deptId || String(windowDoc.deptId || '') !== String(req.user.deptId))) {
+      return res.status(403).json({ error: 'Cannot close registration window belonging to another department' });
+    }
+
+    windowDoc.active = false;
+    await windowDoc.save();
+
     return res.json({ ok: true, message: 'Registration window closed' });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  REVOKE DEVICE
 // ─
-router.post('/:id/revoke', authMiddleware, async (req, res) => {
+router.post('/:id/revoke', authMiddleware, validate(S['POST /:id/revoke']), asyncHandler(async (req, res, next) => {
   try {
     const isSudoUser = isSudo(req);
-    const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
-    const isSuper = specials.some(s => s && s.option === 'isAdmin' && s.value !== false);
+    const isSuper = isSuperAdmin(req.user);
 
     if (!isSudoUser && !isSuper) {
       return res.status(403).json({ error: 'Only Department Super Admin or Sudo can revoke registered devices' });
     }
 
     const { reason = 'Revoked by administrator' } = req.body;
-    const device = await M.StudentDevice.findOne({
-      $or: [{ deviceTrackId: req.params.id }, { _id: req.params.id }]
-    });
+    const device = await M.StudentDevice.findOne(idOrTrackQuery('deviceTrackId', req.params.id));
 
     if (!device) {
       return res.status(404).json({ error: 'Device record not found' });
     }
 
     // Department scope check for Super Admin
-    if (!isSudoUser && req.user.deptId && device.deptId && String(device.deptId) !== String(req.user.deptId)) {
+    if (!isSudoUser && (!req.user.deptId || !device.deptId || String(device.deptId) !== String(req.user.deptId))) {
       return res.status(403).json({ error: 'Cannot revoke device belonging to another department' });
     }
 
@@ -1100,45 +1131,65 @@ router.post('/:id/revoke', authMiddleware, async (req, res) => {
       deviceTrackId: device.deviceTrackId
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  LIST REGISTERED DEVICES REGISTRY
 // ─
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const isSudoUser = isSudo(req);
     const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
-    const isSuper = specials.some(s => s && s.option === 'isAdmin' && s.value !== false);
-    const isAdvisor = req.user.role === 'teacher' && specials.some(s => s.option === 'isClassAdvisor');
+    const isSuper = isSuperAdmin(req.user);
+    const isAdvisor = req.user.role === 'teacher' && specials.some(s => s && s.option === 'isClassAdvisor' && s.value !== false);
 
     const query = {};
     const { studentId, deptId, classId, status, search } = req.query;
 
     if (!isSudoUser) {
-      if (isSuper && req.user.deptId) {
+      if (isSuper) {
+        if (!req.user.deptId) {
+          return res.status(403).json({ error: 'Access denied: Department scope required' });
+        }
         query.deptId = req.user.deptId;
+        if (classId) query.classId = classId;
       } else if (isAdvisor) {
-        const advSpecial = specials.find(s => s.option === 'ClassAdvisorTrackId');
-        const targetClassId = advSpecial?.value || req.query.classId;
-        const targetDeptId = req.user.deptId || req.query.deptId;
-        const windowOpen = await isRegistrationWindowOpen(targetDeptId, targetClassId);
+        const advisorClasses = await M.Class.find({
+          $or: [
+            { advisorTeacherId: req.user._id },
+            { advisorTeacherTrackId: req.user.trackId },
+            { secondaryAdvisorTeacherId: req.user._id },
+            { secondaryAdvisorTeacherTrackId: req.user.trackId }
+          ]
+        }).select('_id deptId').lean();
+        if (advisorClasses.length === 0) {
+          return res.status(403).json({ error: 'Access denied: No advisor classes found' });
+        }
+        const allowedClassIds = advisorClasses.map(c => String(c._id));
+        if (classId && !allowedClassIds.includes(String(classId))) {
+          return res.status(403).json({ error: 'Access denied to device records outside your advised classes' });
+        }
+        const targetClass = classId
+          ? advisorClasses.find(c => String(c._id) === String(classId))
+          : advisorClasses[0];
+        const windowOpen = await isRegistrationWindowOpen(targetClass.deptId, targetClass._id);
         if (!windowOpen) {
           return res.status(403).json({
             error: 'Registration window is closed. Access denied.',
             code: 'WINDOW_CLOSED'
           });
         }
-        if (targetClassId) query.classId = targetClassId;
+        query.classId = classId ? classId : { $in: advisorClasses.map(c => c._id) };
       } else {
         return res.status(403).json({ error: 'Access denied to device registry' });
       }
+    } else {
+      if (deptId) query.deptId = deptId;
+      if (classId) query.classId = classId;
     }
 
-    if (deptId && isSudoUser) query.deptId = deptId;
-    if (classId) query.classId = classId;
     if (status) query.status = status;
     if (studentId) query.studentId = studentId;
 
@@ -1167,45 +1218,65 @@ router.get('/', authMiddleware, async (req, res) => {
       devices
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  REGISTRATION TICKETS HISTORY
 // ─
-router.get('/history', authMiddleware, async (req, res) => {
+router.get('/history', authMiddleware, validate(S['GET /history']), asyncHandler(async (req, res, next) => {
   try {
     const isSudoUser = isSudo(req);
     const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
-    const isSuper = specials.some(s => s && s.option === 'isAdmin' && s.value !== false);
-    const isAdvisor = req.user.role === 'teacher' && specials.some(s => s.option === 'isClassAdvisor');
+    const isSuper = isSuperAdmin(req.user);
+    const isAdvisor = req.user.role === 'teacher' && specials.some(s => s && s.option === 'isClassAdvisor' && s.value !== false);
 
     const query = {};
     const { stage, kind, deptId, classId, search } = req.query;
 
     if (!isSudoUser) {
-      if (isSuper && req.user.deptId) {
+      if (isSuper) {
+        if (!req.user.deptId) {
+          return res.status(403).json({ error: 'Access denied: Department scope required' });
+        }
         query.deptId = req.user.deptId;
+        if (classId) query.classId = classId;
       } else if (isAdvisor) {
-        const advSpecial = specials.find(s => s.option === 'ClassAdvisorTrackId');
-        const targetClassId = advSpecial?.value || req.query.classId;
-        const targetDeptId = req.user.deptId || req.query.deptId;
-        const windowOpen = await isRegistrationWindowOpen(targetDeptId, targetClassId);
+        const advisorClasses = await M.Class.find({
+          $or: [
+            { advisorTeacherId: req.user._id },
+            { advisorTeacherTrackId: req.user.trackId },
+            { secondaryAdvisorTeacherId: req.user._id },
+            { secondaryAdvisorTeacherTrackId: req.user.trackId }
+          ]
+        }).select('_id deptId').lean();
+        if (advisorClasses.length === 0) {
+          return res.status(403).json({ error: 'Access denied: No advisor classes found' });
+        }
+        const allowedClassIds = advisorClasses.map(c => String(c._id));
+        if (classId && !allowedClassIds.includes(String(classId))) {
+          return res.status(403).json({ error: 'Access denied to ticket history outside your advised classes' });
+        }
+        const targetClass = classId
+          ? advisorClasses.find(c => String(c._id) === String(classId))
+          : advisorClasses[0];
+        const windowOpen = await isRegistrationWindowOpen(targetClass.deptId, targetClass._id);
         if (!windowOpen) {
           return res.status(403).json({
             error: 'Registration window is closed. Access denied.',
             code: 'WINDOW_CLOSED'
           });
         }
-        if (targetClassId) query.classId = targetClassId;
+        query.classId = classId ? classId : { $in: advisorClasses.map(c => c._id) };
       } else {
         return res.status(403).json({ error: 'Access denied to ticket history' });
       }
+    } else {
+      if (deptId) query.deptId = deptId;
+      if (classId) query.classId = classId;
     }
 
-    if (deptId && isSudoUser) query.deptId = deptId;
-    if (classId) query.classId = classId;
     if (stage) query.stage = stage;
     if (kind) query.kind = kind;
 
@@ -1252,14 +1323,14 @@ router.get('/history', authMiddleware, async (req, res) => {
       }))
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ─
 //  REPLACEMENT & QUEUED REQUESTS CRUD
 // ─
-router.post('/replacement-requests', authMiddleware, async (req, res) => {
+router.post('/replacement-requests', authMiddleware, validate(S['POST /replacement-requests']), asyncHandler(async (req, res, next) => {
   try {
     if (req.user.role !== 'student') {
       return res.status(403).json({ error: 'Only students can submit device replacement requests' });
@@ -1323,16 +1394,16 @@ router.post('/replacement-requests', authMiddleware, async (req, res) => {
       request: reqDoc
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.get('/pending', authMiddleware, async (req, res) => {
+router.get('/pending', authMiddleware, validate(S['GET /pending']), asyncHandler(async (req, res, next) => {
   try {
     const isSudoUser = isSudo(req);
     const specials = Array.isArray(req.user?.specials) ? req.user.specials : [];
-    const isSuper = specials.some(s => s && s.option === 'isAdmin' && s.value !== false);
-    const isAdvisor = req.user?.role === 'teacher' && specials.some(s => s.option === 'isClassAdvisor');
+    const isSuper = isSuperAdmin(req.user);
+    const isAdvisor = req.user?.role === 'teacher' && specials.some(s => s && s.option === 'isClassAdvisor' && s.value !== false);
 
     const query = { status: { $in: ['PENDING_ADVISOR', 'PENDING_HOD', 'PENDING_SUPER', 'PENDING'] } };
 
@@ -1340,8 +1411,18 @@ router.get('/pending', authMiddleware, async (req, res) => {
       if (isSuper && req.user?.deptId) {
         query.deptId = req.user.deptId;
       } else if (isAdvisor) {
-        const advSpecial = specials.find(s => s.option === 'ClassAdvisorTrackId');
-        if (advSpecial?.value) query.classId = advSpecial.value;
+        const advisorClasses = await M.Class.find({
+          $or: [
+            { advisorTeacherId: req.user._id },
+            { advisorTeacherTrackId: req.user.trackId },
+            { secondaryAdvisorTeacherId: req.user._id },
+            { secondaryAdvisorTeacherTrackId: req.user.trackId }
+          ]
+        }).select('_id').lean();
+        if (advisorClasses.length === 0) {
+          return res.status(403).json({ error: 'Access denied' });
+        }
+        query.classId = { $in: advisorClasses.map(c => c._id) };
       } else if (req.user?.role === 'student') {
         query.studentId = req.user._id;
       } else {
@@ -1365,16 +1446,16 @@ router.get('/pending', authMiddleware, async (req, res) => {
       data: requests
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.get('/replacement-requests', authMiddleware, async (req, res) => {
+router.get('/replacement-requests', authMiddleware, validate(S['GET /replacement-requests']), asyncHandler(async (req, res, next) => {
   try {
     const isSudoUser = isSudo(req);
     const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
-    const isSuper = specials.some(s => s && s.option === 'isAdmin' && s.value !== false);
-    const isAdvisor = req.user.role === 'teacher' && specials.some(s => s.option === 'isClassAdvisor');
+    const isSuper = isSuperAdmin(req.user);
+    const isAdvisor = req.user.role === 'teacher' && specials.some(s => s && s.option === 'isClassAdvisor' && s.value !== false);
 
     const query = {};
     const { status, type, deptId, classId } = req.query;
@@ -1382,20 +1463,36 @@ router.get('/replacement-requests', authMiddleware, async (req, res) => {
     if (!isSudoUser) {
       if (isSuper && req.user.deptId) {
         query.deptId = req.user.deptId;
+        if (classId) query.classId = classId;
       } else if (isAdvisor) {
-        const advSpecial = specials.find(s => s.option === 'ClassAdvisorTrackId');
-        if (advSpecial?.value) query.classId = advSpecial.value;
+        const advisorClasses = await M.Class.find({
+          $or: [
+            { advisorTeacherId: req.user._id },
+            { advisorTeacherTrackId: req.user.trackId },
+            { secondaryAdvisorTeacherId: req.user._id },
+            { secondaryAdvisorTeacherTrackId: req.user.trackId }
+          ]
+        }).select('_id').lean();
+        if (advisorClasses.length === 0) {
+          return res.status(403).json({ error: 'Access denied' });
+        }
+        const allowedIds = advisorClasses.map(c => String(c._id));
+        if (classId && !allowedIds.includes(String(classId))) {
+          return res.status(403).json({ error: 'Access denied' });
+        }
+        query.classId = classId ? classId : { $in: advisorClasses.map(c => c._id) };
       } else if (req.user.role === 'student') {
         query.studentId = req.user._id;
       } else {
         return res.status(403).json({ error: 'Access denied' });
       }
+    } else {
+      if (deptId) query.deptId = deptId;
+      if (classId) query.classId = classId;
     }
 
     if (status) query.status = status;
     if (type) query.type = type;
-    if (deptId && isSudoUser) query.deptId = deptId;
-    if (classId) query.classId = classId;
 
     const requests = await M.DeviceReplacementRequest.find(query)
       .populate('studentId', 'fullName registerNo username trackId class section')
@@ -1411,11 +1508,11 @@ router.get('/replacement-requests', authMiddleware, async (req, res) => {
       requests
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/replacement-requests/:id/forward', authMiddleware, async (req, res) => {
+router.post('/replacement-requests/:id/forward', authMiddleware, validate(S['POST /replacement-requests/:id/forward']), asyncHandler(async (req, res, next) => {
   try {
     if (req.user.role !== 'teacher' && req.user.role !== 'admin' && !req.user.isAdmin) {
       return res.status(403).json({ error: 'Access denied: Class advisor or admin authorization required' });
@@ -1478,38 +1575,49 @@ router.post('/replacement-requests/:id/forward', authMiddleware, async (req, res
       message: 'Request forwarded to Department Super Admin.'
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/replacement-requests/:id/issue', authMiddleware, async (req, res) => {
+router.post('/replacement-requests/:id/issue', authMiddleware, validate(S['POST /replacement-requests/:id/issue']), asyncHandler(async (req, res, next) => {
   try {
     const isSudoUser = isSudo(req);
-    const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
-    const isSuper = specials.some(s => s && s.option === 'isAdmin' && s.value !== false);
-    const isAdvisor = req.user.role === 'teacher' && specials.some(s => s.option === 'isClassAdvisor');
+    const isSuper = isSuperAdmin(req.user);
 
-    const reqDoc = await M.DeviceReplacementRequest.findOne({
-      $or: [{ requestId: req.params.id }, { _id: req.params.id }]
-    });
+    const reqDoc = await M.DeviceReplacementRequest.findOne(idOrTrackQuery('requestId', req.params.id));
 
     if (!reqDoc) {
       return res.status(404).json({ error: 'Request not found' });
     }
 
-    // Advisor requires open window; Super Admin / Sudo can issue any time
-    if (isAdvisor && !isSuper && !isSudoUser) {
-      const windowOpen = await isRegistrationWindowOpen(reqDoc.deptId, reqDoc.classId);
-      if (!windowOpen) {
-        return res.status(403).json({
-          error: 'Registration window is closed. Please forward this request to Department Super Admin.'
-        });
-      }
+    const ALLOWED_ISSUE_STATUSES = ['PENDING_ADVISOR', 'PENDING_HOD', 'PENDING_SUPER', 'PENDING', 'pending', 'FORWARDED_TO_ADMIN'];
+    if (!ALLOWED_ISSUE_STATUSES.includes(reqDoc.status)) {
+      return res.status(400).json({ error: `Cannot issue ticket for request in status '${reqDoc.status}'` });
     }
 
     const student = await M.Student.findById(reqDoc.studentId).lean();
     if (!student) {
       return res.status(404).json({ error: 'Student record not found' });
+    }
+
+    const targetClassId = reqDoc.classId || student.classId;
+    const classDoc = targetClassId ? await M.Class.findById(targetClassId).lean() : null;
+    const auth = classDoc
+      ? await canManageClass(req, classDoc)
+      : { allowed: isSudoUser || isSuperAdminForDept(req.user, reqDoc.deptId || student.deptId), role: isSudoUser ? 'sudo' : 'superAdmin' };
+
+    if (req.user.role === 'student' || !auth.allowed) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    // Advisor requires open window; Super Admin / Sudo can issue any time
+    if (auth.role === 'advisor') {
+      const windowOpen = await isRegistrationWindowOpen(reqDoc.deptId || student.deptId, targetClassId);
+      if (!windowOpen) {
+        return res.status(403).json({
+          error: 'Registration window is closed. Please forward this request to Department Super Admin.'
+        });
+      }
     }
 
     // Cancel previous tickets
@@ -1551,7 +1659,7 @@ router.post('/replacement-requests/:id/issue', authMiddleware, async (req, res) 
     // Update request
     reqDoc.status = 'APPROVED';
     reqDoc.ticketId = ticketId;
-    if (isAdvisor && !isSuper && !isSudoUser) {
+    if (auth.role === 'advisor') {
       reqDoc.reviewedByAdvisor = {
         trackId: req.user.trackId || req.user.username,
         name: req.user.name || req.user.fullName || 'Class Advisor',
@@ -1592,33 +1700,34 @@ router.post('/replacement-requests/:id/issue', authMiddleware, async (req, res) 
       expiresInSec: credTtlMin * 60
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/replacement-requests/:id/reject', authMiddleware, async (req, res) => {
+router.post('/replacement-requests/:id/reject', authMiddleware, validate(S['POST /replacement-requests/:id/reject']), asyncHandler(async (req, res, next) => {
   try {
     const isSudoUser = isSudo(req);
-    const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
-    const isSuper = specials.some(s => s && s.option === 'isAdmin' && s.value !== false);
-    const isAdvisor = req.user.role === 'teacher' && specials.some(s => s.option === 'isClassAdvisor');
+    const isSuper = isSuperAdmin(req.user);
 
-    if (!isSudoUser && !isSuper && !isAdvisor) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
-    const reqDoc = await M.DeviceReplacementRequest.findOne({
-      $or: [{ requestId: req.params.id }, { _id: req.params.id }]
-    });
+    const reqDoc = await M.DeviceReplacementRequest.findOne(idOrTrackQuery('requestId', req.params.id));
 
     if (!reqDoc) {
       return res.status(404).json({ error: 'Request not found' });
     }
 
+    const classDoc = reqDoc.classId ? await M.Class.findById(reqDoc.classId).lean() : null;
+    const auth = classDoc
+      ? await canManageClass(req, classDoc)
+      : { allowed: isSudoUser || isSuperAdminForDept(req.user, reqDoc.deptId), role: isSudoUser ? 'sudo' : 'superAdmin' };
+
+    if (req.user.role === 'student' || !auth.allowed) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
     const { note = 'Rejected by administrator' } = req.body;
     reqDoc.status = 'REJECTED';
 
-    if (isAdvisor && !isSuper && !isSudoUser) {
+    if (auth.role === 'advisor') {
       reqDoc.reviewedByAdvisor = {
         trackId: req.user.trackId || req.user.username,
         name: req.user.name || req.user.fullName || 'Class Advisor',
@@ -1653,8 +1762,8 @@ router.post('/replacement-requests/:id/reject', authMiddleware, async (req, res)
       message: 'Request rejected.'
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

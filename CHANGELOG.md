@@ -1,3 +1,208 @@
+## 🔹 `v3.0.0` — 02 December 2026 *(Portal Redesign & Timetable Rework)*
+
+This major update includes portal new frontend redesign concepts, A big upgrade to Timetable portal, improved its features. Bugs and fixes as always, more newer feature concepts to the application. Archive and Vault new feature implementations.
+
+### **Sidebar**
+Introduced new sidebar closing view and redesigned sidebar completely. With smooth animations and hover effects
+- Sidebar now has closed and opened view. A new fresh look with cool animations. All pages include this redesign.
+- Single New profile bar at left bottom corner, with Home, Notification and full profile buttons. Removed profile icon over all files at right top, brought one unique button at left bottom.
+- Closed view shows only icons, with tooltips on hover and a dot for pending counts. Closed/opened state is remembered after refresh.
+- Added to Admin, Teacher, HoD, Student, Timetable, Control, Settings, Manage, Export, Logs and Rooms pages. Bulk page has its own chat sidebar with the same profile bar. Home page has no sidebar, so its account menu stays at right top.
+
+### **Page Addresses (URL Routing)**
+Every portal page, tab, sub-tab and popup now has its own short and readable address. No more `.html?tab=` in the address bar.
+- **New Addresses**: `/admin/department`, `/teacher/schedule/week`, `/hod/attendance/daily`, `/student/requests/od`, `/timetable/grid`. All are maintained in one place, `route.shared.js`.
+- **Popup Links**: Opening or sharing a link opens the same tab, same record and same popup. Browser Back closes the popup first and then goes to the previous tab.
+- **Record Codes**: Records are named by a random 7 character code (`LinkCode`). Database ids are never shown in the address. Old XOR-obfuscated class ids in URL are replaced.
+- **Return after Sign-In**: If a link is opened without sign-in, user is sent back to the same link after signing in.
+- Old `.html` links still work and are rewritten to the new form. Sign-in, QR attendance and smart board addresses are not changed.
+
+### **Student Portal**
+Complete redesign of Dashboard, Attendance and Leave & OD.
+- **Dashboard**: Shows next class, today's classes with live status (Present, Absent, In progress, Upcoming), attendance tile and requests in progress. Continuous periods of the same subject are merged into one block. All status are decided by server time, not by device clock.
+- **Mark Self-Absent**: Student can mark absent for today's periods before the period starts, and can undo it before the period starts. Subject staff get notified.
+- **Attendance**: New attendance graph of the whole academic year, with safe-to-miss and classes-needed counts, streaks and month by month cards. Tiles, graph and months come from a single response, so the numbers always match.
+- **Leave & OD**: Both moved to one page with two tabs. OD shows a vertical timeline (Apply → Mentor → Advisor → HoD → Outcome) with who acted, when and remarks.
+- **OD Edit & Withdraw**: Student can edit or withdraw an OD only until the mentor responds. Certificate upload (PDF/image, max 5 MB) opens only after the event is over.
+
+### **Teacher - Take Attendance**
+Complete new Take Attendance tab. Old four popups are replaced with full views.
+- **Start Screen**: Weekly schedule with class blocks and status (Saved, Locked, Not marked, Now, Opens at), pick another class, topic and notes, and method cards.
+- **Roll Call**: List and grid view, search, filters, undo, and tags for leave, OD and self-absent students.
+- **Quick Pass**: Code is generated only when teacher presses start, with live check-ins and low trust rows in red.
+- **Scan Live**: Live QR with window countdown, recent scans and a review & finalize step.
+- **Rep Share**: Request goes to both class reps and both mark one single shared draft. Teacher can remind, send back, or approve and save. Headcount check is kept.
+- **Extra Pass**: One extra pass (20, 30 or 45 seconds) for latecomers, only once per session and only after the last rotation.
+- **Substitute Class Rep**: A class rep applying leave or OD can name a classmate to mark Rep Share attendance for those dates only.
+
+### **Admin Page**
+- **Students Tab**: A completely new interface with redesigned tab with easy multi-operations.
+- **Classes & Subjects**: New class cards grouped by batch, new subject cards grouped by regulation, shared course code tag, new list view and sliding grid/list switch.
+- **Share Notices**: New tab in Executive Access, shows timetable shares given to staff who have no timetable access. Visible to Sudo Admin and that department's Super Admin.
+- **Class Advisor Bulk Access**: New switch for each department in Manage Privileges, allows its class advisors to use Bulk imports. Off by default.
+
+### **Archive & Vault**
+New Sudo Admin–only long-term archival and encrypted vault system in **Control Panel → Archive** (enabled via `modelArchive` in Settings; non-Sudo Admins receive `404`).
+- **Batch Archive Workflow**: Prepare graduate and arrear outcomes (including register-number arrear imports), run a dry-run review, and execute a resumable 9-step archive pipeline (`MSTR-ARC-xxxx`).
+- **Two-Layer Confirmation & Class Lock**: Archiving, undoing, vault unlock, and student restore require step-up verification (password + email code), exact batch-name confirmation, and clearance attestation. Classes are write-locked (`409 CLASS_ARCHIVING`) while archiving runs.
+- **`.mvault` Encryption & Verification**: Exports attendance, leave, on-duty, trust, devices, hostel, and timetables into chunked `.mvault` files sealed with `AES-256-GCM` (per-file random keys wrapped with `ARCHIVE_MASTER_KEY` and HMAC-verified headers via `ARCHIVE_INDEX_KEY`) and uploads them to a private Google Drive vault folder (`GDRIVE_ARCHIVE_FOLDER_ID`). Live records are removed only after re-downloading and verifying checksums, decryption, and record counts.
+- **7-Day Safety Snapshot & Undo**: Saves a 7-day safety snapshot before removal, supports full archive undo within 7 days, generates a downloadable PDF receipt, and cleans up expired snapshots hourly.
+- **Automated Grievance & Action-Log Archival**: Daily job archives closed grievances into the vault, and yearly action-log archival moves old audit logs to Drive without touching timetable history.
+- **Encrypted Vault**: Unlocks for **15 minutes** for that sign-in session only (`no-store` responses, manual lock anytime). Reads only the needed `.mvault` header and byte-range chunks from Drive without writing decrypted files.
+- **Search, Export & Single-Student Restore**: Search archived students, classes, and grievances using keyed search tokens, export individual student record PDFs, or restore a single student back into Muster.
+- **Audit & Nightly Integrity Check**: Logs every vault unlock, search, view, export, and restore. A nightly job verifies Drive file size, checksum, and sharing privacy, rotates a full download-and-decrypt check, alerts Sudo Admins on issues, and sends a Monday vault-access digest.
+- **New Env Keys**: `ARCHIVE_MASTER_KEY`, `ARCHIVE_INDEX_KEY`, `GDRIVE_ARCHIVE_FOLDER_ID` (optional `ARCHIVE_KEY_ID`).
+
+## Timetable Rework
+Complete rework of timetable based on the new Timetable Rulebook. Development and Production are now fully separated.
+
+### **Development & Production**
+- **Production is View Only**: Production changes only by an approved push from Development. Direct save, HoD hotfix lane, publish shortcuts and Excel timetable import are removed.
+- **Main Drafts**: Each class has one main Development draft with its own id (`TR-DDTT-xxxx`). Once it goes live, the class gets its Production id (`TR-PTT-xxxx`).
+- **Single Source**: Teacher, student, HoD, leave, substitution and attendance pages read Production timetable, based on date.
+- **Read Only for Admin & Principal**: Admin, Sudo Admin and Principal can only view the timetable.
+
+### **Workspaces Hub**
+- Hub is rebuilt. Each workspace keeps its own empty drafts, and they never mix with the main drafts.
+- **Publish**: Copies workspace drafts into main drafts. If the main draft is not empty, asks to replace it or keep it aside and start a new one.
+- **Workspace Tabs**: A workspace draft and the main draft of the same class can be opened in separate tabs.
+
+### **Timetable Matrix**
+- **Action Log**: Every edit is saved as a logged action. Undo and Redo work from the server log, so they survive refresh.
+- **Version History**: One version for every 15 minutes of work, named version on Force Save, compare any two versions and restore into the draft.
+- **Slot Types**: Single, Double, Lab, Combined and Fixed Activity. Doubles and labs move as one block.
+- **Subject Tray**: Shows placed against target periods. Subject can be dragged from the tray into the grid.
+- **Combined Classes**: Editing a combined slot in one section updates all other sections, with a strip showing them side by side.
+- **Pin**: Pin a slot, a whole day or a whole subject. Only department coordinator can pin or unpin.
+- **Blend Subjects**: Theory and lab parts can have different teachers, both names are shown.
+- **Free Editing**: Matrix is now a free editor, only grid limits and pins are checked. All scheduling rules are moved to AutoGen and Submit.
+
+### **Rule Engine**
+- One shared rule engine (`ttRules.shared.js`) with 48 rules for periods, staffing, halls and Saturdays. Same file runs in browser and server.
+- Teacher and hall clashes are judged by clock time and not by period number, as Set 1 and Set 2 do not line up.
+- **Timing Sets**: Years I & IV follow Set 1, Years II & III follow Set 2. Periods per day changed from 7 to 9 in default settings.
+- **Workload**: Workload, prep load and total load are calculated in one place, with responsibility cuts and seniority from designation rank.
+- **Half Days & Saturdays**: Half day runs till the lunch of that class. Added Saturday modes (Mode 1 follows a weekday, Mode 2 has its own schedule).
+
+### **AutoGen Studio**
+Old AutoGen is removed and rebuilt from scratch.
+- **5 Steps**: Scope → Strategy → Test Rules → AutoGen Run → Pick & Save.
+- **Two Options**: Builds 2 different timetables for each class. Both are view only, one is saved as the workspace draft and the other one stays and can replace it.
+- **Rule Selection**: 5 core rules are always locked on, other 26 rules can be selected by the coordinator.
+- **Own Workspace**: Each run works in its own workspace, main drafts and Production are not touched.
+- **Background Run**: Runs in a separate worker, so the server is not slowed. Has live progress, stop button, queue, and recovers if the server restarts.
+- Never adds placeholder teachers or halls. Whatever cannot be placed is listed with the reason.
+- In-app notification and mail on completion.
+
+### **Sharing & Access**
+- Share a workspace or selected classes as View, Comment, Edit or Fill-in, with an end date (max 90 days). Mail is sent when someone is added.
+- Supporting department coordinator gets the share automatically, only for their own subject slots.
+- Slot comments, slot holds and live presence of who is in which class.
+
+### **Submit, Approval & Go-Live**
+- **Submit Checks**: 9 checks before submit. Teacher clash, hall clash, missing teacher or hall, combined class mismatch and wrong date are blocked, others are shown as warnings.
+- **Effective Date**: At least 7 days ahead, must be a working day and not an exam day. Other dates are greyed out in the date picker.
+- **HoD Approval**: HoD of the class and HoD of each other department teacher must approve. Coordinator cannot approve own push. Daily reminder at 9 AM for pending approvals.
+- **Draft Lock**: Submitted draft is locked for edits until it is approved, rejected or withdrawn.
+- **Commit & Maintenance Window**: After approval, coordinator commits and books a maintenance window (max 60 minutes, starting between 6 PM of previous day and 7:15 AM). Windows never overlap and Sudo Admin can reschedule.
+- **Go-Live**: Checks run again at go-live. Only changed slots are written, and staff, students, advisor and HoD are notified.
+- **Force Edit**: If go-live checks fail, coordinator can directly correct Production till the end of that day. Every force edit is logged.
+- **Advance Notice**: "New timetable from date" notice is shown from 7 days before. Teachers get a *What changed for me* card with their old and new week.
+- **Substitutions**: Substitutions on changed slots are cancelled automatically, and both teachers are told.
+
+### **Views**
+- **Hall Occupancy Map**: Halls against clock time for both timing sets.
+- **Free Teacher Finder**: Lists teachers free at that clock time with their weekly load.
+- **Substitution Overlay**: Shows this week's substitutions over the grid.
+- Development views read drafts and Production views read live timetable. They are never mixed.
+
+### **Workspace Scratchpad**
+- Notes, saved slots and clipboard are now encrypted in database (AES-256-GCM) and merged item by item, so two devices never overwrite each other.
+- Closing a note no longer deletes it, it moves to Saved Notes. Pasting on a filled cell asks first.
+- **Share Scratchpad**: Share whole tabs or a single note with staff as view or edit.
+
+### Bulk Imports
+Complete rework of Bulk page, the pending restructure from `v2.5.0`. Works for class advisors, shared staff and Sudo Admin.
+- **Import Window**: Sudo Admin opens student import for a period. Class advisors import only for the classes they advise, department and class are locked.
+- **File Safety**: 7 safety checks before reading any file (macros, external links, formulas, hidden sheets/rows/columns, size and scope).
+- **Fix Suggestions**: Skipped rows show a suggested fix with Use or Skip, and Stop and Replace file options.
+- **Sharing & Chat**: Share an import with staff of the same department as *Can chat* or *Can verify*, split rows between them, and a catch-up card for what was missed.
+- **Rows Panel**: New right side panel replaces old verify popup and drawer. Enter approves and goes to the next row.
+- **Final Review**: Sudo Admin can reject single rows or edits with a reason, or send the import back. Advisor can withdraw.
+- **Login Emails Waiting**: When mail is off, login mails are queued (encrypted) and can be sent now, on a picked day or on finalize.
+- **Updated Fields**: Added all fields of schema to bulk imports, Organised required fields.
+
+### Backup & Restore
+- Backup now covers every collection except sessions and short-lived codes, with SHA-256 check for each collection.
+- **4 Step Restore**: Choose a backup → Compare → Plan (dry run, nothing is written) → Done.
+- For each collection, use the backup, keep today's, or wipe & restore. Wipe asks to type `RESTORE`.
+- A safety snapshot is taken first, and the restore can be undone within 24 hours.
+- Sign-ins and edits can be paused while restoring.
+
+### Security & Input Validation
+- **Schema Validation**: Added `zod`. Request body, query and params are validated before reaching the handler, around 800 checks in 54 schema files (`validation/`).
+- **Global Input Guard**: Rejects Mongo operators (`$`), `__proto__`, too deep nesting and too large arrays on all requests.
+- **URL Parameter & Header Checks**: All ids in URLs and custom headers are format checked.
+- **Model Limits**: Length limits added to string and array fields across models, and update validators are turned on everywhere.
+- **No Raw Errors**: Around 500 places which returned raw `err.message` now go through the central error handler. ESLint blocks it from coming back.
+- **Upload Policy**: One single policy for all uploads. Real file type is checked by its content, with zip-bomb and row limits. `multer` upgraded to v2.
+- **Settings Validation**: Every setting has its own schema, unknown settings are rejected.
+- **WebSockets**: Timetable socket no longer accepts token in the URL. Session is verified on connect and on every action, and access is closed at once when a share is removed. All timetable and smart board messages are validated.
+- **Client IP**: IP is resolved only through trusted proxy, forwarded IP headers can no longer be faked in logs.
+- **HoD Scope**: Attendance unlock requests can be approved only by the HoD of that department.
+
+### Backend & Performance
+- **`app.js`**: Express app is separated from `server.js`, so it can be tested without starting the server.
+- **Faster Startup**: Seeding and settings load run in parallel. Background jobs and index build are deferred in development.
+- **New Jobs**: Approval reminders, timetable view run, workspace share expiry, import window and bulk mail queue. Go-live job is reworked for maintenance windows.
+- **API Calls**: Failed or cancelled calls no longer return old cached data. Only real network failure uses cache, for max 10 minutes.
+- **Attendance Version**: Every attendance record now stores the Production version id it was taken under.
+- **New Models**: `MaintenanceWindow`, `LinkCode`, `ImportWindow`, `RestoreRun`, `BackupRecord`, `WorkspaceDraftCopy`, `ScratchpadShare`.
+- **New Env Keys**: `SCRATCHPAD_KEY` is mandatory, server will not start without it. `BULK_SECRET_KEY` is needed to queue login mails.
+- **Migration Scripts**: `migrateLegacyDrafts.js`, `migrateClassTimingSets.js`, `migrateSlotIds.js`, `migrateAutoGenRuns.js`, `backfillShareExpiry.js`. All are dry run by default, `--apply` to write.
+
+### Bug Fixes
+- Fixed Set 2 classes showing Set 1 timings in matrix headers ("II Year" was not matched).
+- Fixed database ids showing in the place of subject names in timetable views.
+- Fixed wrong teacher being picked for users with empty email in timetable.
+- Fixed maintenance page checking an API which needs sign-in. It now uses public settings and also shows timetable maintenance.
+- Fixed Approvals inbox showing one tab's data in another tab on slow network.
+- Fixed teacher page crash when My Classes is opened directly.
+
+### **Security Hardening**
+- **Role Delegation & Admin Tier Protection**: Blocked self-grants and privilege escalation in role grants (capping delegable pages to `admin`, `manage`, `export`, and `timetable`, and actions/tabs to what the caller holds). Separated Sub-Admins from department Super Admins, blocked lower-tier accounts from editing, resetting, or deleting admin-tier and Principal accounts, and fixed the last Sudo Admin guard.
+- **Leave & On-Duty Authorization**: Locked advisor student-leave filing to authorized class advisors, same-department HoD, or Sudo Admin. Removed ownership bypasses on leave details, enforced non-self same-department HoD checks on leave approvals, and tightened OD verification and reject-approved date/period bounds.
+- **Attendance & Trust Session Guards**: Unified `PUT /api/attendance/:id` with `POST /update` lock, policy, author, and counter checks, and added department scope and audit logging to `DELETE /api/attendance/:id`. Locked trust verification to the owning login session.
+- **Hostel & Device Security**: Scoped hostel allocations, rollcalls, leaves, and warden actions by block and gender (unassigned wardens see no records). Required trusted device IDs, geofence GPS, and server time for hostel check-ins and movement, and tightened device-registration ticket issue, cancel, verify, and delete permissions.
+- **Passwords & Session Revocation**: Centralized password changes and resets so role accounts and credential records stay in sync and all active login sessions are revoked immediately. Enforced cached user-status checks on auth and token refresh, and stopped auto-unlocking manually locked accounts.
+- **Destructive Actions & Backups**: Required institution scope and fresh password/token re-authentication before destructive system actions, encrypted system exports, created pre-delete backups (excluding Sudo Admins), and scoped undo logs by department.
+
+### More
+- **Remove Board**: Smart board can be removed from a room or deleted permanently, with a reason. Board goes back to pairing mode by itself.
+- Smart board shows a maintenance screen during timetable go-live and resumes automatically.
+- **One Profile Page**: Teacher, Admin and HoD pages now share one single My Profile view. Old password-only popup in admin page is removed.
+- **New Brand Mark**: New Muster mark (`muster-mark.svg`) added to the sidebar and as favicon in all 19 HTML pages. Left over EAMS names in pages, exports and download file names are changed to Muster.
+- Students opening a staff page are redirected to `/student`.
+- **New Request IDs**: `TR-LEAVE27-000001` and `TR-OD27-000001`, counted separately for each academic year.
+- TT Coordinator is now counted in department role coverage.
+- **HoD Page**: Timetable verification is moved to the Approvals tab in the timetable page. Teacher and HoD pages now have only a link and a pending count.
+- Attendance unlock approve/reject and Sub-Admin approve/deny buttons are brought back, which were lost in `v2.5.2`.
+- Only one active timetable coordinator for each department.
+- **Notification Bell**: New notification bell in timetable page.
+- **Bulk Overview**: New Sudo Admin overview in bulk page with department wise progress.
+- **Notifications**: Private notifications are visible only to the addressed person.
+- **Inline Scripts**: Inline handlers removed from student page, hostel and timetable gate scripts moved to separate files to follow CSP.
+- **Scratchpad Cleanup**: Scratchpad data is cleared from the browser on logout.
+- **Page Limit**: Users and attendance lists are limited to 200 records per page.
+- **Dev Runner**: `npm run dev` now waits 30 seconds after the last change and restarts only once.
+- **Setup CLI**: Demo data updated with timing sets, rooms, supporting departments and blend subjects.
+- **Checks**: Added `npm run check:sidebar`, `npm run check:routes` and GitHub Actions CI workflow.
+- Removed offline service worker registration in timetable page, which was blocked by CSP and never worked.
+
+### `Total 452 Files changed and updated in v2.7.0`
+### `Last Version: v2.6.0`
+
+---
 ## 🔹 `v2.6.0` — 21 November 2026 *(Muster Rebranding & Security Hardening)*
 
 ###  `Improved Secuirty of the application and renamed ('Named') it to **Muster**`

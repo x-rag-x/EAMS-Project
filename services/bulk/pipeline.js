@@ -5,6 +5,68 @@ const { postMessage } = require('./messages');
 const storage = require('./storage');
 const { createBatchFolder, uploadBufferToDrive } = require('../../utils/googleDrive');
 const { logAction } = require('../../utils/logAction');
+const { inspectFile, finishChecks, FileSafetyError } = require('./fileSafety');
+const { computeAnalysis } = require('./analysis');
+const { StateConflictError } = require('./stateMachine');
+
+/**
+ * File safety before the row scan. Returns the open checks, or throws (after saving the failed checks).
+ */
+async function runSafety(batch, buffer, tracker) {
+  await tracker.start('safety', 'Checking the file is safe');
+  try {
+    const { checks } = await inspectFile(buffer, {
+      fileName: batch.originalFileName,
+      deviceDetails: batch.deviceDetails,
+      uploaderName: batch.uploadedBy && batch.uploadedBy.name
+    });
+    await tracker.done('safety', 'No macros, links or hidden content');
+    return checks;
+  } catch (err) {
+    if (err instanceof FileSafetyError) {
+      await M.BulkImportBatch.updateOne({ _id: batch._id }, { $set: { security: { checks: err.checks, scannedAt: new Date() } } }).catch(() => {});
+    }
+    throw err;
+  }
+}
+
+/** Scope lock for the row scan: an advisor's import is locked to the class picked at create. */
+function lockScope(batch, ctx) {
+  const sc = batch.uploadedBy && batch.uploadedBy.scope;
+  if (batch.type === 'student' && sc && sc.locked && sc.classId) return { ...(ctx.scope || {}), ...sc };
+  return ctx.scope || null;
+}
+
+/** Finishes the security checks after the scan; a failed check (scope) stops the batch. */
+function finishSafety(batch, checks, safety, scanResult, sizeBytes) {
+  const finished = finishChecks(checks, safety, scanResult, batch.uploadedBy && batch.uploadedBy.name, sizeBytes);
+  const failed = finished.find(c => c.status === 'fail');
+  return { security: { checks: finished, scannedAt: new Date() }, failed };
+}
+
+/** Marks a job's batch failed, unless it was stopped (moved off 'processing') meanwhile. */
+async function markFailed(batchId, err, stage) {
+  const errMsg = String(err?.message || err || 'Operation failed').slice(0, 2000);
+  const res = await M.BulkImportBatch.updateOne(
+    { _id: batchId, status: { $in: ['processing', 'uploading', 'committing'] } },
+    { $set: { status: 'failed', 'progress.error': errMsg } }
+  ).catch(err => {
+    console.warn('[markFailed updateOne error]:', err.message);
+    return null;
+  });
+  if (!res || !res.modifiedCount) {
+    await M.BulkImportBatch.updateOne(
+      { _id: batchId, status: { $nin: ['staged', 'committed'] } },
+      { $set: { status: 'failed', 'progress.error': errMsg } }
+    ).catch(() => null);
+  }
+  await postMessage(batchId, {
+    kind: 'card',
+    card: 'error',
+    author: 'system',
+    payload: { error: errMsg, stage, missingColumns: err.missingColumns || undefined, foundColumns: err.foundColumns || undefined }
+  }).catch(() => {});
+}
 
 /**
  * Assembles an execution context with complete administrative privileges and identity.
@@ -83,6 +145,7 @@ async function runStageJob(batchId, user, reqMeta = {}) {
       throw new Error('Spreadsheet file payload is empty or could not be loaded');
     }
     await tracker.done('receive', `${(buffer.length / (1024 * 1024)).toFixed(2)} MB loaded`);
+    const safetyChecks = await runSafety(batch, buffer, tracker);
 
     // Parallel Google Drive upload (failures are non-fatal warnings)
     await tracker.start('drive', 'Creating Google Drive folder & archiving sheet');
@@ -143,8 +206,10 @@ async function runStageJob(batchId, user, reqMeta = {}) {
     // Validate rows against reference collections
     await tracker.start('validate', 'Validating constraints, foreign keys, and formats');
     const fakeReq = await buildExecutionContext(user, batch);
-
+    fakeReq.scope = lockScope(batch, fakeReq);
+    const safety = { formulaCount: 0, formulaRows: [] };
     const scanResult = await scanAndValidateWorkbook(batch.type, buffer, fakeReq, {
+      safety,
       onProgress: ({ processed, total, eligible, skipped }) => {
         const pct = total ? Math.round((processed / total) * 100) : 0;
         tracker.tick('validate', pct, `${processed} / ${total} · ${eligible} ready · ${skipped} skipped`, {
@@ -158,6 +223,13 @@ async function runStageJob(batchId, user, reqMeta = {}) {
     await tracker.done('read', `Found ${scanResult.totalRows} total data rows`);
     await tracker.done('validate', `${scanResult.eligibleRows.length} eligible, ${scanResult.skippedRows.length} skipped`);
 
+    const { security, failed: safetyFail } = finishSafety(batch, safetyChecks, safety, scanResult, buffer.length);
+    if (safetyFail) {
+      await M.BulkImportBatch.updateOne({ _id: batch._id }, { $set: { security } }).catch(() => {});
+      throw new Error(safetyFail.detail);
+    }
+    const analysis = computeAnalysis({ type: batch.type, eligibleRows: scanResult.eligibleRows, skippedRows: scanResult.skippedRows });
+
     // Wait for drive upload to finish or settle
     const driveMeta = await drivePromise;
 
@@ -167,7 +239,7 @@ async function runStageJob(batchId, user, reqMeta = {}) {
     const verifiedCount = isAutoVerified ? scanResult.eligibleRows.length : 0;
 
     const updatedBatch = await M.BulkImportBatch.findOneAndUpdate(
-      { _id: batch._id },
+      { _id: batch._id, status: 'processing' },
       {
         $set: {
           totalRows: scanResult.totalRows,
@@ -176,12 +248,14 @@ async function runStageJob(batchId, user, reqMeta = {}) {
           verifiedCount,
           eligibleRows: scanResult.eligibleRows,
           skippedRows: scanResult.skippedRows,
-          drive: driveMeta
+          drive: driveMeta,
+          security,
+          analysis
         }
       },
       { returnDocument: 'after' }
     );
-
+    if (!updatedBatch) return null; // stopped while the job ran
     // Transition state from processing -> staged
     await transition(updatedBatch, 'staged', {
       user,
@@ -235,28 +309,15 @@ async function runStageJob(batchId, user, reqMeta = {}) {
 
     return updatedBatch;
   } catch (err) {
+    if (err instanceof StateConflictError) {
+      // Stopped by the uploader while the job ran (processing -> draft); nothing to fail.
+      return null;
+    }
     console.error('[BulkPipeline Stage Error]:', err);
-    await tracker.fail('stage', err);
+    const activePhase = tracker.getState().phase || 'validate';
+    await tracker.fail(activePhase, err);
 
-    await M.BulkImportBatch.updateOne(
-      { _id: batchId },
-      {
-        $set: {
-          status: 'failed',
-          'progress.error': err.message
-        }
-      }
-    ).catch(() => {});
-
-    await postMessage(batchId, {
-      kind: 'card',
-      card: 'error',
-      author: 'system',
-      payload: {
-        error: err.message,
-        stage: 'stage'
-      }
-    }).catch(() => {});
+    await markFailed(batchId, err, 'stage');
 
     throw err;
   }
@@ -297,14 +358,17 @@ async function runRescanJob(batchId, user, reqMeta = {}) {
     if (!buffer || !buffer.length) {
       throw new Error('Spreadsheet file payload is not available for rescan');
     }
+    const safetyChecks = await runSafety(batch, buffer, tracker);
     await tracker.done('read', 'Loaded workbook');
 
     await tracker.start('validate', 'Re-validating all rows against updated reference collections');
     const { scanAndValidateWorkbook } = require('./scan');
 
     const fakeReq = await buildExecutionContext(user, batch);
-
+    fakeReq.scope = lockScope(batch, fakeReq);
+    const safety = { formulaCount: 0, formulaRows: [] };
     const scanResult = await scanAndValidateWorkbook(batch.type, buffer, fakeReq, {
+      safety,
       onProgress: ({ processed, total, eligible, skipped }) => {
         const pct = total ? Math.round((processed / total) * 100) : 0;
         tracker.tick('validate', pct, `Rescanning: ${processed} / ${total}`, {
@@ -317,6 +381,11 @@ async function runRescanJob(batchId, user, reqMeta = {}) {
     });
     await tracker.done('validate', `Rescan: ${scanResult.eligibleRows.length} eligible, ${scanResult.skippedRows.length} skipped`);
 
+    const { security, failed: safetyFail } = finishSafety(batch, safetyChecks, safety, scanResult, buffer.length);
+    if (safetyFail) {
+      await M.BulkImportBatch.updateOne({ _id: batch._id }, { $set: { security } }).catch(() => {});
+      throw new Error(safetyFail.detail);
+    }
     await tracker.start('save', 'Merging previous verification history');
 
     // Preserve previously verified rows
@@ -339,6 +408,11 @@ async function runRescanJob(batchId, user, reqMeta = {}) {
           emailSentAt: prev.emailSentAt,
           emailRecipient: prev.emailRecipient,
           devBypass: prev.devBypass,
+          verifiedById: prev.verifiedById,
+          edits: prev.edits,
+          mailStatus: prev.mailStatus,
+          mailQueuedAt: prev.mailQueuedAt,
+          pendingSecret: prev.pendingSecret,
           notes: prev.notes || newRow.notes
         };
       }
@@ -351,7 +425,7 @@ async function runRescanJob(batchId, user, reqMeta = {}) {
       : mergedEligible.filter(r => r.isVerified).length;
 
     const updatedBatch = await M.BulkImportBatch.findOneAndUpdate(
-      { _id: batch._id },
+      { _id: batch._id, status: 'processing' },
       {
         $set: {
           totalRows: scanResult.totalRows,
@@ -359,12 +433,14 @@ async function runRescanJob(batchId, user, reqMeta = {}) {
           skippedCount: scanResult.skippedRows.length,
           verifiedCount,
           eligibleRows: mergedEligible,
-          skippedRows: scanResult.skippedRows
+          skippedRows: scanResult.skippedRows,
+          security,
+          analysis: computeAnalysis({ type: batch.type, eligibleRows: mergedEligible, skippedRows: scanResult.skippedRows })
         }
       },
       { returnDocument: 'after' }
     );
-
+    if (!updatedBatch) return null; // stopped while the job ran
     await transition(updatedBatch, 'staged', {
       user,
       from: ['processing'],
@@ -413,28 +489,15 @@ async function runRescanJob(batchId, user, reqMeta = {}) {
 
     return updatedBatch;
   } catch (err) {
+    if (err instanceof StateConflictError) {
+      // Stopped by the uploader while the job ran (processing -> draft); nothing to fail.
+      return null;
+    }
     console.error('[BulkPipeline Rescan Error]:', err);
-    await tracker.fail('rescan', err);
+    const activePhase = tracker.getState().phase || 'validate';
+    await tracker.fail(activePhase, err);
 
-    await M.BulkImportBatch.updateOne(
-      { _id: batchId },
-      {
-        $set: {
-          status: 'failed',
-          'progress.error': err.message
-        }
-      }
-    ).catch(() => {});
-
-    await postMessage(batchId, {
-      kind: 'card',
-      card: 'error',
-      author: 'system',
-      payload: {
-        error: err.message,
-        stage: 'rescan'
-      }
-    }).catch(() => {});
+    await markFailed(batchId, err, 'rescan');
 
     throw err;
   }

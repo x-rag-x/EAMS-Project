@@ -1,8 +1,13 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const crypto = require('crypto');
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/hostel.schema');
 const { hostelScopeMiddleware } = require('../middleware/hostelScope');
 const { checkHostelPortalGuard } = require('../middleware/portalGuard');
 const { generateQRToken, verifyQRToken } = require('../utils/qrToken');
@@ -10,7 +15,21 @@ const { canOverrideStatus } = require('../utils/hostelPrecedence');
 const { runHostelCrossChecks } = require('../utils/hostelCrossCheck');
 const { verifyCampusGeofence } = require('../utils/geofence');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
-const { todayIST } = require('../utils/institutionTime');
+const { todayIST, nowParts } = require('../utils/institutionTime');
+const { logAction } = require('../utils/logAction');
+
+const requireWarden = (req, res, next) =>
+  (req.hostelScope.isWarden || req.hostelScope.isAdmin)
+    ? next()
+    : res.status(403).json({ error: 'Warden or Admin access required' });
+
+function isBlockInScope(req, blockId) {
+  if (req.hostelScope.isAdmin) return true;
+  if (!req.hostelScope.isWarden) return false;
+  const target = String(blockId?._id || blockId || '');
+  if (!target) return false;
+  return (req.hostelScope.assignedBlockIds || []).includes(target);
+}
 
 // SSE Tickets Map
 const streamTickets = new Map();
@@ -35,17 +54,17 @@ router.use(authMiddleware, checkHostelPortalGuard, hostelScopeMiddleware);
 // ── SETUP ENDPOINTS (Admin Only) ──
 
 // List Hostels
-router.get('/setup/hostels', async (req, res) => {
+router.get('/setup/hostels', validate(S['GET /setup/hostels']), asyncHandler(async (req, res, next) => {
   try {
     const hostels = await M.Hostel.find().sort({ code: 1 }).lean();
     return res.json({ ok: true, data: hostels });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Create Hostel
-router.post('/setup/hostels', async (req, res) => {
+router.post('/setup/hostels', validate(S['POST /setup/hostels']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.hostelScope.isAdmin) return res.status(403).json({ error: 'Admin access required' });
     const { code, name, gender, geofence, curfew } = req.body;
@@ -61,12 +80,12 @@ router.post('/setup/hostels', async (req, res) => {
     });
     return res.json({ ok: true, message: 'Hostel created successfully', data: hostel });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Update Hostel
-router.put('/setup/hostels/:id', async (req, res) => {
+router.put('/setup/hostels/:id', validate(S['PUT /setup/hostels/:id']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.hostelScope.isAdmin) return res.status(403).json({ error: 'Admin access required' });
     const { name, geofence, curfew, status } = req.body;
@@ -77,22 +96,22 @@ router.put('/setup/hostels/:id', async (req, res) => {
     );
     return res.json({ ok: true, message: 'Hostel updated successfully', data: hostel });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // List Blocks
-router.get('/setup/blocks', async (req, res) => {
+router.get('/setup/blocks', validate(S['GET /setup/blocks']), asyncHandler(async (req, res, next) => {
   try {
     const blocks = await M.Block.find().populate('hostelId').sort({ code: 1 }).lean();
     return res.json({ ok: true, data: blocks });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Create Block
-router.post('/setup/blocks', async (req, res) => {
+router.post('/setup/blocks', validate(S['POST /setup/blocks']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.hostelScope.isAdmin) return res.status(403).json({ error: 'Admin access required' });
     const { hostelId, code, name, floors, wardenTrackId } = req.body;
@@ -108,12 +127,12 @@ router.post('/setup/blocks', async (req, res) => {
     });
     return res.json({ ok: true, message: 'Block created successfully', data: block });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Update Block
-router.put('/setup/blocks/:id', async (req, res) => {
+router.put('/setup/blocks/:id', validate(S['PUT /setup/blocks/:id']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.hostelScope.isAdmin) return res.status(403).json({ error: 'Admin access required' });
     const { name, floors, wardenTrackId } = req.body;
@@ -124,12 +143,12 @@ router.put('/setup/blocks/:id', async (req, res) => {
     );
     return res.json({ ok: true, message: 'Block updated successfully', data: block });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Bulk Room Generator
-router.post('/setup/rooms/generate', async (req, res) => {
+router.post('/setup/rooms/generate', validate(S['POST /setup/rooms/generate']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.hostelScope.isAdmin) return res.status(403).json({ error: 'Admin access required' });
     const { blockId, floors, roomsPerFloor, bedsPerRoom, startFloor = 1 } = req.body;
@@ -175,12 +194,12 @@ router.post('/setup/rooms/generate', async (req, res) => {
       data: { createdCount, totalPlanned: roomsToInsert.length }
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Vacate All Allocations for New Academic Year
-router.post('/setup/new-year', async (req, res) => {
+router.post('/setup/new-year', validate(S['POST /setup/new-year']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.hostelScope.isAdmin) return res.status(403).json({ error: 'Admin access required' });
     const { newAcademicYear } = req.body;
@@ -212,12 +231,12 @@ router.post('/setup/new-year', async (req, res) => {
       data: { modifiedCount: result.modifiedCount }
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // List Wardens (Teachers with isWarden)
-router.get('/setup/wardens', async (req, res) => {
+router.get('/setup/wardens', validate(S['GET /setup/wardens']), asyncHandler(async (req, res, next) => {
   try {
     const teachers = await M.Teacher.find({
       $or: [
@@ -227,14 +246,14 @@ router.get('/setup/wardens', async (req, res) => {
     }).select('fullName username trackId email department specials').lean();
     return res.json({ ok: true, data: teachers });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── ROOM & ALLOCATION ENDPOINTS ───
 
 // Free Rooms & Beds
-router.get('/rooms/free', async (req, res) => {
+router.get('/rooms/free', validate(S['GET /rooms/free']), asyncHandler(async (req, res, next) => {
   try {
     const { blockId, floor } = req.query;
     const filter = { status: 'active' };
@@ -270,12 +289,12 @@ router.get('/rooms/free', async (req, res) => {
 
     return res.json({ ok: true, data: result });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Student's Current Room & Bed Info
-router.get('/my-room', async (req, res) => {
+router.get('/my-room', validate(S['GET /my-room']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.user.trackId) return res.status(400).json({ error: 'Missing user track ID' });
     const student = await M.Student.findOne({ trackId: req.user.trackId })
@@ -311,12 +330,12 @@ router.get('/my-room', async (req, res) => {
       }
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Student Request Bed Allocation
-router.post('/allocations', async (req, res) => {
+router.post('/allocations', validate(S['POST /allocations']), asyncHandler(async (req, res, next) => {
   try {
     const { roomId, bed, academicYear = '2026-2027' } = req.body;
     const studentTrackId = req.user.trackId;
@@ -389,27 +408,47 @@ router.post('/allocations', async (req, res) => {
       data: newAlloc
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden: List Allocations (e.g. pending approvals)
-router.get('/allocations', async (req, res) => {
+router.get('/allocations', validate(S['GET /allocations']), asyncHandler(async (req, res, next) => {
   try {
+    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin && !req.hostelScope.isStudent) {
+      return res.status(403).json({ error: 'Warden, Admin, or Student access required' });
+    }
+
     const status = sanitizeToString(req.query.status) || 'pending';
     const blockId = sanitizeToString(req.query.blockId);
     const filter = {};
-    if (status) filter.status = status;
+    if (status && status !== 'all') filter.status = status;
 
     let targetBlockIds = [];
-    if (blockId) {
+    if (req.hostelScope.isStudent && !req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
+      filter.studentTrackId = req.user.trackId;
+    } else if (req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
+      const assigned = req.hostelScope.assignedBlockIds || [];
+      if (assigned.length === 0) {
+        return res.json({ ok: true, data: [] });
+      }
+      if (blockId) {
+        if (!assigned.includes(String(blockId))) {
+          return res.status(403).json({ error: 'Access denied: Block is outside your assigned hostel scope' });
+        }
+        targetBlockIds = [blockId];
+      } else {
+        targetBlockIds = assigned;
+      }
+      const scopedRooms = await M.HostelRoom.find({ blockId: { $in: targetBlockIds } }).select('_id').lean();
+      filter.roomId = { $in: scopedRooms.map(r => r._id) };
+    } else if (blockId) {
       targetBlockIds = [blockId];
-    } else if (req.hostelScope.isWarden) {
-      targetBlockIds = req.hostelScope.assignedBlockIds;
+      const scopedRooms = await M.HostelRoom.find({ blockId }).select('_id').lean();
+      filter.roomId = { $in: scopedRooms.map(r => r._id) };
     }
 
-    const query = { ...filter };
-    const allocs = await M.HostelAllocation.find(query)
+    const allocs = await M.HostelAllocation.find(filter)
       .populate({
         path: 'roomId',
         populate: { path: 'blockId', populate: { path: 'hostelId' } }
@@ -417,15 +456,17 @@ router.get('/allocations', async (req, res) => {
       .sort({ requestedAt: -1 })
       .lean();
 
-    // Filter by warden's assigned blocks
+    // Filter by warden's assigned blocks & HD15 privacy
     const filtered = allocs.filter(a => {
       if (!a.roomId || !a.roomId.blockId) return false;
       const bId = String(a.roomId.blockId._id || a.roomId.blockId);
       if (targetBlockIds.length && !targetBlockIds.includes(bId)) return false;
 
-      // HD15 rule: If block belongs to girls' hostel and user cannot see girls detail, exclude
-      const isGirls = a.roomId.blockId.hostelId && a.roomId.blockId.hostelId.gender === 'girls';
-      if (isGirls && !req.hostelScope.canSeeGirlsDetail) return false;
+      if (!req.hostelScope.isStudent || req.hostelScope.isWarden || req.hostelScope.isAdmin) {
+        // HD15 rule: If block belongs to girls' hostel and user cannot see girls detail, exclude
+        const isGirls = a.roomId.blockId.hostelId && a.roomId.blockId.hostelId.gender === 'girls';
+        if (isGirls && !req.hostelScope.canSeeGirlsDetail) return false;
+      }
 
       return true;
     });
@@ -444,19 +485,19 @@ router.get('/allocations', async (req, res) => {
 
     return res.json({ ok: true, data: enriched });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden: Approve Bed Allocation
-router.post('/allocations/:id/approve', async (req, res) => {
+router.post('/allocations/:id/approve', requireWarden, validate(S['POST /allocations/:id/approve']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
-
     const alloc = await M.HostelAllocation.findById(req.params.id).populate('roomId');
     if (!alloc) return res.status(404).json({ error: 'Allocation not found' });
+
+    if (!isBlockInScope(req, alloc.roomId?.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Allocation block is outside your assigned hostel scope' });
+    }
 
     alloc.status = 'approved';
     alloc.decidedBy = req.user.trackId || req.user.username;
@@ -475,21 +516,35 @@ router.post('/allocations/:id/approve', async (req, res) => {
       { $set: { currentAllocationId: alloc._id, residency: 'hostel' } }
     );
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Allocation Approved',
+      `Approved hostel bed allocation ${alloc._id} for student ${alloc.studentTrackId}`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'allocation-approve', allocationId: String(alloc._id), studentTrackId: alloc.studentTrackId }
+    );
+
     return res.json({ ok: true, message: 'Bed allocation approved successfully', data: alloc });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden: Reject Bed Allocation
-router.post('/allocations/:id/reject', async (req, res) => {
+router.post('/allocations/:id/reject', requireWarden, validate(S['POST /allocations/:id/reject']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
     const { reason = 'Rejected by warden' } = req.body;
-    const alloc = await M.HostelAllocation.findById(req.params.id);
+    const alloc = await M.HostelAllocation.findById(req.params.id).populate('roomId');
     if (!alloc) return res.status(404).json({ error: 'Allocation not found' });
+
+    if (!isBlockInScope(req, alloc.roomId?.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Allocation block is outside your assigned hostel scope' });
+    }
 
     alloc.status = 'rejected';
     alloc.decidedBy = req.user.trackId || req.user.username;
@@ -502,21 +557,41 @@ router.post('/allocations/:id/reject', async (req, res) => {
     });
     await alloc.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Allocation Rejected',
+      `Rejected hostel bed allocation ${alloc._id} for student ${alloc.studentTrackId}`,
+      'hostel',
+      'warning',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'allocation-reject', allocationId: String(alloc._id), studentTrackId: alloc.studentTrackId }
+    );
+
     return res.json({ ok: true, message: 'Bed allocation rejected', data: alloc });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden: Move Resident to New Bed
-router.post('/allocations/move', async (req, res) => {
+router.post('/allocations/move', requireWarden, validate(S['POST /allocations/move']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
     const { studentTrackId, newRoomId, newBed, reason = 'Room relocation' } = req.body;
     if (!studentTrackId || !newRoomId || !newBed) {
       return res.status(400).json({ error: 'studentTrackId, newRoomId, and newBed are required' });
+    }
+
+    const newRoom = await M.HostelRoom.findById(newRoomId).lean();
+    if (!newRoom) return res.status(404).json({ error: 'Target room not found' });
+    if (!isBlockInScope(req, newRoom.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Target room block is outside your assigned hostel scope' });
+    }
+    const student = await M.Student.findOne({ trackId: studentTrackId }).select('blockId').lean();
+    if (student && student.blockId && !isBlockInScope(req, student.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Resident is outside your assigned hostel scope' });
     }
 
     // Check if new bed is free
@@ -563,19 +638,32 @@ router.post('/allocations/move', async (req, res) => {
 
     await M.Student.findOneAndUpdate(
       { trackId: studentTrackId },
-      { $set: { currentAllocationId: newAlloc._id } }
+      { $set: { currentAllocationId: newAlloc._id, blockId: newRoom.blockId } }
+    );
+
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Resident Moved',
+      `Moved resident ${studentTrackId} to room ${newRoom.roomNo || newRoomId} bed ${newBed}`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'allocation-move', studentTrackId, newRoomId: String(newRoomId), newBed }
     );
 
     return res.json({ ok: true, message: 'Resident moved successfully', data: newAlloc });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── ROLL CALL LIFECYCLE & SHEET ENDPOINTS ─
 
 // Get or Prepare Tonight's Roll Call for Warden's Block
-router.get('/rollcalls/today', async (req, res) => {
+router.get('/rollcalls/today', validate(S['GET /rollcalls/today']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin && !req.hostelScope.isPrincipal) {
       return res.status(403).json({ error: 'Access denied: Only Wardens, Principals, or Administrators may access this hostel resource' });
@@ -587,13 +675,16 @@ router.get('/rollcalls/today', async (req, res) => {
     if (!blockId) {
       if (req.hostelScope.assignedBlockIds.length) {
         blockId = req.hostelScope.assignedBlockIds[0];
-      } else {
+      } else if (req.hostelScope.isAdmin || req.hostelScope.isPrincipal) {
         const firstBlock = await M.Block.findOne().lean();
         if (firstBlock) blockId = String(firstBlock._id);
       }
     }
 
-    if (!blockId) return res.status(400).json({ error: 'No block found' });
+    if (!blockId) return res.status(403).json({ error: 'No hostel block assigned to your account' });
+    if (!req.hostelScope.isAdmin && !req.hostelScope.isPrincipal && !isBlockInScope(req, blockId)) {
+      return res.status(403).json({ error: 'Access denied: Block is outside your assigned hostel scope' });
+    }
 
     let rollCall = await M.RollCall.findOne({ date: today, blockId }).populate('blockId').lean();
 
@@ -614,19 +705,18 @@ router.get('/rollcalls/today', async (req, res) => {
 
     return res.json({ ok: true, data: rollCall });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden Opens Roll Call
-router.post('/rollcalls/:id/open', async (req, res) => {
+router.post('/rollcalls/:id/open', requireWarden, validate(S['POST /rollcalls/:id/open']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
-
     const rollCall = await M.RollCall.findById(req.params.id);
     if (!rollCall) return res.status(404).json({ error: 'Roll call not found' });
+    if (!isBlockInScope(req, rollCall.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Roll call block is outside your assigned hostel scope' });
+    }
 
     const today = rollCall.date;
     const blockId = rollCall.blockId;
@@ -723,25 +813,37 @@ router.post('/rollcalls/:id/open', async (req, res) => {
     };
     await rollCall.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Roll Call Opened',
+      `Opened roll call ${rollCall._id} for block ${rollCall.blockId} on ${rollCall.date}`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'rollcall-open', rollCallId: String(rollCall._id), blockId: String(rollCall.blockId) }
+    );
+
     return res.json({
       ok: true,
       message: 'Roll call opened. Auto-filled approved passes and locked medical/OD records.',
       data: rollCall
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden Closes Roll Call (Triggers spot-checks)
-router.post('/rollcalls/:id/close', async (req, res) => {
+router.post('/rollcalls/:id/close', requireWarden, validate(S['POST /rollcalls/:id/close']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
-
     const rollCall = await M.RollCall.findById(req.params.id);
     if (!rollCall) return res.status(404).json({ error: 'Roll call not found' });
+    if (!isBlockInScope(req, rollCall.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Roll call block is outside your assigned hostel scope' });
+    }
 
     // Mark remaining unmarked records as Absent (unverified)
     await M.HostelAttendance.updateMany(
@@ -809,42 +911,71 @@ router.post('/rollcalls/:id/close', async (req, res) => {
     };
     await rollCall.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Roll Call Closed',
+      `Closed roll call ${rollCall._id} for block ${rollCall.blockId}`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'rollcall-close', rollCallId: String(rollCall._id), blockId: String(rollCall.blockId) }
+    );
+
     return res.json({
       ok: true,
       message: `Roll call closed. ${selectedSpotChecks.length} residents selected for spot-check. Ready for verification.`,
       data: rollCall
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden Verifies Roll Call (Finalizes Night Session)
-router.post('/rollcalls/:id/verify', async (req, res) => {
+router.post('/rollcalls/:id/verify', requireWarden, validate(S['POST /rollcalls/:id/verify']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
-
     const rollCall = await M.RollCall.findById(req.params.id);
     if (!rollCall) return res.status(404).json({ error: 'Roll call not found' });
+    if (!isBlockInScope(req, rollCall.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Roll call block is outside your assigned hostel scope' });
+    }
 
     rollCall.status = 'verified';
     rollCall.verifiedBy = req.user.trackId || req.user.username;
     rollCall.verifiedAt = new Date();
     await rollCall.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Roll Call Verified',
+      `Verified roll call ${rollCall._id} for block ${rollCall.blockId}`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'rollcall-verify', rollCallId: String(rollCall._id), blockId: String(rollCall.blockId) }
+    );
+
     return res.json({ ok: true, message: 'Roll call verified and finalized.', data: rollCall });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden Roster Sheet
-router.get('/rollcalls/:id/sheet', async (req, res) => {
+router.get('/rollcalls/:id/sheet', requireWarden, validate(S['GET /rollcalls/:id/sheet']), asyncHandler(async (req, res, next) => {
   try {
     const rollCall = await M.RollCall.findById(req.params.id).populate('blockId').lean();
     if (!rollCall) return res.status(404).json({ error: 'Roll call not found' });
+
+    if (!isBlockInScope(req, rollCall.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Roll call block is outside your assigned hostel scope' });
+    }
 
     // Check HD15 privacy rule:
     const block = await M.Block.findById(rollCall.blockId._id || rollCall.blockId).populate('hostelId').lean();
@@ -878,19 +1009,18 @@ router.get('/rollcalls/:id/sheet', async (req, res) => {
       }
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Rotating QR Token for Warden Lobby Display
-router.get('/rollcalls/:id/qr', async (req, res) => {
+router.get('/rollcalls/:id/qr', requireWarden, validate(S['GET /rollcalls/:id/qr']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
-
     const rollCall = await M.RollCall.findById(req.params.id);
     if (!rollCall) return res.status(404).json({ error: 'Roll call not found' });
+    if (!isBlockInScope(req, rollCall.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Roll call block is outside your assigned hostel scope' });
+    }
     if (rollCall.status !== 'open') {
       return res.status(400).json({ error: `Roll call is currently ${rollCall.status}. Please open it first.` });
     }
@@ -908,16 +1038,13 @@ router.get('/rollcalls/:id/qr', async (req, res) => {
       }
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden Manual Exception Mark / Verification Card
-router.post('/rollcalls/:id/mark', async (req, res) => {
+router.post('/rollcalls/:id/mark', requireWarden, validate(S['POST /rollcalls/:id/mark']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
     const { items = [] } = req.body; // [{ studentTrackId, status, note, lateMinutes }]
     if (!Array.isArray(items) || !items.length) {
       return res.status(400).json({ error: 'Items array is required' });
@@ -925,6 +1052,9 @@ router.post('/rollcalls/:id/mark', async (req, res) => {
 
     const rollCall = await M.RollCall.findById(req.params.id);
     if (!rollCall) return res.status(404).json({ error: 'Roll call not found' });
+    if (!isBlockInScope(req, rollCall.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Roll call block is outside your assigned hostel scope' });
+    }
 
     for (const item of items) {
       const { studentTrackId, status, note = '', lateMinutes = 0 } = item;
@@ -964,21 +1094,37 @@ router.post('/rollcalls/:id/mark', async (req, res) => {
     rollCall.counts.absent = (cMap['Absent (unverified)'] || 0) + (cMap['Absent (confirmed)'] || 0);
     await rollCall.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Roll Call Marked',
+      `Marked ${items.length} hostel attendance record(s) in roll call ${rollCall._id}`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'rollcall-mark', rollCallId: String(rollCall._id), count: items.length }
+    );
+
     return res.json({ ok: true, message: 'Roster updated successfully', counts: rollCall.counts });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden Log Parent Phone Call
-router.post('/rollcalls/:id/parent-call', async (req, res) => {
+router.post('/rollcalls/:id/parent-call', requireWarden, validate(S['POST /rollcalls/:id/parent-call']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
     const { studentTrackId, outcome, number, note = '' } = req.body;
     if (!studentTrackId || !outcome) {
       return res.status(400).json({ error: 'studentTrackId and outcome are required' });
+    }
+
+    const rollCall = await M.RollCall.findById(req.params.id).select('blockId').lean();
+    if (!rollCall) return res.status(404).json({ error: 'Roll call not found' });
+    if (!isBlockInScope(req, rollCall.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Roll call block is outside your assigned hostel scope' });
     }
 
     const rec = await M.HostelAttendance.findOne({ rollCallId: req.params.id, studentTrackId });
@@ -993,22 +1139,44 @@ router.post('/rollcalls/:id/parent-call', async (req, res) => {
     };
     await rec.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Parent Call Logged',
+      `Logged parent call (${outcome}) for student ${studentTrackId} on roll call ${req.params.id}`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'parent-call', rollCallId: String(req.params.id), studentTrackId, outcome }
+    );
+
     return res.json({ ok: true, message: 'Parent call logged successfully', data: rec.parentCall });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── STUDENT SELF CHECK-IN & MOVEMENT ───
 
 // Student Self Check-In via Rotating QR
-router.post('/checkin', async (req, res) => {
+router.post('/checkin', validate(S['POST /checkin']), asyncHandler(async (req, res, next) => {
   try {
     const { token, deviceId, lat, lng } = req.body;
     const studentTrackId = req.user.trackId;
 
-    if (!token || !studentTrackId) {
-      return res.status(400).json({ error: 'Token is required' });
+    if (typeof token !== 'string' || !token.trim() || token.length > 128 || !studentTrackId) {
+      return res.status(400).json({ error: 'Valid token is required' });
+    }
+    if (deviceId !== undefined && deviceId !== null && deviceId !== '' && (typeof deviceId !== 'string' || deviceId.length > 128)) {
+      return res.status(400).json({ error: 'Invalid deviceId' });
+    }
+    if (lat !== undefined && lat !== null && lat !== '' && (typeof lat === 'object' || !Number.isFinite(Number(lat)))) {
+      return res.status(400).json({ error: 'Invalid latitude' });
+    }
+    if (lng !== undefined && lng !== null && lng !== '' && (typeof lng === 'object' || !Number.isFinite(Number(lng)))) {
+      return res.status(400).json({ error: 'Invalid longitude' });
     }
 
     // Get student & current allocation
@@ -1039,37 +1207,41 @@ router.post('/checkin', async (req, res) => {
       return res.status(400).json({ error: tokenCheck.error || 'Token expired or invalid' });
     }
 
-    // Device Binding Check
-    if (deviceId) {
-      const binding = await M.DeviceBinding.findOne({ studentTrackId, deviceId, active: true });
-      if (!binding) {
-        // If first device, auto bind
-        const existingCount = await M.DeviceBinding.countDocuments({ studentTrackId });
-        if (existingCount === 0) {
-          await M.DeviceBinding.create({
-            studentTrackId,
-            deviceId,
-            label: 'Primary Phone',
-            active: true,
-            boundAt: new Date()
-          });
-        } else {
-          return res.status(403).json({
-            error: 'Unrecognised device. You can only check in from your approved bound phone. Request a device change from your warden.'
-          });
-        }
+    // Device Binding Check (required when any binding or trusted device exists)
+    const existingBindingCount = await M.DeviceBinding.countDocuments({ studentTrackId });
+    const trustedStudentDev = await M.StudentDevice.findOne({ studentTrackId, status: 'TRUSTED' }).select('deviceTrackId').lean();
+    if (existingBindingCount > 0 || trustedStudentDev) {
+      if (!deviceId || typeof deviceId !== 'string' || !deviceId.trim()) {
+        return res.status(403).json({ error: 'Bound deviceId is required to check in.' });
       }
+      const binding = await M.DeviceBinding.findOne({ studentTrackId, deviceId, active: true }, null, { sanitizeFilter: true });
+      if (!binding && (!trustedStudentDev || trustedStudentDev.deviceTrackId !== deviceId)) {
+        return res.status(403).json({
+          error: 'Unrecognised device. You can only check in from your approved bound phone. Request a device change from your warden.'
+        });
+      }
+    } else if (deviceId) {
+      await M.DeviceBinding.create({
+        studentTrackId,
+        deviceId,
+        label: 'Primary Phone',
+        active: true,
+        boundAt: new Date()
+      });
     }
 
-    // Geofence verification
+    // Geofence verification (required whenever hostel geofence is configured)
     const blockDoc = await M.Block.findById(student.blockId).populate('hostelId').lean();
-    if (blockDoc && blockDoc.hostelId && blockDoc.hostelId.geofence && blockDoc.hostelId.geofence.lat) {
-      const fence = blockDoc.hostelId.geofence;
-      if (lat && lng) {
-        const geoCheck = await verifyCampusGeofence({ lat, lng, customGeofence: fence });
-        if (!geoCheck.inside) {
-          return res.status(403).json({ error: 'You must be physically inside the hostel premises to check in.' });
-        }
+    const fence = blockDoc && blockDoc.hostelId && blockDoc.hostelId.geofence;
+    if (fence && fence.lat !== undefined && fence.lat !== null && fence.lng !== undefined && fence.lng !== null) {
+      const hasLat = lat !== undefined && lat !== null && lat !== '' && Number.isFinite(Number(lat));
+      const hasLng = lng !== undefined && lng !== null && lng !== '' && Number.isFinite(Number(lng));
+      if (!hasLat || !hasLng) {
+        return res.status(403).json({ error: 'GPS coordinates (lat, lng) are required to check in within hostel geofence.' });
+      }
+      const geoCheck = await verifyCampusGeofence({ lat: Number(lat), lng: Number(lng), customGeofence: fence });
+      if (!geoCheck.inside) {
+        return res.status(403).json({ error: 'You must be physically inside the hostel premises to check in.' });
       }
     }
 
@@ -1080,12 +1252,14 @@ router.post('/checkin', async (req, res) => {
       return res.status(400).json({ error: `Your attendance is locked as ${existingRec.status} (approved leave or medical).` });
     }
 
-    // Check if back after curfew
+    // Check if back after curfew using institution timezone (utils/institutionTime)
     const curfewStr = (blockDoc && blockDoc.hostelId && blockDoc.hostelId.curfew) || '21:00';
     const [cHour, cMin] = curfewStr.split(':').map(Number);
     const now = new Date();
-    const isLate = now.getHours() > cHour || (now.getHours() === cHour && now.getMinutes() > cMin);
-    const lateMinutes = isLate ? ((now.getHours() - cHour) * 60 + (now.getMinutes() - cMin)) : 0;
+    const instTime = await nowParts(now);
+    const [instHour, instMin] = String(instTime.hhmm || '00:00').split(':').map(Number);
+    const isLate = instHour > cHour || (instHour === cHour && instMin > cMin);
+    const lateMinutes = isLate ? ((instHour - cHour) * 60 + (instMin - cMin)) : 0;
 
     const newStatus = isLate ? 'Late' : 'Present';
 
@@ -1122,18 +1296,31 @@ router.post('/checkin', async (req, res) => {
     if (rollCall.counts.unmarked > 0) rollCall.counts.unmarked -= 1;
     await rollCall.save();
 
+    await logAction(
+      studentTrackId,
+      student.fullName || req.user.name || studentTrackId,
+      'student',
+      'Hostel Check-In',
+      `Student ${studentTrackId} checked in for roll call ${rollCall._id} (${newStatus})`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'checkin', rollCallId: String(rollCall._id), status: newStatus }
+    );
+
     return res.json({
       ok: true,
       message: isLate ? `Checked in! Recorded as LATE (${lateMinutes} min after curfew).` : 'Checked in successfully! You are marked PRESENT.',
       data: updated
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Student Movement: "Leaving now" / "I'm back"
-router.post('/movement', async (req, res) => {
+router.post('/movement', validate(S['POST /movement']), asyncHandler(async (req, res, next) => {
   try {
     const { direction, leaveId, lat, lng, deviceId } = req.body;
     const studentTrackId = req.user.trackId;
@@ -1151,16 +1338,34 @@ router.post('/movement', async (req, res) => {
       return res.status(400).json({ error: `Cannot record movement for pass with status ${leave.status}` });
     }
 
-    // Geofence check
+    // Device binding check if configured
+    const existingBindingCount = await M.DeviceBinding.countDocuments({ studentTrackId });
+    if (existingBindingCount > 0) {
+      if (!deviceId || typeof deviceId !== 'string' || !deviceId.trim()) {
+        return res.status(403).json({ error: 'Bound deviceId is required to record movement.' });
+      }
+      const binding = await M.DeviceBinding.findOne({ studentTrackId, deviceId, active: true }, null, { sanitizeFilter: true });
+      if (!binding) {
+        return res.status(403).json({ error: 'Unrecognised device. Movement must be recorded from your approved bound phone.' });
+      }
+    }
+
+    // Geofence check (required whenever hostel geofence is configured)
     const student = await M.Student.findOne({ trackId: studentTrackId }).populate('blockId').lean();
     let geoStatus = 'ok';
     if (student && student.blockId) {
       const blockDoc = await M.Block.findById(student.blockId).populate('hostelId').lean();
-      if (blockDoc && blockDoc.hostelId && blockDoc.hostelId.geofence && blockDoc.hostelId.geofence.lat) {
-        const fence = blockDoc.hostelId.geofence;
-        if (lat && lng) {
-          const geoCheck = await verifyCampusGeofence({ lat, lng, customGeofence: fence });
-          geoStatus = geoCheck.inside ? 'ok' : 'outside';
+      const fence = blockDoc && blockDoc.hostelId && blockDoc.hostelId.geofence;
+      if (fence && fence.lat !== undefined && fence.lat !== null && fence.lng !== undefined && fence.lng !== null) {
+        const hasLat = lat !== undefined && lat !== null && lat !== '' && Number.isFinite(Number(lat));
+        const hasLng = lng !== undefined && lng !== null && lng !== '' && Number.isFinite(Number(lng));
+        if (!hasLat || !hasLng) {
+          return res.status(403).json({ error: 'GPS coordinates (lat, lng) are required to record hostel movement.' });
+        }
+        const geoCheck = await verifyCampusGeofence({ lat: Number(lat), lng: Number(lng), customGeofence: fence });
+        geoStatus = geoCheck.inside ? 'ok' : 'outside';
+        if (!geoCheck.inside) {
+          return res.status(403).json({ error: 'You must be physically inside the hostel premises to record movement.' });
         }
       }
     }
@@ -1198,31 +1403,51 @@ router.post('/movement', async (req, res) => {
       deviceId: deviceId || '',
     });
 
+    await logAction(
+      studentTrackId,
+      req.user.name || studentTrackId,
+      'student',
+      'Hostel Movement Recorded',
+      `Student ${studentTrackId} recorded ${direction} for pass ${leave._id}`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'movement', direction, leaveId: String(leave._id), isLate }
+    );
+
     return res.json({
       ok: true,
       message: direction === 'out' ? 'Recorded departure! Safe travels.' : (isLate ? `Recorded return! Logged as LATE (${lateMinutes} min).` : 'Welcome back! Return recorded.'),
       data: { leave, movement }
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Device Binding Request
-router.post('/device/bind', async (req, res) => {
+router.post('/device/bind', validate(S['POST /device/bind']), asyncHandler(async (req, res, next) => {
   try {
     const { deviceId, label = 'Mobile Device' } = req.body;
     const studentTrackId = req.user.trackId;
-    if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+    if (!deviceId || typeof deviceId !== 'string' || deviceId.trim().length < 6) {
+      return res.status(400).json({ error: 'Valid deviceId (min 6 characters) is required' });
+    }
 
-    const existing = await M.DeviceBinding.findOne({ studentTrackId, deviceId });
+    const trustedDev = await M.StudentDevice.findOne({ studentTrackId, status: 'TRUSTED' }).select('deviceTrackId').lean();
+    if (trustedDev && trustedDev.deviceTrackId !== deviceId) {
+      return res.status(403).json({ error: 'Device ID does not match your registered trusted device. Request approval from your warden.' });
+    }
+
+    const existing = await M.DeviceBinding.findOne({ studentTrackId, deviceId }, null, { sanitizeFilter: true });
     if (existing) {
       return res.json({ ok: true, message: 'Device already registered', data: existing });
     }
 
     const count = await M.DeviceBinding.countDocuments({ studentTrackId });
-    // First device is auto-approved; secondary device requires warden approval
-    const isAuto = count === 0;
+    // First device requires matching trusted device if one exists; otherwise auto-approved only for first bind, secondary requires warden approval
+    const isAuto = count === 0 && !trustedDev;
 
     const binding = await M.DeviceBinding.create({
       studentTrackId,
@@ -1233,24 +1458,39 @@ router.post('/device/bind', async (req, res) => {
       boundAt: new Date()
     });
 
+    await logAction(
+      studentTrackId,
+      req.user.name || studentTrackId,
+      'student',
+      'Hostel Device Bind Requested',
+      `Student ${studentTrackId} bound device ${deviceId} (autoApproved=${isAuto})`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'device-bind', bindingId: String(binding._id), isAuto }
+    );
+
     return res.json({
       ok: true,
       message: isAuto ? 'Device bound successfully!' : 'Device binding request submitted to warden for approval.',
       data: binding
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden: Approve Device Binding
-router.post('/devices/:id/approve', async (req, res) => {
+router.post('/devices/:id/approve', requireWarden, validate(S['POST /devices/:id/approve']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
     const binding = await M.DeviceBinding.findById(req.params.id);
     if (!binding) return res.status(404).json({ error: 'Binding request not found' });
+
+    const student = await M.Student.findOne({ trackId: binding.studentTrackId }).select('blockId').lean();
+    if (!isBlockInScope(req, student?.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Resident block is outside your assigned hostel scope' });
+    }
 
     // Deactivate previous devices
     await M.DeviceBinding.updateMany(
@@ -1262,16 +1502,29 @@ router.post('/devices/:id/approve', async (req, res) => {
     binding.approvedBy = req.user.trackId || req.user.username;
     await binding.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Device Binding Approved',
+      `Approved device binding ${binding._id} for student ${binding.studentTrackId}`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'device-bind-approve', bindingId: String(binding._id), studentTrackId: binding.studentTrackId }
+    );
+
     return res.json({ ok: true, message: 'Device binding approved. Previous devices deactivated.', data: binding });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── LEAVES & OUTINGS ENDPOINTS ─
 
 // Apply for Outing / Home Leave
-router.post('/leaves', async (req, res) => {
+router.post('/leaves', validate(S['POST /leaves']), asyncHandler(async (req, res, next) => {
   try {
     const { type, from, to, destination, reason } = req.body;
     const studentTrackId = req.user.trackId;
@@ -1407,21 +1660,27 @@ router.post('/leaves', async (req, res) => {
       data: newLeave
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // List Leaves
-router.get('/leaves', async (req, res) => {
+router.get('/leaves', validate(S['GET /leaves']), asyncHandler(async (req, res, next) => {
   try {
+    if (!req.hostelScope.isStudent && !req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
+      return res.status(403).json({ error: 'Warden, Admin, or Student access required' });
+    }
+
     const status = sanitizeToString(req.query.status);
     const studentTrackId = sanitizeToString(req.query.studentTrackId);
     const filter = {};
     if (status) filter.status = status;
     if (studentTrackId) filter.studentTrackId = studentTrackId;
 
-    if (req.hostelScope.isStudent) {
+    if (req.hostelScope.isStudent && !req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
       filter.studentTrackId = req.user.trackId;
+    } else if (req.hostelScope.isWarden && !req.hostelScope.isAdmin && !(req.hostelScope.assignedBlockIds || []).length) {
+      return res.json({ ok: true, data: [] });
     }
 
     const leaves = await M.HostelLeave.find(filter).sort({ createdAt: -1 }).lean();
@@ -1429,50 +1688,80 @@ router.get('/leaves', async (req, res) => {
 
     const students = await M.Student.find({ trackId: { $in: trackIds } })
       .select('fullName registerNo class section department guardians trackId blockId')
-      .populate('blockId')
+      .populate({ path: 'blockId', populate: { path: 'hostelId' } })
       .lean();
     const sMap = new Map(students.map(s => [s.trackId, s]));
 
-    const enriched = leaves.map(l => ({
+    const isStudentOnly = req.hostelScope.isStudent && !req.hostelScope.isWarden && !req.hostelScope.isAdmin;
+    const filteredLeaves = leaves.filter(l => {
+      if (isStudentOnly) return l.studentTrackId === req.user.trackId;
+      const stu = sMap.get(l.studentTrackId);
+      if (!stu || !stu.blockId) return false;
+      if (req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
+        if (!isBlockInScope(req, stu.blockId)) return false;
+      }
+      const isGirls = stu.blockId.hostelId && stu.blockId.hostelId.gender === 'girls';
+      if (isGirls && !req.hostelScope.canSeeGirlsDetail) return false;
+      return true;
+    });
+
+    const enriched = filteredLeaves.map(l => ({
       ...l,
       student: sMap.get(l.studentTrackId) || null,
     }));
 
     return res.json({ ok: true, data: enriched });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden: Approve Leave
-router.post('/leaves/:id/approve', async (req, res) => {
+router.post('/leaves/:id/approve', requireWarden, validate(S['POST /leaves/:id/approve']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
     const leave = await M.HostelLeave.findById(req.params.id);
     if (!leave) return res.status(404).json({ error: 'Leave not found' });
+
+    const student = await M.Student.findOne({ trackId: leave.studentTrackId }).select('blockId').lean();
+    if (!isBlockInScope(req, student?.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Resident block is outside your assigned hostel scope' });
+    }
 
     leave.status = 'approved';
     leave.decidedBy = req.user.trackId || req.user.username;
     leave.decidedAt = new Date();
     await leave.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Leave Approved',
+      `Approved hostel pass ${leave._id} for student ${leave.studentTrackId}`,
+      'hostel',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'leave-approve', leaveId: String(leave._id), studentTrackId: leave.studentTrackId }
+    );
+
     return res.json({ ok: true, message: 'Pass approved', data: leave });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Warden: Reject Leave
-router.post('/leaves/:id/reject', async (req, res) => {
+router.post('/leaves/:id/reject', requireWarden, validate(S['POST /leaves/:id/reject']), asyncHandler(async (req, res, next) => {
   try {
-    if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin) {
-      return res.status(403).json({ error: 'Warden or Admin access required' });
-    }
     const { reason = 'Rejected by warden' } = req.body;
     const leave = await M.HostelLeave.findById(req.params.id);
     if (!leave) return res.status(404).json({ error: 'Leave not found' });
+
+    const student = await M.Student.findOne({ trackId: leave.studentTrackId }).select('blockId').lean();
+    if (!isBlockInScope(req, student?.blockId)) {
+      return res.status(403).json({ error: 'Access denied: Resident block is outside your assigned hostel scope' });
+    }
 
     leave.status = 'rejected';
     leave.decisionNote = reason;
@@ -1480,16 +1769,29 @@ router.post('/leaves/:id/reject', async (req, res) => {
     leave.decidedAt = new Date();
     await leave.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || req.user.username,
+      req.user.role,
+      'Hostel Leave Rejected',
+      `Rejected hostel pass ${leave._id} for student ${leave.studentTrackId}`,
+      'hostel',
+      'warning',
+      req.ip,
+      req.user.sessionId,
+      { module: 'hostel', subType: 'leave-reject', leaveId: String(leave._id), studentTrackId: leave.studentTrackId }
+    );
+
     return res.json({ ok: true, message: 'Pass rejected', data: leave });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── REPORTS & SNAPSHOTS ───
 
 // Night Report (07:00 summary)
-router.get('/reports/night', async (req, res) => {
+router.get('/reports/night', validate(S['GET /reports/night']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin && !req.hostelScope.isPrincipal) {
       return res.status(403).json({ error: 'Access denied: Only Wardens, Principals, or Administrators may access this hostel resource' });
@@ -1535,12 +1837,12 @@ router.get('/reports/night', async (req, res) => {
 
     return res.json({ ok: true, data: reports });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Controller / Principal Hostel Snapshot
-router.get('/summary', async (req, res) => {
+router.get('/summary', validate(S['GET /summary']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin && !req.hostelScope.isPrincipal) {
       return res.status(403).json({ error: 'Access denied: Only Wardens, Principals, or Administrators may access this hostel resource' });
@@ -1594,12 +1896,12 @@ router.get('/summary', async (req, res) => {
 
     return res.json({ ok: true, data: summary });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // Cross-checks endpoint
-router.get('/cross-checks', async (req, res) => {
+router.get('/cross-checks', validate(S['GET /cross-checks']), asyncHandler(async (req, res, next) => {
   try {
     if (!req.hostelScope.isWarden && !req.hostelScope.isAdmin && !req.hostelScope.isPrincipal) {
       return res.status(403).json({ error: 'Access denied: Only Wardens, Principals, or Administrators may access this hostel resource' });
@@ -1609,8 +1911,8 @@ router.get('/cross-checks', async (req, res) => {
     const alerts = await runHostelCrossChecks(date);
     return res.json({ ok: true, data: alerts });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

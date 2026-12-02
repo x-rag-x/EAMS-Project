@@ -1,0 +1,50 @@
+name: Continuous Integration
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master, develop ]
+
+jobs:
+  test:
+    name: Lint, Audit & Test Suite
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:6.0
+        ports:
+          - 27017:27017
+
+    env:
+      NODE_ENV: test
+      MONGO_URI: mongodb://localhost:27017/test_muster_db
+      PORT: 3010
+      JWT_SECRET: test-secret-key-muster-jwt-secret-min-32-chars
+      LOG_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci || npm install
+
+      - name: ESLint Check (0 Errors Enforced)
+        run: npx eslint . --max-warnings=600
+
+      - name: Storage Security Patterns Check
+        run: node scripts/check-storage-patterns.js
+
+      - name: XSS Security Patterns Check
+        run: node scripts/check-xss-patterns.js
+
+      - name: Run Master Test Suite
+        run: node tests/index.js

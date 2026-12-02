@@ -19,7 +19,7 @@ const AggregatedCountSchema = new mongoose.Schema({
     unique: true,
     default: 'global',
     trim: true,
-    immutable: true,
+    immutable: true, maxlength: 64,
   },
   departments: {
     type: Number,
@@ -98,7 +98,7 @@ const AggregatedCountSchema = new mongoose.Schema({
   lastRecalculatedBy: {
     type: String,
     default: 'system',
-    trim: true,
+    trim: true, maxlength: 120,
   },
   metadata: {
     type: mongoose.Schema.Types.Mixed,

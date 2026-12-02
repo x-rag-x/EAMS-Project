@@ -1,16 +1,75 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
-const multer = require('multer');
 const { authMiddleware } = require('../middleware/auth');
-const { isSudoAdmin } = require('../utils/access');
+const { uploadFor, inspectUploadedFile } = require('../utils/uploadPolicy');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/files.schema');
+const { isSudoAdmin, isPrincipalUser, hasInstitutionReach } = require('../utils/access');
 const { canView: canViewBatchAccess, isSudoCaller } = require('../services/bulk/access');
+const { matchesUserDept } = require('../utils/leaveAuth');
+const { canUploadCertificate } = require('../utils/odTimeline');
+const { getTodayIST } = require('../middleware/scope');
 const { uploadEvidenceFile, importFromDriveLink, getFileStream, sanitizeMimeType } = require('../utils/driveStore');
 const { getSettings } = require('../utils/settingsCache');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const M = require('../models');
 const { sendError } = require('../utils/sendError');
 const { fileUploadLimiter, fileStreamLimiter } = require('../utils/rateLimiters');
+
+async function verifyRequestUploadAccess(user, requestId, requestType) {
+  if (!requestId) return { ok: true, normalizedType: requestType || 'od' };
+  const normalizedType = requestType === 'leave' ? 'student_leave' : (requestType || 'od');
+  const idQuery = {
+    $or: [
+      { requestId },
+      { trackId: requestId },
+      ...(mongoose.isValidObjectId(requestId) ? [{ _id: requestId }] : [])
+    ]
+  };
+  let doc = null;
+  if (normalizedType === 'od') {
+    doc = await M.ODRequest.findOne(idQuery).lean();
+  } else if (normalizedType === 'student_leave') {
+    doc = await M.StudentLeaveRequest.findOne(idQuery).lean();
+  } else if (normalizedType === 'faculty_leave') {
+    doc = await M.LeaveRequest.findOne(idQuery).lean();
+  } else {
+    return { ok: false, status: 400, error: 'Unsupported requestType for file attachment' };
+  }
+
+  if (!doc) {
+    return { ok: false, status: 404, error: 'Referenced request not found' };
+  }
+
+  const isInst = isSudoAdmin(user) || isSudoCaller(user) || isPrincipalUser(user) || hasInstitutionReach(user);
+  const isOwner = Boolean(
+    (doc.studentTrackId && user.trackId && doc.studentTrackId === user.trackId) ||
+    (doc.studentId && user._id && String(doc.studentId) === String(user._id)) ||
+    (doc.teacherTrackId && user.trackId && doc.teacherTrackId === user.trackId) ||
+    (doc.teacherId && user._id && String(doc.teacherId) === String(user._id))
+  );
+  const isReviewer = Boolean(
+    user.role !== 'student' && (
+      (doc.advisorTrackId && user.trackId && doc.advisorTrackId === user.trackId) ||
+      (doc.mentorTrackId && user.trackId && doc.mentorTrackId === user.trackId) ||
+      ((user.isHod || user.role === 'hod' || user.isAdmin || user.role === 'admin') && matchesUserDept(user, doc))
+    )
+  );
+
+  if (!isInst && !isOwner && !isReviewer) {
+    return { ok: false, status: 403, error: 'You do not have permission to attach files to this request' };
+  }
+
+  if (normalizedType === 'od' && user.role === 'student' && !isInst && !canUploadCertificate(doc, getTodayIST())) {
+    return { ok: false, status: 409, error: 'Files can be added to an OD request only at the Outcome step.' };
+  }
+
+  return { ok: true, doc, normalizedType };
+}
 
 // Strict sandbox CSP and nosniff header for all /api/files endpoints
 router.use((req, res, next) => {
@@ -36,16 +95,12 @@ function canUserViewBatch(user, batch) {
   return false;
 }
 
-// Configure multer for memory storage with max 5MB default
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 } // ceiling; granular check done against settings
-});
+const upload = uploadFor('evidence', { maxMB: 10 });
 
 /**
  * POST /api/files — Upload evidence file
  */
-router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), async (req, res) => {
+router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), validate(S['POST /']), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });
@@ -53,7 +108,7 @@ router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), async
 
     const settings = await getSettings(['evidence']);
     const evSettings = settings.evidence || {};
-    const maxMB = Number(evSettings.maxMB) || 5;
+    const maxMB = Math.min(10, Number(evSettings.maxMB) || 5);
     const allowedTypes = Array.isArray(evSettings.types) ? evSettings.types : ['pdf', 'jpg', 'png'];
 
     // Check size limit
@@ -63,27 +118,25 @@ router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), async
       });
     }
 
-    // Check type limit
-    const originalExt = (req.file.originalname.split('.').pop() || '').toLowerCase();
-    const isAllowedExt = allowedTypes.includes(originalExt) ||
-      (originalExt === 'jpeg' && allowedTypes.includes('jpg'));
-
-    if (!isAllowedExt) {
-      return res.status(400).json({
-        error: `File type '.${originalExt}' not supported. Allowed formats: ${allowedTypes.join(', ')}`
-      });
+    const checked = inspectUploadedFile(req.file, 'evidence', { allowedTypes });
+    if (!checked.ok) {
+      return res.status(400).json({ error: checked.error });
     }
 
-    const requestId = sanitizeToString(req.body.requestId);
-    const requestType = sanitizeToString(req.body.requestType) || 'od';
+    const requestId = sanitizeToString(req.body?.requestId);
+    const rawRequestType = sanitizeToString(req.body?.requestType) || 'od';
+    const accessCheck = await verifyRequestUploadAccess(req.user, requestId, rawRequestType);
+    if (!accessCheck.ok) {
+      return res.status(accessCheck.status).json({ error: accessCheck.error });
+    }
 
     const result = await uploadEvidenceFile({
       buffer: req.file.buffer,
-      originalName: req.file.originalname,
-      mimeType: req.file.mimetype,
+      originalName: checked.safeDisplayName,
+      mimeType: checked.mimeType,
       uploadedBy: req.user.trackId || String(req.user._id),
       requestId,
-      requestType
+      requestType: accessCheck.normalizedType
     });
 
     return res.status(201).json({
@@ -107,21 +160,32 @@ router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), async
 /**
  * POST /api/files/from-drive-link — Link external Google Drive document
  */
-router.post('/from-drive-link', authMiddleware, fileUploadLimiter, async (req, res) => {
+router.post('/from-drive-link', authMiddleware, validate(S['POST /from-drive-link']), fileUploadLimiter, asyncHandler(async (req, res, next) => {
   try {
+    const settings = await getSettings(['evidence']);
+    const evSettings = settings?.evidence || {};
+    if (evSettings.allowDriveLinks !== true) {
+      return res.status(403).json({ error: 'External Google Drive link imports are disabled by system policy' });
+    }
+
     const driveLink = sanitizeToString(req.body.driveLink);
     const requestId = sanitizeToString(req.body.requestId);
-    const requestType = sanitizeToString(req.body.requestType) || 'od';
+    const rawRequestType = sanitizeToString(req.body.requestType) || 'od';
 
     if (!driveLink) {
       return res.status(400).json({ error: 'driveLink is required' });
+    }
+
+    const accessCheck = await verifyRequestUploadAccess(req.user, requestId, rawRequestType);
+    if (!accessCheck.ok) {
+      return res.status(accessCheck.status).json({ error: accessCheck.error });
     }
 
     const result = await importFromDriveLink({
       driveLink,
       uploadedBy: req.user.trackId || String(req.user._id),
       requestId,
-      requestType
+      requestType: accessCheck.normalizedType
     });
 
     return res.status(201).json({
@@ -135,14 +199,14 @@ router.post('/from-drive-link', authMiddleware, fileUploadLimiter, async (req, r
     });
   } catch (err) {
     console.error('[Drive Link Error]:', err);
-    return res.status(400).json({ error: err.message || 'Invalid or inaccessible Google Drive link' });
+    return next(err);
   }
-});
+}));
 
 /**
  * GET /api/files/:id — Secure permission-checked file streaming & bulk backup download
  */
-router.get('/:id', authMiddleware, fileStreamLimiter, async (req, res) => {
+router.get('/:id', authMiddleware, validate(S['GET /:id']), fileStreamLimiter, async (req, res) => {
   try {
     const fileId = sanitizeToString(req.params.id);
 
@@ -221,48 +285,54 @@ router.get('/:id', authMiddleware, fileStreamLimiter, async (req, res) => {
       return res.status(404).json({ error: 'File not found' });
     }
 
-    // Permission check: uploader, assigned approver (advisor, mentor, HOD), or admin/principal can view
+    // M20: Never proxy/stream external pasted Drive links through server credentials
+    if (evidence.source === 'external_link') {
+      return res.status(403).json({ error: 'External Drive links are not streamed through server storage' });
+    }
+
+    // Permission check (M19): uploader, institution-tier managers, or dept-matched approvers/sub-admins only
     const isOwner = Boolean(
       (evidence.uploadedBy && req.user.trackId && evidence.uploadedBy === req.user.trackId) ||
       (evidence.uploadedBy && req.user._id && evidence.uploadedBy === String(req.user._id))
     );
-    const isAdminOrPrincipal = isSudoAdmin(req.user) || req.user.isAdmin || req.user.role === 'admin' || req.user.role === 'principal' || req.user.isPrincipal;
+    const isAdminOrPrincipal = isSudoAdmin(req.user) || isSudoCaller(req.user) || isPrincipalUser(req.user) || hasInstitutionReach(req.user);
 
     let isAuthorizedApprover = false;
-    if (!isOwner && !isAdminOrPrincipal && req.user.role === 'teacher') {
+    if (!isOwner && !isAdminOrPrincipal && req.user.role !== 'student') {
+      const canActAsDeptManager = Boolean(req.user.isHod || req.user.role === 'hod' || req.user.isAdmin || req.user.role === 'admin');
       if (evidence.requestId) {
         if (evidence.requestType === 'od') {
           const od = await M.ODRequest.findOne({ $or: [{ requestId: evidence.requestId }, { _id: mongoose.isValidObjectId(evidence.requestId) ? evidence.requestId : undefined }].filter(Boolean) }).lean();
           if (od) {
             const isAdvisor = req.user.trackId && od.advisorTrackId === req.user.trackId;
             const isMentor = req.user.trackId && od.mentorTrackId === req.user.trackId;
-            const isHod = (req.user.isHod || req.user.role === 'hod') && (String(req.user.deptId) === String(od.deptId) || req.user.department === od.deptCode);
-            if (isAdvisor || isMentor || isHod) isAuthorizedApprover = true;
+            const isDeptMgr = canActAsDeptManager && matchesUserDept(req.user, od);
+            if (isAdvisor || isMentor || isDeptMgr) isAuthorizedApprover = true;
           }
         } else if (evidence.requestType === 'student_leave') {
           const leave = await M.StudentLeaveRequest.findOne({ $or: [{ requestId: evidence.requestId }, { _id: mongoose.isValidObjectId(evidence.requestId) ? evidence.requestId : undefined }].filter(Boolean) }).lean();
           if (leave) {
             const isAdvisor = req.user.trackId && leave.advisorTrackId === req.user.trackId;
-            const isHod = (req.user.isHod || req.user.role === 'hod') && (String(req.user.deptId) === String(leave.deptId) || req.user.deptName === leave.deptName);
-            if (isAdvisor || isHod) isAuthorizedApprover = true;
+            const isDeptMgr = canActAsDeptManager && matchesUserDept(req.user, leave);
+            if (isAdvisor || isDeptMgr) isAuthorizedApprover = true;
           }
         } else if (evidence.requestType === 'faculty_leave') {
           const fLeave = await M.LeaveRequest.findOne({ $or: [{ requestId: evidence.requestId }, { _id: mongoose.isValidObjectId(evidence.requestId) ? evidence.requestId : undefined }].filter(Boolean) }).lean();
           if (fLeave) {
             const isApplicant = req.user.trackId && fLeave.teacherTrackId === req.user.trackId;
-            const isHod = (req.user.isHod || req.user.role === 'hod') && (String(req.user.deptId) === String(fLeave.deptId));
-            if (isApplicant || isHod) isAuthorizedApprover = true;
+            const isDeptMgr = canActAsDeptManager && matchesUserDept(req.user, fLeave);
+            if (isApplicant || isDeptMgr) isAuthorizedApprover = true;
           }
         }
       } else if (evidence.uploadedBy) {
-        // Direct uploader check for student's advisor/HOD
+        // Direct uploader check for student's advisor or same-department HOD/sub-admin
         const student = await M.Student.findOne({ $or: [{ trackId: evidence.uploadedBy }, { _id: mongoose.isValidObjectId(evidence.uploadedBy) ? evidence.uploadedBy : undefined }].filter(Boolean) }).lean();
         if (student) {
-          if (student.deptId && (req.user.isHod || req.user.role === 'hod') && String(req.user.deptId) === String(student.deptId)) {
+          if (canActAsDeptManager && matchesUserDept(req.user, student)) {
             isAuthorizedApprover = true;
           }
           if (student.classId) {
-            const cls = await M.Class.findById(student.classId).select('advisorTeacherTrackId secondaryAdvisorTeacherTrackId').lean();
+            const cls = await M.Class.findById(student.classId).select('advisorTeacherTrackId secondaryAdvisorTeacherTrackId deptId').lean();
             if (cls && req.user.trackId && (cls.advisorTeacherTrackId === req.user.trackId || cls.secondaryAdvisorTeacherTrackId === req.user.trackId)) {
               isAuthorizedApprover = true;
             }

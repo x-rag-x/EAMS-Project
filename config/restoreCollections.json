@@ -1,0 +1,410 @@
+{
+  "note": "Restore screen grouping. Every mongoose model must be backed up: models not listed here go in an \"Other\" group automatically. In the current backup (services/backupRestoreService.js createFullBackup) only 25 of these exist.",
+  "volatileOptional": [
+    "loginSessions"
+  ],
+  "dependencies": [
+    {
+      "if": "users",
+      "needs": "passwords",
+      "why": "restored users could not sign in"
+    },
+    {
+      "if": "classAttendance",
+      "needs": "classSessions",
+      "why": "attendance points to class sessions"
+    },
+    {
+      "if": "studentAttendance",
+      "needs": "classSessions",
+      "why": "attendance points to class sessions"
+    },
+    {
+      "if": "students",
+      "needs": "classes",
+      "why": "every student points to a class (ok if the class exists today)"
+    },
+    {
+      "if": "hostelAllocations",
+      "needs": "hostelRooms",
+      "why": "allocations point to rooms"
+    },
+    {
+      "if": "timetables",
+      "needs": "timingSets",
+      "why": "timetables point to timing sets"
+    }
+  ],
+  "groups": [
+    {
+      "group": "People & accounts",
+      "collections": [
+        {
+          "key": "users",
+          "label": "Users",
+          "model": "User"
+        },
+        {
+          "key": "passwords",
+          "label": "Passwords",
+          "model": "Password"
+        },
+        {
+          "key": "students",
+          "label": "Students",
+          "model": "Student"
+        },
+        {
+          "key": "teachers",
+          "label": "Teachers",
+          "model": "Teacher"
+        },
+        {
+          "key": "roleAssignments",
+          "label": "Role assignments",
+          "model": "RoleAssignment"
+        },
+        {
+          "key": "actingRoles",
+          "label": "Acting roles",
+          "model": "ActingRole"
+        },
+        {
+          "key": "deviceBindings",
+          "label": "Device bindings",
+          "model": "DeviceBinding"
+        },
+        {
+          "key": "studentDevices",
+          "label": "Student devices",
+          "model": "StudentDevice"
+        },
+        {
+          "key": "loginSessions",
+          "label": "Login sessions",
+          "model": "LoginSession"
+        }
+      ]
+    },
+    {
+      "group": "Academic structure",
+      "collections": [
+        {
+          "key": "departments",
+          "label": "Departments",
+          "model": "Department"
+        },
+        {
+          "key": "classes",
+          "label": "Classes",
+          "model": "Class"
+        },
+        {
+          "key": "subjects",
+          "label": "Subjects",
+          "model": "Subject"
+        },
+        {
+          "key": "years",
+          "label": "Academic years",
+          "model": "Year"
+        },
+        {
+          "key": "semesterSubjectSets",
+          "label": "Semester subject sets",
+          "model": "SemesterSubjectSet"
+        },
+        {
+          "key": "classSubjectSets",
+          "label": "Class subject sets",
+          "model": "ClassSubjectSet"
+        },
+        {
+          "key": "curriculumAssignments",
+          "label": "Curriculum assignments",
+          "model": "CurriculumAssignment"
+        },
+        {
+          "key": "semesterTemplates",
+          "label": "Semester templates",
+          "model": "SemesterTemplate"
+        },
+        {
+          "key": "registrationWindows",
+          "label": "Registration windows",
+          "model": "RegistrationWindow"
+        }
+      ]
+    },
+    {
+      "group": "Timetable",
+      "collections": [
+        {
+          "key": "timetables",
+          "label": "Timetables",
+          "model": "Timetable"
+        },
+        {
+          "key": "timetableVersions",
+          "label": "Timetable versions",
+          "model": "TimetableVersion"
+        },
+        {
+          "key": "sectionTimetables",
+          "label": "Section timetables",
+          "model": "SectionTimetable"
+        },
+        {
+          "key": "timetableWorkspaces",
+          "label": "Timetable workspaces",
+          "model": "TimetableWorkspace"
+        },
+        {
+          "key": "timetableCommits",
+          "label": "Timetable commits",
+          "model": "TimetableCommit"
+        },
+        {
+          "key": "layoutPresets",
+          "label": "Layout presets",
+          "model": "LayoutPreset"
+        },
+        {
+          "key": "timingSets",
+          "label": "Timing sets",
+          "model": "TimingSet"
+        },
+        {
+          "key": "substitutionRequests",
+          "label": "Substitution requests",
+          "model": "SubstitutionRequest"
+        },
+        {
+          "key": "teacherAvailability",
+          "label": "Teacher availability",
+          "model": "TeacherAvailability"
+        }
+      ]
+    },
+    {
+      "group": "Attendance",
+      "collections": [
+        {
+          "key": "classSessions",
+          "label": "Class sessions",
+          "model": "ClassSession"
+        },
+        {
+          "key": "classAttendance",
+          "label": "Class attendance",
+          "model": "ClassAttendance"
+        },
+        {
+          "key": "studentAttendance",
+          "label": "Student attendance",
+          "model": "StudentAttendance"
+        },
+        {
+          "key": "liveSessions",
+          "label": "Live sessions",
+          "model": "LiveSession"
+        },
+        {
+          "key": "rollCalls",
+          "label": "Roll calls",
+          "model": "RollCall"
+        },
+        {
+          "key": "attendanceAdjustments",
+          "label": "Attendance adjustments",
+          "model": "AttendanceAdjustment"
+        },
+        {
+          "key": "attendanceEntitlements",
+          "label": "Attendance entitlements",
+          "model": "AttendanceEntitlement"
+        },
+        {
+          "key": "examAttendance",
+          "label": "Exam attendance",
+          "model": "ExamAttendance"
+        },
+        {
+          "key": "hostelAttendance",
+          "label": "Hostel attendance",
+          "model": "HostelAttendance"
+        }
+      ]
+    },
+    {
+      "group": "Requests & leave",
+      "collections": [
+        {
+          "key": "odRequests",
+          "label": "OD requests",
+          "model": "ODRequest"
+        },
+        {
+          "key": "leaveRequests",
+          "label": "Leave requests",
+          "model": "LeaveRequest"
+        },
+        {
+          "key": "teacherLeaveRequests",
+          "label": "Teacher leave requests",
+          "model": "TeacherLeaveRequest"
+        },
+        {
+          "key": "hostelLeaves",
+          "label": "Hostel leaves",
+          "model": "HostelLeave"
+        },
+        {
+          "key": "accessRequests",
+          "label": "Access requests",
+          "model": "AccessRequest"
+        },
+        {
+          "key": "grievances",
+          "label": "Grievances",
+          "model": "Grievance"
+        },
+        {
+          "key": "grievanceMessages",
+          "label": "Grievance messages",
+          "model": "GrievanceMessage"
+        },
+        {
+          "key": "archives",
+          "label": "Archive records (wrapped keys, no personal data)",
+          "model": "Archive"
+        },
+        {
+          "key": "archiveIndex",
+          "label": "Archive search index",
+          "model": "ArchiveIndex"
+        },
+        {
+          "key": "archiveAccess",
+          "label": "Archive access log",
+          "model": "ArchiveAccess"
+        },
+        {
+          "key": "trustDisputes",
+          "label": "Trust disputes",
+          "model": "TrustDispute"
+        }
+      ]
+    },
+    {
+      "group": "Campus & hostel",
+      "collections": [
+        {
+          "key": "hostels",
+          "label": "Hostels",
+          "model": "Hostel"
+        },
+        {
+          "key": "hostelRooms",
+          "label": "Hostel rooms",
+          "model": "HostelRoom"
+        },
+        {
+          "key": "hostelAllocations",
+          "label": "Hostel allocations",
+          "model": "HostelAllocation"
+        },
+        {
+          "key": "buildings",
+          "label": "Buildings",
+          "model": "Building"
+        },
+        {
+          "key": "blocks",
+          "label": "Blocks",
+          "model": "Block"
+        },
+        {
+          "key": "rooms",
+          "label": "Rooms",
+          "model": "Room"
+        },
+        {
+          "key": "smartBoards",
+          "label": "Smart boards",
+          "model": "SmartBoard"
+        }
+      ]
+    },
+    {
+      "group": "Calendar & exams",
+      "collections": [
+        {
+          "key": "calendarDays",
+          "label": "Calendar days",
+          "model": "CalendarDay"
+        },
+        {
+          "key": "academicEvents",
+          "label": "Academic events",
+          "model": "AcademicEvent"
+        },
+        {
+          "key": "exams",
+          "label": "Exams",
+          "model": "Exam"
+        },
+        {
+          "key": "weekInstances",
+          "label": "Week instances",
+          "model": "WeekInstance"
+        }
+      ]
+    },
+    {
+      "group": "System",
+      "collections": [
+        {
+          "key": "settings",
+          "label": "Settings",
+          "model": "Settings"
+        },
+        {
+          "key": "settingHistory",
+          "label": "Setting history",
+          "model": "SettingHistory"
+        },
+        {
+          "key": "logs",
+          "label": "Logs",
+          "model": "Log"
+        },
+        {
+          "key": "notifications",
+          "label": "Notifications",
+          "model": "Notification"
+        },
+        {
+          "key": "bulkImportBatches",
+          "label": "Bulk import batches",
+          "model": "BulkImportBatch"
+        },
+        {
+          "key": "bulkChatMessages",
+          "label": "Bulk chat messages",
+          "model": "BulkChatMessage"
+        },
+        {
+          "key": "exportTemplates",
+          "label": "Export templates",
+          "model": "ExportTemplate"
+        },
+        {
+          "key": "undoLogs",
+          "label": "Undo logs",
+          "model": "UndoLog"
+        }
+      ]
+    }
+  ]
+}

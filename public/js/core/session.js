@@ -85,7 +85,7 @@ function checkAuth() {
     if (typeof window.Guard === 'object' && typeof window.Guard.init === 'function') {
       return user;
     }
-    window.location.href = 'index.html';
+    window.location.href = '/index.html';
     return null;
   }
   return user;
@@ -162,6 +162,12 @@ function applyUserRoleBadgeStyling(user) {
       allRoleClasses.forEach(function (cls) { el.classList.remove(cls); });
       if (roleClass) el.classList.add(roleClass);
     }
+  });
+
+  // shared sidebar / account menu avatars (public/js/shared/sidebar.shared.js), whatever their id
+  document.querySelectorAll('.msb-av').forEach(function (el) {
+    allRoleClasses.forEach(function (cls) { el.classList.remove(cls); });
+    if (roleClass) el.classList.add(roleClass);
   });
 
   var chips = document.querySelectorAll('.profile-chip');
@@ -250,7 +256,16 @@ async function doLogout(reasonType) {
     }
   } catch (err) {}
   sessionStorage.clear();
-  var targetUrl = isAutoTimeout ? 'index.html?logout=timeout' : 'index.html?logout=manual';
+  try {
+    if (typeof localStorage !== 'undefined') {
+      Object.keys(localStorage).forEach(function (k) {
+        if (k && k.indexOf('eams_tt_scratchpad_') === 0) {
+          localStorage.removeItem(k);
+        }
+      });
+    }
+  } catch (err) {}
+  var targetUrl = isAutoTimeout ? '/index.html?logout=timeout' : '/index.html?logout=manual';
   try { if (typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', targetUrl); } catch (e) {}
   try { if (typeof window !== 'undefined' && window.location && window.location.replace) window.location.replace(targetUrl); } catch (e) {}
 }

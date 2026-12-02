@@ -4,12 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Muster – System Settings &amp; Security Hub</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <script src="js/core/escape.js"></script>
-  <script src="js/core/icons.js"></script>
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/settings.css?v=2.6.0">
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/router.shared.js"></script>
+  <script src="/js/core/escape.js"></script>
+  <script src="/js/core/icons.js"></script>
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/settings.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
 <body>
 
@@ -18,73 +22,112 @@
     <div class="sb-overlay" id="sb-overlay" onclick="toggleAdminSidebar()"></div>
 
     
-    <button class="sb-toggle-btn" id="sbtoggle" onclick="toggleAdminSidebar()" title="Toggle menu"><re-icon icon="x" size="16"></re-icon></button>
 
     
-    <nav class="sb">
-    <div class="sb-logo">
-      <div class="sb-logo-ic"><re-icon icon="settings"></re-icon></div>
-      <div>
-        <div class="sb-brand">Muster Settings</div>
-        <div class="sb-sub">CONFIGURATION HUB</div>
+    <nav class="sb msb" id="sidebar" aria-label="Sidebar">
+      <div class="msb-head">
+        <div class="msb-brand">
+          <div class="msb-brand-row">
+            <svg class="msb-logo" viewBox="416 584 1215 961" width="34" height="27" aria-hidden="true"><polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"></polygon><polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"></polygon><path d="M576 1108.5H831M576 1300.5H831" fill="none" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"></path><path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <span class="msb-wordmark">Muster</span>
+          </div>
+          <span class="msb-sub">Settings</span>
+        </div>
+        <span class="msb-railname msb-railname--solo" aria-hidden="true">Muster</span>
       </div>
-    </div>
 
-    <div style="flex:1;overflow-y:auto;padding:6px 0;">
-      <div class="sb-section-label">General</div>
-      <button class="sb-item act" onclick="nav('institution')"><span class="sbi-ic"><re-icon icon="chalkboard"></re-icon></span>Institution Info</button>
-      <button class="sb-item" onclick="nav('pages')"><span class="sbi-ic"><re-icon icon="globe"></re-icon></span>Pages &amp; Portals</button>
-      <button class="sb-item" onclick="nav('attendance')"><span class="sbi-ic"><re-icon icon="calendar"></re-icon></span>Attendance Policy</button>
+      <nav class="msb-nav" aria-label="Settings sections">
+        <div class="msb-track">
+        <span class="msb-pill msb-pill--off" aria-hidden="true"></span>
+        <div class="msb-sec"><span class="msb-sec-text">General</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item act msb-item" onclick="nav('institution')" type="button">
+            <span class="msb-ico"><re-icon icon="chalkboard"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Institution Info</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('pages')" type="button">
+            <span class="msb-ico"><re-icon icon="globe"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Pages &amp; Portals</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('attendance')" type="button">
+            <span class="msb-ico"><re-icon icon="calendar"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Attendance Policy</span></span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Modules &amp; Rules</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" onclick="nav('teachers')" type="button">
+            <span class="msb-ico"><re-icon icon="teacher"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Teachers Management</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('models')" type="button">
+            <span class="msb-ico"><re-icon icon="puzzle"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Models &amp; Features</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('academic')" type="button">
+            <span class="msb-ico"><re-icon icon="graduation-cap"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Academic Config</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="window.location.href='/manage/years'" type="button">
+            <span class="msb-ico"><re-icon icon="book-open"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Years &amp; Batches</span></span>
+            <span class="msb-ext"><re-icon icon="external-link" size="12"></re-icon></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('broadcast')" type="button">
+            <span class="msb-ico"><re-icon icon="bullhorn"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Broadcast Defaults</span></span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Integrations &amp; Services</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" onclick="nav('driveSync')" type="button">
+            <span class="msb-ico"><re-icon icon="cloud"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Google Drive Sync</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('mailer')" type="button">
+            <span class="msb-ico"><re-icon icon="envelope"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Mail Notifications</span></span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Security &amp; Audit</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" onclick="nav('security')" type="button">
+            <span class="msb-ico"><re-icon icon="shield-lock"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Security &amp; Auth</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('trust')" type="button">
+            <span class="msb-ico"><re-icon icon="shield-halved"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Trust &amp; Devices</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('history')" type="button">
+            <span class="msb-ico"><re-icon icon="scroll"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Change History</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('advanced')" type="button">
+            <span class="msb-ico"><re-icon icon="flask"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">System Utilities</span></span>
+          </button>
+        </div>
+        </div>
+      </nav>
 
-      <div class="sb-section-label">Modules &amp; Rules</div>
-      <button class="sb-item" onclick="nav('teachers')"><span class="sbi-ic"><re-icon icon="teacher"></re-icon></span>Teachers Management</button>
-      <button class="sb-item" onclick="nav('models')"><span class="sbi-ic"><re-icon icon="puzzle"></re-icon></span>Models &amp; Features</button>
-      <button class="sb-item" onclick="nav('academic')"><span class="sbi-ic"><re-icon icon="graduation-cap"></re-icon></span>Academic Config</button>
-      <button class="sb-item" onclick="window.location.href='manage.html?tab=years'"><span class="sbi-ic"><re-icon icon="book-open"></re-icon></span>Years &amp; Batches <span style="font-size:10px;margin-left:auto;opacity:0.75;"><re-icon icon="external-link" size="12"></re-icon></span></button>
-      <button class="sb-item" onclick="nav('broadcast')"><span class="sbi-ic"><re-icon icon="bullhorn"></re-icon></span>Broadcast Defaults</button>
-
-      <div class="sb-section-label">Integrations &amp; Services</div>
-      <button class="sb-item" onclick="nav('driveSync')"><span class="sbi-ic"><re-icon icon="cloud"></re-icon></span>Google Drive Sync</button>
-      <button class="sb-item" onclick="nav('mailer')"><span class="sbi-ic"><re-icon icon="envelope"></re-icon></span>Mail Notifications</button>
-
-      <div class="sb-section-label">Security &amp; Audit</div>
-      <button class="sb-item" onclick="nav('security')"><span class="sbi-ic"><re-icon icon="shield-lock"></re-icon></span>Security &amp; Auth</button>
-      <button class="sb-item" onclick="nav('trust')"><span class="sbi-ic"><re-icon icon="shield-halved"></re-icon></span>Trust &amp; Devices</button>
-      <button class="sb-item" onclick="nav('history')"><span class="sbi-ic"><re-icon icon="scroll"></re-icon></span>Change History</button>
-      <button class="sb-item" onclick="nav('advanced')"><span class="sbi-ic"><re-icon icon="flask"></re-icon></span>System Utilities</button>
-    </div>
-
-    <div class="sb-bottom">
-      <div class="sb-user">
-        <div class="sb-uav" id="sb-av">A</div>
-        <div>
-          <div class="sb-uname" id="sb-name">Administrator</div>
-          <div class="sb-urole" id="sb-role">Admin</div>
+      <div class="msb-foot">
+        <div class="msb-prof">
+          <button class="msb-pbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="msb-menu">
+            <span class="msb-av" id="sb-av">—</span>
+            <span class="msb-pbtn-clip"><span class="msb-pbtn-text"><b class="msb-name" id="sb-name">—</b><i class="msb-role sb-urole" id="sb-role">—</i></span></span>
+            <svg class="msb-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
+            <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
+            <a class="msb-mi" role="menuitem" href="/home" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
+            <span class="msb-sep" aria-hidden="true"></span>
+            <button class="msb-mi msb-out" type="button" role="menuitem" data-msb="logout"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>Log out</button>
+          </div>
         </div>
       </div>
-      <div class="sb-actions-row">
-        <button class="sb-back-btn" onclick="goBackHub()" id="back-hub-btn" title="Back">
-          <div class="back-sign">
-            <svg viewBox="0 0 512 512">
-              <path d="M 86 253 L 257 106 L 257 189 C 355 189 426 255 426 405 C 390 345 335 316 257 316 L 257 399 Z"></path>
-            </svg>
-          </div>
-          <div class="back-text" id="back-hub-text">Back</div>
-        </button>
-
-        <button class="sb-logout-btn" onclick="doLogout()" title="Logout">
-          <div class="logout-sign">
-            <svg viewBox="0 0 512 512">
-              <path
-                d="M377.9 105.9L500.7 228.7c7.2 7.2 11.3 17.1 11.3 27.3s-4.1 20.1-11.3 27.3L377.9 406.1c-6.4 6.4-15 9.9-24 9.9c-18.7 0-33.9-15.2-33.9-33.9l0-62.1-128 0c-17.7 0-32-14.3-32-32l0-64c0-17.7 14.3-32 32-32l128 0 0-62.1c0-18.7 15.2-33.9 33.9-33.9c9 0 17.6 3.6 24 9.9zM160 96L96 96c-17.7 0-32 14.3-32 32l0 256c0 17.7 14.3 32 32 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-64 0c-53 0-96-43-96-96L0 128C0 75 43 32 96 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32z">
-              </path>
-            </svg>
-          </div>
-          <div class="logout-text">Logout</div>
-        </button>
-      </div>
-    </div>
-  </nav>
+    </nav>
 
   
   <div class="mc">
@@ -92,7 +135,10 @@
     
     <div class="topbar">
       <div class="topbar-left" style="display:flex;align-items:center;gap:12px;">
-        <div style="width:32px;flex-shrink:0;"></div>
+        <button class="msb-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect class="pn-fill" x="3" y="3" width="6" height="18" rx="2"></rect><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18"></path></svg>
+          <span class="msb-tip msb-tip--below" aria-hidden="true">Collapse sidebar</span>
+        </button>
         <div class="topbar-title">
           <re-icon icon="settings"></re-icon> Settings &amp; Security Hub
         </div>
@@ -678,6 +724,16 @@
 
         <div class="toggle-row">
           <div>
+            <div class="toggle-label"><re-icon icon="vault"></re-icon> Archive and Vault <span class="key-label">modelArchive</span></div>
+            <div class="toggle-hint">Move finished batches to an encrypted Google Drive vault. Sudo Admins only. Needs the archive keys on the server.</div>
+          </div>
+          <div class="toggle-wrap">
+            <label class="toggle"><input type="checkbox" id="mod-archive"><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
             <div class="toggle-label"><re-icon icon="file-text"></re-icon> Examination Management <span class="key-label">modelExams</span></div>
             <div class="toggle-hint">Exam schedules, seating, and hall attendance verification.</div>
           </div>
@@ -763,6 +819,16 @@
           </div>
           <div class="toggle-wrap">
             <label class="toggle"><input type="checkbox" id="mod-smartboards" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="git-merge"></re-icon> Blended Subjects (Theory + Lab) <span class="key-label">modelBlendSubjects</span></div>
+            <div class="toggle-hint">When enabled, subjects can be configured as Blended (Theory + Lab) with separate Theory and Lab displays and prompts; when disabled, all blended subjects behave and display as normal subjects.</div>
+          </div>
+          <div class="toggle-wrap">
+            <label class="toggle"><input type="checkbox" id="mod-blend-subjects"><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
           </div>
         </div>
       </div>
@@ -1225,17 +1291,17 @@
           <div class="form-group">
             <label class="form-label">
               Active Academic Year <span class="key-label">academicYear</span>
-              <a href="manage.html?tab=years" class="btn-link-edit" style="margin-left:auto;font-size:11px;color:var(--gD);font-weight:600;display:inline-flex;align-items:center;gap:4px;text-decoration:none;" title="Open Years in manage.html">
+              <a href="/manage/years" class="btn-link-edit" style="margin-left:auto;font-size:11px;color:var(--gD);font-weight:600;display:inline-flex;align-items:center;gap:4px;text-decoration:none;" title="Open Years in manage.html">
                 <re-icon icon="external-link" size="12"></re-icon> Edit in Years
               </a>
             </label>
             <div style="display:flex;align-items:center;gap:8px;">
               <input type="text" class="form-input" id="acad-year" placeholder="2026-2027" readonly style="background:#f8fafc;cursor:default;font-weight:600;color:var(--td);">
-              <a href="manage.html?tab=years" class="btn btn-out" style="padding:8px 12px;font-size:12px;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;text-decoration:none;" title="Manage Academic Years & Batches">
+              <a href="/manage/years" class="btn btn-out" style="padding:8px 12px;font-size:12px;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;text-decoration:none;" title="Manage Academic Years & Batches">
                 <re-icon icon="edit" size="13"></re-icon> Edit
               </a>
             </div>
-            <span class="field-hint">Active year is managed in <a href="manage.html?tab=years" style="color:var(--gD);font-weight:600;text-decoration:underline;">Years tab (manage.html)</a>. Click Edit to change or set current.</span>
+            <span class="field-hint">Active year is managed in <a href="/manage/years" style="color:var(--gD);font-weight:600;text-decoration:underline;">Years tab (manage.html)</a>. Click Edit to change or set current.</span>
           </div>
           <div class="form-group">
             <label class="form-label">Current Semester Type <span class="key-label">currentSemesterType</span></label>
@@ -1263,7 +1329,7 @@
           </div>
           <div class="form-group">
             <label class="form-label">Academic Periods per Day <span class="key-label">periodsPerDay</span></label>
-            <input type="number" class="form-input" id="acad-periods" min="1" max="12" placeholder="7">
+            <input type="number" class="form-input" id="acad-periods" min="1" max="12" placeholder="9">
             <span class="field-hint">Number of regular lecture/lab periods scheduled per working day.</span>
           </div>
         </div>
@@ -1277,7 +1343,7 @@
             <div class="card-title">Curriculum Regulations &amp; Minimum Attendance</div>
             <div class="card-desc">Auto-linked with manage.html. Set minimum attendance requirements for each curriculum regulation.</div>
           </div>
-          <a href="manage.html?tab=years" class="btn btn-out btn-sm" style="display:inline-flex;align-items:center;gap:5px;text-decoration:none;" title="Manage Curriculum Regulations in Years tab">
+          <a href="/manage/years" class="btn btn-out btn-sm" style="display:inline-flex;align-items:center;gap:5px;text-decoration:none;" title="Manage Curriculum Regulations in Years tab">
             <re-icon icon="external-link" size="13"></re-icon> Manage Regulations in Years
           </a>
         </div>
@@ -1664,12 +1730,15 @@
   <div class="toast" id="toast"><span id="toast-msg"></span></div>
   <div id="db-toast"></div>
 
-  <script src="js/core/session.js"></script>
-  <script src="js/core/api.js"></script>
-  <script src="js/core/toast.js"></script>
-  <script src="js/core/modal.js"></script>
-  <script src="js/core/popup.js"></script>
-  <script src="js/core/guard.js"></script>
-  <script src="js/pages/settings.page.js?v=2.6.0"></script>
+  <script src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/fieldRules.js"></script>
+  <script src="/js/core/api.js"></script>
+  <script src="/js/core/toast.js"></script>
+  <script src="/js/core/modal.js"></script>
+  <script src="/js/core/popup.js"></script>
+  <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/pages/pages.routes.js"></script>
+  <script src="/js/pages/settings.page.js?v=3.0.0-sb1"></script>
 </body>
 </html>

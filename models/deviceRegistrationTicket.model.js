@@ -14,7 +14,7 @@ const DeviceRegistrationTicketSchema = new mongoose.Schema({
     required: true,
     unique: true,
     trim: true,
-    uppercase: true
+    uppercase: true, maxlength: 64
   },
   studentId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -26,7 +26,7 @@ const DeviceRegistrationTicketSchema = new mongoose.Schema({
     type: String,
     required: true,
     trim: true,
-    index: true
+    index: true, maxlength: 64
   },
   deptId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -39,20 +39,20 @@ const DeviceRegistrationTicketSchema = new mongoose.Schema({
     default: null
   },
   issuedBy: {
-    trackId: { type: String, required: true },
-    name: { type: String, required: true },
-    role: { type: String, default: 'advisor' }
+    trackId: { type: String, required: true, maxlength: 64, trim: true },
+    name: { type: String, required: true, maxlength: 120, trim: true },
+    role: { type: String, default: 'advisor', maxlength: 64, trim: true }
   },
   kind: {
     type: String,
     enum: ['new', 'replacement'],
-    default: 'new'
+    default: 'new', maxlength: 64, trim: true
   },
   credentialHash: {
     type: String,
     required: true,
     trim: true,
-    index: true
+    index: true, maxlength: 256
   },
   expiresAt: {
     type: Date,
@@ -70,22 +70,22 @@ const DeviceRegistrationTicketSchema = new mongoose.Schema({
     type: String,
     enum: ['ISSUED', 'CLAIMED', 'CODE_SHOWN', 'VERIFIED', 'EXPIRED', 'LOCKED', 'CANCELLED'],
     default: 'ISSUED',
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   claimedFrom: {
-    ip: { type: String, default: '' },
-    installId: { type: String, default: '' },
-    fingerprintHash: { type: String, default: '' }
+    ip: { type: String, default: '', maxlength: 64, trim: true },
+    installId: { type: String, default: '', maxlength: 64, trim: true },
+    fingerprintHash: { type: String, default: '', maxlength: 256 }
   },
   deviceTrackId: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 64
   },
   verifyCodeHash: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 256
   },
   verifyExpiresAt: {
     type: Date,

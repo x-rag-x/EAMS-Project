@@ -50,150 +50,6 @@ body {
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* ── SIDEBAR ── */
-.sb {
-  width: 250px;
-  flex-shrink: 0;
-  background: #fff;
-  border-right: 1px solid var(--br);
-  display: flex;
-  flex-direction: column;
-  position: fixed;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  z-index: 200;
-  overflow: hidden;
-  transition: transform .28s ease;
-}
-
-.sb.sb-hidden {
-  transform: translateX(-100%);
-}
-
-.sb-logo {
-  padding: 20px 20px 16px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  border-bottom: 1px solid var(--brl);
-}
-
-.sb-logo-ic {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, var(--gM), var(--gD));
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  box-shadow: 0 4px 12px rgba(27, 94, 32, 0.2);
-}
-
-.sb-brand {
-  font-family: 'Playfair Display', serif;
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--td);
-}
-
-.sb-sub {
-  font-size: 10px;
-  color: var(--tmu);
-  font-family: 'JetBrains Mono', monospace;
-  letter-spacing: 0.5px;
-}
-
-.sb-section-label {
-  font-size: 9px;
-  text-transform: uppercase;
-  letter-spacing: 1.8px;
-  color: var(--tdi);
-  font-weight: 700;
-  padding: 14px 18px 4px;
-}
-
-.sb-item {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 9px 14px 9px 16px;
-  margin: 2px 10px;
-  border-radius: 11px;
-  cursor: pointer;
-  transition: all 0.2s;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--tmu);
-  position: relative;
-  border: none;
-  background: none;
-  width: calc(100% - 20px);
-  text-align: left;
-  font-family: 'Poppins', sans-serif;
-}
-
-.sb-item:hover {
-  background: var(--gLt);
-  color: var(--gK);
-}
-
-.sb-item.act {
-  background: var(--gLt);
-  color: var(--gD);
-  font-weight: 700;
-  border-left: 3px solid var(--gD);
-  border-radius: 0 11px 11px 0;
-  padding-left: 13px;
-}
-
-.sb-item .sbi-ic {
-  width: 20px;
-  text-align: center;
-  font-size: 16px;
-}
-
-.sb-bottom {
-  margin-top: auto;
-  padding: 14px;
-  border-top: 1px solid var(--brl);
-}
-
-.sb-user {
-  padding: 10px 14px;
-  background: var(--gLt);
-  border-radius: 10px;
-  margin-bottom: 10px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  border: 1px solid var(--br);
-}
-
-.sb-uav {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--gM), var(--gL));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  font-weight: 700;
-  color: #fff;
-  flex-shrink: 0;
-}
-
-.sb-uname {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--td);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 140px;
-}
 
 .sb-urole {
   font-size: 10px;
@@ -205,183 +61,20 @@ body {
 }
 
 /* ── DUAL ACTION DOCK (Back & Logout side-by-side) ── */
-.sb-actions-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  margin-top: 10px;
-}
 
 /* ── ANIMATED LOGOUT BUTTON (Exact same as base.css) ── */
-.sb-actions-row .sb-logout-btn,
-.sb-logout-btn {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  width: 45px;
-  height: 45px;
-  border: none;
-  border-radius: 50%;
-  cursor: pointer;
-  position: relative;
-  overflow: hidden;
-  transition: width .3s ease, border-radius .3s ease;
-  box-shadow: 2px 2px 10px rgba(239, 68, 68, .25);
-  background: #ff4141;
-  margin: 0;
-  padding: 0;
-  flex-shrink: 0;
-}
-.sb-actions-row .sb-logout-btn .logout-sign,
-.sb-logout-btn .logout-sign {
-  width: 100%;
-  transition: width .3s, padding .3s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.sb-actions-row .sb-logout-btn .logout-sign svg,
-.sb-logout-btn .logout-sign svg {
-  width: 17px;
-  flex-shrink: 0;
-}
-.sb-actions-row .sb-logout-btn .logout-sign svg path,
-.sb-logout-btn .logout-sign svg path {
-  fill: #fff;
-}
-.sb-actions-row .sb-logout-btn .logout-text,
-.sb-logout-btn .logout-text {
-  position: absolute;
-  right: 0;
-  width: 0;
-  opacity: 0;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  transition: opacity .3s, width .3s, padding .3s;
-  white-space: nowrap;
-  font-family: 'Poppins', sans-serif;
-  overflow: hidden;
-}
-.sb-actions-row .sb-logout-btn:hover,
-.sb-logout-btn:hover {
-  width: 125px;
-  border-radius: 40px;
-}
-.sb-actions-row .sb-logout-btn:hover .logout-sign,
-.sb-logout-btn:hover .logout-sign {
-  width: 35%;
-  padding-left: 18px;
-}
-.sb-actions-row .sb-logout-btn:hover .logout-text,
-.sb-logout-btn:hover .logout-text {
-  opacity: 1;
-  width: 65%;
-  padding-right: 12px;
-}
-.sb-actions-row .sb-logout-btn:active,
-.sb-logout-btn:active {
-  transform: translate(2px, 2px);
-}
 
 /* ── ANIMATED BACK BUTTON (Duplicate of Logout Button, Color Changed to Green) ── */
-.sb-actions-row .sb-back-btn,
-.sb-back-btn {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  width: 45px;
-  height: 45px;
-  border: none;
-  border-radius: 50%;
-  cursor: pointer;
-  position: relative;
-  overflow: hidden;
-  transition: width .3s ease, border-radius .3s ease;
-  box-shadow: 2px 2px 10px rgba(22, 163, 74, .25);
-  background: #16a34a;
-  margin: 0;
-  padding: 0;
-  flex-shrink: 0;
-}
-.sb-actions-row .sb-back-btn .back-sign,
-.sb-back-btn .back-sign {
-  width: 100%;
-  transition: width .3s, padding .3s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.sb-actions-row .sb-back-btn .back-sign svg,
-.sb-back-btn .back-sign svg {
-  width: 21px;
-  height: 21px;
-  flex-shrink: 0;
-}
-.sb-actions-row .sb-back-btn .back-sign svg path,
-.sb-back-btn .back-sign svg path {
-  fill: #fff;
-}
-.sb-actions-row .sb-back-btn .back-text,
-.sb-back-btn .back-text {
-  position: absolute;
-  right: 0;
-  width: 0;
-  opacity: 0;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  transition: opacity .3s, width .3s, padding .3s;
-  white-space: nowrap;
-  font-family: 'Poppins', sans-serif;
-  overflow: hidden;
-}
-.sb-actions-row .sb-back-btn:hover,
-.sb-back-btn:hover {
-  width: 125px;
-  border-radius: 40px;
-}
-.sb-actions-row .sb-back-btn:hover .back-sign,
-.sb-back-btn:hover .back-sign {
-  width: 35%;
-  padding-left: 18px;
-}
-.sb-actions-row .sb-back-btn:hover .back-text,
-.sb-back-btn:hover .back-text {
-  opacity: 1;
-  width: 65%;
-  padding-right: 12px;
-}
-.sb-actions-row .sb-back-btn:active,
-.sb-back-btn:active {
-  transform: translate(2px, 2px);
-}
 
 /* ── MAIN CONTENT ── */
 .mc {
-  margin-left: 250px;
+  margin-left: var(--sb-w, 247px);
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 100vh;
   padding-bottom: 80px;
-  transition: margin-left .28s ease;
-}
-
-.mc.sb-expanded {
-  margin-left: 0 !important;
-  max-width: 100vw !important;
-}
-
-.sb-toggle-btn {
-  left: 266px;
-}
-
-.sb-toggle-btn.closed {
-  left: 12px;
+  transition: margin-left 520ms cubic-bezier(.22,1,.36,1), max-width 520ms cubic-bezier(.22,1,.36,1);
 }
 
 .topbar {
@@ -1126,7 +819,7 @@ body {
   position: fixed;
   bottom: 24px;
   right: 36px;
-  left: 286px;
+  left: calc(var(--sb-w, 247px) + 36px);
   background: #1a2e1a;
   color: #fff;
   padding: 14px 24px;
@@ -1139,10 +832,6 @@ body {
   opacity: 0;
   transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s, left 0.28s ease;
   z-index: 500;
-}
-
-.floating-save-bar.sb-wide {
-  left: 36px;
 }
 
 .floating-save-bar.show {
@@ -1457,31 +1146,14 @@ body {
 
 /* ── RESPONSIVE SIDEBAR & LAYOUT (from admin.html) ── */
 @media (max-width: 768px) {
-  .sb {
-    transform: translateX(-100%);
-  }
-  .sb.sb-mobile-open {
-    transform: translateX(0);
-  }
-  .mc {
+
+.mc {
     margin-left: 0 !important;
     max-width: 100vw !important;
   }
-  .sb-overlay {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    z-index: 199;
-  }
-  .sb-overlay.visible {
-    display: block;
-  }
-  .sb-toggle-btn {
-    left: 12px !important;
-  }
-  .topbar {
-    padding-left: 56px !important;
+
+.topbar {
+    padding-left: 12px !important;
   }
   .floating-save-bar {
     left: 16px !important;

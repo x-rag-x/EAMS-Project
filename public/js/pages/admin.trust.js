@@ -391,7 +391,7 @@
           + '</div>'
           + '</div>'
           + '<div style="margin-top:16px;text-align:right;">'
-          + '  <a href="settings.html?tab=trust" class="btn-pri" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">'
+          + '  <a href="/settings/trust" class="btn-pri" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">'
           + '    <re-icon icon="settings" size="14"></re-icon> Configure All Weights &amp; Rules in Settings Hub'
           + '  </a>'
           + '</div>';

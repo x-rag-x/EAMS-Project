@@ -1,10 +1,16 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
-const { isSudo, isSudoAdmin } = require('../utils/access');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/participation.schema');
+const { isSudo, isSudoAdmin, hasInstitutionReach } = require('../utils/access');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
+const { buildSearch } = require('../utils/search');
 const { getNextRequestId } = require('../utils/requestIds');
 const { recordApprovalHistory } = require('../utils/approvalWorkflow');
 const { calculateParticipationRecord, calculateODVerificationScore, calculateRequestEvidence } = require('../utils/participationScore');
@@ -25,7 +31,7 @@ function escapeCsv(val) {
 }
 
 // ── POST /api/participation/log — Log Participation (No-OD Events, ) ──
-router.post('/log', async (req, res) => {
+router.post('/log', validate(S['POST /log']), asyncHandler(async (req, res, next) => {
   try {
 
     const isStudent = req.user.role === 'student';
@@ -150,12 +156,12 @@ router.post('/log', async (req, res) => {
     });
   } catch (err) {
     console.error('[Log Participation Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to log participation' });
+    return next(err);
   }
-});
+}));
 
 // ── GET /api/participation/me — Student's Full Participation Profile ──
-router.get('/me', async (req, res) => {
+router.get('/me', validate(S['GET /me']), async (req, res) => {
   try {
 
     const studentTrackId = req.user.trackId;
@@ -203,7 +209,7 @@ router.get('/me', async (req, res) => {
 });
 
 // ── GET /api/participation/student/:trackId — View Any Student's Profile ──
-router.get('/student/:trackId', async (req, res) => {
+router.get('/student/:trackId', validate(S['GET /student/:trackId']), async (req, res) => {
   try {
 
     const trackId = sanitizeToString(req.params.trackId);
@@ -223,12 +229,10 @@ router.get('/student/:trackId', async (req, res) => {
       return res.status(403).json({ error: 'Access denied: You do not have permission to view this student\'s participation profile' });
     }
 
-    const hasInstitutionReach = isSudo(req) || isSudoAdmin(req.user) || req.user.isPrincipal ||
-                                req.user.role === 'principal' || req.user.isSuperAdmin ||
-                                ['superAdmin', 'sudoAdmin', 'admin'].includes(req.user.accessRole) ||
-                                req.user.role === 'admin' || req.user.role === 'sudo';
+    const hasInstReach = isSudo(req) || isSudoAdmin(req.user) || req.user.isPrincipal ||
+                         req.user.role === 'principal' || hasInstitutionReach(req.user);
 
-    if (!isOwner && !hasInstitutionReach) {
+    if (!isOwner && !hasInstReach) {
       const callerDeptId = req.user.deptId ? String(req.user.deptId) : null;
       const studentDeptId = student.deptId ? String(student.deptId._id || student.deptId) : null;
       const callerDeptCode = req.user.deptCode ? String(req.user.deptCode).toUpperCase() : null;
@@ -331,17 +335,24 @@ router.get('/student/:trackId', async (req, res) => {
 });
 
 // ── GET /api/participation/events — Academic Event Registry with Stats ──
-router.get('/events', async (req, res) => {
+router.get('/events', validate(S['GET /events']), asyncHandler(async (req, res, next) => {
   try {
 
-    const q = sanitizeToString(req.query.q);
     const filter = {};
-    if (q) {
-      filter.$or = [
-        { name: { $regex: q, $options: 'i' } },
-        { organizer: { $regex: q, $options: 'i' } },
-        { hostCollege: { $regex: q, $options: 'i' } }
-      ];
+    if (req.query.q !== undefined && req.query.q !== '') {
+      const q = sanitizeToString(req.query.q);
+      if (q === undefined) {
+        return res.status(400).json({ error: 'Search term must be a string' });
+      }
+      let clauses;
+      try {
+        clauses = buildSearch(['name', 'organizer', 'hostCollege'], q);
+      } catch (searchErr) {
+        return next(searchErr);
+      }
+      if (clauses) {
+        filter.$or = clauses;
+      }
     }
     const events = await M.AcademicEvent.find(filter).sort({ startDate: -1 }).limit(100).lean();
 
@@ -357,20 +368,45 @@ router.get('/events', async (req, res) => {
   } catch (err) {
     return res.status(500).json({ error: 'Failed to retrieve event registry' });
   }
-});
+}));
 
 // ── GET /api/participation/events/:id — Single Event Details with Participants ──
-router.get('/events/:id', async (req, res) => {
+router.get('/events/:id', validate(S['GET /events/:id']), async (req, res) => {
   try {
+    if (!req.user || req.user.role === 'student') {
+      return res.status(403).json({ error: 'Access denied: Students cannot view event participant records' });
+    }
 
     const id = req.params.id;
     const query = mongoose.isValidObjectId(id) ? { $or: [{ _id: id }, { eventId: id }] } : { eventId: id };
     const event = await M.AcademicEvent.findOne(query).lean();
     if (!event) return res.status(404).json({ error: 'Event not found' });
 
-    const participants = await M.ODRequest.find({
+    const odFilter = {
       $or: [{ eventId: event._id }, { 'eventDetails.name': event.name }]
-    }).sort({ createdAt: -1 }).lean();
+    };
+    const isInstStaff = isSudo(req) || isSudoAdmin(req.user) || req.user.isPrincipal || req.user.role === 'principal' || hasInstitutionReach(req.user);
+    if (!isInstStaff) {
+      // Scope participants list to caller's own department when non-institution staff
+      if (req.user.deptId || req.user.deptCode) {
+        const deptFilterOr = [];
+        if (req.user.deptId) deptFilterOr.push({ deptId: req.user.deptId });
+        if (req.user.deptCode) deptFilterOr.push({ department: new RegExp('^' + String(req.user.deptCode).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') });
+        if (deptFilterOr.length) {
+          const deptStudents = await M.Student.find({ $or: deptFilterOr }).select('trackId _id').lean();
+          const stIds = deptStudents.map(s => s._id);
+          const stTrackIds = deptStudents.map(s => s.trackId).filter(Boolean);
+          odFilter.$and = [{
+            $or: [
+              ...(stIds.length ? [{ studentId: { $in: stIds } }] : []),
+              ...(stTrackIds.length ? [{ studentTrackId: { $in: stTrackIds } }] : [])
+            ].concat(stIds.length || stTrackIds.length ? [] : [{ _id: null }])
+          }];
+        }
+      }
+    }
+
+    const participants = await M.ODRequest.find(odFilter).sort({ createdAt: -1 }).lean();
 
     return res.json({ ok: true, event, participants });
   } catch (err) {
@@ -379,7 +415,7 @@ router.get('/events/:id', async (req, res) => {
 });
 
 // ── GET /api/participation/tracker — Command Centre Data (C8 Tab for HOD/Principal) ──
-router.get('/tracker', async (req, res) => {
+router.get('/tracker', validate(S['GET /tracker']), asyncHandler(async (req, res, next) => {
   try {
 
     if (req.user.role === 'student') {
@@ -411,14 +447,20 @@ router.get('/tracker', async (req, res) => {
     if (req.query.verification) filter['verification.status'] = sanitizeToString(req.query.verification);
     if (req.query.outcome) filter['outcome.primaryOutcome'] = sanitizeToString(req.query.outcome);
 
-    if (req.query.search) {
+    if (req.query.search !== undefined && req.query.search !== '') {
       const s = sanitizeToString(req.query.search);
-      filter.$or = [
-        { studentName: { $regex: s, $options: 'i' } },
-        { studentRegNo: { $regex: s, $options: 'i' } },
-        { 'eventDetails.name': { $regex: s, $options: 'i' } },
-        { 'eventDetails.organizer': { $regex: s, $options: 'i' } }
-      ];
+      if (s === undefined) {
+        return res.status(400).json({ error: 'Search term must be a string' });
+      }
+      let clauses;
+      try {
+        clauses = buildSearch(['studentName', 'studentRegNo', 'eventDetails.name', 'eventDetails.organizer'], s);
+      } catch (searchErr) {
+        return next(searchErr);
+      }
+      if (clauses) {
+        filter.$or = clauses;
+      }
     }
 
     const records = await M.ODRequest.find(filter).sort({ createdAt: -1 }).limit(500).lean();
@@ -542,10 +584,10 @@ router.get('/tracker', async (req, res) => {
     console.error('[Participation Tracker Error]:', err);
     return res.status(500).json({ error: 'Failed to load tracker data' });
   }
-});
+}));
 
 // ── GET /api/participation/tracker/export.csv — Accreditation Export ──
-router.get('/tracker/export.csv', async (req, res) => {
+router.get('/tracker/export.csv', validate(S['GET /tracker/export.csv']), async (req, res) => {
   try {
     if (req.user.role === 'student') {
       return res.status(403).json({ error: 'Access denied: Students are not authorized to export participation tracker' });
@@ -622,7 +664,7 @@ router.get('/tracker/export.csv', async (req, res) => {
 
     const csvContent = rows.join('\r\n');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="EAMS_Academic_Participation_${getTodayIST()}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="Muster_Academic_Participation_${getTodayIST()}.csv"`);
     return res.status(200).send(csvContent);
   } catch (err) {
     console.error('[Participation CSV Export Error]:', err);
@@ -631,7 +673,7 @@ router.get('/tracker/export.csv', async (req, res) => {
 });
 
 // ── GET /api/participation/score — Live Score Computation ──
-router.get('/score', async (req, res) => {
+router.get('/score', validate(S['GET /score']), async (req, res) => {
   try {
 
     let studentTrackId = sanitizeToString(req.query.studentTrackId) || req.user.trackId;

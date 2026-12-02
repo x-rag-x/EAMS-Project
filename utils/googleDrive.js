@@ -546,7 +546,33 @@ async function uploadODEvidence({ buffer, originalName, mimeType, dept, classNam
   };
 }
 
+/**
+ * Downloads a file from Google Drive into memory (used to restore a backup listed from Drive).
+ * Returns a Buffer, or null when Drive is not configured or the file can't be read.
+ * @param {string} fileId Drive file id (letters, digits, - and _ only)
+ * @param {number} [maxBytes] refuse anything larger (default 200 MB)
+ */
+async function downloadDriveFile(fileId, maxBytes = 200 * 1024 * 1024) {
+  if (!/^[A-Za-z0-9_-]{10,200}$/.test(String(fileId || ''))) return null;
+  try {
+    const token = await getDriveAccessToken();
+    if (!token) return null;
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok) return null;
+    const len = Number(res.headers.get('content-length') || 0);
+    if (len && len > maxBytes) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length > maxBytes ? null : buf;
+  } catch (err) {
+    console.warn('[GoogleDrive] downloadDriveFile error:', err.message);
+    return null;
+  }
+}
+
 module.exports = {
+  downloadDriveFile,
   uploadFileToDrive,
   uploadBufferToDrive,
   createBatchFolder,

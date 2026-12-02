@@ -1,209 +1,141 @@
 /**
  * bulk.sidebar.js
- * Sidebar manager: rendering chat list, grouping by recency/urgency, search & filters.
+ * Sidebar: brand, advisor window card, New import, Sudo Admin nav, search, filter chips,
+ * and the chat list grouped per role (PROMPT §4 Shell). The account menu is static markup
+ * in bulk.html (shared sidebar.shared.js menu).
  */
 (function (root) {
   'use strict';
-  root.Bulk = root.Bulk || {};
+  var B = root.Bulk;
+  var util = B.util;
+  var esc = util.esc;
+  var cfg = B.config;
 
-  var util = root.Bulk.util;
-  var config = root.Bulk.config;
-  var api = root.Bulk.api;
-  var store = root.Bulk.store;
-
-  function isAwaitingAction(batch, user) {
-    if (!batch || !user) return false;
-    var isSudo = typeof root.isSudoAdmin === 'function' ? root.isSudoAdmin(user) : (user.role === 'sudo' || (user.role === 'admin' && user.adminFlag !== 'subadmin'));
-    if (isSudo) {
-      return batch.status === 'pending_sudo_initial' || batch.status === 'pending_final_approval';
-    }
-    // Teacher / staff
-    return batch.status === 'staged' || batch.status === 'verifying' || batch.status === 'rejected' || batch.status === 'failed';
+  function isNeed(b) {
+    return b.status === 'pending_sudo_initial' || b.status === 'pending_final_approval' || b.status === 'verified_all';
   }
 
-  function groupChats(chats, user) {
-    var awaiting = [];
-    var today = [];
-    var yesterday = [];
-    var prev7 = [];
-    var older = [];
-
-    var now = new Date();
-    var todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    var yestStart = todayStart - 86400000;
-    var prev7Start = todayStart - 7 * 86400000;
-
-    for (var i = 0; i < chats.length; i++) {
-      var c = chats[i];
-      if (isAwaitingAction(c, user)) {
-        awaiting.push(c);
-        continue;
-      }
-      var t = new Date(c.lastMessageAt || c.updatedAt || c.createdAt).getTime();
-      if (t >= todayStart) {
-        today.push(c);
-      } else if (t >= yestStart) {
-        yesterday.push(c);
-      } else if (t >= prev7Start) {
-        prev7.push(c);
-      } else {
-        older.push(c);
-      }
+  function groupsFor(S) {
+    var role = S.role;
+    var yearStart = new Date(new Date().getFullYear(), 0, 1).getTime();
+    if (role === 'advisor') {
+      return [
+        ['This year', 'grp', function (b) { return new Date(b.createdAt).getTime() >= yearStart; }],
+        ['Earlier', 'grp', function (b) { return new Date(b.createdAt).getTime() < yearStart; }]
+      ];
     }
-
+    if (role === 'helper') return [['Shared with you', 'grp', function () { return true; }]];
+    var sudo = role === 'sudo';
     return [
-      { key: 'awaiting', title: 'Awaiting Your Action', items: awaiting, countClass: 'count-alert' },
-      { key: 'today', title: 'Today', items: today },
-      { key: 'yesterday', title: 'Yesterday', items: yesterday },
-      { key: 'prev7', title: 'Previous 7 Days', items: prev7 },
-      { key: 'older', title: 'Older', items: older }
+      [sudo ? 'Needs your approval' : 'Waiting for Sudo Admin', 'grp need', function (b) { return b.status === 'pending_sudo_initial'; }],
+      [sudo ? 'Ready to finalize' : 'Waiting for final approval', 'grp fin', function (b) { return b.status === 'pending_final_approval' || b.status === 'verified_all' || b.status === 'committing'; }],
+      ['Advisors verifying', 'grp', function (b) { return b.status === 'sudo_initial_approved' || b.status === 'verifying'; }],
+      ['Getting ready', 'grp', function (b) { return ['draft', 'uploading', 'processing', 'staged', 'skipped_resolved', 'failed'].indexOf(b.status) >= 0; }],
+      ['Done', 'grp', function (b) { return ['committed', 'rejected', 'cancelled'].indexOf(b.status) >= 0; }]
     ];
   }
 
-  function renderSidebar() {
-    var state = store.getState();
-    var container = document.getElementById('chat-sb-list');
-    if (!container) return;
+  function item(S, b) {
+    var t = cfg.TYPES[b.type] || cfg.TYPES.student;
+    var cur = S.view === 'conv' && String(S.activeChatId) === String(b._id);
+    var st = cfg.statusLabel(b, S.role);
+    var sub = S.role === 'sudo' || S.role === 'super'
+      ? ' · ' + ((b.uploadedBy && b.uploadedBy.name) || '')
+      : ' · ' + util.when(b.lastMessageAt || b.createdAt);
+    return '<button class="ch' + (cur ? ' on' : '') + '" type="button" data-act="open-chat" data-id="' + esc(b._id) + '"' + (cur ? ' aria-current="page"' : '') + '>' +
+      '<span class="tic ' + t.tone + '">' + B.ic(t.icon, 's') + '</span>' +
+      '<span class="ch-b"><span class="ch-t">' + esc(b.title || (t.singular + ' import')) + '</span>' +
+      '<span class="ch-s"><i class="' + st[1] + '"></i><span>' + esc(st[0]) + '<span class="who2">' + esc(sub) + '</span></span></span></span>' +
+      (b.hasUnread && !cur ? '<span class="unr" aria-label="Unread"></span>' : '') +
+    '</button>';
+  }
 
-    var filterType = state.filterType;
-    var filterStatus = state.filterStatus;
-    var search = (state.search || '').toLowerCase().trim();
-    var activeId = state.activeId;
-    var user = state.user;
+  function render(S) {
+    var role = S.role;
+    var h = '';
+    h += '<div class="msb-head">' +
+      '<div class="msb-brand">' +
+        '<div class="msb-brand-row">' +
+          '<svg class="msb-logo" viewBox="416 584 1215 961" width="34" height="27" aria-hidden="true"><polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"></polygon><polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"></polygon><path d="M576 1108.5H831M576 1300.5H831" fill="none" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"></path><path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"></path></svg>' +
+          '<span class="msb-wordmark">Muster</span>' +
+        '</div>' +
+        '<span class="msb-sub">Bulk imports</span>' +
+      '</div>' +
+      '<button class="ib bulk-sb-hide" type="button" aria-label="Hide sidebar" data-act="sb-hide">' + B.ic('sidebar') + '</button>' +
+    '</div>';
 
-    var chats = state.chats || [];
-    var filtered = chats.filter(function (c) {
-      if (state.archiveView) {
-        if (!c.isArchived) return false;
-      } else {
-        if (c.isArchived) return false;
-      }
-      if (filterType && filterType !== 'all' && c.type !== filterType) return false;
-      if (filterStatus && filterStatus !== 'all') {
-        if (filterStatus === 'awaiting') {
-          if (!isAwaitingAction(c, user)) return false;
-        } else if (c.status !== filterStatus) {
-          return false;
-        }
-      }
-      if (search) {
-        var matchTitle = (c.title || '').toLowerCase().includes(search);
-        var matchType = (c.type || '').toLowerCase().includes(search);
-        var trackId = c.batchTrackId || c.trackId || '';
-        var uploader = (c.uploadedBy && c.uploadedBy.name) || c.uploaderName || '';
-        var matchTrack = trackId.toLowerCase().includes(search);
-        var matchUploader = uploader.toLowerCase().includes(search);
-        if (!matchTitle && !matchType && !matchTrack && !matchUploader) return false;
-      }
-      return true;
+    if (!role) return h;
+
+    // Advisor: the window card
+    if (role === 'advisor') {
+      var w = S.window || {};
+      var open = Boolean(w.open);
+      var sub = open
+        ? 'Until ' + util.day(w.closesAt) + ' · ' + util.plural(w.daysLeft || 0, 'day') + ' left'
+        : (w.status === 'scheduled' ? 'Opens ' + util.day(w.opensAt) + ' · set by the Sudo Admin' : 'Opens once a year · set by the Sudo Admin');
+      h += '<button class="winb' + (open ? '' : ' off') + '" type="button" data-act="go-home"><span class="wdot"></span><span><b>' +
+        (open ? 'Student import is open' : 'Student import is closed') + '</b><small>' + esc(sub) + '</small></span></button>';
+    }
+
+    if (role === 'advisor' || role === 'sudo' || role === 'admin') {
+      h += '<button class="newb" type="button" data-act="go-new">' + B.ic('plus') + '<span>New import</span></button>';
+    }
+
+    if (role === 'sudo') {
+      var waiting = (S.overview && S.overview.kpis) ? S.overview.kpis.mailWaiting : (S.mail ? S.mail.total : 0);
+      var winOpen = S.window && S.window.open;
+      var nav = function (label, icon, view, act, badge, badgeCls) {
+        var on = S.view === view;
+        return '<button class="navl' + (on ? ' on' : '') + '" type="button" data-act="' + act + '"' + (on ? ' aria-current="page"' : '') + '>' +
+          B.ic(icon, 's') + '<span>' + esc(label) + '</span>' +
+          (badge ? '<span class="nb ' + (badgeCls || '') + '">' + esc(badge) + '</span>' : '') + '</button>';
+      };
+      h += nav('Overview', 'grid', 'home', 'go-home');
+      h += nav('Import window', 'calendar', 'window', 'go-window', winOpen ? 'Open' : '', 'grn');
+      h += nav('Login emails waiting', S.mailEnabled ? 'mail' : 'mailoff', 'mail', 'go-mail', waiting ? String(waiting) : '', 'amb');
+      h += nav('Restore from backup', 'history', 'restore', 'go-restore');
+    }
+
+    var ph = role === 'sudo' ? 'Search imports, advisors or IDs' : role === 'helper' ? 'Search imports shared with you' : 'Search your imports';
+    h += '<div class="srch">' + B.ic('search', 's') + '<input id="sb-search" type="search" placeholder="' + esc(ph) + '" aria-label="Search imports" data-in="search" value="' + esc(S.q) + '"></div>';
+
+    var all = S.batches || [];
+    if (role === 'sudo') {
+      var needN = all.filter(isNeed).length;
+      var chip = function (key, label, n) {
+        return '<button type="button" data-act="flt" data-f="' + key + '" aria-pressed="' + (S.flt === key) + '">' + esc(label) + (n ? '<span class="n">' + n + '</span>' : '') + '</button>';
+      };
+      h += '<div class="flt" role="group" aria-label="Filter imports">' + chip('all', 'All', 0) + chip('need', 'Needs you', needN) + chip('done', 'Done', 0) + '</div>';
+    }
+
+    var q = String(S.q || '').trim().toLowerCase();
+    var shown = all.filter(function (b) {
+      if (S.flt === 'need' && !isNeed(b)) return false;
+      if (S.flt === 'done' && b.status !== 'committed') return false;
+      if (!q) return true;
+      var hay = [b.title, b.batchTrackId, b.originalFileName, b.uploadedBy && b.uploadedBy.name].join(' ').toLowerCase();
+      return hay.indexOf(q) >= 0;
     });
 
-    if (filtered.length === 0) {
-      container.innerHTML = '<div style="text-align:center;padding:36px 12px;color:var(--tmu);font-size:12px;">' +
-        '<re-icon icon="inbox" size="24" style="margin-bottom:8px;opacity:0.6;"></re-icon>' +
-        '<div>No import chats found</div>' +
-        '</div>';
-      return;
-    }
-
-    var groups = groupChats(filtered, user);
-    var html = '';
-
-    for (var g = 0; g < groups.length; g++) {
-      var grp = groups[g];
-      if (grp.items.length === 0) continue;
-
-      html += '<div class="chat-group-title">' +
-        '<span>' + util.esc(grp.title) + '</span>' +
-        '<span style="font-size:10px;font-weight:600;opacity:0.7;">' + grp.items.length + '</span>' +
-        '</div>';
-
-      for (var j = 0; j < grp.items.length; j++) {
-        var item = grp.items[j];
-        var typeMeta = config.TYPES[item.type] || { icon: 'upload', label: item.type };
-        var statusMeta = config.STATUSES[item.status] || { label: item.status, pill: 'status-draft' };
-        var isActive = item._id === activeId;
-        var isUnread = false;
-        if (item.hasUnread !== undefined) {
-          isUnread = Boolean(item.hasUnread);
-        } else if (user && item.seenBy) {
-          var seenEntry = item.seenBy.find(function (s) { return String(s.userId) === String(user._id); });
-          var lastSeq = item.messageSeq || 0;
-          var seenSeq = seenEntry ? (seenEntry.seq !== undefined ? seenEntry.seq : seenEntry.lastSeenSeq) : 0;
-          if (!seenEntry || seenSeq < lastSeq) {
-            isUnread = true;
-          }
-        }
-
-        var iconName = typeMeta.icon || 'upload';
-        var timeLabel = util.timeAgo(item.lastMessageAt || item.updatedAt || item.createdAt);
-        var statusClass = 'status-' + (item.status || 'draft');
-        var uploaderName = (item.uploadedBy && item.uploadedBy.name) || item.uploaderName || '';
-
-        html += '<div class="chat-item ' + (isActive ? 'active' : '') + '" data-action="select-chat" data-chat-id="' + util.esc(item._id) + '">' +
-          '<div class="chat-item-ic"><re-icon icon="' + iconName + '" size="15"></re-icon></div>' +
-          '<div class="chat-item-body">' +
-            '<div class="chat-item-title" title="' + util.esc(item.title) + '">' + util.esc(item.title || (typeMeta.label + ' Import')) + '</div>' +
-            '<div class="chat-item-sub">' +
-              '<span>' + util.esc(timeLabel) + '</span>' +
-              (uploaderName ? ('<span>· ' + util.esc(uploaderName) + '</span>') : '') +
-            '</div>' +
-            '<div class="chat-item-meta">' +
-              '<span class="chat-status-pill ' + statusClass + '">' + util.esc(statusMeta.label) + '</span>' +
-              (isUnread ? '<span class="chat-unread-dot" title="Unread updates"></span>' : '') +
-            '</div>' +
-          '</div>' +
-          '<button class="chat-archive-btn" data-action="archive-chat" data-chat-id="' + util.esc(item._id) + '" title="' + (state.archiveView ? 'Unarchive' : 'Archive') + '">' +
-            '<re-icon icon="' + (state.archiveView ? 'archive-restore' : 'archive') + '" size="13"></re-icon>' +
-          '</button>' +
-        '</div>';
+    h += '<nav class="list" aria-label="Import chats">';
+    if (!S.batchesLoaded) {
+      h += '<p class="nochats"><span class="spin" aria-hidden="true"></span> Loading imports…</p>';
+    } else {
+      var any = false;
+      groupsFor(S).forEach(function (g) {
+        var items = shown.filter(g[2]);
+        if (!items.length) return;
+        any = true;
+        h += '<div class="' + g[1] + '">' + esc(g[0]) + '</div>';
+        items.forEach(function (b) { h += item(S, b); });
+      });
+      if (!any) {
+        h += '<p class="nochats">' + (q ? 'No imports match.' : role === 'advisor' ? 'No imports yet. Pick a class to start.' : 'Nothing here yet.') + '</p>';
       }
     }
-
-    container.innerHTML = html;
+    h += '</nav>';
+    return h;
   }
 
-  function fetchAndRefreshList() {
-    return api.getBatches({ archived: store.getState().archiveView ? 'true' : 'false' })
-      .then(function (res) {
-        var batches = (res && res.batches) ? res.batches : ((res && res.data && res.data.batches) ? res.data.batches : []);
-        store.setState({ chats: batches });
-        renderSidebar();
-      })
-      .catch(function (err) {
-        console.warn('Failed to load chats list:', err);
-      });
-  }
-
-  root.Bulk.sidebar = {
-    render: renderSidebar,
-    refresh: fetchAndRefreshList,
-    init: function () {
-      store.subscribe(function () {
-        renderSidebar();
-      });
-
-      // Search input handler
-      var searchInput = document.getElementById('chat-search-input');
-      if (searchInput) {
-        searchInput.addEventListener('input', util.debounce(function (e) {
-          store.setState({ search: e.target.value });
-        }, 150));
-      }
-
-      // Filter pills
-      var filterContainer = document.getElementById('chat-sb-filters');
-      if (filterContainer) {
-        filterContainer.addEventListener('click', function (e) {
-          var pill = e.target.closest('.filter-pill');
-          if (!pill) return;
-          var status = pill.getAttribute('data-status') || 'all';
-          var pills = filterContainer.querySelectorAll('.filter-pill');
-          pills.forEach(function (p) { p.classList.remove('active'); });
-          pill.classList.add('active');
-          store.setState({ filterStatus: status });
-        });
-      }
-    }
-  };
+  B.sidebar = { render: render, isNeed: isNeed };
 })(window);

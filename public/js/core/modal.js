@@ -43,6 +43,9 @@ function openModal(id, openerEl) {
     _modalStack.push(el);
   }
 
+  // URL plan Task 6: a popup listed in route.shared.js gets its own address (record popups report their record)
+  if (window.MusterRouter && el.id) window.MusterRouter.popupOpened(el.id);
+
   // Focus trap: auto-focus first focusable element
   setTimeout(function () {
     var focusable = el.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
@@ -67,6 +70,9 @@ function closeModal(id, force) {
 
   // Remove from stack
   _modalStack = _modalStack.filter(function (m) { return m !== el; });
+
+  // URL plan Task 6: the address drops the popup
+  if (window.MusterRouter && el.id) window.MusterRouter.popupClosed(el.id);
 
   // Unlock scroll if no more open modals
   var remainingOpen = Array.from(document.querySelectorAll('.modal-bg')).filter(function (m) {

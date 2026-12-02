@@ -2,53 +2,53 @@ const mongoose = require('mongoose');
 const { normalizeYearRange } = require('../utils/yearFormat');
 
 const ExamSessionSchema = new mongoose.Schema({
-  date:           { type: String, required: true }, // 'YYYY-MM-DD'
-  session:        { type: String, enum: ['FN', 'AN'], default: 'FN' },
+  date:           { type: String, required: true, maxlength: 64, trim: true }, // 'YYYY-MM-DD'
+  session:        { type: String, enum: ['FN', 'AN'], default: 'FN', maxlength: 64, trim: true },
   subjectId:      { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', default: null },
-  subjectName:    { type: String, default: '' },
+  subjectName:    { type: String, default: '', maxlength: 120, trim: true },
   halls:          [{ type: mongoose.Schema.Types.ObjectId, ref: 'Room' }],
-  hallNames:      [{ type: String }],
-  calendarMarkId: { type: String, default: '' },
+  hallNames:      [{ type: String, maxlength: 64, trim: true }],
+  calendarMarkId: { type: String, default: '', maxlength: 64, trim: true },
   timing:         {
-    start: { type: String, default: '09:30' },
-    end:   { type: String, default: '12:30' }
+    start: { type: String, default: '09:30', maxlength: 64, trim: true },
+    end:   { type: String, default: '12:30', maxlength: 64, trim: true }
   }
 }, { _id: false });
 
 const ExamSchema = new mongoose.Schema({
-  ExamTrackId:  { type: String, required: true, unique: true },
-  batch:        { type: String, required: true, trim: true, set: v => normalizeYearRange(v) },
-  academicYear: { type: String, default: '', trim: true, set: v => normalizeYearRange(v) },
-  year:         { type: String, default: 'I' },
-  semester:     { type: String, enum: ['I','II','III','IV', 'V', 'VI', 'VII', 'VIII'], required: true },
+  ExamTrackId:  { type: String, required: true, unique: true, maxlength: 64, trim: true },
+  batch:        { type: String, required: true, trim: true, set: v => normalizeYearRange(v), maxlength: 64 },
+  academicYear: { type: String, default: '', trim: true, set: v => normalizeYearRange(v), maxlength: 64 },
+  year:         { type: String, default: 'I', maxlength: 64, trim: true },
+  semester:     { type: String, enum: ['I','II','III','IV', 'V', 'VI', 'VII', 'VIII'], required: true, maxlength: 64, trim: true },
   deptId:       { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
-  deptName:     { type: String, default: '' },
+  deptName:     { type: String, default: '', maxlength: 64, trim: true },
   classIds:     [{ type: mongoose.Schema.Types.ObjectId, ref: 'Class' }],
   isCommonExam: { type: Boolean, default: false },
-  examType:     { type: String, enum: ['Internal 1','Internal 2','Practicals','Semester'], required: true },
-  title:        { type: String, required: true, trim: true },
-  sessions:     [ExamSessionSchema],
-  Dates:        { type: [String], default: [] },
+  examType:     { type: String, enum: ['Internal 1','Internal 2','Practicals','Semester'], required: true, maxlength: 64, trim: true },
+  title:        { type: String, required: true, trim: true, maxlength: 120 },
+  sessions:     { type: [ExamSessionSchema], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'sessions exceeds max length 200' } },
+  Dates:        { type: [{ type: String, maxlength: 64, trim: true }], default: [] },
   timing:       {
-    start: { type: String, default: '09:30' },
-    end:   { type: String, default: '12:30' }
+    start: { type: String, default: '09:30', maxlength: 64, trim: true },
+    end:   { type: String, default: '12:30', maxlength: 64, trim: true }
   },
-  notes:        { type: String, default: '' },
-  status:       { type: String, enum: ['upcoming','ongoing','completed','cancelled'], default: 'upcoming' },
-  createdBy:    { type: String, default: '' },
-  history: [{
-    updatedBy: { type: String, default: '' },
+  notes:        { type: String, default: '', maxlength: 2000, trim: true },
+  status:       { type: String, enum: ['upcoming','ongoing','completed','cancelled'], default: 'upcoming', maxlength: 64, trim: true },
+  createdBy:    { type: String, default: '', maxlength: 120, trim: true },
+  history: { type: [{
+    updatedBy: { type: String, default: '', maxlength: 64, trim: true },
     updatedAt: { type: Date, default: null },
-    field:     { type: String, default: '' },
-    oldValue:  { type: String, default: '' },
-    newValue:  { type: String, default: '' },
-  }],
+    field:     { type: String, default: '', maxlength: 64, trim: true },
+    oldValue:  { type: String, default: '', maxlength: 2000, trim: true },
+    newValue:  { type: String, default: '', maxlength: 2000, trim: true },
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'history exceeds max length 2000' } },
   isFinalized:  { type: Boolean, default: false },
-  finalizedBy:  { type: String, default: null },
+  finalizedBy:  { type: String, default: null, maxlength: 120, trim: true },
   finalizedAt:  { type: Date, default: null },
-  cancelledBy:  { type: String, default: '' },
+  cancelledBy:  { type: String, default: '', maxlength: 120, trim: true },
   cancelledAt:  { type: Date, default: null },
-  cancelReason: { type: String, default: '' },
+  cancelReason: { type: String, default: '', maxlength: 500, trim: true },
 }, { timestamps: true });
 
 ExamSchema.index({ deptId: 1 });

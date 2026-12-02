@@ -1,28 +1,28 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
 const mongoose = require('mongoose');
 const M = require('../models');
 const countService = require('../services/countService');
 const { authMiddleware, requirePage } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/dashboard.schema');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { normalizeYearRange } = require('../utils/yearFormat');
 const { todayInInstitutionTz, todayIST } = require('../utils/institutionTime');
+const { handlerClauses } = require('../utils/notificationScope');
 
-router.get('/summary', authMiddleware, requirePage('admin', 'view', { tab: 'dash' }), async (req, res) => {
+// Counts only the unaddressed notices this admin handles (same rule as GET /api/notifications).
+function countHandled(req, extra) {
+  const clauses = handlerClauses(req);
+  return clauses.length ? M.Notification.countDocuments(Object.assign({ $or: clauses }, extra)) : Promise.resolve(0);
+}
+
+router.get('/summary', authMiddleware, requirePage('admin', 'view', { tab: 'dash' }), validate(S['GET /summary']), asyncHandler(async (req, res, next) => {
   try {
     const [aggregated, pendingNotifs] = await Promise.all([
       countService.getCounts(),
-      M.Notification.countDocuments({
-        status: 'Pending',
-        read: false,
-        toTeacherId: null,
-        toStudentId: null,
-        leaveRequestId: null,
-        toTeacherTrackId: { $in: ['', null] },
-        toStudentTrackId: { $in: ['', null] },
-        fromRole: { $ne: 'student' },
-        type: { $nin: ['leave-request', 'leave-approval', 'leave-rejection', 'attendance-alert'] }
-      }),
+      countHandled(req, { status: 'Pending', read: false }),
     ]);
     res.json({
       students: Number(aggregated?.students) || 0,
@@ -32,29 +32,19 @@ router.get('/summary', authMiddleware, requirePage('admin', 'view', { tab: 'dash
       pendingNotifs: Number(pendingNotifs) || 0,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.get('/counts', authMiddleware, requirePage('admin', 'view', { tab: 'dash' }), async (req, res) => {
+router.get('/counts', authMiddleware, requirePage('admin', 'view', { tab: 'dash' }), validate(S['GET /counts']), asyncHandler(async (req, res, next) => {
   try {
-    const adminNotifFilter = {
-      toTeacherId: null,
-      toStudentId: null,
-      leaveRequestId: null,
-      toTeacherTrackId: { $in: ['', null] },
-      toStudentTrackId: { $in: ['', null] },
-      fromRole: { $ne: 'student' },
-      type: { $nin: ['leave-request', 'leave-approval', 'leave-rejection', 'attendance-alert'] }
-    };
-
     const [aggregated, assignments, notifications, pendingNotifs] = await Promise.all([
       countService.getCounts(),
       typeof M.Assignment.estimatedDocumentCount === 'function'
         ? M.Assignment.estimatedDocumentCount().catch(() => 0)
         : Promise.resolve(0),
-      M.Notification.countDocuments(adminNotifFilter),
-      M.Notification.countDocuments(Object.assign({ status: 'Pending', read: false }, adminNotifFilter)),
+      countHandled(req),
+      countHandled(req, { status: 'Pending', read: false }),
     ]);
 
     const depts = Number(aggregated?.departments) || 0;
@@ -79,14 +69,14 @@ router.get('/counts', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
       attendanceRecords,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 
 // GET /api/dashboard/attendance-overview — Aggregated attendance chart data
 // Query: ?deptId=&classId=&batch=&academicYear=&from=&to=&date=&reportType=overall|specific
-router.get('/attendance-overview', authMiddleware, requirePage('admin', 'view', { tab: 'dash' }), async (req, res) => {
+router.get('/attendance-overview', authMiddleware, requirePage('admin', 'view', { tab: 'dash' }), validate(S['GET /attendance-overview']), asyncHandler(async (req, res, next) => {
   try {
     const deptId = sanitizeToString(req.query.deptId);
     const classId = sanitizeToString(req.query.classId);
@@ -211,12 +201,12 @@ router.get('/attendance-overview', authMiddleware, requirePage('admin', 'view', 
       : { present: '—', absent: '—', pct: '—%' };
     res.json({ chartItems: chartItems, summary: summary });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/dashboard/defaulters — Students with < 75% attendance
-router.get('/defaulters', authMiddleware, requirePage('admin', 'view', { tab: 'dash' }), async (req, res) => {
+router.get('/defaulters', authMiddleware, requirePage('admin', 'view', { tab: 'dash' }), validate(S['GET /defaulters']), asyncHandler(async (req, res, next) => {
   try {
     const studentAttRecords = await M.StudentAttendance.find()
       .select('studentTrackId records')
@@ -274,8 +264,8 @@ router.get('/defaulters', authMiddleware, requirePage('admin', 'view', { tab: 'd
     defaulters.sort(function (a, b) { return a.pct - b.pct; });
     res.json(defaulters);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

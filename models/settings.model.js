@@ -1,24 +1,25 @@
 const mongoose = require('mongoose');
+const { BROADCAST_CATEGORIES } = require('../utils/broadcastCategory');
 
 const editFieldHistory = new mongoose.Schema({
-  editedModule : { type: String, required: true},
-  editedField : { type: String, required: true},
+  editedModule : { type: String, required: true, maxlength: 64, trim: true},
+  editedField : { type: String, required: true, maxlength: 64, trim: true},
   updatedBy : {
-    role:     { type: String, required: true},
-    username: { type: String, required: true},
-    trackId:  { type: String, required: true},
+    role:     { type: String, required: true, maxlength: 64, trim: true},
+    username: { type: String, required: true, maxlength: 120, trim: true, lowercase: true},
+    trackId:  { type: String, required: true, maxlength: 64, trim: true},
   },
   time: { type: Date, default: Date.now },
 }, { timestamps:true });
 
 const DataManagementSchema = new mongoose.Schema({
-  key: { type: String, unique: true }, // "ADM-2025"
+  key: { type: String, unique: true, maxlength: 64, trim: true }, // "ADM-2025"
   value: {
     currentSem: Number,
     currentYear: Number,
-    batch: String,  
+    batch: { type: String, maxlength: 64, trim: true },  
   },
-  updatedBy : String,
+  updatedBy : { type: String, maxlength: 64, trim: true },
 }, { timestamps:true }); 
 
 const SettingsSchema = new mongoose.Schema({
@@ -47,25 +48,25 @@ const SettingsSchema = new mongoose.Schema({
       'Google Drive Sync',
       'Mail Notifications'
     ], 
-    required: true 
+    required: true, maxlength: 64, trim: true 
   },
-  key:   { type: String, required: true, unique: true },
+  key:   { type: String, required: true, unique: true, maxlength: 64, trim: true },
   value: { type: mongoose.Schema.Types.Mixed },
-  updatedBy: { type: String, required: true },
+  updatedBy: { type: String, required: true, maxlength: 64, trim: true },
 }, { timestamps: true });
 
 const SettingHistorySchema = new mongoose.Schema({
-  card:          { type: String, required: true },
-  key:           { type: String, required: true },
-  field:         { type: String, required: true },
+  card:          { type: String, required: true, maxlength: 64, trim: true },
+  key:           { type: String, required: true, maxlength: 64, trim: true },
+  field:         { type: String, required: true, maxlength: 64, trim: true },
   previousValue: { type: mongoose.Schema.Types.Mixed },
   newValue:      { type: mongoose.Schema.Types.Mixed },
   updatedBy: {
-    role:     { type: String, default: 'admin' },
-    username: { type: String, default: 'admin' },
-    name:     { type: String, default: 'Administrator' },
-    trackId:  { type: String, default: '' },
-    ip:       { type: String, default: '' },
+    role:     { type: String, default: 'admin', maxlength: 64, trim: true },
+    username: { type: String, default: 'admin', maxlength: 120, trim: true, lowercase: true },
+    name:     { type: String, default: 'Administrator', maxlength: 120, trim: true },
+    trackId:  { type: String, default: '', maxlength: 64, trim: true },
+    ip:       { type: String, default: '', maxlength: 64, trim: true },
   },
   timestamp:     { type: Date, default: Date.now },
 }, { timestamps: true });
@@ -73,36 +74,37 @@ SettingHistorySchema.index({ timestamp: -1 });
 SettingHistorySchema.index({ card: 1, key: 1 });
 
 const BroadcastHistorySchema = new mongoose.Schema({
-  message:          { type: String, required: true },
-  level:            { type: String, enum: ['info', 'warning', 'urgent', 'success', 'message'], default: 'info' },
-  tag:              { type: String, enum: ['admin', 'hod', 'principal'], default: 'admin' },
-  targetRoles:      { type: [String], default: ['all'] },
+  message:          { type: String, required: true, maxlength: 500, trim: true },
+  category:         { type: String, enum: BROADCAST_CATEGORIES, default: 'announcement', maxlength: 64, trim: true },
+  level:            { type: String, enum: ['info', 'warning', 'urgent', 'success', 'message'], default: 'info', maxlength: 64, trim: true },
+  tag:              { type: String, enum: ['admin', 'hod', 'principal'], default: 'admin', maxlength: 64, trim: true },
+  targetRoles:      { type: [{ type: String, maxlength: 64, trim: true }], default: ['all'] },
   targetDeptId:     { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
-  targetDeptCode:   { type: String, default: '' },
-  broadcastType:    { type: String, enum: ['general', 'meet_defaulters'], default: 'general' },
+  targetDeptCode:   { type: String, default: '', maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
+  broadcastType:    { type: String, enum: ['general', 'meet_defaulters'], default: 'general', maxlength: 64, trim: true },
   isForcedAll:      { type: Boolean, default: false },
   popupDurationSec: { type: Number, default: 10 },
   sentCount:        { type: Number, default: 0 },
-  sentUserIds:      { type: [String], default: [] },
+  sentUserIds:      { type: [{ type: String, maxlength: 500, trim: true }], default: [] },
   failedCount:      { type: Number, default: 0 },
-  failedDetails:    [{ userId: String, error: String }],
+  failedDetails:    { type: [{ userId: { type: String, maxlength: 64, trim: true }, error: { type: String, maxlength: 500, trim: true } }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'failedDetails exceeds max length 200' } },
   dispatchedBy: {
-    role:     { type: String, default: 'admin' },
-    username: { type: String, default: 'admin' },
-    name:     { type: String, default: 'Administrator' },
-    trackId:  { type: String, default: '' },
-    ip:       { type: String, default: '' },
+    role:     { type: String, default: 'admin', maxlength: 64, trim: true },
+    username: { type: String, default: 'admin', maxlength: 120, trim: true, lowercase: true },
+    name:     { type: String, default: 'Administrator', maxlength: 120, trim: true },
+    trackId:  { type: String, default: '', maxlength: 64, trim: true },
+    ip:       { type: String, default: '', maxlength: 64, trim: true },
   },
   dispatchedAt:     { type: Date, default: Date.now },
 }, { timestamps: true });
 BroadcastHistorySchema.index({ dispatchedAt: -1 });
 
 const UndoLogSchema = new mongoose.Schema({
-  collectionName: { type: String, required: true },
-  action:   { type: String, default: 'delete' },
-  label:    { type: String, required: true },
+  collectionName: { type: String, required: true, maxlength: 120, trim: true },
+  action:   { type: String, default: 'delete', maxlength: 64, trim: true },
+  label:    { type: String, required: true, maxlength: 120, trim: true },
   snapshot: { type: mongoose.Schema.Types.Mixed, required: true },
-  deletedBy:{ type: String, default: 'admin' },
+  deletedBy:{ type: String, default: 'admin', maxlength: 120, trim: true },
   expiresAt:{ type: Date, required: true, default: () => new Date(Date.now() + 10 * 24 * 60 * 60 * 1000) },
 }, { timestamps: true });
 UndoLogSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });

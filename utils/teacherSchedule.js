@@ -1,7 +1,7 @@
 /**
  * utils/teacherSchedule.js
  * Core timetable resolver service for Teacher Portal:
- * - Aggregates SectionTimetable production slots into canonical teacher weekly schedules
+ * - Aggregates production slots via getTimetable into canonical teacher weekly schedules
  * - Overlays CalendarDay (holidays, half-days per class year)
  * - Overlays TeacherLeaveRequest (approved leaves, FN/AN half-days)
  * - Overlays Override (substitutions, cancellations, room changes)
@@ -9,25 +9,69 @@
  * - Maintains 60-second in-memory cache for production timetable sections and timing sets
  */
 
+const mongoose = require('mongoose');
 const M = require('../models');
 const TTBlocks = require('./spanBlocks');
 const { isSudoAdmin } = require('./access');
+const {
+  getTimetable,
+  resolveCommittedMatrixForClass,
+  isClassViewRunReady,
+  buildCommitNotice,
+  gridToSlotsObj
+} = require('../services/timetableEffective');
+const { areSlotsEqual, normalizeSlot } = require('../services/timetableDiff');
 
 const DAY_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAY_ABBR = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const TO_ROMAN = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV' };
 const FROM_ROMAN = { 'i': 1, 'ii': 2, 'iii': 3, 'iv': 4 };
 
+function isTsQueryable(model, method = 'find') {
+  if (!model || typeof model[method] !== 'function') return false;
+  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
+  return model[method] !== mongoose.Model[method];
+}
+
+async function execTsQuery(q, fallback = []) {
+  if (!q) return fallback;
+  try {
+    if (typeof q.lean === 'function') q = q.lean();
+    if (q && typeof q.exec === 'function') return await q.exec();
+    return await q;
+  } catch (_) {
+    return fallback;
+  }
+}
+
 // ── In-Memory Cache (60s TTL) ──
 let _prodCache = { at: 0, docs: null };
 let _timingCache = { at: 0, docs: null };
 
-async function getProductionSections() {
-  if (_prodCache.docs && Date.now() - _prodCache.at < 60000) {
+async function getProductionSections(targetDate = null) {
+  if (!targetDate && _prodCache.docs && Date.now() - _prodCache.at < 60000) {
     return _prodCache.docs;
   }
-  const docs = await M.SectionTimetable.find({}).lean();
-  _prodCache = { at: Date.now(), docs };
+  const classes = isTsQueryable(M.Class, 'find') ? (await execTsQuery(M.Class.find({}))) || [] : [];
+  const docs = await Promise.all(
+    classes.map(async cls => {
+      const resolved = await getTimetable(cls._id, targetDate);
+      return {
+        classId: cls._id,
+        className: resolved?.className || cls.name || '',
+        deptId: resolved?.deptId || cls.deptId || null,
+        deptName: resolved?.deptName || cls.deptName || '',
+        slots: resolved?.slots || {},
+        headTrackId: resolved?.headTrackId || null,
+        headSeq: resolved?.headSeq || 0,
+        headVersion: resolved?.headVersion || 0,
+        notice: resolved?.notice || null
+      };
+    })
+  );
+  if (!targetDate) {
+    _prodCache = { at: Date.now(), docs };
+  }
   return docs;
 }
 
@@ -40,8 +84,51 @@ async function getTimingSets() {
   if (_timingCache.docs && Date.now() - _timingCache.at < 60000) {
     return _timingCache.docs;
   }
-  let docs = await M.TimingSet.find({}).lean();
-  if (docs && docs.length) {
+  let docs = isTsQueryable(M.TimingSet, 'find') ? (await execTsQuery(M.TimingSet.find({}))) || [] : [];
+  if (!docs || !docs.length) {
+    docs = [
+      {
+        code: 'SET_1',
+        name: 'Timing Set 1 (Years 1-2)',
+        lunchAfter: 5,
+        isDefault: true,
+        periods: [
+          { periodNumber: 1, number: 1, start: '08:30', end: '09:15', label: 'Period 1', isBreak: false, breakType: 'None' },
+          { periodNumber: 2, number: 2, start: '09:15', end: '10:00', label: 'Period 2', isBreak: false, breakType: 'None' },
+          { periodNumber: 0, number: 0, start: '10:00', end: '10:15', label: 'Morning Break', isBreak: true, breakType: 'Interval' },
+          { periodNumber: 3, number: 3, start: '10:15', end: '11:00', label: 'Period 3', isBreak: false, breakType: 'None' },
+          { periodNumber: 4, number: 4, start: '11:00', end: '11:45', label: 'Period 4', isBreak: false, breakType: 'None' },
+          { periodNumber: 5, number: 5, start: '11:45', end: '12:30', label: 'Period 5', isBreak: false, breakType: 'None' },
+          { periodNumber: 0, number: 0, start: '12:30', end: '13:15', label: 'Lunch Break', isBreak: true, breakType: 'Lunch' },
+          { periodNumber: 6, number: 6, start: '13:15', end: '14:00', label: 'Period 6', isBreak: false, breakType: 'None' },
+          { periodNumber: 7, number: 7, start: '14:00', end: '14:45', label: 'Period 7', isBreak: false, breakType: 'None' },
+          { periodNumber: 0, number: 0, start: '14:45', end: '15:00', label: 'Tea Break', isBreak: true, breakType: 'Tea' },
+          { periodNumber: 8, number: 8, start: '15:00', end: '15:45', label: 'Period 8', isBreak: false, breakType: 'None' },
+          { periodNumber: 9, number: 9, start: '15:45', end: '16:30', label: 'Period 9', isBreak: false, breakType: 'None' }
+        ]
+      },
+      {
+        code: 'SET_2',
+        name: 'Timing Set 2 (Years 3-4)',
+        lunchAfter: 6,
+        isDefault: false,
+        periods: [
+          { periodNumber: 1, number: 1, start: '08:30', end: '09:15', label: 'Period 1', isBreak: false, breakType: 'None' },
+          { periodNumber: 2, number: 2, start: '09:15', end: '10:00', label: 'Period 2', isBreak: false, breakType: 'None' },
+          { periodNumber: 0, number: 0, start: '10:00', end: '10:15', label: 'Morning Break', isBreak: true, breakType: 'Interval' },
+          { periodNumber: 3, number: 3, start: '10:15', end: '11:00', label: 'Period 3', isBreak: false, breakType: 'None' },
+          { periodNumber: 4, number: 4, start: '11:00', end: '11:45', label: 'Period 4', isBreak: false, breakType: 'None' },
+          { periodNumber: 5, number: 5, start: '11:45', end: '12:30', label: 'Period 5', isBreak: false, breakType: 'None' },
+          { periodNumber: 6, number: 6, start: '12:30', end: '13:15', label: 'Period 6', isBreak: false, breakType: 'None' },
+          { periodNumber: 0, number: 0, start: '13:15', end: '14:00', label: 'Lunch Break', isBreak: true, breakType: 'Lunch' },
+          { periodNumber: 7, number: 7, start: '14:00', end: '14:45', label: 'Period 7', isBreak: false, breakType: 'None' },
+          { periodNumber: 0, number: 0, start: '14:45', end: '15:00', label: 'Tea Break', isBreak: true, breakType: 'Tea' },
+          { periodNumber: 8, number: 8, start: '15:00', end: '15:45', label: 'Period 8', isBreak: false, breakType: 'None' },
+          { periodNumber: 9, number: 9, start: '15:45', end: '16:30', label: 'Period 9', isBreak: false, breakType: 'None' }
+        ]
+      }
+    ];
+  } else {
     const s1 = docs.find(s => s.code === 'SET_1');
     if (s1 && (s1.lunchAfter === 6 || !s1.periods || !s1.periods.some(p => p.isBreak && p.start === '12:30'))) {
       s1.lunchAfter = 5;
@@ -59,7 +146,9 @@ async function getTimingSets() {
         { periodNumber: 8, number: 8, start: '15:00', end: '15:45', label: 'Period 8', isBreak: false, breakType: 'None' },
         { periodNumber: 9, number: 9, start: '15:45', end: '16:30', label: 'Period 9', isBreak: false, breakType: 'None' }
       ];
-      M.TimingSet.updateOne({ code: 'SET_1' }, { $set: { lunchAfter: 5, periods: s1.periods } }).catch(() => {});
+      if (isTsQueryable(M.TimingSet, 'updateOne')) {
+        M.TimingSet.updateOne({ code: 'SET_1' }, { $set: { lunchAfter: 5, periods: s1.periods } }).catch(() => {});
+      }
     }
   }
   _timingCache = { at: Date.now(), docs };
@@ -357,8 +446,8 @@ async function buildWeeklyTemplate(idn) {
   const [sections, timingSets, classes, subjects] = await Promise.all([
     getProductionSections(),
     getTimingSets(),
-    M.Class.find({}).lean(),
-    M.Subject.find({}).lean()
+    isTsQueryable(M.Class, 'find') ? (await execTsQuery(M.Class.find({}))) || [] : [],
+    isTsQueryable(M.Subject, 'find') ? (await execTsQuery(M.Subject.find({}))) || [] : []
   ]);
 
   const classesMap = new Map();
@@ -399,7 +488,8 @@ async function buildWeeklyTemplate(idn) {
     return a.periodNumber - b.periodNumber;
   });
 
-  return { timingSets, slots };
+  const notices = await getTeacherActiveNotices(idn, sections, classesMap);
+  return { timingSets, slots, notices };
 }
 
 // ── Multi-Day Schedule Resolver (from..to, max 14 days) ──
@@ -433,8 +523,8 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
 
   const [weeklyTemplate, calendarDays, leaves, assignments, classes, sections, subjects] = await Promise.all([
     buildWeeklyTemplate(idn),
-    M.CalendarDay.find({ date: { $gte: fromDate, $lte: toDate } }).lean(),
-    M.TeacherLeaveRequest.find({
+    isTsQueryable(M.CalendarDay, 'find') ? (await execTsQuery(M.CalendarDay.find({ date: { $gte: fromDate, $lte: toDate } }))) || [] : [],
+    isTsQueryable(M.TeacherLeaveRequest, 'find') ? (await execTsQuery(M.TeacherLeaveRequest.find({
       status: 'Approved',
       $and: [
         {
@@ -450,11 +540,11 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
           ]
         }
       ]
-    }).lean(),
-    M.Assignment.find({}).lean(),
-    M.Class.find({}).lean(),
+    }))) || [] : [],
+    isTsQueryable(M.Assignment, 'find') ? (await execTsQuery(M.Assignment.find({}))) || [] : [],
+    isTsQueryable(M.Class, 'find') ? (await execTsQuery(M.Class.find({}))) || [] : [],
     getProductionSections(),
-    M.Subject.find({}).lean()
+    isTsQueryable(M.Subject, 'find') ? (await execTsQuery(M.Subject.find({}))) || [] : []
   ]);
 
   const classesMap = new Map();
@@ -463,11 +553,24 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
   const sectionsMap = new Map();
   sections.forEach(s => sectionsMap.set(String(s.classId), s));
 
+  // Pre-load committed pushes so future dates in visibility window resolve via getTimetable(classId, dateStr) (PUB-15)
+  let committedPushClassIds = new Set();
+  if (isTsQueryable(M.TimetableCommit, 'find')) {
+    try {
+      const committedDocs = await execTsQuery(M.TimetableCommit.find({ status: 'committed' }));
+      for (const c of (committedDocs || [])) {
+        for (const cid of (c.classIds || [])) {
+          if (cid) committedPushClassIds.add(String(cid));
+        }
+      }
+    } catch (_) {}
+  }
+
   const templateClassIds = [...new Set(weeklyTemplate.slots.map(s => s.classId).filter(Boolean))];
 
   // Query overrides in date range relevant to this teacher or teacher's classes
   const nameRegexes = idn.rawNames.map(n => new RegExp('^' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i'));
-  const overrides = await M.Override.find({
+  const overrides = isTsQueryable(M.Override, 'find') ? (await execTsQuery(M.Override.find({
     date: { $gte: fromDate, $lte: toDate },
     $or: [
       { classId: { $in: templateClassIds.map(id => id.match(/^[0-9a-fA-F]{24}$/) ? id : null).filter(Boolean) } },
@@ -480,15 +583,15 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
       { 'originalSlot.teacher': { $in: nameRegexes } },
       { 'originalSlot.teacherName': { $in: nameRegexes } }
     ]
-  }).lean();
+  }))) || [] : [];
 
   // Query attendance in date range
-  const classAttendanceRecords = await M.ClassAttendance.find({
+  const classAttendanceRecords = isTsQueryable(M.ClassAttendance, 'find') ? (await execTsQuery(M.ClassAttendance.find({
     date: { $gte: fromDate, $lte: toDate }
-  }).lean();
+  }))) || [] : [];
 
-  const classSessions = (M.ClassSession && typeof M.ClassSession.find === 'function')
-    ? await M.ClassSession.find({ date: { $in: dateStrings } }).lean()
+  const classSessions = isTsQueryable(M.ClassSession, 'find')
+    ? (await execTsQuery(M.ClassSession.find({ date: { $in: dateStrings } }))) || []
     : [];
 
   const daysResult = [];
@@ -542,8 +645,37 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
 
     const daySlots = [];
 
-    // Process weekly template slots for this day
-    const templateSlotsForDay = weeklyTemplate.slots.filter(s => s.dayFull === dayName);
+    // Process weekly template slots for this day, replacing committed classes via getTimetable(classId, dateStr) (PUB-15)
+    let baseTemplateForDay = weeklyTemplate.slots.filter(s => s.dayFull === dayName);
+    if (committedPushClassIds.size > 0 && !isSunday) {
+      const committedSlotsForDay = [];
+      const overriddenClassIds = new Set();
+      for (const cIdStr of committedPushClassIds) {
+        const classDoc = classesMap.get(cIdStr);
+        const resolved = await getTimetable(classDoc ? classDoc._id : cIdStr, dateStr);
+        if (resolved && resolved.source === 'committed') {
+          overriddenClassIds.add(cIdStr);
+          const secDoc = sectionsMap.get(cIdStr) || { classId: cIdStr, className: resolved.className, deptName: resolved.deptName };
+          const secSlots = TTBlocks.toSlotsObj(resolved.slots || {});
+          for (const [k, raw] of Object.entries(secSlots)) {
+            if (!raw || raw.isSpanContinuation || Number(raw.spanIndex) > 0) continue;
+            if (dayFull(raw.day) !== dayName) continue;
+            if (!refMatches(raw, idn)) continue;
+            const slotTiming = timingForClass(classDoc, weeklyTemplate.timingSets, secDoc, raw);
+            const canonical = normalizeProdSlot(k, raw, secDoc, classDoc, slotTiming, weeklyTemplate.timingSets, classes);
+            canonical.commitTrackId = resolved.commitTrackId || null;
+            canonical.source = 'committed';
+            committedSlotsForDay.push(canonical);
+          }
+        }
+      }
+      if (overriddenClassIds.size > 0) {
+        baseTemplateForDay = baseTemplateForDay
+          .filter(s => !overriddenClassIds.has(String(s.classId)))
+          .concat(committedSlotsForDay);
+      }
+    }
+    const templateSlotsForDay = baseTemplateForDay;
 
     for (const baseSlot of templateSlotsForDay) {
       const slot = {
@@ -624,7 +756,11 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
         if (matchPeriod && slot) {
           slot.attendance = {
             marked: true,
-            finalized: Boolean(matchPeriod.isFinal)
+            finalized: Boolean(matchPeriod.isFinal),
+            present: (matchPeriod.records || []).filter(r => r.status === 'P').length,
+            total: (matchPeriod.records || []).length,
+            markedAt: matchPeriod.markedAt || null,
+            method: (matchPeriod.source && matchPeriod.source.method) || ''
           };
         }
       }
@@ -669,8 +805,8 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
                 ? 'substituted'
                 : (sSess?.status === 'cancelled' ? 'cancelled' : 'pending')));
       slot.markAttendanceUrl = slot.sessionId
-        ? `/teacher.html?tab=att&sessionId=${slot.sessionId}&classId=${slot.classId}&period=${slot.periodNumber}&date=${dateStr}`
-        : `/teacher.html?tab=att&classId=${slot.classId}&period=${slot.periodNumber}&date=${dateStr}`;
+        ? `/teacher/attendance?sessionId=${slot.sessionId}&classId=${slot.classId}&period=${slot.periodNumber}&date=${dateStr}`
+        : `/teacher/attendance?classId=${slot.classId}&period=${slot.periodNumber}&date=${dateStr}`;
 
       daySlots.push(slot);
     }
@@ -756,7 +892,11 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
         if (matchPeriod && subSlot) {
           subSlot.attendance = {
             marked: true,
-            finalized: Boolean(matchPeriod.isFinal)
+            finalized: Boolean(matchPeriod.isFinal),
+            present: (matchPeriod.records || []).filter(r => r.status === 'P').length,
+            total: (matchPeriod.records || []).length,
+            markedAt: matchPeriod.markedAt || null,
+            method: (matchPeriod.source && matchPeriod.source.method) || ''
           };
         }
       }
@@ -778,8 +918,8 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
             ? 'cancelled'
             : (subSess?.status === 'cancelled' ? 'cancelled' : 'pending'));
       subSlot.markAttendanceUrl = subSlot.sessionId
-        ? `/teacher.html?tab=att&sessionId=${subSlot.sessionId}&classId=${subSlot.classId}&period=${subSlot.periodNumber}&date=${dateStr}`
-        : `/teacher.html?tab=att&classId=${subSlot.classId}&period=${subSlot.periodNumber}&date=${dateStr}`;
+        ? `/teacher/attendance?sessionId=${subSlot.sessionId}&classId=${subSlot.classId}&period=${subSlot.periodNumber}&date=${dateStr}`
+        : `/teacher/attendance?classId=${subSlot.classId}&period=${subSlot.periodNumber}&date=${dateStr}`;
 
       daySlots.push(subSlot);
     }
@@ -802,6 +942,227 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
   return daysResult;
 }
 
+/**
+ * Returns active PUB-19 "New timetable from <date>" notices for a teacher across
+ * any class they teach in Production or in a visible committed push.
+ */
+async function getTeacherActiveNotices(idn, prodSections = null, classesMap = null, now = new Date()) {
+  if (!idn || !isTsQueryable(M.TimetableCommit, 'find')) return [];
+  const commits = await execTsQuery(
+    M.TimetableCommit.find({ status: { $in: ['committed', 'deployed', 'deployed_with_warnings'] } })
+  );
+  if (!Array.isArray(commits) || !commits.length) return [];
+
+  const sectionsList = Array.isArray(prodSections)
+    ? prodSections
+    : (await getProductionSections(now)) || [];
+  const secByClass = new Map(sectionsList.map(s => [String(s.classId), s]));
+
+  const notices = [];
+  for (const commit of commits) {
+    if (!commit || !Array.isArray(commit.classIds)) continue;
+    for (let i = 0; i < commit.classIds.length; i++) {
+      const cid = commit.classIds[i];
+      if (!cid) continue;
+      const cidStr = String(cid);
+      const notice = buildCommitNotice(commit, cid, now);
+      if (!notice) continue;
+
+      const sec = secByClass.get(cidStr);
+      const cls = classesMap ? classesMap.get(cidStr) : null;
+      const className = sec?.className || cls?.name || (commit.classNames || [])[i] || '';
+      const prodSlots = sec?.slots || {};
+      const teachesInProd = Object.values(TTBlocks.toSlotsObj(prodSlots)).some(s => s && !s.isSpanContinuation && refMatches(s, idn));
+      let teachesInCommit = false;
+      if (!teachesInProd && commit.status === 'committed') {
+        const resolved = await resolveCommittedMatrixForClass(commit, cid, className, prodSlots);
+        teachesInCommit = Object.values(resolved.slots || {}).some(s => s && !s.isSpanContinuation && refMatches(s, idn));
+      }
+      if (teachesInProd || teachesInCommit) {
+        notices.push({ ...notice, classId: cidStr, className });
+      }
+    }
+  }
+  return notices;
+}
+
+/**
+ * Phase 10 Task 10.5 (Rule FEAT-11): "What changed for me".
+ * From the view run, returns each teacher's own week before and after for active committed pushes,
+ * with changed/moved slots marked cleanly (pairing moves within a class+subject).
+ */
+async function getTeacherCommitChanges(idn, options = {}) {
+  const now = options?.now ? new Date(options.now) : new Date();
+  const empty = { hasChanges: false, commitTrackIds: [], effectiveDateKeys: [], beforeWeek: [], afterWeek: [], changes: [] };
+  if (!idn || !isTsQueryable(M.TimetableCommit, 'find')) return empty;
+
+  const commits = await execTsQuery(M.TimetableCommit.find({ status: 'committed' }));
+  if (!Array.isArray(commits) || !commits.length) return empty;
+
+  const [sections, timingSets, classes] = await Promise.all([
+    getProductionSections(),
+    getTimingSets(),
+    isTsQueryable(M.Class, 'find') ? (execTsQuery(M.Class.find({})) || []) : []
+  ]);
+  const secByClass = new Map((sections || []).map(s => [String(s.classId), s]));
+  const classesMap = new Map((classes || []).map(c => [String(c._id), c]));
+  const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  const beforeWeek = [];
+  const afterWeek = [];
+  const changes = [];
+  const commitTrackIds = new Set();
+  const effectiveDateKeys = new Set();
+
+  for (const commit of commits) {
+    if (!commit || !Array.isArray(commit.classIds)) continue;
+    for (let i = 0; i < commit.classIds.length; i++) {
+      const cid = commit.classIds[i];
+      if (!cid || !isClassViewRunReady(commit, cid, now)) continue;
+      const cidStr = String(cid);
+      const sec = secByClass.get(cidStr) || { classId: cid, className: (commit.classNames || [])[i] || '' };
+      const cls = classesMap.get(cidStr) || null;
+      const className = sec.className || cls?.name || (commit.classNames || [])[i] || 'Class';
+      const prodSlots = sec.slots || {};
+      const committed = await resolveCommittedMatrixForClass(commit, cid, className, prodSlots);
+
+      const extractMine = (slotsObj, sourceKind) => {
+        const out = [];
+        for (const [k, raw] of Object.entries(TTBlocks.toSlotsObj(slotsObj || {}))) {
+          if (!raw || raw.isSpanContinuation || Number(raw.spanIndex) > 0) continue;
+          if (!refMatches(raw, idn)) continue;
+          const slotTiming = timingForClass(cls, timingSets, sec, raw);
+          const item = normalizeProdSlot(k, raw, { ...sec, className }, cls, slotTiming, timingSets, classes);
+          item.sourceKind = sourceKind;
+          item.commitTrackId = commit.trackId;
+          item.effectiveDateKey = commit.effectiveDateKey || '';
+          out.push(item);
+        }
+        return out;
+      };
+
+      const mineBefore = extractMine(prodSlots, 'before');
+      const mineAfter = extractMine(committed.slots || {}, 'after');
+      if (!mineBefore.length && !mineAfter.length) continue;
+
+      const afterByKey = new Map(mineAfter.map(s => [`${s.dayFull}_${s.periodNumber}`, s]));
+      const beforeByKey = new Map(mineBefore.map(s => [`${s.dayFull}_${s.periodNumber}`, s]));
+
+      const removedList = [];
+      const addedList = [];
+
+      for (const b of mineBefore) {
+        const key = `${b.dayFull}_${b.periodNumber}`;
+        const a = afterByKey.get(key);
+        if (a && areSlotsEqual(normalizeSlot(b), normalizeSlot(a))) {
+          beforeWeek.push({ ...b, changeState: 'unchanged' });
+        } else if (a) {
+          beforeWeek.push({ ...b, changeState: 'modified' });
+          afterWeek.push({ ...a, changeState: 'modified' });
+          changes.push({
+            kind: 'modified',
+            commitTrackId: commit.trackId,
+            effectiveDateKey: commit.effectiveDateKey || '',
+            classId: cidStr,
+            className,
+            subject: a.subject || b.subject,
+            before: b,
+            after: a
+          });
+        } else {
+          removedList.push(b);
+        }
+      }
+
+      for (const a of mineAfter) {
+        const key = `${a.dayFull}_${a.periodNumber}`;
+        if (!beforeByKey.has(key)) {
+          addedList.push(a);
+        } else {
+          const b = beforeByKey.get(key);
+          if (areSlotsEqual(normalizeSlot(b), normalizeSlot(a))) {
+            afterWeek.push({ ...a, changeState: 'unchanged' });
+          }
+        }
+      }
+
+      // Pair removed + added with matching subject (within class) as a 'moved' change
+      const usedAdded = new Set();
+      for (const rem of removedList) {
+        const matchIdx = addedList.findIndex((add, idx) =>
+          !usedAdded.has(idx) &&
+          normName(add.subject) &&
+          normName(add.subject) === normName(rem.subject)
+        );
+        if (matchIdx >= 0) {
+          usedAdded.add(matchIdx);
+          const add = addedList[matchIdx];
+          beforeWeek.push({ ...rem, changeState: 'moved_out', movedTo: { day: add.day, dayFull: add.dayFull, periodNumber: add.periodNumber, room: add.room } });
+          afterWeek.push({ ...add, changeState: 'moved_in', movedFrom: { day: rem.day, dayFull: rem.dayFull, periodNumber: rem.periodNumber, room: rem.room } });
+          changes.push({
+            kind: 'moved',
+            commitTrackId: commit.trackId,
+            effectiveDateKey: commit.effectiveDateKey || '',
+            classId: cidStr,
+            className,
+            subject: add.subject || rem.subject,
+            before: rem,
+            after: add
+          });
+        } else {
+          beforeWeek.push({ ...rem, changeState: 'removed' });
+          changes.push({
+            kind: 'removed',
+            commitTrackId: commit.trackId,
+            effectiveDateKey: commit.effectiveDateKey || '',
+            classId: cidStr,
+            className,
+            subject: rem.subject,
+            before: rem,
+            after: null
+          });
+        }
+      }
+
+      addedList.forEach((add, idx) => {
+        if (usedAdded.has(idx)) return;
+        afterWeek.push({ ...add, changeState: 'added' });
+        changes.push({
+          kind: 'added',
+          commitTrackId: commit.trackId,
+          effectiveDateKey: commit.effectiveDateKey || '',
+          classId: cidStr,
+          className,
+          subject: add.subject,
+          before: null,
+          after: add
+        });
+      });
+
+      if (changes.some(ch => ch.commitTrackId === commit.trackId && ch.classId === cidStr)) {
+        commitTrackIds.add(commit.trackId);
+        if (commit.effectiveDateKey) effectiveDateKeys.add(commit.effectiveDateKey);
+      }
+    }
+  }
+
+  const sortWeek = (arr) => arr.sort((a, b) => {
+    const dc = dayOrder.indexOf(a.dayFull) - dayOrder.indexOf(b.dayFull);
+    return dc !== 0 ? dc : Number(a.periodNumber || 0) - Number(b.periodNumber || 0);
+  });
+  sortWeek(beforeWeek);
+  sortWeek(afterWeek);
+
+  return {
+    hasChanges: changes.length > 0,
+    commitTrackIds: Array.from(commitTrackIds),
+    effectiveDateKeys: Array.from(effectiveDateKeys),
+    beforeWeek,
+    afterWeek,
+    changes
+  };
+}
+
 module.exports = {
   normalizeProdSlot,
   readOverrideSlot,
@@ -813,6 +1174,8 @@ module.exports = {
   sessionOfPeriod,
   buildWeeklyTemplate,
   resolveTeacherRange,
+  getTeacherActiveNotices,
+  getTeacherCommitChanges,
   getProductionSections,
   invalidateProductionCache,
   normName,

@@ -1,12 +1,22 @@
 const express = require('express');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/studentPortal.schema');
 const { checkMaintenance } = require('../middleware/maintenance');
 const { todayIST, nowParts } = require('../utils/institutionTime');
 const { sendError } = require('../utils/sendError');
+const { loadTodayPlan } = require('../services/studentPortal/todayPlan');
+const { getDashboard, getAttendanceSummary, createSelfAbsent, undoSelfAbsent } = require('../services/studentPortal/studentData');
+const { getTimetable } = require('../services/timetableEffective');
+const { attendanceUpdateLimiter } = require('../utils/rateLimiters');
+const { logAction } = require('../utils/logAction');
+const { sanitizeToString } = require('../utils/sanitizeQuery');
 
-router.get('/me', authMiddleware, checkMaintenance, async (req, res) => {
+router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), async (req, res) => {
   try {
     if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
 
@@ -223,7 +233,7 @@ router.get('/me', authMiddleware, checkMaintenance, async (req, res) => {
 });
 
 // ── Consolidated Student Pulse ─
-router.get('/pulse', authMiddleware, checkMaintenance, async (req, res) => {
+router.get('/pulse', authMiddleware, checkMaintenance, validate(S['GET /pulse']), async (req, res) => {
   try {
     if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
 
@@ -363,41 +373,23 @@ router.get('/pulse', authMiddleware, checkMaintenance, async (req, res) => {
 // ── TIMETABLE & SELF-PERIOD ABSENCE ──
 
 // GET /api/student/timetable — Latest production timetable for student's class
-router.get('/timetable', authMiddleware, checkMaintenance, async (req, res) => {
+router.get('/timetable', authMiddleware, checkMaintenance, validate(S['GET /timetable']), async (req, res) => {
   try {
     if (req.user.role !== 'student' && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Students only' });
     }
 
-    // Resolve student
-    let student = null;
-    if (req.user.trackId) {
-      student = await M.Student.findOne({ trackId: req.user.trackId }).select('-password').lean();
-    }
-    if (!student && req.user._id) {
-      student = await M.Student.findById(req.user._id).select('-password').lean();
-    }
-    if (!student && req.user.username) {
-      student = await M.Student.findOne({ username: req.user.username }).select('-password').lean();
-    }
-
-    if (!student) {
-      return res.status(404).json({ error: 'Student record not found' });
-    }
-
-    // Resolve class
-    let cls = null;
-    if (student.classId) {
-      cls = await M.Class.findById(student.classId).lean();
-    }
-    if (!cls && student.class) {
-      cls = await M.Class.findOne({ name: student.class }).lean();
-    }
-
     const nowP = await nowParts();
-    const todayDateStr = nowP.dateStr;
-    const currentDay = nowP.day;
+    if (req.query.date) {
+      nowP.dateStr = sanitizeToString(req.query.date);
+    }
     const currentHhmm = nowP.hhmm;
+
+    const plan = await loadTodayPlan(req.user, nowP);
+    if (plan.error) {
+      return res.status(plan.error.status).json({ error: plan.error.message });
+    }
+    const { student, cls, timingSet, periodsInfo, allSlots, isHoliday, holidayReason, currentDay, selfAbsences, todaySchedule } = plan;
 
     if (!cls) {
       return res.json({
@@ -416,203 +408,6 @@ router.get('/timetable', authMiddleware, checkMaintenance, async (req, res) => {
         }
       });
     }
-
-    const classId = cls._id;
-
-    // Fetch published SemesterTemplate
-    const template = await M.SemesterTemplate.findOne({ classId, status: 'published' }).lean();
-
-    // Fetch timing set
-    let timingSet = null;
-    if (template?.timingSetId) {
-      timingSet = await M.TimingSet.findById(template.timingSetId).lean();
-    }
-    if (!timingSet && cls.year) {
-      const clsYear = String(cls.year).trim().toUpperCase();
-      const TO_ROMAN_MAP = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV' };
-      const clsYearRoman = TO_ROMAN_MAP[clsYear] || clsYear;
-      timingSet = await M.TimingSet.findOne({ applicableYears: { $in: [clsYear, clsYearRoman] } }).lean();
-    }
-    if (!timingSet) {
-      timingSet = await M.TimingSet.findOne({ isDefault: true }).lean();
-    }
-
-    const periodsInfo = (timingSet && timingSet.periods && timingSet.periods.length > 0)
-      ? timingSet.periods.map(p => ({
-          periodNumber: p.periodNumber || p.number,
-          start: p.start,
-          end: p.end,
-          label: p.label || `Period ${p.periodNumber || p.number}`,
-          isBreak: !!p.isBreak,
-          type: p.type || (p.isBreak ? 'break' : 'period')
-        }))
-      : [
-          { periodNumber: 1, start: '08:30', end: '09:15', label: 'Period 1', isBreak: false, type: 'period' },
-          { periodNumber: 2, start: '09:15', end: '10:00', label: 'Period 2', isBreak: false, type: 'period' },
-          { periodNumber: null, start: '10:00', end: '10:15', label: 'Morning Interval', isBreak: true, type: 'break' },
-          { periodNumber: 3, start: '10:15', end: '11:00', label: 'Period 3', isBreak: false, type: 'period' },
-          { periodNumber: 4, start: '11:00', end: '11:45', label: 'Period 4', isBreak: false, type: 'period' },
-          { periodNumber: 5, start: '11:45', end: '12:30', label: 'Period 5', isBreak: false, type: 'period' },
-          { periodNumber: null, start: '12:30', end: '13:15', label: 'Lunch Break', isBreak: true, type: 'lunch' },
-          { periodNumber: 6, start: '13:15', end: '14:00', label: 'Period 6', isBreak: false, type: 'period' },
-          { periodNumber: 7, start: '14:00', end: '14:45', label: 'Period 7', isBreak: false, type: 'period' },
-          { periodNumber: 8, start: '14:45', end: '15:30', label: 'Period 8', isBreak: false, type: 'period' }
-        ];
-
-    // Compile slots for the entire week
-    let allSlots = [];
-    if (template?.grid?.length) {
-      allSlots = template.grid.map(s => ({
-        day: s.day,
-        period: s.period,
-        subject: s.subject || '',
-        subjectId: s.subjectId || null,
-        teacher: s.teacher || '',
-        teacherId: s.teacherId || null,
-        teacherTrackId: s.teacherTrackId || '',
-        room: s.room || '',
-        type: s.type || (s.isLab ? 'Lab' : 'Theory'),
-        isLab: !!s.isLab,
-        span: s.span || 1
-      }));
-    } else {
-      const secDoc = await M.SectionTimetable.findOne({ classId }).lean();
-      if (secDoc && secDoc.slots) {
-        const dayMap = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday' };
-        Object.entries(secDoc.slots).forEach(([k, raw]) => {
-          if (!raw) return;
-          const sDay = dayMap[raw.day] || raw.day || '';
-          const pNum = typeof raw.period === 'number' ? raw.period : (parseInt(String(raw.period || k).replace(/\D/g, ''), 10) || 1);
-          allSlots.push({
-            day: sDay,
-            period: pNum,
-            subject: raw.subject || raw.subjectName || '',
-            subjectId: raw.subjectId || null,
-            teacher: raw.teacher || raw.teacherName || '',
-            teacherTrackId: raw.teacherTrackId || '',
-            room: raw.room || raw.hallNo || '',
-            type: raw.type || (raw.isLab ? 'Lab' : 'Theory'),
-            isLab: Boolean(raw.isLab || raw.type === 'Lab'),
-            span: raw.span || raw.duration || 1
-          });
-        });
-      } else {
-        const prodVer = await M.TimetableVersion.findOne({ classId, type: 'production' }).sort({ version: -1 }).lean();
-        if (prodVer && prodVer.snapshot) {
-          const rawSlots = Array.isArray(prodVer.snapshot.slots) ? prodVer.snapshot.slots : (prodVer.snapshot.grid || []);
-          const dayMap = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday' };
-          rawSlots.forEach(raw => {
-            if (!raw) return;
-            const sDay = dayMap[raw.day] || raw.day || '';
-            const pNum = typeof raw.period === 'number' ? raw.period : (parseInt(String(raw.period).replace(/\D/g, ''), 10) || 1);
-            allSlots.push({
-              day: sDay,
-              period: pNum,
-              subject: raw.subject || raw.subjectName || '',
-              teacher: raw.teacher || raw.teacherName || '',
-              room: raw.room || raw.hallNo || '',
-              type: raw.type || (raw.isLab ? 'Lab' : 'Theory'),
-              isLab: Boolean(raw.isLab || raw.type === 'Lab'),
-              span: raw.span || 1
-            });
-          });
-        }
-      }
-    }
-
-    // Day Overrides for today
-    const startOfDay = new Date(todayDateStr + 'T00:00:00.000Z');
-    const endOfDay = new Date(todayDateStr + 'T23:59:59.999Z');
-    const overrides = await M.Override.find({
-      classId,
-      date: { $gte: startOfDay, $lte: endOfDay }
-    }).lean();
-
-    // Calendar Holiday check
-    const calendarDay = await M.CalendarDay.findOne({ date: { $gte: startOfDay, $lte: endOfDay } }).lean();
-    let isHoliday = currentDay === 'Sunday';
-    let holidayReason = isHoliday ? 'Sunday (Weekly Off)' : '';
-    if (calendarDay?.details?.length) {
-      const clsYear = cls?.year ? String(cls.year).trim().toUpperCase() : '';
-      const TO_ROMAN_MAP = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV' };
-      const clsYearRoman = TO_ROMAN_MAP[clsYear] || clsYear;
-      const hol = calendarDay.details.find(d => {
-        if (!['holiday', 'vacation', 'exam', 'event', 'leave'].includes(d.dayType)) return false;
-        if (!d.year) return true;
-        const dYear = String(d.year).trim().toUpperCase();
-        return dYear === clsYear || dYear === clsYearRoman;
-      });
-      if (hol) {
-        isHoliday = true;
-        holidayReason = hol.comments || `Academic Calendar: ${hol.dayType.toUpperCase()}`;
-      }
-    }
-
-    // Student self-absent declarations for today
-    const selfAbsences = await M.LeaveRequest.find({
-      studentId: student._id,
-      dates: todayDateStr,
-      status: 'Approved'
-    }).lean();
-
-    const selfAbsentPeriods = new Set();
-    selfAbsences.forEach(sa => {
-      (sa.periods || []).forEach(p => selfAbsentPeriods.add(Number(p)));
-    });
-
-    // Resolved Today's Schedule
-    const todayBaseSlots = allSlots.filter(s => s.day === currentDay).sort((a, b) => a.period - b.period);
-    const todaySchedule = [];
-
-    todayBaseSlots.forEach(s => {
-      const p = s.period;
-      const ov = overrides.find(o => o.period === p || o.periodNumber === p);
-      const isSelfAbsent = selfAbsentPeriods.has(p);
-
-      const periodTime = periodsInfo.find(pi => pi.periodNumber === p) || {
-        start: '—', end: '—', label: `Period ${p}`
-      };
-
-      let slotItem = {
-        period: p,
-        label: periodTime.label,
-        start: periodTime.start,
-        end: periodTime.end,
-        subject: s.subject,
-        teacher: s.teacher,
-        teacherTrackId: s.teacherTrackId,
-        room: s.room,
-        isLab: s.isLab,
-        type: s.type,
-        span: s.span,
-        isSelfAbsent,
-        isSubstituted: false,
-        isCancelled: false,
-        isRoomChanged: false,
-        substituteTeacher: null,
-        note: ''
-      };
-
-      if (ov) {
-        if (ov.type === 'cancelled') {
-          slotItem.isCancelled = true;
-          slotItem.note = ov.reason || 'Lecture cancelled';
-        } else if (ov.type === 'substitute') {
-          slotItem.isSubstituted = true;
-          const sub = ov.newSlot || {};
-          slotItem.substituteTeacher = sub.teacherName || sub.teacher || ov.substituteTeacher?.name || 'Substitute';
-          slotItem.teacher = slotItem.substituteTeacher;
-          slotItem.note = ov.reason || `Substitute: ${slotItem.substituteTeacher}`;
-        } else if (ov.type === 'room_change') {
-          slotItem.isRoomChanged = true;
-          const roomVal = ov.newSlot?.room || ov.newSlot?.hallNo || ov.reason || '';
-          if (roomVal) slotItem.room = roomVal;
-          slotItem.note = `Room moved to ${slotItem.room}`;
-        }
-      }
-
-      todaySchedule.push(slotItem);
-    });
 
     // Ongoing Current Slot & Upcoming Slot
     let currentSlot = null;
@@ -658,6 +453,12 @@ router.get('/timetable', authMiddleware, checkMaintenance, async (req, res) => {
       }
     }
 
+    let timetableNotice = null;
+    try {
+      const resolvedTt = await getTimetable(cls._id, nowP.dateStr);
+      timetableNotice = resolvedTt?.notice || null;
+    } catch (_) {}
+
     return res.json({
       ok: true,
       data: {
@@ -672,6 +473,7 @@ router.get('/timetable', authMiddleware, checkMaintenance, async (req, res) => {
           periods: periodsInfo
         },
         slots: allSlots,
+        notice: timetableNotice,
         todaySchedule,
         currentSlot,
         nextSlot,
@@ -692,119 +494,52 @@ router.get('/timetable', authMiddleware, checkMaintenance, async (req, res) => {
   }
 });
 
-// POST /api/student/self-absent — Self-mark absent for specified periods on a date
-router.post('/self-absent', authMiddleware, checkMaintenance, async (req, res) => {
+// GET /api/student/dashboard — today's classes (merged blocks with live status), next class, tiles
+router.get('/dashboard', authMiddleware, checkMaintenance, validate(S['GET /dashboard']), async (req, res) => {
   try {
-    if (req.user.role !== 'student') {
-      return res.status(403).json({ error: 'Students only' });
-    }
-
-    const { date, periods, reason } = req.body;
-    const nowP = await nowParts();
-    const todayStr = nowP.dateStr;
-    const targetDate = String(date || todayStr).trim();
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-      return res.status(400).json({ error: 'Invalid date format (YYYY-MM-DD required)' });
-    }
-    if (targetDate < todayStr) {
-      return res.status(400).json({ error: 'Cannot mark self-absence for past dates' });
-    }
-
-    if (!Array.isArray(periods) || periods.length === 0) {
-      return res.status(400).json({ error: 'Please select at least one period to mark absent' });
-    }
-    const cleanPeriods = periods
-      .map(p => Number(p))
-      .filter(p => !isNaN(p) && p >= 1 && p <= 9);
-
-    if (cleanPeriods.length === 0) {
-      return res.status(400).json({ error: 'Invalid periods selected' });
-    }
-
-    let student = null;
-    if (req.user.trackId) student = await M.Student.findOne({ trackId: req.user.trackId }).lean();
-    if (!student && req.user._id) student = await M.Student.findById(req.user._id).lean();
-    if (!student && req.user.username) student = await M.Student.findOne({ username: req.user.username }).lean();
-    if (!student) {
-      return res.status(404).json({ error: 'Student record not found' });
-    }
-
-    let cls = null;
-    if (student.classId) cls = await M.Class.findById(student.classId).lean();
-    if (!cls && student.class) cls = await M.Class.findOne({ name: student.class }).lean();
-
-    const cleanReason = String(reason || 'Self-declared period absence').trim();
-
-    // Check if an existing approved self-absence record exists for this date
-    let existing = await M.LeaveRequest.findOne({
-      studentId: student._id,
-      dates: targetDate,
-      leaveType: 'Self-Declared Absence',
-      status: 'Approved'
-    });
-
-    if (existing) {
-      const mergedPeriods = Array.from(new Set([...(existing.periods || []), ...cleanPeriods])).sort((a, b) => a - b);
-      existing.periods = mergedPeriods;
-      existing.reason = cleanReason || existing.reason;
-      existing.daysCount = Math.round((mergedPeriods.length / 8) * 100) / 100 || 0.125;
-      await existing.save();
-
-      return res.json({
-        ok: true,
-        message: `Self-absence updated for Period(s) ${mergedPeriods.join(', ')} on ${targetDate}.`,
-        data: existing
-      });
-    }
-
-    const { generateNumericCode } = require('../utils/codeGenerator');
-    const reqId = `SA-${targetDate.replace(/-/g, '')}-${generateNumericCode(4)}`;
-    const newRecord = await M.LeaveRequest.create({
-      requestId: reqId,
-      studentId: student._id,
-      studentTrackId: student.trackId,
-      studentName: student.fullName || student.name || req.user.name,
-      studentRegNo: student.registerNo || student.regNo || '',
-      classId: student.classId || cls?._id,
-      className: student.class || cls?.name || 'Class',
-      deptId: student.deptId || cls?.deptId,
-      deptName: student.department || cls?.deptName || '',
-      category: 'Permission',
-      leaveCategory: 'Personal',
-      leaveType: 'Self-Declared Absence',
-      slot: 'Custom Periods',
-      coverage: 'periods',
-      periods: cleanPeriods.sort((a, b) => a - b),
-      fromDate: targetDate,
-      toDate: targetDate,
-      dates: [targetDate],
-      daysCount: Math.round((cleanPeriods.length / 8) * 100) / 100 || 0.125,
-      reason: cleanReason,
-      status: 'Approved',
-      advisorStatus: 'Approved',
-      advisorRemarks: 'Self-declared period absence',
-      hodStatus: 'Approved',
-      hodRemarks: 'Self-declared period absence',
-      reviewedBy: student.fullName || req.user.name,
-      reviewedAt: new Date(),
-      reviewRemarks: 'Self-declared by student via portal',
-      filedByAdvisor: false
-    });
-
-    return res.json({
-      ok: true,
-      message: `Successfully marked self-absent for Period(s) ${cleanPeriods.join(', ')} on ${targetDate}.`,
-      data: newRecord
-    });
+    if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
+    const out = await getDashboard(req.user, await nowParts());
+    if (out.error) return res.status(out.error.status).json({ error: out.error.message });
+    return res.json({ ok: true, data: out.data });
   } catch (err) {
-    console.error('[Self-Absent Error]:', err);
-    return res.status(500).json({ error: 'Failed to record self-absence' });
+    return sendError(res, err, 500, 'Failed to load the dashboard');
   }
 });
 
+// GET /api/student/attendance/summary — per-day summary of the academic year; the tiles are derived from the same days
+router.get('/attendance/summary', authMiddleware, checkMaintenance, validate(S['GET /attendance/summary']), async (req, res) => {
+  try {
+    if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
+    const out = await getAttendanceSummary(req.user, await nowParts());
+    if (out.error) return res.status(out.error.status).json({ error: out.error.message });
+    return res.json({ ok: true, data: out.data });
+  } catch (err) {
+    return sendError(res, err, 500, 'Failed to load the attendance summary');
+  }
+});
+
+// POST /api/student/self-absent — mark yourself absent for periods of TODAY that have not started.
+// Rules (today only, before each period starts, own timetable, no overlap with leave/OD, idempotent) live in
+// services/studentPortal/selfAbsent.js and are enforced here, not in the browser.
+router.post('/self-absent', authMiddleware, checkMaintenance, validate(S['POST /self-absent']), attendanceUpdateLimiter, async (req, res) => {
+  try {
+    if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
+    const out = await createSelfAbsent(req.user, req.body || {}, await nowParts(), { warn: console.warn });
+    if (out.error) return res.status(out.status || 400).json({ error: out.error });
+    if (out.audit) {
+      logAction(req.user.trackId || String(req.user._id), req.user.fullName || req.user.name || 'Student', 'student',
+        'student.selfAbsent.mark', 'Self-absent for period(s) ' + out.audit.periods.join(', ') + (out.audit.reason ? ' (' + out.audit.reason + ')' : ''),
+        'attendance', 'info', req.ip, req.user.sessionId, { req });
+    }
+    return res.status(out.status || 200).json({ ok: true, message: out.message, data: out.data });
+  } catch (err) {
+    return sendError(res, err, 500, 'Failed to record self-absence');
+  }
+});
+
+
 // GET /api/student/self-absent — List self-absence records for a date
-router.get('/self-absent', authMiddleware, checkMaintenance, async (req, res) => {
+router.get('/self-absent', authMiddleware, checkMaintenance, validate(S['GET /self-absent']), async (req, res) => {
   try {
     if (req.user.role !== 'student') {
       return res.status(403).json({ error: 'Students only' });
@@ -828,38 +563,25 @@ router.get('/self-absent', authMiddleware, checkMaintenance, async (req, res) =>
   }
 });
 
-// DELETE /api/student/self-absent/:id — Revoke a self-absence declaration
-router.delete('/self-absent/:id', authMiddleware, checkMaintenance, async (req, res) => {
+// DELETE /api/student/self-absent/:id[?periods=3,4] — undo a self-absence, only for periods that have not started
+router.delete('/self-absent/:id', authMiddleware, checkMaintenance, validate(S['DELETE /self-absent/:id']), attendanceUpdateLimiter, async (req, res) => {
   try {
-    if (req.user.role !== 'student') {
-      return res.status(403).json({ error: 'Students only' });
+    if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
+    const raw = req.query.periods;
+    const requested = raw == null || raw === '' ? [] : String(raw).split(',').map(s => s.trim()).filter(Boolean);
+    const out = await undoSelfAbsent(req.user, req.params.id, requested, await nowParts(), { warn: console.warn });
+    if (out.error) return res.status(out.status || 400).json({ error: out.error });
+    if (out.audit) {
+      logAction(req.user.trackId || String(req.user._id), req.user.fullName || req.user.name || 'Student', 'student',
+        'student.selfAbsent.undo', 'Removed self-absent for period(s) ' + out.audit.periods.join(', '),
+        'attendance', 'info', req.ip, req.user.sessionId, { req });
     }
-
-    const { id } = req.params;
-    let student = null;
-    if (req.user.trackId) student = await M.Student.findOne({ trackId: req.user.trackId }).lean();
-    if (!student && req.user._id) student = await M.Student.findById(req.user._id).lean();
-
-    const record = await M.LeaveRequest.findOne({
-      _id: id,
-      studentId: student?._id,
-      leaveType: 'Self-Declared Absence'
-    });
-
-    if (!record) {
-      return res.status(404).json({ error: 'Self-absence record not found' });
-    }
-
-    await M.LeaveRequest.deleteOne({ _id: id });
-    return res.json({
-      ok: true,
-      message: 'Self-absence declaration removed.'
-    });
+    return res.status(out.status || 200).json({ ok: true, message: out.message, data: out.data });
   } catch (err) {
-    console.error('[Delete Self-Absent Error]:', err);
-    return res.status(500).json({ error: 'Failed to remove self-absence' });
+    return sendError(res, err, 500, 'Failed to remove self-absence');
   }
 });
+
 
 module.exports = router;
 

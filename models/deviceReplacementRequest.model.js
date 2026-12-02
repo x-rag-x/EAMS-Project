@@ -11,7 +11,7 @@ const DeviceReplacementRequestSchema = new mongoose.Schema({
     required: true,
     unique: true,
     trim: true,
-    uppercase: true
+    uppercase: true, maxlength: 64
   },
   studentId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -23,7 +23,7 @@ const DeviceReplacementRequestSchema = new mongoose.Schema({
     type: String,
     required: true,
     trim: true,
-    index: true
+    index: true, maxlength: 64
   },
   deptId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -41,40 +41,40 @@ const DeviceReplacementRequestSchema = new mongoose.Schema({
     type: String,
     enum: ['replacement', 'outside_window'],
     default: 'replacement',
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   reason: {
     type: String,
     enum: ['lost', 'repaired', 'reset', 'new_phone', 'outside_window', 'other'],
-    default: 'new_phone'
+    default: 'new_phone', maxlength: 500, trim: true
   },
   note: {
     type: String,
     trim: true,
-    default: ''
+    default: '', maxlength: 2000
   },
   status: {
     type: String,
     enum: ['PENDING_ADVISOR', 'FORWARDED_TO_ADMIN', 'APPROVED', 'REJECTED'],
     default: 'PENDING_ADVISOR',
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   reviewedByAdvisor: {
-    trackId: { type: String, default: '' },
-    name: { type: String, default: '' },
+    trackId: { type: String, default: '', maxlength: 64, trim: true },
+    name: { type: String, default: '', maxlength: 120, trim: true },
     at: { type: Date, default: null },
-    note: { type: String, default: '' }
+    note: { type: String, default: '', maxlength: 2000, trim: true }
   },
   reviewedByAdmin: {
-    trackId: { type: String, default: '' },
-    name: { type: String, default: '' },
+    trackId: { type: String, default: '', maxlength: 64, trim: true },
+    name: { type: String, default: '', maxlength: 120, trim: true },
     at: { type: Date, default: null },
-    note: { type: String, default: '' }
+    note: { type: String, default: '', maxlength: 2000, trim: true }
   },
   ticketId: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 64
   }
 }, {
   timestamps: true

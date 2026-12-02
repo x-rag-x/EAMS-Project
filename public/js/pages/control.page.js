@@ -12,38 +12,35 @@ var PAGE_NAMES = [
   "broadcasts",
   "data",
   "backup",
+  "archive",
   "recycle-bin",
   "undo",
   "maintenance",
 ];
 
-// Guard
-(function () {
+// Guard & Initial Route Boot (runs on DOMContentLoaded so _ugState, control.roster.js, and control.registry.js are initialized)
+document.addEventListener('DOMContentLoaded', function () {
   currentUser = getUser();
   if (!currentUser) return;
   applyControlTabRestrictions();
   refreshExportCount();
   updateRecycleBadge();
 
-  var urlParams = new URLSearchParams(window.location.search);
+  var urlParams = window.MusterRoute.legacyParams();
   var tabParam = urlParams.get('tab') || urlParams.get('page');
-  if (tabParam && PAGE_NAMES.indexOf(tabParam) !== -1) {
+  if (window.PageRoutes) {
+    window.PageRoutes.start(); // URL plan 7e: the address picks the tab (/control/users)
+  } else if (tabParam && PAGE_NAMES.indexOf(tabParam) !== -1) {
     nav(tabParam);
   } else {
     nav('overview');
   }
-})();
+});
 
 function applyControlTabRestrictions() {
-  var backBtn = document.querySelector('.sb-back-btn');
-  if (backBtn) {
-    var isAdm = typeof isAdminUser === 'function' ? isAdminUser(currentUser) : (currentUser && (['admin', 'sudo'].includes(currentUser.role) || Boolean(currentUser.isAdmin)));
-    if (currentUser && (currentUser.role === 'teacher' || isAdm)) {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Hub';
-    } else {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Dashboard';
-    }
-  }
+  // Archive is for Sudo Admins; the server refuses everyone else whatever the sidebar shows.
+  var archive = document.getElementById('sb-nav-archive');
+  if (archive) archive.hidden = !(typeof isSudoAdmin === 'function' && isSudoAdmin(currentUser));
 }
 
 // Clock
@@ -66,7 +63,7 @@ function nav(page) {
   if (PAGE_NAMES.indexOf(page) === -1) page = 'overview';
 
   if (window.history && window.history.replaceState) {
-    var url = new URL(window.location);
+    var url = window.MusterRoute.legacyUrl();
     url.searchParams.set('tab', page);
     if (page !== 'roster' && page !== 'registry') {
       url.searchParams.delete('classId');
@@ -74,9 +71,10 @@ function nav(page) {
       url.searchParams.delete('period');
       url.searchParams.delete('from');
       url.searchParams.delete('to');
-      url.searchParams.delete('view');
+      if (page !== 'archive') url.searchParams.delete('view');
     }
-    window.history.replaceState(null, '', url);
+    if (page !== 'archive') ['batch', 'step', 'a', 'vtab', 'class'].forEach(function (k) { url.searchParams.delete(k); });
+    window.MusterRouter.legacy(url); // URL plan 7e-7f: a tab change is a new history entry
   }
 
   document.querySelectorAll(".pg").forEach(function (el) {
@@ -120,6 +118,7 @@ function nav(page) {
   }
   if (page === "data") refreshExportCount();
   if (page === "backup") loadBackupPage();
+  if (page === "archive" && typeof archiveInit === 'function') archiveInit();
   if (page === "recycle-bin" || page === "undo") loadRecycleBinPage();
   if (page === "maintenance") loadMaintenance();
 }
@@ -2904,6 +2903,24 @@ function onUGStuBatchChange() {
   updateUGStuClassList();
 }
 
+function onUGStuCourseTypeChange(selectedBranch) {
+  var ctEl = document.getElementById("ug-e-stu-course-type");
+  var brEl = document.getElementById("ug-e-stu-branch");
+  if (!brEl) return;
+  var ct = ctEl ? ctEl.value : "";
+  var opts = ct === "UG" ? ["B.E", "B.TECH"] : ct === "PG" ? ["M.E", "M.TECH"] : ["B.E", "B.TECH", "M.E", "M.TECH"];
+  var target = selectedBranch !== undefined ? selectedBranch : brEl.value;
+  var matched = opts.find(function (o) { return o.toLowerCase() === String(target || "").trim().toLowerCase(); }) || "";
+  if (target && !matched && target !== "None") {
+    opts = opts.concat([target]);
+    matched = target;
+  }
+  brEl.innerHTML = '<option value="">— Select —</option>' + opts.map(function (o) {
+    return '<option value="' + escapeHtml(o) + '"' + (o === matched ? ' selected' : '') + '>' + escapeHtml(o) + '</option>';
+  }).join("");
+  brEl.value = matched;
+}
+
 function onUGStuDeptChange() {
   var deptSelect = document.getElementById("ug-e-stu-dept");
   var val = deptSelect ? deptSelect.value : "";
@@ -2912,19 +2929,13 @@ function onUGStuDeptChange() {
     return d.code === val || d.name === val || d._id === val || (d.code && d.code.toLowerCase() === val.toLowerCase());
   });
 
-  var ctEl = document.getElementById("ug-e-stu-course-type");
-  var brEl = document.getElementById("ug-e-stu-branch");
   var dIdEl = document.getElementById("ug-e-deptid");
   var dCodeEl = document.getElementById("ug-e-deptcode");
 
   if (dept) {
-    if (ctEl) ctEl.value = dept.courseType || "UG";
-    if (brEl) brEl.value = dept.branch || dept.code || "";
     if (dIdEl) dIdEl.value = dept._id || "";
     if (dCodeEl) dCodeEl.value = dept.code || "";
   } else {
-    if (ctEl) ctEl.value = "UG";
-    if (brEl) brEl.value = "";
     if (dIdEl) dIdEl.value = "";
     if (dCodeEl) dCodeEl.value = "";
   }
@@ -3601,8 +3612,8 @@ function openUGEdit(id) {
     document.getElementById("ug-e-stu-regno").value = user.registerNo || "";
     document.getElementById("ug-e-stu-trackid").value = user.trackId || user.studentTrackId || user.registerNo || "";
     document.getElementById("ug-e-stu-dept").value = user.department || "";
-    document.getElementById("ug-e-stu-course-type").value = user.courseType || "UG";
-    document.getElementById("ug-e-stu-branch").value = user.branch || "";
+    document.getElementById("ug-e-stu-course-type").value = (user.courseType && user.courseType !== "None") ? user.courseType : "";
+    onUGStuCourseTypeChange(user.branch || "");
 
     var acYear = user.academicYear || user.admissionYear || "";
     if (acYear && !acYear.includes("-")) {
@@ -4158,7 +4169,7 @@ function confirmClearStorage() {
   if (clearedToken) {
     showToast("Session cleared — logging out");
     setTimeout(function () {
-      window.location.href = "index.html";
+      window.location.href = "/index.html";
     }, 600);
   } else {
     showToast("Cleared " + checked.length + " item(s)");
@@ -4167,6 +4178,12 @@ function confirmClearStorage() {
 function openAttendanceDateModal() {
   openModal("m-attendance-date");
 }
+async function requestDestructivePassword() {
+  var pw = window.prompt("Enter your delete/admin password to authorize this destructive action:");
+  if (!pw || !pw.trim()) return null;
+  return pw.trim();
+}
+
 async function confirmAttendanceDelete(mode) {
   var tok = getToken();
 
@@ -4179,10 +4196,16 @@ async function confirmAttendanceDelete(mode) {
       { danger: true, confirmText: "Delete All Records" }
     );
     if (!ok) return;
+    var pwAll = await requestDestructivePassword();
+    if (!pwAll) return;
 
     fetch("/api/attendance/all", {
       method: "DELETE",
-      headers: { Authorization: "Bearer " + tok },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + tok,
+        "X-Delete-Password": pwAll,
+      },
     })
       .then(function (r) {
         if (r.ok) {
@@ -4215,6 +4238,8 @@ async function confirmAttendanceDelete(mode) {
       { danger: true, confirmText: "Clear Range" }
     );
     if (!okRange) return;
+    var pwRange = await requestDestructivePassword();
+    if (!pwRange) return;
 
     fetch("/api/attendance/clear", {
       method: "DELETE",
@@ -4222,7 +4247,7 @@ async function confirmAttendanceDelete(mode) {
         "Content-Type": "application/json",
         Authorization: "Bearer " + tok,
       },
-      body: JSON.stringify({ from: from, to: to }),
+      body: JSON.stringify({ from: from, to: to, password: pwRange }),
     })
       .then(function (r) {
         if (r.ok) {
@@ -4359,7 +4384,6 @@ function formatEta(ms) {
 
   setTimeout(function () {
     setLoaderMsg(1, 'Loading System Services & Health…');
-    nav('overview');
   }, 300);
 
   setTimeout(function () {
@@ -4413,6 +4437,9 @@ async function confirmDeleteAdder() {
   );
   if (!ok) return;
 
+  var pw = await requestDestructivePassword();
+  if (!pw) return;
+
   var tok = getToken();
 
   fetch("/api/system/delete-adder", {
@@ -4423,7 +4450,7 @@ async function confirmDeleteAdder() {
       Authorization: "Bearer " + tok,
     },
 
-    body: JSON.stringify({ collections: selected }),
+    body: JSON.stringify({ collections: selected, password: pw }),
   })
     .then(function (r) {
       return r.json();
@@ -4451,12 +4478,7 @@ function toggleClearAll(el) {
 
 // Navigation helpers
 function goBack() {
-  var isAdm = typeof isAdminUser === 'function' ? isAdminUser(currentUser) : (currentUser && (['admin', 'sudo'].includes(currentUser.role) || Boolean(currentUser.isAdmin)));
-  if (currentUser && (currentUser.role === 'teacher' || isAdm)) {
-    window.location.href = "selector.html";
-  } else {
-    window.location.href = "admin.html";
-  }
+  if (window.MusterSidebar) window.MusterSidebar.goHome();
 }
 
 //  BROADCASTS & LIVE ANNOUNCEMENTS
@@ -4498,12 +4520,15 @@ function loadActiveBroadcastStatus() {
         banner.style.display = 'flex';
         if (textEl) textEl.textContent = bcast.systemBannerMessage;
         var lvl = bcast.systemBannerLevel || 'info';
-        if (titleEl) titleEl.textContent = 'Active Banner (' + lvl.toUpperCase() + ')';
+        var bMeta = (typeof MusterBroadcast !== 'undefined')
+          ? MusterBroadcast.getMeta(bcast.systemBannerCategory, lvl)
+          : { badge: 'ANNOUNCEMENT', icon: 'bullhorn' };
+        if (titleEl) titleEl.textContent = 'Active Banner · ' + bMeta.badge + ' (' + lvl.toUpperCase() + ')';
         if (iconEl) {
           if (lvl === 'warning') iconEl.innerHTML = '<re-icon icon="alert-triangle"></re-icon>';
           else if (lvl === 'urgent') iconEl.innerHTML = '<re-icon icon="siren"></re-icon>';
           else if (lvl === 'success') iconEl.innerHTML = '<re-icon icon="check-circle"></re-icon>';
-          else iconEl.innerHTML = '<re-icon icon="bullhorn"></re-icon>';
+          else iconEl.innerHTML = '<re-icon icon="' + bMeta.icon + '"></re-icon>';
         }
       } else {
         banner.style.display = 'none';
@@ -4533,6 +4558,8 @@ function sendBroadcast() {
     return;
   }
 
+  var categoryEl = document.getElementById('bc-category');
+  var category = categoryEl ? categoryEl.value : 'announcement';
   var level = document.getElementById('bc-level').value;
   var duration = parseInt(document.getElementById('bc-duration').value, 10) || 10;
   var sendBtn = document.getElementById('bc-send-btn');
@@ -4543,6 +4570,7 @@ function sendBroadcast() {
 
   var payload = {
     message: msg,
+    category: category,
     level: level,
     targetRoles: targetRoles,
     isForcedAll: isForcedAll,
@@ -4631,11 +4659,16 @@ function loadBroadcastHistory() {
     .then(function (r) { return r.json(); })
     .then(function (list) {
       if (!Array.isArray(list) || list.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:30px;color:var(--tmu);"><re-icon icon="inbox"></re-icon> No broadcasts dispatched yet.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:30px;color:var(--tmu);"><re-icon icon="inbox"></re-icon> No broadcasts dispatched yet.</td></tr>';
         return;
       }
 
       var html = list.map(function (item) {
+        var bMeta = (typeof MusterBroadcast !== 'undefined')
+          ? MusterBroadcast.getMeta(item.category, item.level)
+          : { badge: 'ANNOUNCEMENT', icon: 'bullhorn', softBg: '#fef3c7', softText: '#92400e', softBorder: '#fde68a' };
+        var catBadge = '<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;font-size:10.5px;font-weight:700;letter-spacing:0.4px;background:' + bMeta.softBg + ';color:' + bMeta.softText + ';border:1px solid ' + bMeta.softBorder + ';white-space:nowrap;"><re-icon icon="' + bMeta.icon + '" size="12"></re-icon> ' + escapeHtml(bMeta.badge) + '</span>';
+
         var lvlBadge = '<span style="padding:2px 8px;border-radius:6px;font-size:10.5px;font-weight:700;font-family:\'JetBrains Mono\',monospace;';
         if (item.level === 'urgent') lvlBadge += 'background:#fef2f2;color:#dc2626;"><re-icon icon="siren"></re-icon> URGENT</span>';
         else if (item.level === 'warning') lvlBadge += 'background:#fffbeb;color:#d97706;"><re-icon icon="alert-triangle"></re-icon> WARN</span>';
@@ -4643,7 +4676,10 @@ function loadBroadcastHistory() {
         else if (item.level === 'message') lvlBadge += 'background:#f5f3ff;color:#7c3aed;"><re-icon icon="message-square"></re-icon> INBOX</span>';
         else lvlBadge += 'background:#eff6ff;color:#2563eb;"><re-icon icon="info-circle"></re-icon> INFO</span>';
 
-        var audienceStr = (item.isForcedAll || (item.targetRoles && item.targetRoles.includes('all'))) ? '<re-icon icon="globe"></re-icon> All Users' : (item.targetRoles || []).join(', ');
+        var isAllAudience = !!(item.isForcedAll || (item.targetRoles && item.targetRoles.includes('all')));
+        var audienceHtml = isAllAudience
+          ? '<span style="display:inline-flex;align-items:center;gap:5px;"><re-icon icon="globe" size="13"></re-icon> All Users</span>'
+          : escapeHtml((item.targetRoles || []).join(', '));
         var sentStr = '<span style="color:#16a34a;font-weight:600;">' + (item.sentCount || 0) + ' sent</span>';
         if (item.failedCount > 0) sentStr += ' / <span style="color:#dc2626;font-weight:600;">' + item.failedCount + ' fail</span>';
 
@@ -4653,9 +4689,10 @@ function loadBroadcastHistory() {
         });
 
         return '<tr style="border-bottom:1px solid var(--brl);">' +
+          '<td style="padding:10px 14px;">' + catBadge + '</td>' +
           '<td style="padding:10px 14px;">' + lvlBadge + '</td>' +
           '<td style="padding:10px 14px;max-width:320px;font-size:12.5px;color:var(--td);word-break:break-word;">' + escapeHtml(item.message) + '</td>' +
-          '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);">' + escapeHtml(audienceStr) + '</td>' +
+          '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);">' + audienceHtml + '</td>' +
           '<td style="padding:10px 14px;font-size:12px;">' + sentStr + '</td>' +
           '<td style="padding:10px 14px;font-size:12px;color:var(--td);">' + escapeHtml(authorName) + '</td>' +
           '<td style="padding:10px 14px;font-size:11px;font-family:\'JetBrains Mono\',monospace;color:var(--tmu);">' + escapeHtml(timeStr) + '</td>' +
@@ -4665,6 +4702,6 @@ function loadBroadcastHistory() {
       tbody.innerHTML = html;
     })
     .catch(function (err) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:30px;color:#dc2626;"><re-icon icon="x-circle"></re-icon> Error loading history: ' + escapeHtml(err.message || '') + '</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:30px;color:#dc2626;"><re-icon icon="x-circle"></re-icon> Error loading history: ' + escapeHtml(err.message || '') + '</td></tr>';
     });
 }

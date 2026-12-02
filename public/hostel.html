@@ -4,69 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Muster · Hostel Management Portal</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=DM+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <script src="js/core/escape.js"></script>
-  <script src="js/core/icons.js"></script>
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/hostel.css">
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/router.shared.js"></script>
+  <script src="/js/core/escape.js"></script>
+  <script src="/js/core/icons.js"></script>
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/hostel.css">
   
   <script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js" integrity="sha256-GK45n4EYK8nekW6cd7GV3yDMWNby1VpisIWimfG/F4A=" crossorigin=""></script>
-  <script>
-    (function() {
-      try {
-        var token = sessionStorage.getItem('token') || sessionStorage.getItem('eams_token');
-        var user = null;
-        try { user = JSON.parse(sessionStorage.getItem('user') || sessionStorage.getItem('eams_user')); } catch (e) {}
-        var isWarden = user && (
-          user.isSudoAdmin === true ||
-          ['admin', 'sudo'].includes(user.role) ||
-          (user.access && (user.access.level === 'sudo' || (Array.isArray(user.access.pages) && user.access.pages.includes('hostel')))) ||
-          user.isAdmin === true ||
-          (Array.isArray(user.specials) && user.specials.some(function(s) { return s && (s.option === 'isWarden' || s.option === 'isAdmin'); })) ||
-          (typeof user.designation === 'string' && /warden/i.test(user.designation))
-        );
-        if (!token || !isWarden) {
-          var ret = encodeURIComponent('hostel.html');
-          window.location.replace('index.html?returnUrl=' + ret);
-          return;
-        }
-
-        // Verify portal access status via public settings
-        fetch('/api/settings/public')
-          .then(function(r) { return r.json(); })
-          .then(function(pub) {
-            var isSudo = user && (user.isSudoAdmin === true || user.role === 'sudo' || (user.access && user.access.level === 'sudo'));
-            if (!isSudo && pub && pub.pages) {
-              var pState = pub.pages.pageHostel || 'enabled';
-              if (pState === 'hidden') {
-                window.location.replace('selector.html');
-              } else if (pState === 'disabled') {
-                var showLockout = function() {
-                  var loader = document.getElementById('page-loader');
-                  if (loader) loader.style.display = 'none';
-                  document.body.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#06101e;color:#e2e8f0;font-family:sans-serif;text-align:center;padding:24px;">'
-                    + '<div style="width:64px;height:64px;border-radius:50%;background:rgba(239,68,68,0.15);color:#ef4444;display:flex;align-items:center;justify-content:center;font-size:30px;margin-bottom:20px;"><re-icon icon="lock" size="32"></re-icon></div>'
-                    + '<h1 style="font-size:24px;font-weight:700;margin-bottom:8px;">Hostel Portal Disabled</h1>'
-                    + '<p style="color:#94a3b8;max-width:480px;line-height:1.6;font-size:14px;margin-bottom:24px;">The Hostel Management Portal is currently locked by system administrator for scheduled maintenance or administrative review.</p>'
-                    + '<a href="selector.html" style="background:#0d9488;color:#fff;padding:10px 22px;border-radius:10px;text-decoration:none;font-weight:600;font-size:13.5px;box-shadow:0 4px 14px rgba(13,148,136,0.3);">Back to Workspace Selector</a>'
-                    + '</div>';
-                  if (typeof reIconReplace === 'function') reIconReplace();
-                };
-                if (document.readyState === 'loading') {
-                  document.addEventListener('DOMContentLoaded', showLockout);
-                } else {
-                  showLockout();
-                }
-              }
-            }
-          })
-          .catch(function(e) { console.warn('[Hostel Public Settings Check]:', e); });
-      } catch (e) {}
-    })();
-  </script>
+  <script src="/js/pages/hostel.gate.js"></script>
 </head>
 <body>
 
@@ -96,7 +46,7 @@
         <button type="button" class="btn-pri" id="show-lobby-qr-btn" style="display:none;background:#16a34a;border-color:#16a34a;"><re-icon icon="monitor" size="14"></re-icon> Lobby QR Screen</button>
         <button type="button" class="btn-out" id="close-rollcall-btn" style="display:none;color:#dc2626;border-color:#dc2626;"><re-icon icon="pause" size="14"></re-icon> Close & Spot Check</button>
         <button type="button" class="btn-pri" id="verify-rollcall-btn" style="display:none;background:#0d9488;border-color:#0d9488;"><re-icon icon="check-circle" size="14"></re-icon> Finalize Verification</button>
-        <a href="admin.html" class="btn-out" style="text-decoration:none;">Dashboard</a>
+        <a href="/admin" class="btn-out" style="text-decoration:none;">Dashboard</a>
       </div>
     </header>
 
@@ -270,11 +220,13 @@
   </div>
 
   
-  <script src="js/core/session.js"></script>
-  <script src="js/core/api.js"></script>
-  <script src="js/core/toast.js"></script>
-  <script src="js/core/modal.js"></script>
-  <script src="js/core/popup.js"></script>
-  <script src="js/pages/hostel.page.js"></script>
+  <script src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/fieldRules.js"></script>
+  <script src="/js/core/api.js"></script>
+  <script src="/js/core/toast.js"></script>
+  <script src="/js/core/modal.js"></script>
+  <script src="/js/core/popup.js"></script>
+  <script src="/js/pages/pages.routes.js"></script>
+  <script src="/js/pages/hostel.page.js"></script>
 </body>
 </html>

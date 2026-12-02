@@ -31,7 +31,11 @@ const ALLOWED_KEYS = [
   'user',
   'token',
   'eams_token',
-  'muster_token'
+  'muster_token',
+  'eams_return_url',
+  'muster_return_url',
+  'eams_verify_return',
+  'muster_verify_return'
 ];
 
 const MAX_BASELINE_COUNT = 14;

@@ -4,48 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Muster · Timetable</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=DM+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/base.css?v=2.5.6">
-  <link rel="stylesheet" href="css/timetable.tokens.css?v=1.0.0">
-  <link rel="stylesheet" href="css/timetable.css?v=2.6.2">
-  <link rel="stylesheet" href="css/timetable.mobile.css?v=1.0.0">
-  <link rel="stylesheet" href="css/timetableScratchpad.css?v=1.0.0">
-  <link rel="preload" href="js/pages/timetable.page.js?v=2.5.8" as="script">
-  <link rel="preload" href="js/core/icons.js?v=2.6.2" as="script">
-  <script defer src="js/core/escape.js"></script>
-  <script defer src="js/core/icons.js?v=2.6.2"></script>
-  <script>
-    (function() {
-      try {
-        var token = sessionStorage.getItem('token') || sessionStorage.getItem('eams_token');
-        var user = null;
-        try { user = JSON.parse(sessionStorage.getItem('user') || sessionStorage.getItem('eams_user')); } catch (e) {}
-        var canAccess = user && (
-          user.isSudoAdmin === true ||
-          user.isSuperAdmin === true ||
-          user.isSubAdmin === true ||
-          user.isAdmin === true ||
-          ['sudoAdmin', 'superAdmin', 'subAdmin', 'admin'].includes(user.accessRole) ||
-          user.role === 'admin' ||
-          user.role === 'sudo' ||
-          user.isTimeTableCoordinator === true ||
-          user.isHod === true ||
-          user.isPrincipal === true ||
-          (user.pages && Boolean(user.pages.timetable)) ||
-          (user.access && (user.access.level === 'full' || user.access.level === 'sudo' || (Array.isArray(user.access.pages) && user.access.pages.includes('timetable')) || (user.access.pages && user.access.pages.timetable))) ||
-          (Array.isArray(user.pageRights) && user.pageRights.some(function(p) { return p && p.enabled !== false && (p.page === '*' || p.page === 'timetable'); })) ||
-          (Array.isArray(user.specials) && user.specials.some(function(s) { return s && (s.option === 'isAdmin' || s.option === 'isHod' || s.option === 'isTimeTableCoordinator'); }))
-        );
-        if (!token || !canAccess) {
-          var ret = encodeURIComponent((window.location.pathname.split('/').pop() || 'timetable.html') + window.location.search);
-          window.location.replace('index.html?returnUrl=' + ret + '&verify=true');
-        }
-      } catch (e) {}
-    })();
-  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/timetable.tokens.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/timetable.css?v=3.1.0-ws1">
+  <link rel="stylesheet" href="/css/timetable.mobile.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/timetableScratchpad.css?v=2.7.0-p7-1">
+  <link rel="stylesheet" href="/css/ttViews.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/timetableAutogen.css?v=2.0.0">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.1.0-sb4">
+  <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
+  <link rel="preload" href="/js/pages/timetable.page.js?v=3.1.0-ws1" as="script">
+  <link rel="preload" href="/js/core/icons.js?v=2.6.2" as="script">
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/router.shared.js"></script>
+  <script defer src="/js/core/escape.js"></script>
+  <script defer src="/js/core/icons.js?v=2.6.2"></script>
+  <script src="/js/pages/timetable.gate.js?v=1.0.0"></script>
 </head>
 <body>
 
@@ -57,7 +35,11 @@
     <div class="ag-icon"><re-icon icon="lock"></re-icon></div>
     <div style="font-size:22px;font-weight:800;color:var(--td)">Access Denied</div>
     <div style="font-size:14px;color:var(--tmu)">You don't have permission to view or manage timetables.</div>
-    <button class="btn-out" onclick="goHome()" style="margin-top:16px;"><re-icon icon="arrow-left"></re-icon> Back to Dashboard</button>
+    <div id="auth-gate-countdown" role="status" aria-live="polite" style="font-size:13px;color:var(--tmu);margin-top:4px;">Redirecting to login page in 5s…</div>
+    <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;justify-content:center;">
+      <button class="btn-pri" id="auth-gate-login-btn" type="button">Go to Login</button>
+      <button class="btn-out" id="auth-gate-home-btn" type="button"><re-icon icon="arrow-left"></re-icon> Back to Dashboard</button>
+    </div>
   </div>
 
   
@@ -82,52 +64,100 @@
   <div class="app-shell" id="app-shell" style="display:none">
     
     
-    <aside class="sb" id="sidebar">
-      <div class="sb-logo">
-        <div class="sb-brand">🌿 Muster</div>
-        <div class="sb-sub">Timetable</div>
-        <span class="badge" id="ws-role">Coordinator</span>
+    <div class="sb-overlay" id="sb-overlay" data-msb-scrim></div>
+    <aside class="sb msb" id="sidebar" aria-label="Sidebar">
+      <div class="msb-head">
+        <div class="msb-brand">
+          <div class="msb-brand-row">
+            <svg class="msb-logo" viewBox="416 584 1215 961" width="34" height="27" aria-hidden="true"><polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"></polygon><polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"></polygon><path d="M576 1108.5H831M576 1300.5H831" fill="none" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"></path><path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <span class="msb-wordmark">Muster</span>
+          </div>
+          <span class="msb-sub">Timetable</span>
+        </div>
+        <span class="msb-railname msb-railname--solo" aria-hidden="true">Muster</span>
       </div>
 
-      <div class="sb-nav" id="main-nav">
-        <div class="sb-section-label">Workspace Views</div>
-        <button class="sb-item" data-view="hub" id="sb-nav-hub"><span class="sbi-ic"><re-icon icon="folder"></re-icon></span>Workspaces Hub</button>
-        <button class="sb-item act" data-view="dashboard"><span class="sbi-ic"><re-icon icon="grid"></re-icon></span>Dashboard</button>
-        <button class="sb-item" data-view="grid"><span class="sbi-ic"><re-icon icon="calendar"></re-icon></span>Timetable Matrix</button>
-        <button class="sb-item" data-view="workload"><span class="sbi-ic"><re-icon icon="users"></re-icon></span>Faculty Workload &amp; Schedule</button>
-        <button class="sb-item" data-view="free"><span class="sbi-ic"><re-icon icon="search"></re-icon></span>Free Slots Finder</button>
-        <button class="sb-item" data-view="rooms"><span class="sbi-ic"><re-icon icon="arrow-door-in"></re-icon></span>Room Allocations</button>
-        <button class="sb-item" data-view="overview"><span class="sbi-ic"><re-icon icon="layout"></re-icon></span>Department Overview</button>
-        <button class="sb-item" data-view="exports"><span class="sbi-ic"><re-icon icon="download"></re-icon></span>Export Center</button>
-        <button class="sb-item" data-view="autogen" id="sb-nav-autogen"><span class="sbi-ic"><re-icon icon="sparkles"></re-icon></span>Auto Gen <span class="sb-badge live" style="margin-left:auto;">Dev</span></button>
+      <nav class="msb-nav" id="main-nav" aria-label="Timetable sections">
+        <div class="msb-track">
+        <span class="msb-pill msb-pill--off" aria-hidden="true"></span>
+        <div class="msb-sec"><span class="msb-sec-text">Workspace Views</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item act msb-item" data-view="dashboard" type="button">
+            <span class="msb-ico"><re-icon icon="grid"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Dashboard</span></span>
+          </button>
+          <button class="sb-item msb-item" data-view="hub" id="sb-nav-hub" type="button">
+            <span class="msb-ico"><re-icon icon="folder"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Workspaces Hub</span></span>
+          </button>
+          <button class="sb-item msb-item" data-view="grid" type="button">
+            <span class="msb-ico"><re-icon icon="calendar"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Timetable Matrix</span></span>
+          </button>
+          <button class="sb-item msb-item" data-view="workload" type="button">
+            <span class="msb-ico"><re-icon icon="users"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Faculty Workload &amp; Schedule</span></span>
+          </button>
+          <button class="sb-item msb-item" data-view="free" type="button">
+            <span class="msb-ico"><re-icon icon="search"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Free Slots Finder</span></span>
+          </button>
+          <button class="sb-item msb-item" data-view="rooms" type="button">
+            <span class="msb-ico"><re-icon icon="arrow-door-in"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Room Allocations</span></span>
+          </button>
+          <button class="sb-item msb-item" data-view="overview" type="button">
+            <span class="msb-ico"><re-icon icon="layout"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Department Overview</span></span>
+          </button>
+          <button class="sb-item msb-item" data-view="exports" type="button">
+            <span class="msb-ico"><re-icon icon="download"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Export Center</span></span>
+          </button>
+          <button class="sb-item msb-item" data-view="autogen" id="sb-nav-autogen" type="button">
+            <span class="msb-ico"><re-icon icon="sparkles"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Auto Gen</span></span>
+            <span class="sb-badge msb-badge live">Dev</span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Management &amp; Audit</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" data-view="subjects" type="button">
+            <span class="msb-ico"><re-icon icon="book-open"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Subjects</span></span>
+          </button>
+          <button class="sb-item msb-item" data-view="approvals" id="sb-nav-approvals" type="button">
+            <span class="msb-ico"><re-icon icon="check-circle"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Conflict &amp; Approvals</span></span>
+            <span class="sb-badge msb-badge alert" id="approval-count"></span>
+          </button>
+          <button class="sb-item msb-item" data-view="history" type="button">
+            <span class="msb-ico"><re-icon icon="history"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Version History</span></span>
+          </button>
+          <button class="sb-item msb-item" data-view="attendance" type="button">
+            <span class="msb-ico"><re-icon icon="trend-up"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Attendance Insights</span></span>
+          </button>
+        </div>
+        </div>
+      </nav>
 
-        <div class="sb-section-label">Management &amp; Audit</div>
-        <button class="sb-item" data-view="subjects"><span class="sbi-ic"><re-icon icon="book-open"></re-icon></span>Subjects</button>
-        <button class="sb-item" data-view="approvals" id="sb-nav-approvals"><span class="sbi-ic"><re-icon icon="check-circle"></re-icon></span>Conflict &amp; Approvals<span class="sb-badge alert" id="approval-count"></span></button>
-        <button class="sb-item" data-view="history"><span class="sbi-ic"><re-icon icon="history"></re-icon></span>Version History</button>
-        <button class="sb-item" data-view="attendance"><span class="sbi-ic"><re-icon icon="trend-up"></re-icon></span>Attendance Insights</button>
-        <button class="sb-item" onclick="window.location.href='rooms.html'"><span class="sbi-ic"><re-icon icon="building2"></re-icon></span>Rooms &amp; Facilities</button>
-      </div>
-
-      <div class="sb-bottom">
-        <div class="sb-user">
-          <div class="sb-uav" id="user-avatar">?</div>
-          <div class="sb-uinfo">
-            <div class="sb-uname" id="user-name">—</div>
-            <div class="sb-urole" id="user-role">—</div>
+      <div class="msb-foot">
+        <div class="msb-prof">
+          <button class="msb-pbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="msb-menu">
+            <span class="msb-av" id="user-avatar">—</span>
+            <span class="msb-pbtn-clip"><span class="msb-pbtn-text"><b class="msb-name" id="user-name">—</b><i class="msb-role sb-urole" id="user-role">—</i></span></span>
+            <svg class="msb-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
+            <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
+            <a class="msb-mi" role="menuitem" href="/home" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
+            <span class="msb-sep" aria-hidden="true"></span>
+            <button class="msb-mi msb-out" type="button" role="menuitem" data-msb="logout"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>Log out</button>
           </div>
         </div>
-
-        <button class="sb-back-btn" onclick="goHome()"><re-icon icon="arrow-left"></re-icon> Back to Dashboard</button>
-        
-        <button class="sb-logout-btn" onclick="doLogout()" title="Logout">
-          <div class="logout-sign">
-            <svg viewBox="0 0 512 512">
-              <path d="M377.9 105.9L500.7 228.7c7.2 7.2 11.3 17.1 11.3 27.3s-4.1 20.1-11.3 27.3L377.9 406.1c-6.4 6.4-15 9.9-24 9.9c-18.7 0-33.9-15.2-33.9-33.9l0-62.1-128 0c-17.7 0-32-14.3-32-32l0-64c0-17.7 14.3-32 32-32l128 0 0-62.1c0-18.7 15.2-33.9 33.9-33.9c9 0 17.6 3.6 24 9.9zM160 96L96 96c-17.7 0-32 14.3-32 32l0 256c0 17.7 14.3 32 32 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-64 0c-53 0-96-43-96-96L0 128C0 75 43 32 96 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32z"></path>
-            </svg>
-          </div>
-          <div class="logout-text">Logout</div>
-        </button>
       </div>
     </aside>
 
@@ -135,6 +165,10 @@
     <main class="mc tt-workspace" data-tt-mode="development">
       <header class="topbar">
         <div class="topbar-left">
+          <button class="msb-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect class="pn-fill" x="3" y="3" width="6" height="18" rx="2"></rect><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18"></path></svg>
+            <span class="msb-tip msb-tip--below" aria-hidden="true">Collapse sidebar</span>
+          </button>
           <h2 class="topbar-view-title" id="crumb-current">Timetable Matrix</h2>
           <div id="envToggleWrapper" class="env-toggle-wrapper" title="Switch workspace between Live Production and Development Drafts">
             <div class="mode-toggle" id="envToggle" role="group" aria-label="Timetable environment selector">
@@ -158,16 +192,10 @@
             <span class="tt-sync-text" id="tt-sync-text">Loading..</span>
             <button type="button" class="tt-force-save-btn" id="tt-topbar-force-save-btn" title="Force push changes directly to database">⚡ Force Save</button>
           </span>
+          <span id="tt-presence-bar" class="tt-presence-bar" style="display:none;"></span>
         </div>
 
         <div class="topbar-right">          
-          <div class="profile-chip" onclick="openUserProfile()" title="My Profile" style="cursor:pointer;">
-            <div class="profile-av" id="topbar-avatar">?</div>
-            <div class="profile-info">
-              <span class="profile-name" id="topbar-name">—</span>
-              <span class="profile-role" id="topbar-role">—</span>
-            </div>
-          </div>
         </div>
       </header>
 
@@ -220,7 +248,8 @@
         <div class="ph-meta" id="print-meta">Official Class Schedule &amp; Allocations</div>
       </div>
 
-      
+      <div id="tt-force-edit-banner-mount"></div>
+
       <section class="page" id="page-content">
         <div class="tt-viewport-container" id="viewport-container"></div>
         <div class="tt-full-page-container" id="tt-full-page-container" style="display:none;"></div>
@@ -438,7 +467,7 @@
             <input type="number" class="fc2" id="tt-subj-block-length" value="1" min="1" max="4" style="width:100%">
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px;">
+        <div id="tt-subj-weekly-load-row" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px;">
           <div class="fg">
             <label class="fl">Min Classes / Wk</label>
             <input type="number" class="fc2" id="tt-subj-slots-min" value="4" min="1" max="15" style="width:100%" onchange="validateTtSlotsOrder('min')">
@@ -452,7 +481,7 @@
             <input type="number" class="fc2" id="tt-subj-slots-max" value="7" min="1" max="15" style="width:100%" onchange="validateTtSlotsOrder('max')">
           </div>
         </div>
-        <div class="fg" style="margin-bottom:10px;">
+        <div class="fg" id="tt-subj-blend-toggle-row" style="margin-bottom:10px;">
           <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;cursor:pointer;color:var(--td);">
             <input type="checkbox" id="tt-subj-blend-toggle" onchange="toggleBlendFields(this.checked)">
             <span>Blend Subject (Theory + Lab Component)</span>
@@ -473,11 +502,11 @@
             </div>
             <div class="fg">
               <label class="fl" style="font-size:11.5px;">Lab Component Classes</label>
-              <input type="number" class="fc2" id="tt-subj-blend-lab" value="2" min="0" max="12" style="width:100%" oninput="onTtBlendSlotsChange()">
+              <input type="number" class="fc2" id="tt-subj-blend-lab" value="3" min="0" max="12" style="width:100%" oninput="onTtBlendSlotsChange()">
             </div>
           </div>
           <div id="tt-subj-blend-calc-hint" style="font-size:11.5px;color:#7e22ce;margin-bottom:8px;font-weight:500;">
-            Total: 6 classes/week (4 Theory + 2 Lab)
+            Total: 7 classes/week (4 Theory + 3 Lab)
           </div>
 
           
@@ -494,37 +523,41 @@
   </div>
 
   
-  <script defer src="js/core/session.js"></script>
-  <script defer src="js/core/api.js"></script>
-  <script defer src="js/core/toast.js"></script>
-  <script defer src="js/core/modal.js"></script>
-  <script defer src="js/core/popup.js"></script>
-  <script defer src="js/core/guard.js"></script>
-  <script defer src="js/core/tabWorkspace.js"></script>
-  <script defer src="js/core/searchableDropdown.js"></script>
-  <script defer src="js/pages/teacherTimetable.module.js"></script>
-  <script defer src="js/pages/timetableScratchpad.module.js?v=1.0.0"></script>
-  <script defer src="js/modules/deploy.module.js"></script>
-  <script defer src="js/modules/hub.module.js"></script>
-  <script defer src="js/modules/history.module.js"></script>
-  <script defer src="js/modules/roomPicker.module.js?v=2.0.0"></script>
-  <script defer src="js/modules/autogenGate.module.js"></script>
-  <script defer src="js/modules/share.module.js"></script>
-  <script defer src="js/shared/ttBlocks.shared.js"></script>
-  <script defer src="js/shared/ttConflicts.shared.js"></script>
-  <script defer src="js/modules/compare.module.js"></script>
-  <script defer src="js/modules/approvals.module.js"></script>
-  <script defer src="js/modules/net.module.js"></script>
-  <script defer src="js/modules/offline.module.js"></script>
-  <script defer src="js/pages/timetable.page.js?v=2.5.8"></script>
-  <script>
-    if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-      window.addEventListener('load', function() {
-        navigator.serviceWorker.register('/tt-sw.js', { scope: '/' }).catch(function(err) {
-          console.warn('[SW Registration failed]:', err);
-        });
-      });
-    }
-  </script>
+  <script defer src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/fieldRules.js"></script>
+  <script defer src="/js/core/api.js"></script>
+  <script defer src="/js/core/toast.js"></script>
+  <script defer src="/js/core/modal.js"></script>
+  <script defer src="/js/core/popup.js"></script>
+  <script defer src="/js/core/guard.js?v=3.0.0-sb1"></script>
+  <script defer src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+  <script defer src="/js/core/tabWorkspace.js"></script>
+  <script defer src="/js/core/searchableDropdown.js"></script>
+  <script defer src="/js/pages/teacherTimetable.module.js?v=3.0.0-sb1"></script>
+  <script defer src="/js/shared/ttScratchpadMerge.shared.js?v=2.7.0-p7"></script>
+  <script defer src="/js/pages/timetableScratchpad.module.js?v=2.7.0-p7-2"></script>
+  <script defer src="/js/modules/deploy.module.js"></script>
+  <script defer src="/js/modules/hub.module.js?v=3.1.0-ws1"></script>
+  <script defer src="/js/modules/history.module.js"></script>
+  <script defer src="/js/modules/roomPicker.module.js?v=2.0.0"></script>
+  <script defer src="/js/shared/autogen.shared.js?v=2.0.0"></script>
+  <script defer src="/js/pages/timetableNotif.module.js?v=2.0.0"></script>
+  <script defer src="/js/pages/timetableAutogen.module.js?v=3.1.0-ws1"></script>
+  <script defer src="/js/modules/share.module.js?v=2.6.4-p5"></script>
+  <script defer src="/js/shared/ttBlocks.shared.js"></script>
+  <script defer src="/js/shared/ttTime.shared.js?v=2.6.6-p6-fix2"></script>
+  <script defer src="/js/shared/ttViews.shared.js?v=3.0.0-sb1"></script>
+  <script defer src="/js/shared/ttDrop.shared.js?v=2.6.3-t26"></script>
+  <script defer src="/js/shared/ttRules.shared.js?v=2.6.8-p8-fix6"></script>
+  <script defer src="/js/shared/ttEffectiveDate.shared.js?v=2.6.8-p8"></script>
+  <script defer src="/js/shared/ttOps.shared.js?v=2.6.3-t30"></script>
+  <script defer src="/js/shared/ttAddress.shared.js"></script>
+  <script defer src="/js/shared/ttNotice.shared.js"></script>
+  <script defer src="/js/shared/ttConflicts.shared.js"></script>
+  <script defer src="/js/modules/compare.module.js"></script>
+  <script defer src="/js/modules/approvals.module.js?v=2.6.9-p93"></script>
+  <script defer src="/js/modules/net.module.js"></script>
+  <script defer src="/js/modules/offline.module.js"></script>
+  <script defer src="/js/pages/timetable.page.js?v=3.1.0-ws1"></script>
 </body>
 </html>

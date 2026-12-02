@@ -6,8 +6,7 @@
 
 .bgp{ background:rgba(139,92,246,.1); color:#7c3aed; }.bggy{ background:#f3f4f6; color:#374151; }
 
-.toast{ position:fixed; bottom:22px; left:50%; transform:translateX(-50%) translateY(70px); background:#fff; border:1px solid var(--br); border-left:4px solid var(--gM); border-radius:11px; padding:11px 18px; font-size:12px; color:var(--td); box-shadow:var(--shd); z-index:9999; opacity:0; transition:all .38s cubic-bezier(.34,1.56,.64,1); white-space:nowrap; }
-.toast.show{ transform:translateX(-50%) translateY(0); opacity:1; }
+/* .toast and #db-toast inherited from base.css */
 
 .cal-cell{ border-radius:9px; padding:7px 5px; min-height:64px; cursor:pointer; border:1.5px solid var(--br); transition:all .14s; font-size:12px; display:flex; flex-direction:column; gap:2px; background:#fff; }
 .cal-cell:not(.other-month):hover{ transform:scale(1.05); box-shadow:0 3px 12px rgba(0,0,0,.1); z-index:2; }
@@ -112,11 +111,6 @@
 .ue-meta{ font-size:10.5px; color:var(--tmu); margin-top:2px; }
 
 /* ── SIDEBAR / TOPBAR (page-specific pieces not covered by base.css) ─── */
-.sb-logo-mark{ width:36px; height:36px; border-radius:10px; background:var(--gD); display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0; }
-.sb-logo-text{ font-family:'Playfair Display',serif; font-size:14px; font-weight:700; color:var(--td); line-height:1.2; }
-.sb-logo-sub{ font-size:10px; color:var(--tdi); font-weight:500; }
-.sb-nav{ flex:1; overflow-y:auto; padding:10px 0; }
-.sb-section{ font-size:10.5px; text-transform:uppercase; letter-spacing:1.8px; color:var(--tdi); font-weight:600; padding:12px 16px 4px; }
 
 .tb-date{ font-size:11px; color:var(--tmu); background:var(--gLt); padding:4px 12px; border-radius:12px; border:1px solid var(--br); font-weight:500; }
 .tb-profile{ display:flex; align-items:center; gap:8px; padding:4px 12px 4px 4px; border-radius:24px; border:1.5px solid var(--br); background:#fff; }

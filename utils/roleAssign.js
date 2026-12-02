@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const M = require('../models');
+const { sendNotice } = require('../services/notify/legacy');
 const { logAction } = require('./logAction');
 
 /**
@@ -702,7 +703,7 @@ async function assignRole({
     setImmediate(async () => {
       try {
         // Notification for gaining role
-        await M.Notification.create({
+        await sendNotice('acc.role_granted', {
           type: 'info',
           from: actor.name || 'System Administrator',
           fromRole: 'Administrator',
@@ -713,11 +714,11 @@ async function assignRole({
           priority: 'Normal',
           status: 'Delivered',
           time: new Date()
-        });
+        }, { reason: 'own_access' });
 
         // Notification for former holder
         if (currentAssignment && String(currentAssignment.teacherId) !== String(teacher._id)) {
-          await M.Notification.create({
+          await sendNotice('acc.role_granted', {
             type: 'info',
             from: actor.name || 'System Administrator',
             fromRole: 'Administrator',
@@ -728,7 +729,7 @@ async function assignRole({
             priority: 'Normal',
             status: 'Delivered',
             time: new Date()
-          });
+          }, { reason: 'own_access' });
         }
 
         // Audit log
@@ -828,7 +829,7 @@ async function endRole({
 
     setImmediate(async () => {
       try {
-        await M.Notification.create({
+        await sendNotice('acc.role_granted', {
           type: 'info',
           from: actor.name || 'System Administrator',
           fromRole: 'Administrator',
@@ -839,7 +840,7 @@ async function endRole({
           priority: 'Normal',
           status: 'Delivered',
           time: new Date()
-        });
+        }, { reason: 'own_access' });
 
         await logAction(
           actor.trackId,

@@ -1,15 +1,29 @@
 const mongoose = require('mongoose');
 
 const ExportTemplateSchema = new mongoose.Schema({
-  templateName: { type: String, required: true, trim: true },
+  templateName: { type: String, required: true, trim: true, maxlength: 120 },
   userId:       { type: mongoose.Schema.Types.ObjectId, required: true, refPath: 'userModel' },
-  userModel:    { type: String, required: true, enum: ['Teacher', 'Student'] },
-  role:         { type: String, required: true, enum: ['teacher', 'student'] },
-  reportType:   { type: String, required: true },
+  userModel:    { type: String, required: true, enum: ['Teacher', 'Student'], maxlength: 64, trim: true },
+  role:         { type: String, required: true, enum: ['teacher', 'student'], maxlength: 64, trim: true },
+  reportType:   { type: String, required: true, maxlength: 64, trim: true },
   config: {
-    filters:  { type: mongoose.Schema.Types.Mixed, default: {} },
-    format:   { type: String, enum: ['pdf', 'excel', 'csv'], default: 'pdf' },
-    options:  { type: mongoose.Schema.Types.Mixed, default: {} },
+    filters:  {
+      departmentId: { type: String, default: '', maxlength: 64, trim: true },
+      deptId:       { type: String, default: '', maxlength: 64, trim: true },
+      classId:      { type: String, default: '', maxlength: 64, trim: true },
+      subjectId:    { type: String, default: '', maxlength: 64, trim: true },
+      year:         { type: String, default: '', maxlength: 32, trim: true },
+      section:      { type: String, default: '', maxlength: 16, trim: true },
+      semester:     { type: String, default: '', maxlength: 32, trim: true },
+      batch:        { type: String, default: '', maxlength: 32, trim: true }
+    },
+    format:   { type: String, enum: ['pdf', 'excel', 'csv'], default: 'pdf', maxlength: 64, trim: true },
+    options:  {
+      columns:        { type: [{ type: String, maxlength: 64, trim: true }], default: [] },
+      includeCharts:  { type: Boolean, default: false },
+      includeSummary: { type: Boolean, default: true },
+      threshold:      { type: Number, min: 0, max: 100 }
+    },
   },
   lastUsed:   { type: Date, default: null },
   useCount:   { type: Number, default: 0 },
@@ -20,32 +34,46 @@ ExportTemplateSchema.index({ userId: 1, lastUsed: -1 });
 ExportTemplateSchema.index({ role: 1, reportType: 1 });
 
 const ExportHistorySchema = new mongoose.Schema({
-  exportTrackId: { type: String, required: true, unique: true, sparse: true },
+  exportTrackId: { type: String, required: true, unique: true, sparse: true, maxlength: 64, trim: true },
   userId:        { type: mongoose.Schema.Types.ObjectId, required: true, refPath: 'userModel' },
-  userModel:     { type: String, required: true, enum: ['Teacher', 'Student'] },
-  userName:      { type: String, required: true },
-  role:          { type: String, required: true, enum: ['teacher', 'student'] },
-  reportType:    { type: String, required: true },
+  userModel:     { type: String, required: true, enum: ['Teacher', 'Student'], maxlength: 64, trim: true },
+  userName:      { type: String, required: true, maxlength: 120, trim: true },
+  role:          { type: String, required: true, enum: ['teacher', 'student'], maxlength: 64, trim: true },
+  reportType:    { type: String, required: true, maxlength: 64, trim: true },
   config: {
-    filters:     { type: mongoose.Schema.Types.Mixed, default: {} },
-    dateRange: {
-      from:      { type: String, default: '' },
-      to:        { type: String, default: '' },
+    filters:     {
+      departmentId: { type: String, default: '', maxlength: 64, trim: true },
+      deptId:       { type: String, default: '', maxlength: 64, trim: true },
+      classId:      { type: String, default: '', maxlength: 64, trim: true },
+      subjectId:    { type: String, default: '', maxlength: 64, trim: true },
+      year:         { type: String, default: '', maxlength: 32, trim: true },
+      section:      { type: String, default: '', maxlength: 16, trim: true },
+      semester:     { type: String, default: '', maxlength: 32, trim: true },
+      batch:        { type: String, default: '', maxlength: 32, trim: true }
     },
-    options:     { type: mongoose.Schema.Types.Mixed, default: {} },
+    dateRange: {
+      from:      { type: String, default: '', maxlength: 64, trim: true },
+      to:        { type: String, default: '', maxlength: 64, trim: true },
+    },
+    options:     {
+      columns:        { type: [{ type: String, maxlength: 64, trim: true }], default: [] },
+      includeCharts:  { type: Boolean, default: false },
+      includeSummary: { type: Boolean, default: true },
+      threshold:      { type: Number, min: 0, max: 100 }
+    },
   },
-  format:        { type: String, enum: ['pdf', 'excel', 'csv', 'zip'], required: true },
-  status:        { type: String, enum: ['pending', 'processing', 'completed', 'failed'], default: 'pending' },
+  format:        { type: String, enum: ['pdf', 'excel', 'csv', 'zip'], required: true, maxlength: 64, trim: true },
+  status:        { type: String, enum: ['pending', 'processing', 'completed', 'failed'], default: 'pending', maxlength: 64, trim: true },
   fileSize:      { type: Number, default: 0 },
   recordCount:   { type: Number, default: 0 },
   generatedAt:   { type: Date, default: null },
   downloadedAt:  { type: Date, default: null },
   expiresAt:     { type: Date, required: true },
-  error:         { type: String, default: '' },
+  error:         { type: String, default: '', maxlength: 500, trim: true },
   metadata: {
-    ip:          { type: String, default: '' },
-    userAgent:   { type: String, default: '' },
-    sessionId:   { type: String, default: '' },
+    ip:          { type: String, default: '', maxlength: 64, trim: true },
+    userAgent:   { type: String, default: '', maxlength: 2048, trim: true },
+    sessionId:   { type: String, default: '', maxlength: 64, trim: true },
   },
 }, { timestamps: true });
 

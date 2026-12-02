@@ -205,10 +205,51 @@
 
     _renderProductionCommits() {
       this.containerEl.innerHTML = `
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+          <div style="font-size: 13px; color: #64748b; font-weight: 600;">Production Commits &amp; Go-Live History (HIS-4)</div>
+          <button id="tt-compare-commits-btn" class="btn-out" disabled style="padding: 5px 12px; font-size: 12px; font-weight: 600; border-radius: 6px; cursor: pointer;">
+            Compare 2 Selected Commits
+          </button>
+        </div>
         <div class="tt-history-feed" style="display: flex; flex-direction: column; gap: 16px;">
           ${this.items.map(commit => this._renderCommitCard(commit)).join('')}
         </div>
+        <div id="tt-commit-compare-container" style="display: none; margin-top: 24px;"></div>
       `;
+
+      // Bind compare checkboxes
+      const compareBtn = this.containerEl.querySelector('#tt-compare-commits-btn');
+      const compareCbs = this.containerEl.querySelectorAll('.tt-compare-commit-cb');
+      const getTicked = () => [...compareCbs].filter(cb => cb.checked);
+
+      compareCbs.forEach(cb => {
+        cb.addEventListener('change', () => {
+          if (getTicked().length > 2) {
+            cb.checked = false;
+          }
+          if (compareBtn) {
+            compareBtn.disabled = getTicked().length !== 2;
+          }
+        });
+      });
+
+      if (compareBtn) {
+        compareBtn.addEventListener('click', async () => {
+          const ticked = getTicked();
+          if (ticked.length !== 2) return;
+          const [trackA, trackB] = ticked.map(c => c.dataset.trackId);
+          await this._openCommitCompare(trackA, trackB);
+        });
+      }
+
+      // Bind restore-to-draft buttons
+      this.containerEl.querySelectorAll('.btn-restore-commit-draft').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const trackId = btn.dataset.trackId;
+          await this._restoreCommitToDraft(trackId);
+        });
+      });
 
       // Bind diff toggle
       this.containerEl.querySelectorAll('.tt-commit-card').forEach(card => {
@@ -239,6 +280,17 @@
         timeStyle: 'short'
       }) : '—';
 
+      const effDateStr = commit.effectiveDateKey || (commit.effectiveDate ? String(commit.effectiveDate).slice(0, 10) : '—');
+      const approvedHods = Array.isArray(commit.approvals)
+        ? commit.approvals
+            .filter(a => a && a.status === 'approved')
+            .map(a => a.hodName ? `${escapeHtml(a.hodName)}${a.deptName ? ` (${escapeHtml(a.deptName)})` : ''}` : '')
+            .filter(Boolean)
+            .join(', ')
+        : (escapeHtml(commit.approver?.name || ''));
+
+      const sourceVersion = commit.seq || commit.sourceDevVersion || 1;
+
       const diff = commit.diffSummary || {};
       const added = diff.totalAdded || 0;
       const modified = diff.totalModified || 0;
@@ -258,12 +310,14 @@
                 </span>
               </div>
               <h4 style="margin: 8px 0 4px 0; font-size: 15px; font-weight: 600; color: #0f172a;">
-                ${commit.message || 'Timetable production commit'}
+                ${escapeHtml(commit.message || 'Timetable production commit')}
               </h4>
               <div style="font-size: 12px; color: #475569; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px;">
-                <span>Author: <strong>${commit.author?.name || 'TTC'}</strong></span>
-                ${commit.approver?.name ? `<span>• Approved by: <strong>${commit.approver.name}</strong></span>` : ''}
-                ${Array.isArray(commit.classNames) && commit.classNames.length ? `<span>• Classes: ${commit.classNames.join(', ')}</span>` : ''}
+                <span>Author / Pusher: <strong>${escapeHtml(commit.author?.name || 'TTC')}</strong></span>
+                ${approvedHods ? `<span>• Approving HOD(s): <strong>${approvedHods}</strong></span>` : ''}
+                <span>• Effective: <strong>${escapeHtml(effDateStr)}</strong></span>
+                <span>• Source Version: <strong>v${sourceVersion}</strong></span>
+                ${Array.isArray(commit.classNames) && commit.classNames.length ? `<span>• Classes: ${commit.classNames.map(escapeHtml).join(', ')}</span>` : ''}
               </div>
             </div>
 
@@ -273,9 +327,17 @@
                 <span style="color: #d97706; background: #fef3c7; padding: 2px 6px; border-radius: 4px;">~${modified}</span>
                 <span style="color: #dc2626; background: #fee2e2; padding: 2px 6px; border-radius: 4px;">-${removed}</span>
               </div>
-              <button class="tt-diff-toggle-btn" style="background: none; border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 10px; font-size: 12px; font-weight: 600; color: #334155; cursor: pointer;">
-                View Diff Inspector
-              </button>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; cursor: pointer;" title="Select two commits to compare">
+                  <input type="checkbox" class="tt-compare-commit-cb" data-track-id="${commit.trackId}"> Compare
+                </label>
+                <button class="tt-diff-toggle-btn" style="background: none; border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 10px; font-size: 12px; font-weight: 600; color: #334155; cursor: pointer;">
+                  View Diff Inspector
+                </button>
+                <button class="btn-pri btn-restore-commit-draft" data-track-id="${commit.trackId}" style="padding: 4px 10px; font-size: 12px; font-weight: 600; border-radius: 4px; cursor: pointer;" title="Copy into Development draft to push again (Production remains unchanged)">
+                  ↺ Restore to Draft
+                </button>
+              </div>
             </div>
           </div>
 
@@ -284,6 +346,123 @@
           </div>
         </div>
       `;
+    }
+
+    async _openCommitCompare(baseTrackId, targetTrackId) {
+      const container = this.containerEl.querySelector('#tt-commit-compare-container');
+      if (!container) return;
+      container.style.display = 'block';
+      container.innerHTML = `<div style="padding: 20px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; text-align: center; color: #64748b;">Comparing ${escapeHtml(baseTrackId)} vs ${escapeHtml(targetTrackId)}...</div>`;
+
+      try {
+        const token = (typeof getToken === 'function' ? getToken() : null) || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null);
+        const res = await fetch(`/api/timetable/commits/compare?base=${encodeURIComponent(baseTrackId)}&target=${encodeURIComponent(targetTrackId)}`, {
+          headers: token ? { 'Authorization': 'Bearer ' + token } : {}
+        });
+        if (!res.ok) throw new Error('Failed to compare commits');
+        const data = await res.json();
+        const classes = data.classes || [];
+
+        container.innerHTML = `
+          <div style="background: #ffffff; border: 2px solid var(--gM, #2e7d32); border-radius: 8px; padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.06);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+              <div>
+                <h3 style="margin: 0; font-size: 16px; color: #0f172a;">
+                  Commit Comparison: <span style="font-family: monospace; color: #1e293b;">${escapeHtml(baseTrackId)}</span> vs <span style="font-family: monospace; color: #1e293b;">${escapeHtml(targetTrackId)}</span>
+                </h3>
+                <div style="font-size: 12px; color: #64748b; margin-top: 4px;">Comparing differences between historical production commits</div>
+              </div>
+              <button id="tt-close-compare-btn" style="background: none; border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 10px; font-size: 12px; cursor: pointer;">
+                Close Compare
+              </button>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 12px;">
+              ${classes.map(cls => `
+                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                    <strong style="font-size: 13.5px; color: #1e293b;">Class: ${escapeHtml(cls.className)}</strong>
+                    <div style="font-size: 12px; display: flex; gap: 8px;">
+                      <span style="color: #16a34a; background: #dcfce7; padding: 2px 6px; border-radius: 4px;">+${cls.diff?.added || 0}</span>
+                      <span style="color: #d97706; background: #fef3c7; padding: 2px 6px; border-radius: 4px;">~${cls.diff?.modified || 0}</span>
+                      <span style="color: #dc2626; background: #fee2e2; padding: 2px 6px; border-radius: 4px;">-${cls.diff?.removed || 0}</span>
+                      <span style="color: #64748b; background: #f1f5f9; padding: 2px 6px; border-radius: 4px;">=${cls.diff?.unchanged || 0} unchanged</span>
+                    </div>
+                  </div>
+                  ${cls.slots && cls.slots.length ? `
+                    <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 6px;">
+                      ${cls.slots.map(s => `
+                        <div style="font-size: 12px; display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-radius: 4px; background: ${s.type === 'added' ? '#f0fdf4' : (s.type === 'removed' ? '#fef2f2' : '#fffbeb')}; border: 1px solid ${s.type === 'added' ? '#bbf7d0' : (s.type === 'removed' ? '#fecaca' : '#fde68a')};">
+                          <strong style="font-family: monospace; text-transform: uppercase;">[${escapeHtml(s.type)}]</strong>
+                          <span>${escapeHtml(s.key)}:</span>
+                          ${s.base ? `<span style="color: #dc2626; text-decoration: line-through;">${escapeHtml(s.base.subject)} (${escapeHtml(s.base.teacher)})</span>` : ''}
+                          ${s.target ? `<span style="color: #16a34a; font-weight: 600;">➔ ${escapeHtml(s.target.subject)} (${escapeHtml(s.target.teacher)})</span>` : ''}
+                        </div>
+                      `).join('')}
+                    </div>
+                  ` : '<div style="font-size: 12px; color: #64748b;">No slot changes between these two commits for this class.</div>'}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+
+        container.querySelector('#tt-close-compare-btn')?.addEventListener('click', () => {
+          container.style.display = 'none';
+          container.innerHTML = '';
+        });
+      } catch (err) {
+        container.innerHTML = `<div style="padding: 16px; color: #b91c1c; background: #fef2f2; border-radius: 8px;">Error: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    async _restoreCommitToDraft(trackId) {
+      const ok = confirm(`Restore production commit "${trackId}" into a Development draft?\n\nPer rule ENV-2, this will copy the historical slots into a Development draft for editing. Production remains strictly unchanged until a new draft goes through the approval and go-live pipeline.`);
+      if (!ok) return;
+
+      try {
+        const token = (typeof getToken === 'function' ? getToken() : null) || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null);
+        const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/restore-to-draft`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': 'Bearer ' + token } : {})
+          }
+        });
+
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || 'Restore to draft failed');
+        }
+
+        const data = await res.json();
+        if (typeof showToast === 'function') {
+          showToast(`Commit ${trackId} restored into Development draft. Production remains unchanged.`, 'success');
+        } else if (typeof notify === 'function') {
+          notify(`Commit ${trackId} restored into Development draft.`, 'success');
+        } else {
+          alert(`Commit ${trackId} restored into Development draft.`);
+        }
+
+        // Switch to development environment and load workspace
+        if (window.state) {
+          window.state.env = 'development';
+          if (data.workspaceId) {
+            window.state.activeWorkspaceId = data.workspaceId;
+            window.state.devWorkspaceId = data.workspaceId;
+          }
+          window.state.view = 'editor';
+        }
+        if (typeof updateWorkspaceMode === 'function') {
+          updateWorkspaceMode('development');
+        }
+        if (typeof render === 'function') {
+          render();
+        }
+      } catch (err) {
+        if (typeof showToast === 'function') showToast(err.message, 'error');
+        else if (typeof notify === 'function') notify(err.message, 'error');
+        else alert(err.message);
+      }
     }
 
     async _loadCommitDetails(trackId, diffPanelEl) {

@@ -32,19 +32,23 @@ document.addEventListener('DOMContentLoaded', async function () {
   attachEventListeners();
   setupDateRangeButtons();
 
-  await buildFilterOptions();
-  await loadDashboard();
-  await loadTemplates();
-  await loadHistory(1);
-
-  var urlParams = new URLSearchParams(window.location.search);
+  var urlParams = window.MusterRoute.legacyParams();
   var exportType = urlParams.get('type');
+  var initialTab = urlParams.get('tab') || 'dash';
   if (exportType === 'timetable') {
     applyTimetableExportLock();
+  } else if (window.PageRoutes) {
+    window.PageRoutes.start(); // URL plan 7f: /export/timetable
   } else {
-    var initialTab = urlParams.get('tab') || 'dash';
     nav(initialTab);
   }
+
+  await Promise.all([
+    buildFilterOptions(),
+    loadDashboard(),
+    loadTemplates(),
+    loadHistory(1)
+  ]);
 });
 
 function applyTimetableExportLock() {
@@ -100,24 +104,7 @@ function setupUserProfile() {
 
 // ─── SIDEBAR TOGGLE & TREE NAVIGATION
 function toggleExportSidebar() {
-  var sidebar = document.querySelector('#app-shell .sb');
-  var mainContent = document.querySelector('.mc');
-  var toggleButton = document.getElementById('sbtoggle');
-  var overlay = document.getElementById('sb-overlay');
-  var isMobile = window.innerWidth <= 768;
-
-  if (isMobile) {
-    var isOpen = sidebar.classList.toggle('sb-mobile-open');
-    if (overlay) overlay.classList.toggle('visible', isOpen);
-    if (toggleButton) toggleButton.innerHTML = isOpen ? '<re-icon icon="x"></re-icon>' : '<re-icon icon="menu"></re-icon>';
-  } else {
-    var isHidden = sidebar.classList.toggle('sb-hidden');
-    if (mainContent) mainContent.classList.toggle('sb-expanded', isHidden);
-    if (toggleButton) {
-      toggleButton.classList.toggle('closed', isHidden);
-      toggleButton.innerHTML = isHidden ? '<re-icon icon="menu"></re-icon>' : '<re-icon icon="x"></re-icon>';
-    }
-  }
+  if (window.MusterSidebar) window.MusterSidebar.toggle();
 }
 window.toggleExportSidebar = toggleExportSidebar;
 window.toggleAdminSidebar = toggleExportSidebar;
@@ -136,9 +123,9 @@ function nav(pageName) {
   window._currentPage = pageName;
 
   if (window.history && window.history.replaceState) {
-    var url = new URL(window.location);
+    var url = window.MusterRoute.legacyUrl();
     url.searchParams.set('tab', pageName);
-    window.history.replaceState(null, '', url);
+    window.MusterRouter.legacy(url); // URL plan 7e-7f: a tab change is a new history entry
   }
 
   // Switch active page
@@ -169,16 +156,7 @@ function nav(pageName) {
   }
 
   // On mobile, close sidebar after clicking
-  if (window.innerWidth <= 768) {
-    var sidebar = document.querySelector('#app-shell .sb');
-    var overlay = document.getElementById('sb-overlay');
-    var toggleButton = document.getElementById('sbtoggle');
-    if (sidebar && sidebar.classList.contains('sb-mobile-open')) {
-      sidebar.classList.remove('sb-mobile-open');
-      if (overlay) overlay.classList.remove('visible');
-      if (toggleButton) toggleButton.innerHTML = '<re-icon icon="menu"></re-icon>';
-    }
-  }
+  if (window.innerWidth <= 768 && window.MusterSidebar) window.MusterSidebar.closeDrawer();
 
   // Tab specific initializers
   if (pageName === 'dash') {
@@ -201,23 +179,12 @@ function updateTopDate() {
 
 // ─── NAVIGATION ──
 function goHome() {
-  var user = currentUser || (typeof getUser === 'function' ? getUser() : null);
-  if (!user) { window.location.href = 'index.html'; return; }
-  var isAdm = typeof isAdminUser === 'function' ? isAdminUser(user) : (['admin', 'sudo'].includes(user.role) || Boolean(user.isAdmin));
-  if (isAdm) window.location.href = 'selector.html';
-  else if (user.role === 'teacher') window.location.href = 'teacher.html';
-  else if (user.role === 'student') window.location.href = 'student.html';
-  else window.location.href = 'index.html';
+  if (window.MusterSidebar) window.MusterSidebar.goHome();
 }
 window.goHome = goHome;
 
 function openUserProfile() {
-  var user = currentUser || (typeof getUser === 'function' ? getUser() : null);
-  if (!user) { window.location.href = 'index.html'; return; }
-  if (user.role === 'teacher') window.location.href = 'teacher.html?tab=profile';
-  else if (user.role === 'student') window.location.href = 'student.html';
-  else if (['admin', 'sudo'].includes(user.role) || Boolean(user.isAdmin)) window.location.href = 'admin.html';
-  else window.location.href = 'teacher.html?tab=profile';
+  if (window.MusterSidebar) window.MusterSidebar.openProfile();
 }
 window.openUserProfile = openUserProfile;
 
@@ -762,7 +729,7 @@ async function executeGenerate(config) {
 
     var downloadUrl = data.downloadUrl || ('/api/export/download/' + data.exportTrackId);
     var ext = config.format === 'excel' ? 'csv' : (config.format === 'csv' ? 'csv' : 'html');
-    var filename = 'EAMS_' + config.reportType + '_' + (data.exportTrackId || 'doc') + '.' + ext;
+    var filename = 'Muster_' + config.reportType + '_' + (data.exportTrackId || 'doc') + '.' + ext;
 
     await triggerAuthenticatedDownload(downloadUrl, filename);
 
@@ -1367,7 +1334,7 @@ function exportTTCurrentCSV() {
     ].map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }));
   });
   var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-  downloadTTFile(csv, 'EAMS-Timetable-' + (ttState.activeClassName || 'Section') + '-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
+  downloadTTFile(csv, 'Muster-Timetable-' + (ttState.activeClassName || 'Section') + '-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
   showToast('Section timetable exported to CSV.', 'success');
 }
 
@@ -1388,7 +1355,7 @@ function exportTTCurrentExcel() {
     '.lab-slot { background-color: #fff3e0; color: #e65100; font-weight: bold; }' +
     '.theory-slot { background-color: #e8f5e9; color: #1b5e20; font-weight: bold; }' +
     '</style></head><body><table>' +
-    '<tr><td colspan="' + (ttState.periods.length + 1) + '" class="header-title">EAMS Academic Timetable · Section: ' + escapeHtml(secName) + '</td></tr>' +
+    '<tr><td colspan="' + (ttState.periods.length + 1) + '" class="header-title">Muster Academic Timetable · Section: ' + escapeHtml(secName) + '</td></tr>' +
     '<tr><td colspan="' + (ttState.periods.length + 1) + '" class="sub-title">Exported on ' + new Date().toLocaleDateString('en-IN', { dateStyle: 'full' }) + '</td></tr>' +
     '<tr><td></td></tr>' +
     '<tr><th>Day / Period</th>' +
@@ -1422,7 +1389,7 @@ function exportTTCurrentExcel() {
   });
 
   html += '</table></body></html>';
-  downloadTTFile(html, 'EAMS-Timetable-' + secName + '-' + todayIST() + '.xls', 'application/vnd.ms-excel;charset=utf-8');
+  downloadTTFile(html, 'Muster-Timetable-' + secName + '-' + todayIST() + '.xls', 'application/vnd.ms-excel;charset=utf-8');
   showToast('Excel timetable downloaded for ' + secName, 'success');
 }
 
@@ -1453,7 +1420,7 @@ async function exportTTAllSectionsCSV() {
       ].map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }));
     });
     var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'EAMS-All-Sections-Master-Timetable-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
+    downloadTTFile(csv, 'Muster-All-Sections-Master-Timetable-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast(all.length + ' timetable records exported for all sections.', 'success');
   } catch (err) {
     showToast('Failed to export all sections: ' + err.message, 'error');
@@ -1471,7 +1438,7 @@ async function exportTTJSON() {
       slots: all
     };
     var jsonStr = JSON.stringify(snapshot, null, 2);
-    downloadTTFile(jsonStr, 'EAMS-Timetable-Snapshot-' + todayIST() + '.json', 'application/json');
+    downloadTTFile(jsonStr, 'Muster-Timetable-Snapshot-' + todayIST() + '.json', 'application/json');
     showToast('Timetable raw JSON snapshot exported.', 'success');
   } catch (err) {
     showToast('Failed to export JSON snapshot: ' + err.message, 'error');
@@ -1500,7 +1467,7 @@ async function exportTTFacultyCSV() {
       ].map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }));
     });
     var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'EAMS-Faculty-Schedules-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
+    downloadTTFile(csv, 'Muster-Faculty-Schedules-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast('Faculty teaching schedules exported.', 'success');
   } catch (err) {
     showToast('Failed to export faculty schedules: ' + err.message, 'error');
@@ -1540,7 +1507,7 @@ async function exportTTWorkloadCSV() {
       ].map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }));
     });
     var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'EAMS-Faculty-Workload-Summary-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
+    downloadTTFile(csv, 'Muster-Faculty-Workload-Summary-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast('Faculty workload matrix exported.', 'success');
   } catch (err) {
     showToast('Failed to export workload matrix: ' + err.message, 'error');
@@ -1568,7 +1535,7 @@ async function exportTTRoomsCSV() {
       ].map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }));
     });
     var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'EAMS-Room-Allocations-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
+    downloadTTFile(csv, 'Muster-Room-Allocations-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast('Room allocations matrix exported.', 'success');
   } catch (err) {
     showToast('Failed to export room allocations: ' + err.message, 'error');
@@ -1617,7 +1584,7 @@ async function exportTTSubjectDistributionCSV() {
     });
 
     var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'EAMS-Subject-Distribution-Report-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
+    downloadTTFile(csv, 'Muster-Subject-Distribution-Report-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast('Subject distribution report exported.', 'success');
   } catch (err) {
     showToast('Failed to export subject distribution: ' + err.message, 'error');
@@ -1680,7 +1647,7 @@ async function exportTTRoomUtilizationCSV() {
     });
 
     var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'EAMS-Room-Utilization-Report-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
+    downloadTTFile(csv, 'Muster-Room-Utilization-Report-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast('Room utilization report exported.', 'success');
   } catch (err) {
     showToast('Failed to export room utilization: ' + err.message, 'error');
@@ -1700,3 +1667,5 @@ window.exportTTSubjectDistributionCSV = exportTTSubjectDistributionCSV;
 window.exportTTRoomUtilizationCSV = exportTTRoomUtilizationCSV;
 window.initTTExportTab = initTTExportTab;
 
+// ── Account menu (shared sidebar) ── Profile keeps this page's own routing.
+if (window.MusterSidebar) window.MusterSidebar.configure({ profile: openUserProfile });

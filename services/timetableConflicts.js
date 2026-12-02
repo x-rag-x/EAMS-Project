@@ -17,6 +17,7 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const M = require('../models');
+const { sendNotice } = require('./notify/legacy');
 const TTBlocks = require('../utils/spanBlocks');
 const { resolveHodTeacher } = require('../utils/timetableResolver');
 const { checkRoomEligibility } = require('./roomEligibility');
@@ -849,7 +850,7 @@ async function notifyHodOfClashes({ conflicts = [], workspace, actor = {} } = {}
     const hodTeacher = otherDeptId ? await resolveHodTeacher(otherDeptId) : null;
     const entityDesc = clash.kind === 'faculty' ? `Faculty ${clash.teacherName}` : `Room ${clash.roomName}`;
 
-    await M.Notification.create({
+    await sendNotice('tt.conflict', {
       type: 'timetable-conflict',
       priority: 'High',
       from: actor.name || 'Timetable System',
@@ -862,7 +863,7 @@ async function notifyHodOfClashes({ conflicts = [], workspace, actor = {} } = {}
       message: `Workspace '${workspace.name}' (${workspace.deptName || 'Department'}, by ${actor.name || 'TTC'}) clashes with ${otherClassName} on ${clash.day} P${clash.period} — ${entityDesc} is double-booked.`,
       status: 'Delivered',
       read: false
-    });
+    }, { reason: 'hod_of' });
 
     sent++;
   }

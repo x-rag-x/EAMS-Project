@@ -276,10 +276,12 @@
     if (isNaN(s) || isNaN(e)) { s = toMin(raw.start); e = toMin(raw.end); }
     if (isNaN(s) || isNaN(e) || e <= s) return null;
     var sub  = raw.role === 'substitute' || raw.isSubstitute === true;
-    var lab  = raw.type === 'Lab' || raw.isLab === true || span >= 2;
-    var comb = Array.isArray(raw.combinedWith) && raw.combinedWith.length > 0;
-    return { raw: raw, setCode: code, day: dayKey(raw.day || raw.dayFull), s: s, e: e, span: span,
-             variant: sub ? 'sub' : lab ? 'lab' : comb ? 'comb' : 'theory', clash: false };
+    var isLab = raw.type === 'Lab' || raw.kind === 'lab' || raw.isLab === true;
+    var isDouble = !isLab && (raw.kind === 'double' || raw.type === 'Double' || span === 2);
+    var comb = (Array.isArray(raw.combinedWith) && raw.combinedWith.length > 0) || Boolean(raw.combinedGroupId) || raw.kind === 'combined' || raw.type === 'Combined';
+    return { raw: raw, setCode: code, day: dayKey(raw.day || raw.dayFull), s: s, e: e, span: span, periodNum: num,
+             isLab: isLab, isDouble: isDouble, isCombined: comb, isSub: sub,
+             variant: sub ? 'sub' : isLab ? 'lab' : comb ? 'comb' : (isDouble ? 'lab' : 'theory'), clash: false };
   }
 
   /* ── build the shared time axis
@@ -573,11 +575,13 @@
             card.style.setProperty('--cls-badge-text', col.badgeText);
           }
 
+          var pLabel = r.periodNum ? ('P' + r.periodNum + (r.span > 1 ? '–P' + (r.periodNum + r.span - 1) : '')) : '';
           var top = h('div', 'ttx-card-top');
           top.appendChild(h('div', 'ttx-title', raw.subjectName || raw.subject || 'Subject'));
-          if (multi) {
+          if (multi || pLabel) {
             var li = model.visible.map(function (s) { return s.code; }).indexOf(r.setCode);
-            top.appendChild(h('span', 'ttx-chip', r.setCode.replace(/^SET[_\s-]*/i, 'S'), '--lane:' + laneColor(Math.max(0, li))));
+            var chipTxt = [multi ? r.setCode.replace(/^SET[_\s-]*/i, 'S') : '', pLabel].filter(Boolean).join(' · ');
+            top.appendChild(h('span', 'ttx-chip', chipTxt, '--lane:' + laneColor(Math.max(0, li))));
           }
           card.appendChild(top);
 
@@ -586,7 +590,7 @@
           var stuCount = (opts.getStudentCount && opts.getStudentCount(raw));
           var stuText = stuCount ? (' · ' + stuCount + (stuCount === 1 ? ' student' : ' students')) : '';
           var clsWrap = h('span', 'ttx-cls-wrap');
-          var clsSpan = h('span', 'ttx-cls-name', (raw.className || '') + stuText);
+          var clsSpan = h('span', 'ttx-cls-name', (raw.className || raw.section || '') + stuText);
           if (col) {
             clsSpan.style.color = col.text;
             clsSpan.style.fontWeight = '700';
@@ -597,20 +601,29 @@
           }
           meta.appendChild(clsWrap);
 
-          var badge = null;
-          if (r.variant === 'sub') badge = h('span', 'ttx-badge sub', 'Sub');
-          else if (r.variant === 'lab') {
-            badge = h('span', 'ttx-badge lab-badge', 'Lab · ' + r.span + 'P');
+          if (r.isSub) meta.appendChild(h('span', 'ttx-badge sub', 'Sub'));
+          if (r.isLab) {
+            var lbBadge = h('span', 'ttx-badge lab-badge', 'Lab · ' + r.span + 'p');
             if (col) {
-              badge.style.background = col.badgeBg;
-              badge.style.color = col.badgeText;
-              badge.style.border = '1px solid ' + col.borderLight;
+              lbBadge.style.background = col.badgeBg;
+              lbBadge.style.color = col.badgeText;
+              lbBadge.style.border = '1px solid ' + col.borderLight;
             }
+            meta.appendChild(lbBadge);
+          } else if (r.isDouble) {
+            meta.appendChild(h('span', 'ttx-badge lab-badge', 'Double · 2p'));
           }
-          else if (r.variant === 'comb') badge = h('span', 'ttx-badge comb', (raw.combinedWith || []).join('+'));
-          if (r.clash) badge = h('span', 'ttx-badge clash', '⚠ Clash');
-          if (badge) meta.appendChild(badge);
+          if (r.isCombined) {
+            var combTxt = (Array.isArray(raw.combinedWith) && raw.combinedWith.length) ? ('Comb: ' + raw.combinedWith.join('+')) : 'Combined';
+            meta.appendChild(h('span', 'ttx-badge comb', combTxt));
+          }
+          if (r.clash) meta.appendChild(h('span', 'ttx-badge clash', '⚠ Clash'));
           card.appendChild(meta);
+
+          var blendLabel = (opts && opts.blendEnabled === false) ? '' : (raw.blendTeachersLabel || (Array.isArray(raw.blendTeachers) && raw.blendTeachers.length > 1 ? raw.blendTeachers.join(' & ') : ''));
+          if (blendLabel) {
+            card.appendChild(h('div', 'ttx-blend-teachers', 'Blend: ' + blendLabel, 'font-size:10.5px;color:#6d28d9;font-weight:600;margin-top:2px;'));
+          }
 
           var timeEl = h('div', 'ttx-time', range(r.s, r.e, tf) + (r.snapped ? ' ⚠' : ''));
           if (col) {
@@ -806,6 +819,15 @@
         var raw = r.raw;
         var room = raw.hallNo || raw.room || '';
         var subName = raw.subjectName || raw.subject || 'Subject';
+        if (/^[0-9a-fA-F]{24}$/.test(subName)) {
+          var allSubs = (window._masterData && window._masterData.subjects) || window.allSubjects || [];
+          var matchSub = allSubs.find(function (s) { return String(s._id) === subName; });
+          if (matchSub) {
+            subName = [matchSub.code || matchSub.courseCode, matchSub.shortForm || matchSub.name].filter(Boolean).join(' ') || matchSub.name || 'Subject';
+          } else {
+            subName = 'Subject';
+          }
+        }
         var clsName = raw.className || raw.class || raw.section || '';
         var isLab = r.variant === 'lab' || (subName || '').toLowerCase().includes('lab') || (raw.type === 'Lab');
         var cardCls = 'ttx-card-wrap faculty-slot-card ' + r.variant + (isLab ? ' lab' : '') + (r.clash ? ' clash' : '');
@@ -813,37 +835,47 @@
         var li = model.visible.map(function (s) { return s.code; }).indexOf(r.setCode);
         var setChipColor = laneColor(Math.max(0, li));
         var setLabel = (r.setCode || '').replace(/^SET[_\s-]*/i, 'S');
+        var pLabel = r.periodNum ? ('P' + r.periodNum + (r.span > 1 ? '–P' + (r.periodNum + r.span - 1) : '')) : '';
+        var chipText = [setLabel, pLabel].filter(Boolean).join(' · ');
+        var blendLabel = (opts && opts.blendEnabled === false) ? '' : (raw.blendTeachersLabel || (Array.isArray(raw.blendTeachers) && raw.blendTeachers.length > 1 ? raw.blendTeachers.join(' & ') : ''));
 
-        var titleAttr = escHtml(subName + '\n' + clsName + (room ? ' • Room ' + room : '') + '\n' + range(r.s, r.e, tf) + ' · ' + (r.setCode || ''));
+        var titleAttr = escHtml(subName + '\n' + clsName + (room ? ' • Room ' + room : '') + '\n' + range(r.s, r.e, tf) + ' · ' + (chipText || r.setCode || '') + (blendLabel ? '\nBlend: ' + blendLabel : ''));
 
         html += '<div class="' + cardCls + '" style="grid-column:' + (r.c0 + 2) + '/' + (r.c1 + 2) + ';grid-row:' + (r0 + r.lane) + '/' + (r0 + r.lane + 1) + ';" title="' + titleAttr + '">';
         html += '<div class="faculty-slot-top">';
         html += '<b class="faculty-slot-sub" title="' + escHtml(subName) + '">' + escHtml(subName) + '</b>';
-        if (setLabel) {
-          html += '<span class="ttx-chip" style="--lane:' + setChipColor + '">' + escHtml(setLabel) + '</span>';
+        if (chipText) {
+          html += '<span class="ttx-chip" style="--lane:' + setChipColor + '">' + escHtml(chipText) + '</span>';
         }
         html += '</div>';
 
         html += '<div class="faculty-slot-meta">';
-        if (clsName) {
-          html += '<span style="font-size:11px;font-weight:600;color:var(--td,#1e293b);display:inline-flex;align-items:center;gap:3px;"><re-icon icon="chalkboard"></re-icon> ' + escHtml(clsName) + '</span>';
+        if (clsName || raw.section) {
+          html += '<span style="font-size:11px;font-weight:600;color:var(--td,#1e293b);display:inline-flex;align-items:center;gap:3px;"><re-icon icon="chalkboard"></re-icon> ' + escHtml(clsName || raw.section) + '</span>';
         }
         if (room) {
           html += '<span style="font-size:11px;color:var(--tmu);"><re-icon icon="pin"></re-icon> ' + escHtml(room) + '</span>';
         }
-        if (r.span > 1) {
-          html += '<span class="pill warn" style="font-size:9.5px;padding:1px 4px;">' + r.span + 'p</span>';
-        }
-        if (r.variant === 'sub') {
+        if (r.isSub) {
           html += '<span class="pill warn" style="font-size:9.5px;padding:1px 4px;">Sub</span>';
         }
-        if (r.variant === 'comb') {
-          html += '<span class="pill" style="font-size:9.5px;padding:1px 4px;background:#ede9fe;color:#5b21b6;">Comb</span>';
+        if (r.isLab) {
+          html += '<span class="pill warn" style="font-size:9.5px;padding:1px 4px;">Lab · ' + r.span + 'p</span>';
+        } else if (r.isDouble) {
+          html += '<span class="pill" style="font-size:9.5px;padding:1px 4px;background:#fef3c7;color:#92400e;">Double · 2p</span>';
+        }
+        if (r.isCombined) {
+          var combText = (Array.isArray(raw.combinedWith) && raw.combinedWith.length) ? ('Comb: ' + raw.combinedWith.join('+')) : 'Combined';
+          html += '<span class="pill" style="font-size:9.5px;padding:1px 4px;background:#ede9fe;color:#5b21b6;">' + escHtml(combText) + '</span>';
         }
         if (r.clash) {
           html += '<span class="pill red" style="font-size:9.5px;padding:1px 4px;">⚠ Clash</span>';
         }
         html += '</div>';
+
+        if (blendLabel) {
+          html += '<div style="font-size:10px;color:#6d28d9;font-weight:600;margin-top:2px;">Blend: ' + escHtml(blendLabel) + '</div>';
+        }
 
         html += '<div class="faculty-slot-time">' + escHtml(range(r.s, r.e, tf)) + '</div>';
         html += '</div>';

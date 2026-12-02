@@ -5,62 +5,77 @@ const { Schema } = mongoose;
  * GridSlotSchema: Canonical slot shape across workspaces and commits
  */
 const GridSlotSchema = new Schema({
-  day:                { type: String, required: true },
+  day:                { type: String, required: true, maxlength: 64, trim: true },
   period:             { type: Number, required: true },
   span:               { type: Number, default: 1 },
   spanRootPeriod:     { type: Number, default: null },
   spanIndex:          { type: Number, default: 0 },
   isSpanContinuation: { type: Boolean, default: false },
-  subject:            { type: String, default: '' },
+  subject:            { type: String, default: '', maxlength: 120, trim: true },
   subjectId:          { type: Schema.Types.ObjectId, ref: 'Subject', default: null },
-  subjectCode:        { type: String, default: '' },
-  teacher:            { type: String, default: '' },
+  subjectCode:        { type: String, default: '', maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
+  teacher:            { type: String, default: '', maxlength: 120, trim: true },
   teacherId:          { type: Schema.Types.ObjectId, ref: 'Teacher', default: null },
-  teacherTrackId:     { type: String, default: '' },
-  room:               { type: String, default: '' },
+  teacherTrackId:     { type: String, default: '', maxlength: 64, trim: true },
+  room:               { type: String, default: '', maxlength: 64, trim: true },
   roomId:             { type: Schema.Types.ObjectId, ref: 'Room', default: null },
+  kind:               { type: String, enum: ['single', 'double', 'lab', 'combined', 'activity', null], default: null, maxlength: 64, trim: true },
+  pinned:             { type: Boolean, default: false },
+  part:               { type: String, enum: ['single', 'theory', 'lab', null], default: null, maxlength: 64, trim: true },
   isLab:              { type: Boolean, default: false },
-  type:               { type: String, default: 'Theory' },
-  combinedWith:       [{ type: String }],
+  type:               { type: String, default: 'Theory', maxlength: 64, trim: true },
+  combinedWith:       [{ type: String, maxlength: 500, trim: true }],
   combinedGroupId:    { type: Schema.Types.ObjectId, default: null },
   reservedForDeptId:  { type: Schema.Types.ObjectId, ref: 'Department', default: null },
-  reservedLabel:      { type: String, default: '' },
-  state:              { type: String, default: '' },
+  reservedLabel:      { type: String, default: '', maxlength: 120, trim: true },
+  state:              { type: String, default: '', maxlength: 64, trim: true },
   activityId:         { type: Schema.Types.ObjectId, ref: 'SpecialActivity', default: null },
-  activityLabel:      { type: String, default: '' },
+  activityLabel:      { type: String, default: '', maxlength: 120, trim: true },
   primaryClassId:     { type: Schema.Types.ObjectId, ref: 'Class', default: null },
-  primaryClassName:   { type: String, default: '' },
-  note:               { type: String, default: '' }
+  primaryClassName:   { type: String, default: '', maxlength: 120, trim: true },
+  note:               { type: String, default: '', maxlength: 2000, trim: true }
 }, { _id: false });
 
 // ── TimetableWorkspace: Workspace Definition ──
 const TimetableWorkspaceSchema = new Schema({
-  trackId:       { type: String, required: true, unique: true, trim: true }, // e.g. WS-2026-000007
-  name:          { type: String, required: true, trim: true },
-  slug:          { type: String, required: true, trim: true, lowercase: true },
+  trackId:       { type: String, required: true, unique: true, trim: true, maxlength: 64 }, // e.g. WS-2026-000007
+  name:          { type: String, required: true, trim: true, maxlength: 120 },
+  slug:          { type: String, required: true, trim: true, lowercase: true, maxlength: 64 },
   deptId:        { type: Schema.Types.ObjectId, ref: 'Department', required: true },
-  deptName:      { type: String, default: '' },
+  deptName:      { type: String, default: '', maxlength: 64, trim: true },
   ownerId:       { type: Schema.Types.ObjectId, ref: 'Teacher', required: true },
-  ownerName:     { type: String, default: '' },
-  academicYear:  { type: String, default: '' },
+  ownerName:     { type: String, default: '', maxlength: 120, trim: true },
+  academicYear:  { type: String, default: '', maxlength: 64, trim: true },
   semester:      { type: Schema.Types.Mixed, default: 'Odd' },
-  label:         { type: String, default: '' },
-  status:        { type: String, enum: ['open', 'archived'], default: 'open' },
+  label:         { type: String, default: '', maxlength: 120, trim: true },
+  status:        { type: String, enum: ['open', 'archived'], default: 'open', maxlength: 64, trim: true },
+  isAutogenOnly: { type: Boolean, default: false },
+  isDefault:     { type: Boolean, default: false }, // the department's main Development drafts (one per department)
+  autogenMeta: {
+    runId:               { type: Schema.Types.ObjectId, ref: 'AutoGenRun', default: null },
+    runTrackId:          { type: String, default: '', maxlength: 64, trim: true },
+    optionNumber:        { type: Number, enum: [1, 2, null], default: null },
+    targetWorkspaceId:   { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', default: null },
+    targetWorkspaceName: { type: String, default: '', maxlength: 120, trim: true },
+    scope:               { type: String, default: '', maxlength: 32, trim: true },
+    strategy:            { type: String, default: '', maxlength: 32, trim: true }
+  },
   classIds:      [{ type: Schema.Types.ObjectId, ref: 'Class' }],
   forkedFrom: {
-    kind:        { type: String, enum: ['production', 'workspace'], default: 'production' },
+    kind:        { type: String, enum: ['production', 'workspace'], default: 'production', maxlength: 64, trim: true },
     workspaceId: { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', default: null },
-    atTrackId:   { type: String, default: null }
+    atTrackId:   { type: String, default: null, maxlength: 64, trim: true }
   },
-  collaborators: [{
+  collaborators: { type: [{
     teacherId:   { type: Schema.Types.ObjectId, ref: 'Teacher', required: true },
-    teacherName: { type: String, default: '' },
-    role:        { type: String, enum: ['editor', 'viewer'], default: 'editor' },
+    teacherName: { type: String, default: '', maxlength: 120, trim: true },
+    role:        { type: String, enum: ['editor', 'viewer'], default: 'editor', maxlength: 64, trim: true },
     addedBy:     { type: Schema.Types.ObjectId, ref: 'User' },
     addedAt:     { type: Date, default: Date.now }
-  }],
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'collaborators exceeds max length 200' } },
   versionBucketMinutes: { type: Number, enum: [5, 10, 15, 30, 60], default: 15 },
   seq:           { type: Number, default: 0 },
+  draftAllocations: { type: [Schema.Types.Mixed], default: [] },
   lastActivityAt:{ type: Date, default: Date.now },
   createdBy:     { type: Schema.Types.ObjectId, ref: 'User' },
   archivedAt:    { type: Date, default: null },
@@ -69,6 +84,8 @@ const TimetableWorkspaceSchema = new Schema({
 
 TimetableWorkspaceSchema.index({ deptId: 1, slug: 1 }, { unique: true });
 TimetableWorkspaceSchema.index({ deptId: 1, status: 1 });
+TimetableWorkspaceSchema.index({ deptId: 1, isAutogenOnly: 1, status: 1 });
+TimetableWorkspaceSchema.index({ deptId: 1, isDefault: 1 }, { unique: true, partialFilterExpression: { isDefault: true } });
 TimetableWorkspaceSchema.index({ ownerId: 1, status: 1 });
 TimetableWorkspaceSchema.index({ 'collaborators.teacherId': 1 });
 
@@ -76,43 +93,64 @@ TimetableWorkspaceSchema.index({ 'collaborators.teacherId': 1 });
 const WorkspaceClassDraftSchema = new Schema({
   workspaceId:       { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', required: true },
   classId:           { type: Schema.Types.ObjectId, ref: 'Class', required: true },
-  className:         { type: String, default: '' },
-  grid:              [GridSlotSchema],
-  baseTrackId:       { type: String, default: null },
+  className:         { type: String, default: '', maxlength: 120, trim: true },
+  trackId:           { type: String, default: null, maxlength: 64, trim: true }, // e.g. TR-DDTT-0001
+  startedEmpty:      { type: Boolean, default: false }, // created empty (services/devDrafts.js isPristineDraft)
+  grid:              { type: [GridSlotSchema], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'grid exceeds max length 2000' } },
+  baseTrackId:       { type: String, default: null, maxlength: 64, trim: true },
   baseSeq:           { type: Number, default: 0 },
   slotRevs:          { type: Schema.Types.Mixed, default: {} },
   seq:               { type: Number, default: 0 },
   revision:          { type: Number, default: 1 },
-  state:             { type: String, enum: ['editing', 'submitted', 'approved', 'rejected', 'deployed'], default: 'editing' },
-  submittedTrackId:  { type: String, default: null },
+  draftAllocations:  { type: [Schema.Types.Mixed], default: [] },
+  state:             { type: String, enum: ['editing', 'submitted', 'approved', 'committed', 'rejected', 'deployed'], default: 'editing', maxlength: 64, trim: true },
+  submittedTrackId:  { type: String, default: null, maxlength: 64, trim: true },
   updatedBy:         { type: Schema.Types.ObjectId, ref: 'User', default: null },
-  updatedByName:     { type: String, default: '' }
+  updatedByName:     { type: String, default: '', maxlength: 64, trim: true }
 }, { timestamps: true });
 
 WorkspaceClassDraftSchema.index({ workspaceId: 1, classId: 1 }, { unique: true });
 WorkspaceClassDraftSchema.index({ classId: 1 });
+WorkspaceClassDraftSchema.index({ trackId: 1 }, { unique: true, partialFilterExpression: { trackId: { $type: 'string' } } });
+
+// ── WorkspaceDraftCopy: a main Development draft set aside when a new one took its place ──
+const WorkspaceDraftCopySchema = new Schema({
+  trackId:           { type: String, required: true, unique: true, trim: true, maxlength: 64 }, // the id it had as main draft
+  workspaceId:       { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', required: true },
+  classId:           { type: Schema.Types.ObjectId, ref: 'Class', required: true },
+  className:         { type: String, default: '', maxlength: 120, trim: true },
+  grid:              { type: [GridSlotSchema], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'grid exceeds max length 2000' } },
+  baseTrackId:       { type: String, default: null, maxlength: 64, trim: true },
+  baseSeq:           { type: Number, default: 0 },
+  draftAllocations:  { type: [Schema.Types.Mixed], default: [] },
+  reason:            { type: String, default: '', maxlength: 200, trim: true },
+  savedBy:           { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  savedByName:       { type: String, default: '', maxlength: 120, trim: true }
+}, { timestamps: true });
+
+WorkspaceDraftCopySchema.index({ workspaceId: 1, classId: 1, createdAt: -1 });
 
 // ── WorkspaceCheckpoint: Development Snapshot Point ──
 const WorkspaceCheckpointSchema = new Schema({
   workspaceId: { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', required: true },
   seq:         { type: Number, required: true },
-  name:        { type: String, required: true, trim: true },
-  note:        { type: String, default: '', trim: true },
-  kind:        { type: String, enum: ['checkpoint', 'pre-merge', 'restore', 'submit'], default: 'checkpoint' },
-  classes: [{
+  name:        { type: String, required: true, trim: true, maxlength: 120 },
+  note:        { type: String, default: '', trim: true, maxlength: 2000 },
+  kind:        { type: String, enum: ['checkpoint', 'pre-merge', 'restore', 'submit'], default: 'checkpoint', maxlength: 64, trim: true },
+  classes: { type: [{
     classId:   { type: Schema.Types.ObjectId, ref: 'Class', required: true },
-    className: { type: String, default: '' },
-    grid:      [GridSlotSchema],
+    className: { type: String, default: '', maxlength: 120, trim: true },
+    grid:      { type: [GridSlotSchema], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'grid exceeds max length 2000' } },
     stats: {
       slots:    { type: Number, default: 0 },
       added:    { type: Number, default: 0 },
       modified: { type: Number, default: 0 },
       removed:  { type: Number, default: 0 }
     }
-  }],
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'classes exceeds max length 2000' } },
   author: {
     id:        { type: Schema.Types.ObjectId, ref: 'User', default: null },
-    name:      { type: String, default: '' }
+    name:      { type: String, default: '', maxlength: 120, trim: true }
   },
   createdAt:   { type: Date, default: Date.now }
 }, { timestamps: true });
@@ -121,18 +159,20 @@ WorkspaceCheckpointSchema.index({ workspaceId: 1, seq: -1 });
 
 // ── WorkspaceShare: Cross-Department & Multi-Role Collaborator Share ──
 const WorkspaceShareSchema = new Schema({
-  workspaceId:    { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', required: true },
-  scope:          { type: String, enum: ['workspace', 'draft', 'class'], default: 'workspace' },
+  workspaceId:    { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', required: function() { return this.scope !== 'production'; }, default: null },
+  scope:          { type: String, enum: ['workspace', 'draft', 'class', 'classes', 'whole', 'fill-in', 'production'], default: 'workspace', maxlength: 64, trim: true },
   draftId:        { type: Schema.Types.ObjectId, ref: 'TimetableDraft', default: null },
   classId:        { type: Schema.Types.ObjectId, ref: 'Class', default: null }, // legacy or single
   classIds:       [{ type: Schema.Types.ObjectId, ref: 'Class' }],
+  scopeClassIds:  [{ type: Schema.Types.ObjectId, ref: 'Class' }],
   toDeptId:       { type: Schema.Types.ObjectId, ref: 'Department', default: null },
-  toDeptName:     { type: String, default: '' },
+  toDeptName:     { type: String, default: '', maxlength: 64, trim: true },
   userId:         { type: Schema.Types.ObjectId, ref: 'User', default: null },
-  userName:       { type: String, default: '' },
+  userName:       { type: String, default: '', maxlength: 120, trim: true },
   userDeptId:     { type: Schema.Types.ObjectId, ref: 'Department', default: null },
-  level:          { type: String, enum: ['view', 'fill', 'edit', 'viewer', 'commenter', 'editor'], default: 'viewer' },
-  editorMode:     { type: String, enum: ['full', 'fill'], default: 'full' },
+  level:          { type: String, enum: ['view', 'comment', 'fill', 'edit', 'viewer', 'commenter', 'editor'], default: 'viewer', maxlength: 64, trim: true },
+  editorMode:     { type: String, enum: ['full', 'fill'], default: 'full', maxlength: 64, trim: true },
+  kind:           { type: String, enum: ['manual', 'auto-supporting', 'approval-hod'], default: 'manual', maxlength: 64, trim: true },
   fill: {
     staff:        { type: Boolean, default: true },
     subject:      { type: Boolean, default: true },
@@ -141,39 +181,41 @@ const WorkspaceShareSchema = new Schema({
     assignSubject:{ type: Boolean, default: true },
     assignRoom:   { type: Boolean, default: false }
   },
-  source:         { type: String, enum: ['direct', 'link', 'request'], default: 'direct' },
-  status:         { type: String, enum: ['active', 'done', 'revoked', 'expired'], default: 'active' },
+  source:         { type: String, enum: ['direct', 'link', 'request', 'submit'], default: 'direct', maxlength: 64, trim: true },
+  status:         { type: String, enum: ['active', 'done', 'revoked', 'expired'], default: 'active', maxlength: 64, trim: true },
   expiresAt:      { type: Date, default: null },
+  endsAt:         { type: Date, default: null },
   sharedBy: {
     id:           { type: Schema.Types.ObjectId, ref: 'User', default: null },
-    name:         { type: String, default: '' }
+    name:         { type: String, default: '', maxlength: 120, trim: true }
   },
   sharedAt:       { type: Date, default: Date.now },
   levelChangedAt: { type: Date, default: null },
   doneAt:         { type: Date, default: null },
   revokedAt:      { type: Date, default: null },
-  note:           { type: String, default: '', trim: true }
+  note:           { type: String, default: '', trim: true, maxlength: 2000 }
 }, { timestamps: true });
 
 WorkspaceShareSchema.index({ workspaceId: 1, toDeptId: 1, status: 1 });
 WorkspaceShareSchema.index({ toDeptId: 1, status: 1 });
 WorkspaceShareSchema.index({ workspaceId: 1, userId: 1, status: 1 });
 WorkspaceShareSchema.index({ userId: 1, status: 1 });
+WorkspaceShareSchema.index({ status: 1, expiresAt: 1 });
 
 // ── TimetableUserState: Replaces localStorage / sessionStorage for Timetable State ──
 const TimetableUserStateSchema = new Schema({
   userId:            { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
-  env:               { type: String, enum: ['production', 'development'], default: 'production' },
+  env:               { type: String, enum: ['production', 'development'], default: 'production', maxlength: 64, trim: true },
   activeWorkspaceId: { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', default: null },
-  openTabs: [{
-    id:              { type: String, required: true },
-    title:           { type: String, default: '' },
-    sectionName:     { type: String, default: '' },
-    viewType:        { type: String, default: 'section' },
+  openTabs: { type: [{
+    id:              { type: String, required: true, maxlength: 64, trim: true },
+    title:           { type: String, default: '', maxlength: 120, trim: true },
+    sectionName:     { type: String, default: '', maxlength: 120, trim: true },
+    viewType:        { type: String, default: 'section', maxlength: 64, trim: true },
     classId:         { type: Schema.Types.Mixed, default: null },
     viewParams:      { type: Schema.Types.Mixed, default: {} },
-    mode:            { type: String, default: 'production' }
-  }],
+    mode:            { type: String, default: 'production', maxlength: 64, trim: true }
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'openTabs exceeds max length 200' } },
   prefs: {
     freezePanes:     { type: Boolean, default: true }
   }
@@ -184,12 +226,12 @@ const TimetableUserStateSchema = new Schema({
 
 // ── TimetableDraft: Named scenario draft within a Development Workspace ──
 const TimetableDraftSchema = new Schema({
-  trackId:       { type: String, required: true, unique: true, trim: true }, // e.g. DR-2026-000001 or TR-DR-0004
-  urlCode:       { type: String, default: '' },
+  trackId:       { type: String, required: true, unique: true, trim: true, maxlength: 64 }, // e.g. DR-2026-000001 or TR-DR-0004
+  urlCode:       { type: String, default: '', maxlength: 2048, trim: true },
   workspaceId:   { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', required: true, index: true },
-  name:          { type: String, required: true, trim: true },
+  name:          { type: String, required: true, trim: true, maxlength: 120 },
   classIds:      [{ type: Schema.Types.ObjectId, ref: 'Class' }],
-  state:         { type: String, enum: ['editing', 'submitted', 'approved', 'deployed', 'archived'], default: 'editing' },
+  state:         { type: String, enum: ['editing', 'submitted', 'approved', 'deployed', 'archived'], default: 'editing', maxlength: 64, trim: true },
   seq:           { type: Number, default: 0 },
   lastEditAt:    { type: Date, default: Date.now },
   lastEditBy:    { type: Schema.Types.ObjectId, ref: 'User' },
@@ -205,17 +247,20 @@ const DraftOpSchema = new Schema({
   workspaceId: { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', default: null, index: true },
   classId:     { type: Schema.Types.ObjectId, ref: 'Class', required: true },
   seq:         { type: Number, required: true },
-  slotKey:     { type: String, required: true }, // e.g. 'Monday_1'
-  type:        { type: String, enum: ['slot.set', 'slot.clear', 'slot.move', 'slot.swap', 'slot.span', 'class.add', 'class.remove', 'autogen', 'restore', 'merge', 'import'], required: true },
+  slotKey:     { type: String, required: true, maxlength: 64, trim: true }, // e.g. 'Monday_1'
+  type:        { type: String, enum: ['slot.set', 'slot.clear', 'slot.move', 'slot.swap', 'slot.span', 'class.add', 'class.remove', 'autogen', 'restore', 'merge', 'import'], required: true, maxlength: 64, trim: true },
   before:      { type: Schema.Types.Mixed, default: null },
   after:       { type: Schema.Types.Mixed, default: null },
   userId:      { type: Schema.Types.ObjectId, ref: 'User', required: true },
-  userName:    { type: String, default: '' },
-  deviceId:    { type: String, default: '' },
-  clientOpId:  { type: String, required: true }, // ULID from client
+  userName:    { type: String, default: '', maxlength: 120, trim: true },
+  deviceId:    { type: String, default: '', maxlength: 64, trim: true },
+  clientOpId:  { type: String, required: true, maxlength: 64, trim: true }, // ULID from client
   editedAt:    { type: Date, required: true },
   receivedAt:  { type: Date, default: Date.now },
-  groupId:     { type: String, default: null },
+  groupId:     { type: String, default: null, maxlength: 64, trim: true },       // actions of one user step (one save in the page)
+  kind:        { type: String, enum: ['edit', 'undo', 'redo'], default: 'edit', maxlength: 64, trim: true },
+  revertsGroup:{ type: String, default: null, maxlength: 64, trim: true },       // for undo/redo: the step it undoes or redoes
+  replaced:    { type: [Schema.Types.Mixed], default: [] }, // sessions this action displaced (so undo can bring them back)
   offline:     { type: Boolean, default: false }
 }, { timestamps: true });
 
@@ -227,17 +272,17 @@ DraftOpSchema.index({ draftId: 1, classId: 1, slotKey: 1, seq: -1 });
 const DraftVersionSchema = new Schema({
   draftId:     { type: Schema.Types.ObjectId, required: true, index: true },
   workspaceId: { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', default: null },
-  bucketKey:   { type: String, required: true }, // e.g. '2026-10-31T16:15'
+  bucketKey:   { type: String, required: true, maxlength: 64, trim: true }, // e.g. '2026-10-31T16:15'
   startedAt:   { type: Date, required: true },
   endedAt:     { type: Date, required: true },
   firstSeq:    { type: Number, required: true },
   lastSeq:     { type: Number, required: true },
   opCount:     { type: Number, default: 0 },
-  status:      { type: String, enum: ['open', 'closed'], default: 'open' },
-  authors: [{
+  status:      { type: String, enum: ['open', 'closed'], default: 'open', maxlength: 64, trim: true },
+  authors: { type: [{
     userId:    { type: Schema.Types.ObjectId, ref: 'User' },
-    name:      { type: String, default: '' }
-  }],
+    name:      { type: String, default: '', maxlength: 120, trim: true }
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'authors exceeds max length 200' } },
   classIds:    [{ type: Schema.Types.ObjectId, ref: 'Class' }],
   stats: {
     added:     { type: Number, default: 0 },
@@ -246,8 +291,8 @@ const DraftVersionSchema = new Schema({
   },
   endSnapshot: { type: Schema.Types.Mixed, default: {} }, // { [classId]: [GridSlot] }
   pinned:      { type: Boolean, default: false },
-  label:       { type: String, default: '' },
-  source:      { type: String, enum: ['auto', 'manual', 'autogen', 'restore', 'merge'], default: 'auto' },
+  label:       { type: String, default: '', maxlength: 120, trim: true },
+  source:      { type: String, enum: ['auto', 'manual', 'autogen', 'restore', 'merge'], default: 'auto', maxlength: 64, trim: true },
   late:        { type: Boolean, default: false }
 }, { timestamps: true });
 
@@ -257,12 +302,12 @@ DraftVersionSchema.index({ draftId: 1, startedAt: -1 });
 // ── WorkspaceLink: Shareable Cryptographic URL State ──
 const WorkspaceLinkSchema = new Schema({
   workspaceId:    { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', required: true },
-  scope:          { type: String, enum: ['workspace', 'draft'], default: 'workspace' },
+  scope:          { type: String, enum: ['workspace', 'draft'], default: 'workspace', maxlength: 64, trim: true },
   draftId:        { type: Schema.Types.ObjectId, ref: 'TimetableDraft', default: null },
-  level:          { type: String, enum: ['viewer', 'commenter', 'editor'], default: 'viewer' },
+  level:          { type: String, enum: ['viewer', 'commenter', 'editor'], default: 'viewer', maxlength: 64, trim: true },
   enabled:        { type: Boolean, default: false },
   requireApproval:{ type: Boolean, default: false }, // ALWAYS true for level='editor'
-  code:           { type: String, default: '', index: true },
+  code:           { type: String, default: '', index: true, maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
   epoch:          { type: Number, default: 0 },
   expiresAt:      { type: Date, default: null },
   createdBy:      { type: Schema.Types.ObjectId, ref: 'User' }
@@ -275,13 +320,15 @@ const WorkspaceAccessRequestSchema = new Schema({
   workspaceId:    { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', required: true },
   draftId:        { type: Schema.Types.ObjectId, ref: 'TimetableDraft', default: null },
   requesterId:    { type: Schema.Types.ObjectId, ref: 'User', required: true },
-  requesterName:  { type: String, required: true },
-  requestedLevel: { type: String, enum: ['viewer', 'commenter', 'editor'], required: true },
-  via:            { type: String, enum: ['link', 'manual'], default: 'link' },
-  status:         { type: String, enum: ['pending', 'approved', 'declined', 'expired'], default: 'pending' },
+  requesterName:  { type: String, required: true, maxlength: 120, trim: true },
+  requestedLevel: { type: String, enum: ['viewer', 'commenter', 'editor'], required: true, maxlength: 64, trim: true },
+  expiresAt:      { type: Date, default: null },
+  endsAt:         { type: Date, default: null },
+  via:            { type: String, enum: ['link', 'manual'], default: 'link', maxlength: 64, trim: true },
+  status:         { type: String, enum: ['pending', 'approved', 'declined', 'expired'], default: 'pending', maxlength: 64, trim: true },
   decidedBy:      { type: Schema.Types.ObjectId, ref: 'User', default: null },
   decidedAt:      { type: Date, default: null },
-  note:           { type: String, default: '' }
+  note:           { type: String, default: '', maxlength: 2000, trim: true }
 }, { timestamps: true });
 
 WorkspaceAccessRequestSchema.index({ workspaceId: 1, requesterId: 1, status: 1 });
@@ -291,19 +338,19 @@ const WorkspaceCommentSchema = new Schema({
   workspaceId:    { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', required: true, index: true },
   draftId:        { type: Schema.Types.ObjectId, ref: 'TimetableDraft', default: null },
   anchor: {
-    type:         { type: String, enum: ['slot', 'class', 'workspace'], required: true },
+    type:         { type: String, enum: ['slot', 'class', 'workspace'], required: true, maxlength: 64, trim: true },
     classId:      { type: Schema.Types.ObjectId, ref: 'Class', default: null },
-    slotKey:      { type: String, default: '' },
-    slotHash:     { type: String, default: '' },
-    headTrackId:  { type: String, default: '' }
+    slotKey:      { type: String, default: '', maxlength: 64, trim: true },
+    slotHash:     { type: String, default: '', maxlength: 256 },
+    headTrackId:  { type: String, default: '', maxlength: 64, trim: true }
   },
   threadId:       { type: Schema.Types.ObjectId, default: null },
   parentId:       { type: Schema.Types.ObjectId, default: null },
-  body:           { type: String, required: true, maxlength: 1000 },
+  body:           { type: String, required: true, maxlength: 1000, trim: true },
   authorId:       { type: Schema.Types.ObjectId, ref: 'User', required: true },
-  authorName:     { type: String, required: true },
+  authorName:     { type: String, required: true, maxlength: 120, trim: true },
   mentions:       [{ type: Schema.Types.ObjectId, ref: 'User' }],
-  status:         { type: String, enum: ['open', 'resolved'], default: 'open' },
+  status:         { type: String, enum: ['open', 'resolved'], default: 'open', maxlength: 64, trim: true },
   resolvedBy:     { type: Schema.Types.ObjectId, ref: 'User', default: null },
   resolvedAt:     { type: Date, default: null }
 }, { timestamps: true });
@@ -314,6 +361,7 @@ module.exports = {
   GridSlotSchema,
   TimetableWorkspace:     mongoose.model('TimetableWorkspace', TimetableWorkspaceSchema),
   WorkspaceClassDraft:    mongoose.model('WorkspaceClassDraft', WorkspaceClassDraftSchema),
+  WorkspaceDraftCopy:     mongoose.model('WorkspaceDraftCopy', WorkspaceDraftCopySchema),
   WorkspaceCheckpoint:    mongoose.model('WorkspaceCheckpoint', WorkspaceCheckpointSchema),
   WorkspaceShare:         mongoose.model('WorkspaceShare', WorkspaceShareSchema),
   TimetableUserState:     mongoose.model('TimetableUserState', TimetableUserStateSchema),

@@ -22,12 +22,12 @@ const RoleAssignmentSchema = new mongoose.Schema({
       'sudoAdmin'
     ],
     required: true,
-    trim: true
+    trim: true, maxlength: 64
   },
   scopeType: {
     type: String,
     enum: ['institution', 'department', 'class', 'block'],
-    required: true
+    required: true, maxlength: 64, trim: true
   },
   scopeId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -46,12 +46,12 @@ const RoleAssignmentSchema = new mongoose.Schema({
   teacherTrackId: {
     type: String,
     required: true,
-    trim: true
+    trim: true, maxlength: 64
   },
   teacherName: {
     type: String,
     required: true,
-    trim: true
+    trim: true, maxlength: 120
   },
   active: {
     type: Boolean,
@@ -68,24 +68,24 @@ const RoleAssignmentSchema = new mongoose.Schema({
   },
   slotKey: {
     type: String,
-    trim: true
+    trim: true, maxlength: 64
   },
   holderKey: {
     type: String,
-    trim: true
+    trim: true, maxlength: 64
   },
   assignedBy: {
-    trackId: { type: String, default: '', trim: true },
-    name:    { type: String, default: '', trim: true }
+    trackId: { type: String, default: '', trim: true, maxlength: 64 },
+    name:    { type: String, default: '', trim: true, maxlength: 120 }
   },
   endedBy: {
-    trackId: { type: String, default: '', trim: true },
-    name:    { type: String, default: '', trim: true }
+    trackId: { type: String, default: '', trim: true, maxlength: 64 },
+    name:    { type: String, default: '', trim: true, maxlength: 120 }
   },
   endReason: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 500
   },
   replacedBy: {
     type: mongoose.Schema.Types.ObjectId,
@@ -97,6 +97,12 @@ const RoleAssignmentSchema = new mongoose.Schema({
 // Sparse unique indexes to guarantee single-holder invariant per slot and per holder
 RoleAssignmentSchema.index({ slotKey: 1 }, { unique: true, sparse: true });
 RoleAssignmentSchema.index({ holderKey: 1 }, { unique: true, sparse: true });
+
+// ROLE-1: Exactly one active ttCoordinator per department
+RoleAssignmentSchema.index(
+  { deptId: 1, role: 1 },
+  { unique: true, partialFilterExpression: { role: 'ttCoordinator', active: true } }
+);
 
 // Query indexes
 RoleAssignmentSchema.index({ teacherId: 1, active: 1 });

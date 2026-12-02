@@ -1,8 +1,12 @@
 'use strict';
 
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { z } = require('zod');
 const { authMiddleware, adminOnly } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/admin.schema');
 const { recountLimiter } = require('../utils/rateLimiters');
 const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
@@ -16,7 +20,7 @@ const countService = require('../services/countService');
  * - recountLimiter (rate limit)
  * - Concurrency mutex via countService.recountAll (returns 409 if in progress)
  */
-router.post('/recount', authMiddleware, adminOnly, recountLimiter, async (req, res) => {
+router.post('/recount', authMiddleware, validate(S['POST /recount']), adminOnly, recountLimiter, asyncHandler(async (req, res, next) => {
   try {
     const dryRun = req.body?.dryRun === true || req.query?.dryRun === 'true' || req.query?.dryRun === true;
     const triggeredBy = req.user?.trackId || req.user?.name || req.user?.username || 'system';
@@ -58,11 +62,11 @@ router.post('/recount', authMiddleware, adminOnly, recountLimiter, async (req, r
     });
   } catch (err) {
     if (err.statusCode === 409 || err.code === 'RECOUNT_IN_PROGRESS') {
-      return res.status(409).json({ error: err.message || 'Recount already in progress. Please wait.' });
+      return next(err);
     }
-    return res.status(500).json({ error: err.message || 'Failed to recount counts' });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;
 

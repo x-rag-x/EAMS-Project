@@ -68,9 +68,10 @@ window.setSettingStatus = setSettingStatus;
   setInterval(updateClock, 1000);
 
   // Check URL params for active tab
-  var urlParams = new URLSearchParams(window.location.search);
+  var urlParams = window.MusterRoute.legacyParams();
   var tabParam = urlParams.get('tab') || 'institution';
-  nav(tabParam);
+  if (window.PageRoutes) window.PageRoutes.start(); // URL plan 7e: /settings/security
+  else nav(tabParam);
 
   loadAllSettings().then(function () {
     trackDirtyInputs();
@@ -81,30 +82,13 @@ function hydrateUser() {
   var nameEl = document.getElementById('sb-name');
   var roleEl = document.getElementById('sb-role');
   var avEl = document.getElementById('sb-av');
-  var backBtn = document.getElementById('back-hub-btn');
-  var backText = document.getElementById('back-hub-text');
 
   if (currentUser) {
     var name = currentUser.name || currentUser.fullName || currentUser.username || 'Admin';
     if (nameEl) nameEl.textContent = name;
     if (avEl) avEl.textContent = name.charAt(0).toUpperCase();
 
-    var label = 'Dashboard';
-    if (currentUser.role === 'teacher') {
-      if (roleEl) roleEl.textContent = 'Faculty';
-      label = 'Hub';
-    } else {
-      if (roleEl) roleEl.textContent = 'Admin';
-      var ref = (document.referrer || '').toLowerCase();
-      if (ref.includes('control.html')) {
-        label = 'Control';
-      } else {
-        label = 'Dashboard';
-      }
-    }
-
-    if (backText) backText.textContent = 'Back';
-    if (backBtn) backBtn.title = 'Back to ' + label;
+    if (roleEl) roleEl.textContent = currentUser.role === 'teacher' ? 'Faculty' : 'Admin';
   }
 }
 
@@ -119,40 +103,12 @@ function updateClock() {
 }
 
 function goBackHub() {
-  if (currentUser && currentUser.role === 'teacher') {
-    window.location.href = 'selector.html';
-  } else {
-    var ref = (document.referrer || '').toLowerCase();
-    if (ref.includes('control.html')) {
-      window.location.href = 'control.html';
-    } else {
-      window.location.href = 'admin.html';
-    }
-  }
+  if (window.MusterSidebar) window.MusterSidebar.goHome();
 }
 
 // ─── SIDEBAR TOGGLE (Matching admin.html / admin.page.js) ─
 function toggleAdminSidebar() {
-  var sidebar = document.querySelector('#app-shell .sb') || document.querySelector('.sb');
-  var mainContent = document.querySelector('.mc');
-  var toggleButton = document.getElementById('sbtoggle');
-  var overlay = document.getElementById('sb-overlay');
-  var isMobile = window.innerWidth <= 768;
-
-  if (isMobile) {
-    var isOpen = sidebar.classList.toggle('sb-mobile-open');
-    if (overlay) overlay.classList.toggle('visible', isOpen);
-    if (toggleButton) toggleButton.innerHTML = isOpen ? '<re-icon icon="x"></re-icon>' : '<re-icon icon="menu"></re-icon>';
-  } else {
-    var isHidden = sidebar.classList.toggle('sb-hidden');
-    if (mainContent) mainContent.classList.toggle('sb-expanded', isHidden);
-    if (toggleButton) {
-      toggleButton.classList.toggle('closed', isHidden);
-      toggleButton.innerHTML = isHidden ? '<re-icon icon="menu"></re-icon>' : '<re-icon icon="x"></re-icon>';
-    }
-    var saveBar = document.getElementById('save-bar');
-    if (saveBar) saveBar.classList.toggle('sb-wide', isHidden);
-  }
+  if (window.MusterSidebar) window.MusterSidebar.toggle();
 }
 window.toggleAdminSidebar = toggleAdminSidebar;
 window.toggleSidebar = toggleAdminSidebar;
@@ -160,7 +116,7 @@ window.toggleSidebar = toggleAdminSidebar;
 // Tab Navigation
 function nav(tabName) {
   if (tabName === 'years') {
-    window.location.href = 'manage.html?tab=years';
+    window.location.href = '/manage/years';
     return;
   }
   var validTabs = ['institution', 'pages', 'attendance', 'teachers', 'models', 'security', 'trust', 'academic', 'broadcast', 'driveSync', 'mailer', 'history', 'advanced'];
@@ -168,9 +124,9 @@ function nav(tabName) {
   currentTab = tabName;
 
   if (window.history && window.history.replaceState) {
-    var url = new URL(window.location);
+    var url = window.MusterRoute.legacyUrl();
     url.searchParams.set('tab', tabName);
-    window.history.replaceState(null, '', url);
+    window.MusterRouter.legacy(url); // URL plan 7e-7f: a tab change is a new history entry
   }
 
   document.querySelectorAll('.pg').forEach(function (el) { el.classList.remove('act'); });
@@ -184,16 +140,7 @@ function nav(tabName) {
     }
   });
 
-  if (window.innerWidth <= 768) {
-    var sidebar = document.querySelector('#app-shell .sb') || document.querySelector('.sb');
-    var overlay = document.getElementById('sb-overlay');
-    var toggleButton = document.getElementById('sbtoggle');
-    if (sidebar && sidebar.classList.contains('sb-mobile-open')) {
-      sidebar.classList.remove('sb-mobile-open');
-      if (overlay) overlay.classList.remove('visible');
-      if (toggleButton) toggleButton.innerHTML = '<re-icon icon="menu"></re-icon>';
-    }
-  }
+  if (window.innerWidth <= 768 && window.MusterSidebar) window.MusterSidebar.closeDrawer();
 
   if (tabName === 'history') {
     loadHistory(1);
@@ -298,6 +245,7 @@ function getCardValues(cardKey) {
     return {
       modelLeave: document.getElementById('mod-leave') ? document.getElementById('mod-leave').checked : true,
       modelGrievances: document.getElementById('mod-griev') ? document.getElementById('mod-griev').checked : true,
+      modelArchive: document.getElementById('mod-archive') ? document.getElementById('mod-archive').checked : false,
       modelExams: document.getElementById('mod-exams') ? document.getElementById('mod-exams').checked : true,
       modelNotifications: document.getElementById('mod-notif') ? document.getElementById('mod-notif').checked : true,
       modelBackup: document.getElementById('mod-backup') ? document.getElementById('mod-backup').checked : true,
@@ -307,6 +255,7 @@ function getCardValues(cardKey) {
       moduleDelUseAdminPass: document.getElementById('mod-delpass') ? document.getElementById('mod-delpass').checked : true,
       requireHodApproval: document.getElementById('mod-hodapproval') ? document.getElementById('mod-hodapproval').checked : true,
       modelSmartBoards: document.getElementById('mod-smartboards') ? document.getElementById('mod-smartboards').checked : true,
+      modelBlendSubjects: document.getElementById('mod-blend-subjects') ? document.getElementById('mod-blend-subjects').checked : false,
       modelStudentLeave: document.getElementById('mod-student-leave') ? document.getElementById('mod-student-leave').checked : true,
       modelStaffLeave: document.getElementById('mod-staff-leave') ? document.getElementById('mod-staff-leave').checked : true,
       bulkMailCredentials: document.getElementById('mod-bulk-mail') ? document.getElementById('mod-bulk-mail').checked : true,
@@ -388,7 +337,7 @@ function getCardValues(cardKey) {
       minAttendance: parseInt(document.getElementById('acad-minatt')?.value, 10) || 75,
       lowAttendanceThreshold: parseInt(document.getElementById('acad-lowatt')?.value, 10) || 65,
       workingDays: parseInt(document.getElementById('acad-workdays')?.value, 10) || 6,
-      periodsPerDay: parseInt(document.getElementById('acad-periods')?.value, 10) || 7,
+      periodsPerDay: parseInt(document.getElementById('acad-periods')?.value, 10) || 9,
       regulationMinAttendance: regMinMap,
     };
   } else if (cardKey === 'broadcast') {
@@ -573,6 +522,7 @@ function loadAllSettings() {
       var mod = data.models || {};
       setChk('mod-leave', mod.modelLeave !== false);
       setChk('mod-griev', mod.modelGrievances !== false);
+      setChk('mod-archive', mod.modelArchive === true);
       setChk('mod-exams', mod.modelExams !== false);
       setChk('mod-notif', mod.modelNotifications !== false);
       setChk('mod-backup', mod.modelBackup !== false);
@@ -582,6 +532,7 @@ function loadAllSettings() {
       setChk('mod-delpass', mod.moduleDelUseAdminPass !== false);
       setChk('mod-hodapproval', mod.requireHodApproval !== false);
       setChk('mod-smartboards', mod.modelSmartBoards !== false);
+      setChk('mod-blend-subjects', mod.modelBlendSubjects === true);
       setChk('mod-student-leave', mod.modelStudentLeave !== false);
       setChk('mod-staff-leave', mod.modelStaffLeave !== false);
       setChk('mod-bulk-mail', mod.bulkMailCredentials !== false);
@@ -652,7 +603,7 @@ function loadAllSettings() {
       setVal('acad-minatt', globalMin);
       setVal('acad-lowatt', acad.lowAttendanceThreshold !== undefined ? acad.lowAttendanceThreshold : 65);
       setVal('acad-workdays', acad.workingDays !== undefined ? acad.workingDays : 6);
-      setVal('acad-periods', acad.periodsPerDay !== undefined ? acad.periodsPerDay : 7);
+      setVal('acad-periods', acad.periodsPerDay !== undefined ? acad.periodsPerDay : 9);
 
       var badge = document.getElementById('acad-global-min-badge');
       if (badge) badge.textContent = globalMin + '%';
@@ -818,6 +769,7 @@ function restoreCardValues(cardKey, snapshot) {
   } else if (cardKey === 'models') {
     setChk('mod-leave', d.modelLeave !== false);
     setChk('mod-griev', d.modelGrievances !== false);
+    setChk('mod-archive', d.modelArchive === true);
     setChk('mod-exams', d.modelExams !== false);
     setChk('mod-notif', d.modelNotifications !== false);
     setChk('mod-backup', d.modelBackup !== false);
@@ -826,6 +778,7 @@ function restoreCardValues(cardKey, snapshot) {
     setChk('mod-export', d.modelExportSheet !== false);
     setChk('mod-delpass', d.moduleDelUseAdminPass !== false);
     setChk('mod-smartboards', d.modelSmartBoards !== false);
+    setChk('mod-blend-subjects', d.modelBlendSubjects === true);
     setChk('mod-student-leave', d.modelStudentLeave !== false);
     setChk('mod-staff-leave', d.modelStaffLeave !== false);
     setChk('mod-bulk-mail', d.bulkMailCredentials !== false);
@@ -888,7 +841,7 @@ function restoreCardValues(cardKey, snapshot) {
     setVal('acad-minatt', d.minAttendance || 75);
     setVal('acad-lowatt', d.lowAttendanceThreshold || 65);
     setVal('acad-workdays', d.workingDays || 6);
-    setVal('acad-periods', d.periodsPerDay || 7);
+    setVal('acad-periods', d.periodsPerDay || 9);
     if (d.regulationMinAttendance) {
       document.querySelectorAll('.reg-minatt-input').forEach(function (inp) {
         var code = inp.getAttribute('data-reg-code');
@@ -1453,7 +1406,7 @@ function renderRegulationMinAttInputs(regsList, regMinAttMap) {
 
   function doRender(regs) {
     if (!regs || !regs.length) {
-      grid.innerHTML = '<div style="color:var(--tmu);font-size:12px;padding:8px 0;">No curriculum regulations configured yet. Manage them in <a href="manage.html?tab=years" style="color:var(--gD);font-weight:600;text-decoration:underline;">Years tab (manage.html)</a>.</div>';
+      grid.innerHTML = '<div style="color:var(--tmu);font-size:12px;padding:8px 0;">No curriculum regulations configured yet. Manage them in <a href="/manage/years" style="color:var(--gD);font-weight:600;text-decoration:underline;">Years tab (manage.html)</a>.</div>';
       return;
     }
     var globalFallback = parseInt(document.getElementById('acad-minatt')?.value, 10) || 75;
@@ -1877,6 +1830,13 @@ var KEY_EXPLANATIONS = {
     "desc": "Feature toggle for student, faculty, and parent grievance lodging and resolution workflows.",
     "trueEffect": "Users can file anonymous or named grievances, and administrators can manage resolution SLAs.",
     "falseEffect": "Hides the grievance redressal portal and blocks grievance submission endpoints."
+  },
+  "modelArchive": {
+    "type": "boolean",
+    "name": "Archive and Vault",
+    "desc": "Moves finished batches and old grievances to an encrypted Google Drive vault.",
+    "trueEffect": "Sudo Admins can archive a finished batch from the Control Panel, and the daily grievance and integrity jobs run.",
+    "falseEffect": "Nothing is archived and the vault cannot be opened."
   },
   "modelExams": {
     "type": "boolean",
@@ -2423,7 +2383,7 @@ function getKeyExplanation(key) {
   return {
     type: 'string',
     name: key.replace(/([A-Z])/g, ' $1').replace(/^./, function (str) { return str.toUpperCase(); }),
-    desc: 'System configuration property `' + key + '` governing runtime behavior in the EAMS database.',
+    desc: 'System configuration property `' + key + '` governing runtime behavior in the Muster database.',
     neutral: 'Modifying this parameter updates the operational rules for this setting domain.'
   };
 }
@@ -2500,7 +2460,7 @@ function initKeyLabelHover() {
     html += '</div>';
 
     html += '<div class="kl-pop-ft">';
-    html += '  <span class="ft-engine"><re-icon icon="sliders" size="12"></re-icon> EAMS Configuration Engine</span>';
+    html += '  <span class="ft-engine"><re-icon icon="sliders" size="12"></re-icon> Muster Configuration Engine</span>';
     html += '  <span>Active in real-time</span>';
     html += '</div>';
 

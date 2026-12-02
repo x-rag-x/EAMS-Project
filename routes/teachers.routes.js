@@ -1,22 +1,38 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const bcrypt = require('@node-rs/bcrypt');
 const M = require('../models');
 const cfg = require('../config');
-const { authMiddleware, requirePage, scopeFilter, assertInScope, isSudo } = require('../middleware/auth');
+const { authMiddleware, requirePage, scopeFilter, assertInScope, isSudo, invalidateUserStatusCache } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/teachers.schema');
 const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
-const { isSudoAdmin, isSuperAdmin, isSubAdmin, sanitizeTeacherPrivileges, hasSpecial } = require('../utils/access');
+const { isSudoAdmin, isSuperAdmin, isSubAdmin, isPrincipalUser, isAdminUser, isSuperAdminForDept, canGrant, sanitizeTeacherPrivileges, hasSpecial, hasInstitutionReach } = require('../utils/access');
+const { validatePassword } = require('../utils/passwordValidator');
 const { assertNotLastSudoAdmin } = require('../utils/adminGuards');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { sanitizeFullName, splitFirstLastName } = require('../utils/nameFormat');
 const crypto = require('crypto');
 const { getTeacherIdentity, resolveTeacherRange } = require('../utils/teacherSchedule');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
+const { setPassword, syncPasswordUsername, terminateUserSessions } = require('../utils/passwordService');
 
-// Compute next available Employee ID (e.g. EMP-001, EMP-002, ...)
-router.get('/next-emp-id', authMiddleware, async (req, res) => {
+// Compute next available Employee Track ID (e.g. TR-EMP-001, TR-EMP-002, ...)
+function buildTeacherTrackId(rawEmpNo) {
+  const clean = String(rawEmpNo || '').trim().toUpperCase();
+  if (!clean) return 'TR-EMP-' + Date.now();
+  const match = clean.match(/^(?:TR[-_]?)?EMP[-_]?([A-Z0-9]+)$/i);
+  if (match) return `TR-EMP-${match[1]}`;
+  if (clean.startsWith('TR-')) return clean;
+  return `TR-EMP-${clean.replace(/^TR[-_]?/, '')}`;
+}
+
+router.get('/next-emp-id', authMiddleware, validate(S['GET /next-emp-id']), asyncHandler(async (req, res, next) => {
   try {
     const teachers = await M.Teacher.find({}, 'employeeNo trackId').lean();
     let maxNum = 0;
@@ -35,15 +51,15 @@ router.get('/next-emp-id', authMiddleware, async (req, res) => {
       }
     }
     const nextNum = maxNum + 1;
-    const nextEmpId = `EMP-${String(nextNum).padStart(3, '0')}`;
-    const nextTrackId = `TR-${nextEmpId}`;
+    const nextEmpId = `TR-EMP-${String(nextNum).padStart(3, '0')}`;
+    const nextTrackId = nextEmpId;
     return res.json({ ok: true, data: { nextEmpId, nextTrackId, maxNum, nextNum } });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.get('/trackid/:trackId', authMiddleware, async (req, res) => {
+router.get('/trackid/:trackId', authMiddleware, validate(S['GET /trackid/:trackId']), asyncHandler(async (req, res, next) => {
   try {
     const teacher = await M.Teacher.findOne(
       { trackId: req.params.trackId.trim() },
@@ -75,13 +91,13 @@ router.get('/trackid/:trackId', authMiddleware, async (req, res) => {
     const isHodVal = teacher.specials?.some(s => s.option === 'isHod');
     res.json({ fullName: teacher.fullName, isHod: isHodVal, trackId: teacher.trackId });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/teacher/me/roster or /api/teachers/me/roster
 // Returns classes, subjects, students and today's slots with ETag support
-router.get('/me/roster', authMiddleware, async (req, res) => {
+router.get('/me/roster', authMiddleware, validate(S['GET /me/roster']), asyncHandler(async (req, res, next) => {
   try {
     if (!['teacher', 'admin'].includes(req.user?.role)) {
       return res.status(403).json({ error: 'Access denied. Teacher or admin role required.' });
@@ -232,11 +248,11 @@ router.get('/me/roster', authMiddleware, async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     return res.status(200).send(body);
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.get('/:id', authMiddleware, async (req, res) => {
+router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (req, res, next) => {
   try {
     const id = req.params.id;
     let teacher = null;
@@ -348,11 +364,11 @@ router.get('/:id', authMiddleware, async (req, res) => {
       mustChangePassword: isSameDept ? teacher.mustChangePassword : undefined,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const teacherFilter = {};
 
@@ -563,10 +579,10 @@ router.get('/', authMiddleware, async (req, res) => {
       };
     });
     res.json(mapped);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
-router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers' }), async (req, res) => {
+router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers' }), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     if (req.scope && req.scope.type === 'department' && req.scope.deptId) {
       if (req.body.deptId && String(req.body.deptId) !== String(req.scope.deptId)) {
@@ -612,7 +628,7 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers
     }
 
     // Track ID generation (fallback if not provided)
-    const generatedTrackId = req.body.trackId ? String(req.body.trackId).trim() : ('TRTCH' + (employeeNo ? String(employeeNo).trim() : Date.now()));
+    const generatedTrackId = req.body.trackId ? String(req.body.trackId).trim() : buildTeacherTrackId(employeeNo);
 
     const trackClash = await M.Teacher.findOne({ trackId: generatedTrackId });
     if (trackClash) {
@@ -688,11 +704,11 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers
       const val = err.keyValue ? err.keyValue[field] : '';
       return res.status(400).json({ error: `${field === 'username' ? 'Username' : (field === 'trackId' ? 'Employee / Track ID' : field)} "${val}" is already registered. Please choose another.` });
     }
-    res.status(400).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers' }), async (req, res) => {
+router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers' }), validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
   try {
     const { password, name, empId, dept, deptId, deptCode, desig, email, username, specials, active, status, firstName, lastName } = req.body;
     let teacher = null;
@@ -706,9 +722,26 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
     if (!assertInScope(req, teacher.deptId || teacher.department)) {
       return res.status(403).json({ error: 'Access denied: teacher is outside your department scope' });
     }
+    if ((deptId !== undefined || dept !== undefined) && !isSudo(req) && !isSudoAdmin(req.user) && !hasInstitutionReach(req.user)) {
+      const targetDept = deptId || dept;
+      if (targetDept && !assertInScope(req, targetDept)) {
+        return res.status(403).json({ error: 'Access denied: cannot reassign teacher to another department' });
+      }
+    }
+
+    const isSelf = String(req.user._id) === String(teacher._id) || (req.user.trackId && req.user.trackId === teacher.trackId);
+    const isTargetAdminTier = isSudoAdmin(teacher) || isSuperAdmin(teacher) || isSubAdmin(teacher) || isAdminUser(teacher) || isPrincipalUser(teacher);
+    const isTargetHod = hasSpecial(teacher, 'isHod') || teacher.isHod;
+
+    if (!isSelf && isTargetAdminTier && !canGrant(req.user, teacher.trackId || teacher._id)) {
+      return res.status(403).json({
+        error: 'Access denied: Only Sudo Admin can modify admin-tier or Principal accounts'
+      });
+    }
 
     const before = teacher.toObject();
     delete before.password;
+    delete before.passwordHistory;
 
     const oldUsername = teacher.username;
 
@@ -743,22 +776,24 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
       }
     }
 
+    let passwordChanged = false;
     if (password) {
-      const isSelf = String(req.user._id) === String(teacher._id) || (req.user.trackId && req.user.trackId === teacher.trackId);
-      const isTargetHigher = isSudoAdmin(teacher) ||
-        isSuperAdmin(teacher) ||
-        hasSpecial(teacher, 'isPrincipal') ||
-        teacher.isPrincipal ||
-        hasSpecial(teacher, 'isHod') ||
-        teacher.isHod;
-      const isCallerPrivileged = isSudoAdmin(req.user) || isSuperAdmin(req.user);
-
-      if (!isSelf && isTargetHigher && !isCallerPrivileged) {
+      if (!isSelf && isTargetHod && !isSudoAdmin(req.user) && !isSuperAdminForDept(req.user, teacher.deptId)) {
         return res.status(403).json({
-          error: 'Access denied: Department administrators cannot reset passwords for higher-role accounts (Principal, Super Admin, or HOD)'
+          error: 'Access denied: Department administrators cannot reset passwords for HOD accounts outside their authority'
         });
       }
-      teacher.password = await bcrypt.hash(password, cfg.BCRYPT_ROUNDS);
+      const pwCheck = validatePassword(password, true, teacher.username);
+      if (!pwCheck.isValid) {
+        return res.status(400).json({ error: pwCheck.error });
+      }
+      await setPassword(teacher, password, {
+        mustChangePassword: req.body.mustChangePassword !== undefined ? Boolean(req.body.mustChangePassword) : true,
+        saveRoleDoc: false,
+        terminateSessions: false,
+        migratedFrom: 'teacher'
+      });
+      passwordChanged = true;
     }
 
     if (specials !== undefined || req.body.pageRights !== undefined) {
@@ -796,10 +831,18 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
       }
     }
 
+    if (active !== undefined) teacher.active = Boolean(active);
+    if (status !== undefined) teacher.active = status === 'active';
+
     await teacher.save();
+
+    if (username && teacher.username !== oldUsername && teacher.trackId) {
+      await syncPasswordUsername(teacher.trackId, teacher.username);
+    }
 
     // Sync shadow user
     let shadowUser = await M.User.findOne({ username: oldUsername, role: 'teacher' });
+    let effectiveStatus = status || (active !== undefined ? (active ? 'active' : 'inactive') : null);
     if (shadowUser) {
       if (username && teacher.username !== shadowUser.username) {
         const shadowClash = await M.User.findOne({ username: teacher.username, _id: { $ne: shadowUser._id } });
@@ -810,10 +853,25 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
       }
       if (active !== undefined) shadowUser.status = active ? 'active' : 'inactive';
       if (status) shadowUser.status = status;
+      effectiveStatus = shadowUser.status;
       await shadowUser.save();
     }
 
-    const { password: _, ...safeTeacher } = teacher.toObject();
+    if (teacher.trackId) {
+      if (passwordChanged || (effectiveStatus && effectiveStatus !== 'active')) {
+        invalidateUserStatusCache(teacher.trackId);
+        const logoutReason = (effectiveStatus && effectiveStatus !== 'active')
+          ? 'account_deactivated'
+          : (isSelf ? 'password_change' : 'admin_reset');
+        await terminateUserSessions(teacher.trackId, logoutReason, {
+          excludeSessionId: (isSelf && (!effectiveStatus || effectiveStatus === 'active')) ? req.user.sessionId : null
+        });
+      } else if (effectiveStatus === 'active') {
+        invalidateUserStatusCache(teacher.trackId);
+      }
+    }
+
+    const { password: _, passwordHistory: _ph, ...safeTeacher } = teacher.toObject();
     await logAction(
       req.user.trackId || req.user._id,
       req.user.name,
@@ -839,11 +897,11 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
       const val = err.keyValue ? err.keyValue[field] : '';
       return res.status(400).json({ error: `Duplicate error: ${field === 'username' ? 'Username' : (field === 'trackId' ? 'Employee / Track ID' : field)} "${val}" is already taken.` });
     }
-    res.status(400).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'teachers' }), async (req, res) => {
+router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'teachers' }), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
   try {
     let teacher = null;
     if (mongoose.isValidObjectId(req.params.id)) {
@@ -860,17 +918,17 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'tea
     const guard = await assertNotLastSudoAdmin(teacher.trackId || teacher._id);
     if (!guard.allowed) return res.status(403).json({ error: guard.error });
 
-    const isTargetHigher = isSudoAdmin(teacher) ||
-      isSuperAdmin(teacher) ||
-      hasSpecial(teacher, 'isPrincipal') ||
-      teacher.isPrincipal ||
-      hasSpecial(teacher, 'isHod') ||
-      teacher.isHod;
-    const isCallerPrivileged = isSudoAdmin(req.user) || isSuperAdmin(req.user);
+    const isTargetAdminTier = isSudoAdmin(teacher) || isSuperAdmin(teacher) || isSubAdmin(teacher) || isAdminUser(teacher) || isPrincipalUser(teacher);
+    const isTargetHod = hasSpecial(teacher, 'isHod') || teacher.isHod;
 
-    if (isTargetHigher && !isCallerPrivileged) {
+    if (isTargetAdminTier && !canGrant(req.user, teacher.trackId || teacher._id)) {
       return res.status(403).json({
-        error: 'Access denied: Department administrators cannot delete higher-role accounts (Principal, Super Admin, or HOD)'
+        error: 'Access denied: Only Sudo Admin can delete admin-tier or Principal accounts'
+      });
+    }
+    if (isTargetHod && !isSudoAdmin(req.user) && !isSuperAdminForDept(req.user, teacher.deptId)) {
+      return res.status(403).json({
+        error: 'Access denied: Insufficient authority to delete this HOD account'
       });
     }
     
@@ -886,8 +944,12 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'tea
     await countService.modifyCount('teachers', -1).catch(() => {});
     await countService.modifyCount('activeTeachers', -1).catch(() => {});
     
-    // Also delete shadow user
+    // Also delete shadow user & terminate active sessions
     await M.User.deleteOne({ username: teacher.username, role: 'teacher' });
+    if (teacher.trackId) {
+      invalidateUserStatusCache(teacher.trackId);
+      await terminateUserSessions(teacher.trackId, 'account_deactivated');
+    }
     
     // Also delete assignments
     await M.Assignment.deleteMany({ $or: [{ teacherId: teacher._id }, { teacherTrackId: teacher.trackId }] });
@@ -911,7 +973,7 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'tea
       }
     );
     res.json({ deleted: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 module.exports = router;

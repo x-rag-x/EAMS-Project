@@ -23,4 +23,18 @@ async function checkMaintenance(req, res, next) {
   next();
 }
 
-module.exports = { checkMaintenance };
+/**
+ * While a backup restore runs with "pause sign-ins and edits" on, every non-Sudo-Admin write gets 503.
+ * Reads keep working. Called from authMiddleware once the user is known.
+ * @returns {boolean} true when the request was answered (blocked)
+ */
+function blockWritesDuringRestore(req, res) {
+  const restoreLock = require('../services/restoreLock');
+  if (!restoreLock.isActive()) return false;
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return false;
+  if (req.access?.flags?.isSudo || isSudoAdmin(req.user)) return false;
+  res.status(503).json({ error: restoreLock.MESSAGE, maintenance: true, restoring: true });
+  return true;
+}
+
+module.exports = { checkMaintenance, blockWritesDuringRestore };

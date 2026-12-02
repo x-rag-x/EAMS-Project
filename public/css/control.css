@@ -62,164 +62,12 @@ body {
 }
 
 /* ── SIDEBAR ── */
-.sb {
-  width: 236px;
-  flex-shrink: 0;
-  background: #fff;
-  border-right: 1px solid var(--br);
-  display: flex;
-  flex-direction: column;
-  position: fixed;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  z-index: 200;
-  overflow: hidden;
-}
-
-.sb-logo {
-  padding: 20px 20px 16px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border-bottom: 1px solid var(--brl);
-}
-
-.sb-brand {
-  font-family: 'Playfair Display', serif;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--td);
-}
-
-.sb-sub {
-  font-size: 10px;
-  color: var(--tmu);
-  font-family: 'JetBrains Mono', monospace;
-  letter-spacing: .5px;
-}
-
-.sb-section-label {
-  font-size: 9px;
-  text-transform: uppercase;
-  letter-spacing: 1.8px;
-  color: var(--tdi);
-  font-weight: 600;
-  padding: 14px 18px 4px;
-}
-
-.sb-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 14px 9px 16px;
-  margin: 1px 8px;
-  border-radius: 10px;
-  cursor: pointer;
-  transition: all .2s;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--tmu);
-  position: relative;
-  border: none;
-  background: none;
-  width: calc(100% - 16px);
-  text-align: left;
-  font-family: 'Poppins', sans-serif;
-}
-
-.sb-item:hover {
-  background: var(--gLt);
-  color: var(--gK);
-}
-
-.sb-item.act {
-  background: var(--gLt);
-  color: var(--gD);
-  font-weight: 700;
-  border-left: 3px solid var(--gD);
-  border-radius: 0 10px 10px 0;
-  padding-left: 13px;
-}
-
-.sb-item .sbi-ic {
-  width: 20px;
-  text-align: center;
-  font-size: 15px;
-}
-
-.sb-bottom {
-  margin-top: auto;
-  padding: 12px;
-  border-top: 1px solid var(--brl);
-}
-
-.sb-user {
-  padding: 12px 16px;
-  background: var(--gLt);
-  border-radius: 10px;
-  margin: 8px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  border: 1px solid var(--br);
-}
-
-.sb-uav {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--gM), var(--gL));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  font-weight: 700;
-  color: #fff;
-  flex-shrink: 0;
-}
-
-.sb-uname {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--td);
-}
-
-.sb-urole {
-  font-size: 10px;
-  color: #fff;
-  background: var(--gM);
-  padding: 1px 6px;
-  border-radius: 10px;
-  display: inline-block;
-}
-
-.sb-back-btn {
-  width: 100%;
-  padding: 9px;
-  border: 1.5px solid var(--br);
-  border-radius: 10px;
-  background: #fff;
-  color: var(--gD);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  font-family: 'Poppins', sans-serif;
-  transition: all .2s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  margin-bottom: 8px;
-}
-
-.sb-back-btn:hover {
-  background: var(--gLt);
-}
 
 /* ── MAIN ── */
 .mc {
-  margin-left: 236px;
+  margin-left: var(--sb-w, 247px);
+  transition: margin-left 520ms cubic-bezier(.22,1,.36,1), max-width 520ms cubic-bezier(.22,1,.36,1);
+  min-width: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -421,7 +269,6 @@ body {
 }
 
 /* Button base classes, .btn-pri, .btn-out, .btn-danger, .btn-warn, .btn-sm inherited from base.css */
-
 
 /* ── DANGER ZONE ── */
 .danger-zone {
@@ -1054,7 +901,6 @@ body {
   background: var(--gLt);
 }
 
-
 .chk-box {
   display: inline-flex;
   align-items: center;
@@ -1146,7 +992,6 @@ body {
 }
 
 /* .btn-form-pri and .btn-form-ghost inherited from base.css */
-
 
 /* ── TOGGLE SWITCH ── */
 .toggle-row {
@@ -1304,9 +1149,6 @@ select.form-input {
   border-bottom: 1px solid var(--brl);
   margin-bottom: 2px;
 }
-
-
-/* .sb-logout-btn inherited from base.css */
 
 
 /* ── HEALTH ERRORS LIST ── */
@@ -1666,7 +1508,6 @@ select.form-input {
 }
 
 /* .toast and #db-toast inherited from base.css */
-
 
 /* ── DIVIDER ── */
 .divider {

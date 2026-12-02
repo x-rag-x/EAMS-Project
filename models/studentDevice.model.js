@@ -11,7 +11,7 @@ const StudentDeviceSchema = new mongoose.Schema({
     required: true,
     unique: true,
     trim: true,
-    uppercase: true
+    uppercase: true, maxlength: 64
   },
   studentId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -22,7 +22,7 @@ const StudentDeviceSchema = new mongoose.Schema({
     type: String,
     required: true,
     trim: true,
-    index: true
+    index: true, maxlength: 64
   },
   deptId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -38,7 +38,7 @@ const StudentDeviceSchema = new mongoose.Schema({
     type: String,
     enum: ['PENDING', 'TRUSTED', 'REVOKED', 'REPLACED', 'FAILED'],
     default: 'PENDING',
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   publicKeyJwk: {
     type: mongoose.Schema.Types.Mixed,
@@ -47,38 +47,38 @@ const StudentDeviceSchema = new mongoose.Schema({
   keyThumbprint: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 64
   },
   installId: {
     type: String,
     required: true,
-    trim: true
+    trim: true, maxlength: 64
   },
   fingerprintHash: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 256
   },
   info: {
-    ua: { type: String, default: '' },
-    browser: { type: String, default: '' },
-    os: { type: String, default: '' },
-    osVersion: { type: String, default: '' },
-    model: { type: String, default: '' },
+    ua: { type: String, default: '', maxlength: 2048, trim: true },
+    browser: { type: String, default: '', maxlength: 64, trim: true },
+    os: { type: String, default: '', maxlength: 64, trim: true },
+    osVersion: { type: String, default: '', maxlength: 64, trim: true },
+    model: { type: String, default: '', maxlength: 64, trim: true },
     mobile: { type: Boolean, default: false },
-    screen: { type: String, default: '' },
-    tz: { type: String, default: '' },
-    lang: { type: String, default: '' },
+    screen: { type: String, default: '', maxlength: 64, trim: true },
+    tz: { type: String, default: '', maxlength: 64, trim: true },
+    lang: { type: String, default: '', maxlength: 64, trim: true },
     pwa: { type: Boolean, default: false }
   },
   registeredBy: {
-    trackId: { type: String, default: '' },
-    name: { type: String, default: '' }
+    trackId: { type: String, default: '', maxlength: 64, trim: true },
+    name: { type: String, default: '', maxlength: 120, trim: true }
   },
   ticketId: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 64
   },
   verifiedAt: {
     type: Date,
@@ -90,24 +90,24 @@ const StudentDeviceSchema = new mongoose.Schema({
   },
   lastIp: {
     type: String,
-    default: ''
+    default: '', maxlength: 64, trim: true
   },
   revokedAt: {
     type: Date,
     default: null
   },
   revokedBy: {
-    trackId: { type: String, default: '' },
-    name: { type: String, default: '' }
+    trackId: { type: String, default: '', maxlength: 64, trim: true },
+    name: { type: String, default: '', maxlength: 120, trim: true }
   },
   revokeReason: {
     type: String,
-    default: ''
+    default: '', maxlength: 500, trim: true
   },
   replacedBy: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 120
   }
 }, { timestamps: true });
 
@@ -122,7 +122,11 @@ StudentDeviceSchema.index(
   { unique: true, partialFilterExpression: { status: 'TRUSTED' } }
 );
 
-StudentDeviceSchema.index({ keyThumbprint: 1 });
+StudentDeviceSchema.index(
+  { keyThumbprint: 1 },
+  { unique: true, partialFilterExpression: { status: 'TRUSTED', keyThumbprint: { $gt: '' } } }
+);
+StudentDeviceSchema.index({ keyThumbprint: 1, status: 1 });
 StudentDeviceSchema.index({ fingerprintHash: 1, status: 1 });
 StudentDeviceSchema.index({ deptId: 1, status: 1 });
 StudentDeviceSchema.index({ classId: 1, status: 1 });

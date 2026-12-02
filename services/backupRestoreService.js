@@ -103,89 +103,28 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
   const timestamp = new Date();
   const backupId = `EAMS_BK_${timestamp.toISOString().replace(/[:.]/g, '-')}`;
 
-  // Fetch complete data across all collections
-  // Password fields are select: false in Student and Teacher, so explicitly select them here
-  const [
-    students,
-    teachers,
-    departments,
-    classes,
-    subjects,
-    classAttendance,
-    studentAttendance,
-    timetables,
-    layoutPresets,
-    timetableVersions,
-    assignments,
-    settings,
-    academicYears,
-    exams,
-    hostels,
-    deviceBindings,
-    accessRequests,
-    roleAssignments,
-    odRequests,
-    studentLeaveRequests,
-    teacherLeaveRequests,
-    hostelLeaves,
-    calendars,
-    users,
-    passwords
-  ] = await Promise.all([
-    M.Student.find().select('+password +passwordHistory').lean(),
-    M.Teacher.find().select('+password +passwordHistory').lean(),
-    M.Department.find().lean(),
-    M.Class.find().lean(),
-    M.Subject.find().lean(),
-    M.ClassAttendance.find().lean(),
-    M.StudentAttendance.find().lean(),
-    M.Timetable.find().lean(),
-    M.LayoutPreset.find().lean(),
-    M.TimetableVersion.find().lean(),
-    M.Assignment.find().lean(),
-    M.Settings.find().lean(),
-    M.Year.find().lean(),
-    M.Exam.find().lean(),
-    M.Hostel.find().lean(),
-    M.DeviceBinding.find().lean(),
-    M.AccessRequest.find().lean(),
-    M.RoleAssignment.find().lean(),
-    M.ODRequest.find().lean(),
-    M.LeaveRequest.find().lean(),
-    M.TeacherLeaveRequest.find().lean(),
-    M.HostelLeave.find().lean(),
-    M.AcademicCalendar.find().lean(),
-    M.User.find().lean(),
-    M.Password.find().lean()
-  ]);
-
-  const collections = {
-    students: students.length,
-    teachers: teachers.length,
-    departments: departments.length,
-    classes: classes.length,
-    subjects: subjects.length,
-    classAttendance: classAttendance.length,
-    studentAttendance: studentAttendance.length,
-    timetables: timetables.length,
-    layoutPresets: layoutPresets.length,
-    timetableVersions: timetableVersions.length,
-    assignments: assignments.length,
-    settings: settings.length,
-    academicYears: academicYears.length,
-    exams: exams.length,
-    hostels: hostels.length,
-    deviceBindings: deviceBindings.length,
-    accessRequests: accessRequests.length,
-    roleAssignments: roleAssignments.length,
-    odRequests: odRequests.length,
-    studentLeaveRequests: studentLeaveRequests.length,
-    teacherLeaveRequests: teacherLeaveRequests.length,
-    hostelLeaves: hostelLeaves.length,
-    calendars: calendars.length,
-    users: users.length,
-    passwords: passwords.length
-  };
+  // Every model except volatile ones (services/backupRegistry.js). select:false fields (passwords)
+  // are selected explicitly so a restore brings them back.
+  const registry = require('./backupRegistry');
+  const entries = registry.backedUp();
+  const data = {};
+  const collections = {};
+  const collectionMeta = {};
+  for (const entry of entries) {
+    const model = registry.modelOf(entry);
+    const hidden = registry.selectAllPaths(model);
+    let query = model.find();
+    if (hidden) query = query.select(hidden);
+    const docs = await query.lean();
+    data[entry.dataKey] = docs;
+    collections[entry.dataKey] = docs.length;
+    collectionMeta[entry.dataKey] = {
+      count: docs.length,
+      sha256: crypto.createHash('sha256').update(JSON.stringify(docs)).digest('hex'),
+      model: entry.model,
+      group: entry.group
+    };
+  }
 
   const totalDocs = Object.values(collections).reduce((sum, n) => sum + n, 0);
   const backupPassword = crypto.randomBytes(6).toString('hex').toUpperCase();
@@ -201,33 +140,7 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
       totalDocs,
       collections
     },
-    data: {
-      students,
-      teachers,
-      departments,
-      classes,
-      subjects,
-      classAttendance,
-      studentAttendance,
-      timetables,
-      layoutPresets,
-      timetableVersions,
-      assignments,
-      settings,
-      academicYears,
-      exams,
-      hostels,
-      deviceBindings,
-      accessRequests,
-      roleAssignments,
-      odRequests,
-      studentLeaveRequests,
-      teacherLeaveRequests,
-      hostelLeaves,
-      calendars,
-      users,
-      passwords
-    }
+    data
   };
 
   // High-grade authenticated encryption (AES-256-GCM)
@@ -245,6 +158,12 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
     createdBy: user?.name || 'Administrator',
     totalDocs,
     collections,
+    // Format 3: every collection, with a count and SHA-256 per collection to prove nothing changed
+    schemaVersion: registry.SCHEMA_VERSION,
+    appVersion: (() => { try { return require('../package.json').version; } catch (_) { return ''; } })(),
+    collectionMeta,
+    groups: registry.groups(),
+    kind: 'Manual',
     salt: encryptedPayload.salt,
     iv: encryptedPayload.iv,
     authTag: encryptedPayload.authTag
@@ -300,6 +219,24 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
   const finalDriveUrl =
     driveResult.driveUrl ||
     (driveResult.fileId ? `https://drive.google.com/file/d/${driveResult.fileId}/view` : 'https://drive.google.com');
+
+  // List it for the restore screen (no key stored)
+  try {
+    await M.BackupRecord.create({
+      backupId,
+      createdAt: timestamp,
+      by: user?.name || 'Administrator',
+      kind: 'Manual',
+      sizeMB: Number((zipBuffer.length / 1024 / 1024).toFixed(2)),
+      totalDocs,
+      collectionsCount: Object.keys(collections).length,
+      schemaVersion: registry.SCHEMA_VERSION,
+      driveFileId: driveResult.fileId || '',
+      driveUrl: driveResult.fileId ? finalDriveUrl : ''
+    });
+  } catch (recErr) {
+    console.warn('[BackupService] Backup record notice:', recErr.message);
+  }
 
   // Look up Sudo Admin contact from TeacherSchema
   const sudoAdmin = await resolveSudoAdminContact();
@@ -359,7 +296,11 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
       driveUrl: finalDriveUrl,
       driveFileId: driveResult.fileId,
       adminEmail: sudoAdmin.email,
-      mailDispatched: mailResult.sent
+      mailDispatched: mailResult.sent,
+      kind: 'Manual',
+      collectionsCount: Object.keys(collections).length,
+      schemaVersion: registry.SCHEMA_VERSION,
+      zipSizeMB: Number((zipBuffer.length / 1024 / 1024).toFixed(2))
     }
   );
 
@@ -428,7 +369,7 @@ async function inspectBackupArchive(zipBuffer, backupPassword = '') {
   for (const colName of manifestCollections) {
     const model = getModelForCollection(colName);
     if (!model) {
-      throw new Error(`Backup validation error: Collection "${colName}" in manifest is not a registered model in EAMS.`);
+      throw new Error(`Backup validation error: Collection "${colName}" in manifest is not a registered model in Muster.`);
     }
   }
 
@@ -436,7 +377,7 @@ async function inspectBackupArchive(zipBuffer, backupPassword = '') {
   for (const colName of Object.keys(backupData)) {
     const model = getModelForCollection(colName);
     if (!model) {
-      throw new Error(`Backup validation error: Collection "${colName}" in payload data is not a registered model in EAMS.`);
+      throw new Error(`Backup validation error: Collection "${colName}" in payload data is not a registered model in Muster.`);
     }
     if (!Array.isArray(backupData[colName])) {
       throw new Error(`Backup validation error: Data for collection "${colName}" is corrupted or not an array.`);
@@ -615,13 +556,16 @@ const COLLECTION_MODEL_MAP = {
   leaveRequests: M.LeaveRequest,
   teacherLeaveRequests: M.TeacherLeaveRequest,
   hostelLeaves: M.HostelLeave,
-  calendars: M.AcademicCalendar,
+  calendars: M.CalendarDay,
   users: M.User,
   passwords: M.Password
 };
 
 function getModelForCollection(colName) {
-  return COLLECTION_MODEL_MAP[colName] || null;
+  if (COLLECTION_MODEL_MAP[colName]) return COLLECTION_MODEL_MAP[colName];
+  // Format 3 backups hold every model (services/backupRegistry.js)
+  const entry = require('./backupRegistry').resolve(colName);
+  return entry && !entry.volatile ? mongoose.model(entry.model) : null;
 }
 
 /**
@@ -732,7 +676,7 @@ async function executeBackupRestore({
   for (const colName of manifestCollections) {
     const model = getModelForCollection(colName);
     if (!model) {
-      throw new Error(`Backup validation error: Collection "${colName}" in manifest is not a registered model in EAMS.`);
+      throw new Error(`Backup validation error: Collection "${colName}" in manifest is not a registered model in Muster.`);
     }
   }
 
@@ -740,7 +684,7 @@ async function executeBackupRestore({
   for (const colName of Object.keys(backupData)) {
     const model = getModelForCollection(colName);
     if (!model) {
-      throw new Error(`Backup validation error: Collection "${colName}" in payload data is not a registered model in EAMS.`);
+      throw new Error(`Backup validation error: Collection "${colName}" in payload data is not a registered model in Muster.`);
     }
     if (!Array.isArray(backupData[colName])) {
       throw new Error(`Backup validation error: Data for collection "${colName}" is corrupted or not an array.`);
@@ -754,7 +698,7 @@ async function executeBackupRestore({
     for (const col of selectedCollections) {
       const model = getModelForCollection(col);
       if (!model) {
-        throw new Error(`Restore error: Selected collection "${col}" is not a registered model in EAMS.`);
+        throw new Error(`Restore error: Selected collection "${col}" is not a registered model in Muster.`);
       }
     }
     targetCollections = selectedCollections.filter((c) => availableCollections.includes(c));
@@ -953,6 +897,10 @@ async function executeBackupRestore({
 }
 
 module.exports = {
+  compareCollectionData,
+  getDocumentUniqueKey,
+  findDifferences,
+  swapCollection,
   createFullBackup,
   inspectBackupArchive,
   executeBackupRestore,

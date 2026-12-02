@@ -61,12 +61,34 @@
     }
   }
 
+  function getHostelPortalState() {
+    var pub = window._pubSettings || (window.DB && DB.get('settings') && DB.get('settings').pages ? { pages: DB.get('settings').pages } : null);
+    var pageHostel = (pub && pub.pages && pub.pages.pageHostel !== undefined) ? pub.pages.pageHostel : (window._pubSettings ? 'enabled' : 'hidden');
+    var norm = String(pageHostel).toLowerCase();
+    if (norm === 'hidden' || pageHostel === false) return 'hidden';
+    if (norm === 'disabled') return 'disabled';
+    return 'enabled';
+  }
+
+  function applyWardenTabState(wardenBtn, hostelState) {
+    if (!wardenBtn) return;
+    var isDisabled = hostelState === 'disabled';
+    wardenBtn.classList.toggle('is-disabled', isDisabled);
+    wardenBtn.setAttribute('aria-disabled', isDisabled ? 'true' : 'false');
+    wardenBtn.title = isDisabled ? 'Hostel & Warden portal is currently disabled in Pages & Portal Access Control.' : '';
+    var badge = document.getElementById('badge-wardens-disabled');
+    if (badge) badge.style.display = isDisabled ? 'inline-flex' : 'none';
+  }
+
   function updateExecutiveRolesTabVisibility() {
     var isSudo = isCurrentUserSudo();
+    var isSuper = isCurrentUserSuperAdmin();
     var wardenBtn = document.getElementById('rtab-btn-wardens');
     var reqBtn = document.getElementById('rtab-btn-requests');
+    var shareBtn = document.getElementById('rtab-btn-share-notices');
     var wardenSec = document.getElementById('role-sec-wardens');
     var reqSec = document.getElementById('role-sec-requests');
+    var shareSec = document.getElementById('role-sec-share-notices');
 
     if (!window._pubSettings && typeof fetch === 'function') {
       fetch('/api/settings/public')
@@ -78,25 +100,27 @@
         .catch(function() {});
     }
 
-    var pub = window._pubSettings || (window.DB && DB.get('settings') && DB.get('settings').pages ? { pages: DB.get('settings').pages } : null);
-    var pageHostel = (pub && pub.pages && pub.pages.pageHostel !== undefined) ? pub.pages.pageHostel : (window._pubSettings ? 'enabled' : 'hidden');
-    var isHostelDisabled = String(pageHostel).toLowerCase() === 'disabled' || String(pageHostel).toLowerCase() === 'hidden' || pageHostel === false;
+    var hostelState = getHostelPortalState();
+    var isHostelHidden = hostelState === 'hidden';
+    var isHostelDisabled = hostelState === 'disabled';
 
-    if (!isSudo || isHostelDisabled) {
+    if (!isSudo || isHostelHidden) {
       if (wardenBtn) wardenBtn.style.display = 'none';
       if (wardenSec) wardenSec.style.display = 'none';
-
-      if (_rolesState.currentTab === 'wardens') {
-        _rolesState.currentTab = 'departments';
-        var deptBtn = document.getElementById('rtab-btn-departments');
-        var deptSec = document.getElementById('role-sec-departments');
-        var b = document.getElementById('rtab-btn-wardens');
-        if (b) b.classList.remove('act');
-        if (deptBtn) deptBtn.classList.add('act');
-        if (deptSec) deptSec.style.display = 'block';
-      }
+      applyWardenTabState(wardenBtn, 'enabled');
     } else {
       if (wardenBtn) wardenBtn.style.display = '';
+      applyWardenTabState(wardenBtn, hostelState);
+      if (isHostelDisabled && wardenSec) wardenSec.style.display = 'none';
+    }
+
+    if ((!isSudo || isHostelHidden || isHostelDisabled) && _rolesState.currentTab === 'wardens') {
+      _rolesState.currentTab = 'departments';
+      var deptBtn = document.getElementById('rtab-btn-departments');
+      var deptSec = document.getElementById('role-sec-departments');
+      if (wardenBtn) wardenBtn.classList.remove('act');
+      if (deptBtn) deptBtn.classList.add('act');
+      if (deptSec) deptSec.style.display = 'block';
     }
 
     if (!isSudo) {
@@ -114,6 +138,16 @@
       }
     } else {
       if (reqBtn) reqBtn.style.display = '';
+    }
+
+    if (shareBtn) {
+      shareBtn.style.display = (isSudo || isSuper) ? '' : 'none';
+    }
+    if (!isSudo && !isSuper) {
+      if (shareSec) shareSec.style.display = 'none';
+      if (_rolesState.currentTab === 'share-notices') {
+        _rolesState.currentTab = 'departments';
+      }
     }
   }
 
@@ -240,7 +274,7 @@
   });
 
   function renderExecutiveCard(d) {
-    var isSupporting = (d.category === 'supporting') ||
+    var isSupporting = (d.category === 'supporting' || d.category === 'service') ||
       ['MAB', 'PHY', 'CHY', 'ENG', 'S&H', 'MATH', 'MATHS'].includes(String(d.code || '').toUpperCase()) ||
       /mathematics|physics|chemistry|humanities/i.test(String(d.name || ''));
     var totalAdv = d.advisors ? d.advisors.total : 0;
@@ -248,11 +282,11 @@
     var secAdv = d.advisors ? (d.advisors.secondaryAssigned || 0) : 0;
     var openAdv = d.advisors ? d.advisors.open : 0;
 
-    var reqRoles = isSupporting ? ['hod', 'superAdmin'] : ['hod', 'superAdmin', 'ttCoordinator'];
+    var reqRoles = ['hod', 'superAdmin', 'ttCoordinator'];
     var filledCount = 0;
     if (d.hod) filledCount++;
     if (d.superAdmin) filledCount++;
-    if (!isSupporting && d.ttCoordinator) filledCount++;
+    if (d.ttCoordinator) filledCount++;
 
     var isComplete = (filledCount === reqRoles.length);
     var barsHtml = reqRoles.map(function (r, idx) {
@@ -278,13 +312,10 @@
       ? '<span class="as"><span class="pp"><i>' + escapeHtml(getInitials(d.superAdmin.name)) + '</i><b>' + escapeHtml(d.superAdmin.name) + '</b></span></span>'
       : '<span class="as"><span class="wn"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18h.01"></path></svg> Unassigned</span><button type="button" class="ad" onclick="openManagePrivilegesDrawer(\'' + d._id + '\', \'superAdmin\')">Assign</button></span>';
 
-    var ttHtml = '';
-    if (!isSupporting || d.ttCoordinator) {
-      var ttVal = d.ttCoordinator
-        ? '<span class="as"><span class="pp"><i>' + escapeHtml(getInitials(d.ttCoordinator.name)) + '</i><b>' + escapeHtml(d.ttCoordinator.name) + '</b></span></span>'
-        : '<span class="as"><span class="wn"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18h.01"></path></svg> Unassigned</span><button type="button" class="ad" onclick="openManagePrivilegesDrawer(\'' + d._id + '\', \'ttCoordinator\')">Assign</button></span>';
-      ttHtml = '<div class="rw card-role-row"><i class="ri"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M9 3v4M15 3v4"></path></svg></i><span class="rl role-lbl">TT Coord.</span>' + ttVal + '</div>';
-    }
+    var ttVal = d.ttCoordinator
+      ? '<span class="as"><span class="pp"><i>' + escapeHtml(getInitials(d.ttCoordinator.name)) + '</i><b>' + escapeHtml(d.ttCoordinator.name) + '</b></span></span>'
+      : '<span class="as"><span class="wn"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18h.01"></path></svg> Unassigned</span><button type="button" class="ad" onclick="openManagePrivilegesDrawer(\'' + d._id + '\', \'ttCoordinator\')">Assign</button></span>';
+    var ttHtml = '<div class="rw card-role-row"><i class="ri"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M9 3v4M15 3v4"></path></svg></i><span class="rl role-lbl">TT Coord.</span>' + ttVal + '</div>';
 
     var secTtHtml = d.secondaryTtCoordinator
       ? '<div class="rw card-role-row"><i class="ri"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M9 3v4M15 3v4"></path></svg></i><span class="rl role-lbl">Sec. TTC</span><span class="as"><span class="pp"><i>' + escapeHtml(getInitials(d.secondaryTtCoordinator.name)) + '</i><b style="color:var(--pri,#1b5e20);">' + escapeHtml(d.secondaryTtCoordinator.name) + '</b></span></span></div>'
@@ -321,7 +352,7 @@
         '<div class="hd card-top">' +
           '<i class="ib"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V5l8-3v19M12 9h8v12M2 21h20M8 8h1M8 12h1M8 16h1"></path></svg></i>' +
           '<div>' +
-            '<small class="ey">' + (isSupporting ? 'SUPPORTING DEPARTMENT' : 'PROGRAMME DEPARTMENT') + '</small>' +
+            '<small class="ey">' + (isSupporting ? 'SERVICE DEPARTMENT' : 'PROGRAMME DEPARTMENT') + '</small>' +
             '<h3 class="dept-name">' + escapeHtml(d.name) + '</h3>' +
           '</div>' +
         '</div>' +
@@ -388,13 +419,73 @@
     renderDepartmentCards();
   }
 
+  var _shareNoticesFilter = 'active';
+
+  function loadShareNotices(statusOpt) {
+    if (statusOpt) _shareNoticesFilter = statusOpt;
+    var container = document.getElementById('roles-share-notices-container');
+    var scopeNote = document.getElementById('share-notices-scope-note');
+    var badge = document.getElementById('badge-share-notices');
+
+    ['active', 'expired', 'revoked', 'all'].forEach(function (st) {
+      var chip = document.getElementById('sn-chip-' + st);
+      if (chip) chip.classList.toggle('act', st === _shareNoticesFilter);
+    });
+
+    if (container) {
+      container.innerHTML = '<div style="text-align:center;padding:30px;color:var(--tmu);"><re-icon icon="refresh-cw" size="18" class="spin"></re-icon> Loading timetable share notices…</div>';
+    }
+
+    return apiCall('/api/roles/share-notices?status=' + encodeURIComponent(_shareNoticesFilter))
+      .then(function (res) {
+        var data = res.data || {};
+        var notices = Array.isArray(data.notices) ? data.notices : [];
+        if (scopeNote) {
+          scopeNote.textContent = data.scope === 'institution'
+            ? 'Institution-wide view (Sudo Admin): Faculty holding workspace shares without standing Timetable access (Rule SHR-10).'
+            : 'Department view (Super Admin): Shares in your department held by faculty without standing Timetable access (Rule SHR-10).';
+        }
+        if (badge && _shareNoticesFilter === 'active') {
+          badge.textContent = String(notices.length);
+          badge.style.display = notices.length > 0 ? '' : 'none';
+        }
+        if (!container) return;
+        if (!notices.length) {
+          container.innerHTML = '<div style="text-align:center;padding:36px;color:var(--tmu);">No matching temporary timetable shares without Timetable access.</div>';
+          return;
+        }
+        var rowsHtml = notices.map(function (n) {
+          var expLabel = n.expiresAt ? new Date(n.expiresAt).toLocaleDateString() : '—';
+          var stColor = n.status === 'active' ? '#166534;background:#dcfce7' : (n.status === 'expired' ? '#92400e;background:#fef3c7' : '#64748b;background:#f1f5f9');
+          return '<tr>' +
+            '<td><div style="font-weight:600;color:var(--td);">' + escapeHtml(n.recipientName || 'Collaborator') + '</div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(n.recipientDeptName || '') + '</div></td>' +
+            '<td><div style="font-weight:600;">' + escapeHtml(n.workspaceName || n.workspaceTrackId || '') + '</div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(n.workspaceDeptName || '') + '</div></td>' +
+            '<td><span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#e8f5e9;color:#1b5e20;">' + escapeHtml(n.level || 'view') + '</span> <span style="font-size:11px;color:var(--tmu);">(' + escapeHtml(n.scope || 'workspace') + ')</span></td>' +
+            '<td>' + escapeHtml(expLabel) + '</td>' +
+            '<td>' + escapeHtml(n.sharedByName || 'Coordinator') + '</td>' +
+            '<td><span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;color:' + stColor + ';">' + escapeHtml(n.status || 'active') + '</span></td>' +
+          '</tr>';
+        }).join('');
+
+        container.innerHTML = '<div class="tw"><table class="tbl"><thead><tr>' +
+          '<th>Collaborator</th><th>Workspace</th><th>Access &amp; Scope</th><th>Expires</th><th>Shared By</th><th>Status</th>' +
+          '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
+      })
+      .catch(function (err) {
+        if (container) {
+          container.innerHTML = '<div style="text-align:center;padding:30px;color:#dc2626;">Failed to load share notices: ' + escapeHtml(err.message) + '</div>';
+        }
+      });
+  }
+
   function switchExecutiveTab(tab) {
     var isSudo = isCurrentUserSudo();
-    var pub = window._pubSettings || {};
-    var pageHostel = (pub.pages && pub.pages.pageHostel !== undefined) ? pub.pages.pageHostel : 'enabled';
-    var isHostelDisabled = String(pageHostel).toLowerCase() === 'disabled' || String(pageHostel).toLowerCase() === 'hidden' || pageHostel === false;
+    var isSuper = isCurrentUserSuperAdmin();
+    var hostelState = getHostelPortalState();
+    var isHostelHidden = hostelState === 'hidden';
+    var isHostelDisabled = hostelState === 'disabled';
 
-    if ((!isSudo || isHostelDisabled) && tab === 'wardens') {
+    if ((!isSudo || isHostelHidden || isHostelDisabled) && tab === 'wardens') {
       tab = 'departments';
       if (isHostelDisabled && typeof showToast === 'function') {
         showToast('Hostel & Warden portal is currently disabled in Pages & Portal Access Control.', 'warn');
@@ -403,22 +494,26 @@
     if (!isSudo && tab === 'requests') {
       tab = 'departments';
     }
+    if (!isSudo && !isSuper && tab === 'share-notices') {
+      tab = 'departments';
+    }
     _rolesState.currentTab = tab || 'departments';
 
-    ['departments', 'wardens', 'institution', 'requests'].forEach(function (t) {
+    ['departments', 'wardens', 'institution', 'requests', 'share-notices'].forEach(function (t) {
       var btn = document.getElementById('rtab-btn-' + t);
       if (btn) {
-        if ((!isSudo || (t === 'wardens' && isHostelDisabled)) && (t === 'wardens' || t === 'requests')) {
+        if ((t === 'wardens' && (!isSudo || isHostelHidden)) || (t === 'requests' && !isSudo) || (t === 'share-notices' && !isSudo && !isSuper)) {
           btn.style.display = 'none';
         } else {
           btn.style.display = '';
         }
+        if (t === 'wardens') applyWardenTabState(btn, hostelState);
         btn.classList.toggle('act', t === _rolesState.currentTab);
       }
 
       var sec = document.getElementById('role-sec-' + t);
       if (sec) {
-        if ((!isSudo || (t === 'wardens' && isHostelDisabled)) && (t === 'wardens' || t === 'requests')) {
+        if ((t === 'wardens' && (!isSudo || isHostelHidden || isHostelDisabled)) || (t === 'requests' && !isSudo) || (t === 'share-notices' && !isSudo && !isSuper)) {
           sec.style.display = 'none';
         } else {
           sec.style.display = (t === _rolesState.currentTab) ? 'block' : 'none';
@@ -441,6 +536,8 @@
       loadInstitutionOverview();
     } else if (_rolesState.currentTab === 'requests') {
       if (isSudo) loadAccessRequests();
+    } else if (_rolesState.currentTab === 'share-notices') {
+      if (isSudo || isSuper) loadShareNotices();
     }
   }
 
@@ -503,7 +600,7 @@
     var badgeEl = document.getElementById('dpriv-dept-badge');
     if (badgeEl) {
       if (dept.isSupporting) {
-        badgeEl.textContent = 'Supporting department';
+        badgeEl.textContent = 'Service department';
         badgeEl.style.display = '';
       } else {
         badgeEl.style.display = 'none';
@@ -522,7 +619,7 @@
     if (dNameEl) dNameEl.textContent = dept.name || '\u2014';
     if (dMetaEl) dMetaEl.textContent = [dept.code, dept.number].filter(Boolean).join(' \u00b7 ');
     if (dChipEl) {
-      if (dept.isSupporting) { dChipEl.textContent = 'Supporting'; dChipEl.style.display = ''; }
+      if (dept.isSupporting) { dChipEl.textContent = 'Service'; dChipEl.style.display = ''; }
       else { dChipEl.style.display = 'none'; }
     }
 
@@ -600,9 +697,9 @@
       '</div>';
     }
 
-    var hodIcon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l4 4 5-7 5 7 4-4-2 11H5z"/></svg>';
-    var saIcon  = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>';
-    var ttcIcon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>';
+    var hodIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l4 4 5-7 5 7 4-4-2 11H5z"/></svg>';
+    var saIcon  = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/></svg>';
+    var ttcIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>';
 
     var rolesContainer = document.getElementById('dpriv-roles-list');
     if (rolesContainer) {
@@ -618,7 +715,7 @@
       if (privStaff.length === 0) {
         staffListEl.className = 'dpriv-empty-row';
         staffListEl.innerHTML =
-          '<i class="dpriv-empty-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11a4 4 0 0 0 0-7"/></svg></i>' +
+          '<i class="dpriv-empty-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></i>' +
           'No delegated sub-admin staff in this department.';
       } else {
         staffListEl.className = '';
@@ -643,12 +740,26 @@
     // ── Bulk Permissions (Sudo only)
     var bulkWrap = document.getElementById('dpriv-bulk-wrap');
     var bulkChk  = document.getElementById('dpriv-bulk-chk');
+    var bulkTag  = document.getElementById('dpriv-bulk-dept-tag');
+    if (bulkTag && dept && dept.code) {
+      bulkTag.textContent = dept.code + ' ONLY';
+    }
     if (bulkWrap) {
       bulkWrap.style.display = isSudo ? '' : 'none';
       if (bulkChk && roles.superAdmin) {
         bulkChk.checked = Boolean(data.superAdminSettings && data.superAdminSettings.bulkUploadsAllowed);
         bulkChk.onchange = function() { toggleSuperAdminBulk(roles.superAdmin.teacherId, bulkChk.checked); };
       }
+    }
+
+    // ── Class advisors can use Bulk imports (Sudo only, per department)
+    var advChk = document.getElementById('dpriv-adv-chk');
+    var advTag = document.getElementById('dpriv-adv-dept-tag');
+    if (advTag && dept && dept.code) advTag.textContent = dept.code;
+    if (advChk && dept && dept._id) {
+      advChk.checked = Boolean(dept.bulkAdvisorAccess && dept.bulkAdvisorAccess.enabled);
+      advChk.disabled = !isSudo;
+      advChk.onchange = function () { toggleAdvisorBulkAccess(dept._id, advChk); };
     }
 
     // ── History Section
@@ -658,7 +769,7 @@
       if (history.length === 0) {
         histList.className = 'dpriv-empty-row';
         histList.innerHTML =
-          '<i class="dpriv-empty-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>' +
+          '<i class="dpriv-empty-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></i>' +
           'No previous role changes recorded.';
       } else {
         histList.className = '';
@@ -889,12 +1000,12 @@
       }).join('');
 
       var disabled = !s.isEligible;
-      var disableReason = disabled ? '<span style="color:#ef4444;font-size:11px;margin-left:6px;">(Not eligible)</span>' : '';
+      var notEligibleHtml = disabled ? '<span style="color:#ef4444;font-size:11px;margin-left:6px;">(Not eligible)</span>' : '';
 
       return '' +
         '<div class="staff-picker-row' + (disabled ? ' disabled' : '') + '" onclick="' + (disabled ? '' : 'selectStaffForRole(\'' + s._id + '\')') + '">' +
           '<div style="flex:1;">' +
-            '<div style="font-weight:700;font-size:13.5px;color:var(--td);">' + escapeHtml(s.fullName) + disableReason + '</div>' +
+            '<div style="font-weight:700;font-size:13.5px;color:var(--td);">' + escapeHtml(s.fullName) + notEligibleHtml + '</div>' +
             '<div style="font-size:12px;color:var(--tmu);">' + escapeHtml(s.employeeNo || 'No ID') + ' · ' + escapeHtml(s.designation || 'Faculty') + '</div>' +
             (rolesBadge ? '<div style="margin-top:4px;">' + rolesBadge + '</div>' : '') +
           '</div>' +
@@ -1142,6 +1253,26 @@
       if (typeof showToast === 'function') showToast(errMsg, 'error');
       else if (typeof dbToast === 'function') dbToast(errMsg, 'error');
     });
+  }
+
+  function toggleAdvisorBulkAccess(deptId, chk) {
+    if (!deptId || !chk) return;
+    var want = Boolean(chk.checked);
+    chk.disabled = true;
+    apiCall('/api/roles/departments/' + encodeURIComponent(deptId) + '/bulk-advisor-access', {
+      method: 'PUT',
+      body: { enabled: want }
+    })
+    .then(function (res) {
+      var msg = (res && res.message) || (want ? 'Class advisors can now use Bulk imports.' : 'Class advisors can no longer use Bulk imports.');
+      if (typeof showToast === 'function') showToast(msg, 'success');
+    })
+    .catch(function (err) {
+      chk.checked = !want;
+      var errMsg = (err && err.message) || 'Could not change Bulk imports access.';
+      if (typeof showToast === 'function') showToast(errMsg, 'error');
+    })
+    .finally(function () { chk.disabled = false; });
   }
 
   // ── WARDENS MANAGEMENT
@@ -2004,6 +2135,7 @@
   window.openWardenPicker = openWardenPicker;
   window.removeWarden = removeWarden;
   window.loadInstitutionOverview = loadInstitutionOverview;
+  window.loadShareNotices = loadShareNotices;
   window.updateExecutiveRolesTabVisibility = updateExecutiveRolesTabVisibility;
 
   // Auto-run tab visibility check when DOM is ready

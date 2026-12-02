@@ -15,27 +15,7 @@ async function getNextLogTrackId() {
   }
 }
 
-function normalizeIp(rawIp) {
-  if (!rawIp || typeof rawIp !== 'string') return '127.0.0.1';
-  let ip = rawIp.trim();
-
-  // If list of IPs from x-forwarded-for, take the first one
-  if (ip.includes(',')) {
-    ip = ip.split(',')[0].trim();
-  }
-
-  // Strip IPv4-mapped IPv6 prefix ::ffff:
-  if (ip.startsWith('::ffff:')) {
-    ip = ip.substring(7);
-  }
-
-  // Normalize localhost IPv6 to IPv4 127.0.0.1
-  if (ip === '::1' || ip === '0:0:0:0:0:0:0:1' || ip === 'localhost') {
-    return '127.0.0.1';
-  }
-
-  return ip || '127.0.0.1';
-}
+const { normalizeIp } = require('./clientIp');
 
 /**
  * Cap and strip potentially unsafe characters (HTML tags, angle brackets, quotes, control chars)
@@ -57,20 +37,57 @@ function sanitizeLogField(val, maxLen = 100) {
 
 const mongoose = require('mongoose');
 
+const LOG_SNAPSHOT_MAX_BYTES = 64 * 1024;
+const LOG_SNAPSHOT_MAX_DEPTH = 8;
+
+function capSnapshotDepth(val, depth = 0) {
+  if (val === null || val === undefined) return null;
+  if (typeof val !== 'object') return val;
+  if (val instanceof Date) return val;
+  if (depth >= LOG_SNAPSHOT_MAX_DEPTH) return '[DepthLimit]';
+  if (Array.isArray(val)) {
+    return val.slice(0, 200).map(item => capSnapshotDepth(item, depth + 1));
+  }
+  const out = {};
+  const keys = Object.keys(val);
+  for (let i = 0; i < Math.min(keys.length, 200); i++) {
+    const k = keys[i];
+    out[k] = capSnapshotDepth(val[k], depth + 1);
+  }
+  return out;
+}
+
+function capLogChanges(raw) {
+  const capped = capSnapshotDepth(raw || { before: null, after: null }, 0);
+  try {
+    const bytes = Buffer.byteLength(JSON.stringify(capped), 'utf8');
+    if (bytes > LOG_SNAPSHOT_MAX_BYTES) {
+      return { before: '[Truncated >64KB]', after: '[Truncated >64KB]', truncated: true, originalBytes: bytes };
+    }
+  } catch (_) {
+    return { before: null, after: null };
+  }
+  return capped;
+}
+
 async function logAction(userId, userName, role, action, details, category, severity, ip, sessionId, opts = {}) {
   try {
     if (userId && typeof userId === 'object' && !mongoose.isValidObjectId(userId)) {
       const obj = userId;
-      userId = obj.userId || obj.user?.trackId || obj.user?._id || obj.trackId || '';
-      userName = obj.userName || obj.user?.name || '';
-      role = obj.role || obj.user?.role || '';
-      action = obj.action || '';
-      details = obj.details || '';
+      // Support both { user, ... } and { req, ... } or accidental Express req first-arg calls (F8)
+      const looksLikeReq = Boolean(obj.headers && (obj.method || obj.originalUrl || obj.url));
+      const actor = obj.user || (looksLikeReq ? obj.user : null) || obj.req?.user || null;
+      const reqObj = looksLikeReq ? obj : (obj.req || null);
+      userId = obj.userId || actor?.trackId || actor?._id || obj.trackId || '';
+      userName = obj.userName || actor?.name || actor?.fullName || actor?.username || '';
+      role = obj.role || actor?.role || '';
+      action = (looksLikeReq && typeof userName === 'string' && typeof arguments[1] === 'string') ? arguments[1] : (obj.action || '');
+      details = obj.details || obj.description || '';
       category = obj.category || 'data';
       severity = obj.severity || 'info';
-      ip = obj.ip || obj.req?.ip || '';
-      sessionId = obj.sessionId || obj.user?.sessionId || '';
-      opts = obj.opts || obj;
+      ip = obj.ip || reqObj?.ip || '';
+      sessionId = obj.sessionId || actor?.sessionId || '';
+      opts = obj.opts || (looksLikeReq && typeof arguments[2] === 'object' ? { ...arguments[2], req: obj } : obj);
     }
     const logTrackId = await getNextLogTrackId();
     const cleanIp = normalizeIp(ip || opts.req?.ip);
@@ -216,7 +233,7 @@ async function logAction(userId, userName, role, action, details, category, seve
       subType: subType,
       actingWithAdminRights: !!opts.actingWithAdminRights,
       encryptedPayload,
-      changes: opts.changes || { before: null, after: null },
+      changes: capLogChanges(opts.changes),
       attendanceSummary: opts.attendanceSummary || undefined,
       attendanceClassDaily: opts.attendanceClassDaily || undefined,
       time: new Date()

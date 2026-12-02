@@ -1,7 +1,12 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
 const { authMiddleware, requirePage } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/exams.schema');
 const { logAction, getNextLogTrackId } = require('../utils/logAction');
 const { refreshExamStatuses, semToYear, validateYearSemester } = require('../utils/examUtils');
 const { dateToDow, satOrdinal } = require('../utils/dateUtils');
@@ -11,7 +16,7 @@ const { normalizeYearRange } = require('../utils/yearFormat');
 const { detectHallShifts, releaseHallShifts } = require('../services/hallShiftService');
 
 // GET /api/exams — list exams with filters
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     await refreshExamStatuses();
     const filter = {};
@@ -37,12 +42,12 @@ router.get('/', authMiddleware, async (req, res) => {
 
     res.json(exams);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/exams/active — ongoing or upcoming
-router.get('/active', authMiddleware, async (req, res) => {
+router.get('/active', authMiddleware, validate(S['GET /active']), asyncHandler(async (req, res, next) => {
   try {
     await refreshExamStatuses();
     const exams = await M.Exam.find({ status: { $in: ['upcoming', 'ongoing'] } })
@@ -52,12 +57,12 @@ router.get('/active', authMiddleware, async (req, res) => {
 
     res.json(exams);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/exams/:id — single exam
-router.get('/:id', authMiddleware, async (req, res) => {
+router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (req, res, next) => {
   try {
     const exam = await M.Exam.findOne({ ExamTrackId: req.params.id })
       .populate('deptId', 'name code')
@@ -67,9 +72,9 @@ router.get('/:id', authMiddleware, async (req, res) => {
     if (!exam) return res.status(404).json({ error: 'Exam not found' });
     res.json(exam);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 function getDefaultDayType(d, dateStr) {
   const cleanStr = typeof dateStr === 'string' ? dateStr.split('T')[0] : '';
@@ -203,7 +208,7 @@ async function unmarkExamDatesInCalendar(dates, sem, yr, examTrackId, title) {
 }
 
 // POST /api/exams — create exam
-router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'exam' }), checkModuleGuard('modelExams', 'Exams Module'), async (req, res) => {
+router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'exam' }), checkModuleGuard('modelExams', 'Exams Module'), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     const {
       title,
@@ -310,12 +315,12 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'exam' }
 
     res.status(201).json(exam);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // PUT /api/exams/:id — update exam
-router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }), async (req, res) => {
+router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }), validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
   try {
     const {
       title,
@@ -429,12 +434,12 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }
 
     res.json(exam);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/exams/:id/finalize — finalize exam
-router.post('/:id/finalize', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }), async (req, res) => {
+router.post('/:id/finalize', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }), validate(S['POST /:id/finalize']), asyncHandler(async (req, res, next) => {
   try {
     const actorName = (req.user && (req.user.name || req.user.fullName || req.user.username)) || 'Admin';
     const exam = await M.Exam.findOneAndUpdate(
@@ -462,12 +467,12 @@ router.post('/:id/finalize', authMiddleware, requirePage('manage', 'edit', { tab
     try { await detectHallShifts(exam); } catch (e) { console.warn('Hall shift detection error:', e.message); }
     res.json({ ok: true, message: 'Exam finalized successfully', data: exam });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/exams/:id/unfinalize — unfinalize exam
-router.post('/:id/unfinalize', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }), async (req, res) => {
+router.post('/:id/unfinalize', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }), validate(S['POST /:id/unfinalize']), asyncHandler(async (req, res, next) => {
   try {
     const actorName = (req.user && (req.user.name || req.user.fullName || req.user.username)) || 'Admin';
     const exam = await M.Exam.findOneAndUpdate(
@@ -495,12 +500,12 @@ router.post('/:id/unfinalize', authMiddleware, requirePage('manage', 'edit', { t
     try { await releaseHallShifts(exam._id); } catch (e) { console.warn('Hall shift release error:', e.message); }
     res.json({ ok: true, message: 'Exam unfinalized successfully', data: exam });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/exams/:id/cancel — cancel exam and release calendar marks (Fix E5)
-router.post('/:id/cancel', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }), async (req, res) => {
+router.post('/:id/cancel', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }), validate(S['POST /:id/cancel']), asyncHandler(async (req, res, next) => {
   try {
     const actorName = (req.user && (req.user.name || req.user.fullName || req.user.username)) || 'Admin';
     const reason = req.body.reason || 'Cancelled by administrator';
@@ -551,12 +556,12 @@ router.post('/:id/cancel', authMiddleware, requirePage('manage', 'edit', { tab: 
 
     res.json({ ok: true, message: 'Exam cancelled and calendar marks released', data: exam });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // DELETE /api/exams/:id — delete exam
-router.delete('/:id', authMiddleware, requirePage('manage', 'delete', { tab: 'exam' }), async (req, res) => {
+router.delete('/:id', authMiddleware, requirePage('manage', 'delete', { tab: 'exam' }), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
   try {
     const exam = await M.Exam.findOne({ ExamTrackId: req.params.id }).lean();
     if (!exam) return res.status(404).json({ error: 'Exam not found' });
@@ -597,8 +602,8 @@ router.delete('/:id', authMiddleware, requirePage('manage', 'delete', { tab: 'ex
 
     res.json({ ok: true, message: 'Exam deleted successfully' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

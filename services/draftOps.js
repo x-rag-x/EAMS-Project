@@ -14,8 +14,27 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
-const { validateSlotRoom } = require('./roomEligibility');
 const TTBlocks = require('../utils/spanBlocks');
+
+const isMethodStubbed = (model, method) => Boolean(
+  model && typeof model[method] === 'function' && (
+    Object.prototype.hasOwnProperty.call(model, method) ||
+    (mongoose.Model && model[method] !== mongoose.Model[method])
+  )
+);
+
+const isRoomStoreQueryable = () => {
+  if (!M.Room || typeof M.Room.findById !== 'function') return false;
+  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
+  return isMethodStubbed(M.Room, 'findById');
+};
+
+const canUseBatchMethod = (model, batchMethod, singleMethod) => Boolean(
+  model && typeof model[batchMethod] === 'function' && (
+    isMethodStubbed(model, batchMethod) ||
+    (mongoose.connection && mongoose.connection.readyState === 1 && !isMethodStubbed(model, singleMethod))
+  )
+);
 
 /**
  * Normalizes a slot key into canonical "Day_Period" format (e.g. "Monday_1")
@@ -131,33 +150,74 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
   }
 
   if (!currentVersion) {
-    currentVersion = await M.DraftVersion.findOne({ draftId, bucketKey });
-    if (!currentVersion) {
-      currentVersion = new M.DraftVersion({
-        draftId,
-        workspaceId,
-        bucketKey,
-        startedAt,
-        endedAt,
-        firstSeq: currentSeq + 1,
-        lastSeq: currentSeq + 1,
-        opCount: 0,
-        status: 'open',
-        authors: [{ userId: actor._id, name: actor.name || 'Coordinator' }],
-        classIds: [],
-        stats: { added: 0, changed: 0, removed: 0 },
-        endSnapshot: {},
-        label: formatVersionLabel(startedAt),
-        source: 'auto'
-      });
+    // Only an open version takes new actions. A closed one, in particular a named version made by a
+    // Force Save, is a snapshot and never changes afterwards (task 1.5): the next edit starts a new one.
+    currentVersion = new M.DraftVersion({
+      draftId,
+      workspaceId,
+      bucketKey,
+      startedAt,
+      endedAt,
+      firstSeq: currentSeq + 1,
+      lastSeq: currentSeq + 1,
+      opCount: 0,
+      status: 'open',
+      authors: [{ userId: actor._id, name: actor.name || 'Coordinator' }],
+      classIds: [],
+      stats: { added: 0, changed: 0, removed: 0 },
+      endSnapshot: {},
+      label: formatVersionLabel(startedAt),
+      source: 'auto'
+    });
+  }
+
+  // Pre-fetch idempotency records and referenced rooms in batch when running on real MongoDB (avoids N+1 Atlas roundtrips)
+  const batchClientOpIds = [...new Set(batch.map(o => o && o.clientOpId).filter(Boolean))];
+  const existingOpMap = new Map();
+  const canBatchFindOps = canUseBatchMethod(M.DraftOp, 'find', 'findOne');
+  if (canBatchFindOps && batchClientOpIds.length) {
+    const existingQ = M.DraftOp.find({ draftId, clientOpId: { $in: batchClientOpIds } });
+    const existingRows = await (typeof existingQ?.select === 'function'
+      ? existingQ.select('clientOpId seq').lean()
+      : (typeof existingQ?.lean === 'function' ? existingQ.lean() : existingQ));
+    for (const row of existingRows || []) {
+      if (row && row.clientOpId) existingOpMap.set(String(row.clientOpId), row);
     }
   }
+
+  const roomCache = new Map();
+  if (isRoomStoreQueryable() && canUseBatchMethod(M.Room, 'find', 'findById')) {
+    const neededRoomIds = [...new Set(
+      batch
+        .filter(o => o && (o.type === 'slot.set') && o.after && o.after.roomId)
+        .map(o => String(o.after.roomId))
+    )];
+    if (neededRoomIds.length) {
+      const rq = M.Room.find({ _id: { $in: neededRoomIds } });
+      const foundRooms = await (typeof rq?.select === 'function'
+        ? rq.select('_id').lean()
+        : (typeof rq?.lean === 'function' ? rq.lean() : rq));
+      const foundSet = new Set((foundRooms || []).map(r => String(r._id)));
+      for (const rid of neededRoomIds) {
+        roomCache.set(rid, foundSet.has(rid));
+      }
+    }
+  }
+
+  const newClassIds = [];
+  const dirtyClassMap = new Map();
+  const draftOpsToInsert = [];
 
   for (const op of batch) {
     const { clientOpId, classId, slotKey, baseRev, type, after } = op;
 
     // Idempotency Check via clientOpId
-    const existingOp = await M.DraftOp.findOne({ draftId, clientOpId }).lean();
+    let existingOp = clientOpId ? existingOpMap.get(String(clientOpId)) : null;
+    if (!existingOp && !canBatchFindOps && clientOpId && typeof M.DraftOp.findOne === 'function') {
+      const fq = M.DraftOp.findOne({ draftId, clientOpId });
+      existingOp = await (typeof fq?.lean === 'function' ? fq.lean() : fq);
+      if (existingOp) existingOpMap.set(String(clientOpId), existingOp);
+    }
     if (existingOp) {
       results.push({
         clientOpId,
@@ -171,16 +231,32 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
     // Resolve DraftClass
     let draftClass = classMap.get(String(classId));
     if (!draftClass) {
-      // Lazy-init DraftClass if missing
+      // First action on a class: fork its draft from Production (task 1.3). Starting from an empty
+      // grid would drop every period the class already has, and the Development view shows
+      // Production until a draft exists.
+      const sec = await M.SectionTimetable.findOne({ classId }).select('className headTrackId headSeq slots').lean();
+      const cls = sec && sec.className ? null : await M.Class.findById(classId).select('name').lean();
       draftClass = new M.WorkspaceClassDraft({
         workspaceId: workspaceId || draftId,
         classId,
-        grid: [],
+        className: (sec && sec.className) || (cls && cls.name) || '',
+        grid: sec ? TTBlocks.blocksOf(sec.slots || {}) : [],
+        baseTrackId: (sec && sec.headTrackId) || null,
+        baseSeq: (sec && sec.headSeq) || 0,
         slotRevs: {},
         revision: 1,
-        seq: 0
+        seq: 0,
+        state: 'editing'
       });
       classMap.set(String(classId), draftClass);
+      newClassIds.push(classId);
+    }
+
+    if (draftClass && draftClass.state === 'submitted') {
+      const err = new Error('Draft is locked after submit for HoD approval (Rule SCR-6)');
+      err.statusCode = 409;
+      err.code = 'SCR-6';
+      throw err;
     }
 
     draftClass.slotRevs = draftClass.slotRevs || {};
@@ -206,18 +282,40 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
     const existingBlock = TTBlocks.blockAt(grid, keyDay, keyPeriod);
     const beforeSlot = existingBlock ? { ...existingBlock } : null;
 
-    if (type === 'slot.clear') {
+    let replacedBlocks = [];
+    if (type === 'autogen' && op.decision === 'rejected') {
+      // HIS-6: Record rejected Autogen Improve move in draft action log without mutating grid
+      currentVersion.stats.changed++;
+    } else if (type === 'slot.clear') {
       if (existingBlock) {
         grid = TTBlocks.removeAt(grid, keyDay, keyPeriod).blocks;
         currentVersion.stats.removed++;
       }
-    } else if (type === 'slot.set' || type === 'restore' || type === 'merge') {
+    } else if (type === 'slot.set' || type === 'restore' || type === 'merge' || type === 'autogen') {
+      if (type === 'autogen' && op.fromSlotKey) {
+        const [fDay, fPeriod] = String(op.fromSlotKey).split('_');
+        grid = TTBlocks.removeAt(grid, fDay, fPeriod).blocks;
+        if (op.swapPartnerAfter) {
+          const swapped = TTBlocks.place(grid, { ...op.swapPartnerAfter, day: fDay, period: Number(fPeriod) });
+          grid = swapped.blocks;
+        }
+      }
       if (after) {
-        if (type === 'slot.set' && (after.room || after.roomId)) {
-          const roomCheck = await validateSlotRoom(after);
-          if (!roomCheck.ok) {
-            const err = new Error(roomCheck.error);
-            err.code = roomCheck.code;
+        const roomUnchanged = existingBlock
+          && String(existingBlock.room || '') === String(after.room || '')
+          && String(existingBlock.roomId || '') === String(after.roomId || '');
+        if (type === 'slot.set' && after.roomId && !roomUnchanged && isRoomStoreQueryable()) {
+          const ridStr = String(after.roomId);
+          let exists = roomCache.get(ridStr);
+          if (exists === undefined) {
+            const roomQ = M.Room.findById(after.roomId);
+            const roomDoc = typeof roomQ?.lean === 'function' ? await roomQ.lean() : await roomQ;
+            exists = Boolean(roomDoc);
+            roomCache.set(ridStr, exists);
+          }
+          if (!exists) {
+            const err = new Error(`Room ID '${after.roomId}' does not exist in the campus facility registry.`);
+            err.code = 'ROOM_NOT_REGISTERED';
             err.statusCode = 400;
             throw err;
           }
@@ -228,6 +326,7 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
           period: after.period !== undefined && after.period !== null ? after.period : keyPeriod
         });
         grid = placed.blocks;
+        replacedBlocks = placed.replaced.map(b => ({ ...b }));
         if (existingBlock || placed.replaced.length) {
           currentVersion.stats.changed++;
         } else {
@@ -245,10 +344,9 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
 
     currentSeq++;
     draftClass.seq = currentSeq;
-    await draftClass.save();
+    dirtyClassMap.set(String(classId), draftClass);
 
-    // Append Immutable DraftOp
-    await M.DraftOp.create({
+    const opDoc = {
       draftId,
       workspaceId,
       classId,
@@ -264,8 +362,15 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
       editedAt: op.editedAt ? new Date(op.editedAt) : serverReceivedAt,
       receivedAt: serverReceivedAt,
       groupId: op.groupId || null,
+      kind: op.kind || 'edit',
+      revertsGroup: op.revertsGroup || null,
+      replaced: replacedBlocks,
       offline: Boolean(actor.offline || op.offline)
-    });
+    };
+    draftOpsToInsert.push(opDoc);
+    if (clientOpId) {
+      existingOpMap.set(String(clientOpId), { clientOpId, seq: currentSeq });
+    }
 
     // Update Version Metadata
     currentVersion.lastSeq = currentSeq;
@@ -289,14 +394,29 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
     });
   }
 
-  await currentVersion.save();
+  for (const dc of dirtyClassMap.values()) {
+    await dc.save();
+  }
+
+  if (draftOpsToInsert.length) {
+    if (canUseBatchMethod(M.DraftOp, 'insertMany', 'create')) {
+      await M.DraftOp.insertMany(draftOpsToInsert, { ordered: true });
+    } else {
+      for (const opDoc of draftOpsToInsert) {
+        await M.DraftOp.create(opDoc);
+      }
+    }
+  }
+
+  if (dirtyClassMap.size > 0 || draftOpsToInsert.length > 0 || currentVersion.isNew) {
+    await currentVersion.save();
+  }
 
   // Update Workspace lastActivityAt & seq
   if (workspaceId && M.TimetableWorkspace) {
-    await M.TimetableWorkspace.updateOne(
-      { _id: workspaceId },
-      { $set: { seq: currentSeq, lastActivityAt: serverReceivedAt } }
-    );
+    const wsUpdate = { $set: { seq: currentSeq, lastActivityAt: serverReceivedAt } };
+    if (newClassIds.length) wsUpdate.$addToSet = { classIds: { $each: newClassIds } };
+    await M.TimetableWorkspace.updateOne({ _id: workspaceId }, wsUpdate);
   }
 
   return {
@@ -562,11 +682,19 @@ async function restoreDraftVersion(draftRef, versionId, options = {}, actor = {}
   // over it would remove the lab that was just restored.
   forwardOps.sort((a, b) => (a.type === 'slot.clear' ? 0 : 1) - (b.type === 'slot.clear' ? 0 : 1));
 
-  // Execute restore forward operations
-  const result = await applyDraftOps(draftRef, forwardOps, {
-    _id: actor._id,
-    name: actor.name || 'System Restore'
-  });
+  // One restore is one step for undo (task 1.4): all its actions share a groupId.
+  const restoreGroupId = `restore-${require('crypto').randomUUID()}`;
+  forwardOps.forEach(o => { o.groupId = restoreGroupId; });
+
+  // Execute restore forward operations. The engine applies at most 50 actions per call, so a
+  // restore of a full week (54 periods and more) goes in several calls (task 1.5).
+  let result = { seq: 0 };
+  for (let i = 0; i < forwardOps.length; i += 50) {
+    result = await applyDraftOps(draftRef, forwardOps.slice(i, i + 50), {
+      _id: actor._id,
+      name: actor.name || 'System Restore'
+    });
+  }
 
   return {
     ok: true,

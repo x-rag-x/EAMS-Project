@@ -4,6 +4,7 @@
  */
 
 const M = require('../../models');
+const { sendNotice } = require('../notify/legacy');
 const { sendGenericMail } = require('../../utils/mailer');
 
 async function getSudoRecipients() {
@@ -53,7 +54,7 @@ async function notifySudoOnForward(batch, uploader) {
     // In-app notification for Sudo Admins
     if (M.Notification && typeof M.Notification.create === 'function') {
       try {
-        await M.Notification.create({
+        await sendNotice('bulk.update', {
           type: 'info',
           from: uploader?.name || uploader?.username || 'Staff',
           fromRole: 'Staff',
@@ -66,7 +67,7 @@ async function notifySudoOnForward(batch, uploader) {
           status: 'Delivered',
           read: false,
           time: new Date()
-        });
+        }, { to: [require('../notify/audience').sudoAdmins()] });
       } catch (notifErr) {
         console.warn('[BulkNotifications] Failed to create in-app notification on forward:', notifErr.message);
       }
@@ -95,7 +96,7 @@ async function notifySudoOnSubmitFinal(batch, uploader) {
     // In-app notification for Sudo Admins
     if (M.Notification && typeof M.Notification.create === 'function') {
       try {
-        await M.Notification.create({
+        await sendNotice('bulk.update', {
           type: 'info',
           from: uploader?.name || uploader?.username || 'Staff',
           fromRole: 'Staff',
@@ -108,7 +109,7 @@ async function notifySudoOnSubmitFinal(batch, uploader) {
           status: 'Delivered',
           read: false,
           time: new Date()
-        });
+        }, { to: [require('../notify/audience').sudoAdmins()] });
       } catch (notifErr) {
         console.warn('[BulkNotifications] Failed to create in-app notification on submit final:', notifErr.message);
       }
@@ -170,7 +171,7 @@ async function notifyUploaderOnDecision(batch, decision, reason, sudoUser) {
     // In-app notification for the uploader
     if (M.Notification && typeof M.Notification.create === 'function') {
       try {
-        await M.Notification.create({
+        await sendNotice('bulk.update', {
           type: 'info',
           from: sudoUser?.name || 'Sudo Admin',
           fromRole: 'Admin',
@@ -184,7 +185,7 @@ async function notifyUploaderOnDecision(batch, decision, reason, sudoUser) {
           status: 'Delivered',
           read: false,
           time: new Date()
-        });
+        }, { reason: 'own_request' });
       } catch (notifErr) {
         console.warn('[BulkNotifications] Failed to create in-app notification for uploader:', notifErr.message);
       }
@@ -203,7 +204,64 @@ async function notifyUploaderOnDecision(batch, decision, reason, sudoUser) {
   }
 }
 
+/**
+ * In-app notification (and email when mail is on) to staff by Teacher id.
+ * Used for chat messages, shares and window changes. Never throws.
+ * @param {Array<string|ObjectId>} teacherIds
+ * @param {{message:string, from?:string, subject?:string, email?:boolean}} opts
+ */
+async function notifyTeachers(teacherIds, { message, from = 'Muster', subject = '', email = true } = {}) {
+  try {
+    const ids = Array.from(new Set((teacherIds || []).filter(Boolean).map(String)));
+    if (!ids.length || !message) return;
+    const teachers = await M.Teacher.find({ _id: { $in: ids } }).select('email fullName name trackId').lean();
+    let mailOn = false;
+    if (email) {
+      try { mailOn = await require('./mail').isMailEnabled(); } catch (_) { mailOn = false; }
+    }
+    for (const t of teachers) {
+      if (M.Notification && typeof M.Notification.create === 'function') {
+        await sendNotice('bulk.update', {
+          type: 'info',
+          from,
+          fromRole: 'Staff',
+          toTeacherId: t._id,
+          toTeacherTrackId: t.trackId || '',
+          toTeacherName: t.fullName || t.name || '',
+          toStudentId: null,
+          toStudentTrackId: '',
+          message: String(message).slice(0, 900),
+          priority: 'Normal',
+          status: 'Delivered',
+          read: false,
+          time: new Date()
+        }, { reason: 'chosen' }).catch(e => console.warn('[BulkNotifications] in-app notice failed:', e.message));
+      }
+      if (mailOn && t.email && t.email.includes('@')) {
+        sendGenericMail({ to: t.email, subject: subject || `[Muster] ${String(message).slice(0, 80)}`, text: message })
+          .catch(e => console.warn('[BulkNotifications] email failed:', e.message));
+      }
+    }
+  } catch (err) {
+    console.warn('[BulkNotifications] notifyTeachers error:', err.message);
+  }
+}
+
+/** In-app notice to every Sudo Admin (Super Admins get in-app only, per decision 7). */
+async function notifySudos(message, from = 'Muster') {
+  try {
+    const sudos = await getSudoRecipients();
+    const ids = sudos.map(s => s._id).filter(Boolean);
+    await notifyTeachers(ids, { message, from, email: false });
+  } catch (err) {
+    console.warn('[BulkNotifications] notifySudos error:', err.message);
+  }
+}
+
 module.exports = {
+  getSudoRecipients,
+  notifyTeachers,
+  notifySudos,
   notifySudoOnForward,
   notifySudoOnSubmitFinal,
   notifyUploaderOnDecision

@@ -1,12 +1,19 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
-const multer = require('multer');
 const M = require('../models');
+const { sendNotice } = require('../services/notify/legacy');
+const { uploadFor, inspectUploadedFile } = require('../utils/uploadPolicy');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/od.schema');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
+const repShareRules = require('../services/repShare');
 const { getSettings } = require('../utils/settingsCache');
-const { getNextRequestId } = require('../utils/requestIds');
+const { getNextRequestId, getNextAcademicRequestId } = require('../utils/requestIds');
 const { resolveStageApprover, advanceWorkflowStage, recordApprovalHistory } = require('../utils/approvalWorkflow');
 const {
   reconcileOnODApproved,
@@ -21,19 +28,30 @@ const { handleLeaveApprovalReversal } = require('../services/trustDailyService')
 const { buildOdTracker, buildODTracker = buildOdTracker } = require('../utils/requestTracker');
 const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
 const { sendError } = require('../utils/sendError');
+const {
+  buildOdTimeline, odStats, studentCanModify, modifiableFilter, canUploadCertificate, eventEnded, validateCertificateFile, CERT_MAX_BYTES
+} = require('../utils/odTimeline');
 const { odCreateLimiter, odEventCreateLimiter, fileUploadLimiter, studentSearchLimiter } = require('../utils/rateLimiters');
 const { isValidDriveUrl, isValidDriveFileId } = require('../utils/urlValidation');
+const { isSudoAdmin, isPrincipalUser, hasInstitutionReach, isSuperAdminForDept } = require('../utils/access');
+const { matchesUserDept } = require('../utils/leaveAuth');
 const escapeRegex = s => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// Multer memory storage configured with 10MB limit for OD evidence uploads
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 }
-});
+const certUpload = uploadFor('evidence', { maxMB: 5 });
+function certificateUpload(req, res, next) {
+  certUpload.single('file')(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The certificate must be 5 MB or smaller.' : 'The upload could not be read.' });
+    next();
+  });
+}
+
+const upload = uploadFor('evidence', { maxMB: 10 });
 
 router.use(authMiddleware);
 
-// Helper for date ranges
+const MAX_OD_RANGE_DAYS = 60;
+
+// Helper for date ranges (B13: capped to avoid server CPU exhaustion)
 function getDatesInRange(startStr, endStr) {
   const dates = [];
   const curr = new Date(startStr + 'T00:00:00.000Z');
@@ -41,7 +59,13 @@ function getDatesInRange(startStr, endStr) {
   if (isNaN(curr.getTime()) || isNaN(end.getTime()) || curr > end) {
     return [startStr];
   }
-  while (curr <= end) {
+  const diffDays = Math.floor((end.getTime() - curr.getTime()) / 86400000) + 1;
+  if (diffDays > MAX_OD_RANGE_DAYS) {
+    const err = new Error(`OD date range cannot exceed ${MAX_OD_RANGE_DAYS} days`);
+    err.status = 400;
+    throw err;
+  }
+  while (curr <= end && dates.length < MAX_OD_RANGE_DAYS) {
     dates.push(curr.toISOString().split('T')[0]);
     curr.setUTCDate(curr.getUTCDate() + 1);
   }
@@ -49,9 +73,9 @@ function getDatesInRange(startStr, endStr) {
 }
 
 // ── GET /api/od/events — List Academic Events Registry ──
-router.get('/events', async (req, res) => {
+router.get('/events', validate(S['GET /events']), async (req, res) => {
   try {
-    const q = sanitizeToString(req.query.q).trim();
+    const q = (sanitizeToString(req.query.q) || '').trim();
     const filter = {};
     if (q) {
       const safeRegex = new RegExp(escapeRegex(q), 'i');
@@ -69,7 +93,7 @@ router.get('/events', async (req, res) => {
 });
 
 // ── POST /api/od/events — Create Event in Registry ──
-router.post('/events', odEventCreateLimiter, async (req, res) => {
+router.post('/events', validate(S['POST /events']), odEventCreateLimiter, async (req, res) => {
   try {
     // Audit S10: Restrict event creation in shared registry to staff
     const isStaff = ['teacher', 'admin', 'principal', 'hod', 'controller'].includes(req.user.role) || req.user.isPrincipal || req.user.isAdmin;
@@ -85,10 +109,10 @@ router.post('/events', odEventCreateLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Name, organizer, start date, and end date are required' });
     }
 
-    const cleanName = sanitizeToString(name).trim();
-    const cleanOrganizer = sanitizeToString(organizer).trim();
-    const cleanStartDate = sanitizeToString(startDate).trim();
-    const cleanEndDate = sanitizeToString(endDate).trim();
+    const cleanName = (sanitizeToString(name) || '').trim();
+    const cleanOrganizer = (sanitizeToString(organizer) || '').trim();
+    const cleanStartDate = (sanitizeToString(startDate) || '').trim();
+    const cleanEndDate = (sanitizeToString(endDate) || '').trim();
 
     // Audit S10: De-duplication check against shared registry
     const existingEvent = await M.AcademicEvent.findOne({
@@ -134,25 +158,27 @@ router.post('/events', odEventCreateLimiter, async (req, res) => {
 });
 
 // ── GET /api/od/me — List Student's Own OD Requests ──
-router.get('/me', async (req, res) => {
+router.get('/me', validate(S['GET /me']), async (req, res) => {
   try {
     const studentTrackId = req.user.trackId;
     const requests = await M.ODRequest.find({ studentTrackId }).sort({ createdAt: -1 }).lean();
+    const ctx = { todayStr: getTodayIST() };
 
-    // Add tracker to each request
+    // Add tracker + student-facing timeline (who acted, when, remark per step; what the student may do now)
     const requestsWithTracker = requests.map(request => ({
       ...request,
-      tracker: (typeof buildODTracker === 'function' ? buildODTracker : buildOdTracker)(request)
+      tracker: (typeof buildODTracker === 'function' ? buildODTracker : buildOdTracker)(request),
+      timeline: buildOdTimeline(request, ctx)
     }));
 
-    return res.json({ ok: true, requests: requestsWithTracker, data: requestsWithTracker });
+    return res.json({ ok: true, requests: requestsWithTracker, data: requestsWithTracker, stats: odStats(requests, ctx) });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to retrieve OD requests' });
   }
 });
 
 // ── GET /api/od/mentors — List Faculty Mentors for Student Selection ──
-router.get('/mentors', async (req, res) => {
+router.get('/mentors', validate(S['GET /mentors']), async (req, res) => {
   try {
     const filter = { active: { $ne: false } };
 
@@ -174,7 +200,7 @@ router.get('/mentors', async (req, res) => {
         filter.$or = deptConditions;
       }
     } else if (req.query.deptId || req.query.department) {
-      const qDept = sanitizeToString(req.query.deptId || req.query.department).trim();
+      const qDept = (sanitizeToString(req.query.deptId || req.query.department) || '').trim();
       if (mongoose.isValidObjectId(qDept)) {
         filter.deptId = qDept;
       } else if (qDept) {
@@ -196,7 +222,7 @@ router.get('/mentors', async (req, res) => {
 });
 
 // ── POST /api/od — Student Submits OD Request ──
-router.post('/', odCreateLimiter, async (req, res) => {
+router.post('/', validate(S['POST /']), odCreateLimiter, async (req, res) => {
   try {
     if (req.user.role !== 'student') {
       return res.status(403).json({ error: 'Only students may apply for OD' });
@@ -237,7 +263,12 @@ router.post('/', odCreateLimiter, async (req, res) => {
 
     const cov = sanitizeToString(coverage) || 'full_day';
     const periodList = Array.isArray(periods) ? periods.map(Number) : [];
-    const dates = getDatesInRange(sanitizeToString(startDate), sanitizeToString(endDate));
+    let dates;
+    try {
+      dates = getDatesInRange(sanitizeToString(startDate), sanitizeToString(endDate));
+    } catch (rangeErr) {
+      return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
+    }
     const todayIST = getTodayIST();
 
     // Inter-Collegiate mandatory host college & city validation
@@ -319,11 +350,19 @@ router.post('/', odCreateLimiter, async (req, res) => {
       dateStr: todayIST
     });
 
-    const requestId = await getNextRequestId('OD');
+    // Optional substitute class rep (only a class rep may name one; checked on the server)
+    const subCheck = await repShareRules.validateSubstitute(M, { applicant: student, substituteRepId: req.body.substituteRepId, dates });
+    if (!subCheck.ok) return res.status(subCheck.status).json({ error: subCheck.error });
+    const substituteFields = subCheck.substitute
+      ? { substituteRepId: subCheck.substitute._id, substituteRepTrackId: subCheck.substitute.trackId, substituteRepName: subCheck.substitute.name }
+      : {};
+
+    const requestId = await getNextAcademicRequestId('OD');
     const resolvedStudentName = student.fullName || student.name || req.user.fullName || req.user.name || 'Student';
     const resolvedRegNo = student.registerNo || student.admissionNo || '—';
 
     const newOD = await M.ODRequest.create({
+      ...substituteFields,
       requestId,
       trackId: requestId,
       eventId: mongoose.isValidObjectId(eventId) ? eventId : null,
@@ -394,8 +433,23 @@ router.post('/', odCreateLimiter, async (req, res) => {
   }
 });
 
-// ── POST /api/od/:id/cancel — Student Cancels Pending OD Request ──
-router.post('/:id/cancel', async (req, res) => {
+// Tell the faculty mentor something happened to a request that is waiting for them (in-app notification).
+async function notifyMentor(od, message) {
+  if (!od || !od.mentorTrackId) return;
+  try {
+    await sendNotice('od.update', {
+      type: 'info', from: od.studentName || 'Student', fromRole: 'Student',
+      toTeacherTrackId: od.mentorTrackId, toTeacherName: od.mentorName || '',
+      message, priority: 'Normal', status: 'Delivered'
+    }, { reason: 'chosen', subject: { kind: 'od', id: od._id } });
+  } catch (e) { console.warn('[OD notify mentor]', e.message); }
+}
+const MENTOR_ACTED = 'Your mentor has already responded to this request, so it can no longer be changed or withdrawn.';
+
+// ── POST /api/od/:id/cancel — Student withdraws an OD request ──
+// Students: only while the request waits at the Mentor step (enforced atomically, so a mentor decision that lands
+// first wins). Admins keep the earlier behaviour.
+router.post('/:id/cancel', validate(S['POST /:id/cancel']), async (req, res) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -415,6 +469,25 @@ router.post('/:id/cancel', async (req, res) => {
     }
 
     const previousStatus = request.status;
+    const actorName = req.user.fullName || req.user.name || '';
+    const reason = sanitizeToString(req.body && req.body.reason) || 'Withdrawn by student';
+
+    if (!req.user.isAdmin) {
+      const updated = await M.ODRequest.findOneAndUpdate(
+        modifiableFilter(request._id),
+        { $set: { status: 'cancelled' }, $push: { history: { action: 'withdrawn', actorId: req.user.trackId, actorName, actorRole: 'student', at: new Date(), comment: reason } } },
+        { returnDocument: 'after' }
+      );
+      if (!updated) return res.status(409).json({ error: MENTOR_ACTED });
+
+      await recordApprovalHistory({
+        requestId: request.requestId, requestType: 'od', actorId: req.user.trackId, actorName, actorRole: req.user.role,
+        action: 'withdrawn', previousState: previousStatus, newState: 'cancelled', comment: reason
+      });
+      await notifyMentor(updated, `${updated.studentName} withdrew OD request ${updated.requestId} (${updated.eventDetails && updated.eventDetails.name}).`);
+      return res.json({ ok: true, message: `OD request ${request.requestId} withdrawn`, request: updated });
+    }
+
     request.status = 'cancelled';
     await request.save();
 
@@ -422,12 +495,12 @@ router.post('/:id/cancel', async (req, res) => {
       requestId: request.requestId,
       requestType: 'od',
       actorId: req.user.trackId,
-      actorName: req.user.fullName || req.user.name || '',
+      actorName,
       actorRole: req.user.role,
       action: 'cancelled',
       previousState: previousStatus,
       newState: 'cancelled',
-      comment: sanitizeToString(req.body.reason) || 'Cancelled by student'
+      comment: sanitizeToString(req.body && req.body.reason) || 'Cancelled by student'
     });
 
     return res.json({ ok: true, message: `OD request ${request.requestId} cancelled` });
@@ -437,8 +510,99 @@ router.post('/:id/cancel', async (req, res) => {
   }
 });
 
+// ── PUT /api/od/:id — Student edits an OD request (only while it waits at the Mentor step) ──
+router.put('/:id', validate(S['PUT /:id']), odCreateLimiter, async (req, res) => {
+  try {
+    if (req.user.role !== 'student') return res.status(403).json({ error: 'Only students may edit their OD request' });
+    const query = mongoose.isValidObjectId(req.params.id)
+      ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
+      : { requestId: req.params.id };
+    const od = await M.ODRequest.findOne(query).lean();
+    if (!od) return res.status(404).json({ error: 'OD request not found' });
+    if (od.studentTrackId !== req.user.trackId) return res.status(403).json({ error: 'Unauthorized to edit this OD request' });
+    if (!studentCanModify(od)) return res.status(409).json({ error: MENTOR_ACTED });
+
+    const b = req.body || {};
+    const pick = (v, cur) => (v === undefined ? cur : (sanitizeToString(v) || ''));
+    const ev = od.eventDetails || {};
+    const next = {
+      name: pick(b.eventName, ev.name), organizer: pick(b.organizer, ev.organizer), type: pick(b.type, ev.type), subType: pick(b.subType, ev.subType),
+      level: pick(b.level, ev.level), mode: pick(b.mode, ev.mode), hostCollege: pick(b.hostCollege, ev.hostCollege), city: pick(b.city, ev.city),
+      venue: pick(b.venue, ev.venue), websiteUrl: pick(b.websiteUrl, ev.websiteUrl), startDate: pick(b.startDate, ev.startDate),
+      endDate: pick(b.endDate, ev.endDate), description: pick(b.description, ev.description)
+    };
+    if (!next.name || !next.startDate || !next.endDate) return res.status(400).json({ error: 'Event name and dates are required' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(next.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(next.endDate)) return res.status(400).json({ error: 'Dates must be in YYYY-MM-DD form' });
+    if (next.endDate < next.startDate) return res.status(400).json({ error: 'The end date is before the start date' });
+    if (!['Offline', 'Online', 'Hybrid'].includes(next.mode)) next.mode = ev.mode || 'Offline';
+    next.organizer = next.organizer || next.hostCollege || 'Institution / Department';
+    if (String(next.level).toLowerCase() === 'inter-collegiate' && (!next.hostCollege || !next.city)) {
+      return res.status(400).json({ error: 'Host College name and City are required for Inter-Collegiate events' });
+    }
+
+    const coverage = b.coverage === undefined ? od.coverage : sanitizeToString(b.coverage);
+    if (!['full_day', 'fn', 'an', 'periods', 'none'].includes(coverage)) return res.status(400).json({ error: 'Invalid coverage' });
+    let periods = od.periods || [];
+    if (b.periods !== undefined) {
+      periods = Array.isArray(b.periods) ? b.periods.map(Number) : [];
+      if (periods.some(n => !Number.isInteger(n) || n < 1 || n > 20)) return res.status(400).json({ error: 'Invalid periods' });
+    }
+    if (coverage === 'periods' && !periods.length) return res.status(400).json({ error: 'Pick the periods the OD covers' });
+
+    let mentorFields = {};
+    if (b.mentorTrackId !== undefined && sanitizeToString(b.mentorTrackId) !== od.mentorTrackId) {
+      const mentorTrack = sanitizeToString(b.mentorTrackId);
+      const mentor = await M.Teacher.findOne({
+        $or: [{ trackId: mentorTrack }, { _id: mongoose.isValidObjectId(mentorTrack) ? mentorTrack : undefined }].filter(Boolean)
+      }, 'trackId fullName name deptCode').lean();
+      if (!mentor) return res.status(400).json({ error: 'Selected mentor is not recognized as active Muster faculty' });
+      mentorFields = { mentorTrackId: mentor.trackId, mentorName: mentor.fullName || mentor.name, mentorDept: mentor.deptCode || '' };
+    }
+
+    let dates;
+    try {
+      dates = getDatesInRange(next.startDate, next.endDate);
+    } catch (rangeErr) {
+      return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
+    }
+    const clash = await M.ODRequest.findOne({ _id: { $ne: od._id }, studentTrackId: od.studentTrackId, dates: { $in: dates }, status: { $in: ['pending', 'approved'] } }).lean();
+    if (clash) return res.status(400).json({ error: `Overlap conflict: You already have an active OD request (${clash.requestId}) covering these dates.` });
+    const leaveClash = await M.StudentLeaveRequest.findOne({ studentTrackId: od.studentTrackId, dates: { $in: dates }, status: { $in: ['Pending', 'Approved'] } }).lean();
+    if (leaveClash) return res.status(400).json({ error: `Overlap conflict: You already have an active leave request (${leaveClash.requestId}) covering these dates.` });
+
+    const set = Object.assign({
+      'eventDetails.name': next.name, 'eventDetails.organizer': next.organizer, 'eventDetails.type': next.type || ev.type, 'eventDetails.subType': next.subType || ev.subType,
+      'eventDetails.level': next.level || ev.level, 'eventDetails.mode': next.mode, 'eventDetails.hostCollege': next.hostCollege, 'eventDetails.city': next.city,
+      'eventDetails.venue': next.venue, 'eventDetails.websiteUrl': next.websiteUrl, 'eventDetails.startDate': next.startDate, 'eventDetails.endDate': next.endDate,
+      'eventDetails.description': next.description, coverage, periods, dates, daysCount: dates.length
+    }, mentorFields);
+    if (Array.isArray(b.evidence)) {
+      set.evidenceAtRequest = b.evidence.map(e => ({
+        driveFileId: sanitizeToString(e.driveFileId), webViewLink: sanitizeToString(e.webViewLink), md5Checksum: sanitizeToString(e.md5Checksum),
+        type: ['event_proof', 'registration_proof', 'invitation', 'certificate', 'other'].includes(e.type) ? e.type : 'other'
+      }));
+    }
+
+    const actorName = req.user.fullName || req.user.name || '';
+    // Atomic: if the mentor responded in the meantime the filter no longer matches and nothing is written.
+    const updated = await M.ODRequest.findOneAndUpdate(
+      modifiableFilter(od._id),
+      { $set: set, $push: { history: { action: 'edited', actorId: req.user.trackId, actorName, actorRole: 'student', at: new Date(), comment: 'Edited by student before the mentor responded' } } },
+      { returnDocument: 'after' }
+    );
+    if (!updated) return res.status(409).json({ error: MENTOR_ACTED });
+
+    await recordApprovalHistory({ requestId: od.requestId, requestType: 'od', actorId: req.user.trackId, actorName, actorRole: 'student', action: 'edited', comment: 'Edited by student', previousState: 'pending', newState: 'pending' });
+    await notifyMentor(updated, `${updated.studentName} edited OD request ${updated.requestId}. Please review the updated details.`);
+    return res.json({ ok: true, message: `OD request ${updated.requestId} updated`, request: updated });
+  } catch (err) {
+    console.error('[OD Edit Error]:', err);
+    return sendError(res, err, 500, 'Failed to update OD request');
+  }
+});
+
 // ── GET /api/od/pending — Approver's Queue (Pending, Verify, History, All) ──
-router.get('/pending', async (req, res) => {
+router.get('/pending', validate(S['GET /pending']), async (req, res) => {
   try {
     const userTrackId = req.user.trackId;
     const userRole = req.user.role;
@@ -554,7 +718,7 @@ router.get('/pending', async (req, res) => {
 });
 
 // ── GET /api/od/students-search — Search Students for Team Head and Member Dropdowns ──
-router.get('/students-search', studentSearchLimiter, async (req, res) => {
+router.get('/students-search', validate(S['GET /students-search']), studentSearchLimiter, async (req, res) => {
   try {
     const q = sanitizeToString(req.query.q || '').trim();
     if (!q || q.length < 3) {
@@ -617,21 +781,23 @@ function canReviewOd(user, request) {
   if (!user || !request) return false;
   if (user.role === 'student') return false;
 
-  // Principal, Sudo, Super Admin, and Admin have institution-wide review scope
+  // Principal, Sudo Admin, and unscoped legacy admin have institution-wide review scope
   if (
     user.isPrincipal ||
     user.role === 'principal' ||
-    user.isAdmin ||
-    user.isSuperAdmin ||
-    user.isSudoAdmin ||
+    isSudoAdmin(user) ||
     user.role === 'sudo' ||
-    user.role === 'admin' ||
-    ['superAdmin', 'sudoAdmin'].includes(user.accessRole)
+    (user.role === 'admin' && !user.deptId)
   ) {
     return true;
   }
 
-  // Staff (teacher / hod) in scope
+  // Department Super Admin (only for their own department, never sub-admins or other depts)
+  if (isSuperAdminForDept(user, request.deptId) || (user.role === 'admin' && user.deptId && request.deptId && String(user.deptId) === String(request.deptId))) {
+    return true;
+  }
+
+  // Staff (teacher / hod) in scope: assigned mentor, advisor, group faculty, approval chain, or dept HOD
   if (['teacher', 'hod'].includes(user.role) || user.isHod) {
     const userTrackId = user.trackId || '';
     if (
@@ -651,11 +817,6 @@ function canReviewOd(user, request) {
     ) {
       return true;
     }
-    const uDeptId = String(user.deptId || '');
-    const rDeptId = String(request.deptId || '');
-    if (uDeptId && rDeptId && uDeptId === rDeptId) {
-      return true;
-    }
   }
 
   return false;
@@ -666,13 +827,15 @@ async function isStageApprover(user, request, stage) {
   if (!user || !request) return false;
   if (user.role === 'student') return false;
 
-  // Principal / Sudo Admin / Admin can approve any stage
+  // Principal / Sudo Admin can approve any stage; Dept Super Admin for own dept
   if (
     user.isPrincipal ||
     user.role === 'principal' ||
-    user.isAdmin ||
-    user.isSudoAdmin ||
-    user.role === 'admin'
+    isSudoAdmin(user) ||
+    user.role === 'sudo' ||
+    (user.role === 'admin' && !user.deptId) ||
+    isSuperAdminForDept(user, request.deptId) ||
+    (user.role === 'admin' && user.deptId && request.deptId && String(user.deptId) === String(request.deptId))
   ) {
     return true;
   }
@@ -751,7 +914,7 @@ async function isStageApprover(user, request, stage) {
 }
 
 // ── GET /api/od/:id — Request Detail with Timeline & Verification Score ──
-router.get('/:id', async (req, res) => {
+router.get('/:id', validate(S['GET /:id']), async (req, res) => {
   try {
     const idParam = String(req.params.id || '').trim();
     if (!idParam) {
@@ -806,7 +969,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // ── POST /api/od/:id/approve — Advance Stage & Automatic Stage Merge ──
-router.post('/:id/approve', async (req, res) => {
+router.post('/:id/approve', validate(S['POST /:id/approve']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -933,12 +1096,12 @@ router.post('/:id/approve', async (req, res) => {
     });
   } catch (err) {
     console.error('[OD Stage Approve Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to approve OD stage' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/od/:id/reject — Reject Current Stage ──
-router.post('/:id/reject', async (req, res) => {
+router.post('/:id/reject', validate(S['POST /:id/reject']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -987,12 +1150,12 @@ router.post('/:id/reject', async (req, res) => {
 
     return res.json({ ok: true, message: `OD request ${od.requestId} rejected`, request: od });
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Failed to reject OD' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/od/:id/return — Return for Correction ──
-router.post('/:id/return', async (req, res) => {
+router.post('/:id/return', validate(S['POST /:id/return']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -1028,12 +1191,12 @@ router.post('/:id/return', async (req, res) => {
 
     return res.json({ ok: true, message: `OD request returned for correction`, request: od });
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Failed to return OD' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/od/:id/request-principal — Flag for Principal Escalation ──
-router.post('/:id/request-principal', async (req, res) => {
+router.post('/:id/request-principal', validate(S['POST /:id/request-principal']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -1064,12 +1227,12 @@ router.post('/:id/request-principal', async (req, res) => {
 
     return res.json({ ok: true, message: 'Principal approval will be required', request: od });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/od/group — Faculty Creates Group OD ──
-router.post('/group', odCreateLimiter, async (req, res) => {
+router.post('/group', validate(S['POST /group']), odCreateLimiter, async (req, res) => {
   try {
     const isFaculty = ['teacher', 'admin', 'hod', 'principal'].includes(req.user.role) || req.user.isPrincipal;
     if (!isFaculty) {
@@ -1088,6 +1251,9 @@ router.post('/group', odCreateLimiter, async (req, res) => {
     if (!studentIdentifiers.length) {
       return res.status(400).json({ error: 'At least one student must be selected' });
     }
+    if (studentIdentifiers.length > 200) {
+      return res.status(400).json({ error: 'Group OD cannot include more than 200 students in a single batch' });
+    }
 
     const evtObj = event || {};
     const finalEventName = sanitizeToString(eventName || evtObj.title || evtObj.name || 'Academic Event');
@@ -1104,8 +1270,16 @@ router.post('/group', odCreateLimiter, async (req, res) => {
     const finalStartDate = sanitizeToString(startDate || datesObj.from || datesObj.startDate || getTodayIST());
     const finalEndDate = sanitizeToString(endDate || datesObj.to || datesObj.endDate || finalStartDate);
 
-    const dates = getDatesInRange(finalStartDate, finalEndDate);
-    const createdRequests = [];
+    let dates;
+    try {
+      dates = getDatesInRange(finalStartDate, finalEndDate);
+    } catch (rangeErr) {
+      return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
+    }
+
+    const hasInstReach = isSudoAdmin(req.user) || isPrincipalUser(req.user) || hasInstitutionReach(req.user);
+    const resolvedStudents = [];
+    const outOfScopeStudents = [];
 
     for (const rawId of studentIdentifiers) {
       const idStr = String(rawId).trim();
@@ -1131,7 +1305,34 @@ router.post('/group', odCreateLimiter, async (req, res) => {
         cls = await M.Class.findOne({ $or: [{ name: student.class }, { trackId: student.class }] }).lean();
       }
 
-      const requestId = await getNextRequestId('OD');
+      if (!hasInstReach) {
+        const sameDept = matchesUserDept(req.user, {
+          deptId: student.deptId || cls?.deptId,
+          deptCode: student.deptCode || cls?.deptCode,
+          deptName: cls?.deptName
+        });
+        const isAdvisor = Boolean(
+          req.user.trackId && cls && (cls.advisorTeacherTrackId === req.user.trackId || cls.secondaryAdvisorTeacherTrackId === req.user.trackId)
+        );
+        if (!sameDept && !isAdvisor) {
+          outOfScopeStudents.push(student.registerNo || student.trackId || String(student._id));
+          continue;
+        }
+      }
+
+      resolvedStudents.push({ student, cls });
+    }
+
+    if (outOfScopeStudents.length > 0) {
+      return res.status(403).json({
+        error: 'Access denied: One or more selected students are outside your department or advisor scope'
+      });
+    }
+
+    const createdRequests = [];
+    for (const { student, cls } of resolvedStudents) {
+
+      const requestId = await getNextAcademicRequestId('OD');
       const od = await M.ODRequest.create({
         requestId,
         trackId: requestId,
@@ -1186,7 +1387,7 @@ router.post('/group', odCreateLimiter, async (req, res) => {
       // Send in-app notification to the student (LD18)
       try {
         if (M.Notification) {
-          await M.Notification.create({
+          await sendNotice('od.update', {
             type: 'info',
             from: req.user.fullName || req.user.name || 'Faculty',
             fromRole: 'Teacher',
@@ -1197,7 +1398,7 @@ router.post('/group', odCreateLimiter, async (req, res) => {
             priority: 'Normal',
             status: 'Pending',
             time: new Date()
-          });
+          }, { reason: 'chosen' });
         }
       } catch (notifErr) {
         console.warn('[Group OD Notification Error]:', notifErr.message);
@@ -1220,7 +1421,7 @@ router.post('/group', odCreateLimiter, async (req, res) => {
 });
 
 // ── POST /api/od/group-invite — Faculty Sends Invite to Student Team Head ──
-router.post('/group-invite', async (req, res) => {
+router.post('/group-invite', validate(S['POST /group-invite']), asyncHandler(async (req, res, next) => {
   try {
     const isFaculty = ['teacher', 'admin', 'hod', 'principal'].includes(req.user.role) || req.user.isPrincipal;
     if (!isFaculty) {
@@ -1271,7 +1472,7 @@ router.post('/group-invite', async (req, res) => {
     // In-app notification to the student team head
     if (M.Notification) {
       try {
-        await M.Notification.create({
+        await sendNotice('od.update', {
           type: 'info',
           from: req.user.fullName || req.user.name || 'Faculty',
           fromRole: 'Teacher',
@@ -1282,7 +1483,7 @@ router.post('/group-invite', async (req, res) => {
           priority: 'High',
           status: 'Pending',
           time: new Date()
-        });
+        }, { reason: 'chosen' });
       } catch (ne) {}
     }
 
@@ -1294,12 +1495,12 @@ router.post('/group-invite', async (req, res) => {
     });
   } catch (err) {
     console.error('[Group OD Invite Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to send invite' });
+    return next(err);
   }
-});
+}));
 
 // ── GET /api/od/group-invites/my-invites — Student Head Checks Pending Invites ──
-router.get('/group-invites/my-invites', async (req, res) => {
+router.get('/group-invites/my-invites', validate(S['GET /group-invites/my-invites']), async (req, res) => {
   try {
     const studentTrackId = req.user.trackId;
     const invites = await M.GroupODInvite.find({
@@ -1314,15 +1515,18 @@ router.get('/group-invites/my-invites', async (req, res) => {
 });
 
 // ── POST /api/od/group-invites/:id/student-submit — Student Head Fills Team & Event Details ──
-router.post('/group-invites/:id/student-submit', async (req, res) => {
+router.post('/group-invites/:id/student-submit', validate(S['POST /group-invites/:id/student-submit']), asyncHandler(async (req, res, next) => {
   try {
     const invite = await M.GroupODInvite.findOne({
       $or: [{ inviteId: req.params.id }, ...(mongoose.isValidObjectId(req.params.id) ? [{ _id: req.params.id }] : [])]
     });
 
     if (!invite) return res.status(404).json({ error: 'Group OD invite not found' });
-    if (invite.teamHeadTrackId !== req.user.trackId && !req.user.isAdmin) {
+    if (invite.teamHeadTrackId !== req.user.trackId && !isSudoAdmin(req.user)) {
       return res.status(403).json({ error: 'Only the assigned Team Head can fill this invite' });
+    }
+    if (invite.status !== 'invited') {
+      return res.status(409).json({ error: 'This Group OD invite has already been submitted or finalized' });
     }
 
     const { eventDetails, members, notes } = req.body;
@@ -1365,7 +1569,7 @@ router.post('/group-invites/:id/student-submit', async (req, res) => {
     // Notify teacher
     if (M.Notification) {
       try {
-        await M.Notification.create({
+        await sendNotice('od.update', {
           type: 'info',
           from: req.user.fullName || req.user.name || 'Student Head',
           fromRole: 'Student',
@@ -1374,7 +1578,7 @@ router.post('/group-invites/:id/student-submit', async (req, res) => {
           priority: 'Normal',
           status: 'Pending',
           time: new Date()
-        });
+        }, { reason: 'chosen' });
       } catch (ne) {}
     }
 
@@ -1385,12 +1589,12 @@ router.post('/group-invites/:id/student-submit', async (req, res) => {
     });
   } catch (err) {
     console.error('[Student Submit Group Invite Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to submit group details' });
+    return next(err);
   }
-});
+}));
 
 // ── GET /api/od/group-invites/teacher-queue — Teacher Views Group OD Invites & Drafts ──
-router.get('/group-invites/teacher-queue', async (req, res) => {
+router.get('/group-invites/teacher-queue', validate(S['GET /group-invites/teacher-queue']), async (req, res) => {
   try {
     const invites = await M.GroupODInvite.find({
       facultyTrackId: req.user.trackId
@@ -1403,21 +1607,40 @@ router.get('/group-invites/teacher-queue', async (req, res) => {
 });
 
 // ── POST /api/od/group-invites/:id/faculty-finalize — Teacher Finalizes Draft & Creates OD Requests ──
-router.post('/group-invites/:id/faculty-finalize', async (req, res) => {
+router.post('/group-invites/:id/faculty-finalize', validate(S['POST /group-invites/:id/faculty-finalize']), asyncHandler(async (req, res, next) => {
   try {
     const invite = await M.GroupODInvite.findOne({
       $or: [{ inviteId: req.params.id }, ...(mongoose.isValidObjectId(req.params.id) ? [{ _id: req.params.id }] : [])]
     });
 
     if (!invite) return res.status(404).json({ error: 'Invite not found' });
-    if (invite.facultyTrackId !== req.user.trackId && !req.user.isAdmin) {
+    const canOverrideInvite = isSudoAdmin(req.user) || isPrincipalUser(req.user) || hasInstitutionReach(req.user);
+    if (invite.facultyTrackId !== req.user.trackId && !canOverrideInvite) {
       return res.status(403).json({ error: 'Unauthorized to finalize this invite' });
+    }
+    if (invite.status !== 'submitted_by_student') {
+      return res.status(409).json({ error: 'Invite is not ready or has already been finalized' });
     }
 
     const { eventDetails, members } = invite;
     const finalStartDate = eventDetails.startDate || getTodayIST();
     const finalEndDate = eventDetails.endDate || finalStartDate;
-    const dates = getDatesInRange(finalStartDate, finalEndDate);
+    let dates;
+    try {
+      dates = getDatesInRange(finalStartDate, finalEndDate);
+    } catch (rangeErr) {
+      return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
+    }
+
+    // Atomic transition guard to prevent double-submit creating duplicate Group ODs (B13)
+    const claimed = await M.GroupODInvite.findOneAndUpdate(
+      { _id: invite._id, status: 'submitted_by_student' },
+      { $set: { status: 'finalizing' } },
+      { returnDocument: 'before' }
+    );
+    if (!claimed) {
+      return res.status(409).json({ error: 'Invite has already been finalized or is currently processing' });
+    }
 
     const createdRequests = [];
 
@@ -1450,7 +1673,7 @@ router.post('/group-invites/:id/faculty-finalize', async (req, res) => {
         if (!cls) cls = await M.Class.findOne({ trackId: student.classId }).lean();
       }
 
-      const requestId = await getNextRequestId('OD');
+      const requestId = await getNextAcademicRequestId('OD');
       const od = await M.ODRequest.create({
         requestId,
         trackId: requestId,
@@ -1515,13 +1738,17 @@ router.post('/group-invites/:id/faculty-finalize', async (req, res) => {
       data: createdRequests
     });
   } catch (err) {
+    await M.GroupODInvite.updateOne(
+      { _id: req.params.id, status: 'finalizing' },
+      { $set: { status: 'submitted_by_student' } }
+    ).catch(() => {});
     console.error('[Faculty Finalize Group OD Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to finalize Group OD' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/od/upload-evidence — Upload Evidence File (IMG/JPG/PDF <= 10MB) to Google Drive ──
-router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), async (req, res) => {
+router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), validate(S['POST /upload-evidence']), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });
@@ -1530,7 +1757,18 @@ router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), async 
     const odTrackId = sanitizeToString(req.body.odTrackId || req.body.requestId || req.body.id || '');
     let dept = sanitizeToString(req.body.dept || req.body.deptCode || '');
     let className = sanitizeToString(req.body.class || req.body.className || '');
-    let studentTrackId = sanitizeToString(req.body.studentTrackId || req.user.trackId || '');
+    const requestedStudentTrackId = sanitizeToString(req.body.studentTrackId || '');
+    let studentTrackId = requestedStudentTrackId || sanitizeToString(req.user.trackId || '');
+
+    const isInstReach = isSudoAdmin(req.user) || isPrincipalUser(req.user) || hasInstitutionReach(req.user);
+
+    // M16: Students cannot upload evidence under another student's trackId
+    if (req.user.role === 'student' && !isSudoAdmin(req.user)) {
+      if (requestedStudentTrackId && req.user.trackId && requestedStudentTrackId !== req.user.trackId) {
+        return res.status(403).json({ error: 'You can only upload evidence for your own student profile' });
+      }
+      studentTrackId = req.user.trackId || String(req.user._id);
+    }
 
     let od = null;
     if (odTrackId) {
@@ -1541,11 +1779,35 @@ router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), async 
           ...(mongoose.isValidObjectId(odTrackId) ? [{ _id: odTrackId }] : [])
         ]
       });
-      if (od) {
-        dept = od.deptCode || dept;
-        className = od.className || className;
-        studentTrackId = od.studentTrackId || studentTrackId;
+      if (!od) {
+        return res.status(404).json({ error: 'OD request not found' });
       }
+
+      if (req.user.role === 'student' && !isSudoAdmin(req.user)) {
+        const isOdOwner = Boolean(
+          (od.studentTrackId && req.user.trackId && od.studentTrackId === req.user.trackId) ||
+          (od.studentId && req.user._id && String(od.studentId) === String(req.user._id))
+        );
+        if (!isOdOwner) {
+          return res.status(403).json({ error: 'You can only upload evidence for your own OD requests' });
+        }
+        if (!canUploadCertificate(od, getTodayIST())) {
+          return res.status(409).json({ error: 'Files can be added to an OD request only at the Outcome step.' });
+        }
+      } else if (!isInstReach) {
+        const isReviewer = Boolean(
+          (od.advisorTrackId && req.user.trackId && od.advisorTrackId === req.user.trackId) ||
+          (od.mentorTrackId && req.user.trackId && od.mentorTrackId === req.user.trackId) ||
+          matchesUserDept(req.user, od)
+        );
+        if (!isReviewer) {
+          return res.status(403).json({ error: 'You do not have permission to upload evidence to this OD request' });
+        }
+      }
+
+      dept = od.deptCode || dept;
+      className = od.className || className;
+      studentTrackId = od.studentTrackId || studentTrackId;
     }
 
     if (!dept || !className) {
@@ -1559,10 +1821,15 @@ router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), async 
     dept = dept || 'GENERAL';
     className = className || 'CLASS';
 
+    const evCheck = inspectUploadedFile(req.file, 'evidence');
+    if (!evCheck.ok) {
+      return res.status(400).json({ error: evCheck.error });
+    }
+
     const result = await uploadODEvidence({
       buffer: req.file.buffer,
-      originalName: req.file.originalname,
-      mimeType: req.file.mimetype,
+      originalName: evCheck.safeDisplayName,
+      mimeType: evCheck.mimeType,
       dept,
       className,
       studentTrackId,
@@ -1618,7 +1885,9 @@ router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), async 
 });
 
 // ── POST /api/od/:id/outcome — Student Submits Outcome & Evidence ──
-router.post('/:id/outcome', upload.single('file'), async (req, res) => {
+// Students: only at the Outcome step (approved, event over, no certificate waiting). Send the certificate as multipart
+// field "file" (PDF/image, max 5 MB); the earlier JSON form with a Drive id/link still works for the same step.
+router.post('/:id/outcome', certificateUpload, validate(S['POST /:id/outcome']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -1632,30 +1901,59 @@ router.post('/:id/outcome', upload.single('file'), async (req, res) => {
       return res.status(403).json({ error: 'Only the participant student may submit outcome' });
     }
 
-    const { primaryOutcome, driveFileId, webViewLink, md5Checksum, fileName, mimeType, sizeBytes } = req.body;
-    if (!primaryOutcome) {
-      return res.status(400).json({ error: 'Primary outcome selection is required' });
+    const today = getTodayIST();
+    if (!req.user.isAdmin && !canUploadCertificate(od, today)) {
+      let why = 'The certificate can be uploaded once the request is fully approved and the event is over.';
+      if (od.status === 'approved' && !eventEnded(od, today)) why = 'The event is not over yet. Upload the certificate after it has ended.';
+      else if (od.outcome && od.outcome.submittedAt) why = 'A certificate has already been uploaded for this request.';
+      return res.status(409).json({ error: why });
     }
 
-    if (webViewLink && !isValidDriveUrl(webViewLink)) {
-      return res.status(400).json({ error: 'Invalid evidence link. Only Google Drive or Google Docs https links are accepted.' });
-    }
-    if (driveFileId && !isValidDriveFileId(driveFileId)) {
-      return res.status(400).json({ error: 'Invalid evidence drive ID format.' });
-    }
-
-    od.outcome = {
-      primaryOutcome: sanitizeToString(primaryOutcome),
-      submittedAt: new Date(),
-      dueAt: od.outcome?.dueAt || null,
-      evidence: {
+    const { primaryOutcome, driveFileId, webViewLink, md5Checksum, fileName, mimeType, sizeBytes } = req.body || {};
+    let evidence;
+    if (req.file) {
+      const check = validateCertificateFile(req.file, validateEvidenceSecurity);
+      if (!check.ok) return res.status(400).json({ error: check.error });
+      const evCheck = inspectUploadedFile(req.file, 'evidence');
+      if (!evCheck.ok) return res.status(400).json({ error: evCheck.error });
+      const up = await uploadODEvidence({
+        buffer: req.file.buffer, originalName: evCheck.safeDisplayName, mimeType: evCheck.mimeType,
+        dept: od.deptCode, className: od.className, studentTrackId: od.studentTrackId, odTrackId: od.requestId
+      });
+      if (!up.success) return res.status(400).json({ error: up.error || 'The file could not be stored' });
+      evidence = {
+        driveFileId: up.fileId, webViewLink: up.driveUrl, md5Checksum: evCheck.md5Checksum,
+        fileName: evCheck.safeDisplayName,
+        mimeType: evCheck.mimeType, sizeBytes: evCheck.sizeBytes
+      };
+    } else {
+      if (!primaryOutcome) {
+        return res.status(400).json({ error: 'Choose a certificate file to upload.' });
+      }
+      if (webViewLink && !isValidDriveUrl(webViewLink)) {
+        return res.status(400).json({ error: 'Invalid evidence link. Only Google Drive or Google Docs https links are accepted.' });
+      }
+      if (driveFileId && !isValidDriveFileId(driveFileId)) {
+        return res.status(400).json({ error: 'Invalid evidence drive ID format.' });
+      }
+      evidence = {
         driveFileId: sanitizeToString(driveFileId) || null,
         webViewLink: sanitizeToString(webViewLink) || null,
         md5Checksum: sanitizeToString(md5Checksum) || null,
         fileName: sanitizeToString(fileName) || null,
         mimeType: sanitizeToString(mimeType) || null,
         sizeBytes: Number(sizeBytes) || 0
-      }
+      };
+    }
+
+    const outcomeLabel = sanitizeToString(primaryOutcome) || 'Participated';
+    if (od.status === 'approved') od.status = 'awaiting_outcome'; // event is over; the nightly job has not moved it yet
+
+    od.outcome = {
+      primaryOutcome: outcomeLabel,
+      submittedAt: new Date(),
+      dueAt: od.outcome?.dueAt || null,
+      evidence
     };
 
     od.verification = {
@@ -1668,6 +1966,7 @@ router.post('/:id/outcome', upload.single('file'), async (req, res) => {
       duplicateFlag: null
     };
 
+    od.history.push({ action: 'certificate_uploaded', actorId: req.user.trackId, actorName: req.user.fullName || req.user.name || '', actorRole: 'student', at: new Date(), comment: evidence.fileName || '' });
     await od.save();
 
     await recordApprovalHistory({
@@ -1677,17 +1976,18 @@ router.post('/:id/outcome', upload.single('file'), async (req, res) => {
       actorName: req.user.fullName || req.user.name || '',
       actorRole: 'student',
       action: 'outcome_submitted',
-      comment: `Outcome submitted: ${primaryOutcome}`
+      comment: `Outcome submitted: ${outcomeLabel}`
     });
+    await notifyMentor(od, `${od.studentName} uploaded the participation certificate for ${od.requestId}. It is waiting for verification.`);
 
-    return res.json({ ok: true, message: 'Outcome and evidence submitted successfully', request: od });
+    return res.json({ ok: true, message: 'Certificate uploaded. It is now under verification.', request: od });
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Failed to submit outcome' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/od/:id/verify — Advisor / Mentor Verifies Evidence ──
-router.post('/:id/verify', async (req, res) => {
+router.post('/:id/verify', validate(S['POST /:id/verify']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -1700,9 +2000,18 @@ router.post('/:id/verify', async (req, res) => {
       return res.status(400).json({ error: `Cannot verify OD request with status '${od.status}'` });
     }
 
-    const isApproverOrAdmin = ['admin', 'principal'].includes(req.user.role) || req.user.isPrincipal || req.user.isAdmin || req.user.isSudoAdmin ||
+    const isApproverOrAdmin =
+      req.user.isPrincipal || req.user.role === 'principal' ||
+      isSudoAdmin(req.user) || req.user.role === 'sudo' ||
+      (req.user.role === 'admin' && !req.user.deptId) ||
+      isSuperAdminForDept(req.user, od.deptId) ||
+      (req.user.role === 'admin' && req.user.deptId && od.deptId && String(req.user.deptId) === String(od.deptId)) ||
       (req.user.trackId && (req.user.trackId === od.advisorTrackId || req.user.trackId === od.mentorTrackId)) ||
-      (req.user.isHod && (String(req.user.deptId) === String(od.deptId) || req.user.department === od.deptCode));
+      ((req.user.isHod || req.user.role === 'hod') && (
+        (req.user.deptId && od.deptId && String(req.user.deptId) === String(od.deptId)) ||
+        (req.user.deptCode && od.deptCode && req.user.deptCode.toUpperCase() === od.deptCode.toUpperCase()) ||
+        (req.user.department && od.deptCode && req.user.department.toUpperCase() === od.deptCode.toUpperCase())
+      ));
     if (!isApproverOrAdmin) {
       return res.status(403).json({ error: 'Access denied: Only the assigned Class Advisor, Mentor, HOD, or Administrator may verify OD outcomes' });
     }
@@ -1757,18 +2066,13 @@ router.post('/:id/verify', async (req, res) => {
       request: od
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Failed to verify outcome' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/od/:id/reject-approved — Reject already approved OD ──
-router.post('/:id/reject-approved', async (req, res) => {
+router.post('/:id/reject-approved', validate(S['POST /:id/reject-approved']), asyncHandler(async (req, res, next) => {
   try {
-    const isAuthorized = ['teacher', 'admin', 'hod', 'principal'].includes(req.user.role) || req.user.isPrincipal;
-    if (!isAuthorized) {
-      return res.status(403).json({ error: 'Only Class Advisors, HODs, or Principal may reject approved OD' });
-    }
-
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
       : { requestId: req.params.id };
@@ -1776,12 +2080,34 @@ router.post('/:id/reject-approved', async (req, res) => {
     const od = await M.ODRequest.findOne(query);
     if (!od) return res.status(404).json({ error: 'OD request not found' });
 
+    if (!canReviewOd(req.user, od)) {
+      return res.status(403).json({ error: 'Access denied: Only the assigned Class Advisor, Mentor, Department HOD, Principal, or Sudo Admin may revoke this approved OD' });
+    }
+
+    if (!['approved', 'completed'].includes(od.status)) {
+      return res.status(400).json({ error: `Cannot revoke OD request with status '${od.status}'` });
+    }
+
     const dryRun = req.query.dryRun === '1' || req.query.dryRun === 'true';
     const dates = Array.isArray(req.body.dates) && req.body.dates.length > 0 ? req.body.dates : od.dates;
     const periods = Array.isArray(req.body.periods) && req.body.periods.length > 0 ? req.body.periods : od.periods;
     const reason = sanitizeToString(req.body.reason);
 
     if (!reason) return res.status(400).json({ error: 'Rejection reason is required' });
+
+    const allowedDates = new Set((od.dates || []).map(String));
+    const outOfRangeDates = (dates || []).filter(d => !allowedDates.has(String(d)));
+    if (outOfRangeDates.length > 0) {
+      return res.status(400).json({ error: `Dates [${outOfRangeDates.join(', ')}] are outside this OD request's dates` });
+    }
+
+    if (Array.isArray(od.periods) && od.periods.length > 0) {
+      const allowedPeriods = new Set(od.periods.map(Number));
+      const outOfRangePeriods = (periods || []).filter(p => !allowedPeriods.has(Number(p)));
+      if (outOfRangePeriods.length > 0) {
+        return res.status(400).json({ error: `Periods [${outOfRangePeriods.join(', ')}] are outside this OD request's periods` });
+      }
+    }
 
     if (dryRun) {
       const preview = await previewODRejection({
@@ -1839,8 +2165,8 @@ router.post('/:id/reject-approved', async (req, res) => {
     });
   } catch (err) {
     console.error('[Reject Approved OD Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to reject approved OD' });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

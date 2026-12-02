@@ -19,6 +19,7 @@ const frontendGlobals = {
 
   // UI Components & Dialogs
   showToast: 'readonly',
+  notify: 'readonly',
   dbToast: 'readonly',
   toast: 'readonly',
   dbtoast: 'readonly',
@@ -44,6 +45,7 @@ const frontendGlobals = {
   escapeHtml: 'readonly',
   esc: 'readonly',
   safeHref: 'readonly',
+  FieldRules: 'readonly',
 
   // Tab Workspace
   TabWorkspace: 'readonly',
@@ -67,6 +69,7 @@ const frontendGlobals = {
   _lastOverdueCount: 'writable',
   TeacherTimetable: 'readonly',
   WorkloadShared: 'readonly',
+  MusterBroadcast: 'readonly',
   EamsTracker: 'readonly',
 
   // Date & User Helpers
@@ -104,13 +107,16 @@ const frontendGlobals = {
   loadFacultyDepartmentsForFinder: 'readonly',
   getSelectedClassId: 'readonly',
   render: 'readonly',
+  updateWorkspaceMode: 'readonly',
+  controllerContext: 'readonly',
 
   // Third-party & UMD
   XLSX: 'readonly',
   qrcode: 'readonly',
   define: 'readonly',
   module: 'readonly',
-  global: 'readonly'
+  global: 'readonly',
+  require: 'readonly'
 };
 
 module.exports = [
@@ -147,8 +153,33 @@ module.exports = [
     },
     rules: {
       'no-undef': 'error',
-      'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }]
+      'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'ObjectExpression > SpreadElement[argument.object.name="req"][argument.property.name="body"]',
+          message: 'Do not spread req.body directly ({ ...req.body }); pick validated fields explicitly.'
+        },
+        {
+          // N-S6: only services/notify writes the notification collections.
+          selector: 'CallExpression[callee.object.object.name="M"][callee.object.property.name=/^(Inbox|NotificationEvent)$/][callee.property.name=/^(create|insertMany|updateOne|updateMany|deleteOne|deleteMany|findOneAndUpdate|findByIdAndUpdate|findByIdAndDelete|bulkWrite)$/]',
+          message: 'Write notices through services/notify only.'
+        },
+        {
+          selector: 'CallExpression[callee.object.name="Object"][callee.property.name="assign"] > MemberExpression[object.name="req"][property.name="body"]',
+          message: 'Do not pass req.body directly to Object.assign; pick validated fields explicitly.'
+        },
+        {
+          selector: 'CallExpression[callee.property.name="json"] ObjectExpression > Property[key.name="error"] > MemberExpression[object.name=/^(err|error|e)$/][property.name="message"]',
+          message: 'Do not return raw err.message in JSON error responses; use next(err) or sendError.'
+        }
+      ]
     }
+  },
+  // The notification service and its migration are the writers N-S6 allows.
+  {
+    files: ['services/notify/**/*.js', 'scripts/migrate-notifications.js'],
+    rules: { 'no-restricted-syntax': 'off' }
   },
   // b) Browser frontend
   {

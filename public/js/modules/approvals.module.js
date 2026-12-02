@@ -52,6 +52,110 @@
     return headers;
   }
 
+  function notifyMsg(msg, type = 'info') {
+    if (typeof window.showToast === 'function') {
+      window.showToast(msg, type);
+    } else if (typeof window.notify === 'function') {
+      window.notify(msg, type);
+    }
+  }
+
+  function fmtIstDateTime(val) {
+    if (!val) return '';
+    try {
+      const dt = new Date(val);
+      if (isNaN(dt.getTime())) return '';
+      return dt.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true
+      }) + ' IST';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function formatCommentText(str) {
+    const raw = String(str || '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'");
+    return esc(raw);
+  }
+
+  function makeApiError(data, status, fallbackMsg) {
+    const err = new Error(data?.error || fallbackMsg || `Request failed with HTTP ${status}`);
+    err.status = status;
+    err.code = data?.code || '';
+    err.data = data || null;
+    return err;
+  }
+
+  function openActionDialog(opts = {}) {
+    return new Promise((resolve) => {
+      document.getElementById('tt-appr-action-modal')?.remove();
+      const bg = document.createElement('div');
+      bg.id = 'tt-appr-action-modal';
+      bg.className = 'modal-bg open';
+      bg.style.zIndex = '12000';
+      const hasInput = Boolean(opts.inputLabel);
+      const isDanger = Boolean(opts.danger);
+      bg.innerHTML = `
+        <div class="modal" style="max-width:460px;">
+          <div class="modal-hd">
+            <div>
+              <span class="modal-eyebrow">${esc(opts.eyebrow || 'APPROVAL WORKFLOW')}</span>
+              <h2 class="modal-title">${esc(opts.title || 'Confirm Action')}</h2>
+            </div>
+            <button type="button" class="modal-close" id="tt-am-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+          </div>
+          <div class="modal-body" style="padding:16px 20px;display:flex;flex-direction:column;gap:10px;">
+            ${opts.message ? `<div style="font-size:13px;color:var(--td,#1a2e1a);line-height:1.5;">${esc(opts.message)}</div>` : ''}
+            ${opts.hint ? `<div style="font-size:11.5px;color:var(--tmu,#5a7a5a);">${esc(opts.hint)}</div>` : ''}
+            ${hasInput ? `
+              <div>
+                <label for="tt-am-input" style="font-size:11.5px;font-weight:700;display:block;margin-bottom:4px;">${esc(opts.inputLabel)}</label>
+                <textarea id="tt-am-input" rows="3" class="fc" placeholder="${esc(opts.placeholder || '')}" style="width:100%;box-sizing:border-box;">${esc(opts.defaultValue || '')}</textarea>
+                <div id="tt-am-err" style="display:none;color:#dc2626;font-size:11.5px;margin-top:4px;"></div>
+              </div>
+            ` : ''}
+          </div>
+          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="btn-out" id="tt-am-cancel">Cancel</button>
+            <button type="button" class="${isDanger ? 'btn-danger' : 'btn-pri'}" id="tt-am-confirm" style="${isDanger ? 'background:#dc2626;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-weight:600;cursor:pointer;' : ''}">${esc(opts.confirmText || 'Confirm')}</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(bg);
+      const finish = (confirmed, value = '') => {
+        bg.remove();
+        resolve({ confirmed, value });
+      };
+      bg.querySelector('#tt-am-close').addEventListener('click', () => finish(false));
+      bg.querySelector('#tt-am-cancel').addEventListener('click', () => finish(false));
+      bg.addEventListener('click', (e) => { if (e.target === bg) finish(false); });
+      bg.querySelector('#tt-am-confirm').addEventListener('click', () => {
+        const inp = bg.querySelector('#tt-am-input');
+        const val = inp ? inp.value.trim() : '';
+        if (opts.requireInput && !val) {
+          const errEl = bg.querySelector('#tt-am-err');
+          if (errEl) {
+            errEl.textContent = 'This field is required.';
+            errEl.style.display = 'block';
+          }
+          return;
+        }
+        finish(true, val);
+      });
+    });
+  }
+
   const TimetableApprovals = {
     /**
      * Submit workspace/draft for HOD approval
@@ -64,43 +168,165 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || `Submit failed with HTTP ${res.status}`);
+        throw makeApiError(data, res.status, `Submit failed with HTTP ${res.status}`);
       }
       return data;
     },
 
+    async fetchCommitTracker() {
+      const res = await fetch('/api/timetable/commits/tracker', {
+        headers: getAuthHeaders()
+      });
+      const data = await res.json();
+      if (!res.ok) throw makeApiError(data, res.status, `Failed to load approval tracker (${res.status})`);
+      return Array.isArray(data.data) ? data.data : [];
+    },
+
     /**
-     * Approve commit and trigger deploy
+     * Approve caller's department row on a pending commit (PUB-4, PUB-12, PUB-22)
      */
     async approveCommit(trackId, options = {}) {
-      const res = await fetch(`/api/timetable/commits/${trackId}/approve`, {
+      const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/approve`, {
         method: 'POST',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(options)
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || `Approval failed with HTTP ${res.status}`);
+        throw makeApiError(data, res.status, `Approval failed with HTTP ${res.status}`);
       }
       return data;
     },
 
     /**
-     * Reject commit with required reason
+     * Reject caller's department row with required reason (PUB-5)
      */
-    async rejectCommit(trackId, reason) {
+    async rejectCommit(trackId, reason, options = {}) {
       if (!reason || !reason.trim()) {
         throw new Error('A rejection remark/reason is required.');
       }
-      const res = await fetch(`/api/timetable/commits/${trackId}/reject`, {
+      const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/reject`, {
         method: 'POST',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ reason: reason.trim() })
+        body: JSON.stringify({ ...options, reason: reason.trim() })
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || `Rejection failed with HTTP ${res.status}`);
+        throw makeApiError(data, res.status, `Rejection failed with HTTP ${res.status}`);
       }
+      return data;
+    },
+
+    /**
+     * Coordinator commits after all required HOD approvals are complete (Rule PUB-22)
+     */
+    async commitPush(trackId) {
+      const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/commit`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({})
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw makeApiError(data, res.status, `Commit failed with HTTP ${res.status}`);
+      }
+      return data;
+    },
+
+    /**
+     * Coordinator withdraws push any time before go-live (PUB-13)
+     */
+    async withdrawCommit(trackId, reason = '') {
+      const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/withdraw`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(reason ? { reason } : {})
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw makeApiError(data, res.status, `Withdraw failed with HTTP ${res.status}`);
+      }
+      return data;
+    },
+
+    /**
+     * Coordinator picks new effective date after late approval and re-runs checks (PUB-12)
+     */
+    async updateEffectiveDate(trackId, effectiveDate) {
+      const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/effective-date`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ effectiveDate })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw makeApiError(data, res.status, `Effective date update failed with HTTP ${res.status}`);
+      }
+      return data;
+    },
+
+    /**
+     * Coordinator books a maintenance window for a committed push (PUB-23)
+     */
+    async bookMaintenanceWindow(trackId, payload = {}) {
+      const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/book-window`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw makeApiError(data, res.status, `Booking maintenance window failed with HTTP ${res.status}`);
+      }
+      return data;
+    },
+
+    /**
+     * Fetch maintenance window details and allowed envelope for a commit
+     */
+    async fetchCommitWindow(trackId) {
+      const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/window`, {
+        headers: getAuthHeaders()
+      });
+      const data = await res.json();
+      if (!res.ok) throw makeApiError(data, res.status, `Failed to load window details (${res.status})`);
+      return data.data || {};
+    },
+
+    /**
+     * Sudo Admin or coordinator reschedules a maintenance window (PUB-23)
+     */
+    async rescheduleMaintenanceWindow(windowId, payload = {}) {
+      const res = await fetch(`/api/timetable/maintenance-windows/${encodeURIComponent(windowId)}/reschedule`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw makeApiError(data, res.status, `Rescheduling window failed with HTTP ${res.status}`);
+      }
+      return data;
+    },
+
+    async postSlotComment(workspaceId, payload) {
+      const res = await fetch(`/api/timetable/workspaces/${encodeURIComponent(workspaceId)}/comments`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw makeApiError(data, res.status, `Comment failed (${res.status})`);
+      return data;
+    },
+
+    async resolveSlotComment(workspaceId, commentId) {
+      const res = await fetch(`/api/timetable/workspaces/${encodeURIComponent(workspaceId)}/comments/${encodeURIComponent(commentId)}/resolve`, {
+        method: 'PATCH',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' })
+      });
+      const data = await res.json();
+      if (!res.ok) throw makeApiError(data, res.status, `Resolve failed (${res.status})`);
       return data;
     },
 
@@ -135,6 +361,23 @@
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || `Merge failed with HTTP ${res.status}`);
+      }
+      return data;
+    },
+
+    /**
+     * Phase 8.2: 3-Way Reload Base (PUB-18) — pulls non-conflicting Production updates,
+     * preserves coordinator edits, and returns both-side conflicts.
+     */
+    async reloadBase(workspaceId, classId, payload = {}) {
+      const res = await fetch(`/api/timetable/workspaces/${workspaceId}/classes/${classId}/reload-base`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || `Reload base failed with HTTP ${res.status}`);
       }
       return data;
     },
@@ -259,9 +502,12 @@
             <div id="tt-merge-status" style="margin-top:16px;display:none;"></div>
           </div>
 
-          <div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;justify-content:flex-end;gap:10px;">
-            <button id="tt-merge-cancel" style="padding:8px 16px;border:1px solid #cbd5e1;background:#ffffff;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Cancel</button>
-            <button id="tt-merge-apply" style="padding:8px 20px;background:#1b5e20;color:#ffffff;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;" disabled>Apply Resolution</button>
+          <div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <button id="tt-merge-reload-base" type="button" style="padding:8px 14px;border:1px solid #0284c7;background:#f0f9ff;color:#0369a1;border-radius:6px;font-size:12.5px;font-weight:600;cursor:pointer;">Reload Base (3-Way Keep Mine)</button>
+            <div style="display:flex;gap:10px;">
+              <button id="tt-merge-cancel" style="padding:8px 16px;border:1px solid #cbd5e1;background:#ffffff;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Cancel</button>
+              <button id="tt-merge-apply" style="padding:8px 20px;background:#1b5e20;color:#ffffff;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;" disabled>Apply Resolution</button>
+            </div>
           </div>
         </div>
       `;
@@ -298,6 +544,35 @@
       const close = () => modal.remove();
       modal.querySelector('#tt-merge-close').addEventListener('click', close);
       modal.querySelector('#tt-merge-cancel').addEventListener('click', close);
+      modal.querySelector('#tt-merge-reload-base')?.addEventListener('click', async () => {
+        const reloadBtn = modal.querySelector('#tt-merge-reload-base');
+        reloadBtn.disabled = true;
+        reloadBtn.textContent = 'Reloading…';
+        try {
+          const res = await TimetableApprovals.reloadBase(workspaceId, classId, {});
+          statusEl.style.display = 'block';
+          if (res.clean) {
+            statusEl.innerHTML = `<div style="padding:10px 14px;background:#dcfce7;color:#166534;border-radius:6px;font-size:12.5px;font-weight:600;">✓ Reloaded cleanly from Production while keeping your draft edits.</div>`;
+            setTimeout(() => {
+              close();
+              if (typeof onMerged === 'function') onMerged(res);
+              else if (window.location) window.location.reload();
+            }, 800);
+          } else {
+            const list = (res.conflicts || []).map(c =>
+              `<li><b>${esc(c.day)} P${esc(c.period)}:</b> Mine: ${esc(c.mine?.subject || 'Cleared')} vs Prod: ${esc(c.theirs?.subject || 'Cleared')}</li>`
+            ).join('');
+            statusEl.innerHTML = `<div style="padding:10px 14px;background:#fef3c7;color:#92400e;border-radius:6px;font-size:12px;"><b>Your edits were kept. ${res.conflicts?.length || 0} slot(s) changed on both sides:</b><ul style="margin:6px 0 0 18px;padding:0;">${list}</ul></div>`;
+            reloadBtn.disabled = false;
+            reloadBtn.textContent = 'Reload Base (3-Way Keep Mine)';
+          }
+        } catch (err) {
+          statusEl.style.display = 'block';
+          statusEl.innerHTML = `<div style="padding:10px 14px;background:#fee2e2;color:#991b1b;border-radius:6px;font-size:12.5px;font-weight:600;">Error: ${esc(err.message)}</div>`;
+          reloadBtn.disabled = false;
+          reloadBtn.textContent = 'Reload Base (3-Way Keep Mine)';
+        }
+      });
 
       applyBtn.addEventListener('click', async () => {
         if (!selectedMode) return;
@@ -337,9 +612,806 @@
     },
 
     /**
+     * Open modal for coordinator to pick a new effective date on late approval & re-run checks (Rule PUB-12)
+     */
+    async openPickNewEffectiveDateModal(commit, onUpdated) {
+      document.getElementById('tt-pick-date-modal')?.remove();
+      const bg = document.createElement('div');
+      bg.id = 'tt-pick-date-modal';
+      bg.className = 'modal-bg open';
+      bg.style.zIndex = '11000';
+      bg.innerHTML = `
+        <div class="modal" style="max-width:560px;max-height:90vh;display:flex;flex-direction:column;">
+          <div class="modal-hd">
+            <div>
+              <span class="modal-eyebrow">RULE PUB-12 · LATE APPROVAL RECOVERY</span>
+              <h2 class="modal-title">Pick New Effective Date (${esc(commit.trackId)})</h2>
+            </div>
+            <button type="button" class="modal-close" id="tt-pd-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+          </div>
+          <div class="modal-body" style="padding:16px 20px;overflow-y:auto;">
+            <div style="font-size:12.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;margin-bottom:12px;">
+              Previous effective date <b>${esc(commit.effectiveDateKey || 'passed')}</b> can no longer go live. Pick a valid working date (&ge; 7 days from today) and re-run all 9 checks.
+            </div>
+            <div id="tt-pd-controls-mount"></div>
+            <div id="tt-pd-error" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;"></div>
+          </div>
+          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="btn-out" id="tt-pd-cancel">Cancel</button>
+            <button type="button" class="btn-pri" id="tt-pd-save" disabled>Save New Effective Date &amp; Re-check</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(bg);
+
+      const close = () => bg.remove();
+      bg.querySelector('#tt-pd-close').addEventListener('click', close);
+      bg.querySelector('#tt-pd-cancel').addEventListener('click', close);
+      bg.addEventListener('click', e => { if (e.target === bg) close(); });
+
+      const saveBtn = bg.querySelector('#tt-pd-save');
+      const errEl = bg.querySelector('#tt-pd-error');
+      const mountEl = bg.querySelector('#tt-pd-controls-mount');
+
+      let chosenDate = '';
+      if (commit.workspaceId) {
+        const ctrl = await this.mountSubmitControls(mountEl, {
+          workspaceId: commit.workspaceId,
+          classIds: (commit.classIds || []).map(String),
+          onChange: (st) => {
+            chosenDate = st.effectiveDate || '';
+            saveBtn.disabled = !st.valid;
+          }
+        });
+        if (ctrl) {
+          chosenDate = ctrl.getDate() || '';
+          saveBtn.disabled = !ctrl.isValid();
+        }
+      } else {
+        mountEl.innerHTML = `<input type="date" id="tt-pd-fallback-date" class="fc" style="width:100%;">`;
+        const inp = mountEl.querySelector('#tt-pd-fallback-date');
+        inp.addEventListener('input', () => {
+          chosenDate = inp.value;
+          saveBtn.disabled = !chosenDate;
+        });
+      }
+
+      saveBtn.addEventListener('click', async () => {
+        errEl.style.display = 'none';
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Validating & Saving…';
+        try {
+          const res = await this.updateEffectiveDate(commit.trackId, chosenDate);
+          notifyMsg(`Effective date updated to ${res.effectiveDateKey} (all checks passed).`, 'success');
+          close();
+          if (typeof onUpdated === 'function') await onUpdated(res);
+        } catch (err) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = 'Save New Effective Date & Re-check';
+          errEl.textContent = err.message || 'Failed to update effective date';
+          errEl.style.display = 'block';
+        }
+      });
+    },
+
+    /**
+     * Open modal to pin a review comment to a specific timetable slot (Rule FEAT-9)
+     */
+    async openPinSlotCommentModal(commit, onUpdated) {
+      if (!commit || !commit.workspaceId) {
+        notifyMsg('Slot comments require a linked workspace.', 'warn');
+        return;
+      }
+      document.getElementById('tt-pin-comment-modal')?.remove();
+      const slots = Array.isArray(commit.slotChoices) ? commit.slotChoices : [];
+      const bg = document.createElement('div');
+      bg.id = 'tt-pin-comment-modal';
+      bg.className = 'modal-bg open';
+      bg.style.zIndex = '11000';
+      bg.innerHTML = `
+        <div class="modal" style="max-width:520px;max-height:88vh;display:flex;flex-direction:column;">
+          <div class="modal-hd">
+            <div>
+              <span class="modal-eyebrow">FEAT-9 · SLOT-PINNED REVIEW COMMENT</span>
+              <h2 class="modal-title">Pin Comment to Slot (${esc(commit.trackId)})</h2>
+            </div>
+            <button type="button" class="modal-close" id="tt-pc-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+          </div>
+          <div class="modal-body" style="padding:16px 20px;display:flex;flex-direction:column;gap:12px;">
+            <div>
+              <label for="tt-pc-slot" style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Select Slot</label>
+              <select id="tt-pc-slot" class="fc" style="width:100%;">
+                ${slots.length
+                  ? slots.map((s, idx) => `<option value="${esc(String(idx))}">${esc(s.className || 'Class')} · ${esc(s.day)} P${esc(String(s.period))} — ${esc(s.subject || 'Slot')} (${esc(s.teacher || 'TBA')})</option>`).join('')
+                  : `<option value="">Workspace-level comment</option>`}
+              </select>
+            </div>
+            <div>
+              <label for="tt-pc-body" style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Comment / Requested Change</label>
+              <textarea id="tt-pc-body" rows="3" class="fc" placeholder="e.g. Swap Maths out of morning P1 or confirm lab hall allocation…" style="width:100%;box-sizing:border-box;"></textarea>
+            </div>
+            <div id="tt-pc-error" style="display:none;color:#dc2626;font-size:12px;"></div>
+          </div>
+          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="btn-out" id="tt-pc-cancel">Cancel</button>
+            <button type="button" class="btn-pri" id="tt-pc-post">Pin Comment</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(bg);
+
+      const close = () => bg.remove();
+      bg.querySelector('#tt-pc-close').addEventListener('click', close);
+      bg.querySelector('#tt-pc-cancel').addEventListener('click', close);
+      bg.addEventListener('click', e => { if (e.target === bg) close(); });
+
+      bg.querySelector('#tt-pc-post').addEventListener('click', async () => {
+        const idxVal = bg.querySelector('#tt-pc-slot').value;
+        const bodyInp = bg.querySelector('#tt-pc-body');
+        const bodyText = bodyInp ? bodyInp.value.trim() : '';
+        const errEl = bg.querySelector('#tt-pc-error');
+        if (!bodyText) {
+          errEl.textContent = 'Comment text is required.';
+          errEl.style.display = 'block';
+          return;
+        }
+        const picked = idxVal !== '' && slots[Number(idxVal)] ? slots[Number(idxVal)] : null;
+        const postBtn = bg.querySelector('#tt-pc-post');
+        postBtn.disabled = true;
+        try {
+          await this.postSlotComment(commit.workspaceId, {
+            draftId: commit.workspaceId,
+            anchor: picked
+              ? { type: 'slot', classId: picked.classId, slotKey: picked.slotKey }
+              : { type: 'workspace', classId: commit.classIds?.[0] || null, slotKey: '' },
+            body: bodyText
+          });
+          notifyMsg('Comment pinned to slot.', 'success');
+          close();
+          if (typeof onUpdated === 'function') await onUpdated();
+        } catch (err) {
+          postBtn.disabled = false;
+          errEl.textContent = err.message || 'Failed to save comment';
+          errEl.style.display = 'block';
+        }
+      });
+    },
+
+    /**
+     * Phase 11.1: Open modal to book a maintenance window for a committed push (PUB-23)
+     */
+    async openBookMaintenanceWindowModal(commit, onUpdated) {
+      if (!commit) return;
+      document.getElementById('tt-book-window-modal')?.remove();
+      const trackId = commit.trackId;
+      let winInfo = {};
+      try {
+        winInfo = await this.fetchCommitWindow(trackId);
+      } catch (err) {
+        notifyMsg(err.message || 'Failed to fetch window envelope', 'error');
+        return;
+      }
+
+      const env = winInfo.envelope || {};
+      const effKey = winInfo.effectiveDateKey || commit.effectiveDateKey || '';
+      const allowedFromLabel = env.allowedFromLabel || '18:00 (day before)';
+      const allowedUntilLabel = env.allowedUntilLabel || '07:15 (effective day)';
+      const allowedFromIso = env.allowedFrom ? new Date(env.allowedFrom).toISOString().slice(0, 16) : '';
+      const allowedUntilIso = env.allowedUntil ? new Date(env.allowedUntil).toISOString().slice(0, 16) : '';
+
+      const bg = document.createElement('div');
+      bg.id = 'tt-book-window-modal';
+      bg.className = 'modal-bg open';
+      bg.style.zIndex = '11000';
+      bg.innerHTML = `
+        <div class="modal" style="max-width:560px;max-height:90vh;display:flex;flex-direction:column;">
+          <div class="modal-hd">
+            <div>
+              <span class="modal-eyebrow">PHASE 11 · MAINTENANCE WINDOW BOOKING (RULE PUB-23)</span>
+              <h2 class="modal-title">Book Maintenance Window (${esc(trackId)})</h2>
+            </div>
+            <button type="button" class="modal-close" id="tt-bw-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+          </div>
+          <div class="modal-body" style="padding:16px 20px;overflow-y:auto;">
+            <div style="font-size:12.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px;margin-bottom:14px;">
+              <b>Target Effective Date:</b> ${esc(effKey)}<br>
+              <b>Allowed Booking Range:</b> ${esc(allowedFromLabel)} &ndash; ${esc(allowedUntilLabel)} (${esc(env.timeZone || 'Asia/Kolkata')})<br>
+              <b>Max Duration:</b> 60 minutes &middot; Windows never overlap across the institution (PUB-23).
+            </div>
+
+            <div style="margin-bottom:14px;">
+              <label style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">Quick Presets</label>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn-out tt-bw-preset" data-iso="${esc(allowedFromIso)}" style="padding:4px 10px;font-size:11.5px;">18:00 (Day Before)</button>
+                <button type="button" class="btn-out tt-bw-preset" data-iso="${esc(allowedUntilIso)}" style="padding:4px 10px;font-size:11.5px;">07:15 (Morning Of)</button>
+              </div>
+            </div>
+
+            <div style="margin-bottom:14px;">
+              <label for="tt-bw-start" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Start Time (Local / UTC)</label>
+              <input type="datetime-local" id="tt-bw-start" class="inp" style="width:100%;" value="${esc(allowedFromIso)}">
+              <div style="font-size:11px;color:var(--tmu);margin-top:3px;">Between 18:00 on the day before and 07:15 on the effective date (${esc(env.timeZone || 'Asia/Kolkata')}).</div>
+            </div>
+
+            <div style="margin-bottom:14px;">
+              <label for="tt-bw-duration" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Duration (Minutes, 1 to 60)</label>
+              <input type="number" id="tt-bw-duration" class="inp" min="1" max="60" value="30" style="width:100%;">
+            </div>
+
+            <div style="font-size:11.5px;color:var(--tmu);background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;">
+              &bull; <b>Automatic Rights:</b> As coordinator, you get maintenance rights during this window automatically (PUB-23).<br>
+              &bull; <b>Sudo Admin:</b> Sudo Admin is notified and can adjust or reschedule the window if required.
+            </div>
+
+            <div id="tt-bw-error" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;"></div>
+          </div>
+          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--br);">
+            <button type="button" class="btn-out" id="tt-bw-cancel">Cancel</button>
+            <button type="button" class="btn-pri" id="tt-bw-submit" style="background:#15803d;border-color:#15803d;">Book Maintenance Window</button>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(bg);
+      const close = () => bg.remove();
+      bg.querySelector('#tt-bw-close').addEventListener('click', close);
+      bg.querySelector('#tt-bw-cancel').addEventListener('click', close);
+      bg.addEventListener('click', e => { if (e.target === bg) close(); });
+
+      bg.querySelectorAll('.tt-bw-preset').forEach(pBtn => {
+        pBtn.addEventListener('click', () => {
+          const iso = pBtn.dataset.iso;
+          if (iso) bg.querySelector('#tt-bw-start').value = iso;
+        });
+      });
+
+      bg.querySelector('#tt-bw-submit').addEventListener('click', async () => {
+        const startVal = bg.querySelector('#tt-bw-start').value;
+        const durVal = Number(bg.querySelector('#tt-bw-duration').value || 30);
+        const errEl = bg.querySelector('#tt-bw-error');
+        if (!startVal) {
+          errEl.textContent = 'Please choose a window start time.';
+          errEl.style.display = 'block';
+          return;
+        }
+        const submitBtn = bg.querySelector('#tt-bw-submit');
+        submitBtn.disabled = true;
+        try {
+          const res = await this.bookMaintenanceWindow(trackId, {
+            startTime: new Date(startVal).toISOString(),
+            durationMinutes: durVal
+          });
+          notifyMsg(res.message || 'Maintenance window booked successfully (Rule PUB-23).', 'success');
+          close();
+          if (typeof onUpdated === 'function') await onUpdated();
+        } catch (err) {
+          submitBtn.disabled = false;
+          errEl.textContent = err.message || 'Failed to book maintenance window';
+          errEl.style.display = 'block';
+        }
+      });
+    },
+
+    /**
+     * Phase 11.1: Open modal for Sudo Admin or coordinator to reschedule a maintenance window
+     */
+    async openRescheduleMaintenanceWindowModal(commit, onUpdated) {
+      if (!commit) return;
+      document.getElementById('tt-resched-window-modal')?.remove();
+      const trackId = commit.trackId;
+      let winInfo = {};
+      try {
+        winInfo = await this.fetchCommitWindow(trackId);
+      } catch (err) {
+        notifyMsg(err.message || 'Failed to fetch window details', 'error');
+        return;
+      }
+
+      const winDoc = winInfo.window || {};
+      const windowId = winDoc._id || winDoc.trackId || '';
+      const env = winInfo.envelope || {};
+      const effKey = winInfo.effectiveDateKey || commit.effectiveDateKey || '';
+      const curStartIso = winDoc.startTime ? new Date(winDoc.startTime).toISOString().slice(0, 16) : '';
+      const curDuration = winDoc.durationMinutes || 30;
+
+      const bg = document.createElement('div');
+      bg.id = 'tt-resched-window-modal';
+      bg.className = 'modal-bg open';
+      bg.style.zIndex = '11000';
+      bg.innerHTML = `
+        <div class="modal" style="max-width:540px;max-height:90vh;display:flex;flex-direction:column;">
+          <div class="modal-hd">
+            <div>
+              <span class="modal-eyebrow">PHASE 11 · RESCHEDULE WINDOW (PUB-23)</span>
+              <h2 class="modal-title">Reschedule Maintenance Window</h2>
+            </div>
+            <button type="button" class="modal-close" id="tt-rw-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+          </div>
+          <div class="modal-body" style="padding:16px 20px;overflow-y:auto;">
+            <div style="font-size:12.5px;color:#1e3a8a;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 12px;margin-bottom:14px;">
+              <b>Window:</b> ${esc(winDoc.trackId || trackId)} &middot; <b>Effective:</b> ${esc(effKey)}<br>
+              <b>Allowed Envelope:</b> ${esc(env.allowedFromLabel || '18:00')} &ndash; ${esc(env.allowedUntilLabel || '07:15')} (${esc(env.timeZone || 'Asia/Kolkata')})
+            </div>
+
+            <div style="margin-bottom:14px;">
+              <label for="tt-rw-start" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">New Start Time</label>
+              <input type="datetime-local" id="tt-rw-start" class="inp" style="width:100%;" value="${esc(curStartIso)}">
+            </div>
+
+            <div style="margin-bottom:14px;">
+              <label for="tt-rw-duration" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Duration (Minutes, 1 to 60)</label>
+              <input type="number" id="tt-rw-duration" class="inp" min="1" max="60" value="${esc(String(curDuration))}" style="width:100%;">
+            </div>
+
+            <div style="margin-bottom:14px;">
+              <label for="tt-rw-reason" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Reason for Rescheduling</label>
+              <input type="text" id="tt-rw-reason" class="inp" placeholder="e.g. Adjusted to avoid evening college event" style="width:100%;">
+            </div>
+
+            <div id="tt-rw-error" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;"></div>
+          </div>
+          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--br);">
+            <button type="button" class="btn-out" id="tt-rw-cancel">Cancel</button>
+            <button type="button" class="btn-pri" id="tt-rw-submit">Save Rescheduled Time</button>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(bg);
+      const close = () => bg.remove();
+      bg.querySelector('#tt-rw-close').addEventListener('click', close);
+      bg.querySelector('#tt-rw-cancel').addEventListener('click', close);
+      bg.addEventListener('click', e => { if (e.target === bg) close(); });
+
+      bg.querySelector('#tt-rw-submit').addEventListener('click', async () => {
+        const startVal = bg.querySelector('#tt-rw-start').value;
+        const durVal = Number(bg.querySelector('#tt-rw-duration').value || curDuration);
+        const reasonVal = (bg.querySelector('#tt-rw-reason').value || '').trim();
+        const errEl = bg.querySelector('#tt-rw-error');
+        if (!startVal) {
+          errEl.textContent = 'Please choose a window start time.';
+          errEl.style.display = 'block';
+          return;
+        }
+        const submitBtn = bg.querySelector('#tt-rw-submit');
+        submitBtn.disabled = true;
+        try {
+          const res = await this.rescheduleMaintenanceWindow(windowId, {
+            startTime: new Date(startVal).toISOString(),
+            durationMinutes: durVal,
+            reason: reasonVal
+          });
+          notifyMsg(res.message || 'Maintenance window rescheduled successfully.', 'success');
+          close();
+          if (typeof onUpdated === 'function') await onUpdated();
+        } catch (err) {
+          submitBtn.disabled = false;
+          errEl.textContent = err.message || 'Failed to reschedule window';
+          errEl.style.display = 'block';
+        }
+      });
+    },
+
+    /**
+     * Render Approval Tracker Cards with per-HOD chips, reminders, slot comments, PUB-12 & PUB-13 actions (FEAT-9)
+     */
+    renderCommitTracker(containerEl, commits = [], opts = {}) {
+      if (!containerEl) return;
+      const list = Array.isArray(commits) ? commits : [];
+      if (!list.length) {
+        containerEl.innerHTML = `
+          <div style="text-align:center;padding:28px 16px;color:var(--tmu,#5a7a5a);">
+            <div style="font-size:14px;font-weight:700;color:var(--td,#1a2e1a);margin-bottom:4px;">No Workspace Push Commits Yet</div>
+            <div style="font-size:12.5px;">When a coordinator pushes a Development workspace for approval, every required HoD chip, reminder counter, and slot comment will appear here.</div>
+          </div>
+        `;
+        return;
+      }
+
+      const statusBadge = (c) => {
+        if (c.needsNewEffectiveDate && (c.status === 'pending_approval' || c.status === 'approved')) {
+          return '<span class="pill warn" style="font-weight:700;">Needs New Date (PUB-12)</span>';
+        }
+        if (c.status === 'pending_approval') return '<span class="pill warn" style="font-weight:700;">Pending HoD Approval</span>';
+        if (c.status === 'approved') return '<span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;font-weight:700;">Approved &middot; Ready to Commit</span>';
+        if (c.status === 'committed') return '<span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#66bb6a;font-weight:700;">Committed &middot; Window Booking Open</span>';
+        if (c.status === 'rejected') return '<span class="pill red" style="font-weight:700;">Rejected · Back in Dev</span>';
+        if (c.status === 'withdrawn') return '<span class="pill" style="background:#f1f5f9;color:#475569;border-color:#cbd5e1;font-weight:700;">Withdrawn</span>';
+        return `<span class="pill">${esc(String(c.status || '').replace(/_/g, ' '))}</span>`;
+      };
+
+      const renderChip = (c, row) => {
+        const st = row.status || 'pending';
+        const remCount = Number(row.reminderCount || 0);
+        const remText = remCount > 0
+          ? `${remCount} reminder${remCount === 1 ? '' : 's'} sent${row.lastRemindedDateKey ? ` (${row.lastRemindedDateKey})` : ''}`
+          : '0 reminders sent';
+        const stBadge = st === 'approved'
+          ? '<span class="pill" style="background:#dcfce7;color:#166534;border-color:#86efac;font-size:11px;font-weight:700;">Approved</span>'
+          : (st === 'rejected'
+            ? '<span class="pill red" style="font-size:11px;font-weight:700;">Rejected</span>'
+            : '<span class="pill warn" style="font-size:11px;font-weight:700;">Pending</span>');
+        const decidedLine = row.decidedAt
+          ? `${esc(row.decidedByName || row.hodName || 'HoD')} · ${esc(new Date(row.decidedAt).toLocaleString())}`
+          : '';
+        return `
+          <div class="tt-appr-chip tt-appr-chip--${esc(st)}" data-dept-id="${esc(row.deptId)}">
+            <div class="tt-appr-chip-hd">
+              <div>
+                <div class="tt-appr-chip-dept">${esc(row.deptName || 'Department')}</div>
+                <div class="tt-appr-chip-hod">HoD: ${esc(row.hodName || 'Assigned HoD')}</div>
+              </div>
+              ${stBadge}
+            </div>
+            <div class="tt-appr-chip-rem" title="Daily 09:00 IST reminders sent (Rule PUB-11)">${esc(remText)}</div>
+            ${row.comment ? `<div style="font-size:11.5px;color:var(--td,#1a2e1a);background:#fff;border:1px solid var(--br);border-radius:6px;padding:4px 7px;">"${esc(row.comment)}"</div>` : ''}
+            ${decidedLine ? `<div style="font-size:10.5px;color:var(--tmu);">${decidedLine}</div>` : ''}
+            ${row.canDecide ? `
+              <div class="tt-appr-chip-actions">
+                <button type="button" class="btn-pri tt-appr-row-approve" data-track="${esc(c.trackId)}" data-dept="${esc(row.deptId)}" style="padding:4px 12px;font-size:11.5px;">Approve</button>
+                <button type="button" class="btn-out tt-appr-row-reject" data-track="${esc(c.trackId)}" data-dept="${esc(row.deptId)}" style="padding:4px 12px;font-size:11.5px;color:#dc2626;border-color:#fca5a5;">Reject</button>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      };
+
+      const renderCommentsBlock = (c) => {
+        const cmList = Array.isArray(c.comments) ? c.comments : [];
+        if (!cmList.length) {
+          return `<div class="tt-appr-comments"><div style="font-size:11.5px;color:var(--tmu);">Slot Comments (FEAT-9): None pinned yet.</div></div>`;
+        }
+        return `
+          <div class="tt-appr-comments">
+            <div style="font-size:11.5px;font-weight:700;color:var(--td);">Pinned Slot Comments (${cmList.length})</div>
+            ${cmList.slice(0, 6).map(cm => {
+              const slotLbl = cm.anchor?.slotKey ? cm.anchor.slotKey.replace('_', ' P') : 'Workspace';
+              const badgeText = esc((cm.className ? `${cm.className} · ` : '') + slotLbl);
+              return `
+                <div class="tt-appr-comment-row">
+                  <div>
+                    <span class="pill" style="font-size:10.5px;margin-right:6px;">${badgeText}</span>
+                    <b>${esc(cm.authorName || 'Faculty')}:</b>
+                    <span>${formatCommentText(cm.body || '')}</span>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <span style="font-size:10.5px;font-weight:700;color:${cm.status === 'resolved' ? '#16a34a' : '#64748b'};">${esc(cm.status || 'open')}</span>
+                    ${cm.anchor?.slotKey && c.workspaceId ? `<button type="button" class="btn-out tt-appr-comment-thread-btn" data-ws="${esc(c.workspaceId)}" data-class="${esc(cm.anchor.classId || '')}" data-slot="${esc(cm.anchor.slotKey)}" data-cancomment="${c.viewer?.canComment ? '1' : '0'}" style="padding:2px 8px;font-size:11px;">Thread</button>` : ''}
+                    ${c.viewer?.canComment && cm.status !== 'resolved' && c.workspaceId ? `<button type="button" class="btn-out tt-appr-comment-resolve-btn" data-ws="${esc(c.workspaceId)}" data-cid="${esc(cm._id)}" style="padding:2px 8px;font-size:11px;">Resolve</button>` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      };
+
+      containerEl.innerHTML = `<div class="tt-appr-list">${list.map(c => {
+        const effStr = c.effectiveDateKey ? `Effective: ${c.effectiveDateKey}` : 'No effective date';
+        const subAt = c.createdAt ? new Date(c.createdAt).toLocaleString() : '';
+        const approvals = Array.isArray(c.approvals) ? c.approvals : [];
+        const notified = Array.isArray(c.notified) ? c.notified : [];
+        return `
+          <div class="tt-appr-card" data-track="${esc(c.trackId)}">
+            <div class="tt-appr-card-hd">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                  <span style="font-family:'DM Mono',monospace;font-weight:700;font-size:12.5px;background:#f1f5f9;color:#1e293b;padding:2px 8px;border-radius:6px;">${esc(c.trackId)}</span>
+                  ${statusBadge(c)}
+                  <span class="pill pri" style="font-size:11px;">${esc(effStr)}</span>
+                </div>
+                <div style="font-size:14.5px;font-weight:700;color:var(--td,#1a2e1a);">${esc(c.message || c.workspaceName || 'Timetable Update')}</div>
+                <div class="tt-appr-meta">
+                  <span>By <b>${esc(c.author?.name || 'Coordinator')}</b></span>
+                  ${subAt ? `<span>&bull; ${esc(subAt)}</span>` : ''}
+                  ${c.viewer?.isNotifiedOnly ? '<span class="pill" style="font-size:10.5px;">Notified Only (PUB-14)</span>' : ''}
+                </div>
+              </div>
+              <div class="tt-appr-classes">
+                ${(c.classNames || []).map(cn => `<span class="pill" style="font-size:11px;">${esc(cn)}</span>`).join('')}
+              </div>
+            </div>
+
+            ${c.status === 'committed' ? `
+              <div class="tt-appr-committed-banner">
+                <div>
+                  <b>Committed (Rule PUB-22) &mdash; Production stays unchanged until go-live.</b>
+                  <div style="font-size:11.5px;margin-top:3px;color:var(--td,#1a2e1a);">
+                    View Run (${esc(c.viewRun?.status || 'scheduled')}): <b>${esc(fmtIstDateTime(c.viewRun?.scheduledAt) || 'Next break')}</b>
+                    ${Array.isArray(c.viewRun?.perClass) && c.viewRun.perClass.length ? ` &middot; ${esc(c.viewRun.perClass.map(p => `${p.className || 'Class'}: ${p.breakLabel || p.timingSetCode}`).join(', '))}` : ''}
+                  </div>
+                  <div style="font-size:11.5px;margin-top:2px;color:var(--tmu,#5a7a5a);">
+                    Maintenance Window Booking: <b>${c.windowBooking?.status === 'booked' ? 'Booked' : (c.windowBooking?.open ? 'Open (Phase 11)' : esc(c.windowBooking?.status || 'closed'))}</b>
+                    ${c.windowBooking?.allowedFrom && c.windowBooking?.allowedUntil ? ` (${esc(fmtIstDateTime(c.windowBooking.allowedFrom))} &ndash; ${esc(fmtIstDateTime(c.windowBooking.allowedUntil))})` : ''}
+                  </div>
+                </div>
+              </div>
+
+              ${(c.windowBooking?.status === 'booked' || c.goLiveAt) ? `
+                <div class="tt-appr-countdown-banner" id="tt-countdown-${esc(c.trackId)}" data-golive="${esc(c.goLiveAt || '')}" data-eff="${esc(c.effectiveDateKey || '')}" style="background:linear-gradient(135deg, #f0fdf4 0%, #e8f5e9 100%);border:1px solid #a5d6a7;border-radius:8px;padding:12px 16px;margin:10px 0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                  <div>
+                    <div style="font-size:13px;font-weight:700;color:#1b5e20;display:flex;align-items:center;gap:6px;">
+                      <re-icon icon="clock" size="14"></re-icon>
+                      <span class="tt-countdown-text">Countdown to Go-Live &middot; Effective from ${esc(c.effectiveDateKey || '')}</span>
+                    </div>
+                    <div class="tt-countdown-timer" style="font-family:'DM Mono',monospace;font-size:15px;font-weight:700;color:#0f5132;margin-top:4px;">
+                      Calculating remaining time...
+                    </div>
+                    <div style="font-size:11.5px;color:#2e7d32;margin-top:2px;">
+                      Maintenance Window: <b>${esc(fmtIstDateTime(c.goLiveAt))} (IST)</b> &middot; App closes during run (PUB-23)
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    ${c.viewer?.canRescheduleWindow ? `<button type="button" class="btn-out tt-appr-resched-window-btn" data-track="${esc(c.trackId)}" style="padding:5px 12px;font-size:11.5px;">Reschedule Window</button>` : ''}
+                    ${c.viewer?.canWithdraw ? `<button type="button" class="btn-out tt-appr-withdraw-btn" data-track="${esc(c.trackId)}" style="padding:5px 12px;font-size:11.5px;color:#dc2626;border-color:#fca5a5;">Withdraw Push</button>` : ''}
+                  </div>
+                </div>
+              ` : ''}
+            ` : ''}
+
+            ${c.needsNewEffectiveDate && ['pending_approval', 'approved'].includes(c.status) ? `
+              <div class="tt-appr-late-banner">
+                <div>
+                  <b>Effective date requires coordinator update (Rule PUB-12):</b>
+                  <span>${esc(c.lateApprovalReason || 'Effective date has passed or needs re-verification.')}</span>
+                </div>
+                ${c.viewer?.canPickNewDate ? `<button type="button" class="btn-pri tt-appr-pick-date-btn" data-track="${esc(c.trackId)}" style="padding:5px 12px;font-size:11.5px;">Pick New Date &amp; Re-check</button>` : ''}
+              </div>
+            ` : ''}
+
+            <div class="tt-appr-chips-grid">
+              ${approvals.length
+                ? approvals.map(r => renderChip(c, r)).join('')
+                : '<div style="font-size:12px;color:var(--tmu);">No per-department approval rows recorded.</div>'}
+            </div>
+
+            ${notified.length ? `
+              <div class="tt-appr-notified">
+                <b>Combined-section notice only (PUB-14):</b>
+                ${notified.map(n => `<span class="pill" style="font-size:11px;">${esc(n.deptName || 'Dept')} (${esc(n.hodName || 'HoD')})</span>`).join('')}
+              </div>
+            ` : ''}
+
+            ${renderCommentsBlock(c)}
+
+            <div class="tt-appr-actions">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn-out tt-appr-review-btn" data-track="${esc(c.trackId)}" style="padding:5px 12px;font-size:12px;">Review Diff &amp; Grid</button>
+                ${c.viewer?.canComment && c.workspaceId ? `<button type="button" class="btn-out tt-appr-pin-comment-btn" data-track="${esc(c.trackId)}" style="padding:5px 12px;font-size:12px;">Pin Comment to Slot</button>` : ''}
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                ${c.viewer?.canCommit ? `<button type="button" class="btn-pri tt-appr-commit-btn" data-track="${esc(c.trackId)}" style="padding:6px 14px;font-size:12px;font-weight:700;">Commit Push</button>` : ''}
+                ${c.viewer?.canBookWindow ? `<button type="button" class="btn-pri tt-appr-book-window-btn" data-track="${esc(c.trackId)}" style="padding:6px 14px;font-size:12px;font-weight:700;background:#15803d;border-color:#15803d;">Book Maintenance Window</button>` : ''}
+                ${c.viewer?.canWithdraw ? `<button type="button" class="btn-out tt-appr-withdraw-btn" data-track="${esc(c.trackId)}" style="padding:5px 12px;font-size:12px;color:#dc2626;border-color:#fca5a5;">Withdraw Push</button>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('')}</div>`;
+
+      const commitMap = new Map(list.map(c => [String(c.trackId), c]));
+      const refresh = async () => {
+        if (typeof opts.onRefresh === 'function') await opts.onRefresh();
+      };
+
+      containerEl.querySelectorAll('.tt-appr-row-approve').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const trackId = btn.dataset.track;
+          const deptId = btn.dataset.dept;
+          const dlg = await openActionDialog({
+            eyebrow: 'HOD DEPARTMENT APPROVAL (RULE PUB-4)',
+            title: `Approve ${trackId}`,
+            message: 'Record your department HoD approval for this push? Live Production will remain untouched until all HoDs approve and the coordinator commits (Rule PUB-22).',
+            inputLabel: 'Approval Comment (optional)',
+            placeholder: 'e.g. Verified slots and faculty workload.',
+            confirmText: 'Approve Row',
+            requireInput: false
+          });
+          if (!dlg.confirmed) return;
+          try {
+            const res = await this.approveCommit(trackId, { deptId, comment: dlg.value || 'Approved' });
+            if (res.needsNewEffectiveDate) {
+              notifyMsg('Approved. Effective date has passed — coordinator notified to pick a new date (Rule PUB-12).', 'warn');
+            } else {
+              notifyMsg(res.becameFullyApproved ? 'All HoD approvals complete. Coordinator may now commit (Rule PUB-22).' : 'Department approval recorded.', 'success');
+            }
+            await refresh();
+          } catch (err) {
+            notifyMsg(err.message, 'error');
+          }
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-row-reject').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const trackId = btn.dataset.track;
+          const deptId = btn.dataset.dept;
+          const dlg = await openActionDialog({
+            eyebrow: 'HOD REJECTION (RULE PUB-5)',
+            title: `Reject ${trackId}`,
+            message: 'Rejecting returns the entire push to Development, unlocks drafts for editing, and ends HoD review shares (Rule PUB-5).',
+            inputLabel: 'Reason / Requested Slot Change *',
+            placeholder: 'Specify which slot or conflict needs adjustment…',
+            confirmText: 'Reject Push',
+            danger: true,
+            requireInput: true
+          });
+          if (!dlg.confirmed) return;
+          try {
+            await this.rejectCommit(trackId, dlg.value, { deptId });
+            notifyMsg('Push rejected and returned to Development (Rule PUB-5).', 'success');
+            await refresh();
+          } catch (err) {
+            notifyMsg(err.message, 'error');
+          }
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-commit-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const trackId = btn.dataset.track;
+          const c = commitMap.get(String(trackId));
+          const effHint = c?.effectiveDateKey ? ` before effective date ${c.effectiveDateKey}` : '';
+          const dlg = await openActionDialog({
+            eyebrow: 'COORDINATOR COMMIT (RULE PUB-22)',
+            title: `Commit ${trackId}?`,
+            message: `Every required HoD has approved. Committing schedules the Phase 10 view run at each class's next break and opens maintenance window booking${effHint}. Live Production remains unchanged until go-live.`,
+            confirmText: 'Commit Push',
+            requireInput: false
+          });
+          if (!dlg.confirmed) return;
+          btn.disabled = true;
+          try {
+            await this.commitPush(trackId);
+            notifyMsg('Push committed. View run scheduled and maintenance window booking opened (Rule PUB-22).', 'success');
+            await refresh();
+          } catch (err) {
+            btn.disabled = false;
+            notifyMsg(err.message, 'error');
+          }
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-withdraw-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const trackId = btn.dataset.track;
+          const dlg = await openActionDialog({
+            eyebrow: 'WITHDRAW PUSH (RULE PUB-13)',
+            title: `Withdraw ${trackId}?`,
+            message: 'Withdraw this push back to Development? Drafts will unlock for editing and pending HoD approval shares will end.',
+            confirmText: 'Withdraw Push',
+            danger: true
+          });
+          if (!dlg.confirmed) return;
+          try {
+            await this.withdrawCommit(trackId);
+            notifyMsg('Push withdrawn back to Development.', 'success');
+            await refresh();
+          } catch (err) {
+            notifyMsg(err.message, 'error');
+          }
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-pick-date-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const c = commitMap.get(String(btn.dataset.track));
+          if (c) await this.openPickNewEffectiveDateModal(c, refresh);
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-pin-comment-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const c = commitMap.get(String(btn.dataset.track));
+          if (c) await this.openPinSlotCommentModal(c, refresh);
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-comment-thread-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (window.TimetableShare && typeof window.TimetableShare.openComments === 'function') {
+            window.TimetableShare.openComments({
+              workspaceId: btn.dataset.ws,
+              draftId: btn.dataset.ws,
+              classId: btn.dataset.class || '',
+              slotKey: btn.dataset.slot || '',
+              canComment: btn.dataset.cancomment === '1'
+            });
+          }
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-comment-resolve-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          try {
+            await this.resolveSlotComment(btn.dataset.ws, btn.dataset.cid);
+            notifyMsg('Comment thread resolved.', 'success');
+            await refresh();
+          } catch (err) {
+            notifyMsg(err.message, 'error');
+          }
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-review-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const trackId = btn.dataset.track;
+          document.getElementById('tt-commit-review-modal')?.remove();
+          const modalBg = document.createElement('div');
+          modalBg.id = 'tt-commit-review-modal';
+          modalBg.className = 'modal-bg open';
+          modalBg.style.zIndex = '10500';
+          modalBg.innerHTML = `
+            <div class="modal modal-lg" style="max-width:920px;width:95%;max-height:90vh;display:flex;flex-direction:column;">
+              <div class="modal-hd">
+                <div>
+                  <span class="modal-eyebrow">COMMIT REVIEW CONSOLE</span>
+                  <h2 class="modal-title">${esc(trackId)}</h2>
+                </div>
+                <button type="button" class="modal-close" id="tt-crm-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+              </div>
+              <div class="modal-body" id="tt-crm-body" style="padding:18px 22px;overflow-y:auto;flex:1;"></div>
+            </div>
+          `;
+          document.body.appendChild(modalBg);
+          const closeModal = () => modalBg.remove();
+          modalBg.querySelector('#tt-crm-close').addEventListener('click', closeModal);
+          modalBg.addEventListener('click', e => { if (e.target === modalBg) closeModal(); });
+          this.renderReviewConsole(modalBg.querySelector('#tt-crm-body'), trackId, { onUpdated: async () => { closeModal(); await refresh(); } });
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-book-window-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const c = commitMap.get(String(btn.dataset.track));
+          if (c) await this.openBookMaintenanceWindowModal(c, refresh);
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-resched-window-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const c = commitMap.get(String(btn.dataset.track));
+          if (c) await this.openRescheduleMaintenanceWindowModal(c, refresh);
+        });
+      });
+
+      // Live Countdown timer ticker (PUB-13 / FEAT-10)
+      const updateCountdowns = () => {
+        const banners = containerEl.querySelectorAll('.tt-appr-countdown-banner');
+        if (!banners.length) return;
+        const now = Date.now();
+        banners.forEach(banner => {
+          const timerEl = banner.querySelector('.tt-countdown-timer');
+          if (!timerEl) return;
+          const targetIso = banner.dataset.golive || banner.dataset.eff;
+          if (!targetIso) {
+            timerEl.textContent = 'Scheduled';
+            return;
+          }
+          const targetMs = new Date(targetIso).getTime();
+          const diffMs = targetMs - now;
+          if (diffMs <= 0) {
+            timerEl.textContent = 'Window active / go-live in progress (PUB-23)';
+            timerEl.style.color = '#dc2626';
+            return;
+          }
+          const totalSec = Math.floor(diffMs / 1000);
+          const days = Math.floor(totalSec / 86400);
+          const hrs = Math.floor((totalSec % 86400) / 3600);
+          const mins = Math.floor((totalSec % 3600) / 60);
+          const secs = totalSec % 60;
+          timerEl.textContent = `${days}d ${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s remaining`;
+        });
+      };
+      updateCountdowns();
+      if (containerEl._ttCountdownInterval) clearInterval(containerEl._ttCountdownInterval);
+      containerEl._ttCountdownInterval = setInterval(updateCountdowns, 1000);
+    },
+
+    /**
      * Render HOD Approval & Review Console inside a container element
      */
-    async renderReviewConsole(containerEl, commitTrackId) {
+    async renderReviewConsole(containerEl, commitTrackId, opts = {}) {
       if (!containerEl) return;
       containerEl.innerHTML = `
         <div style="padding:30px;text-align:center;color:#64748b;">
@@ -349,50 +1421,52 @@
       `;
 
       try {
-        const res = await fetch(`/api/timetable/commits/${commitTrackId}`, {
+        const res = await fetch(`/api/timetable/commits/${encodeURIComponent(commitTrackId)}`, {
           headers: getAuthHeaders()
         });
-        const commit = await res.json();
-        if (!res.ok) throw new Error(commit.error || 'Failed to load commit');
+        const data = await res.json();
+        if (!res.ok) throw makeApiError(data, res.status, 'Failed to load commit');
 
-        const classes = commit.classes || [];
+        const commit = data.commit || data;
+        const classes = data.classes || commit.classes || [];
+        const viewer = data.viewer || commit.viewer || {};
+        const approvals = Array.isArray(commit.approvals) ? commit.approvals : [];
         const authorName = commit.author?.name || 'Timetable Coordinator';
         const msg = commit.message || 'No description provided';
         const dateStr = commit.createdAt ? new Date(commit.createdAt).toLocaleString() : '';
 
         containerEl.innerHTML = `
-          <div class="tt-approvals-console" style="display:flex;flex-direction:column;gap:20px;padding-bottom:80px;">
-            <!-- Review Banner -->
-            <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:20px;box-shadow:0 1px 4px rgba(0,0,0,0.04);">
+          <div class="tt-approvals-console" style="display:flex;flex-direction:column;gap:16px;">
+            <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:18px;">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">
                 <div>
-                  <div style="display:flex;align-items:center;gap:8px;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <span style="font-family:monospace;font-weight:700;font-size:14px;background:#f1f5f9;color:#334155;padding:3px 8px;border-radius:6px;">${esc(commit.trackId)}</span>
                     <span style="background:${commit.status === 'pending_approval' ? '#fef3c7' : '#dcfce7'};color:${commit.status === 'pending_approval' ? '#92400e' : '#166534'};padding:3px 10px;border-radius:12px;font-size:11.5px;font-weight:700;text-transform:capitalize;">
-                      ${esc(commit.status.replace(/_/g, ' '))}
+                      ${esc(String(commit.status || '').replace(/_/g, ' '))}
                     </span>
+                    ${commit.effectiveDateKey ? `<span class="pill pri">Effective ${esc(commit.effectiveDateKey)}</span>` : ''}
                   </div>
-                  <h2 style="margin:10px 0 4px 0;font-size:18px;font-weight:700;color:#0f172a;">${esc(msg)}</h2>
+                  <h2 style="margin:10px 0 4px 0;font-size:17px;font-weight:700;color:#0f172a;">${esc(msg)}</h2>
                   <div style="font-size:12.5px;color:#64748b;">
                     Submitted by <b>${esc(authorName)}</b> &bull; ${esc(dateStr)}
                   </div>
                 </div>
-
-                <!-- Health Gauge -->
-                <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 16px;text-align:right;">
-                  <span style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Draft Integrity Score</span>
-                  <div style="display:flex;align-items:center;gap:8px;margin-top:4px;">
-                    <div style="width:100px;height:8px;background:#e2e8f0;border-radius:4px;overflow:hidden;">
-                      <div style="width:100%;height:100%;background:#1b5e20;"></div>
-                    </div>
-                    <span style="font-weight:800;font-size:13px;color:#166534;">100% Valid</span>
-                  </div>
-                  <div style="font-size:11px;color:#15803d;margin-top:2px;">0 Hard Conflicts Detected</div>
-                </div>
               </div>
 
-              <!-- Classes Tag Cluster -->
-              <div style="margin-top:16px;padding-top:14px;border-top:1px solid #f1f5f9;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div class="tt-appr-chips-grid" style="margin-top:14px;">
+                ${approvals.map(r => `
+                  <div class="tt-appr-chip tt-appr-chip--${esc(r.status || 'pending')}">
+                    <div class="tt-appr-chip-hd">
+                      <span class="tt-appr-chip-dept">${esc(r.deptName || 'Department')}</span>
+                      <span style="font-size:11px;font-weight:700;text-transform:capitalize;">${esc(r.status || 'pending')}</span>
+                    </div>
+                    <div class="tt-appr-chip-rem">${Number(r.reminderCount || 0)} reminders sent</div>
+                  </div>
+                `).join('')}
+              </div>
+
+              <div style="margin-top:14px;padding-top:12px;border-top:1px solid #f1f5f9;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <span style="font-size:12px;font-weight:600;color:#475569;">Affected Class Sections:</span>
                 ${(commit.classNames || []).map(cn => `
                   <span style="background:#e0f2fe;color:#0369a1;padding:3px 10px;border-radius:6px;font-size:12px;font-weight:600;">${esc(cn)}</span>
@@ -400,84 +1474,119 @@
               </div>
             </div>
 
-            <!-- Visual Compare Container for Classes -->
             <div id="tt-review-diff-container">
               ${classes.map(c => `
-                <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:18px;margin-bottom:16px;">
-                  <h3 style="margin:0 0 10px 0;font-size:15px;color:#1e293b;font-weight:600;">${esc(c.className || 'Class Section')}</h3>
-                  <div style="font-size:12px;color:#64748b;">Grid items placed: ${Array.isArray(c.grid) ? c.grid.length : 0} slots</div>
+                <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:12px;">
+                  <h3 style="margin:0 0 8px 0;font-size:15px;color:#1e293b;font-weight:600;">${esc(c.className || 'Class Section')}</h3>
+                  <div style="font-size:12px;color:#64748b;">Changed slots: ${Array.isArray(c.changedSlots) ? c.changedSlots.length : 0} &bull; Total slots: ${Array.isArray(c.grid) ? c.grid.length : 0}</div>
                 </div>
               `).join('')}
             </div>
 
-            <!-- Sticky Decision Bar -->
-            <div class="tt-approvals-sticky-bar" style="position:fixed;bottom:0;left:0;right:0;background:#ffffff;border-top:1px solid #cbd5e1;padding:14px 32px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 -4px 12px rgba(0,0,0,0.06);z-index:900;">
-              <div style="font-size:13px;color:#475569;">
-                <b>Review Decision for HoD:</b> Review schedule and publish to live production.
+            <div class="tt-appr-actions">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                ${viewer.canComment && commit.workspaceId ? `<button id="tt-review-pin-comment" type="button" class="btn-out" style="padding:7px 14px;font-size:12.5px;">Pin Comment to Slot</button>` : ''}
+                ${viewer.canPickNewDate ? `<button id="tt-review-pick-date" type="button" class="btn-pri" style="padding:7px 14px;font-size:12.5px;">Pick New Date &amp; Re-check</button>` : ''}
+                ${viewer.canWithdraw ? `<button id="tt-review-withdraw" type="button" class="btn-out" style="padding:7px 14px;font-size:12.5px;color:#dc2626;border-color:#fca5a5;">Withdraw Push</button>` : ''}
               </div>
-
-              <div style="display:flex;gap:12px;align-items:center;">
-                <button id="tt-review-reject" class="btn-danger" style="padding:9px 18px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">
-                  Reject Draft
-                </button>
-                <button id="tt-review-schedule" class="btn-out" style="padding:9px 18px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;background:#ffffff;color:#334155;border:1px solid #cbd5e1;">
-                  Schedule Go-Live...
-                </button>
-                <button id="tt-review-approve" class="btn-pri" style="padding:9px 24px;border-radius:6px;font-size:13px;font-weight:700;cursor:pointer;background:#1b5e20;color:#ffffff;border:none;display:inline-flex;align-items:center;gap:6px;box-shadow:0 2px 6px rgba(27,94,32,0.3);">
-                  <span>Approve &amp; Deploy Live</span> 🚀
-                </button>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                ${viewer.canCommit ? `<button id="tt-review-commit" type="button" class="btn-pri" style="padding:8px 20px;font-size:12.5px;font-weight:700;">Commit Push (PUB-22)</button>` : ''}
+                ${viewer.canApproveOwnRow ? `
+                  <button id="tt-review-reject" type="button" class="btn-out" style="padding:8px 16px;font-size:12.5px;font-weight:600;color:#991b1b;border-color:#fca5a5;">Reject Push</button>
+                  <button id="tt-review-approve" type="button" class="btn-pri" style="padding:8px 20px;font-size:12.5px;font-weight:700;">Approve Department Row</button>
+                ` : (!viewer.canCommit ? '<span style="font-size:12px;color:#64748b;">Approve/Reject appears only on an approving HoD’s pending row.</span>' : '')}
               </div>
             </div>
           </div>
         `;
 
-        // Wire Action Buttons
-        containerEl.querySelector('#tt-review-reject').addEventListener('click', async () => {
-          const reason = prompt('Enter rejection remark/reason for coordinator:');
-          if (!reason) return;
+        const doneCallback = async () => {
+          if (typeof opts.onUpdated === 'function') await opts.onUpdated();
+          else if (window.location) window.location.reload();
+        };
+
+        containerEl.querySelector('#tt-review-reject')?.addEventListener('click', async () => {
+          const dlg = await openActionDialog({
+            eyebrow: 'REJECT PUSH (RULE PUB-5)',
+            title: `Reject ${commitTrackId}`,
+            inputLabel: 'Rejection Reason *',
+            placeholder: 'Specify required changes…',
+            confirmText: 'Reject Push',
+            danger: true,
+            requireInput: true
+          });
+          if (!dlg.confirmed) return;
           try {
-            await TimetableApprovals.rejectCommit(commitTrackId, reason);
-            alert('Draft returned with remarks.');
-            if (window.location) window.location.reload();
+            await TimetableApprovals.rejectCommit(commitTrackId, dlg.value);
+            notifyMsg('Push rejected and returned to Development.', 'success');
+            await doneCallback();
           } catch (e) {
-            alert('Rejection failed: ' + e.message);
+            notifyMsg(e.message, 'error');
           }
         });
 
-        containerEl.querySelector('#tt-review-schedule').addEventListener('click', async () => {
-          const futureDate = prompt('Enter Go-Live Date/Time (YYYY-MM-DDTHH:MM):', new Date(Date.now() + 86400000).toISOString().slice(0, 16));
-          if (!futureDate) return;
+        containerEl.querySelector('#tt-review-approve')?.addEventListener('click', async () => {
+          const dlg = await openActionDialog({
+            eyebrow: 'APPROVE DEPARTMENT ROW (RULE PUB-4)',
+            title: `Approve ${commitTrackId}`,
+            message: 'Record your department approval? Production stays unchanged until all HoDs approve and the coordinator commits.',
+            inputLabel: 'Comment (optional)',
+            confirmText: 'Approve'
+          });
+          if (!dlg.confirmed) return;
           try {
-            await TimetableApprovals.scheduleGoLive(commitTrackId, new Date(futureDate).toISOString());
-            alert('Scheduled successfully for ' + futureDate);
-            if (window.location) window.location.reload();
+            await TimetableApprovals.approveCommit(commitTrackId, { comment: dlg.value || 'Approved' });
+            notifyMsg('Department row approved.', 'success');
+            await doneCallback();
           } catch (e) {
-            alert('Scheduling failed: ' + e.message);
+            notifyMsg(e.message, 'error');
           }
         });
 
-        containerEl.querySelector('#tt-review-approve').addEventListener('click', async () => {
-          if (!confirm('Approve and deploy timetable live to production now?')) return;
+        const reviewCommitBtn = containerEl.querySelector('#tt-review-commit');
+        reviewCommitBtn?.addEventListener('click', async () => {
+          const dlg = await openActionDialog({
+            eyebrow: 'COORDINATOR COMMIT (RULE PUB-22)',
+            title: `Commit ${commitTrackId}?`,
+            message: 'Schedules Phase 10 view run at each class break and opens maintenance window booking. Live Production stays unchanged.',
+            confirmText: 'Commit Push'
+          });
+          if (!dlg.confirmed) return;
+          reviewCommitBtn.disabled = true;
           try {
-            const approveRes = await TimetableApprovals.approveCommit(commitTrackId);
-            if (approveRes.deployRunId && window.DeployProgressPanel) {
-              const panel = new window.DeployProgressPanel();
-              panel.show(approveRes.deployRunId, {
-                commitTrackId,
-                className: 'Institutional Batch',
-                onComplete: () => {
-                  if (window.location) window.location.reload();
-                }
-              });
-            } else {
-              alert('Timetable deployed live successfully!');
-              if (window.location) window.location.reload();
-            }
+            await TimetableApprovals.commitPush(commitTrackId);
+            notifyMsg('Push committed (Rule PUB-22).', 'success');
+            await doneCallback();
           } catch (e) {
-            alert('Approval failed: ' + e.message);
+            reviewCommitBtn.disabled = false;
+            notifyMsg(e.message, 'error');
           }
         });
 
+        containerEl.querySelector('#tt-review-withdraw')?.addEventListener('click', async () => {
+          const dlg = await openActionDialog({
+            eyebrow: 'WITHDRAW PUSH (RULE PUB-13)',
+            title: `Withdraw ${commitTrackId}?`,
+            confirmText: 'Withdraw Push',
+            danger: true
+          });
+          if (!dlg.confirmed) return;
+          try {
+            await TimetableApprovals.withdrawCommit(commitTrackId);
+            notifyMsg('Push withdrawn.', 'success');
+            await doneCallback();
+          } catch (e) {
+            notifyMsg(e.message, 'error');
+          }
+        });
+
+        containerEl.querySelector('#tt-review-pick-date')?.addEventListener('click', async () => {
+          await TimetableApprovals.openPickNewEffectiveDateModal(commit, doneCallback);
+        });
+
+        containerEl.querySelector('#tt-review-pin-comment')?.addEventListener('click', async () => {
+          await TimetableApprovals.openPinSlotCommentModal(commit, doneCallback);
+        });
       } catch (err) {
         containerEl.innerHTML = `
           <div style="padding:24px;background:#fee2e2;border:1px solid #fca5a5;border-radius:8px;color:#991b1b;">
@@ -485,6 +1594,240 @@
           </div>
         `;
       }
+    },
+
+    /**
+     * Phase 8.1 & 8.3: Mount calendar-aware Effective Date picker, combined sibling indicator,
+     * and live 9-check preview inside any Submit dialog container.
+     */
+    async mountSubmitControls(containerEl, opts = {}) {
+      if (!containerEl) return null;
+      const workspaceId = opts.workspaceId || '';
+      let classIds = Array.isArray(opts.classIds) ? opts.classIds.map(String).filter(Boolean) : [];
+      const validator = window.TTEffectiveDate || null;
+      let calendarData = null;
+      let selectedDate = opts.initialDate || '';
+      let previewData = null;
+
+      containerEl.innerHTML = `
+        <div class="tt-submit-controls" style="margin-bottom:12px;">
+          <div id="tt-combined-siblings-note" class="tt-submit-combined-note" style="display:none;"></div>
+          <div style="margin-bottom:6px;">
+            <label for="prod-effective-date" style="font-size:11.5px;font-weight:600;display:block;margin-bottom:4px;">
+              Effective Date <span style="font-weight:400;color:var(--tmu);">(earliest 7 days out, working day)</span>
+            </label>
+            <input type="text" id="prod-effective-date" readonly value="${esc(selectedDate)}" placeholder="Select working date below…" style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--br);border-radius:8px;font-size:12px;background:#fff;cursor:pointer;">
+          </div>
+          <div id="tt-effective-cal-wrap" class="tt-cal-picker">
+            <div style="font-size:11px;color:var(--tmu);padding:8px;text-align:center;">Loading calendar availability…</div>
+          </div>
+          <div id="tt-effective-date-status" style="font-size:11px;margin-top:5px;min-height:16px;"></div>
+          <div id="tt-submit-checks-slot" style="margin-top:8px;"></div>
+        </div>
+      `;
+
+      const dateInput = containerEl.querySelector('#prod-effective-date');
+      const calWrap = containerEl.querySelector('#tt-effective-cal-wrap');
+      const statusEl = containerEl.querySelector('#tt-effective-date-status');
+      const combNoteEl = containerEl.querySelector('#tt-combined-siblings-note');
+      const checksSlotEl = containerEl.querySelector('#tt-submit-checks-slot');
+
+      function dayShortLabel(key) {
+        try {
+          const [y, m, d] = key.split('-').map(Number);
+          const dt = new Date(Date.UTC(y, m - 1, d));
+          const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+          const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+          return { dow: days[dt.getUTCDay()], dayNum: String(d), mon: months[m - 1] };
+        } catch (_) {
+          return { dow: '', dayNum: key.slice(-2), mon: '' };
+        }
+      }
+
+      async function loadCalendarData() {
+        if (opts.calendarData) {
+          calendarData = opts.calendarData;
+        } else if (workspaceId) {
+          try {
+            const url = `/api/timetable/workspaces/${encodeURIComponent(workspaceId)}/calendar-dates?classIds=${encodeURIComponent(classIds.join(','))}&days=35`;
+            const res = await fetch(url, { headers: getAuthHeaders() });
+            if (res.ok) calendarData = await res.json();
+          } catch (_) {}
+        }
+        if (!calendarData && validator) {
+          const daysMap = validator.buildCalendarDateMap(new Date(), 35, opts.calendarRows || [], { classYears: opts.classYears || [] });
+          calendarData = {
+            earliestDateKey: validator.earliestEffectiveDateKey(new Date(), opts.calendarRows || [], { classYears: opts.classYears || [] }),
+            addedCombinedClasses: [],
+            days: daysMap
+          };
+        }
+        if (calendarData) {
+          if (Array.isArray(calendarData.addedCombinedClasses) && calendarData.addedCombinedClasses.length) {
+            const names = calendarData.addedCombinedClasses.map(x => esc(x.className || x.classId)).join(', ');
+            combNoteEl.style.display = 'block';
+            combNoteEl.innerHTML = `<b>Combined classes (PUB-9):</b> Auto-included member section(s): <b>${names}</b>`;
+          } else {
+            combNoteEl.style.display = 'none';
+          }
+          if (!selectedDate && calendarData.earliestDateKey) {
+            selectedDate = calendarData.earliestDateKey;
+          }
+        }
+      }
+
+      function validateCurrentDate() {
+        const info = calendarData?.days?.[selectedDate] || null;
+        if (info) {
+          return { ok: Boolean(info.ok), reason: info.reason || '', dayType: info.dayType || '' };
+        }
+        if (validator) {
+          return validator.validateEffectiveDate(selectedDate, new Date(), opts.calendarRows || [], { classYears: opts.classYears || [] });
+        }
+        return { ok: Boolean(selectedDate), reason: selectedDate ? '' : 'Effective date is required' };
+      }
+
+      function renderChecks() {
+        if (!checksSlotEl || !previewData || !Array.isArray(previewData.checks)) return;
+        const passedAll = Boolean(previewData.ok);
+        checksSlotEl.innerHTML = `
+          <div class="tt-submit-checks-wrap">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;font-weight:700;color:${passedAll ? '#166534' : '#991b1b'};">
+              <span>Submit Readiness Checks (${previewData.checks.filter(c => c.ok).length}/9)</span>
+              <span>${passedAll ? 'All Clear' : 'Blocked'}</span>
+            </div>
+            <div class="tt-submit-checks-list">
+              ${previewData.checks.map(chk => {
+                const warns = (chk.findings || []).filter(f => f && f.level === 'Warning');
+                return `
+                <div class="tt-submit-check-item ${chk.ok ? (warns.length ? 'warn' : 'pass') : 'fail'}" title="${esc((chk.findings || []).map(f => f.message).join(' | ') || (chk.ok ? 'Pass' : 'Failed'))}">
+                  <div style="font-weight:700;">${chk.ok ? (warns.length ? '!' : '✓') : '✕'} ${esc(chk.label)}${chk.ok && warns.length ? ` <small style="font-weight:600;opacity:0.85;">(${warns.length} warn)</small>` : ''}</div>
+                  ${!chk.ok && chk.findings && chk.findings.length ? `<div style="font-size:10px;opacity:0.9;">${esc(chk.findings[0].message)}</div>` : (warns.length ? `<div style="font-size:10px;opacity:0.85;">${esc(warns[0].message)}</div>` : '')}
+                </div>
+              `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      async function loadPreviewChecks() {
+        if (!workspaceId) return;
+        try {
+          const url = `/api/timetable/workspaces/${encodeURIComponent(workspaceId)}/submit-preview?classIds=${encodeURIComponent(classIds.join(','))}&effectiveDate=${encodeURIComponent(selectedDate || '')}`;
+          const res = await fetch(url, { headers: getAuthHeaders() });
+          if (res.ok) {
+            previewData = await res.json();
+            if (Array.isArray(previewData.addedCombinedClasses) && previewData.addedCombinedClasses.length) {
+              const names = previewData.addedCombinedClasses.map(x => esc(x.className || x.classId)).join(', ');
+              combNoteEl.style.display = 'block';
+              combNoteEl.innerHTML = `<b>Combined classes (PUB-9):</b> Auto-included member section(s): <b>${names}</b>`;
+            }
+            renderChecks();
+          }
+        } catch (_) {}
+        notifyChange();
+      }
+
+      function renderCalendar() {
+        if (!calWrap || !calendarData?.days) return;
+        const entries = Object.values(calendarData.days).slice(0, 35);
+        if (!entries.length) {
+          calWrap.innerHTML = '<div style="font-size:11px;color:var(--tmu);">No calendar dates available.</div>';
+          return;
+        }
+        const firstInfo = dayShortLabel(entries[0].dateKey);
+        const dowOrder = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        const leadingBlanks = Math.max(0, dowOrder.indexOf(firstInfo.dow));
+
+        calWrap.innerHTML = `
+          <div class="tt-cal-weekdays">
+            ${dowOrder.map(d => `<span>${d}</span>`).join('')}
+          </div>
+          <div class="tt-cal-grid">
+            ${Array(leadingBlanks).fill('<span></span>').join('')}
+            ${entries.map(item => {
+              const lbl = dayShortLabel(item.dateKey);
+              const isSelected = item.dateKey === selectedDate;
+              const dt = String(item.dayType || '').toLowerCase();
+              const blockedCls = item.ok
+                ? 'tt-cal-day--valid'
+                : (dt === 'holiday' ? 'tt-cal-day--blocked tt-cal-day--holiday' : ((dt === 'exam' || dt === 'assessment') ? 'tt-cal-day--blocked tt-cal-day--exam' : 'tt-cal-day--blocked'));
+              const selCls = (item.ok && isSelected) ? ' tt-cal-day--selected' : '';
+              const tooltip = item.ok ? `Select ${item.dateKey}` : (item.reason || 'Unavailable');
+              return `<button type="button" class="tt-cal-day ${blockedCls}${selCls}" data-date="${esc(item.dateKey)}" title="${esc(tooltip)}" ${item.ok ? '' : 'disabled aria-disabled="true"'}>
+                ${esc(lbl.dayNum)}<small>${esc(lbl.mon)}</small>
+              </button>`;
+            }).join('')}
+          </div>
+        `;
+
+        calWrap.querySelectorAll('.tt-cal-day--valid').forEach(btn => {
+          btn.addEventListener('click', () => {
+            selectedDate = btn.dataset.date || '';
+            if (dateInput) dateInput.value = selectedDate;
+            renderCalendar();
+            updateStatus();
+            loadPreviewChecks();
+          });
+        });
+      }
+
+      function updateStatus() {
+        if (dateInput) dateInput.value = selectedDate || '';
+        const v = validateCurrentDate();
+        if (statusEl) {
+          if (v.ok) {
+            const lbl = selectedDate ? dayShortLabel(selectedDate) : null;
+            statusEl.style.color = '#166534';
+            statusEl.textContent = `Effective starting ${selectedDate}${lbl ? ` (${lbl.dow})` : ''}`;
+          } else {
+            statusEl.style.color = '#dc2626';
+            statusEl.textContent = v.reason || 'Choose a valid working date >= 7 days out';
+          }
+        }
+      }
+
+      function notifyChange() {
+        const v = validateCurrentDate();
+        const checksOk = previewData && Array.isArray(previewData.checks) ? Boolean(previewData.ok) : true;
+        if (typeof opts.onChange === 'function') {
+          opts.onChange({
+            effectiveDate: selectedDate,
+            valid: Boolean(v.ok && checksOk),
+            dateValid: Boolean(v.ok),
+            checksOk,
+            reason: !v.ok ? v.reason : (!checksOk ? 'Resolve blocked submit checks above' : ''),
+            calendarData,
+            previewData
+          });
+        }
+      }
+
+      await loadCalendarData();
+      renderCalendar();
+      updateStatus();
+      await loadPreviewChecks();
+
+      return {
+        getDate: () => selectedDate,
+        isValid: () => validateCurrentDate().ok && (!previewData || previewData.ok !== false),
+        getReason: () => {
+          const v = validateCurrentDate();
+          if (!v.ok) return v.reason;
+          if (previewData && previewData.ok === false) return 'Submit checks failed';
+          return '';
+        },
+        getAddedCombined: () => calendarData?.addedCombinedClasses || [],
+        getPreview: () => previewData,
+        refresh: async (nextOpts = {}) => {
+          if (Array.isArray(nextOpts.classIds)) classIds = nextOpts.classIds.map(String);
+          await loadCalendarData();
+          renderCalendar();
+          updateStatus();
+          await loadPreviewChecks();
+        }
+      };
     }
   };
 
