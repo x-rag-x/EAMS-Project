@@ -97,7 +97,7 @@
           if (endTime && Date.now() < endTime) {
             return;
           }
-          window.location.href = '/index.html';
+          window.location.href = '/signin';
           return;
         }
 
@@ -154,6 +154,4 @@
 
   loadMaintData();
   startRefreshCounter();
-
-  document.addEventListener('contextmenu', function(e) { e.preventDefault(); });
 })();

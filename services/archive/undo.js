@@ -12,6 +12,7 @@ const { modelByName } = require('./context');
 const { mongoStore } = require('./store');
 const { acquireLock, releaseLock } = require('./runner');
 const { ArchiveError } = require('./batches');
+const countService = require('../countService');
 
 const BATCH = 500;
 const UNDOABLE = ['active', 'integrity_failed'];
@@ -59,6 +60,10 @@ function createUndo({ drive, store = mongoStore, now = () => new Date() }) {
       await M.Archive.updateOne({ archiveId }, { $set: { status: 'undone', undoUntil: null } });
       await M.ArchiveIndex.deleteMany({ archiveId });
       await M.ArchiveJob.updateOne({ _id: job._id }, { $set: { status: 'undone', 'snapshotRef.fileId': '' } });
+      if (countService.recountAll) {
+        await Promise.resolve(countService.recountAll(by?.id || by?.name || 'archive_undo')).catch(() => {});
+      }
+      if (countService.invalidateCountCache) countService.invalidateCountCache();
       for (const part of archive.parts || []) await drive.trash(part.driveFileId).catch(() => console.warn('[archive] could not trash a part of', archiveId));
       await drive.trash(snapshotId).catch(() => console.warn('[archive] could not trash the snapshot of', archiveId));
       await M.ArchiveAccess.create({ userId: by.id, userName: by.name, sessionId: by.sessionId, ip: by.ip, action: 'undo', archiveId, at: now() });

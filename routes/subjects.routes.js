@@ -544,8 +544,10 @@ router.delete('/:id', authMiddleware, requireSubjectAccess('delete'), validate(S
         collectionName: 'subjects', label: `Subject: ${subj.name} (${subj.code || ''})`,
         snapshot: subj, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
       });
-      await M.Subject.findByIdAndDelete(req.params.id);
-      await countService.modifyCount('subjects', -1).catch(() => {});
+      const deletedSubj = await M.Subject.findByIdAndDelete(req.params.id);
+      if (deletedSubj !== null) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('subjects', -1)).catch(() => {});
+      }
     }
     const logModule = req.access?.pages?.timetable && !req.access?.pages?.admin ? 'timetable' : 'admin';
     await logAction(

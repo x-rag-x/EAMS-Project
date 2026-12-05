@@ -49,37 +49,7 @@ function esc(str) {
     .replace(/'/g, '&#39;');
 }
 
-function getToken() {
-  if (typeof SESSION !== 'undefined' && SESSION && SESSION.token) return SESSION.token;
-  return sessionStorage.getItem('eams_token') || sessionStorage.getItem('token') || '';
-
-
-
-
-}
-
-function ah() {
-  const token = getToken();
-  return {
-    'Content-Type': 'application/json',
-    'Authorization': token ? `Bearer ${token}` : ''
-  };
-}
-
-async function api(url, options = {}) {
-  const res = await fetch(url, {
-    ...options,
-    headers: { ...ah(), ...(options.headers || {}) }
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401) {
-      console.warn('[Muster Auth]: Session invalid or token expired (401).');
-    }
-    throw new Error(data.error || 'Server error (' + res.status + ')');
-  }
-  return data;
-}
+// Core session.js and api.js provide getToken() and api() with session activity, 401/403/503 handling, and error formatting.
 
 // ── ZERO ALERT MODAL POPUP ENGINE ──
 function customAlert(message, title = 'Notification') {
@@ -88,7 +58,10 @@ function customAlert(message, title = 'Notification') {
   const msgEl = document.getElementById('alert-modal-msg');
   if (titleEl) titleEl.textContent = title;
   if (msgEl) msgEl.textContent = message;
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function customConfirm(message, title = 'Confirm Action', onConfirm) {
@@ -101,12 +74,18 @@ function customConfirm(message, title = 'Confirm Action', onConfirm) {
     else msgEl.textContent = message;
   }
   pendingConfirmCallback = onConfirm;
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function executeConfirmCallback() {
   const modal = document.getElementById('modal-confirm');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   if (typeof pendingConfirmCallback === 'function') {
     const cb = pendingConfirmCallback;
     pendingConfirmCallback = null;
@@ -1086,7 +1065,7 @@ function renderUnitDetail(unitId) {
         </div>
         <div style="font-size:11px;color:var(--tmu);display:flex;align-items:center;gap:6px;margin-top:2px;">
           <re-icon icon="info" size="13"></re-icon>
-          <span>Use these credentials on the sign-in screen (<a href="/index.html" target="_blank" style="color:var(--gD);font-weight:600;text-decoration:underline;">index.html</a>) or the physical classroom kiosk display to log into this board.</span>
+          <span>Use these credentials on the sign-in screen (<a href="/signin" target="_blank" style="color:var(--gD);font-weight:600;text-decoration:underline;">/signin</a>) or the physical classroom kiosk display to log into this board.</span>
         </div>
       </div>` : ''}
     </div>` : ''}`;
@@ -1214,6 +1193,7 @@ function openAddBlockModal() {
   if (modal) {
     const modalBox = modal.querySelector('.modal');
     if (modalBox) modalBox.scrollTop = 0;
+    modal.style.display = 'flex';
     modal.classList.add('open');
   }
 }
@@ -1249,6 +1229,7 @@ function openEditBlockModal(blockId) {
   if (modal) {
     const modalBox = modal.querySelector('.modal');
     if (modalBox) modalBox.scrollTop = 0;
+    modal.style.display = 'flex';
     modal.classList.add('open');
   }
 }
@@ -1382,7 +1363,10 @@ function openAddFloorModal() {
   document.getElementById('floor-input-label').value = `Floor ${nextFloorNum}`;
 
   const modal = document.getElementById('modal-floor');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 async function saveFloorForm() {
@@ -1495,7 +1479,10 @@ function openAddUnitModal(targetBlockId = null, targetFloorNum = null, targetCat
   updateUnitMapPreviewLink('', '');
 
   const modal = document.getElementById('modal-unit');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function openEditUnitModal(unitId) {
@@ -1548,7 +1535,10 @@ function openEditUnitModal(unitId) {
   updateUnitMapPreviewLink(room.latitude, room.longitude);
 
   const modal = document.getElementById('modal-unit');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function updateUnitMapPreviewLink(lat, lng) {
@@ -1982,7 +1972,10 @@ function openPreBookModal(roomId) {
   document.getElementById('prebook-input-notes').value = '';
 
   const modal = document.getElementById('modal-prebook-hall');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 async function submitPreBookHall() {
@@ -2099,7 +2092,7 @@ function renderBoardsTable() {
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="btn-out btn-xs" onclick="openBoardLogsModal('${esc(b._id)}')">Logs</button>
             <button type="button" class="${toggleBtnClass} btn-xs" onclick="toggleBoardStatus('${esc(b._id)}', '${nextStatus}')">${toggleBtnText}</button>
-            <button type="button" class="btn-pri btn-xs" onclick="location.href='/board.html?device=${encodeURIComponent(b.deviceId)}'" ${!isActive ? 'disabled title="Board is disabled"' : ''}>Open Kiosk</button>
+            <button type="button" class="btn-pri btn-xs" onclick="location.href='/board?device=${encodeURIComponent(b.deviceId)}'" ${!isActive ? 'disabled title="Board is disabled"' : ''}>Open Kiosk</button>
             <button type="button" class="btn-out btn-xs text-danger" onclick="openRemoveBoardModal('${esc(b._id)}', '${esc(room?._id || '')}')"><re-icon icon="trash2" size="12"></re-icon> Remove</button>
           </div>
         </td>
@@ -2479,7 +2472,10 @@ function openBoardLogsModal(boardId) {
   }
 
   const modal = document.getElementById('modal-board-logs');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 window.openBoardLogsModal = openBoardLogsModal;
 
@@ -2695,6 +2691,7 @@ function openRegisterBoardModal(boardId = null) {
     }
   }
 
+  modal.style.display = 'flex';
   modal.classList.add('open');
 }
 

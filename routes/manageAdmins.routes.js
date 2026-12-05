@@ -12,7 +12,8 @@ const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
-const { authMiddleware, requirePage, isSudo, assertInScope, scopeFilter } = require('../middleware/auth');
+const { authMiddleware, isSudo, assertInScope } = require('../middleware/auth');
+const { isTabAllowed } = require('../config/pageRegistry');
 const { isSudoAdmin, isSuperAdmin, isPrincipalUser } = require('../utils/access');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/manageAdmins.schema');
@@ -21,11 +22,78 @@ const { sanitizeToObjectId } = require('../utils/sanitizeQuery');
 const { parseAllowedTabs } = require('../config/pageRegistry');
 const { assertNotLastSudoAdmin } = require('../utils/adminGuards');
 
+const MANAGE_PORTAL_MODULES = ['calendar', 'exam', 'attendance', 'subjects', 'years'];
+
+/**
+ * Authorize Executive Access (admin page, roles tab) or Sudo Admin / legacy manage settings access.
+ * Enforces `req.scope` cleanly so department-scoped callers only see/manage their department.
+ */
+function requirePortalAdminsAccess(mode = 'view') {
+  return function portalAdminsGuard(req, res, next) {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Unauthorized: Authentication required.' });
+    }
+    if (isSudo(req)) {
+      req.scope = { type: 'institution', deptId: null, deptName: null };
+      return next();
+    }
+
+    const pages = req.access?.pages || {};
+    const adminGrant = pages.admin;
+    const manageGrant = pages.manage;
+
+    const canViaAdminRoles = Boolean(
+      adminGrant &&
+      (!Array.isArray(adminGrant.allowedTabs) || adminGrant.allowedTabs.includes('*') || adminGrant.allowedTabs.includes('roles')) &&
+      isTabAllowed('admin', 'roles', adminGrant.module) &&
+      (() => {
+        const actions = (adminGrant.tabActions && Array.isArray(adminGrant.tabActions.roles))
+          ? adminGrant.tabActions.roles
+          : (Array.isArray(adminGrant.actions) ? adminGrant.actions : []);
+        return mode === 'view'
+          ? actions.includes('view')
+          : (actions.includes('edit') || actions.includes('assign') || actions.includes('*'));
+      })()
+    );
+
+    const canViaManage = Boolean(
+      manageGrant &&
+      (!Array.isArray(manageGrant.allowedTabs) || manageGrant.allowedTabs.includes('*')) &&
+      (() => {
+        const actions = Array.isArray(manageGrant.actions) ? manageGrant.actions : [];
+        return mode === 'view' ? actions.includes('view') : (actions.includes('edit') || actions.includes('*'));
+      })()
+    );
+
+    if (!canViaAdminRoles && !canViaManage) {
+      return res.status(403).json({
+        error: 'Access denied: insufficient page rights',
+        page: 'admin',
+        tab: 'roles',
+        action: mode
+      });
+    }
+
+    const grant = canViaAdminRoles ? adminGrant : manageGrant;
+    if ((grant.scope || 'department') === 'institution') {
+      req.scope = { type: 'institution', deptId: null, deptName: null };
+    } else {
+      req.scope = {
+        type: 'department',
+        deptId: grant.deptId || req.user.deptId || req.user.departmentId || null,
+        deptName: grant.dept || req.user.department || req.user.deptName || null
+      };
+      if (!req.scope.deptId && grant.dept) req.scope.deptId = grant.dept;
+    }
+    next();
+  };
+}
+
 /**
  * GET /api/manage-admins
  * Returns all teachers who have access to the Manage portal
  */
-router.get('/', authMiddleware, requirePage('manage', 'view', { tab: 'settings' }), validate(S['GET /']), asyncHandler(async (req, res, next) => {
+router.get('/', authMiddleware, requirePortalAdminsAccess('view'), validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const teachers = await M.Teacher.find({
       $or: [
@@ -52,7 +120,7 @@ router.get('/', authMiddleware, requirePage('manage', 'view', { tab: 'settings' 
           } else if (g.module && g.module !== '*') {
             perms = parseAllowedTabs('manage', g.module);
           } else {
-            perms = ['calendar', 'exam', 'attendance', 'settings'];
+            perms = [...MANAGE_PORTAL_MODULES];
           }
 
           result.push({
@@ -84,7 +152,7 @@ router.get('/', authMiddleware, requirePage('manage', 'view', { tab: 'settings' 
           type: 'teacher',
           active: true,
           isFullAdmin: true,
-          permissions: ['calendar', 'exam', 'attendance', 'settings'],
+          permissions: [...MANAGE_PORTAL_MODULES],
           addedBy: 'Super Administrator',
           grantedAt: t.createdAt || new Date()
         });
@@ -103,7 +171,7 @@ router.get('/', authMiddleware, requirePage('manage', 'view', { tab: 'settings' 
  * POST /api/manage-admins
  * Grant Manage portal access to a teacher
  */
-router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'settings' }), validate(S['POST /']), asyncHandler(async (req, res, next) => {
+router.post('/', authMiddleware, requirePortalAdminsAccess('edit'), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     const { teacherId, permissions } = req.body;
     const tId = sanitizeToObjectId(teacherId);
@@ -132,10 +200,11 @@ router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'settings'
       return res.status(403).json({ error: 'Access denied: cannot modify protected administrator privileges' });
     }
 
-    const allManageTabs = ['calendar', 'exam', 'attendance', 'settings'];
+    const allManageTabs = MANAGE_PORTAL_MODULES;
+    const allowedManageTabs = [...MANAGE_PORTAL_MODULES, 'settings'];
     const requestedPerms = Array.isArray(permissions) && permissions.length > 0
-      ? permissions.filter(p => allManageTabs.includes(p))
-      : allManageTabs;
+      ? permissions.filter(p => allowedManageTabs.includes(p))
+      : [...allManageTabs];
 
     let selectedPerms = requestedPerms;
     let grantedActions = ['view', 'create', 'edit'];
@@ -237,7 +306,7 @@ router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'settings'
  * DELETE /api/manage-admins/:id
  * Revoke Manage portal access from a teacher or grant
  */
-router.delete('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'settings' }), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
+router.delete('/:id', authMiddleware, requirePortalAdminsAccess('edit'), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
   try {
     const idStr = String(req.params.id);
     let teacher = null;

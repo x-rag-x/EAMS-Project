@@ -159,6 +159,7 @@
     'm-add-student': plain(function () { window.openModal_('m-add-student'); }),
     'm-add-teacher': plain(function () { window.om('m-add-teacher'); }),
     'm-create-window': plain(function () { window.openCreateWindowModal(); }),
+    'modal-portal-admin': plain(function () { window.openPortalAdminModal(null); }),
     'm-edit-dept': opener(['depts'], 'depts', function (d, pt) { window.openDeptModal(d._id, pt || 'overview'); }),
     'drawer-backdrop-privileges': opener(['depts'], 'depts', function (d) { window.openManagePrivilegesDrawer(d._id); }),
     'drawer-backdrop-advisors': opener(['depts'], 'depts', function (d) { window.openManageAdvisorsDrawer(d._id); }),
@@ -183,7 +184,8 @@
     'drawer-backdrop-privileges': 'closeManagePrivilegesDrawer',
     'drawer-backdrop-advisors': 'closeManageAdvisorsDrawer',
     'modal-approve-with-changes': 'closeApproveChangesModal',
-    'modal-delegate-grant': 'closeGrantModal'
+    'modal-delegate-grant': 'closeGrantModal',
+    'modal-portal-admin': 'closePortalAdminModal'
   };
   Object.keys(popups).forEach(function (id) {
     popups[id].close = function () {

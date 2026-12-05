@@ -1,7 +1,7 @@
 /**
  * public/js/pages/pages.routes.js
  * Addresses for the pages wired by config (URL plan Tasks 7e-7g, dev/plan/ongoing/url-routing/PLAN.md):
- * control, settings, manage, export, logs, rooms, hostel, home (selector), roles (responsibilities).
+ * control, settings, manage, export, logs, rooms, hostel, home (selector).
  * Loaded BEFORE the page script; the page's own start-up calls window.PageRoutes.start() (function
  * declarations in the page script already exist then). Format of each entry: MusterRouter.simple() in
  * public/js/shared/router.shared.js. Pages with their own wiring: admin, teacher, controller, student,
@@ -33,11 +33,9 @@
       open: {
         'ug-edit-modal': { fn: 'openUGEdit', retry: true },
         'ug-att-modal': { fn: 'openUGAttEdit', retry: true },
-        'm-attendance-date': 'openAttendanceDateModal',
-        'roster-drawer': { fn: 'openStudentDrawer', retry: true }
+        'm-attendance-date': 'openAttendanceDateModal'
       },
-      record: { openUGEdit: 'ug-edit-modal', openUGAttEdit: 'ug-att-modal', openStudentDrawer: 'roster-drawer' },
-      close: { 'roster-drawer': 'closeStudentDrawer' }
+      record: { openUGEdit: 'ug-edit-modal', openUGAttEdit: 'ug-att-modal' }
     },
     settings: { nav: 'nav' },
     manage: {
@@ -47,7 +45,6 @@
         'day-modal-bg': { fn: 'openDayModal', retry: true },
         'exam-modal-bg': { fn: 'openExamModal', retry: true },
         'view-att-bg': 'viewHallAtt',
-        'admin-modal-bg': 'openAdminModal',
         'year-modal-bg': 'openYearModal',
         'reg-modal-bg': 'openRegulationModal',
         'modal-sm-new-set': 'openNewSetModal'
@@ -85,8 +82,7 @@
         });
       }
     },
-    home: { nav: function () {}, close: { 'modal-request-access': 'closeRequestAccessModal' } },
-    roles: { nav: function () {}, open: { 'modal-resp': 'openAddRespModal' } }
+    home: { nav: function () {}, close: { 'modal-request-access': 'closeRequestAccessModal' } }
   };
 
   var portal = R.portalOf(window.location.pathname);

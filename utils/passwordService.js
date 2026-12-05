@@ -5,9 +5,74 @@
  */
 
 const bcrypt = require('@node-rs/bcrypt');
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const M = require('../models');
 const cfg = require('../config');
+
+const usedPwChangeTokens = new Map();
+
+function pruneUsedPwChangeTokens(now = Date.now()) {
+  for (const [jti, expMs] of usedPwChangeTokens.entries()) {
+    if (expMs <= now) usedPwChangeTokens.delete(jti);
+  }
+}
+
+setInterval(() => pruneUsedPwChangeTokens(), 5 * 60 * 1000).unref();
+
+function createPwChangeToken(user = {}) {
+  const jti = crypto.randomBytes(12).toString('hex');
+  return jwt.sign(
+    {
+      _id: user._id ? String(user._id) : '',
+      roleId: user.roleId ? String(user.roleId) : (user._id ? String(user._id) : ''),
+      username: String(user.username || '').toLowerCase().trim(),
+      role: user.role || 'teacher',
+      trackId: user.trackId || '',
+      purpose: 'force_password_change',
+      jti
+    },
+    cfg.JWT_SECRET,
+    { expiresIn: '10m' }
+  );
+}
+
+function verifyPwChangeToken(token) {
+  if (!token || typeof token !== 'string') {
+    const err = new Error('Password change session token is required');
+    err.status = 401;
+    throw err;
+  }
+  let decoded;
+  try {
+    decoded = jwt.verify(token, cfg.JWT_SECRET, { algorithms: ['HS256'] });
+  } catch (jwtErr) {
+    const err = new Error(jwtErr.name === 'TokenExpiredError'
+      ? 'Password change session expired. Please sign in again.'
+      : 'Invalid password change token. Please sign in again.');
+    err.status = 401;
+    throw err;
+  }
+  if (!decoded || decoded.purpose !== 'force_password_change' || !decoded.jti || !decoded.username || !decoded.role) {
+    const err = new Error('Invalid password change token payload.');
+    err.status = 401;
+    throw err;
+  }
+  pruneUsedPwChangeTokens();
+  if (usedPwChangeTokens.has(decoded.jti)) {
+    const err = new Error('This password change session has already been used. Please sign in again.');
+    err.status = 401;
+    throw err;
+  }
+  return decoded;
+}
+
+function consumePwChangeToken(jti, expSec) {
+  if (!jti) return;
+  const expMs = Number.isFinite(Number(expSec)) ? Number(expSec) * 1000 : (Date.now() + 15 * 60 * 1000);
+  usedPwChangeTokens.set(jti, Math.max(expMs, Date.now() + 60 * 1000));
+}
 
 function isModelUsable(Model, method = 'findOneAndUpdate') {
   if (!Model) return false;
@@ -167,5 +232,8 @@ async function syncPasswordUsername(trackId, newUsername) {
 module.exports = {
   setPassword,
   syncPasswordUsername,
-  terminateUserSessions
+  terminateUserSessions,
+  createPwChangeToken,
+  verifyPwChangeToken,
+  consumePwChangeToken
 };

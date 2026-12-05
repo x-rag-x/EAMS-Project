@@ -51,6 +51,7 @@
   function call(method, path, body) {
     return global.fetch('/api/inbox' + path, {
       method: method,
+      cache: 'no-store',
       headers: { 'Authorization': 'Bearer ' + token(), 'Content-Type': 'application/json', 'X-Background-Request': method === 'GET' ? 'true' : 'false' },
       body: body ? JSON.stringify(body) : undefined
     }).then(function (res) {
@@ -126,11 +127,29 @@
     var seq = ++s.seq;
     return Promise.all([call('GET', qs), call('GET', '/summary')]).then(function (out) {
       if (state !== s || seq !== s.seq) return;
-      s.rows = out[0].data;
+      var rows = out[0].data || [];
+      var pending = s.pendingRead || {};
+      var pendingUnreadAdjust = 0;
+      rows.forEach(function (r) {
+        if (pending[r.id] && r.state === 'unread') {
+          r.state = 'read';
+          pendingUnreadAdjust += 1;
+        }
+      });
+      s.rows = rows;
       s.total = out[0].meta.total;
       s.summary = out[1].data;
+      if (s.summary && pendingUnreadAdjust > 0) {
+        s.summary.unread = Math.max(0, (s.summary.unread || 0) - pendingUnreadAdjust);
+      }
       s.loading = false;
       s.fresh = 0;
+      if (s.open) {
+        var openRow = rows.filter(function (r) { return r.id === s.open; })[0];
+        if (openRow && openRow.state === 'unread') {
+          markRead(openRow);
+        }
+      }
       setBadge(s.summary.unread);
       draw();
     }).catch(function () {
@@ -160,11 +179,48 @@
     if (typeof global.showToast === 'function') global.showToast(text);
   }
 
+  function applySummaryUnreadDelta(delta) {
+    if (!state || !state.summary) return;
+    state.summary.unread = Math.max(0, (state.summary.unread || 0) + delta);
+    setBadge(state.summary.unread);
+  }
+  function refreshSummaryOnly() {
+    var s = state;
+    if (!s) return Promise.resolve();
+    return call('GET', '/summary').then(function (out) {
+      if (state !== s) return;
+      s.summary = out.data;
+      setBadge(s.summary.unread);
+      draw();
+    }).catch(function () {});
+  }
+
   // ── row actions ──
   function markRead(row) {
-    if (row.state !== 'unread') return;
+    if (!row || row.state !== 'unread') return;
+    var s = state;
+    if (!s) return;
+    s.pendingRead = s.pendingRead || {};
+    if (s.pendingRead[row.id]) return;
     row.state = 'read';
-    call('POST', '/read', { ids: [row.id] }).then(function () { load(true); }).catch(function () {});
+    s.pendingRead[row.id] = true;
+    applySummaryUnreadDelta(-1);
+    call('POST', '/read', { ids: [row.id] }).then(function () {
+      if (state !== s) return;
+      delete s.pendingRead[row.id];
+      if (s.tab === 'unread' && s.open === row.id) {
+        refreshSummaryOnly();
+      } else {
+        load(true);
+      }
+    }).catch(function () {
+      if (state !== s) return;
+      delete s.pendingRead[row.id];
+      row.state = 'unread';
+      applySummaryUnreadDelta(1);
+      draw();
+      say('Could not mark that read. Try again.');
+    });
   }
   function toggle(row) {
     state.open = state.open === row.id ? null : row.id;
@@ -189,6 +245,11 @@
     });
   }
   function openRecord(row) {
+    if (row && row.state === 'unread') {
+      row.state = 'read';
+      applySummaryUnreadDelta(-1);
+      draw();
+    }
     call('GET', '/' + row.id + '/open').then(function (out) { global.location.assign(out.data.path); })
       .catch(function (err) { say(err.status === 404 ? 'That record is no longer there or is out of your reach.' : 'Could not open it.'); });
   }
@@ -301,7 +362,7 @@
     return Object.keys(by).reduce(function (sum, key) { return sum + by[key]; }, 0);
   }
   function usedCats() { return CATS.filter(function (c) { return !c.id || count(c.id) || state.cat === c.id; }); }
-  function pickCat(id) { state.cat = id; state.open = null; load(); }
+  function pickCat(id) { state.cat = id; state.open = null; draw(); load(true); }
 
   function inboxView() {
     var sum = state.summary || { unread: 0, needsYou: 0, week: 0 };
@@ -316,7 +377,7 @@
       h('div', {},
         h('div', { class: 'nt-tool' },
           h('div', { class: 'nt-tabs', role: 'group', 'aria-label': 'Filter' }, tabs.map(function (t) {
-            return h('button', { type: 'button', class: t[0] === 'action' ? 'need' : '', 'aria-pressed': String(state.tab === t[0]), onclick: function () { state.tab = t[0]; state.open = null; load(); } },
+            return h('button', { type: 'button', class: t[0] === 'action' ? 'need' : '', 'aria-pressed': String(state.tab === t[0]), onclick: function () { state.tab = t[0]; state.open = null; draw(); load(true); } },
               t[1], h('em', { text: String(t[2]) }));
           })),
           h('label', { class: 'nt-search' }, icon('search', 15), search)),
@@ -403,12 +464,29 @@
           h('button', { type: 'button', 'aria-pressed': String(s.view === 'inbox'), onclick: function () { s.view = 'inbox'; draw(); } }, icon('inbox', 15), 'Inbox'),
           h('button', { type: 'button', 'aria-pressed': String(s.view === 'settings'), onclick: function () { s.view = 'settings'; draw(); loadPrefs(); } }, icon('settings', 15), 'Settings')),
         h('button', { type: 'button', class: 'nt-btn sec', disabled: !sum.unread, onclick: function () {
-          call('POST', '/read', s.cat ? { cat: s.cat } : {}).then(function () { load(true); }).catch(function () { say('Could not mark them read.'); });
+          var s0 = state;
+          call('POST', '/read', s0.cat ? { cat: s0.cat } : {}).then(function () {
+            if (state !== s0) return;
+            s0.rows.forEach(function (r) {
+              if (!s0.cat || r.category === s0.cat) r.state = 'read';
+            });
+            if (!s0.cat && s0.summary) {
+              s0.summary.unread = 0;
+              setBadge(0);
+            }
+            load(true);
+          }).catch(function () { say('Could not mark them read.'); });
         } }, icon('check', 15), 'Mark all read')),
       h('div', { class: 'nt-mine' }, icon('shield', 16), h('span', {}, 'Only notices addressed to ', h('b', { text: s.name })),
         h('span', { class: 'rp r-' + s.roleKey, text: ROLE_NAMES[s.roleKey] }), h('span', { class: 'nt-fill' }), h('span', { text: s.scope })),
       h('div', { class: 'nt-sr', 'aria-live': 'polite', text: s.fresh ? s.fresh + ' new notices' : '' }),
       s.view === 'settings' ? settingsView() : inboxView());
+    // Entry animations only for the first paint and for rows arriving after the skeleton.
+    var animate = !s.drawn || (s.wasLoading && !s.loading);
+    if (s.drawn) root.classList.add('hd-still');
+    s.drawn = true;
+    s.wasLoading = s.loading;
+    if (!animate) root.classList.add('still');
     var keepFocus = s.focusSearch || (global.document.activeElement && global.document.activeElement.type === 'search' && s.el.contains(global.document.activeElement));
     s.el.replaceChildren(root);
     if (keepFocus) {
@@ -424,6 +502,9 @@
     if (!badge) return;
     badge.textContent = String(count);
     badge.style.display = count ? 'flex' : 'none';
+    if (global.MusterSidebar && typeof global.MusterSidebar.sync === 'function') {
+      global.MusterSidebar.sync();
+    }
   }
   function refreshBell() {
     if (!token()) return;

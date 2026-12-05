@@ -20,7 +20,7 @@
     sbOff: false,
     activeChatId: null,
     chat: null,            // { id, batch, messages, lastSeq, rows, counts, changes, catchup, loading, error }
-    pane: { open: false, mode: 'list', rowNumber: null, tab: 'todo', who: 'mine', q: '', picked: {} },
+    pane: { open: false, mode: 'list', rowNumber: null, tab: 'todo', who: 'mine', q: '', picked: {}, draftRow: null, draft: null },
     shareOpen: false,
     share: { q: '', candidates: [], loading: false },
     ui: {
@@ -78,7 +78,7 @@
     S.ui.attached = null;
     S.ui.draft = '';
     S.ui.guide = false;
-    S.pane = { open: false, mode: 'list', rowNumber: null, tab: 'todo', who: 'mine', q: '', picked: {} };
+    S.pane = { open: false, mode: 'list', rowNumber: null, tab: 'todo', who: 'mine', q: '', picked: {}, draftRow: null, draft: null };
     S.shareOpen = false;
   }
 

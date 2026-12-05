@@ -124,7 +124,9 @@
     registryState.viewMode = p.view;
 
     loadRegistryOptions().then(function () {
-      if (registryState.selectedClassId && curTab === 'registry') {
+      var pgEl = document.getElementById('pg-registry');
+      var isRegistryActive = curTab === 'registry' || (pgEl && pgEl.classList.contains('act'));
+      if (registryState.selectedClassId && isRegistryActive) {
         fetchRegistry();
       }
     });
@@ -167,6 +169,11 @@
       })
       .catch(function (err) {
         console.error('Failed to load registry options:', err);
+        registryState.departments = [];
+        registryState.classes = [];
+        renderDeptSelector();
+        renderClassSelector();
+        if (typeof showToast === 'function') showToast(err.message || 'Failed to load classes', 'error');
       });
   }
 
@@ -177,7 +184,9 @@
     var depts = registryState.departments || [];
 
     var html = '';
-    if (!isTeacherPortal && depts.length > 1) {
+    if (depts.length === 0) {
+      html += '<option value="">No Departments</option>';
+    } else if (!isTeacherPortal && depts.length > 1) {
       html += '<option value="">All Departments</option>';
     } else if (isTeacherPortal && depts.length > 1) {
       html += '<option value="">All Advised Departments</option>';
@@ -188,7 +197,12 @@
     });
     sel.innerHTML = html;
 
-    if (depts.length === 1) {
+    if (depts.length === 0) {
+      registryState.selectedDeptId = '';
+      sel.value = '';
+      sel.disabled = true;
+      sel.title = 'No departments available';
+    } else if (depts.length === 1) {
       registryState.selectedDeptId = depts[0].id;
       sel.value = depts[0].id;
       sel.disabled = true;
@@ -196,15 +210,21 @@
     } else if (registryState.selectedDeptId && depts.some(function (d) { return d.id === registryState.selectedDeptId; })) {
       sel.value = registryState.selectedDeptId;
       sel.disabled = false;
+      sel.title = '';
     } else {
-      sel.value = (isTeacherPortal && depts.length > 0) ? depts[0].id : '';
-      registryState.selectedDeptId = sel.value;
+      sel.value = '';
+      registryState.selectedDeptId = '';
       sel.disabled = false;
+      sel.title = '';
     }
 
     sel.onchange = function (e) {
       registryState.selectedDeptId = e.target.value;
       renderClassSelector();
+      if (registryState.selectedClassId) {
+        updateUrlParams();
+        fetchRegistry();
+      }
     };
   }
 
@@ -219,7 +239,9 @@
     }
 
     var html = '';
-    if (filtered.length > 1) {
+    if (filtered.length === 0) {
+      html += '<option value="">No Classes Available</option>';
+    } else if (filtered.length > 1) {
       html += '<option value="">Select Class...</option>';
     }
     filtered.forEach(function (c) {
@@ -228,6 +250,7 @@
       html += '<option value="' + escapeHtml(optVal) + '">' + escapeHtml(label) + '</option>';
     });
     sel.innerHTML = html;
+    sel.disabled = filtered.length === 0;
 
     var matchClass = filtered.find(function(c) {
       return (c.trackId && c.trackId === registryState.selectedClassId) ||
@@ -563,7 +586,7 @@
       });
       var classTrackId = classObj ? (classObj.trackId || classObj.name || classObj.id) : registryState.selectedClassId;
       // URL plan: /control/roster?classId=..&date=..&period=.. (or /teacher/roster?... on the teacher portal)
-      var rosterPortal = window.MusterRoute.portalOf(window.location.pathname) || 'control';
+      var rosterPortal = window.MusterRoute.portalOf(window.location.pathname) || 'teacher';
       window.history.pushState(null, '', window.MusterRoute.build({ portal: rosterPortal, legacyTab: 'roster', query: { classId: classTrackId, date: date, period: periodNum } }));
       nav('roster');
     }

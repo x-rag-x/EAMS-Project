@@ -49,7 +49,7 @@
       wired: true,
       tabs: 'dashboard:dash department:depts class:struct student:students teacher:teachers access:roles reports:reports trust:trust grievance:grievance notifications:notifications profile:profile logs:logs',
       subs: {
-        access: 'departments:departments wardens:wardens institution:institution requests:requests notices:share-notices',
+        access: 'departments:departments wardens:wardens institution:institution requests:requests portal-admins:portal-admins',
         reports: 'department:dept overall:overall student:student',
         trust: 'settings:settings students:students windows:windows queues:queues history:history'
       },
@@ -61,7 +61,7 @@
         '8wf7vd:m-assign-hod:department b5wc6p:m-grant-subadmin 3v5q7x:drawer-backdrop-privileges:department ' +
         'rhrjrk:drawer-backdrop-advisors:department fd7hkq:modal-delegate-grant:teacher p6j757:modal-approve-with-changes:request ' +
         'ndp2n5:m-trust-drawer:student hck8vx:m-adjust-trust:student qxtc82:m-create-window 4kdxs7:m-revoke-device:device ' +
-        'fvjvxd:m-admin-dispute-drawer:dispute p796ht:m-admin-case-drawer:case',
+        'fvjvxd:m-admin-dispute-drawer:dispute p796ht:m-admin-case-drawer:case 7c62zd:modal-portal-admin',
       popTabs: {
         'm-edit-dept': 'overview classes subjects faculty edit',
         'm-cls-detail': 'overview subjects students edit',
@@ -140,10 +140,10 @@
     control: {
       file: 'control.html',
       wired: true,
-      tabs: 'overview:overview users:usergrid broadcasts:broadcasts roster:roster registry:registry data:data backup:backup ' +
+      tabs: 'overview:overview users:usergrid broadcasts:broadcasts data:data backup:backup ' +
         'archive:archive recycle-bin:recycle-bin maintenance:maintenance',
       pops: '9wpptv:ug-edit-modal:user hpw6kp:ug-att-modal:user mwfq22:recycle-inspect-modal:record ' +
-        '2jt7dh:m-attendance-date hddnnv:roster-drawer:student'
+        '2jt7dh:m-attendance-date'
     },
     settings: {
       file: 'settings.html',
@@ -155,9 +155,9 @@
     manage: {
       file: 'manage.html',
       wired: true,
-      tabs: 'overview:overview settings:settings years:years subjects:subjects calendar:calendar exam:exam',
+      tabs: 'overview:overview calendar:calendar exam:exam subjects:subjects years:years',
       subs: { exam: 'dates:dates attendance:attendance' },
-      pops: '483vh9:day-modal-bg:day vwffrn:exam-modal-bg:exam p3b7nf:view-att-bg:exam 7c62zd:admin-modal-bg ' +
+      pops: '483vh9:day-modal-bg:day vwffrn:exam-modal-bg:exam p3b7nf:view-att-bg:exam ' +
         'nkwhc4:year-modal-bg dv39sk:batch-modal-bg:batch fc8ffn:reg-modal-bg cfm7r9:modal-sm-new-set ' +
         'm5nnhb:modal-sm-add-subj:subjectset 3gjfc6:modal-sm-amend:subjectset tsk7r5:modal-sm-clone:subjectset'
     },
@@ -200,13 +200,6 @@
       bare: true,
       tabs: 'main:main',
       pops: 'ff2b4r:modal-request-access'
-    },
-    roles: {
-      file: 'responsibilities.html',
-      wired: true,
-      bare: true,
-      tabs: 'main:main',
-      pops: 'wdwrqh:modal-resp'
     }
   };
 
@@ -452,7 +445,8 @@
     const portal = portalOf(pathname);
     if (portal) return PORTALS[portal].file.replace(/\.html$/, '');
     const last = String(pathname || '').split('/').pop().replace(/\.html$/i, '').toLowerCase();
-    return last || 'index';
+    if (!last || last === 'signin') return 'index';
+    return last;
   }
 
   /** True only on the teacher portal itself (never /admin/teacher or /admin/teachers). */

@@ -4,7 +4,7 @@ const { z } = require('zod');
 const f = require('./fields');
 const { optCacheBuster } = require('./attendance.common');
 
-const manageTab = z.enum(['calendar', 'exam', 'attendance', 'settings', 'students', 'staff', 'timetable', '*']);
+const manageTab = z.enum(['calendar', 'exam', 'attendance', 'subjects', 'years', 'settings', 'students', 'staff', 'timetable', '*']);
 
 module.exports = {
   'GET /': {

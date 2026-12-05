@@ -3,6 +3,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
 const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
+const mongoose = require('mongoose');
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
@@ -13,6 +14,13 @@ const { parseAllowedTabs, PAGE_REGISTRY } = require('../config/pageRegistry');
 const { assignRole, endRole } = require('../utils/roleAssign');
 const { sanitizeToString, sanitizeToObjectId } = require('../utils/sanitizeQuery');
 const { logAction } = require('../utils/logAction');
+const { getSetting } = require('../utils/settingsCache');
+
+async function isHostelPortalHidden() {
+  const pages = await getSetting('pages', {});
+  const raw = pages && pages.pageHostel;
+  return raw === false || String(raw || '').toLowerCase() === 'hidden';
+}
 
 /**
  * Helper to extract actor object for roleAssign service
@@ -25,6 +33,123 @@ function getActor(req) {
     ip: req.ip,
     sessionId: req.user.sessionId
   };
+}
+
+async function recordRoleHistory(entry) {
+  try {
+    if (M.RoleHistory && typeof M.RoleHistory.create === 'function') {
+      if (mongoose.connection.readyState !== 1 && M.RoleHistory.create === mongoose.Model.create) return;
+      await M.RoleHistory.create(entry);
+    }
+  } catch (err) {
+    console.warn('[roles RoleHistory write warning]:', err.message);
+  }
+}
+
+const DEPT_ROLE_NAMES = {
+  hod: 'Head of Department',
+  secondaryHod: 'Secondary HOD',
+  superAdmin: 'Super Administrator',
+  ttCoordinator: 'Timetable Coordinator',
+  secondaryTtCoordinator: 'Secondary TT Coordinator',
+  placementCoordinator: 'Placement Coordinator',
+  classAdvisor: 'Class Advisor',
+  secondaryClassAdvisor: 'Secondary Class Advisor',
+  subAdmin: 'Sub-Admin Access',
+  bulkUpload: 'Bulk Upload Permission',
+  bulkAdvisorAccess: 'Advisor Bulk Access'
+};
+
+function mergeDepartmentHistory({ dept, roleHistoryRows, allAssignments, logRows, teacherNames }) {
+  const items = [];
+  const coveredAssignEvents = new Set();
+
+  for (const h of (roleHistoryRows || [])) {
+    if (h.assignmentId && h.actionType) {
+      coveredAssignEvents.add(`${h.assignmentId}:${h.actionType}`);
+    }
+    items.push({
+      _id: h._id,
+      actionType: h.actionType || 'assigned',
+      role: h.role || '',
+      teacherName: h.teacherName || '',
+      previousTeacherName: h.previousTeacherName || '',
+      summary: h.summary || '',
+      reason: h.reason || '',
+      actorName: h.actorName || '',
+      createdAt: h.createdAt || h.updatedAt
+    });
+  }
+
+  for (const a of (allAssignments || [])) {
+    const idStr = String(a._id);
+    const label = DEPT_ROLE_NAMES[a.role] || a.role;
+    if (!a.active && a.to && !coveredAssignEvents.has(`${idStr}:removed`) && !coveredAssignEvents.has(`${idStr}:replaced`)) {
+      const type = a.replacedBy ? 'replaced' : 'removed';
+      items.push({
+        _id: `ra-end-${idStr}`,
+        actionType: type,
+        role: a.role,
+        teacherName: a.teacherName,
+        summary: `${label} ${a.replacedBy ? 'replaced' : 'removed'} (${a.teacherName})`,
+        reason: a.endReason || '',
+        actorName: a.endedBy?.name || '',
+        createdAt: a.to || a.updatedAt || a.createdAt
+      });
+    }
+    if (!coveredAssignEvents.has(`${idStr}:assigned`) && !coveredAssignEvents.has(`${idStr}:replaced`)) {
+      items.push({
+        _id: `ra-start-${idStr}`,
+        actionType: 'assigned',
+        role: a.role,
+        teacherName: a.teacherName,
+        summary: `${label} assigned to ${a.teacherName}`,
+        reason: '',
+        actorName: a.assignedBy?.name || '',
+        createdAt: a.from || a.createdAt
+      });
+    }
+  }
+
+  const deptNameLower = String(dept?.name || '').trim().toLowerCase();
+  const namesLower = (teacherNames || []).map(n => String(n || '').trim().toLowerCase()).filter(n => n.length >= 3);
+
+  for (const l of (logRows || [])) {
+    const details = String(l.details || '');
+    const detailsLower = details.toLowerCase();
+    const matchesDept = deptNameLower && detailsLower.includes(deptNameLower);
+    const matchesTeacher = namesLower.some(n => detailsLower.includes(n));
+    if (!matchesDept && !matchesTeacher) continue;
+
+    const ts = new Date(l.time || l.createdAt).getTime();
+    const duplicate = items.some(it => {
+      const itTs = new Date(it.createdAt).getTime();
+      if (isNaN(ts) || isNaN(itTs) || Math.abs(ts - itTs) > 15000) return false;
+      return (it.teacherName && detailsLower.includes(it.teacherName.toLowerCase())) || (it.summary && it.summary.toLowerCase() === detailsLower);
+    });
+    if (duplicate) continue;
+
+    const act = String(l.action || '');
+    const actLower = act.toLowerCase();
+    let actionType = 'updated';
+    if (actLower.includes('revoked') || actLower.includes('removed')) actionType = 'removed';
+    else if (actLower.includes('grant added')) actionType = 'granted';
+    else if (actLower.includes('assigned')) actionType = 'assigned';
+    else if (actLower.includes('permission') || actLower.includes('bulk')) actionType = 'permission';
+
+    items.push({
+      _id: `log-${l._id}`,
+      actionType,
+      role: l.subType === 'grant-update' ? 'subAdmin' : '',
+      summary: details || act,
+      reason: '',
+      actorName: l.userName || '',
+      createdAt: l.time || l.createdAt
+    });
+  }
+
+  items.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+  return items.slice(0, 20);
 }
 
 /**
@@ -154,17 +279,37 @@ router.get('/departments/:deptId', authMiddleware, requirePage('admin', 'view', 
       return res.status(403).json({ error: 'Access denied: department is outside your assigned scope', code: 'FORBIDDEN' });
     }
 
-    const [dept, assignments, privilegedStaff, history] = await Promise.all([
+    const [dept, assignments, privilegedStaff, allAssignments, roleHistoryRows, deptTeachers, logRows] = await Promise.all([
       M.Department.findById(deptId).lean(),
       M.RoleAssignment.find({ deptId, active: true }).lean(),
       M.Teacher.find({
         deptId,
         'pageRights.grants.0': { $exists: true }
       }).select('fullName employeeNo designation department pageRights').lean(),
-      M.RoleAssignment.find({ deptId, active: false }).sort({ to: -1 }).limit(20).lean()
+      M.RoleAssignment.find({ deptId }).sort({ updatedAt: -1, createdAt: -1 }).limit(30).lean(),
+      (M.RoleHistory && typeof M.RoleHistory.find === 'function')
+        ? M.RoleHistory.find({ deptId }).sort({ createdAt: -1 }).limit(30).lean().catch(() => [])
+        : Promise.resolve([]),
+      M.Teacher.find({ deptId }).select('fullName').lean().catch(() => []),
+      (M.Log && typeof M.Log.find === 'function')
+        ? M.Log.find({ module: 'admin', subType: { $in: ['role-assign', 'role-remove', 'grant-update'] } })
+            .select('action details userName subType time createdAt')
+            .sort({ createdAt: -1 })
+            .limit(60)
+            .lean()
+            .catch(() => [])
+        : Promise.resolve([])
     ]);
 
     if (!dept) return res.status(404).json({ error: 'Department not found' });
+
+    const history = mergeDepartmentHistory({
+      dept,
+      roleHistoryRows,
+      allAssignments,
+      logRows,
+      teacherNames: (deptTeachers || []).map(t => t.fullName)
+    });
 
     // Super Admin bulk upload setting status
     const superAdminTeacher = assignments.find(a => a.role === 'superAdmin');
@@ -226,7 +371,7 @@ router.get('/departments/:deptId/staff', authMiddleware, requirePage('admin', 'v
       if (dept.code) queryConditions.push({ deptCode: dept.code });
     }
     const teachers = await M.Teacher.find(queryConditions.length > 1 ? { $or: queryConditions } : { deptId })
-      .select('fullName firstName lastName employeeNo designation department specials pageRights gender')
+      .select('fullName firstName lastName employeeNo designation department specials pageRights gender joiningDate joined isSudoAdmin isSuperAdmin role adminFlag')
       .sort({ fullName: 1 })
       .lean();
 
@@ -242,12 +387,30 @@ router.get('/departments/:deptId/staff', authMiddleware, requirePage('admin', 'v
         .filter(a => String(a.teacherId) === tIdStr)
         .map(a => a.role);
 
+      const grants = Array.isArray(t.pageRights?.grants) ? t.pageRights.grants : [];
+      const isSudoAdminFlag = Boolean(
+        t.isSudoAdmin ||
+        t.pageRights?.accessRole === 'sudoAdmin' ||
+        grants.some(g => g && g.enabled !== false && g.accessRole === 'sudoAdmin') ||
+        (t.specials || []).some(s => s && s.option === 'isAdmin' && s.value !== false && (t.pageRights?.accessRole === 'sudoAdmin' || ['admin', 'sudo'].includes(t.role)))
+      );
+      const isSuperAdminFlag = Boolean(
+        rolesHeld.includes('superAdmin') ||
+        t.isSuperAdmin ||
+        t.pageRights?.accessRole === 'superAdmin' ||
+        grants.some(g => g && g.enabled !== false && g.accessRole === 'superAdmin')
+      );
+
       let isEligible = true;
-      if (targetRole === 'superAdmin' && t.pageRights?.accessRole === 'sudoAdmin') isEligible = false;
+      if (targetRole === 'superAdmin' && isSudoAdminFlag) isEligible = false;
       if (targetRole === 'secondaryHod' && rolesHeld.includes('hod')) isEligible = false;
       if (targetRole === 'hod' && rolesHeld.includes('secondaryHod')) isEligible = false;
       if (targetRole === 'secondaryTtCoordinator' && rolesHeld.includes('ttCoordinator')) isEligible = false;
       if (targetRole === 'ttCoordinator' && rolesHeld.includes('secondaryTtCoordinator')) isEligible = false;
+
+      const rawJoined = t.joiningDate || t.joined || null;
+      const joinedMs = rawJoined ? new Date(rawJoined).getTime() : NaN;
+      const joiningDate = !isNaN(joinedMs) ? new Date(joinedMs).toISOString() : null;
 
       return {
         _id: t._id,
@@ -256,14 +419,33 @@ router.get('/departments/:deptId/staff', authMiddleware, requirePage('admin', 'v
         designation: t.designation,
         department: t.department,
         gender: t.gender,
+        joiningDate,
         rolesHeld,
-        isSudoAdmin: t.pageRights?.accessRole === 'sudoAdmin' || (t.specials || []).some(s => s.option === 'isAdmin' && t.pageRights?.accessRole === 'sudoAdmin'),
-        isSuperAdmin: rolesHeld.includes('superAdmin'),
+        isSudoAdmin: isSudoAdminFlag,
+        isSuperAdmin: isSuperAdminFlag,
         isHod: rolesHeld.includes('hod'),
         isSecondaryHod: rolesHeld.includes('secondaryHod'),
         isEligible
       };
     });
+
+    if (targetRole === 'hod' || targetRole === 'secondaryHod') {
+      staffWithRoles.sort((a, b) => {
+        const aAdmin = (a.isSudoAdmin || a.isSuperAdmin) ? 1 : 0;
+        const bAdmin = (b.isSudoAdmin || b.isSuperAdmin) ? 1 : 0;
+        if (aAdmin !== bAdmin) return aAdmin - bAdmin;
+
+        const aJoined = a.joiningDate ? new Date(a.joiningDate).getTime() : NaN;
+        const bJoined = b.joiningDate ? new Date(b.joiningDate).getTime() : NaN;
+        const aHasJoined = !isNaN(aJoined) ? 0 : 1;
+        const bHasJoined = !isNaN(bJoined) ? 0 : 1;
+        if (aHasJoined !== bHasJoined) return aHasJoined - bHasJoined;
+
+        if (aHasJoined === 0 && aJoined !== bJoined) return aJoined - bJoined;
+
+        return String(a.fullName || '').localeCompare(String(b.fullName || ''));
+      });
+    }
 
     res.json(staffWithRoles);
   } catch (err) {
@@ -293,6 +475,19 @@ router.put('/departments/:deptId/bulk-advisor-access', authMiddleware, requirePa
       { returnDocument: 'after' }
     ).select('name code bulkAdvisorAccess').lean();
     if (!dept) return res.status(404).json({ error: 'Department not found' });
+
+    const actor = getActor(req);
+    await recordRoleHistory({
+      deptId,
+      scopeType: 'department',
+      scopeId: deptId,
+      scopeName: dept.name || '',
+      actionType: 'permission',
+      role: 'bulkAdvisorAccess',
+      summary: `${enabled ? 'Enabled' : 'Disabled'} Bulk imports for Class Advisors`,
+      actorTrackId: actor.trackId,
+      actorName: actor.name
+    });
 
     await logAction(
       req.user.trackId,
@@ -367,9 +562,10 @@ router.put('/departments/:deptId/:role', authMiddleware, requirePage('admin', 'a
       reason: sanitizeToString(req.body.reason)
     });
 
+    const roleLabel = DEPT_ROLE_NAMES[role] || role;
     res.json({
       ok: true,
-      message: `${role} assigned successfully.`,
+      message: `${roleLabel} assigned successfully.`,
       assignment
     });
   } catch (err) {
@@ -409,9 +605,10 @@ router.delete('/departments/:deptId/:role', authMiddleware, requirePage('admin',
       reason: sanitizeToString(req.body.reason) || 'Removed by admin'
     });
 
+    const roleLabel = DEPT_ROLE_NAMES[role] || role;
     res.json({
       ok: true,
-      message: `${role} removed successfully.`,
+      message: `${roleLabel} removed successfully.`,
       assignment
     });
   } catch (err) {
@@ -644,6 +841,9 @@ router.get('/wardens', authMiddleware, requirePage('admin', 'view', { tab: 'role
     if (!req.user.isSudoAdmin) {
       return res.status(403).json({ error: 'Only Sudo Admin can view hostel wardens.', code: 'FORBIDDEN' });
     }
+    if (await isHostelPortalHidden()) {
+      return res.status(403).json({ error: 'Hostel management portal is currently hidden.', code: 'PORTAL_HIDDEN' });
+    }
 
     const hostels = await M.Hostel.find().sort({ code: 1 }).lean();
     const blocks = await M.Block.find().sort({ code: 1 }).lean();
@@ -697,6 +897,9 @@ router.put('/blocks/:blockId/warden', authMiddleware, requirePage('admin', 'assi
     if (!req.user.isSudoAdmin) {
       return res.status(403).json({ error: 'Only Sudo Admin can assign hostel wardens.', code: 'FORBIDDEN' });
     }
+    if (await isHostelPortalHidden()) {
+      return res.status(403).json({ error: 'Hostel management portal is currently hidden.', code: 'PORTAL_HIDDEN' });
+    }
 
     const blockId = sanitizeToObjectId(req.params.blockId);
     const teacherId = sanitizeToObjectId(req.body.teacherId);
@@ -738,6 +941,9 @@ router.delete('/blocks/:blockId/warden', authMiddleware, requirePage('admin', 'a
     if (!req.user.isSudoAdmin) {
       return res.status(403).json({ error: 'Only Sudo Admin can remove hostel wardens.', code: 'FORBIDDEN' });
     }
+    if (await isHostelPortalHidden()) {
+      return res.status(403).json({ error: 'Hostel management portal is currently hidden.', code: 'PORTAL_HIDDEN' });
+    }
 
     const blockId = sanitizeToObjectId(req.params.blockId);
     if (!blockId) return res.status(400).json({ error: 'Invalid block ID' });
@@ -771,6 +977,10 @@ router.get('/staff', authMiddleware, requirePage('admin', 'view', { tab: 'roles'
   try {
     const targetRole = sanitizeToString(req.query.role);
     const requiredGender = sanitizeToString(req.query.gender);
+
+    if (targetRole === 'warden' && await isHostelPortalHidden()) {
+      return res.status(403).json({ error: 'Hostel management portal is currently hidden.', code: 'PORTAL_HIDDEN' });
+    }
 
     const match = { active: { $ne: false } };
     if (requiredGender) match.gender = requiredGender;
@@ -959,6 +1169,22 @@ router.put('/super-admin/bulk-toggle', authMiddleware, requirePage('admin', 'ass
     teacher.accessVersion = (teacher.accessVersion || 0) + 1;
     await teacher.save();
 
+    const actor = getActor(req);
+    await recordRoleHistory({
+      deptId: teacher.deptId || null,
+      scopeType: 'department',
+      scopeId: teacher.deptId || null,
+      scopeName: teacher.department || '',
+      actionType: 'permission',
+      role: 'bulkUpload',
+      teacherId: teacher._id,
+      teacherTrackId: teacher.trackId || '',
+      teacherName: teacher.fullName || '',
+      summary: `${enabled ? 'Enabled' : 'Disabled'} Bulk upload permission for ${teacher.fullName}`,
+      actorTrackId: actor.trackId,
+      actorName: actor.name
+    });
+
     await logAction(
       req.user.trackId,
       req.user.name,
@@ -1001,10 +1227,21 @@ router.get('/history', authMiddleware, requirePage('admin', 'view', { tab: 'role
 
     if (req.query.role) query.role = sanitizeToString(req.query.role);
 
-    const history = await M.RoleAssignment.find(query)
-      .sort({ createdAt: -1 })
+    const historyRows = (M.RoleHistory && typeof M.RoleHistory.find === 'function')
+      ? await M.RoleHistory.find(query).sort({ createdAt: -1 }).limit(100).lean().catch(() => [])
+      : [];
+    const assignmentRows = await M.RoleAssignment.find(query)
+      .sort({ updatedAt: -1, createdAt: -1 })
       .limit(100)
       .lean();
+
+    const history = mergeDepartmentHistory({
+      dept: null,
+      roleHistoryRows: historyRows,
+      allAssignments: assignmentRows,
+      logRows: [],
+      teacherNames: []
+    });
 
     res.json(history);
   } catch (err) {
@@ -1288,6 +1525,23 @@ router.post('/grants', authMiddleware, requirePage('admin', 'assign', { tab: 'ro
     teacher.accessVersion = (teacher.accessVersion || 0) + 1;
     await teacher.save();
 
+    const actor = getActor(req);
+    await recordRoleHistory({
+      deptId: teacher.deptId || null,
+      scopeType: grantDoc.scope === 'institution' ? 'institution' : 'department',
+      scopeId: teacher.deptId || null,
+      scopeName: teacher.department || '',
+      actionType: 'granted',
+      role: 'subAdmin',
+      teacherId: teacher._id,
+      teacherTrackId: teacher.trackId || '',
+      teacherName: teacher.fullName || '',
+      summary: `Delegated ${grantDoc.page} (${grantDoc.actions.join(', ')}) to ${teacher.fullName}`,
+      reason: sanitizeToString(reason) || '',
+      actorTrackId: actor.trackId,
+      actorName: actor.name
+    });
+
     await logAction(
       req.user.trackId,
       req.user.name,
@@ -1372,6 +1626,22 @@ router.delete('/grants/:teacherId/:grantId', authMiddleware, requirePage('admin'
     teacher.markModified('pageRights');
     teacher.accessVersion = (teacher.accessVersion || 0) + 1;
     await teacher.save();
+
+    const actor = getActor(req);
+    await recordRoleHistory({
+      deptId: teacher.deptId || null,
+      scopeType: targetGrant.scope === 'institution' ? 'institution' : 'department',
+      scopeId: teacher.deptId || null,
+      scopeName: teacher.department || '',
+      actionType: 'revoked',
+      role: 'subAdmin',
+      teacherId: teacher._id,
+      teacherTrackId: teacher.trackId || '',
+      teacherName: teacher.fullName || '',
+      summary: `Revoked ${targetGrant.page} delegation from ${teacher.fullName}`,
+      actorTrackId: actor.trackId,
+      actorName: actor.name
+    });
 
     await logAction(
       req.user.trackId,
@@ -1547,6 +1817,23 @@ router.patch('/grants/:teacherId/:grantId', authMiddleware, requirePage('admin',
     teacher.markModified('pageRights');
     teacher.accessVersion = (teacher.accessVersion || 0) + 1;
     await teacher.save();
+
+    const actor = getActor(req);
+    await recordRoleHistory({
+      deptId: teacher.deptId || null,
+      scopeType: grant.scope === 'institution' ? 'institution' : 'department',
+      scopeId: teacher.deptId || null,
+      scopeName: teacher.department || '',
+      actionType: 'updated',
+      role: 'subAdmin',
+      teacherId: teacher._id,
+      teacherTrackId: teacher.trackId || '',
+      teacherName: teacher.fullName || '',
+      summary: `Updated ${grant.page} delegation for ${teacher.fullName}`,
+      reason: sanitizeToString(reason) || '',
+      actorTrackId: actor.trackId,
+      actorName: actor.name
+    });
 
     await logAction(
       req.user.trackId,

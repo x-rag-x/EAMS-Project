@@ -112,7 +112,7 @@
               <span class="msb-lbl-clip"><span class="msb-lbl">Controller</span></span>
               <span class="sb-badge msb-badge" id="sn-controller-badge">HOD</span>
             </button>
-            <button class="sb-item msb-item" id="sn-admin-hub" style="display:none;" onclick="window.location.href='/home'" type="button">
+            <button class="sb-item msb-item" id="sn-admin-hub" style="display:none;" onclick="window.location.href='/admin'" type="button">
               <span class="msb-ico"><re-icon icon="shield-lock"></re-icon></span>
               <span class="msb-lbl-clip"><span class="msb-lbl">Admin Hub</span></span>
               <span class="sb-badge msb-badge">ADMIN</span>
@@ -954,21 +954,22 @@
   </div>
 
   
-  <div class="appr-tabs-bar" role="tablist">
-    <button type="button" role="tab" class="appr-tab-btn act" id="appr-tab-leaves" onclick="ApprovalsInbox.switchTab('leaves')">
-      <re-icon icon="file-text" size="14"></re-icon> Leave Requests
+  <div class="sw exec-sw appr-tabs-bar" id="appr-tabs-bar" role="tablist" aria-label="Approvals and Action Inbox queues">
+    <i class="ind exec-tab-ind" id="appr-tab-ind" aria-hidden="true"></i>
+    <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn act" id="appr-tab-leaves" onclick="ApprovalsInbox.switchTab('leaves')">
+      <re-icon icon="file-text" size="18"></re-icon> <span>Leave Requests</span>
       <span class="appr-tab-badge" id="appr-badge-leaves" style="display:none;">0</span>
     </button>
-    <button type="button" role="tab" class="appr-tab-btn" id="appr-tab-od" onclick="ApprovalsInbox.switchTab('od')">
-      <re-icon icon="trophy" size="14"></re-icon> OD Approvals
+    <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn" id="appr-tab-od" onclick="ApprovalsInbox.switchTab('od')">
+      <re-icon icon="trophy" size="18"></re-icon> <span>OD Approvals</span>
       <span class="appr-tab-badge" id="appr-badge-od" style="display:none;">0</span>
     </button>
-    <button type="button" role="tab" class="appr-tab-btn" id="appr-tab-devices" onclick="ApprovalsInbox.switchTab('devices')" style="display:none;">
-      <re-icon icon="smartphone" size="14"></re-icon> Device Verification
+    <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn" id="appr-tab-devices" onclick="ApprovalsInbox.switchTab('devices')" style="display:none;">
+      <re-icon icon="smartphone" size="18"></re-icon> <span>Device Verification</span>
       <span class="appr-tab-badge" id="appr-badge-devices" style="display:none;">0</span>
     </button>
-    <button type="button" role="tab" class="appr-tab-btn" id="appr-tab-timetable" onclick="ApprovalsInbox.switchTab('timetable')" style="display:none;">
-      <re-icon icon="clipboard-list" size="14"></re-icon> Timetable Verification
+    <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn" id="appr-tab-timetable" onclick="ApprovalsInbox.switchTab('timetable')" style="display:none;">
+      <re-icon icon="clipboard-list" size="18"></re-icon> <span>Timetable Verification</span>
       <span class="appr-tab-badge" id="appr-badge-timetable" style="display:none;">0</span>
     </button>
   </div>
@@ -1297,11 +1298,22 @@
   </div>
 
   
-  <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;">
-    <button class="sched-tab act" id="tab-tl-apps" onclick="switchTeacherLeaveSubTab('apps')"><re-icon icon="plane" size="14"></re-icon> My Leave Requests</button>
-    <button class="sched-tab" id="tab-tl-duties" onclick="switchTeacherLeaveSubTab('duties')"><re-icon icon="refresh" size="14"></re-icon> My Substitution Duties</button>
-    <button class="sched-tab" id="tab-tl-sub-inbox" onclick="switchTeacherLeaveSubTab('sub-inbox')"><re-icon icon="download" size="14"></re-icon> Substitution Requests <span class="badge" id="tl-sub-inbox-badge" style="display:none;margin-left:4px;font-size:11px;padding:2px 6px;border-radius:10px;background:#ef4444;color:#fff;">0</span></button>
-    <button class="sched-tab" id="tab-tl-hod-pending" onclick="switchTeacherLeaveSubTab('hod-pending')" style="display:none;"><re-icon icon="scale" size="14"></re-icon> ️ Dept Faculty Approvals <span class="badge" id="tl-hod-badge" style="display:none;margin-left:4px;font-size:11px;padding:2px 6px;border-radius:10px;background:#f59e0b;color:#fff;">0</span></button>
+  <div class="sw exec-sw tl-tabs-bar" id="tl-tabs-bar" role="tablist" aria-label="My leaves and substitutions sections">
+    <i class="ind exec-tab-ind" id="tl-tab-ind" aria-hidden="true"></i>
+    <button type="button" role="tab" class="tab exec-tab-btn tl-tab-btn act" id="tab-tl-apps" onclick="switchTeacherLeaveSubTab('apps')">
+      <re-icon icon="plane" size="18"></re-icon> <span>My Leave Requests</span>
+    </button>
+    <button type="button" role="tab" class="tab exec-tab-btn tl-tab-btn" id="tab-tl-duties" onclick="switchTeacherLeaveSubTab('duties')">
+      <re-icon icon="refresh" size="18"></re-icon> <span>My Substitution Duties</span>
+    </button>
+    <button type="button" role="tab" class="tab exec-tab-btn tl-tab-btn" id="tab-tl-sub-inbox" onclick="switchTeacherLeaveSubTab('sub-inbox')">
+      <re-icon icon="download" size="18"></re-icon> <span>Substitution Requests</span>
+      <span class="badge" id="tl-sub-inbox-badge" style="display:none;margin-left:4px;font-size:11px;padding:2px 6px;border-radius:10px;background:#ef4444;color:#fff;">0</span>
+    </button>
+    <button type="button" role="tab" class="tab exec-tab-btn tl-tab-btn" id="tab-tl-hod-pending" onclick="switchTeacherLeaveSubTab('hod-pending')" style="display:none;">
+      <re-icon icon="scale" size="18"></re-icon> <span>Dept Faculty Approvals</span>
+      <span class="badge" id="tl-hod-badge" style="display:none;margin-left:4px;font-size:11px;padding:2px 6px;border-radius:10px;background:#f59e0b;color:#fff;">0</span>
+    </button>
   </div>
 
   
@@ -1674,9 +1686,9 @@
       </div>
       <div class="att-select-group">
         <label>Range</label>
-        <input type="date" id="reg-from-input" class="att-input-date" style="padding:4px 6px;font-size:12px;">
+        <input type="date" id="reg-from-input" class="att-input-date">
         <span style="color:var(--tmu);font-size:12px;">to</span>
-        <input type="date" id="reg-to-input" class="att-input-date" style="padding:4px 6px;font-size:12px;">
+        <input type="date" id="reg-to-input" class="att-input-date">
       </div>
       <div style="display:flex;gap:4px;">
         <button class="btn btn-sm btn-out" style="padding:3px 8px;font-size:11px;" onclick="setRegistryPreset('this-week')">Week</button>
@@ -2277,51 +2289,9 @@
   </div>
 </div>
 
-<div id="forcePwModal" class="modal-bg no-escape-close no-backdrop-close" role="dialog" aria-modal="true" aria-labelledby="fpw-title" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.65);backdrop-filter:blur(4px);z-index:9999;align-items:center;justify-content:center;">
-  <div class="modal" style="background:#fff;border-radius:18px;padding:36px 32px;width:400px;max-width:95vw;box-shadow:0 25px 60px rgba(0,0,0,0.3);text-align:center;border:1px solid rgba(0,0,0,0.06);animation:slideUpFade 0.25s var(--ease-spring);">
-    <div style="width:54px;height:54px;border-radius:16px;background:rgba(16,185,129,0.12);color:var(--gD,#065f46);display:inline-flex;align-items:center;justify-content:center;margin-bottom:14px;">
-      <re-icon icon="key" size="26"></re-icon>
-    </div>
-    <h2 id="fpw-title" style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--td,#0f172a);">Change Your Password</h2>
-    <p style="color:var(--tmu,#385a38);font-size:13px;line-height:1.45;margin-bottom:20px;">You are currently using the default system password. Please set a new personal password to secure your account.</p>
-    <div id="forcePwErr" style="display:none;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:12px;font-weight:600;text-align:left;"></div>
-    <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px;text-align:left;">
-      <div>
-        <label for="forcePwCur" style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Current Password</label>
-        <div style="position:relative;">
-          <input id="forcePwCur" type="password" placeholder="Enter current temporary password" class="fc" style="height:42px;font-size:13px;border-radius:10px;padding-right:40px;width:100%;box-sizing:border-box;" autocomplete="current-password" />
-          <button type="button" onclick="togglePwVisibility('forcePwCur', this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:var(--tdi);padding:6px;display:flex;align-items:center;" aria-label="Toggle password visibility">
-            <re-icon icon="eye" size="16"></re-icon>
-          </button>
-        </div>
-      </div>
-      <div>
-        <label for="forcePwNew" style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">New Password</label>
-        <div style="position:relative;">
-          <input id="forcePwNew" type="password" placeholder="At least 6 characters" class="fc" style="height:42px;font-size:13px;border-radius:10px;padding-right:40px;width:100%;box-sizing:border-box;" autocomplete="new-password" />
-          <button type="button" onclick="togglePwVisibility('forcePwNew', this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:var(--tdi);padding:6px;display:flex;align-items:center;" aria-label="Toggle password visibility">
-            <re-icon icon="eye" size="16"></re-icon>
-          </button>
-        </div>
-      </div>
-      <div>
-        <label for="forcePwConf" style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Confirm New Password</label>
-        <div style="position:relative;">
-          <input id="forcePwConf" type="password" placeholder="Re-enter new password" class="fc" style="height:42px;font-size:13px;border-radius:10px;padding-right:40px;width:100%;box-sizing:border-box;" autocomplete="new-password" />
-          <button type="button" onclick="togglePwVisibility('forcePwConf', this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:var(--tdi);padding:6px;display:flex;align-items:center;" aria-label="Toggle password visibility">
-            <re-icon icon="eye" size="16"></re-icon>
-          </button>
-        </div>
-      </div>
-    </div>
-    <button type="button" class="btn btn-pri" onclick="submitForcePw()" style="width:100%;height:44px;font-size:13.5px;font-weight:700;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;">
-      <re-icon icon="lock" size="15"></re-icon> Update Password
-    </button>
-  </div>
-</div>
-
 <div id="changePwModal" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="cpw-title" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);backdrop-filter:blur(4px);z-index:9998;align-items:center;justify-content:center;">
-  <div class="modal" style="background:#fff;border-radius:18px;padding:32px 28px;width:380px;max-width:95vw;box-shadow:0 25px 60px rgba(0,0,0,0.3);text-align:center;border:1px solid rgba(0,0,0,0.06);animation:slideUpFade 0.25s var(--ease-spring);">
+  <div class="modal" style="position:relative;background:#fff;border-radius:18px;padding:32px 28px;width:380px;max-width:95vw;box-shadow:0 25px 60px rgba(0,0,0,0.3);text-align:center;border:1px solid rgba(0,0,0,0.06);animation:slideUpFade 0.25s var(--ease-spring);">
+    <button type="button" class="modal-close" onclick="closeChangePwModal()" aria-label="Close" style="position:absolute;top:14px;right:14px;"><re-icon icon="x" size="18"></re-icon></button>
     <div style="width:50px;height:50px;border-radius:14px;background:rgba(16,185,129,0.12);color:var(--gD,#065f46);display:inline-flex;align-items:center;justify-content:center;margin-bottom:12px;">
       <re-icon icon="key" size="24"></re-icon>
     </div>
@@ -2412,8 +2382,9 @@
   <div class="modal" style="max-width:520px;padding:24px;">
     <div class="modal-hd">
       <div>
-      <div class="modal-title" style="font-size:17px;display:flex;align-items:center;gap:8px;">
-        <span><re-icon icon="file-text"></re-icon></span> File Leave on Behalf of Student
+        <div class="modal-title" style="font-size:17px;display:flex;align-items:center;gap:8px;">
+          <span><re-icon icon="file-text"></re-icon></span> File Leave on Behalf of Student
+        </div>
       </div>
       <div class="modal-close" onclick="closeModal('m-advisor-file-leave')"><re-icon icon="x" size="18"></re-icon></div>
     </div>
@@ -2582,7 +2553,7 @@
       <button type="button" class="btn-form-ghost" id="btn-odr-cancel" onclick="closeModal('m-od-stage-review')" style="font-size:12.5px;padding:8px 16px;">Cancel</button>
       <button type="button" class="btn-form-del" id="btn-odr-reject" onclick="submitODStageAction('reject')" style="font-size:12.5px;padding:8px 16px;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><re-icon icon="x" size="14"></re-icon> Reject</button>
       <button type="button" class="btn-form-ghost" id="btn-odr-return" onclick="submitODStageAction('return')" style="font-size:12.5px;padding:8px 16px;color:#d97706;border-color:#fde68a;background:#fffbeb;font-weight:700;">↩ Return</button>
-      <button type="button" class="btn-out" id="btn-odr-principal" onclick="submitODStageAction('request-principal')" style="display:none;font-size:12.5px;padding:8px 16px;color:#4f46e5;border-color:#c7d2fe;font-weight:700;"><re-icon icon="building2" size="14"></re-icon> Request Principal</button>
+      <button type="button" class="btn-out" id="btn-odr-principal" onclick="submitODStageAction('request-principal')" style="display:none;font-size:12.5px;padding:8px 16px;color:var(--gD);border-color:var(--g);font-weight:700;"><re-icon icon="building2" size="14"></re-icon> Request Principal</button>
       <button type="button" class="btn-form-pri" id="btn-odr-approve" onclick="submitODStageAction('approve')" style="font-size:12.5px;padding:8px 20px;font-weight:700;background:#16a34a;display:inline-flex;align-items:center;gap:4px;"><re-icon icon="check" size="14"></re-icon> Approve Stage</button>
       <button type="button" class="btn-pri" id="btn-odr-close" onclick="closeModal('m-od-stage-review')" style="display:none;font-size:12.5px;padding:8px 24px;font-weight:700;"><re-icon icon="check" size="14"></re-icon> Close</button>
     </div>

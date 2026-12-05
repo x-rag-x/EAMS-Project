@@ -89,10 +89,11 @@
 
       const modal = document.createElement('div');
       modal.id = 'tt-deploy-modal';
-      modal.className = 'tt-modal-overlay';
+      modal.className = 'modal-bg open';
       modal.setAttribute('role', 'dialog');
       modal.setAttribute('aria-modal', 'true');
       modal.setAttribute('aria-labelledby', 'tt-deploy-title');
+      modal.style.zIndex = '10500';
 
       modal.innerHTML = `
         <div class="tt-modal-container" style="max-width: 620px; border-radius: var(--tt-radius-lg, 12px); overflow: hidden; background: #ffffff; box-shadow: 0 20px 40px rgba(0,0,0,0.2);">
@@ -137,6 +138,14 @@
 
       document.body.appendChild(modal);
       this.modalEl = modal;
+      this._canDismiss = false;
+      this._onKeyDown = (e) => {
+        if (e.key === 'Escape' && this._canDismiss) this.close();
+      };
+      document.addEventListener('keydown', this._onKeyDown);
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal && this._canDismiss) this.close();
+      });
 
       document.getElementById('tt-deploy-close-btn').addEventListener('click', () => {
         this.close();
@@ -251,6 +260,7 @@
 
     _finalize(run) {
       if (this.timerInterval) clearInterval(this.timerInterval);
+      this._canDismiss = true;
       const closeBtn = document.getElementById('tt-deploy-close-btn');
       if (closeBtn) closeBtn.style.display = 'inline-block';
 
@@ -262,6 +272,10 @@
     close() {
       if (this.timerInterval) clearInterval(this.timerInterval);
       if (this.pollInterval) clearTimeout(this.pollInterval);
+      if (this._onKeyDown) {
+        document.removeEventListener('keydown', this._onKeyDown);
+        this._onKeyDown = null;
+      }
       if (this.modalEl) this.modalEl.remove();
       this.modalEl = null;
     }

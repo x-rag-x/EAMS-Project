@@ -12,7 +12,7 @@ const audience = require('./audience');
 
 // Tests set `always` so notices are raised without a live connection.
 const options = { always: false };
-const ROLE_KEYS = { admin: 'adm', hod: 'hod', teacher: 'fac', student: 'stu', coordinator: 'tt', principal: 'prin', system: 'sys' };
+const ROLE_KEYS = { sudo: 'sudo', sudoadmin: 'sudo', admin: 'adm', hod: 'hod', teacher: 'fac', staff: 'fac', student: 'stu', coordinator: 'tt', principal: 'prin', system: 'sys' };
 
 const connected = () => options.always || mongoose.connection.readyState === 1;
 
@@ -25,7 +25,18 @@ function recipientsOf(doc, reason) {
   return [];
 }
 
-function actorOf(doc) {
+function actorOf(doc, opts = {}) {
+  if (opts.actor && typeof opts.actor === 'object') {
+    const role = String(opts.actor.roleKey || doc.fromRole || 'system').toLowerCase();
+    const id = opts.actor.id || opts.actor._id || opts.actor.roleId || null;
+    const model = opts.actor.model || (id ? (opts.actor.role === 'student' ? 'Student' : 'Teacher') : 'System');
+    return {
+      id: id ? String(id) : null,
+      model,
+      name: opts.actor.name || doc.from || 'Muster',
+      roleKey: ROLE_KEYS[role] || opts.actor.roleKey || 'sys'
+    };
+  }
   const role = String(doc.fromRole || 'system').toLowerCase();
   return { id: null, model: 'System', name: doc.from || 'Muster', roleKey: ROLE_KEYS[role] || 'sys' };
 }
@@ -39,7 +50,7 @@ async function raise(type, doc, opts = {}) {
   const to = opts.to || recipientsOf(doc, opts.reason || 'chosen');
   const params = Object.assign({ name: doc.from }, opts.detail === false ? {} : { detail: doc.message }, opts.params);
   return notifyService.notify(type, {
-    actor: actorOf(doc),
+    actor: actorOf(doc, opts),
     subject: opts.subject,
     params,
     to,

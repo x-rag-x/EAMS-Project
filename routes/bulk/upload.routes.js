@@ -123,7 +123,7 @@ router.post(
           ip: req.ip,
           sessionId: req.user.sessionId
         }).catch(err => {
-          console.error('[Async runStageJob Uncaught]:', err);
+          console.error('[Async runStageJob Failed]:', err?.message || err);
         });
       });
     } catch (err) {
@@ -165,7 +165,7 @@ router.post('/batches/:id/retry', authMiddleware, validate(S['POST /batches/:id/
         : runStageJob(batch._id, req.user, meta);
 
       jobPromise.catch(err => {
-        console.error(`[Async retry ${jobKind} job Uncaught]:`, err);
+        console.error(`[Async retry ${jobKind} job Failed]:`, err?.message || err);
       });
     });
   } catch (err) {

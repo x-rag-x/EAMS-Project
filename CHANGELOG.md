@@ -1,3 +1,56 @@
+## 🔹 `v3.1` — 05 December 2026 *(Bug Fixes & Improvements)*
+
+This update covers bug fixes, UI/UX refinements, modal & popup hardening, count synchronization, and security fixes following `v3.0.0`.
+
+### **Modals, Popups & Core Frontend**
+- **Smart Backdrop Guard & Form Drafts**: Prevented accidental outside backdrop closes on form modals and confirm/prompt dialogs with a shake feedback cue (keeping read-only viewers dismissible), unified `Escape` closing across overlays, and added scoped `sessionStorage` form draft persistence with a *Discard draft* bar.
+- **Modal Reopening & Close Controls**: Fixed reopen/hide display state syncing, `Escape`/backdrop dismissal, and missing `×`/`Cancel` buttons across Rooms, Smart Board, System Logs, Controller, Selector (*Request Access*), Teacher (*Change Password*, *File Leave*), Student (*Change Password*, *Rep Headcount*), Control (*User Edit/Delete/Recycle*), Settings (*Reset Defaults*), and Device Dispute modals (plus submit double-click locks).
+- **Async Confirm & Prompt Popups**: Awaited `showConfirm()` and `showPrompt()` across Manage, Student, Teacher, Control, and Timetable (History, Share, Approvals, Scratchpad) so actions wait for confirmation before running.
+- **Cross-Script Core Helpers & Globals**: Removed duplicate shadowing of `api()`, `apiCall()`, `openModal()`, `showToast()`, and `doLogout()` in Admin, Rooms, and Logs, exposed shared Teacher/Timetable globals on `window`, added missing `<re-icon>` SVG icons (`git-merge`, `tool`, `check-square`, `link`), and guarded `JSON.parse` / `window.archiveInit` calls.
+- **Viewport, Toast & Brand CSS**: Added `max-height` scroll limits on `.modal-box` in Control, Controller, and Selector for `1366×720` screens, removed legacy duplicate `.toast` CSS overrides in Teacher, Student, Settings, and Timetable, and switched remaining indigo/blue UI buttons to Muster green.
+- **Clean URLs & Dead Code Removal**: Added clean `/signin`, `/board`, and `/maintenance` routes, removed the unused Responsibilities page/API/schema, and deleted 4 unused legacy files under `public/js/pages/timetable/`.
+
+### **Bulk Page**
+- **Spreadsheet Upload Parsing**: Added `ExcelJS` fallback for unresolved shared-string `.xlsx` headers, made student `Residency` and `AdmissionType` optional (`dayscholar` / `Regular`), and stopped `Section` aliases from overwriting `Class`.
+- **Composer Drag & Drop**: Enabled dropping `.xlsx`/`.csv` files directly onto the message composer area and disabled browser autofill across bulk inputs.
+- **Rows Popup & Smooth Rendering**: Converted the right-side rows pane into a centered Edit Student–style popup with a blurred backdrop, and switched DOM updates to `morphdom` with row-scoped keys to stop page blinking and stale values on *Approve & next*.
+- **Background Email Dispatch**: Moved credential email sending out of *Approve all remaining* into background dispatch with mail timeouts, fixing `Failed to fetch` errors on large uploads.
+- **Sudo & Staff Notifications**: Stopped Sudo self-notifications on direct imports/reviews, restricted Sudo notices to active Sudo Admins only, and batched multi-recipient teacher notices into one event.
+- **Collection Count Sync**: Fixed checkpoint double-counting and missing active teacher updates during bulk commits, and added atomic count-sync guards across delete, restore, archive, and wipe operations.
+
+### **Admin Page & Executive Roles**
+- **Students Tab Filters & Toolbar**: Fixed Department and Class filters not loading, replaced native selects with custom pill dropdowns, fixed search/dropdown click styling, and centered the green *Load 25 more* button.
+- **Add Teacher Validation & Display**: Fixed the `firstLogin` validation error when adding a teacher, made Email required, pre-selected a default department, and hid `"— Select —"` placeholders when department is empty.
+- **Legacy Role Modals & Structure Animation**: Fixed 3 unclosed legacy role modals trapping the initial Bootstrap wizard, removed dead legacy Admin/Control profile functions, and stopped staggered row animations from replaying on Department Structure search/filter updates.
+- **Manage Privileges Role Picker**: Redesigned role-selection popups (*HOD*, *Secondary HOD*, *TTC*, *Secondary TTC*, *Super Admin*) with a live preview banner and clear two-line `dbToast` feedback.
+- **HOD Picker Experience Sorting**: Sorted *HOD* and *Secondary HOD* pickers to show higher-experience staff first and Super/Sudo Admins last.
+- **Manage Advisors Popup**: Converted *Manage Advisors* from a right-sided drawer into a centered batch-grouped popup matching *Manage Privileges*, with a shimmer loading skeleton.
+- **Department Role History**: Added `RoleHistory` tracking with assignment and audit-log backfill so *Recent Department History* updates immediately on role changes, grants, and bulk toggles.
+
+### **Portals & Timetable**
+- **Control Page Cleanup**: Completely removed *Attendance Roster* and *Attendance Registry* from the Control page (sidebar, views, forensic drawer, and routes) while keeping them in the Teacher portal.
+- **Teacher Roster & Registry Dropdowns**: Fixed empty Department and Class dropdowns for admins and advisors in Teacher Roster/Registry and upgraded dropdown and control-bar CSS.
+- **Teacher Substitution Inbox**: Wired *Substitution Requests* inbox loading and Accept/Reject actions in Teacher *My Leaves & Substitutions*.
+- **Student Group OD Modal**: Restored the missing Group OD Team Head invite banner and team-member picker modal in the Student portal.
+- **Timetable Overlays & Approvals**: Fixed unstyled Timetable Deploy, Compare, Attendance Inspector, and Scheduled Deploy modals, and fixed hanging Promises and raw `alert()` calls across 10 Approval and Share dialogs.
+- **Manage Edit Day & Year Copies**: Reworked the *Edit Day* modal (`Working`, `Leave`, `Exam`, `Half Day`, per-year `Applies To`, period timelines) and updated calendar saving so each year (`I`–`IV`) keeps its own independent copy.
+- **Manage, Export & Live Attendance Fixes**: Escaped HTML and removed stray icon characters in Manage Exam Hall Summary, fixed Export Center error toasts and un-awaited template saves, and fixed Live Attendance student name fallback (`fullName`) and pending countdown close hint.
+- **Page Skeletons & Pill Toggles**: Added Muster-themed shimmer skeletons across all 6 Manage tabs and *Take Attendance*, and applied the `.exec-sw` sliding pill switcher to Grievances, Approvals Inbox, My Leaves & Substitutions, Control User Grid, and Manage Exam tabs.
+
+### **Security & Sign-In**
+- **Forced Password Change Flow**: Replaced page-specific popups with a shared Bootstrap-style modal, enforced `mustChangePassword` pre-login with single-use `pwChangeToken` and confirmation emails, redirected guarded portals to `/index.html?action=change-password`, and fixed concurrent `401` redirect races.
+- **Production Browser & DevTools Lock**: Blocked native right-click and DevTools shortcuts in production only, added a 2-hour API/WebSocket lockout with a blocked screen on Sign In when DevTools is opened, and restricted pages when third-party extensions are detected.
+- **Complete `Hidden` Portal Mode**: Hardened `Hidden` portal visibility across UI, navigation, redirects, and backend guards (`403`) so hidden portals stay completely hidden for every role including Sudo Admin.
+
+### **Settings, Sidebar & Notifications**
+- **Settings Validation, Mailer & Drive Sync**: Fixed `400` validation errors on *Mailer*, *Drive Sync*, and *Timetable Match Policy* (`allow`/`warn`/`block`), fixed the blank *Mail Delivery Provider* dropdown, removed invalid `'All'` semester type, unified `.form-select` styling, restored missing *Undo* fields, fixed `0`/`NaN` coercion and Security `min`/`max` bounds, and added missing History filter domains.
+- **Controller Needs Attention Banner**: Removed the duplicate `#ctrl-needs-attention-strip` placeholder so the Controller dashboard alert strip renders properly.
+- **Sidebar Tooltip & Avatar Centering**: Added a full-name hover tooltip on the open sidebar account row without changing the one-line layout, and centered the collapsed sidebar avatar icon.
+- **Notifications Animation & Read Sync**: Stopped entry-animation replay on redraws, kept rows visible across tab/category switches, and fixed click-to-read and *Mark all read* state sync so clicked notices stay read and update the sidebar badge.
+
+### `Total 154 Files changed and updated in v3.1`
+
+---
 ## 🔹 `v3.0.0` — 02 December 2026 *(Portal Redesign & Timetable Rework)*
 
 This major update includes portal new frontend redesign concepts, A big upgrade to Timetable portal, improved its features. Bugs and fixes as always, more newer feature concepts to the application. Archive and Vault new feature implementations.
@@ -199,8 +252,7 @@ Complete rework of Bulk page, the pending restructure from `v2.5.0`. Works for c
 - **Checks**: Added `npm run check:sidebar`, `npm run check:routes` and GitHub Actions CI workflow.
 - Removed offline service worker registration in timetable page, which was blocked by CSP and never worked.
 
-### `Total 452 Files changed and updated in v2.7.0`
-### `Last Version: v2.6.0`
+### `Total 573 Files changed and updated in v3.0.0`
 
 ---
 ## 🔹 `v2.6.0` — 21 November 2026 *(Muster Rebranding & Security Hardening)*

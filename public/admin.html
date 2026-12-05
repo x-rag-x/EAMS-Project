@@ -659,10 +659,9 @@
                 <span>Sub-Admin</span>
                 <span id="badge-pending-requests" class="badge" style="display:none;background:#ef4444;color:#fff;font-size:10px;padding:2px 7px;border-radius:10px;margin-left:4px;">0</span>
               </button>
-              <button type="button" class="tab exec-tab-btn" id="rtab-btn-share-notices" data-tab="share-notices" onclick="switchExecutiveTab('share-notices')" style="display:none;">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
-                <span>Share Notices</span>
-                <span id="badge-share-notices" class="badge" style="display:none;background:var(--gD,#1b5e20);color:#fff;font-size:10px;padding:2px 7px;border-radius:10px;margin-left:4px;">0</span>
+              <button type="button" class="tab exec-tab-btn" id="rtab-btn-portal-admins" data-tab="portal-admins" onclick="switchExecutiveTab('portal-admins')" style="display:none;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><path d="M17 11l2 2 4-4"></path></svg>
+                <span>Portal Admins</span>
               </button>
             </div>
 
@@ -792,28 +791,33 @@
             </div>
           </div>
 
-          <!-- 5. TIMETABLE SHARE NOTICES SECTION (Rule SHR-10) -->
-          <div id="role-sec-share-notices" style="display:none;">
-            <div class="card" style="background:#fff;border-radius:14px;border:1px solid var(--bdr);padding:20px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
-                <div>
-                  <div style="font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px;">
-                    <re-icon icon="users" size="18" style="color:var(--pri);"></re-icon> Timetable Share Notices
+          <!-- 5. MANAGE PORTAL ADMINS SECTION -->
+          <div id="role-sec-portal-admins" style="display:none;">
+            <div class="pa-shell-card">
+              <div class="pa-head">
+                <div class="pa-head-left">
+                  <div class="pa-head-icon" aria-hidden="true">
+                    <re-icon icon="user-check" size="20"></re-icon>
                   </div>
-                  <div id="share-notices-scope-note" style="font-size:12px;color:var(--tmu);margin-top:2px;">
-                    Workspace shares held by faculty who do not normally have Timetable access (Rule SHR-10).
+                  <div>
+                    <h2 class="pa-title">Manage Portal Admins</h2>
+                    <p class="pa-sub">Users below can access the Manage portal (/manage). Full &amp; Sudo admins always have access.</p>
                   </div>
                 </div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <button type="button" class="btn-sm btn-out act" id="sn-chip-active" onclick="loadShareNotices('active')">Active</button>
-                  <button type="button" class="btn-sm btn-out" id="sn-chip-expired" onclick="loadShareNotices('expired')">Expired</button>
-                  <button type="button" class="btn-sm btn-out" id="sn-chip-revoked" onclick="loadShareNotices('revoked')">Revoked</button>
-                  <button type="button" class="btn-sm btn-out" id="sn-chip-all" onclick="loadShareNotices('all')">All</button>
-                  <button type="button" class="btn-sm btn-out" onclick="loadShareNotices()"><re-icon icon="refresh-cw" size="13"></re-icon> Refresh</button>
+                <div class="pa-actions">
+                  <select id="pa-dept-filter" class="fc pa-dept-select" aria-label="Filter portal admins by department">
+                    <option value="">All Departments</option>
+                  </select>
+                  <button type="button" class="btn-sm btn-out" id="pa-refresh-btn">
+                    <re-icon icon="refresh-cw" size="13"></re-icon> Refresh
+                  </button>
+                  <button type="button" class="btn-pri" id="pa-add-admin-btn">
+                    <re-icon icon="plus" size="14"></re-icon> Add Admin
+                  </button>
                 </div>
               </div>
-              <div id="roles-share-notices-container">
-                <div style="text-align:center;padding:40px;color:var(--tmu);">Loading share notices…</div>
+              <div id="exec-portal-admins-list" class="pa-list" aria-live="polite">
+                <div class="pa-empty">Loading portal admins…</div>
               </div>
             </div>
           </div>
@@ -2751,8 +2755,8 @@
                 <h3 class="stu-sec-title">LOGIN DETAILS</h3>
                 <div class="gr">
                   <div class="c6">
-                    <label class="lb stu-lbl" for="t-em">Email</label>
-                    <input type="email" class="in stu-inp" id="t-em" placeholder="Email Address"
+                    <label class="lb stu-lbl" for="t-em">Email <em>*</em></label>
+                    <input type="email" class="in stu-inp" id="t-em" placeholder="Email Address" required
                       oninput="onTchEmailInput()" onkeydown="if(event.key===' ')event.preventDefault();" autocomplete="off">
                   </div>
                   <div class="c6">
@@ -3135,7 +3139,7 @@
           <div class="modal-body">
             <div class="fg" style="margin-bottom:14px;">
               <label class="fl">Select Faculty Member to Appoint as Principal *</label>
-              <select id="prin-teacher-select" class="fc" onchange="onPrinTeacherSelectChange(this.value)">
+              <select id="prin-teacher-select" class="fc">
                 <option value="">Select Faculty Member…</option>
               </select>
               <div style="font-size:11px;color:var(--tmu);margin-top:4px;">Institutional Requirement: Only registered Muster faculty staff members can be appointed as College Principal.</div>
@@ -3178,8 +3182,8 @@
             </div>
           </div>
           <div class="form-actions" style="margin-top:16px;">
-            <button class="btn-form-ghost" onclick="closeModalBg('m-assign-principal')">Cancel</button>
-            <button class="btn-form-pri" onclick="submitAssignPrincipal()"><re-icon icon="save" size="14"></re-icon> Appoint as Principal</button>
+            <button type="button" class="btn-form-ghost" onclick="closeModalBg('m-assign-principal')">Cancel</button>
+            <button type="button" class="btn-form-pri" onclick="closeModalBg('m-assign-principal');if(typeof nav==='function')nav('roles');"><re-icon icon="save" size="14"></re-icon> Manage in Role Center</button>
           </div>
         </div>
       </div>
@@ -3194,7 +3198,7 @@
           <div class="modal-body">
             <div class="fg" style="margin-bottom:14px;">
               <label class="fl">Select Department *</label>
-              <select id="hod-dept-select" class="fc" onchange="onHodModalDeptChange(this.value)">
+              <select id="hod-dept-select" class="fc">
                 <option value="">Select Department…</option>
               </select>
             </div>
@@ -3206,8 +3210,8 @@
             </div>
           </div>
           <div class="form-actions" style="margin-top:16px;">
-            <button class="btn-form-ghost" onclick="closeModalBg('m-assign-hod')">Cancel</button>
-            <button class="btn-form-pri" onclick="submitAssignHod()"><re-icon icon="save" size="14"></re-icon> Appoint as HOD</button>
+            <button type="button" class="btn-form-ghost" onclick="closeModalBg('m-assign-hod')">Cancel</button>
+            <button type="button" class="btn-form-pri" onclick="closeModalBg('m-assign-hod');if(typeof nav==='function')nav('roles');"><re-icon icon="save" size="14"></re-icon> Manage in Role Center</button>
           </div>
         </div>
       </div>
@@ -3239,9 +3243,11 @@
             </div>
           </div>
           <div class="form-actions" style="margin-top:16px;">
-            <button class="btn-form-ghost" onclick="closeModalBg('m-grant-subadmin')">Cancel</button>
-            <button class="btn-form-pri" onclick="submitGrantSubAdmin()"><re-icon icon="save" size="14"></re-icon> Save Sub-Admin Rights</button>
+            <button type="button" class="btn-form-ghost" onclick="closeModalBg('m-grant-subadmin')">Cancel</button>
+            <button type="button" class="btn-form-pri" onclick="closeModalBg('m-grant-subadmin');if(typeof nav==='function')nav('roles');"><re-icon icon="save" size="14"></re-icon> Manage in Role Center</button>
           </div>
+        </div>
+      </div>
       <!-- ══ MODAL: SUDO ADMIN INITIAL BOOTSTRAP WIZARD (NON-DISMISSIBLE) ══ -->
       <div class="modal-bg" id="m-bootstrap-wizard" style="display:none;z-index:99999;background:rgba(15,23,42,0.88);backdrop-filter:blur(8px);">
         <div class="modal modal-lg" style="max-width:560px;border:1px solid rgba(255,255,255,0.15);box-shadow:0 25px 50px -12px rgba(0,0,0,0.5);">
@@ -3489,44 +3495,78 @@
     </div><!-- /.dpriv-body -->
   </div>
 
-  <!-- 2. Advisors Drawer (§7.6) -->
+  <!-- 2. Advisors Window Popup (§7.6) -->
   <div id="drawer-backdrop-advisors" class="drawer-backdrop" onclick="closeManageAdvisorsDrawer()"></div>
-  <aside id="drawer-manage-advisors" class="drawer-panel" aria-label="Manage Class Advisors">
-    <div class="drawer-header">
-      <div>
-        <h3 id="dadv-title" class="drawer-title">Class Advisors</h3>
-        <p id="dadv-sub" class="drawer-sub">Assign and manage faculty advisors per class</p>
+  <div id="drawer-manage-advisors" class="privileges-modal-window" role="dialog" aria-modal="true" aria-labelledby="dadv-title" aria-label="Manage Class Advisors">
+    <header class="dpriv-header">
+      <div class="dpriv-header-icon dadv-header-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"></circle><path d="M2 21c0-4 3-6 7-6s7 2 7 6"></path><path d="M16 11a4 4 0 0 0 0-7"></path><path d="M22 21c0-3-2-5-5-5.7"></path></svg>
       </div>
-      <button type="button" class="btn-drawer-close" onclick="closeManageAdvisorsDrawer()" aria-label="Close drawer">
-        <re-icon icon="x" size="18"></re-icon>
+      <div class="dpriv-header-text">
+        <h2 id="dadv-title" class="dpriv-title">Class Advisors</h2>
+        <p id="dadv-sub" class="dpriv-sub">Assign and manage faculty advisors per class</p>
+      </div>
+      <span id="dadv-dept-badge" class="dpriv-dept-badge dadv-dept-badge" style="display:none;"></span>
+      <button type="button" class="dpriv-close-btn" onclick="closeManageAdvisorsDrawer()" aria-label="Close window">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
       </button>
+    </header>
+    <div class="dpriv-body">
+      <div class="dpriv-main">
+        <div id="dadv-classes-list" class="dadv-batch-groups"></div>
+      </div>
     </div>
-    <div class="drawer-body">
-      <div id="dadv-classes-list" class="adv-classes-list"></div>
-    </div>
-  </aside>
+  </div>
 
   <!-- 3. Role Staff Picker Modal (§7.5, §7.8) -->
-  <div id="modal-role-staff-picker" class="modal-bg" style="display:none;" onclick="if(event.target===this)closeStaffPicker()">
-    <div class="modal-box modal-box-md" style="max-width:540px;border-radius:14px;overflow:hidden;background:#fff;box-shadow:0 20px 40px rgba(0,0,0,0.2);">
-      <div class="modal-hd" style="display:flex;justify-content:space-between;align-items:center;padding:16px 20px;border-bottom:1px solid var(--bdr);">
-        <div id="rsp-title" style="font-weight:700;font-size:15px;color:var(--td);">Select Faculty Member</div>
-        <button type="button" class="btn-modal-close" onclick="closeStaffPicker()" style="border:none;background:none;cursor:pointer;color:var(--tmu);">
-          <re-icon icon="x" size="18"></re-icon>
+  <div id="modal-role-staff-picker" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="rsp-title" style="display:none;">
+    <div class="modal-box rsp-modal-box">
+      <header class="rsp-header">
+        <div id="rsp-role-icon" class="rsp-header-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l4 4 5-7 5 7 4-4-2 11H5z"/></svg>
+        </div>
+        <div class="rsp-header-text">
+          <h2 id="rsp-title" class="rsp-title">Choose the Head of Department</h2>
+          <div class="rsp-header-meta">
+            <span id="rsp-role-badge" class="rsp-tier-pill is-primary">Primary · required</span>
+            <span id="rsp-context-label" class="rsp-context-label"></span>
+          </div>
+        </div>
+        <button type="button" id="rsp-close-btn" class="rsp-close-btn" aria-label="Close role selection modal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
-      </div>
-      <div style="padding:14px 20px;border-bottom:1px solid var(--bdr);background:var(--bg2,#f8fafc);">
-        <div style="position:relative;">
-          <input type="text" id="rsp-search-input" class="fc" placeholder="Search by name, employee no, or designation…" style="padding-left:32px;height:36px;font-size:13px;" oninput="filterStaffPickerList()">
-          <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--tmu);"><re-icon icon="search" size="14"></re-icon></span>
+      </header>
+
+      <div class="rsp-search-wrap">
+        <div class="rsp-search-box">
+          <span class="rsp-search-icon" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </span>
+          <input type="text" id="rsp-search-input" class="rsp-search-input" placeholder="Search by name, employee no. or designation" aria-label="Search faculty by name, employee number, or designation" autocomplete="off">
+          <button type="button" id="rsp-search-clear" class="rsp-search-clear" aria-label="Clear search" style="display:none;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
         </div>
       </div>
-      <div id="rsp-staff-list" style="max-height:360px;overflow-y:auto;padding:10px 14px;">
-        <div style="text-align:center;padding:20px;color:var(--tmu);">Loading staff…</div>
+
+      <div id="rsp-staff-list" class="rsp-staff-list" role="radiogroup" aria-labelledby="rsp-title">
+        <div class="rsp-state-empty">Loading eligible faculty members…</div>
       </div>
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;padding:12px 20px;border-top:1px solid var(--bdr);background:#fff;">
-        <button type="button" class="btn-out" onclick="closeStaffPicker()">Cancel</button>
+
+      <div id="rsp-preview-box" class="rsp-preview-box is-empty" aria-live="polite">
+        <div class="rsp-preview-placeholder">Select an eligible faculty member above to preview and assign this role.</div>
       </div>
+
+      <footer class="rsp-footer">
+        <span id="rsp-footer-hint" class="rsp-footer-hint"></span>
+        <div class="rsp-footer-actions">
+          <button type="button" id="rsp-cancel-btn" class="rsp-btn-cancel">Cancel</button>
+          <button type="button" id="rsp-confirm-btn" class="rsp-btn-assign" disabled>
+            <span id="rsp-confirm-label">Assign Role</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+      </footer>
     </div>
   </div>
 
@@ -3671,6 +3711,72 @@
       <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--bdr);">
         <button type="button" class="btn-out" onclick="closeApproveChangesModal()">Cancel</button>
         <button type="button" class="btn-pri" onclick="submitApproveWithChanges()"><re-icon icon="check" size="14"></re-icon> Authorize Adjusted Grant</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. Grant / Edit Manage Portal Admin Modal -->
+  <div id="modal-portal-admin" class="modal-bg" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="pam-title">
+    <div class="modal modal-md" style="max-width:560px;padding:0;overflow:hidden;border-radius:18px;">
+      <div class="modal-hd" style="padding:18px 22px;border-bottom:1px solid var(--br);margin-bottom:0;align-items:center;">
+        <div>
+          <div class="modal-title" id="pam-title" style="font-size:17px;">Grant Manage Portal Access</div>
+          <div class="modal-sub" id="pam-sub">Select a faculty member and choose which Manage portal modules they can access.</div>
+        </div>
+        <button type="button" class="modal-close" id="pam-close-btn" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+      </div>
+
+      <div style="padding:20px 22px;display:flex;flex-direction:column;gap:16px;">
+        <input type="hidden" id="pam-grant-id">
+        <input type="hidden" id="pam-teacher-id">
+
+        <div class="fg" id="pam-teacher-sel-wrap">
+          <label class="fl" for="pam-teacher-select">Select Faculty / Teacher <span style="color:var(--danger);">*</span></label>
+          <select class="fc2" id="pam-teacher-select">
+            <option value="">— Choose Faculty Member —</option>
+          </select>
+        </div>
+
+        <div id="pam-teacher-preview" class="pa-preview-box" style="display:none;">
+          <div class="pa-preview-label">Faculty Details</div>
+          <div class="pa-preview-grid">
+            <div><span class="pa-preview-k">Name:</span> <strong id="pam-prev-name"></strong></div>
+            <div><span class="pa-preview-k">Username:</span> <strong id="pam-prev-user"></strong></div>
+            <div><span class="pa-preview-k">Department:</span> <span id="pam-prev-dept"></span></div>
+            <div><span class="pa-preview-k">Email:</span> <span id="pam-prev-email"></span></div>
+          </div>
+          <div class="pa-preview-note">
+            <re-icon icon="key" size="13"></re-icon>
+            <span>Uses their existing faculty account credentials to log into <code>/manage</code>.</span>
+          </div>
+        </div>
+
+        <div class="fg">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+            <label class="fl" style="margin:0;">Manage Portal Modules <span style="color:var(--danger);">*</span></label>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn-xs btn-out" id="pam-mods-all-btn">Select All</button>
+              <button type="button" class="btn-xs btn-out" id="pam-mods-clear-btn">Clear</button>
+            </div>
+          </div>
+          <div class="pa-mods-grid" id="pam-perms-wrap">
+            <label class="pa-mod-chip is-checked"><input type="checkbox" value="calendar" checked><re-icon icon="calendar" size="14"></re-icon><span>College Days</span></label>
+            <label class="pa-mod-chip is-checked"><input type="checkbox" value="exam" checked><re-icon icon="file-text" size="14"></re-icon><span>Exam Schedule</span></label>
+            <label class="pa-mod-chip is-checked"><input type="checkbox" value="attendance" checked><re-icon icon="check-circle" size="14"></re-icon><span>Exam Attendance</span></label>
+            <label class="pa-mod-chip is-checked"><input type="checkbox" value="subjects" checked><re-icon icon="book" size="14"></re-icon><span>Subjects Manager</span></label>
+            <label class="pa-mod-chip is-checked"><input type="checkbox" value="years" checked><re-icon icon="book-open" size="14"></re-icon><span>Academic Years</span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-ft" style="padding:14px 22px;margin-top:0;border-top:1px solid var(--br);background:var(--gP);">
+        <button type="button" class="btn-out pa-btn-revoke" id="pam-revoke-btn" style="display:none;margin-right:auto;">
+          <re-icon icon="trash2" size="13"></re-icon> Revoke Access
+        </button>
+        <button type="button" class="btn-out" id="pam-cancel-btn">Cancel</button>
+        <button type="button" class="btn-pri" id="pam-save-btn">
+          <re-icon icon="check" size="14"></re-icon> <span id="pam-save-lbl">Grant Access</span>
+        </button>
       </div>
     </div>
   </div>

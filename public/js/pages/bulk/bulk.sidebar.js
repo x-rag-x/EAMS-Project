@@ -42,7 +42,7 @@
     var sub = S.role === 'sudo' || S.role === 'super'
       ? ' · ' + ((b.uploadedBy && b.uploadedBy.name) || '')
       : ' · ' + util.when(b.lastMessageAt || b.createdAt);
-    return '<button class="ch' + (cur ? ' on' : '') + '" type="button" data-act="open-chat" data-id="' + esc(b._id) + '"' + (cur ? ' aria-current="page"' : '') + '>' +
+    return '<button class="ch' + (cur ? ' on' : '') + '" type="button" data-act="open-chat" data-key="ch-' + esc(b._id) + '" data-id="' + esc(b._id) + '"' + (cur ? ' aria-current="page"' : '') + '>' +
       '<span class="tic ' + t.tone + '">' + B.ic(t.icon, 's') + '</span>' +
       '<span class="ch-b"><span class="ch-t">' + esc(b.title || (t.singular + ' import')) + '</span>' +
       '<span class="ch-s"><i class="' + st[1] + '"></i><span>' + esc(st[0]) + '<span class="who2">' + esc(sub) + '</span></span></span></span>' +
@@ -97,7 +97,7 @@
     }
 
     var ph = role === 'sudo' ? 'Search imports, advisors or IDs' : role === 'helper' ? 'Search imports shared with you' : 'Search your imports';
-    h += '<div class="srch">' + B.ic('search', 's') + '<input id="sb-search" type="search" placeholder="' + esc(ph) + '" aria-label="Search imports" data-in="search" value="' + esc(S.q) + '"></div>';
+    h += '<div class="srch">' + B.ic('search', 's') + '<input id="sb-search" type="search" placeholder="' + esc(ph) + '" aria-label="Search imports" data-in="search" value="' + esc(S.q) + '" autocomplete="off" data-lpignore="true" data-form-type="other"></div>';
 
     var all = S.batches || [];
     if (role === 'sudo') {
@@ -126,7 +126,7 @@
         var items = shown.filter(g[2]);
         if (!items.length) return;
         any = true;
-        h += '<div class="' + g[1] + '">' + esc(g[0]) + '</div>';
+        h += '<div class="' + g[1] + '" data-key="grp-' + esc(g[0]) + '">' + esc(g[0]) + '</div>';
         items.forEach(function (b) { h += item(S, b); });
       });
       if (!any) {

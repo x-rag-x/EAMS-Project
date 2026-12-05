@@ -7,19 +7,58 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const cfg = require('../config');
 const M = require('../models');
-const { authMiddleware, getRoleModel, isShadowStatusAdminBlocked, computeSessionPolicy } = require('../middleware/auth');
+const { authMiddleware, getRoleModel, isShadowStatusAdminBlocked, computeSessionPolicy, invalidateUserStatusCache } = require('../middleware/auth');
 const { verifyBoardApiKey } = require('../utils/boardKey');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/auth.schema');
 const { logAction, parseUserAgent, normalizeIp, sanitizeLogField } = require('../utils/logAction');
 const { authLimiter, loginLimiter, loginUsernameLimiter } = require('../utils/rateLimiters');
 const { validatePassword } = require('../utils/passwordValidator');
-const { setPassword } = require('../utils/passwordService');
+const { setPassword, createPwChangeToken, verifyPwChangeToken, consumePwChangeToken } = require('../utils/passwordService');
+const { sendGenericMail } = require('../utils/mailer');
 
 const { reverseGeocode } = require('../utils/reverseGeocode');
 const { getSettings } = require('../utils/settingsCache');
 const { hasSpecial, isAdminUser, resolveAccess } = require('../utils/access');
 const { buildPagesDictionary } = require('../config/pageRegistry');
+
+const LANDING_PAGE_SETTING_MAP = {
+  'selector.html': 'pageSelector',
+  'student.html': 'pageStudents',
+  'teacher.html': 'pageTeachers',
+  'controller.html': 'pageController',
+  'rooms.html': 'pageRooms',
+  'manage.html': 'pageManage',
+  'bulk.html': 'pageBulk',
+  'timetable.html': 'pageTimeTable',
+  'hostel.html': 'pageHostel',
+  'export.html': 'pageExport',
+  'control.html': 'pageControl',
+  'logs.html': 'pageLogs'
+};
+
+function isPageStateHidden(pages, key) {
+  if (!pages || !key) return false;
+  const val = pages[key];
+  return val === false || String(val || '').toLowerCase() === 'hidden';
+}
+
+function resolveSafeLanding({ isAnyAdmin, isBootstrapPending, isDev, access, pages, userRole }) {
+  if (!isDev && isBootstrapPending) return 'index.html';
+  const selectorHidden = isPageStateHidden(pages, 'pageSelector');
+  if (isAnyAdmin && !selectorHidden) return 'selector.html';
+  const accessLanding = access && access.landing ? String(access.landing) : '';
+  const accessKey = LANDING_PAGE_SETTING_MAP[accessLanding];
+  if (accessLanding && accessLanding !== 'selector.html' && !isPageStateHidden(pages, accessKey)) {
+    return accessLanding;
+  }
+  if (isAnyAdmin) return 'admin.html';
+  if (userRole === 'student') {
+    return isPageStateHidden(pages, 'pageStudents') ? 'index.html' : 'student.html';
+  }
+  if (!isPageStateHidden(pages, 'pageTeachers')) return 'teacher.html';
+  return 'index.html';
+}
 
 // ── Unified Sign-In services ──
 const { resolveIdentity } = require('../utils/userResolver');
@@ -446,8 +485,8 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     const [blockResult, shadowUser, teacherDoc, studentDoc, passwordDoc, settingsMap] = await Promise.all([
       isDev ? Promise.resolve({ blocked: false }) : checkBlock(identifier, deviceId, clientDetails.ip),
       M.User.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('username role trackId status failedLogins lockedUntil bootstrapPending').lean().maxTimeMS(4000),
-      M.Teacher.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword isDefaultPassword firstBootAt +passwordChangedAt').lean().maxTimeMS(4000),
-      M.Student.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password fullName name department deptName registerNo rollNo trackId').lean().maxTimeMS(4000),
+      M.Teacher.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword isDefaultPassword firstBootAt email +passwordChangedAt').lean().maxTimeMS(4000),
+      M.Student.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password fullName name department deptName registerNo rollNo trackId mustChangePassword email').lean().maxTimeMS(4000),
       M.Password ? M.Password.findOne({ username: identifier }, null, { sanitizeFilter: true }).lean().maxTimeMS(4000) : Promise.resolve(null),
       getSettings(['security', 'pages', 'advanced', 'maintenance', 'device']),
     ]);
@@ -932,6 +971,73 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       return res.status(403).json({ error: loc.reason || 'Location is required to sign in', code: loc.code });
     }
 
+    // ── Forced Password Change Gate — BEFORE creating any session (sub-millisecond check on already-loaded docs) ──
+    const mustChangeCheckStart = process.hrtime.bigint();
+    const secSettings = settingsMap?.security || {};
+    const isForcePwEnabled = secSettings.forcePasswordChange !== false;
+    const isBootstrapPending = Boolean(userDoc.bootstrapPending || shadowUser.bootstrapPending);
+    let effectiveMustChangePw = Boolean(isForcePwEnabled && userDoc.mustChangePassword);
+    if (isForcePwEnabled && !effectiveMustChangePw && isSudo && secSettings.sudoForcePasswordChangeDays && userDoc.passwordChangedAt) {
+      const pwAgeMs = Date.now() - new Date(userDoc.passwordChangedAt).getTime();
+      const maxAgeMs = Number(secSettings.sudoForcePasswordChangeDays) * 24 * 60 * 60 * 1000;
+      if (pwAgeMs > maxAgeMs) {
+        effectiveMustChangePw = true;
+      }
+    }
+    timer.mark('must_change_check', 'Must Change Password Check', Number(process.hrtime.bigint() - mustChangeCheckStart) / 1e6);
+
+    const userFirstLastName = (userDoc.firstName && userDoc.lastName)
+      ? `${userDoc.firstName} ${userDoc.lastName}`.trim()
+      : (userDoc.fullName || userDoc.name || userDoc.username);
+
+    if (!(!isDev && isBootstrapPending) && effectiveMustChangePw) {
+      const pwChangeToken = createPwChangeToken({
+        _id: shadowUser._id,
+        roleId: userDoc._id,
+        username: userDoc.username,
+        role,
+        trackId: userDoc.trackId || shadowUser.trackId
+      });
+
+      setImmediate(() => {
+        logAction(
+          shadowUser.trackId || userDoc.trackId || shadowUser._id,
+          userFirstLastName,
+          role,
+          'Login Restricted (Password Change Required)',
+          `Sign-in blocked for ${userFirstLastName} (@${userDoc.username}) until temporary password is changed [Device: ${deviceName}]`,
+          'security',
+          'info',
+          clientDetails.ip,
+          '',
+          {
+            module: isSudo ? 'admin' : (role === 'teacher' ? 'teacher' : 'student'),
+            subType: 'auth-force-pw',
+            trackId: userDoc.trackId || shadowUser.trackId,
+            deviceId,
+            deviceInstallId,
+            deviceName
+          }
+        ).catch(() => {});
+      });
+
+      return res.status(403).json({
+        ok: false,
+        requiresPasswordChange: true,
+        mustChangePassword: true,
+        code: 'PASSWORD_CHANGE_REQUIRED',
+        error: 'Password change required: You must change your temporary password before signing in.',
+        pwChangeToken,
+        user: {
+          name: userFirstLastName,
+          username: userDoc.username,
+          role,
+          accessRole: access.tier,
+          hasEmail: Boolean(userDoc.email && String(userDoc.email).includes('@'))
+        }
+      });
+    }
+
     // ── Session and JWT generation ──
     let sessionClass = role === 'student' ? 'student' : 'staff';
     let durationMins = (security.sessionTimeout !== false)
@@ -1159,11 +1265,6 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     timer.mark('db_write', 'Session & User Write (1 Round Trip)', Number(process.hrtime.bigint() - dbWriteStart) / 1e6);
 
     // ── Respond ──
-    const userFirstLastName = (userDoc.firstName && userDoc.lastName)
-      ? `${userDoc.firstName} ${userDoc.lastName}`.trim()
-      : (userDoc.fullName || userDoc.username);
-
-    const isBootstrapPending = Boolean(userDoc.bootstrapPending || shadowUser.bootstrapPending);
     const isAnyAdmin = Boolean(
       access.isAdmin ||
       access.isSudoAdmin ||
@@ -1173,8 +1274,15 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       role === 'admin' ||
       role === 'sudo'
     );
-    const bypassSelector = !isAnyAdmin && (pages.pageSelector === 'disabled' || pages.pageSelector === 'hidden');
-    const finalLanding = (isDev ? false : isBootstrapPending) ? 'index.html' : (isAnyAdmin ? 'selector.html' : access.landing);
+    const bypassSelector = isPageStateHidden(pages, 'pageSelector') || (!isAnyAdmin && pages.pageSelector === 'disabled');
+    const finalLanding = resolveSafeLanding({
+      isAnyAdmin,
+      isBootstrapPending,
+      isDev,
+      access,
+      pages,
+      userRole: role
+    });
     const redirectTo = finalLanding;
     const redirectUrl = `/${finalLanding}`;
 
@@ -1191,17 +1299,6 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
         TTdeptName = ttSpecial.key.trim();
       } else {
         TTdeptName = (userDoc.department || userDoc.deptName || '').trim();
-      }
-    }
-
-    const secSettings = settingsMap?.security || {};
-    const isForcePwEnabled = secSettings.forcePasswordChange !== false;
-    let effectiveMustChangePw = isDev ? false : (isForcePwEnabled && !!userDoc.mustChangePassword);
-    if (!effectiveMustChangePw && isSudo && secSettings.sudoForcePasswordChangeDays && userDoc.passwordChangedAt) {
-      const pwAgeMs = Date.now() - new Date(userDoc.passwordChangedAt).getTime();
-      const maxAgeMs = Number(secSettings.sudoForcePasswordChangeDays) * 24 * 60 * 60 * 1000;
-      if (pwAgeMs > maxAgeMs) {
-        effectiveMustChangePw = true;
       }
     }
 
@@ -1793,8 +1890,15 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
       role === 'admin' ||
       role === 'sudo'
     );
-    const bypassSelector = !isAnyAdmin && (pages.pageSelector === 'disabled' || pages.pageSelector === 'hidden');
-    const finalLanding = isAnyAdmin ? 'selector.html' : access.landing;
+    const bypassSelector = isPageStateHidden(pages, 'pageSelector') || (!isAnyAdmin && pages.pageSelector === 'disabled');
+    const finalLanding = resolveSafeLanding({
+      isAnyAdmin,
+      isBootstrapPending: false,
+      isDev: false,
+      access,
+      pages,
+      userRole: role
+    });
 
     const specialsArr = Array.isArray(userDoc.specials) ? userDoc.specials : [];
     const isHod = access.flags.isHod;
@@ -2093,6 +2197,32 @@ router.post('/refresh', validate(S['POST /refresh']), async (req, res) => {
       return res.status(401).json({ error: 'Account is inactive, locked, or not found', code: 'ACCOUNT_INACTIVE' });
     }
 
+    const secSettings = (await getSettings(['security'])).security || {};
+    if (secSettings.forcePasswordChange !== false && studentDoc.mustChangePassword) {
+      const pwChangeToken = createPwChangeToken({
+        _id: userDoc._id,
+        roleId: studentDoc._id,
+        username: studentDoc.username || userDoc.username,
+        role: 'student',
+        trackId: studentDoc.trackId || userDoc.trackId
+      });
+      return res.status(403).json({
+        ok: false,
+        requiresPasswordChange: true,
+        mustChangePassword: true,
+        code: 'PASSWORD_CHANGE_REQUIRED',
+        error: 'Password change required: You must change your temporary password before signing in.',
+        pwChangeToken,
+        user: {
+          name: studentDoc.fullName || studentDoc.name || '',
+          username: studentDoc.username || userDoc.username,
+          role: 'student',
+          accessRole: 'student',
+          hasEmail: Boolean(studentDoc.email && String(studentDoc.email).includes('@'))
+        }
+      });
+    }
+
     // Refresh lastActivity on session
     loginSession.lastActivity = new Date();
     await loginSession.save();
@@ -2145,6 +2275,29 @@ router.get('/access', authMiddleware, validate(S['GET /access']), asyncHandler(a
   try {
     const userRole = req.user?.role || (req.session?.sessionClass === 'student-device' ? 'student' : 'teacher');
     const access = req.access || resolveAccess(userRole, req.user, { env: cfg.NODE_ENV });
+
+    if (req.user?.mustChangePassword && req.user?.forcePasswordChange !== false) {
+      return res.json({
+        ok: true,
+        mustChangePassword: true,
+        code: 'PASSWORD_CHANGE_REQUIRED',
+        pwChangeToken: createPwChangeToken(req.user),
+        user: {
+          trackId: req.user.trackId,
+          username: req.user.username,
+          name: req.user.name,
+          fullName: req.user.fullName,
+          role: req.user.role,
+          accessRole: access.tier || req.user.role,
+          mustChangePassword: true
+        },
+        accessRole: access.tier || req.user.role,
+        security: {
+          forcePasswordChange: true
+        }
+      });
+    }
+
     const pages = buildPagesDictionary ? buildPagesDictionary(req.user, access) : (access.pages || {});
     // Bulk imports: class advisors in a department where "Class advisors can use Bulk imports" is on,
     // and staff an import is shared with, may open the page. Every bulk route still checks the
@@ -2241,6 +2394,201 @@ router.post('/ping', authMiddleware, validate(S['POST /ping']), async (req, res)
   });
 });
 
+function escapeEmailHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function dispatchPasswordChangedEmail({ user, settingsMap, ip } = {}) {
+  try {
+    if (!user) return false;
+    const toEmail = String(user.email || '').trim();
+    if (!toEmail || !toEmail.includes('@')) return false;
+
+    const mailerCfg = settingsMap?.mailer || {};
+    const isMailEnabled = mailerCfg.enabled !== false && mailerCfg.provider !== 'none';
+    if (!isMailEnabled) return false;
+
+    const instName = String(settingsMap?.institution?.institutionName || '').trim() || 'Muster';
+    const displayName = (user.firstName && user.lastName)
+      ? `${user.firstName} ${user.lastName}`.trim()
+      : (user.fullName || user.name || user.username || 'User');
+    const changedAtStr = new Date().toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      dateStyle: 'medium',
+      timeStyle: 'short'
+    });
+    const subject = `${instName} – Password Changed Confirmation`;
+    const text = [
+      `Hello ${displayName},`,
+      '',
+      `The password for your Muster account (@${user.username}) was successfully updated on ${changedAtStr} IST.`,
+      ip ? `Request IP: ${ip}` : '',
+      '',
+      'You can now sign in with your new password.',
+      'If you did not perform this change, please contact your administrator immediately.'
+    ].filter(Boolean).join('\n');
+
+    const html = `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7f4;margin:0;padding:24px;color:#1a2e1a;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;border:1px solid #a5d6a7;overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#1b5e20,#2e7d32);color:#ffffff;padding:22px 24px;">
+      <h2 style="margin:0;font-size:18px;font-weight:700;">Password Changed Successfully</h2>
+      <p style="margin:4px 0 0;font-size:12.5px;opacity:0.9;">${escapeEmailHtml(instName)} &middot; Muster Security</p>
+    </div>
+    <div style="padding:24px;">
+      <p style="margin:0 0 12px;font-size:14px;">Hello <strong>${escapeEmailHtml(displayName)}</strong>,</p>
+      <p style="margin:0 0 16px;font-size:13.5px;line-height:1.6;color:#385a38;">
+        Your Muster account password for <strong>@${escapeEmailHtml(user.username)}</strong> was changed on <strong>${escapeEmailHtml(changedAtStr)} IST</strong>.
+      </p>
+      ${ip ? `<p style="margin:0 0 16px;font-size:12px;color:#5a7a5a;">Request IP: <code>${escapeEmailHtml(ip)}</code></p>` : ''}
+      <div style="background:#e8f5e9;border:1px solid #a5d6a7;border-radius:10px;padding:12px 14px;font-size:12.5px;color:#1b5e20;">
+        Please sign in again using your new password. If you did not make this change, contact your administrator immediately.
+      </div>
+    </div>
+  </div>
+</body>
+</html>`.trim();
+
+    sendGenericMail({ to: toEmail, subject, text, html }).catch(err => {
+      console.warn('[Auth] Password change confirmation email failed:', err.message);
+    });
+    return true;
+  } catch (err) {
+    console.warn('[Auth] dispatchPasswordChangedEmail error:', err.message);
+    return false;
+  }
+}
+
+async function performPasswordUpdate({
+  roleDoc,
+  role,
+  currentPassword,
+  newPassword,
+  ip,
+  sessionId = '',
+  excludeSessionId = null,
+  userId = null
+}) {
+  const passwordDoc = roleDoc.trackId ? await M.Password.findOne({ trackId: roleDoc.trackId }).lean() : null;
+  const currentHash = passwordDoc?.hash || roleDoc.password;
+  const match = currentHash ? await bcrypt.compare(currentPassword, currentHash) : false;
+  if (!match) {
+    return { ok: false, status: 401, error: 'Current password incorrect' };
+  }
+
+  if (currentPassword === newPassword) {
+    return { ok: false, status: 400, error: 'New Password cannot be same as Current Password' };
+  }
+
+  const settingsMap = await getSettings(['security', 'mailer', 'institution']);
+  const requireStrong = settingsMap?.security?.requireStrongPassword !== false;
+  const validation = validatePassword(newPassword, requireStrong, roleDoc.username);
+  if (!validation.isValid) {
+    return { ok: false, status: 400, error: validation.error };
+  }
+
+  const history = (passwordDoc?.passwordHistory?.length ? passwordDoc.passwordHistory : roleDoc.passwordHistory) || [];
+  for (const prev of history.slice(-5)) {
+    const prevMatch = await bcrypt.compare(newPassword, prev.hash);
+    if (prevMatch) {
+      return { ok: false, status: 400, error: 'You cannot reuse any of your recent 5 passwords.' };
+    }
+  }
+
+  await setPassword(roleDoc, newPassword, {
+    mustChangePassword: false,
+    excludeSessionId,
+    logoutMethod: 'password_change',
+    userId
+  });
+  invalidateUserStatusCache(roleDoc.trackId);
+
+  const emailDispatched = dispatchPasswordChangedEmail({ user: roleDoc, settingsMap, ip });
+
+  await logAction(
+    roleDoc.trackId || userId,
+    roleDoc.fullName || roleDoc.name || roleDoc.username,
+    role || roleDoc.role || 'teacher',
+    'Password Changed',
+    'User changed their password',
+    'security',
+    'info',
+    ip,
+    sessionId,
+    { module: 'system', subType: 'security', trackId: roleDoc.trackId }
+  ).catch(() => {});
+
+  return { ok: true, emailDispatched };
+}
+
+router.post('/force-change-password', validate(S['POST /force-change-password']), authLimiter, async (req, res) => {
+  try {
+    const header = req.headers.authorization || '';
+    const parts = header.split(' ');
+    if (parts.length !== 2 || parts[0] !== 'Bearer') {
+      return res.status(401).json({ error: 'Password change session token is required' });
+    }
+
+    let decoded;
+    try {
+      decoded = verifyPwChangeToken(parts[1]);
+    } catch (tokErr) {
+      return res.status(tokErr.status || 401).json({ error: tokErr.message });
+    }
+
+    const { currentPassword, newPassword } = req.body;
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'Both current password and new password are required' });
+    }
+
+    const model = getRoleModel(decoded.role);
+    if (!model) return res.status(400).json({ error: 'Invalid role model' });
+
+    const [roleDoc, shadowUser] = await Promise.all([
+      model.findOne({ username: decoded.username }, null, { sanitizeFilter: true }).select('+password +passwordHistory'),
+      M.User.findOne({ username: decoded.username }, null, { sanitizeFilter: true }).select('status lockedUntil trackId').lean()
+    ]);
+
+    if (!roleDoc || roleDoc.active === false || isShadowStatusAdminBlocked(shadowUser)) {
+      return res.status(401).json({ error: 'Account is inactive, suspended, or not found.' });
+    }
+
+    const result = await performPasswordUpdate({
+      roleDoc,
+      role: decoded.role,
+      currentPassword,
+      newPassword,
+      ip: req.ip,
+      sessionId: '',
+      excludeSessionId: null,
+      userId: shadowUser?._id || roleDoc._id
+    });
+
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    consumePwChangeToken(decoded.jti, decoded.exp);
+
+    return res.json({
+      ok: true,
+      message: 'Password updated successfully. Please sign in again with your new password.',
+      emailDispatched: result.emailDispatched
+    });
+  } catch (err) {
+    console.error('[Muster Force Password Change Exception]:', err);
+    return res.status(500).json({ error: 'Password updation failed.' });
+  }
+});
+
 router.post('/change-password', authMiddleware, validate(S['POST /change-password']), authLimiter, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body;
@@ -2255,54 +2603,26 @@ router.post('/change-password', authMiddleware, validate(S['POST /change-passwor
     const user = await model.findOne({ username: req.user.username }, null, { sanitizeFilter: true }).select('+password +passwordHistory');
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const passwordDoc = user.trackId ? await M.Password.findOne({ trackId: user.trackId }).lean() : null;
-    const currentHash = passwordDoc?.hash || user.password;
-    const match = currentHash ? await bcrypt.compare(currentPassword, currentHash) : false;
-    if (!match) return res.status(401).json({ error: 'Current password incorrect' });
-    
-    // Verify new password differs from current password
-    if (currentPassword === newPassword) {
-      return res.status(400).json({ error: 'New Password cannot be same as Current Password' });
-    }
-
-    // Validate password strength against security policy
-    const secSettings = await M.Settings.findOne({ key: 'security' });
-    const requireStrong = secSettings?.value?.requireStrongPassword !== false;
-    const validation = validatePassword(newPassword, requireStrong, user.username);
-    if (!validation.isValid) {
-      return res.status(400).json({ error: validation.error });
-    }
-
-    // Prevent reuse of recent passwords from history
-    const history = (passwordDoc?.passwordHistory?.length ? passwordDoc.passwordHistory : user.passwordHistory) || [];
-    for (const prev of history.slice(-5)) {
-      const prevMatch = await bcrypt.compare(newPassword, prev.hash);
-      if (prevMatch) {
-        return res.status(400).json({ error: 'You cannot reuse any of your recent 5 passwords.' });
-      }
-    }
-
-    // Update both role document and M.Password, and terminate all OTHER active LoginSession + LoginHistory sessions (H1, H2)
-    await setPassword(user, newPassword, {
-      mustChangePassword: false,
+    const result = await performPasswordUpdate({
+      roleDoc: user,
+      role: req.user.role,
+      currentPassword,
+      newPassword,
+      ip: req.ip,
+      sessionId: req.user.sessionId,
       excludeSessionId: req.user.sessionId,
-      logoutMethod: 'password_change',
       userId: req.user._id
     });
 
-    await logAction(
-      user.trackId || req.user._id,
-      user.fullName || user.name,
-      user.role,
-      'Password Changed',
-      'User changed their password',
-      'security',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      { module: 'system', subType: 'security', trackId: user.trackId }
-    );
-    res.json({ message: 'Password updated successfully' });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    res.json({
+      ok: true,
+      message: 'Password updated successfully',
+      emailDispatched: result.emailDispatched
+    });
   } catch (err) { res.status(500).json({ error: 'Password updation failed.' }); }
 });
 

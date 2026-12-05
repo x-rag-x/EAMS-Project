@@ -20,6 +20,9 @@ const { getStartOfInstitutionDaySync, getEndOfInstitutionDaySync, nowParts } = r
 // GET /api/settings/public — Public endpoint for pre-auth status & portal availability
 router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (req, res) => {
   try {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.set('Pragma', 'no-cache');
+    res.set('Expires', '0');
     const settingsMap = await getSettings(['pages', 'maintenance', 'institution', 'broadcast', 'security', 'models']);
     const sec = settingsMap.security || DEFAULT_SETTINGS_MAP.security?.value || {};
     const inst = settingsMap.institution || DEFAULT_SETTINGS_MAP.institution?.value || {};
@@ -76,7 +79,7 @@ router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (
 // GET /api/settings/teacher-portal — Authenticated endpoint returning effective teacher portal policies
 router.get('/teacher-portal', authMiddleware, validate(S['GET /teacher-portal']), requireRole('teacher', 'admin', 'hod', 'principal'), async (req, res) => {
   try {
-    const settingsMap = await getSettings(['attendance', 'academic', 'models', 'controller', 'institution', 'teachers', 'security']);
+    const settingsMap = await getSettings(['attendance', 'academic', 'models', 'controller', 'institution', 'teachers', 'security', 'pages']);
     const sec = settingsMap.security || DEFAULT_SETTINGS_MAP.security?.value || {};
     const att = settingsMap.attendance || DEFAULT_SETTINGS_MAP.attendance?.value || {};
     const acad = settingsMap.academic || DEFAULT_SETTINGS_MAP.academic?.value || {};
@@ -84,6 +87,7 @@ router.get('/teacher-portal', authMiddleware, validate(S['GET /teacher-portal'])
     const ctrl = settingsMap.controller || DEFAULT_SETTINGS_MAP.controller?.value || {};
     const inst = settingsMap.institution || DEFAULT_SETTINGS_MAP.institution?.value || {};
     const tea = settingsMap.teachers || DEFAULT_SETTINGS_MAP.teachers?.value || {};
+    const pages = settingsMap.pages || DEFAULT_SETTINGS_MAP.pages?.value || {};
 
     const minAttendance = Number(ctrl.defaulterPct ?? acad.minAttendance ?? 75);
     const lowAttendance = Array.isArray(ctrl.condonationBandPct) ? Number(ctrl.condonationBandPct[0]) : Number(acad.lowAttendanceThreshold ?? 65);
@@ -127,6 +131,7 @@ router.get('/teacher-portal', authMiddleware, validate(S['GET /teacher-portal'])
         low: lowAttendance,
         condonationBand: condonationBand
       },
+      pages: pages,
       academic: {
         minAttendance: minAttendance,
         lowAttendanceThreshold: lowAttendance

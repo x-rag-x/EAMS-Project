@@ -67,28 +67,24 @@
             <span class="msb-ico"><re-icon icon="grid"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Overview</span></span>
           </button>
-          <button class="sb-item msb-item" data-page="settings" onclick="nav('settings')" type="button">
-            <span class="msb-ico"><re-icon icon="settings"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Settings</span></span>
-          </button>
         </div>
         <div class="msb-sec"><span class="msb-sec-text">Academic</span><span class="msb-sec-line" aria-hidden="true"></span></div>
         <div class="msb-group">
-          <button class="sb-item msb-item" data-page="years" onclick="nav('years')" type="button">
-            <span class="msb-ico"><re-icon icon="book-open"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Years</span></span>
+          <button class="sb-item msb-item" data-page="calendar" onclick="nav('calendar')" type="button">
+            <span class="msb-ico"><re-icon icon="calendar"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">College Days</span></span>
+          </button>
+          <button class="sb-item msb-item" id="nav-exams" data-page="exam" onclick="nav('exam')" type="button">
+            <span class="msb-ico"><re-icon icon="file-text"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Exam</span></span>
           </button>
           <button class="sb-item msb-item" data-page="subjects" onclick="nav('subjects')" type="button">
             <span class="msb-ico"><re-icon icon="book"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Subjects Manager</span></span>
           </button>
-          <button class="sb-item msb-item" data-page="calendar" onclick="nav('calendar')" type="button">
-            <span class="msb-ico"><re-icon icon="calendar"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">College Days</span></span>
-          </button>
-          <button class="sb-item msb-item" data-page="exam" onclick="nav('exam')" type="button">
-            <span class="msb-ico"><re-icon icon="file-text"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Exam</span></span>
+          <button class="sb-item msb-item" data-page="years" onclick="nav('years')" type="button">
+            <span class="msb-ico"><re-icon icon="book-open"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Years</span></span>
           </button>
         </div>
         </div>
@@ -162,9 +158,7 @@
             <div style="font-size:12.5px;font-weight:700;color:var(--tmu);">Fri</div><div style="font-size:12.5px;font-weight:700;color:#b45309;">Sat</div>
             <div style="font-size:12.5px;font-weight:700;color:#dc2626;">Sun</div>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:7px;" id="ov-cal-grid">
-            <div style="grid-column:span 7;text-align:center;padding:16px;color:var(--tdi);font-size:14px;">Loading… This may take few seconds.</div>
-          </div>
+          <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:7px;" id="ov-cal-grid" aria-busy="true"></div>
         </div>
       </div>
 
@@ -175,9 +169,7 @@
             <div class="card-title"><re-icon icon="clipboard-list"></re-icon> Upcoming Exams</div>
             <button class="btn-out btn-xs" onclick="nav('exam')">View All</button>
           </div>
-          <div id="ov-exams-list" style="max-height:360px;overflow-y:auto;">
-            <div style="text-align:center;padding:24px;color:var(--tdi);font-size:12px;">Loading…</div>
-          </div>
+          <div id="ov-exams-list" style="max-height:360px;overflow-y:auto;" aria-busy="true"></div>
         </div>
       </div>
     </div>
@@ -192,8 +184,8 @@
       </div>
       <div class="page-actions">
         <button class="btn-pri btn-sm" onclick="deleteCalendarMonth()" id="delete-month-btn" title="Delete all saved days for this month from database"><re-icon icon="trash2" size="14"></re-icon> Delete Month (DB)</button>
-        <button class="btn-out btn-sm" onclick="clearCalendarDraft()" id="clear-draft-btn" style="display:none;"><re-icon icon="trash2" size="14"></re-icon> ️ Clear Draft</button>
-        <button class="btn-pri" onclick="generateMonthDefaults()"><re-icon icon="settings" size="14"></re-icon> ️ Auto-Fill</button>
+        <button class="btn-out btn-sm" onclick="clearCalendarDraft()" id="clear-draft-btn" style="display:none;"><re-icon icon="trash2" size="14"></re-icon> Clear Draft</button>
+        <button class="btn-pri" onclick="generateMonthDefaults()"><re-icon icon="settings" size="14"></re-icon> Auto-Fill</button>
         <button class="btn-out" onclick="loadCalendar()"><re-icon icon="refresh" size="14"></re-icon> Sync DB</button>
       </div>
     </div>
@@ -267,9 +259,7 @@
           <div style="font-size:14px;font-weight:700;color:var(--tmu);">Fri</div><div style="font-size:14px;font-weight:700;color:#b45309;">Sat</div>
           <div style="font-size:14px;font-weight:700;color:#dc2626;">Sun</div>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:7px;" id="cal-grid">
-          <div style="grid-column:span 7;text-align:center;padding:20px;color:var(--tdi);font-size:16px;">Loading… This may take few seconds.</div>
-        </div>
+        <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:7px;" id="cal-grid" aria-busy="true"></div>
       </div>
       <div class="page-actions" style="padding:0 16px 14px;">
           <button class="btn-pri" onclick="saveCalendarMonth(false)"><re-icon icon="file-text" size="14"></re-icon> Save Draft</button>
@@ -288,9 +278,10 @@
       </div>
     </div>
 
-    <div class="tab-bar">
-      <button class="tab-btn act" id="est-dates-btn"  onclick="examSubTab('dates')"><re-icon icon="clipboard-list" size="14"></re-icon> Exam Dates</button>
-      <button class="tab-btn"     id="est-att-btn"    onclick="examSubTab('attendance')"><re-icon icon="check-circle" size="14"></re-icon> Exam Attendance</button>
+    <div class="sw exec-sw tab-bar" id="exam-tabs-bar" role="tablist" aria-label="Exam sections">
+      <i class="ind exec-tab-ind" id="exam-tab-ind" aria-hidden="true"></i>
+      <button type="button" role="tab" class="tab exec-tab-btn tab-btn act" id="est-dates-btn" onclick="examSubTab('dates')"><re-icon icon="clipboard-list" size="18"></re-icon> <span>Exam Dates</span></button>
+      <button type="button" role="tab" class="tab exec-tab-btn tab-btn"     id="est-att-btn"   onclick="examSubTab('attendance')"><re-icon icon="check-circle" size="18"></re-icon> <span>Exam Attendance</span></button>
     </div>
 
     
@@ -342,7 +333,7 @@
         <div class="tw">
           <table class="tbl">
             <thead><tr><th>#</th><th>Title</th><th>Type</th><th>Sem</th><th>Dept</th><th>Start</th><th>End</th><th>Timing</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody id="exams-tbody"><tr><td colspan="10" style="text-align:center;color:var(--tdi);padding:24px;">Loading…</td></tr></tbody>
+            <tbody id="exams-tbody" aria-busy="true"></tbody>
           </table>
         </div>
       </div>
@@ -375,9 +366,7 @@
             <div class="card-hd" style="padding-bottom:8px;"><div class="card-title"><re-icon icon="building2"></re-icon> Step 2 — Depts in Your Hall</div></div>
             <div class="card-body-p" style="padding-top:6px;">
               <div style="font-size:11px;color:var(--tmu);margin-bottom:8px;">Select all departments whose students are in your hall.</div>
-              <div id="ea-dept-wrap" style="display:flex;flex-wrap:wrap;gap:7px;">
-                <div style="color:var(--tdi);font-size:11.5px;">Loading…</div>
-              </div>
+              <div id="ea-dept-wrap" style="display:flex;flex-wrap:wrap;gap:7px;" aria-busy="true"></div>
             </div>
           </div>
           <div class="card">
@@ -468,9 +457,7 @@
           <button class="btn-out btn-sm" onclick="loadYears()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
         </div>
       </div>
-      <div id="current-year-display" style="padding:14px 16px;">
-        <div style="text-align:center;color:var(--tdi);padding:20px;font-size:16px;">Loading… This may take few seconds.</div>
-      </div>
+      <div id="current-year-display" style="padding:14px 16px;" aria-busy="true"></div>
     </div>
 
     
@@ -491,7 +478,7 @@
       <div class="tw">
         <table class="tbl">
           <thead><tr><th>Code</th><th>Regulation Name</th><th>Effective Year</th><th>Min Att %</th><th>Default Status</th><th>Actions</th></tr></thead>
-          <tbody id="regulations-tbody"><tr><td colspan="6" style="text-align:center;color:var(--tdi);padding:18px;">Loading regulations…</td></tr></tbody>
+          <tbody id="regulations-tbody" aria-busy="true"></tbody>
         </table>
       </div>
     </div>
@@ -504,7 +491,7 @@
       <div class="tw">
         <table class="tbl">
           <thead><tr><th>Academic Year</th><th>Batches</th><th>Current</th><th>Created By</th><th>Created At</th><th>Actions</th></tr></thead>
-          <tbody id="years-tbody"><tr><td colspan="6" style="text-align:center;color:var(--tdi);padding:24px;">Loading…</td></tr></tbody>
+          <tbody id="years-tbody" aria-busy="true"></tbody>
         </table>
       </div>
     </div>
@@ -573,81 +560,201 @@
       </div>
     </div>
   </div>
-
-  
-  <div class="pg" id="pg-settings">
-    <div class="page-hd">
-      <div>
-        <div class="page-title"><re-icon icon="settings"></re-icon> Settings</div>
-        <div class="page-sub">Manage users who can access this portal.</div>
-      </div>
-    </div>
-
-    <div class="card" style="max-width:760px;">
-      <div class="card-hd">
-        <div class="card-title"><re-icon icon="user"></re-icon> Manage Portal Admins</div>
-        <button class="btn-pri" onclick="openAdminModal(null)">+ Add Admin</button>
-      </div>
-      <div style="font-size:11.5px;color:var(--tmu);padding:0 16px 12px;border-bottom:1px solid var(--brl);">Users below can log in to the Manage portal. Full admins always have access.</div>
-      <div id="manage-admins-list" style="padding:14px 16px;">
-        <div style="text-align:center;color:var(--tdi);padding:20px;font-size:16px;">Loading… This may take few seconds.</div>
-      </div>
-    </div>
-  </div>
 </div>
 </div>
 
-<div class="modal-bg" id="day-modal-bg" onclick="if(event.target===this)closeModal('day-modal-bg')">
-  <div class="modal">
-    <div class="modal-hd">
+<div class="modal-bg" id="day-modal-bg">
+  <div class="modal dm-modal">
+    <div class="modal-hd dm-hd">
       <div>
-        <div class="modal-title" id="dm-title">Edit Day</div>
-        <div class="modal-sub" id="dm-sub">Set status, timing, and year-specific rules</div>
+        <div class="modal-title dm-title" id="dm-title">Edit Day</div>
+        <div class="modal-sub dm-sub" id="dm-sub">2026-12-01</div>
       </div>
-      <div class="modal-close" onclick="closeModal('day-modal-bg')"><re-icon icon="x" size="18"></re-icon></div>
+      <button type="button" class="modal-close dm-close" id="dm-close-btn" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     <input type="hidden" id="dm-date">
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--brl);margin-bottom:12px;">
-      <div>
-        <div style="font-size:13px;font-weight:700;color:var(--td);">Working Day?</div>
-        <div style="font-size:10.5px;color:var(--tmu);margin-top:2px;">Turn off for leaves</div>
+
+    <div class="dm-section">
+      <div class="dm-sec-label">Day Type</div>
+      <div class="dm-type-grid" role="radiogroup" aria-label="Day Type">
+        <button type="button" class="dm-type-card is-working sel" id="dt-working" data-day-type="working" role="radio" aria-checked="true">
+          <span class="dm-type-ic"><re-icon icon="book-open" size="17"></re-icon></span>
+          <span class="dm-type-copy">
+            <span class="dm-type-name">Working</span>
+            <span class="dm-type-desc">Classes as usual</span>
+          </span>
+        </button>
+        <button type="button" class="dm-type-card is-leave" id="dt-leave" data-day-type="leave" role="radio" aria-checked="false">
+          <span class="dm-type-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          </span>
+          <span class="dm-type-copy">
+            <span class="dm-type-name">Leave</span>
+            <span class="dm-type-desc">No classes</span>
+          </span>
+        </button>
+        <button type="button" class="dm-type-card is-exam" id="dt-exam" data-day-type="exam" role="radio" aria-checked="false">
+          <span class="dm-type-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
+          </span>
+          <span class="dm-type-copy">
+            <span class="dm-type-name">Exam</span>
+            <span class="dm-type-desc">Exam window</span>
+          </span>
+        </button>
+        <button type="button" class="dm-type-card is-half-day" id="dt-half-day" data-day-type="half-day" role="radio" aria-checked="false">
+          <span class="dm-type-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span class="dm-type-copy">
+            <span class="dm-type-name">Half Day</span>
+            <span class="dm-type-desc">Ends at lunch</span>
+          </span>
+        </button>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;cursor:pointer;" onclick="toggleDmWorking()">
-        <div class="toggle-track on" id="dm-toggle"><div class="toggle-thumb"></div></div>
-        <span style="font-size:12.5px;font-weight:600;color:var(--td);" id="dm-toggle-label">Yes</span>
+    </div>
+
+    <div class="dm-section">
+      <div class="dm-sec-label">Applies To</div>
+      <div class="dm-years-row" id="dm-years-wrap">
+        <label class="dm-yr-pill checked" id="dm-yr-all">
+          <input type="checkbox" class="dm-yr-input" id="dm-year-all" checked>
+          <span class="dm-yr-chk" aria-hidden="true"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></span>
+          <span>All years</span>
+        </label>
+        <label class="dm-yr-pill" data-year="I">
+          <input type="checkbox" class="dm-yr-input dm-yr-cb" value="I">
+          <span class="dm-yr-chk" aria-hidden="true"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></span>
+          <span>Year I</span>
+          <span class="dm-set-tag" data-year-set="I">Set 1</span>
+        </label>
+        <label class="dm-yr-pill" data-year="II">
+          <input type="checkbox" class="dm-yr-input dm-yr-cb" value="II">
+          <span class="dm-yr-chk" aria-hidden="true"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></span>
+          <span>Year II</span>
+          <span class="dm-set-tag" data-year-set="II">Set 2</span>
+        </label>
+        <label class="dm-yr-pill" data-year="III">
+          <input type="checkbox" class="dm-yr-input dm-yr-cb" value="III">
+          <span class="dm-yr-chk" aria-hidden="true"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></span>
+          <span>Year III</span>
+          <span class="dm-set-tag" data-year-set="III">Set 2</span>
+        </label>
+        <label class="dm-yr-pill" data-year="IV">
+          <input type="checkbox" class="dm-yr-input dm-yr-cb" value="IV">
+          <span class="dm-yr-chk" aria-hidden="true"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></span>
+          <span>Year IV</span>
+          <span class="dm-set-tag" data-year-set="IV">Set 1</span>
+        </label>
       </div>
     </div>
-    <div style="margin-bottom:12px;">
-      <div class="fl" style="margin-bottom:7px;">Day Type</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:20px;">
-        <div class="dt-pill sel"    id="dt-working"  onclick="selDayType('working')"><re-icon icon="book-open"></re-icon> Working</div>
-        <div class="dt-pill lv"     id="dt-leave"    onclick="selDayType('leave')"><re-icon icon="book-open"></re-icon> Leave</div>
-        <div class="dt-pill ex"     id="dt-exam"     onclick="selDayType('exam')"><re-icon icon="file-text"></re-icon> Exam</div>
-        <div class="dt-pill hf"     id="dt-half-day" onclick="selDayType('half-day')"><span class="status-dot purple"></span> Half Day</div>
+
+    <div class="dm-section">
+      <div class="dm-sec-head">
+        <span class="dm-sec-label">Timing</span>
+        <span class="dm-sec-hint" id="dm-timing-hint">From each year's timing set</span>
       </div>
-    </div>
-    <div class="fgrid fg2" style="margin-bottom:12px;">
-      <div class="fg"><label class="fl">Start Time</label><input type="time" class="fc2" id="dm-start" value="08:30"></div>
-      <div class="fg"><label class="fl">End Time</label><input type="time" class="fc2" id="dm-end" value="16:30"></div>
-    </div>
-    <div style="margin-bottom:12px;">
-      <div class="fl" style="margin-bottom:7px;">Applies To</div>
-      <div style="display:flex;gap:7px;flex-wrap:wrap;" id="dm-years-wrap">
-        <label class="dept-cb-wrap" id="dm-yr-all"><input type="checkbox" id="dm-year-all" onchange="toggleAllYrs(this)"> All Years</label>
-        <label class="dept-cb-wrap"><input type="checkbox" class="dm-yr-cb" value="I"> Year I</label>
-        <label class="dept-cb-wrap"><input type="checkbox" class="dm-yr-cb" value="II"> Year II</label>
-        <label class="dept-cb-wrap"><input type="checkbox" class="dm-yr-cb" value="III"> Year III</label>
-        <label class="dept-cb-wrap"><input type="checkbox" class="dm-yr-cb" value="IV"> Year IV</label>
+
+      <div id="dm-timing-working" class="dm-timing-panel">
+        <div class="dm-working-bar">
+          <div class="dm-working-summary">
+            <re-icon icon="clock" size="15"></re-icon>
+            <strong id="dm-working-range">08:30 – 16:30</strong>
+            <span id="dm-working-meta">9 periods · 45 min each</span>
+          </div>
+          <button type="button" class="dm-custom-toggle" id="dm-custom-hours-btn">Custom hours</button>
+        </div>
+        <div class="dm-custom-hours-row" id="dm-custom-hours-row" style="display:none;">
+          <div class="dm-time-field">
+            <label class="dm-field-lbl" for="dm-work-start">Start</label>
+            <div class="dm-time-box">
+              <input type="time" class="dm-time-input" id="dm-work-start" value="08:30">
+            </div>
+          </div>
+          <div class="dm-time-field">
+            <label class="dm-field-lbl" for="dm-work-end">End</label>
+            <div class="dm-time-box">
+              <input type="time" class="dm-time-input" id="dm-work-end" value="16:30">
+            </div>
+          </div>
+          <button type="button" class="dm-reset-hours-btn" id="dm-reset-hours-btn">Use timing set</button>
+        </div>
       </div>
+
+      <div id="dm-timing-leave" class="dm-timing-panel" style="display:none;">
+        <div class="dm-leave-banner">
+          <div class="dm-leave-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          </div>
+          <div class="dm-leave-title">No classes this day</div>
+          <div class="dm-leave-sub" id="dm-leave-sub">Timetable and attendance are off for the years below.</div>
+        </div>
+      </div>
+
+      <div id="dm-timing-exam" class="dm-timing-panel" style="display:none;">
+        <div class="dm-session-pills" id="dm-exam-sessions">
+          <button type="button" class="dm-pill-btn" data-session="full">Full day</button>
+          <button type="button" class="dm-pill-btn act" data-session="forenoon">Forenoon</button>
+          <button type="button" class="dm-pill-btn" data-session="afternoon">Afternoon</button>
+          <button type="button" class="dm-pill-btn" data-session="custom">Custom</button>
+        </div>
+        <div class="dm-time-row">
+          <div class="dm-time-field">
+            <label class="dm-field-lbl" for="dm-start">Start</label>
+            <div class="dm-time-box">
+              <input type="time" class="dm-time-input" id="dm-start" value="09:30">
+            </div>
+          </div>
+          <div class="dm-time-field">
+            <label class="dm-field-lbl" for="dm-end">End</label>
+            <div class="dm-time-box">
+              <input type="time" class="dm-time-input" id="dm-end" value="12:30">
+            </div>
+          </div>
+          <div class="dm-dur-pill" id="dm-exam-dur">3 h</div>
+        </div>
+      </div>
+
+      <div id="dm-timing-half-day" class="dm-timing-panel" style="display:none;">
+        <div class="dm-time-row dm-time-row--locked">
+          <div class="dm-time-field">
+            <span class="dm-field-lbl">Starts</span>
+            <div class="dm-locked-box">
+              <span id="dm-hd-start-val">08:30 AM</span>
+              <re-icon icon="lock" size="14"></re-icon>
+            </div>
+          </div>
+          <div class="dm-time-field">
+            <span class="dm-field-lbl">Ends</span>
+            <div class="dm-locked-box">
+              <span>At lunch</span>
+              <re-icon icon="lock" size="14"></re-icon>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="dm-timelines" class="dm-timelines"></div>
     </div>
-    <div class="fg" style="margin-bottom:14px;">
-      <label class="fl">Notes</label>
-      <input type="text" class="fc2" id="dm-notes" placeholder="e.g. Pongal Holiday, Internal 1…">
+
+    <div class="dm-section">
+      <div class="dm-sec-label">Notes</div>
+      <div class="dm-note-chips" id="dm-note-chips" style="display:none;"></div>
+      <input type="text" class="dm-notes-input" id="dm-notes" placeholder="Add a note for staff (optional)">
     </div>
-    <div class="banner-yellow" id="dm-exam-warn" style="margin-bottom:12px;display:none;"><re-icon icon="file-text"></re-icon> Marked as <strong>Exam Day</strong>. Consider adding an Exam record under the Exam tab for hall attendance.</div>
-    <div class="form-actions">
-      <button class="btn-form-ghost" onclick="closeModal('day-modal-bg')">Cancel</button>
-      <button class="btn-form-pri" onclick="saveDayModal()"><re-icon icon="save" size="14"></re-icon> Save Day</button>
+
+    <div class="dm-footer">
+      <div class="dm-footer-info">
+        <div class="dm-footer-summary" id="dm-footer-summary">9 periods · all years</div>
+        <div class="dm-footer-warn" id="dm-footer-warn" style="display:none;">
+          <re-icon icon="alert-triangle" size="14"></re-icon>
+          <span>New timetables can't go live on this day</span>
+        </div>
+      </div>
+      <div class="dm-footer-actions">
+        <button type="button" class="btn-form-ghost dm-btn-cancel" id="dm-cancel-btn">Cancel</button>
+        <button type="button" class="btn-form-pri dm-btn-save" id="dm-save-btn"><re-icon icon="check" size="14"></re-icon> Save day</button>
+      </div>
     </div>
   </div>
 </div>
@@ -735,58 +842,6 @@
     <div style="display:flex;justify-content:flex-end;gap:14px;margin-top:12px;font-size:12.5px;font-weight:700;">
       <span style="color:var(--gK);" id="vam-present-total"></span>
       <span style="color:#dc2626;" id="vam-absent-total"></span>
-    </div>
-  </div>
-</div>
-
-
-<div class="modal-bg" id="admin-modal-bg" onclick="if(event.target===this)closeModal('admin-modal-bg')">
-  <div class="modal">
-    <div class="modal-hd">
-      <div>
-        <div class="modal-title" id="am-title">Grant Manage Access</div>
-        <div class="modal-sub">Grant Manage portal access to an existing faculty member.</div>
-      </div>
-      <div class="modal-close" onclick="closeModal('admin-modal-bg')"><re-icon icon="x" size="18"></re-icon></div>
-    </div>
-    <input type="hidden" id="am-id">
-    <input type="hidden" id="am-teacher-id">
-    
-    <div class="fg" style="margin-bottom:14px;" id="am-teacher-sel-wrap">
-      <label class="fl">Select Faculty / Teacher <span style="color:#dc2626;">*</span></label>
-      <select class="fc2" id="am-teacher-select" onchange="onAdminTeacherSelect()">
-        <option value="">-- Choose Faculty Member --</option>
-      </select>
-    </div>
-
-    
-    <div id="am-teacher-preview" style="display:none;background:var(--bg3);border:1px solid var(--br);border-radius:8px;padding:12px;margin-bottom:14px;">
-      <div style="font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">Faculty Details</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;">
-        <div><span style="color:var(--tmu);">Name:</span> <strong id="am-prev-name" style="color:var(--td);"></strong></div>
-        <div><span style="color:var(--tmu);">Username:</span> <strong id="am-prev-user" style="color:var(--td);"></strong></div>
-        <div><span style="color:var(--tmu);">Department:</span> <span id="am-prev-dept" style="color:var(--td);"></span></div>
-        <div><span style="color:var(--tmu);">Email:</span> <span id="am-prev-email" style="color:var(--td);"></span></div>
-      </div>
-      <div style="margin-top:8px;font-size:11px;color:#2563eb;background:#eff6ff;padding:6px 10px;border-radius:6px;border:1px solid #bfdbfe;">
-        <re-icon icon="key"></re-icon> Uses their existing faculty account credentials to log in.
-      </div>
-    </div>
-
-    <div class="fg" style="margin-bottom:14px;">
-      <label class="fl">Permissions</label>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;" id="am-perms-wrap">
-        <label class="dept-cb-wrap checked" id="perm-calendar"><input type="checkbox" value="calendar" checked> <re-icon icon="calendar"></re-icon> Calendar</label>
-        <label class="dept-cb-wrap checked" id="perm-exam"><input type="checkbox" value="exam" checked> <re-icon icon="file-text"></re-icon> Exam</label>
-        <label class="dept-cb-wrap checked" id="perm-attendance"><input type="checkbox" value="attendance" checked> <re-icon icon="check-circle"></re-icon> Attendance</label>
-        <label class="dept-cb-wrap checked" id="perm-settings"><input type="checkbox" value="settings" checked> <re-icon icon="settings"></re-icon> Settings</label>
-      </div>
-    </div>
-
-    <div class="form-actions">
-      <button class="btn-form-del" id="am-delete-btn" style="display:none;" onclick="deleteManageAdmin()"><re-icon icon="trash2" size="14"></re-icon> Revoke Access</button>
-      <button class="btn-form-ghost" onclick="closeModal('admin-modal-bg')">Cancel</button>
-      <button class="btn-form-pri" id="am-save-btn" onclick="saveManageAdmin()"><re-icon icon="save" size="14"></re-icon> Grant Access</button>
     </div>
   </div>
 </div>

@@ -25,15 +25,21 @@
       return;
     }
 
-    fetch('/api/settings/public')
+    fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (pub) {
+        if (pub) window._pubSettings = pub;
         var isSudo = user && (user.isSudoAdmin === true || user.role === 'sudo' || (user.access && user.access.level === 'sudo'));
-        if (!isSudo && pub && pub.pages) {
+        var isAnyAdmin = Boolean(user && (isSudo || user.isAdmin || user.isSuperAdmin || user.isSubAdmin || user.role === 'admin' || user.role === 'sudo'));
+        if (pub && pub.pages) {
           var pState = pub.pages.pageHostel || 'enabled';
-          if (pState === 'hidden') {
-            window.location.replace('/home');
-          } else if (pState === 'disabled') {
+          var selectorHidden = pub.pages.pageSelector === 'hidden' || pub.pages.pageSelector === false;
+          var fallbackHref = isAnyAdmin ? (selectorHidden ? '/admin' : '/home') : (selectorHidden ? '/teacher' : '/home');
+          if (pState === 'hidden' || pState === false) {
+            window.location.replace(fallbackHref);
+            return;
+          }
+          if (!isSudo && pState === 'disabled') {
             var showLockout = function () {
               var loader = document.getElementById('page-loader');
               if (loader) loader.style.display = 'none';
@@ -41,7 +47,7 @@
                 + '<div style="width:64px;height:64px;border-radius:50%;background:rgba(239,68,68,0.15);color:#ef4444;display:flex;align-items:center;justify-content:center;font-size:30px;margin-bottom:20px;"><re-icon icon="lock" size="32"></re-icon></div>'
                 + '<h1 style="font-size:24px;font-weight:700;margin-bottom:8px;">Hostel Portal Disabled</h1>'
                 + '<p style="color:#94a3b8;max-width:480px;line-height:1.6;font-size:14px;margin-bottom:24px;">The Hostel Management Portal is currently locked by system administrator for scheduled maintenance or administrative review.</p>'
-                + '<a href="/home" style="background:#0d9488;color:#fff;padding:10px 22px;border-radius:10px;text-decoration:none;font-weight:600;font-size:13.5px;box-shadow:0 4px 14px rgba(13,148,136,0.3);">Back to Workspace Selector</a>'
+                + '<a href="' + fallbackHref + '" style="background:#0d9488;color:#fff;padding:10px 22px;border-radius:10px;text-decoration:none;font-weight:600;font-size:13.5px;box-shadow:0 4px 14px rgba(13,148,136,0.3);">' + (selectorHidden ? 'Back to Portal' : 'Back to Workspace Selector') + '</a>'
                 + '</div>';
               if (typeof window.reIconReplace === 'function') window.reIconReplace();
             };

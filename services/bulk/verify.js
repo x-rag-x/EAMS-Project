@@ -9,6 +9,7 @@ const { sanitizeFullName, splitFirstLastName } = require('../../utils/nameFormat
 const { transition } = require('./stateMachine');
 const { postMessage, postEvent } = require('./messages');
 const { onRowApproved, portalUrlFrom, isMailEnabled } = require('./mail');
+const { isSudoCaller, isOwner } = require('./access');
 const { notifySudos } = require('./notifications');
 
 const LOCKED_FIELDS = ['department', 'deptId', 'class', 'classId', 'academicYear', 'batch', 'trackId'];
@@ -101,7 +102,7 @@ function applyEdits(entry, updates, user, stage = 'verify') {
  * Approves one row in memory (caller saves). Edits, password, mail, audit.
  * @returns {Promise<{mail:string, edits:number}>}
  */
-async function approveRow(batch, entry, req, { updatedData, resend = false } = {}) {
+async function approveRow(batch, entry, req, { updatedData, resend = false, deferMail = false } = {}) {
   const updates = await cleanUpdates(batch, entry, updatedData);
   const edits = applyEdits(entry, updates, req.user, 'verify');
 
@@ -109,7 +110,7 @@ async function approveRow(batch, entry, req, { updatedData, resend = false } = {
     entry.data.password = generateTempPassword(batch.type);
   }
 
-  const mailRes = await onRowApproved(batch, entry, { portalUrl: portalUrlFrom(req), resend });
+  const mailRes = await onRowApproved(batch, entry, { portalUrl: portalUrlFrom(req), resend, defer: deferMail });
 
   entry.isVerified = true;
   entry.verifiedAt = new Date();
@@ -148,11 +149,18 @@ async function afterApprovals(batch, req, { queuedNow = 0 } = {}) {
   batch.verifiedCount = verifiedCount;
 
   if (queuedNow > 0 && !(batch.mail && batch.mail.queuedNotifiedAt)) {
-    const scope = batch.uploadedBy && batch.uploadedBy.scope;
-    const where = (scope && scope.className) || batch.title || 'a bulk import';
-    const queued = rows.filter(r => r.isVerified && r.mailStatus === 'queued').length;
-    await M.BulkImportBatch.updateOne({ _id: batch._id }, { $set: { 'mail.queuedNotifiedAt': new Date() } });
-    notifySudos(`Mail is off: ${queued} login${queued === 1 ? '' : 's'} from ${where} ${queued === 1 ? 'is' : 'are'} waiting. Send them from Bulk imports › Login emails waiting.`, req.user.name || 'Muster').catch(() => {});
+    const isSudoDirect = isSudoCaller(req.user) && (batch.flow === 'direct' || isOwner(req.user, batch));
+    if (!isSudoDirect) {
+      const scope = batch.uploadedBy && batch.uploadedBy.scope;
+      const where = (scope && scope.className) || batch.title || 'a bulk import';
+      const queued = rows.filter(r => r.isVerified && r.mailStatus === 'queued').length;
+      await M.BulkImportBatch.updateOne({ _id: batch._id }, { $set: { 'mail.queuedNotifiedAt': new Date() } });
+      notifySudos(
+        `Mail is off: ${queued} login${queued === 1 ? '' : 's'} from ${where} ${queued === 1 ? 'is' : 'are'} waiting. Send them from Bulk imports › Login emails waiting.`,
+        req.user.name || 'Muster',
+        { actor: req.user, batch }
+      ).catch(() => {});
+    }
   }
 
   let movedToFinal = false;
@@ -165,7 +173,7 @@ async function afterApprovals(batch, req, { queuedNow = 0 } = {}) {
       await transition(batch._id, 'pending_final_approval', { from: ['verified_all'], user: req.user, details: { auto: true } });
       movedToFinal = true;
       await postEvent(batch._id, null, `All ${total} ${batch.type === 'student' ? 'students' : 'rows'} approved · sent for final approval`, { ev: 'complete' });
-      notifySudos(`${batch.title || 'A bulk import'} is ready to finalize: all ${total} rows approved.`, req.user.name || 'Muster').catch(() => {});
+      notifySudos(`${batch.title || 'A bulk import'} is ready to finalize: all ${total} rows approved.`, req.user.name || 'Muster', { actor: req.user, batch }).catch(() => {});
     } else {
       const existingFinal = await M.BulkChatMessage.findOne({ batchId: batch._id, kind: 'card', card: 'final' }).lean();
       if (!existingFinal) {

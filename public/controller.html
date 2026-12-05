@@ -183,9 +183,6 @@
 
       <section class="ctrl-page act" id="pg-dashboard">
         
-        <div class="ctrl-needs-attention-strip" id="ctrl-needs-attention-strip" style="display:none;margin-bottom:16px;"></div>
-
-        
         <div class="ctrl-tabs" role="tablist" aria-label="Dashboard views" style="margin-bottom:16px;">
           <button class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-dash-board" onclick="switchDashboardTab('board')"><re-icon icon="grid" size="14"></re-icon> Live Board</button>
           <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-dash-overview" onclick="switchDashboardTab('overview')"><re-icon icon="trend-up" size="14"></re-icon> Overview</button>
@@ -2667,7 +2664,7 @@
   <script src="/js/pages/controller.routes.js"></script>
 
   
-  <div id="m-global-search" class="modal-backdrop" onclick="if(event.target===this)closeGlobalSearch()">
+  <div id="m-global-search" class="modal-backdrop allow-backdrop-close" onclick="if(event.target===this)closeGlobalSearch()">
     <div class="modal-box ctrl-search-modal-box" role="dialog" aria-modal="true" aria-labelledby="global-search-title">
       <div class="ctrl-search-header">
         <re-icon icon="search" size="16"></re-icon>

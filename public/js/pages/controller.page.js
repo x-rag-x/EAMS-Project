@@ -303,7 +303,10 @@ function fetchControllerInit() {
       if (!r.ok) {
         if (r.status === 403) {
           showToast('Access denied: HOD or Principal credentials required.');
-          window.location.replace('/home');
+          var fallbackUrl = (window.Guard && typeof window.Guard.resolveSafeRedirectUrl === 'function')
+            ? window.Guard.resolveSafeRedirectUrl('/home')
+            : '/teacher';
+          window.location.replace(fallbackUrl);
           return null;
         }
       }
@@ -1360,7 +1363,10 @@ function openSubstituteModal(sessionId, teacherName, periodInfo) {
   if (list) list.innerHTML = '<div style="padding:20px;text-align:center;color:#94a3b8;font-size:12px;"><div class="spin" style="margin:0 auto 10px;"></div>Searching available faculty…</div>';
 
   var modal = document.getElementById('substitute-picker-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/controller/free-teachers?_t=' + Date.now(), {
@@ -1437,7 +1443,10 @@ function confirmAssignSubstituteFromRadio(trackId) {
 
 function closeSubstituteModal() {
   var modal = document.getElementById('substitute-picker-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   _currentSessionActionId = null;
 }
 
@@ -1450,12 +1459,18 @@ function openCancelSessionModal(sessionId, period, className) {
   var reason = document.getElementById('cancel-session-reason');
   if (reason) reason.value = '';
   var modal = document.getElementById('cancel-session-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeCancelSessionModal() {
   var modal = document.getElementById('cancel-session-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   _currentSessionActionId = null;
 }
 
@@ -1489,12 +1504,18 @@ function openMoveRoomModal(sessionId, currentRoom) {
   var input = document.getElementById('move-room-name');
   if (input) input.value = currentRoom || '';
   var modal = document.getElementById('move-room-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeMoveRoomModal() {
   var modal = document.getElementById('move-room-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   _currentSessionActionId = null;
 }
 
@@ -1529,12 +1550,18 @@ function openSessionNoteModal(sessionId) {
   var text = document.getElementById('session-note-text');
   if (text) text.value = '';
   var modal = document.getElementById('session-note-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeSessionNoteModal() {
   var modal = document.getElementById('session-note-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   _currentSessionActionId = null;
 }
 
@@ -1566,7 +1593,10 @@ function confirmSaveSessionNote() {
 // Student record & warning letter
 function openStudentRecordModal(trackId) {
   var modal = document.getElementById('student-record-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/controller/students/' + trackId + '/record', {
@@ -1633,7 +1663,10 @@ function openStudentRecordModal(trackId) {
 
 function closeStudentRecordModal() {
   var modal = document.getElementById('student-record-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   _currentStudentRecord = null;
 }
 
@@ -1650,12 +1683,18 @@ function generateWarningLetterFromCurrent() {
   if (wlDetails) wlDetails.textContent = 'Roll No: ' + (st.rollNo || '—') + ' · Register No: ' + (st.registerNo || '—') + ' · Class: ' + (st.className || '—');
 
   var modal = document.getElementById('warning-letter-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeWarningLetterModal() {
   var modal = document.getElementById('warning-letter-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
 }
 
 function printWarningLetter() {
@@ -1986,7 +2025,10 @@ function handleBulkLeaveAction(action) {
     submitBtn.textContent = action === 'approve' ? 'Confirm Approval' : 'Confirm Rejection';
     submitBtn.className = action === 'approve' ? 'btn btn-pri' : 'btn btn-danger';
   }
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function openSingleLeaveAction(action, id) {
@@ -2013,12 +2055,18 @@ function openSingleLeaveAction(action, id) {
     submitBtn.textContent = action === 'approve' ? 'Confirm Approval' : 'Confirm Rejection';
     submitBtn.className = action === 'approve' ? 'btn btn-pri' : 'btn btn-danger';
   }
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeLeaveActionModal() {
   var modal = document.getElementById('leave-action-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   pendingLeaveAction = null;
   var remarks = document.getElementById('leave-action-remarks');
   if (remarks) remarks.value = '';
@@ -2482,12 +2530,18 @@ function openMeetDefaultersModal() {
   if (countEl) countEl.textContent = checked.length;
 
   var modal = document.getElementById('meet-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeMeetDefaultersModal() {
   var modal = document.getElementById('meet-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   var note = document.getElementById('meet-custom-note');
   if (note) note.value = '';
 }
@@ -3577,6 +3631,10 @@ async function executeInboxAction(actionType, id) {
         showToast('Timetable verification is reserved for departmental HoD jurisdiction.', 'warning');
         return;
       }
+      if (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTimeTable')) {
+        showToast('Timetable Hub is currently hidden.', 'warning');
+        return;
+      }
       window.location.href = '/timetable/approvals';
     }
   } catch (err) {
@@ -3916,7 +3974,10 @@ function openFacultyLeaveReviewModal(id) {
   if (body) body.innerHTML = '<div style="text-align:center;padding:30px;"><div class="spin" style="margin:0 auto 10px;"></div>Loading details…</div>';
 
   var modal = document.getElementById('m-fl-review');
-  if (modal) modal.style.display = 'flex';
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/leave/faculty/' + id, {
@@ -4014,7 +4075,10 @@ function openDirectAssignSubModal(leaveId, slotId, details) {
   if (list) list.innerHTML = '<div style="text-align:center;color:#64748b;font-size:12px;padding:12px;"><div class="spin" style="margin:0 auto 10px;"></div>Searching free teachers…</div>';
 
   var modal = document.getElementById('m-fl-assign-sub');
-  if (modal) modal.style.display = 'flex';
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/substitution/free-teachers?period=1&date=' + todayIST(), {
@@ -4079,7 +4143,10 @@ function confirmDirectAssignSub() {
 
 function openFacultyLeavePolicyModal() {
   var modal = document.getElementById('m-fl-policy-edit');
-  if (modal) modal.style.display = 'flex';
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
   var sub = document.getElementById('fl-policy-sub');
   if (sub) sub.textContent = 'Department: ' + (controllerContext?.deptCode || 'Department');
 
@@ -4653,7 +4720,10 @@ function openODDetailModal(id) {
   if (body) body.innerHTML = '<div style="text-align:center;padding:30px;"><div class="spin" style="margin:0 auto 10px;"></div>Loading activity details…</div>';
 
   var modal = document.getElementById('m-part-detail');
-  if (modal) modal.style.display = 'flex';
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/od/' + id, {
@@ -4777,7 +4847,10 @@ function openRejectODModal(id) {
   if (wrap) wrap.innerHTML = '<div style="color:var(--tmu);font-size:12px;">Loading dates…</div>';
 
   var modal = document.getElementById('m-part-reject-od');
-  if (modal) modal.style.display = 'flex';
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/od/' + id, {
@@ -5090,7 +5163,7 @@ function renderClassDrawer(data) {
       btnCall.href = 'tel:' + phone;
       btnCall.style.display = 'inline-flex';
     } else {
-      btnCall.href = '#';
+      btnCall.removeAttribute('href');
       btnCall.style.display = 'none';
     }
   }
@@ -5530,6 +5603,28 @@ function updateNeedsAttentionStrip(inboxCounts, liveOverdueCount) {
   }
 }
 
+function closeControllerModalBackdrop(modalEl) {
+  if (!modalEl || modalEl.classList.contains('no-backdrop-close')) return;
+  switch (modalEl.id) {
+    case 'substitute-picker-modal': closeSubstituteModal(); break;
+    case 'cancel-session-modal': closeCancelSessionModal(); break;
+    case 'move-room-modal': closeMoveRoomModal(); break;
+    case 'session-note-modal': closeSessionNoteModal(); break;
+    case 'student-record-modal': closeStudentRecordModal(); break;
+    case 'warning-letter-modal': closeWarningLetterModal(); break;
+    case 'leave-action-modal': closeLeaveActionModal(); break;
+    case 'meet-modal': closeMeetDefaultersModal(); break;
+    case 'm-global-search': closeGlobalSearch(); break;
+    default: closeModal(modalEl); break;
+  }
+}
+
+document.addEventListener('click', function (e) {
+  if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) {
+    closeControllerModalBackdrop(e.target);
+  }
+});
+
 // Global Keyboard Listeners for Ctrl+K & Search Navigation
 document.addEventListener('keydown', function (e) {
   // Ctrl+K or Cmd+K
@@ -5537,6 +5632,27 @@ document.addEventListener('keydown', function (e) {
     e.preventDefault();
     openGlobalSearch();
     return;
+  }
+
+  var popupBg = document.getElementById('eams-popup-window-bg');
+  if (e.key === 'Escape' && !e.defaultPrevented && !(popupBg && popupBg.classList.contains('open'))) {
+    var searchModalEl = document.getElementById('m-global-search');
+    if (searchModalEl && searchModalEl.style.display !== 'none' && searchModalEl.classList.contains('open')) {
+      e.preventDefault();
+      closeGlobalSearch();
+      return;
+    }
+    var openBackdrops = Array.from(document.querySelectorAll('.modal-backdrop')).filter(function (m) {
+      return m.id !== 'm-global-search' && (m.classList.contains('open') || (m.style.display && m.style.display !== 'none'));
+    });
+    if (openBackdrops.length) {
+      var topBackdrop = openBackdrops[openBackdrops.length - 1];
+      if (!topBackdrop.classList.contains('no-escape-close')) {
+        e.preventDefault();
+        closeControllerModalBackdrop(topBackdrop);
+        return;
+      }
+    }
   }
 
   var modal = document.getElementById('m-global-search');

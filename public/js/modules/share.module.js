@@ -322,6 +322,7 @@
     activeModal = bg;
 
     const closeAll = () => closeShareModal();
+    bg.addEventListener('modal:before-close', e => { e.preventDefault(); closeAll(); });
     bg.querySelector('#tt-share-close-btn').addEventListener('click', closeAll);
     bg.querySelector('#tt-share-done-btn').addEventListener('click', closeAll);
     bg.addEventListener('click', e => { if (e.target === bg) closeAll(); });
@@ -508,7 +509,8 @@
       toast('Share URL copied to clipboard.', 'success');
     });
     bg.querySelector('#tt-link-reset-btn').addEventListener('click', async () => {
-      if (!confirm('Reset the share link? Previously copied share URLs will stop working.')) return;
+      const ok = await showConfirm('Reset the share link? Previously copied share URLs will stop working.', 'Reset Share Link', null, null, { danger: true, confirmText: 'Reset Link' });
+      if (!ok) return;
       try {
         const data = await apiReq('POST', `/api/timetable/workspaces/${wsId}/link/reset`);
         if (data.code) {
@@ -583,7 +585,8 @@
 
         listEl.querySelectorAll('.tt-share-revoke-btn').forEach(btn => {
           btn.addEventListener('click', async () => {
-            if (!confirm('Revoke access for this collaborator immediately?')) return;
+            const ok = await showConfirm('Revoke access for this collaborator immediately?', 'Revoke Access', null, null, { danger: true, confirmText: 'Revoke' });
+            if (!ok) return;
             try {
               await apiReq('POST', `/api/timetable/workspaces/${wsId}/shares/${btn.dataset.sid}/revoke`);
               toast('Share access revoked.', 'success');
@@ -719,6 +722,7 @@
     document.body.appendChild(bg);
     activeCommentsDrawer = bg;
 
+    bg.addEventListener('modal:before-close', e => { e.preventDefault(); closeCommentsDrawer(); });
     bg.querySelector('#tt-comm-close').addEventListener('click', closeCommentsDrawer);
     bg.addEventListener('click', e => { if (e.target === bg) closeCommentsDrawer(); });
 
@@ -817,6 +821,7 @@
         <div class="modal-body" id="tt-sa-body" style="overflow-y:auto;padding:18px 22px;">Loading staff matrix…</div>
       </div>`;
     document.body.appendChild(bg);
+    bg.addEventListener('modal:before-close', e => { e.preventDefault(); bg.remove(); });
     bg.querySelector('#tt-sa-close').addEventListener('click', () => bg.remove());
     bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
 
@@ -853,6 +858,7 @@
         <div class="modal-body" id="tt-swm-list" style="padding:18px 22px;">Loading shared workspaces…</div>
       </div>`;
     document.body.appendChild(bg);
+    bg.addEventListener('modal:before-close', e => { e.preventDefault(); bg.remove(); });
     bg.querySelector('#tt-swm-close').addEventListener('click', () => bg.remove());
     bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
 

@@ -78,7 +78,7 @@ const SETTINGS_SCHEMAS = {
     requirePeriodRemark: z.boolean(),
     autoLockAttendanceHours: z.number().int().min(0).max(720),
     defaultAttendanceStatus: z.enum(['Present', 'Absent', 'Late', 'Excused', 'Unmarked']),
-    timetableMatch: z.enum(['off', 'warn', 'strict']),
+    timetableMatch: z.enum(['off', 'warn', 'strict', 'allow', 'block']),
     forceTimetableSlots: z.boolean(),
     enforceAttendanceGeofence: z.boolean(),
     attendanceMaxRadiusM: z.number().min(10).max(50000),
@@ -309,22 +309,37 @@ const SETTINGS_SCHEMAS = {
   driveSync: z.object({
     enabled: z.boolean(),
     autoBackupSync: z.boolean(),
+    backupSchedule: z.enum(['disabled', 'daily', 'weekly', 'monthly']),
     backupFolderId: idStr,
     evidenceFolderId: idStr,
+    syncAttendanceReports: z.boolean(),
+    syncSystemBackups: z.boolean(),
     syncFrequencyHours: z.number().int().min(1).max(720),
-    retainCloudDays: z.number().int().min(1).max(3650)
+    retainCloudDays: z.number().int().min(1).max(3650),
+    retentionDays: z.number().int().min(1).max(3650),
+    serviceAccountEmail: optEmail
   }).strict().partial(),
 
   mailer: z.object({
     enabled: z.boolean(),
-    provider: z.enum(['gmail_api', 'smtp', 'none']),
+    provider: z.enum(['gmail_api', 'smtp', 'gmail', 'sendgrid', 'ses', 'none']),
     senderName: noCtrl(120),
     senderEmail: optEmail,
+    fromName: noCtrl(120),
+    fromEmail: optEmail,
+    smtpHost: noCtrl(255),
+    smtpPort: z.number().int().min(1).max(65535),
+    smtpSecure: z.boolean(),
+    smtpUser: noCtrl(254),
+    smtpPass: noCtrl(512),
     notifyWelcomeCredentials: z.boolean(),
     notifyDefaulterAlerts: z.boolean(),
     notifyLeaveStatus: z.boolean(),
     notifySecurityAlerts: z.boolean(),
-    notifySudoOnBackup: z.boolean()
+    notifySudoOnBackup: z.boolean(),
+    notifyOnAbsence: z.boolean(),
+    notifyOnLeaveStatus: z.boolean(),
+    notifyOnSudoLogin: z.boolean()
   }).strict().partial(),
 
   grievances: z.object({

@@ -24,7 +24,7 @@ const { generateExcel, generatePdf } = require('../services/registryExportServic
 const { computeDeviceTrust } = require('../utils/deviceTrust');
 const { logAction } = require('../utils/logAction');
 const { getCachedSettings } = require('../utils/settingsCache');
-const { hasInstitutionReach, isAdminUser } = require('../utils/access');
+const { hasInstitutionReach, isAdminUser, isSuperAdmin, isSuperAdminForDept } = require('../utils/access');
 const { resolveClassDaySchedule } = require('../utils/timetableResolver');
 
 // Cache-control and auth middleware
@@ -54,10 +54,14 @@ async function checkAdvisorAccess(user, cls, req) {
     (req && req.query && req.query.scope === 'advisor') ||
     user.role === 'teacher';
 
-  // Sudo/institution admins only have broad reach outside the teacher/advisor portal (e.g. from control portal)
-  if (!isTeacherPortal) {
-    if (hasInstitutionReach(user) || (isAdminUser(user) && user.role !== 'teacher')) return true;
-  }
+  // Institution-reach admins (e.g. Sudo Admin, Principal) can access all classes across portals
+  if (hasInstitutionReach(user)) return true;
+
+  // Non-teacher-portal admins retain broad access outside advisor-scoped views
+  if (!isTeacherPortal && isAdminUser(user) && user.role !== 'teacher') return true;
+
+  // Department-scoped Super Admins can access classes in their assigned department
+  if (typeof isSuperAdminForDept === 'function' && isSuperAdminForDept(user, cls.deptId)) return true;
 
   const uId = String(user._id || '');
   const uTrack = user.trackId || '';
@@ -72,9 +76,10 @@ async function checkAdvisorAccess(user, cls, req) {
   const clsId = String(cls._id || '');
   const clsName = cls.name || '';
 
-  // Specials option: isClassAdvisor (strictly matching key or value to this class)
+  // Specials option: isClassAdvisor / ClassAdvisorTrackId / secondary variants
   const specials = Array.isArray(user.specials) ? user.specials : [];
-  const matchesSpecial = specials.some(s => s && s.option === 'isClassAdvisor' && (
+  const advisorSpecialOpts = new Set(['isClassAdvisor', 'ClassAdvisorTrackId', 'isSecondaryClassAdvisor', 'SecondaryClassAdvisorTrackId']);
+  const matchesSpecial = specials.some(s => s && advisorSpecialOpts.has(s.option) && (
     (s.key && s.key !== 'true' && s.key !== 'false' && (s.key === clsTrack || s.key === clsId || s.key === clsName)) ||
     (s.value && s.value !== true && s.value !== 'true' && s.value !== 'false' && (s.value === clsTrack || s.value === clsId || s.value === clsName))
   ));
@@ -110,7 +115,8 @@ router.get('/roster/options', validate(S['GET /roster/options']), asyncHandler(a
       req.query.scope === 'advisor' ||
       req.user.role === 'teacher';
 
-    const isInstitutionAdmin = !isTeacherPortal && (hasInstitutionReach(req.user) || (isAdminUser(req.user) && req.user.role !== 'teacher'));
+    const isInstitutionAdmin = hasInstitutionReach(req.user) ||
+      (!isTeacherPortal && isAdminUser(req.user) && req.user.role !== 'teacher');
 
     if (isInstitutionAdmin) {
       const depts = await M.Department.find()
@@ -118,7 +124,7 @@ router.get('/roster/options', validate(S['GET /roster/options']), asyncHandler(a
         .sort({ name: 1 })
         .lean();
 
-      const classFilter = {};
+      const classFilter = { status: { $ne: 'archived' } };
       if (qDeptId && qDeptId !== 'all') {
         if (mongoose.isValidObjectId(qDeptId)) {
           classFilter.deptId = new mongoose.Types.ObjectId(qDeptId);
@@ -150,7 +156,7 @@ router.get('/roster/options', validate(S['GET /roster/options']), asyncHandler(a
       });
     }
 
-    // Teacher / Advisor Scope: only return advised classes
+    // Teacher / Advisor Scope (plus dept-scoped Super Admin): return advised and/or managed dept classes
     const uId = req.user._id;
     const uTrack = req.user.trackId || '';
 
@@ -161,9 +167,27 @@ router.get('/roster/options', validate(S['GET /roster/options']), asyncHandler(a
       ...(uTrack ? [{ secondaryAdvisorTeacherTrackId: uTrack }] : [])
     ];
 
+    if (isSuperAdmin(req.user)) {
+      const superDeptIds = new Set();
+      if (req.user.deptId && mongoose.isValidObjectId(req.user.deptId)) {
+        superDeptIds.add(String(req.user.deptId));
+      }
+      const rawPr = req.user.rawPageRights || req.user.pageRights;
+      const prList = Array.isArray(rawPr) ? rawPr : (rawPr && Array.isArray(rawPr.grants) ? rawPr.grants : []);
+      prList.forEach(g => {
+        if (g && g.enabled !== false && g.accessRole === 'superAdmin' && g.deptId && mongoose.isValidObjectId(g.deptId)) {
+          superDeptIds.add(String(g.deptId));
+        }
+      });
+      if (superDeptIds.size > 0) {
+        orConditions.push({ deptId: { $in: Array.from(superDeptIds).map(id => new mongoose.Types.ObjectId(id)) } });
+      }
+    }
+
     const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
+    const advisorSpecialOpts = new Set(['isClassAdvisor', 'ClassAdvisorTrackId', 'isSecondaryClassAdvisor', 'SecondaryClassAdvisorTrackId']);
     specials.forEach(s => {
-      if (s && s.option === 'isClassAdvisor') {
+      if (s && advisorSpecialOpts.has(s.option)) {
         if (s.key && typeof s.key === 'string' && s.key !== 'true' && s.key !== 'false') {
           if (mongoose.isValidObjectId(s.key)) orConditions.push({ _id: new mongoose.Types.ObjectId(s.key) });
           orConditions.push({ trackId: s.key });
@@ -205,16 +229,18 @@ router.get('/roster/options', validate(S['GET /roster/options']), asyncHandler(a
     }
 
     // Query all advised classes first to determine available departments
-    const allAdvisedClasses = await M.Class.find({ $or: orConditions })
+    const allAdvisedClasses = await M.Class.find({ $or: orConditions, status: { $ne: 'archived' } })
       .select('_id trackId classTrackId name deptId deptName deptCode year batch sem advisorTeacherName')
       .sort({ name: 1 })
       .lean();
 
-    const deptIds = [...new Set(allAdvisedClasses.map(c => c.deptId ? String(c.deptId) : null).filter(Boolean))];
+    const deptIds = [...new Set(allAdvisedClasses.map(c => (c.deptId && mongoose.isValidObjectId(c.deptId)) ? String(c.deptId) : null).filter(Boolean))];
     const deptCodes = [...new Set(allAdvisedClasses.map(c => c.deptCode || null).filter(Boolean))];
+    const deptNames = [...new Set(allAdvisedClasses.map(c => c.deptName || null).filter(Boolean))];
     const deptQueries = [];
     if (deptIds.length > 0) deptQueries.push({ _id: { $in: deptIds } });
     if (deptCodes.length > 0) deptQueries.push({ code: { $in: deptCodes } });
+    if (deptQueries.length === 0 && deptNames.length > 0) deptQueries.push({ name: { $in: deptNames } });
 
     const depts = deptQueries.length > 0
       ? await M.Department.find({ $or: deptQueries }).select('_id name code').sort({ name: 1 }).lean()

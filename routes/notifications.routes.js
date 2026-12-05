@@ -13,6 +13,8 @@ const { visibleFilter } = require('../utils/notificationScope');
 router.use(authMiddleware, checkModuleGuard('modelNotifications', 'Notifications'));
 
 router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma', 'no-cache');
   const filter = visibleFilter(req);
   const docs = await M.Notification.find(filter).sort({ time: -1, createdAt: -1 }).limit(50).lean();
   const normalized = docs.map(d => {

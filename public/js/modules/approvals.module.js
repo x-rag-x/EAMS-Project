@@ -133,10 +133,14 @@
         </div>
       `;
       document.body.appendChild(bg);
+      let settled = false;
       const finish = (confirmed, value = '') => {
+        if (settled) return;
+        settled = true;
         bg.remove();
         resolve({ confirmed, value });
       };
+      bg.addEventListener('modal:before-close', (e) => { e.preventDefault(); finish(false); });
       bg.querySelector('#tt-am-close').addEventListener('click', () => finish(false));
       bg.querySelector('#tt-am-cancel').addEventListener('click', () => finish(false));
       bg.addEventListener('click', (e) => { if (e.target === bg) finish(false); });
@@ -585,7 +589,7 @@
           if (selectedMode === 'keep_mine') {
             const reason = reasonInput.value.trim();
             if (!reason) {
-              alert('Mandatory reason string is required for Keep Mine.');
+              notifyMsg('Mandatory reason string is required for Keep Mine.', 'warn');
               applyBtn.disabled = false;
               applyBtn.textContent = 'Apply Resolution';
               return;
@@ -645,6 +649,7 @@
       document.body.appendChild(bg);
 
       const close = () => bg.remove();
+      bg.addEventListener('modal:before-close', (e) => { e.preventDefault(); close(); });
       bg.querySelector('#tt-pd-close').addEventListener('click', close);
       bg.querySelector('#tt-pd-cancel').addEventListener('click', close);
       bg.addEventListener('click', e => { if (e.target === bg) close(); });
@@ -741,6 +746,7 @@
       document.body.appendChild(bg);
 
       const close = () => bg.remove();
+      bg.addEventListener('modal:before-close', (e) => { e.preventDefault(); close(); });
       bg.querySelector('#tt-pc-close').addEventListener('click', close);
       bg.querySelector('#tt-pc-cancel').addEventListener('click', close);
       bg.addEventListener('click', e => { if (e.target === bg) close(); });
@@ -854,6 +860,7 @@
 
       document.body.appendChild(bg);
       const close = () => bg.remove();
+      bg.addEventListener('modal:before-close', (e) => { e.preventDefault(); close(); });
       bg.querySelector('#tt-bw-close').addEventListener('click', close);
       bg.querySelector('#tt-bw-cancel').addEventListener('click', close);
       bg.addEventListener('click', e => { if (e.target === bg) close(); });
@@ -928,7 +935,7 @@
             <button type="button" class="modal-close" id="tt-rw-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
           </div>
           <div class="modal-body" style="padding:16px 20px;overflow-y:auto;">
-            <div style="font-size:12.5px;color:#1e3a8a;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 12px;margin-bottom:14px;">
+            <div style="font-size:12.5px;color:var(--gD,#1b5e20);background:var(--gLt,#e8f5e9);border:1px solid var(--gB,#a5d6a7);border-radius:8px;padding:10px 12px;margin-bottom:14px;">
               <b>Window:</b> ${esc(winDoc.trackId || trackId)} &middot; <b>Effective:</b> ${esc(effKey)}<br>
               <b>Allowed Envelope:</b> ${esc(env.allowedFromLabel || '18:00')} &ndash; ${esc(env.allowedUntilLabel || '07:15')} (${esc(env.timeZone || 'Asia/Kolkata')})
             </div>
@@ -959,6 +966,7 @@
 
       document.body.appendChild(bg);
       const close = () => bg.remove();
+      bg.addEventListener('modal:before-close', (e) => { e.preventDefault(); close(); });
       bg.querySelector('#tt-rw-close').addEventListener('click', close);
       bg.querySelector('#tt-rw-cancel').addEventListener('click', close);
       bg.addEventListener('click', e => { if (e.target === bg) close(); });
@@ -1355,6 +1363,7 @@
           `;
           document.body.appendChild(modalBg);
           const closeModal = () => modalBg.remove();
+          modalBg.addEventListener('modal:before-close', (e) => { e.preventDefault(); closeModal(); });
           modalBg.querySelector('#tt-crm-close').addEventListener('click', closeModal);
           modalBg.addEventListener('click', e => { if (e.target === modalBg) closeModal(); });
           this.renderReviewConsole(modalBg.querySelector('#tt-crm-body'), trackId, { onUpdated: async () => { closeModal(); await refresh(); } });

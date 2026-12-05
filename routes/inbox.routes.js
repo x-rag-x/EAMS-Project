@@ -41,6 +41,13 @@ const owner = req => ({ userId: req.user._id, userModel: mine(req).recipientMode
 const notFound = res => res.status(404).json({ error: 'Notice not found', code: 'NOT_FOUND' });
 
 router.use(authMiddleware, checkModuleGuard('modelNotifications', 'Notifications'));
+router.use((req, res, next) => {
+  if (req.method === 'GET') {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.set('Pragma', 'no-cache');
+  }
+  next();
+});
 // Each route validates its input first, then checks that the account has an inbox.
 
 router.get('/', authMiddleware, readLimit, validate(S['GET /']), staffOrStudent, asyncHandler(async (req, res) => {

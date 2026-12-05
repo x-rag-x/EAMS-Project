@@ -120,10 +120,56 @@
   }
   function matchMode() { return TA.policy && (TA.policy.forceTimetableSlots ? 'block' : TA.policy.timetableMatch); }
 
+  function loadingState() {
+    var daySkel = '<div class="ta-skel-day"><span class="ta-skel-line" style="width:46px;height:14px"></span><span class="ta-skel-line" style="width:58px;height:11px"></span><span class="ta-skel-line" style="width:68px;height:10px"></span></div>';
+    var cardSkel = '<div class="ta-skel-mc"><span class="ta-skel-ic"></span><span class="ta-skel-line" style="width:54%;height:16px"></span><span class="ta-skel-line" style="width:92%;height:12px"></span><span class="ta-skel-line" style="width:78%;height:12px"></span><div style="display:flex;gap:6px;margin-top:4px"><span class="ta-skel-pill" style="width:92px;height:22px"></span><span class="ta-skel-pill" style="width:84px;height:22px"></span></div><span class="ta-skel-line" style="width:56%;height:13px;margin-top:auto"></span></div>';
+    return '<div class="ta-skel-page" aria-busy="true" role="status">' +
+      '<span class="ta-sr">Loading Take Attendance…</span>' +
+      '<div class="hd" aria-hidden="true">' +
+        '<div><span class="ta-skel-line" style="width:260px;height:24px"></span><span class="ta-skel-line" style="width:410px;max-width:100%;height:13px;margin-top:8px"></span></div>' +
+        '<span class="sp ta-skel-pill" style="width:136px"></span>' +
+      '</div>' +
+      '<section class="card ta-gap" aria-hidden="true">' +
+        '<div class="ch">' +
+          '<span class="ta-skel-ic ta-skel-ic-sm"></span>' +
+          '<div style="display:flex;flex-direction:column;gap:6px"><span class="ta-skel-line" style="width:118px;height:17px"></span><span class="ta-skel-line" style="width:320px;max-width:100%;height:12px"></span></div>' +
+          '<span class="sp ta-skel-pill" style="width:128px"></span>' +
+        '</div>' +
+        '<div class="days">' + daySkel + daySkel + daySkel + daySkel + daySkel + daySkel + '</div>' +
+        '<div class="ta-skel-slot"><span class="ta-skel-line" style="width:220px;height:13px"></span></div>' +
+      '</section>' +
+      '<div class="oth" aria-hidden="true"><span class="ta-skel-line" style="width:220px;height:13px"></span><span class="ta-skel-line" style="width:124px;height:13px"></span></div>' +
+      '<div class="ta-skel-sum" aria-hidden="true">' +
+        '<div class="ta-skel-sum-meta">' +
+          '<span class="ta-skel-sum-line" style="width:138px;height:10px"></span>' +
+          '<span class="ta-skel-sum-line" style="width:190px;height:18px"></span>' +
+          '<span class="ta-skel-sum-line" style="width:290px;max-width:100%;height:12px"></span>' +
+        '</div>' +
+        '<div style="margin-left:auto;display:flex;gap:8px">' +
+          '<span class="ta-skel-sum-line" style="width:96px;height:28px;border-radius:99px"></span>' +
+          '<span class="ta-skel-sum-line" style="width:116px;height:28px;border-radius:99px"></span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="topic" aria-hidden="true">' +
+        '<div><span class="ta-skel-line" style="width:170px;height:11px;margin-bottom:8px"></span><div class="ta-skel-field"></div></div>' +
+        '<div><span class="ta-skel-line" style="width:160px;height:11px;margin-bottom:8px"></span><div class="ta-skel-field"></div></div>' +
+      '</div>' +
+      '<div class="mh" aria-hidden="true"><span class="ta-skel-line" style="width:260px;height:17px"></span><span class="ta-skel-line" style="width:140px;height:12px"></span></div>' +
+      '<div class="mths" aria-hidden="true">' + cardSkel + cardSkel + cardSkel + cardSkel + '</div>' +
+      '<section class="card" aria-hidden="true">' +
+        '<div class="ch">' +
+          '<span class="ta-skel-ic ta-skel-ic-sm"></span>' +
+          '<div style="display:flex;flex-direction:column;gap:6px"><span class="ta-skel-line" style="width:115px;height:17px"></span><span class="ta-skel-line" style="width:300px;max-width:100%;height:12px"></span></div>' +
+        '</div>' +
+        '<div class="ta-skel-empty"><span class="ta-skel-line" style="width:140px;height:14px"></span><span class="ta-skel-line" style="width:250px;height:12px"></span></div>' +
+      '</section>' +
+    '</div>';
+  }
+
   // ── render ──
   function render() {
     if (!root) return;
-    if (S.loading) { root.innerHTML = head() + '<div class="card"><div class="ta-skel"></div><div class="ta-skel"></div><div class="ta-skel"></div></div>'; return; }
+    if (S.loading) { root.innerHTML = loadingState(); return; }
     if (S.error) { root.innerHTML = head() + TA.errorState(S.error, 'reload'); return; }
     var pol = TA.policy, enf = matchMode() === 'block', locked = pol.canMark === false;
     var sel = TA.sel, notIn = S.manual && S.mMatch === false ? matchMode() : null;

@@ -15,10 +15,27 @@ const { getTimetable } = require('../services/timetableEffective');
 const { attendanceUpdateLimiter } = require('../utils/rateLimiters');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
+const { createPwChangeToken } = require('../utils/passwordService');
 
 router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), async (req, res) => {
   try {
     if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
+
+    if (req.user.mustChangePassword && req.user.forcePasswordChange !== false) {
+      return res.json({
+        ok: true,
+        mustChangePassword: true,
+        code: 'PASSWORD_CHANGE_REQUIRED',
+        pwChangeToken: createPwChangeToken(req.user),
+        user: {
+          _id: req.user._id,
+          name: req.user.fullName || req.user.name || req.user.username || 'Student',
+          username: req.user.username,
+          role: 'student',
+          mustChangePassword: true
+        }
+      });
+    }
 
     // ── Student profile — look up by trackId, username, or _id
     let student = null;

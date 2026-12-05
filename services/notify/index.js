@@ -48,8 +48,8 @@ async function notify(type, { actor, subject, params, to, dedupeKey, priority, l
     throw new Error('Recipients must come from an audience selector');
   }
   let recipients = await audience.finalize(picked);
-  // The person who did it isn't told about it, except for security, system and bulk results.
-  if (actor && actor.id && !/^(sec|sys|bulk)\./.test(type)) {
+  // The person who did it isn't told about it, except for security, system and finished import results.
+  if (actor && actor.id && !/^(sec\.|sys\.|bulk\.import_)/.test(type)) {
     recipients = recipients.filter(r => !(r.id === String(actor.id) && r.model === actor.model));
   }
   if (!recipients.length) return { eventId: null, recipients: 0 };

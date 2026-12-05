@@ -35,11 +35,12 @@
     return t.label + ' import';
   }
 
-  function personBubble(actor, inner, time, isMine, isNew) {
-    if (isMine) return '<div class="u">' + inner + '<span class="meta">' + esc(time) + '</span></div>';
+  function personBubble(actor, inner, time, isMine, isNew, key) {
+    var dk = key ? ' data-key="' + esc(key) + '"' : '';
+    if (isMine) return '<div class="u"' + dk + '>' + inner + '<span class="meta">' + esc(time) + '</span></div>';
     var role = actor.role || 'system';
     var tag = cfg.ROLE_TAGS[role] || ['', ''];
-    return '<div class="hm' + (isNew ? ' newm' : '') + '"><span class="av ' + cfg.tone(actor.name) + '">' + esc(util.ini(actor.name)) + '</span><div>' +
+    return '<div class="hm' + (isNew ? ' newm' : '') + '"' + dk + '><span class="av ' + cfg.tone(actor.name) + '">' + esc(util.ini(actor.name)) + '</span><div>' +
       '<div class="nm">' + esc(actor.name || 'Someone') + (tag[0] ? '<span class="rt' + tag[1] + '">' + esc(tag[0]) + '</span>' : '') + '<small>' + esc(time) + '</small></div>' +
       '<div class="stack">' + inner + '</div></div></div>';
   }
@@ -49,7 +50,7 @@
     var open = Boolean(S.ui.open[k]);
     return '<button class="step' + (open ? ' open' : '') + '" type="button" data-act="step" data-key="' + esc(k) + '" aria-expanded="' + open + '">' +
       '<span class="ok">' + B.ic('check', 'xs') + '</span><span><b>' + esc(lead) + '</b>' + esc(tail) + '</span>' + B.ic('down', 's', 'chev') + '</button>' +
-      (open ? '<div class="stepx">' + esc(detail) + '</div>' : '');
+      (open ? '<div class="stepx" data-key="' + esc(k + ':x') + '">' + esc(detail) + '</div>' : '');
   }
 
   var EV_ICON = { sent: 'send', approved: 'shield', sentback: 'undo', shared: 'userplus', split: 'rows', withdrawn: 'undo', stopped: 'stop',
@@ -62,7 +63,7 @@
     var body;
     if (who && who !== 'System' && text.indexOf(who) === 0) body = '<b>' + esc(who) + '</b>' + esc(text.slice(who.length));
     else body = esc(text);
-    return '<div class="ev' + (p.tone === 'red' ? ' red' : p.tone === 'amber' ? ' amb' : '') + '">' + B.ic(EV_ICON[m.card] || EV_ICON[p.ev] || 'info', 'xs') +
+    return '<div class="ev' + (p.tone === 'red' ? ' red' : p.tone === 'amber' ? ' amb' : '') + '" data-key="m' + esc(m.seq) + '">' + B.ic(EV_ICON[m.card] || EV_ICON[p.ev] || 'info', 'xs') +
       '<span>' + body + ' · ' + esc(util.when(m.createdAt)) + '</span></div>';
   }
 
@@ -80,7 +81,7 @@
     // 1 scope chip
     var lockedScope = Boolean(H().scopeOf(b) && H().scopeOf(b).locked);
     out += personBubble(ownerActor, '<span class="tpick ' + t.tone + '">' + B.ic(t.icon, 's') + '<span>' + esc(scopeLabel(b) + (lockedScope ? ' batch' : '')) + '</span>' + (lockedScope ? B.ic('lock', 'xs') : '') + '</span>',
-      util.when(b.createdAt), ownerMine);
+      util.when(b.createdAt), ownerMine, false, 'scope-' + b._id);
 
     // 2 template
     var schema = S.schema[b.type];
@@ -100,7 +101,7 @@
       var fileMsg = msgs.filter(function (m) { return m.card === 'file'; }).pop();
       var size = (fileMsg && fileMsg.payload && fileMsg.payload.size) || (b.fileRef && b.fileRef.size) || 0;
       out += personBubble(ownerActor, '<div class="file"><span class="fi">' + B.ic('sheet') + '</span><span><b>' + esc(b.originalFileName) + '</b><small>' +
-        esc(util.formatBytes(size) + (b.totalRows ? ' · ' + b.totalRows + ' rows' : '')) + '</small></span></div>', util.when(fileMsg ? fileMsg.createdAt : b.updatedAt), ownerMine);
+        esc(util.formatBytes(size) + (b.totalRows ? ' · ' + b.totalRows + ' rows' : '')) + '</small></span></div>', util.when(fileMsg ? fileMsg.createdAt : b.updatedAt), ownerMine, false, 'file-' + b._id);
     }
 
     // 4 checks
@@ -130,11 +131,11 @@
         var actor = m.actor || {};
         var mine = String(actor.userId) === me;
         var isNew = !mine && catchSince && new Date(m.createdAt).getTime() > catchSince && !S.ui.dismissed[b._id];
-        out += personBubble(actor, '<div class="bub">' + esc(m.payload && m.payload.text) + '</div>', util.when(m.createdAt), mine, isNew);
+        out += personBubble(actor, '<div class="bub">' + esc(m.payload && m.payload.text) + '</div>', util.when(m.createdAt), mine, isNew, 'm' + m.seq);
       }
     });
     if (b.sentBack && b.sentBack.reason && !msgs.some(function (m) { return m.card === 'sentback'; }) && (status === 'staged' || status === 'skipped_resolved' || status === 'verifying')) {
-      out += '<div class="ev red">' + B.ic('undo', 'xs') + '<span><b>' + esc(b.sentBack.by) + '</b> sent it back: “' + esc(b.sentBack.reason) + '” · ' + esc(util.when(b.sentBack.at)) + '</span></div>';
+      out += '<div class="ev red" data-key="sentback-' + esc(b._id) + '">' + B.ic('undo', 'xs') + '<span><b>' + esc(b.sentBack.by) + '</b> sent it back: “' + esc(b.sentBack.reason) + '” · ' + esc(util.when(b.sentBack.at)) + '</span></div>';
     }
 
     // 7 the current stage card
@@ -208,16 +209,19 @@
     var ph = processing ? 'Checking the file…'
       : !canComment ? 'You can read this import, but not post in its chat'
       : 'Message ' + (others.concat(['Sudo Admins']).join(', '));
-    var h = '<div class="dock"><div class="dock-in">';
+    var h = '<div class="dock" data-key="dock-' + esc(b._id) + '"><div class="dock-in">';
     if (sugg.length) {
       h += '<div class="sugg">' + sugg.map(function (s) { return '<button type="button" data-act="' + s[0] + '">' + B.ic(s[1], 's') + esc(s[2]) + '</button>'; }).join('') + '</div>';
     }
-    h += '<div class="comp">';
+    h += '<div class="comp"' + (canAttach ? ' data-drop-attach="1"' : '') + '>';
+    if (canAttach) {
+      h += '<div class="drop-cue" aria-hidden="true">' + B.ic('upload', 's') + '<span>Drop .xlsx or .csv file to attach</span></div>';
+    }
     if (S.ui.attached) {
       h += '<div class="att"><span class="fi">' + B.ic('sheet', 's') + '</span><span><b>' + esc(S.ui.attached.name) + '</b><small>' + esc(util.formatBytes(S.ui.attached.size) + ' · ready to send') + '</small></span>' +
         '<button class="ib" type="button" aria-label="Remove file" data-act="detach">' + B.ic('x', 'xs') + '</button></div>';
     }
-    h += '<input id="composer-input" type="text" placeholder="' + esc(ph) + '" aria-label="Message" data-in="draft" value="' + esc(S.ui.draft) + '"' + (processing || !canComment ? ' disabled' : '') + ' maxlength="1000">';
+    h += '<input id="composer-input" type="text" name="bulk_chat_message" placeholder="' + esc(ph) + '" aria-label="Message" data-in="draft" value="' + esc(S.ui.draft) + '"' + (processing || !canComment ? ' disabled' : '') + ' maxlength="1000" autocomplete="off" aria-autocomplete="none" autocorrect="off" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">';
     h += '<div class="crow">';
     if (canAttach) {
       h += '<button class="cbtn" type="button" data-act="attach">' + B.ic('clip', 's') + 'Attach</button><button class="cbtn" type="button" data-act="tpl">' + B.ic('download', 's') + 'Template</button>';
@@ -240,8 +244,7 @@
     if (!c || c.loading) return '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Opening the import…</div>';
     if (c.error && !c.batch) return '<div class="noacc">' + B.ic('alert', 'l') + '<b>This import could not be opened.</b><span>' + esc(c.error) + '</span></div>';
     var b = c.batch;
-    return topBar(b) + '<div class="body"><div class="conv"><div class="scroll"><div class="thread">' + feed(b) + '</div></div>' + composer(b) + '</div>' +
-      (S.pane.open ? B.pane.render(S) : '') + '</div>';
+    return topBar(b) + '<div class="body"><div class="conv" data-key="conv-' + esc(b._id) + '"><div class="scroll"><div class="thread">' + feed(b) + '</div></div>' + composer(b) + '</div></div>';
   }
 
   // ── template download (built from the server's column list; locked columns dropped for advisors) ──
@@ -404,7 +407,14 @@
   B.on('pane-mine', function () { B.pane.open({ tab: 'todo', who: 'mine' }); });
   B.on('pane-done', function () { B.pane.open({ tab: 'done', who: 'all' }); });
   B.on('verify-all', function (el) {
-    B.busy(el, function () { return api.verifyAll(chatId()).then(function () { return B.refreshBatch(); }); });
+    B.busy(el, function () {
+      return api.verifyAll(chatId()).then(function (r) {
+        if (r && r.mailDispatching) B.toast('All remaining rows approved. Login emails are being sent in the background.');
+        else if (r && r.queued) B.toast('All remaining rows approved. Logins are waiting (mail is off).');
+        else B.toast((r && r.message) || 'All remaining rows approved.');
+        return B.refreshBatch();
+      });
+    });
   });
 
   // mail-off card (Sudo Admin)

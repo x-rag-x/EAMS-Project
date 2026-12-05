@@ -354,6 +354,16 @@
         </div>
       </div>
 
+      <div id="card-student-group-od-invite" style="display:none;background:linear-gradient(135deg,#ecfdf5,#f0fdf4);border:1.5px solid #86efac;border-radius:14px;padding:16px 20px;margin-bottom:18px;box-shadow:0 2px 10px rgba(22,163,74,0.08);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <div style="font-size:11px;font-weight:800;letter-spacing:0.5px;color:var(--gD,#1b5e20);text-transform:uppercase;">GROUP OD INVITATION (TEAM HEAD)</div>
+            <div id="student-group-invite-desc" style="font-size:13px;color:var(--td);margin-top:4px;line-height:1.45;"></div>
+          </div>
+          <button type="button" class="btn-pri" data-action="open-student-group-od"><re-icon icon="users" size="14"></re-icon> Add Team Members &amp; Submit</button>
+        </div>
+      </div>
+
       
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-bottom:22px;">
         <div style="background:linear-gradient(135deg,rgba(2,132,199,0.08),rgba(2,132,199,0.02));border:1.5px solid rgba(2,132,199,0.2);border-radius:14px;padding:16px;display:flex;align-items:center;gap:12px;">
@@ -709,6 +719,7 @@
   <div class="modal">
     <div class="modal-hd">
       <div class="modal-title"><re-icon icon="shield-lock" size="18"></re-icon> Change Password</div>
+      <button type="button" class="modal-close" data-action="close-modal" data-modal="m-chpw" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     <div id="chpw-err" class="err-msg"></div>
     <div class="fg">
@@ -734,7 +745,8 @@
       </div>
     </div>
     <div style="display:flex;gap:10px;margin-top:4px;">
-      <button class="btn-pri" data-action="change-password" style="flex:2;">Update Password</button>
+      <button type="button" class="btn-out" data-action="close-modal" data-modal="m-chpw" style="flex:1;">Cancel</button>
+      <button type="button" class="btn-pri" data-action="change-password" style="flex:2;">Update Password</button>
     </div>
   </div>
 </div>
@@ -799,6 +811,9 @@
 
 <div class="modal-bg" id="modal-rep-confirm">
   <div class="modal" style="max-width:460px;padding:26px;">
+    <div class="modal-hd" style="justify-content:flex-end;margin-bottom:4px;">
+      <button type="button" class="modal-close" data-action="close-modal" data-modal="modal-rep-confirm" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+    </div>
     <div style="text-align:center;margin-bottom:18px;">
       <div style="width:56px;height:56px;border-radius:16px;background:#fef3c7;color:#d97706;display:inline-flex;align-items:center;justify-content:center;font-size:28px;margin-bottom:10px;">
         <re-icon icon="shield"></re-icon>
@@ -827,19 +842,87 @@
       <div id="rep-headcount-err" style="display:none;color:#dc2626;font-size:11.5px;font-weight:700;margin-top:6px;text-align:center;"></div>
     </div>
 
-    <div style="margin-top:18px;">
+    <div style="margin-top:18px;display:flex;gap:10px;">
+      <button type="button" class="btn-out" data-action="close-modal" data-modal="modal-rep-confirm" style="flex:1;padding:12px;font-size:13.5px;font-weight:600;">Cancel</button>
       <button type="button" id="btn-rep-final-submit" class="btn-pri" data-action="submit-rep-attendance" 
-        style="width:100%;padding:12px;font-size:14px;font-weight:700;background:var(--gD);box-shadow:0 4px 14px rgba(46,125,50,0.3);" disabled>
+        style="flex:2;padding:12px;font-size:14px;font-weight:700;background:var(--gD);box-shadow:0 4px 14px rgba(46,125,50,0.3);" disabled>
         Confirm Headcount &amp; Submit Attendance
       </button>
     </div>
 
     <div style="text-align:center;margin-top:12px;font-size:11px;color:var(--tdi);">
-      Note: To fix a marking mistake, close this window by reloading the page.
+      To fix a marking mistake, click Cancel or × to return and update the attendance list.
     </div>
   </div>
 </div>
 
+
+<div class="modal-bg" id="modal-student-group-od">
+  <div class="modal" style="max-width:560px;padding:24px;">
+    <div class="modal-hd" style="margin-bottom:14px;">
+      <div class="modal-title" style="font-size:17px;display:flex;align-items:center;gap:8px;">
+        <span><re-icon icon="users"></re-icon></span> Group On-Duty Team Details
+      </div>
+      <button type="button" class="modal-close" data-action="close-modal" data-modal="modal-student-group-od" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+    </div>
+    <input type="hidden" id="st-god-invite-id" value="">
+    <div class="fg" style="margin-bottom:12px;">
+      <label class="fl" for="st-god-event-name">Event Name <span style="color:#ef4444;">*</span></label>
+      <input type="text" class="fc2" id="st-god-event-name" placeholder="Event or Symposium Name">
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+      <div class="fg">
+        <label class="fl" for="st-god-type">Category</label>
+        <select class="fc2" id="st-god-type">
+          <option value="Technical">Technical</option>
+          <option value="Sports">Sports</option>
+          <option value="Cultural">Cultural</option>
+          <option value="Academic">Academic</option>
+          <option value="NCC / NSS">NCC / NSS</option>
+        </select>
+      </div>
+      <div class="fg">
+        <label class="fl" for="st-god-level">Level</label>
+        <select class="fc2" id="st-god-level">
+          <option value="Intra-Collegiate">Intra-Collegiate</option>
+          <option value="Inter-Collegiate" selected>Inter-Collegiate</option>
+          <option value="State / National">State / National</option>
+          <option value="International">International</option>
+        </select>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+      <div class="fg">
+        <label class="fl" for="st-god-start-date">Start Date <span style="color:#ef4444;">*</span></label>
+        <input type="date" class="fc2" id="st-god-start-date">
+      </div>
+      <div class="fg">
+        <label class="fl" for="st-god-end-date">End Date <span style="color:#ef4444;">*</span></label>
+        <input type="date" class="fc2" id="st-god-end-date">
+      </div>
+    </div>
+    <div class="fg" style="margin-bottom:12px;">
+      <label class="fl" for="st-god-venue">Venue / Host Institution</label>
+      <input type="text" class="fc2" id="st-god-venue" placeholder="e.g. Anna University / Main Auditorium">
+    </div>
+    <div class="fg" style="margin-bottom:12px;">
+      <label class="fl" for="st-god-desc">Description / Role Notes</label>
+      <textarea class="fc2" id="st-god-desc" rows="2" placeholder="Team details or participation notes..."></textarea>
+    </div>
+    <div class="fg" style="margin-bottom:14px;">
+      <label class="fl" for="st-god-member-search">Add Team Members</label>
+      <input type="text" class="fc2" id="st-god-member-search" data-input="filter-st-god-members" placeholder="Search by name, reg no, or track ID..." style="margin-bottom:8px;">
+      <select class="fc2" id="st-god-member-select" data-change="add-st-god-member" style="margin-bottom:8px;">
+        <option value="">-- Click student to add to team --</option>
+      </select>
+      <div id="st-god-member-chips" style="display:flex;flex-wrap:wrap;gap:6px;min-height:24px;"></div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;">
+      <button type="button" class="btn-out" data-action="close-modal" data-modal="modal-student-group-od">Cancel</button>
+      <button type="button" class="btn-pri" data-action="submit-student-group-od"><re-icon icon="send" size="14"></re-icon> Submit Group OD</button>
+    </div>
+  </div>
+</div>
 
 <div class="modal-bg" id="modal-od-outcome">
   <div class="modal" style="max-width:480px;padding:24px;">

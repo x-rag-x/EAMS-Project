@@ -177,7 +177,8 @@
     }
 
     async _restoreVersion(versionId) {
-      if (!confirm('Restore entire draft to this version? All slots will be aligned to this snapshot (history will be preserved).')) return;
+      const ok = await showConfirm('Restore entire draft to this version? All slots will be aligned to this snapshot (history will be preserved).', 'Restore Draft Version', null, null, { confirmText: 'Restore Draft' });
+      if (!ok) return;
       try {
         const token = (typeof getToken === 'function' ? getToken() : null) || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null);
         const res = await fetch(`/api/timetable/workspaces/${this.workspaceId}/versions/${versionId}/restore`, {
@@ -416,7 +417,7 @@
     }
 
     async _restoreCommitToDraft(trackId) {
-      const ok = confirm(`Restore production commit "${trackId}" into a Development draft?\n\nPer rule ENV-2, this will copy the historical slots into a Development draft for editing. Production remains strictly unchanged until a new draft goes through the approval and go-live pipeline.`);
+      const ok = await showConfirm(`Restore production commit "${trackId}" into a Development draft?\n\nPer rule ENV-2, this will copy the historical slots into a Development draft for editing. Production remains strictly unchanged until a new draft goes through the approval and go-live pipeline.`, 'Restore Production Commit', null, null, { confirmText: 'Restore to Draft' });
       if (!ok) return;
 
       try {

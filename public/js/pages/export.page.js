@@ -636,7 +636,7 @@ async function handlePreviewClick() {
   } catch (err) {
     showToast('Preview calculation failed: ' + err.message, 'error');
   } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = '<re-icon icon="eye"></re-icon>️ Preview Count'; }
+    if (btn) { btn.disabled = false; btn.innerHTML = '<re-icon icon="eye"></re-icon> Preview Count'; }
   }
 }
 window.handlePreviewClick = handlePreviewClick;
@@ -671,7 +671,7 @@ async function handleConfigFormSubmit(event) {
 
   // Save template if user specified a name
   if (config.templateName) {
-    saveTemplate({
+    await saveTemplate({
       templateName: config.templateName,
       reportType: config.reportType,
       config: {
@@ -758,12 +758,12 @@ async function triggerAuthenticatedDownload(url, defaultFilename) {
     var response = await fetch(url, { headers: headers });
     if (!response.ok) {
       var errText = await response.text();
+      var parsedErrMsg = '';
       try {
         var errObj = JSON.parse(errText);
-        throw new Error(errObj.error || ('HTTP error ' + response.status));
-      } catch (e) {
-        throw new Error(errText || ('HTTP error ' + response.status));
-      }
+        parsedErrMsg = errObj.error || '';
+      } catch (e) {}
+      throw new Error(parsedErrMsg || errText || ('HTTP error ' + response.status));
     }
 
     var disposition = response.headers.get('content-disposition') || '';

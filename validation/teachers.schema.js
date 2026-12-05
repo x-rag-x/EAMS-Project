@@ -45,7 +45,7 @@ module.exports = {
   },
   'POST /': {
     body: z.object({
-      deptId: f.ref.nullable().optional(),
+      deptId: f.ref,
       department: optText(100, 'department').optional(),
       fullName: f.name,
       firstName: optText(60, 'firstName').optional(),
@@ -55,12 +55,12 @@ module.exports = {
       designation: optText(64, 'designation').optional(),
       username: z.string().trim().min(2).max(64).regex(/^[A-Za-z0-9._@-]+$/),
       password: f.password,
-      email: z.union([f.email, z.literal('')]).optional(),
+      email: f.email,
       gender: z.enum(['Male', 'Female', 'Other', '']).optional(),
       specials: z.array(specialSchema).max(30).optional(),
       trackId: z.union([f.trackId, z.literal('')]).optional(),
       pageRights: pageRightsObjectSchema.optional(),
-      firstLogin: z.boolean().optional(),
+      firstLogin: z.boolean().nullable().optional(),
       mustChangePassword: z.boolean().optional()
     }).strict()
   },

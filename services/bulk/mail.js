@@ -85,10 +85,9 @@ async function deliver(batch, entry, portalUrl) {
  * Throws secret.MissingKeyError when mail is off and BULK_SECRET_KEY is missing (route returns 500).
  * @returns {Promise<{mail:'sent'|'queued'|'failed'|'none', error?:string}>}
  */
-async function onRowApproved(batch, entry, { portalUrl, resend = false } = {}) {
+async function onRowApproved(batch, entry, { portalUrl, resend = false, defer = false } = {}) {
   if (!entry.data || !entry.data.email) return { mail: 'none' };
-  if (entry.mailStatus === 'sent' && !resend) return { mail: 'sent' };
-  if (entry.emailSent && !resend) return { mail: 'sent' };
+  if ((entry.mailStatus === 'sent' || entry.emailSent) && !resend) return { mail: 'sent' };
   const enabled = await isMailEnabled();
   if (!enabled) {
     const password = passwordFor(entry);
@@ -97,8 +96,68 @@ async function onRowApproved(batch, entry, { portalUrl, resend = false } = {}) {
     entry.mailQueuedAt = entry.mailQueuedAt || new Date();
     return { mail: 'queued' };
   }
+  if (defer) {
+    const password = passwordFor(entry);
+    if (password && secret.hasKey()) entry.pendingSecret = secret.seal(password);
+    entry.mailStatus = 'queued';
+    entry.mailQueuedAt = entry.mailQueuedAt || new Date();
+    return { mail: 'deferred' };
+  }
   const r = await deliver(batch, entry, portalUrl);
   return { mail: r.sent ? 'sent' : 'failed', error: r.error };
+}
+
+/**
+ * Dispatches login emails for specific verified rows in bounded concurrency batches,
+ * updating each row atomically so concurrent batch transitions/saves never collide.
+ */
+async function sendRowsAsync(batchId, rowNumbers, { portalUrl } = {}) {
+  const rowSet = new Set(Array.isArray(rowNumbers) ? rowNumbers : []);
+  if (!rowSet.size) return { sent: 0, failed: 0 };
+  const batch = await M.BulkImportBatch.findById(batchId, { fileBufferBase64: 0 }).lean();
+  if (!batch) return { sent: 0, failed: 0 };
+
+  const targets = (batch.eligibleRows || []).filter(r => r && !r.returned && r.isVerified && !r.emailSent && rowSet.has(r.rowNumber));
+  let sent = 0;
+  let failed = 0;
+  const CONCURRENCY = 5;
+  for (let i = 0; i < targets.length; i += CONCURRENCY) {
+    const chunk = targets.slice(i, i + CONCURRENCY);
+    await Promise.all(chunk.map(async (entry) => {
+      const clone = { ...entry, data: { ...(entry.data || {}) } };
+      let res;
+      try {
+        res = await deliver(batch, clone, portalUrl);
+      } catch (err) {
+        res = { sent: false, error: err.message };
+        clone.mailStatus = 'failed';
+      }
+      if (res.sent) sent++;
+      else failed++;
+
+      const upd = {
+        $set: {
+          'eligibleRows.$.emailSent': Boolean(clone.emailSent),
+          'eligibleRows.$.mailStatus': clone.mailStatus || (res.sent ? 'sent' : 'failed'),
+          'eligibleRows.$.emailSentAt': clone.emailSentAt || new Date(),
+          'eligibleRows.$.emailRecipient': clone.emailRecipient || '',
+          'eligibleRows.$.pendingSecret': clone.pendingSecret || ''
+        }
+      };
+      if (res.sent) upd.$inc = { 'mail.sentCount': 1 };
+      await M.BulkImportBatch.updateOne(
+        { _id: batchId, 'eligibleRows.rowNumber': entry.rowNumber },
+        upd
+      ).catch(() => {});
+    }));
+  }
+
+  try {
+    const { bus } = require('./progress');
+    bus.emit(`batch:${batchId}`, { type: 'mail', data: { sent, failed } });
+  } catch (_) {}
+
+  return { sent, failed };
 }
 
 function waitingRows(batch) {
@@ -149,4 +208,4 @@ function mailCounts(batch) {
   };
 }
 
-module.exports = { isMailEnabled, portalUrlFrom, onRowApproved, sendWaiting, waitingRows, mailCounts, deliver };
+module.exports = { isMailEnabled, portalUrlFrom, onRowApproved, sendWaiting, sendRowsAsync, waitingRows, mailCounts, deliver };

@@ -113,6 +113,7 @@ const frontendGlobals = {
   // Third-party & UMD
   XLSX: 'readonly',
   qrcode: 'readonly',
+  morphdom: 'readonly',
   define: 'readonly',
   module: 'readonly',
   global: 'readonly',
@@ -128,7 +129,8 @@ module.exports = [
       '.antigravity/**',
       'coverage/**',
       'tests/fixtures/**',
-      'tests/snapshots/**'
+      'tests/snapshots/**',
+      'public/js/vendor/**'
     ]
   },
   // a) Node backend & config

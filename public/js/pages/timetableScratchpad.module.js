@@ -673,11 +673,12 @@
     }
     var clearNoteBtn = document.getElementById('tt-note-clear-btn');
     if (clearNoteBtn) {
-      clearNoteBtn.addEventListener('click', function () {
+      clearNoteBtn.addEventListener('click', async function () {
         if (!canEditCurrentNotes()) return;
         var note = getActiveNote();
         if (note && note.content) {
-          if (confirm('Clear all content from "' + (note.title || 'Untitled Note') + '"?')) {
+          var ok = await showConfirm('Clear all content from "' + (note.title || 'Untitled Note') + '"?', 'Clear Note', null, null, { danger: true, confirmText: 'Clear' });
+          if (ok) {
             note.content = '';
             note.updatedAt = new Date().toISOString();
             if (textArea) textArea.value = '';
@@ -730,11 +731,12 @@
 
     var clearStashBtn = document.getElementById('tt-stash-clear-all');
     if (clearStashBtn) {
-      clearStashBtn.addEventListener('click', function () {
+      clearStashBtn.addEventListener('click', async function () {
         if (!canEditCurrentTab('stash')) return;
         var view = currentViewData();
         if (!view.savedSlots.length) return;
-        if (confirm('Clear all ' + view.savedSlots.length + ' saved slots from stash?')) {
+        var ok = await showConfirm('Clear all ' + view.savedSlots.length + ' saved slots from stash?', 'Clear Stash', null, null, { danger: true, confirmText: 'Clear All' });
+        if (ok) {
           view.savedSlots.forEach(function (s) {
             if (isViewingShared()) {
               view.deletedMarkers = view.deletedMarkers || [];
@@ -754,11 +756,12 @@
 
     var clearClipBtn = document.getElementById('tt-clip-clear-all');
     if (clearClipBtn) {
-      clearClipBtn.addEventListener('click', function () {
+      clearClipBtn.addEventListener('click', async function () {
         if (!canEditCurrentTab('clipboard')) return;
         var view = currentViewData();
         if (!view.clipboardHistory.length) return;
-        if (confirm('Clear copy history?')) {
+        var ok = await showConfirm('Clear copy history?', 'Clear Clipboard History', null, null, { danger: true, confirmText: 'Clear' });
+        if (ok) {
           view.clipboardHistory.forEach(function (s) {
             if (isViewingShared()) {
               view.deletedMarkers = view.deletedMarkers || [];
@@ -1250,14 +1253,15 @@
     toast('Note reopened.', 'success');
   }
 
-  function deleteNotePermanently(noteId) {
+  async function deleteNotePermanently(noteId) {
     if (!canDeleteNotes()) {
       toast('Only the scratchpad owner can delete a note (Rule SCR-2).', 'error');
       return;
     }
     var target = state.notes.find(function (n) { return n.id === noteId; });
     if (!target) return;
-    if (!confirm('Permanently delete "' + (target.title || 'Untitled Note') + '"?')) return;
+    var ok = await showConfirm('Permanently delete "' + (target.title || 'Untitled Note') + '"?', 'Delete Note', null, null, { danger: true, confirmText: 'Delete' });
+    if (!ok) return;
 
     addDeletionMarker('notes', target.id, target.updatedAt || target.createdAt);
     state.notes = state.notes.filter(function (n) { return n.id !== noteId; });
@@ -1294,13 +1298,13 @@
     toast('Note permanently deleted.', 'info');
   }
 
-  function promptRenameNote(noteId) {
+  async function promptRenameNote(noteId) {
     if (!canEditCurrentNotes()) return;
     var view = currentViewData();
     var note = view.notes.find(function (n) { return n.id === noteId; });
     if (!note) return;
-    var newName = prompt('Enter title for this note area:', note.title || '');
-    if (newName && newName.trim()) {
+    var newName = await showPrompt('Enter title for this note area:', note.title || '', 'Rename Note');
+    if (newName && String(newName).trim()) {
       note.title = newName.trim().slice(0, 200);
       note.updatedAt = new Date().toISOString();
       renderNoteDocTabs();
@@ -1963,7 +1967,7 @@
     var plainList = colliding.map(function (c) {
       return (c.subject || 'Session') + ' (' + c.day + ' ' + c.period + ')';
     }).join(', ');
-    return Promise.resolve(confirm('Replace ' + plainList + ' with ' + (candidate.subject || 'Slot') + '?'));
+    return showConfirm('Replace ' + plainList + ' with ' + (candidate.subject || 'Slot') + '?', 'Replace Slot', null, null, { danger: true, confirmText: 'Replace' });
   }
 
   async function executeCellPaste(slot, day, period, section) {

@@ -78,7 +78,9 @@
     rosterState.selectedPeriod = urlP.period;
 
     loadRosterOptions().then(function () {
-      if (rosterState.selectedClassId && rosterState.selectedDate && curTab === 'roster') {
+      var pgEl = document.getElementById('pg-roster');
+      var isRosterActive = curTab === 'roster' || (pgEl && pgEl.classList.contains('act'));
+      if (rosterState.selectedClassId && rosterState.selectedDate && isRosterActive) {
         fetchRoster();
       }
     });
@@ -136,6 +138,10 @@
       })
       .catch(function (err) {
         console.error('Failed to load roster options:', err);
+        rosterState.departments = [];
+        rosterState.classes = [];
+        renderDeptSelector();
+        renderClassSelector();
         if (typeof showToast === 'function') showToast(err.message, 'error');
       });
   }
@@ -147,7 +153,9 @@
     var depts = rosterState.departments || [];
 
     var html = '';
-    if (!isTeacherPortal && depts.length > 1) {
+    if (depts.length === 0) {
+      html += '<option value="">No Departments</option>';
+    } else if (!isTeacherPortal && depts.length > 1) {
       html += '<option value="">All Departments</option>';
     } else if (isTeacherPortal && depts.length > 1) {
       html += '<option value="">All Advised Departments</option>';
@@ -158,7 +166,12 @@
     });
     sel.innerHTML = html;
 
-    if (depts.length === 1) {
+    if (depts.length === 0) {
+      rosterState.selectedDeptId = '';
+      sel.value = '';
+      sel.disabled = true;
+      sel.title = 'No departments available';
+    } else if (depts.length === 1) {
       rosterState.selectedDeptId = depts[0].id;
       sel.value = depts[0].id;
       sel.disabled = true;
@@ -166,15 +179,21 @@
     } else if (rosterState.selectedDeptId && depts.some(function (d) { return d.id === rosterState.selectedDeptId; })) {
       sel.value = rosterState.selectedDeptId;
       sel.disabled = false;
+      sel.title = '';
     } else {
-      sel.value = (isTeacherPortal && depts.length > 0) ? depts[0].id : '';
-      rosterState.selectedDeptId = sel.value;
+      sel.value = '';
+      rosterState.selectedDeptId = '';
       sel.disabled = false;
+      sel.title = '';
     }
 
     sel.onchange = function (e) {
       rosterState.selectedDeptId = e.target.value;
       renderClassSelector();
+      if (rosterState.selectedClassId) {
+        updateUrlParams();
+        fetchRoster();
+      }
     };
   }
 
@@ -189,7 +208,9 @@
     }
 
     var html = '';
-    if (filtered.length > 1) {
+    if (filtered.length === 0) {
+      html += '<option value="">No Classes Available</option>';
+    } else if (filtered.length > 1) {
       html += '<option value="">Select Class...</option>';
     }
     filtered.forEach(function (c) {
@@ -198,6 +219,7 @@
       html += '<option value="' + escapeHtml(optVal) + '">' + escapeHtml(label) + '</option>';
     });
     sel.innerHTML = html;
+    sel.disabled = filtered.length === 0;
 
     var matchClass = filtered.find(function(c) {
       return (c.trackId && c.trackId === rosterState.selectedClassId) ||

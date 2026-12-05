@@ -29,9 +29,12 @@
 .grv .btn.noteb{background:#7a5200;color:#fff}
 .grv .btn.sm{height:32px;padding:0 12px;border-radius:10px;font-size:12.5px}
 .grv .ib{display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;height:36px;border-radius:11px;box-shadow:inset 0 0 0 1px var(--gv-line);color:var(--gv-mut);cursor:pointer;margin:0}
-.grv .vt{display:inline-flex;padding:3px;border-radius:12px;background:#fff;box-shadow:inset 0 0 0 1px var(--gv-line)}
-.grv .vt button{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:9px;font-size:12.5px;font-weight:600;color:var(--gv-mut)}
-.grv .vt button[aria-pressed="true"]{background:var(--gv-d);color:#fff}
+.grv .grv-sw{scrollbar-width:none !important}
+.grv .grv-sw::-webkit-scrollbar{display:none}
+.grv .grv-sw .exec-tab-btn{width:auto !important;min-width:118px !important;padding:0 18px !important;white-space:nowrap !important}
+.grv .grv-sw .exec-tab-btn re-icon{display:inline-flex;align-items:center;justify-content:center}
+.grv .grv-sw .exec-tab-btn:focus-visible{outline:2px solid var(--gv-k) !important;outline-offset:2px !important}
+.grv .grv-sw.grv-no-pop .exec-tab-btn.act svg{animation:none !important}
 
 .grv .kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}
 .grv .kpi{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px;background:#fff;box-shadow:inset 0 0 0 1px var(--gv-line);text-align:left}

@@ -1,0 +1,139 @@
+/* ── PRODUCTION BROWSER GUARD OVERLAYS ─────────────────────────────── */
+
+body.muster-dt-locked > main.lp,
+body.muster-dt-locked > #m-bootstrap-wizard,
+body.muster-dt-locked > #msg-toast {
+  display: none !important;
+}
+
+body.muster-ext-restricted {
+  overflow: hidden !important;
+}
+
+body.muster-ext-restricted > *:not(#muster-ext-restrict-overlay) {
+  filter: blur(12px) saturate(0.4) !important;
+  pointer-events: none !important;
+  user-select: none !important;
+}
+
+.muster-ext-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  background: rgba(6, 25, 13, 0.82);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  font-family: 'Poppins', system-ui, -apple-system, sans-serif;
+  color: var(--td, #1a2e1a);
+}
+
+.muster-ext-card {
+  width: 100%;
+  max-width: 500px;
+  background: #ffffff;
+  border: 1px solid var(--danger-br, #fecaca);
+  border-radius: 20px;
+  padding: 32px 28px 26px;
+  box-shadow: 0 28px 60px rgba(0, 0, 0, 0.42);
+  text-align: center;
+}
+
+.muster-ext-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--danger-lt, #fef2f2);
+  border: 1px solid var(--danger-br, #fecaca);
+  color: var(--danger, #dc2626);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 16px;
+}
+
+.muster-ext-icon {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  background: var(--danger-lt, #fef2f2);
+  color: var(--danger, #dc2626);
+  border: 2px solid var(--danger-br, #fecaca);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.muster-ext-card h2 {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--td, #1a2e1a);
+  margin: 0 0 10px;
+  line-height: 1.3;
+}
+
+.muster-ext-desc {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--tmu, #385a38);
+  margin: 0 0 18px;
+}
+
+.muster-ext-steps {
+  text-align: left;
+  background: var(--gP, #f4f7f4);
+  border: 1px solid var(--br, rgba(27, 94, 32, 0.12));
+  border-radius: 12px;
+  padding: 14px 18px 14px 32px;
+  margin: 0 0 22px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--td, #1a2e1a);
+}
+
+.muster-ext-steps li + li {
+  margin-top: 4px;
+}
+
+.muster-ext-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 46px;
+  border: none;
+  border-radius: 12px;
+  background: var(--gD, #1b5e20);
+  color: #ffffff;
+  font-family: 'Poppins', system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, transform 0.15s ease;
+}
+
+.muster-ext-btn:hover {
+  background: var(--gK, #2e7d32);
+}
+
+.muster-ext-btn:active {
+  transform: scale(0.99);
+}
+
+.muster-ext-btn:focus-visible {
+  outline: 3px solid var(--gL, #66bb6a);
+  outline-offset: 2px;
+}
+
+.muster-ext-foot {
+  margin-top: 12px;
+  font-size: 11.5px;
+  color: var(--tdi, #4b6b4b);
+}

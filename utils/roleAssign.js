@@ -3,6 +3,31 @@ const M = require('../models');
 const { sendNotice } = require('../services/notify/legacy');
 const { logAction } = require('./logAction');
 
+const ROLE_LABELS = {
+  principal: 'Principal',
+  hod: 'Head of Department',
+  secondaryHod: 'Secondary HOD',
+  superAdmin: 'Super Administrator',
+  ttCoordinator: 'Timetable Coordinator',
+  secondaryTtCoordinator: 'Secondary TT Coordinator',
+  placementCoordinator: 'Placement Coordinator',
+  classAdvisor: 'Class Advisor',
+  secondaryClassAdvisor: 'Secondary Class Advisor',
+  warden: 'Hostel Warden',
+  sudoAdmin: 'Sudo Administrator'
+};
+
+async function writeRoleHistory(entry) {
+  try {
+    if (M.RoleHistory && typeof M.RoleHistory.create === 'function') {
+      if (mongoose.connection.readyState !== 1 && M.RoleHistory.create === mongoose.Model.create) return;
+      await M.RoleHistory.create(entry);
+    }
+  } catch (err) {
+    console.warn('[roleAssign RoleHistory write warning]:', err.message);
+  }
+}
+
 /**
  * Super Admin default template grants
  */
@@ -758,6 +783,26 @@ async function assignRole({
       }
     });
 
+    const roleLabel = ROLE_LABELS[role] || role;
+    const scopeSuffix = (scopeType === 'class' && scopeDoc?.name) ? ` (${scopeDoc.name})` : '';
+    await writeRoleHistory({
+      deptId: resolvedDeptId || null,
+      scopeType,
+      scopeId: scopeId || null,
+      scopeName: scopeDoc?.name || '',
+      actionType: replacedHolder ? 'replaced' : 'assigned',
+      role,
+      teacherId: teacher._id,
+      teacherTrackId: teacher.trackId || '',
+      teacherName: teacher.fullName || '',
+      previousTeacherName: replacedHolder || '',
+      summary: `${roleLabel}${scopeSuffix} assigned to ${teacher.fullName}` + (replacedHolder ? ` (replacing ${replacedHolder})` : ''),
+      reason: reason || '',
+      actorTrackId: actor?.trackId || '',
+      actorName: actor?.name || '',
+      assignmentId: newAssignment._id
+    });
+
     return newAssignment;
   } catch (err) {
     if (dbSession) {
@@ -864,6 +909,25 @@ async function endRole({
       } catch (postErr) {
         console.error('[roleAssign post-end error]:', postErr);
       }
+    });
+
+    const roleLabel = ROLE_LABELS[role] || role;
+    await writeRoleHistory({
+      deptId: assignment.deptId || null,
+      scopeType: assignment.scopeType || 'department',
+      scopeId: assignment.scopeId || null,
+      scopeName: '',
+      actionType: 'removed',
+      role,
+      teacherId: assignment.teacherId,
+      teacherTrackId: assignment.teacherTrackId || '',
+      teacherName: assignment.teacherName || '',
+      previousTeacherName: '',
+      summary: `${roleLabel} removed from ${assignment.teacherName}`,
+      reason: reason || '',
+      actorTrackId: actor?.trackId || '',
+      actorName: actor?.name || '',
+      assignmentId: assignment._id
     });
 
     return assignment;

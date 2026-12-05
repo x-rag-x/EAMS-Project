@@ -14,7 +14,10 @@ function getTransporter() {
       host,
       port,
       secure: port === 465,
-      auth: { user, pass }
+      auth: { user, pass },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000
     });
   }
 
@@ -185,7 +188,8 @@ Please change your password upon first login.
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ raw: base64UrlMessage })
+        body: JSON.stringify({ raw: base64UrlMessage }),
+        signal: AbortSignal.timeout(15000)
       });
 
       const result = await response.json();
@@ -272,7 +276,8 @@ async function sendGenericMail({
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ raw: base64UrlMessage })
+        body: JSON.stringify({ raw: base64UrlMessage }),
+        signal: AbortSignal.timeout(15000)
       });
 
       const result = await response.json();

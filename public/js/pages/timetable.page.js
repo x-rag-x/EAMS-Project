@@ -47,9 +47,13 @@ let LAYOUT_PRESETS = [];
 // Master data maps (cached directly from /api/timetable/master-data)
 let _masterData = { departments: [], classes: [], subjects: [], teachers: [], rooms: [] };
 let _publicSettings = null;
+window._masterData = _masterData;
+window._publicSettings = _publicSettings;
+window.SECTIONS = SECTIONS;
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+window.esc = esc;
 const uid = () => `tt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
 // ── 12-Hour Time Formatter ──
@@ -209,6 +213,7 @@ updateLiveSyncFromCurrentState();
   if (typeof showToast === 'function') return showToast(message, type);
   if (typeof showPopup === 'function') return showPopup(message, 'Timetable System', type || 'info');
 };
+window.notify = notify;
 
 let _authGateRedirectTimer = null;
 let _authGateCountdownTimer = null;
@@ -230,7 +235,7 @@ function redirectToLoginNow() {
     sessionStorage.removeItem('eams_return_url');
     sessionStorage.removeItem('eams_verify_return');
   } catch (_) {}
-  window.location.replace('/index.html');
+  window.location.replace('/signin');
 }
 window.redirectToLoginNow = redirectToLoginNow;
 
@@ -592,7 +597,9 @@ function canAccessDev(u) {
 }
 
 function canViewUnmarkedAlerts(u) {
-  const user = u || (typeof getUser === 'function' ? getUser() : null) || JSON.parse(sessionStorage.getItem('eams_user') || sessionStorage.getItem('user') || '{}');
+  let storedUser = {};
+  try { storedUser = JSON.parse(sessionStorage.getItem('eams_user') || sessionStorage.getItem('user') || '{}') || {}; } catch (_) {}
+  const user = u || (typeof getUser === 'function' ? getUser() : null) || storedUser;
   if (!user) return false;
 
   // TT Coordinators are strictly restricted from Unmarked-Attendance Alerts (reserved for Controller views)
@@ -609,7 +616,9 @@ function canViewUnmarkedAlerts(u) {
 }
 
 function canAccessApprovals(u) {
-  const user = u || state.user || (typeof getUser === 'function' ? getUser() : null) || JSON.parse(sessionStorage.getItem('eams_user') || sessionStorage.getItem('user') || '{}');
+  let storedUser = {};
+  try { storedUser = JSON.parse(sessionStorage.getItem('eams_user') || sessionStorage.getItem('user') || '{}') || {}; } catch (_) {}
+  const user = u || state.user || (typeof getUser === 'function' ? getUser() : null) || storedUser;
   if (!user) return false;
   // Conflict & Approvals is strictly reserved for Timetable Coordinators and HoDs. Admins do not have access.
   if (isUserHod(user) || isUserTTC(user)) {
@@ -1451,8 +1460,8 @@ async function initApp() {
 
     // Parallelize settings fetch and master data load
     const settingsPromise = apiCall('GET', '/settings/public')
-      .then(pRes => { _publicSettings = pRes?.data || pRes || {}; })
-      .catch(() => { _publicSettings = {}; });
+      .then(pRes => { _publicSettings = pRes?.data || pRes || {}; window._publicSettings = _publicSettings; })
+      .catch(() => { _publicSettings = {}; window._publicSettings = _publicSettings; });
 
     const masterPromise = loadMasterData();
 
@@ -1655,12 +1664,14 @@ function hydrateFromCache() {
       return false;
     }
     _masterData = parsed;
+    window._masterData = _masterData;
     _masterData.assignmentsByClass = _masterData.assignmentsByClass || {};
 
     SUBJECTS = (parsed.subjects || []).map(s => s.name).filter(Boolean);
     TEACHERS = (parsed.teachers || []).map(t => t.fullName || t.name || t.username).filter(Boolean);
     ROOMS = (parsed.rooms || []).map(r => r.hallNo || r.name || ('Room ' + (r._id || '').slice(-4))).filter(Boolean);
     SECTIONS = (parsed.classes || []).map(c => c.name).filter(Boolean);
+    window.SECTIONS = SECTIONS;
 
     if (SECTIONS.length && !state.filterSection) {
       state.filterSection = SECTIONS[0];
@@ -1691,6 +1702,7 @@ async function loadMasterData() {
     const data = await apiCall('GET', '/timetable/master-data');
     if (!data) return;
     _masterData = _masterData ? Object.assign(_masterData, data) : data;
+    window._masterData = _masterData;
     _masterData.assignmentsByClass = _masterData.assignmentsByClass || {};
 
     // Extract live master data — NO HARDCODED FALLBACKS
@@ -1698,6 +1710,7 @@ async function loadMasterData() {
     TEACHERS = (data.teachers || []).map(t => t.fullName || t.name || t.username).filter(Boolean);
     ROOMS = (data.rooms || []).map(r => r.hallNo || r.name || ('Room ' + (r._id || '').slice(-4))).filter(Boolean);
     SECTIONS = (data.classes || []).map(c => c.name).filter(Boolean);
+    window.SECTIONS = SECTIONS;
 
     if (SECTIONS.length && !state.filterSection) {
       state.filterSection = SECTIONS[0];
@@ -5968,8 +5981,9 @@ window.openAttendanceInspector = function(sessionId) {
   document.getElementById('tt-att-inspector-modal')?.remove();
 
   const overlayBackdrop = document.createElement('div');
-  overlayBackdrop.className = 'modal-backdrop open';
+  overlayBackdrop.className = 'modal-bg open';
   overlayBackdrop.id = 'tt-att-inspector-modal';
+  overlayBackdrop.style.zIndex = '10500';
 
   const modalHtml = `
     <div class="modal" style="max-width:440px;width:90%;border-radius:12px;padding:24px;background:#fff;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1),0 10px 10px -5px rgba(0,0,0,0.04);position:relative;">
@@ -6009,12 +6023,24 @@ window.openAttendanceInspector = function(sessionId) {
 
       <div style="display:flex;gap:10px;justify-content:flex-end;">
         <button type="button" class="btn-out" onclick="document.getElementById('tt-att-inspector-modal')?.remove()" style="cursor:pointer;">Close</button>
-        <a href="${sess.markAttendanceUrl}" class="btn-pri" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:6px;font-size:13px;font-weight:600;background:#2563eb;color:#fff;cursor:pointer;">
+        <a href="${sess.markAttendanceUrl}" class="btn-pri" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">
           Open Full Attendance Session &rarr;
         </a>
       </div>
     </div>
   `;
+
+  overlayBackdrop.innerHTML = modalHtml;
+  document.body.appendChild(overlayBackdrop);
+  const closeInspector = () => {
+    document.removeEventListener('keydown', onInspectorKey);
+    overlayBackdrop.remove();
+  };
+  const onInspectorKey = (e) => { if (e.key === 'Escape') closeInspector(); };
+  document.addEventListener('keydown', onInspectorKey);
+  overlayBackdrop.addEventListener('click', (e) => { if (e.target === overlayBackdrop) closeInspector(); });
+  overlayBackdrop.querySelectorAll('button.btn-out').forEach(b => b.addEventListener('click', closeInspector));
+  return;
 
   overlayBackdrop.innerHTML = modalHtml;
   document.body.appendChild(overlayBackdrop);
@@ -7420,7 +7446,7 @@ function otherView() {
           </div>
           <div class="tt-export-card-actions">
             <button type="button" class="btn-pri" id="export-all-sections-btn"><re-icon icon="folder"></re-icon> Export All Sections (CSV)</button>
-            <button type="button" class="btn-out" onclick="window.location.href='/export/timetable'"><re-icon icon="settings"></re-icon> Advanced Hub</button>
+            ${(window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageExport')) ? '' : '<button type="button" class="btn-out" onclick="window.location.href=\'/export/timetable\'"><re-icon icon="settings"></re-icon> Advanced Hub</button>'}
           </div>
         </div>
 
@@ -7455,7 +7481,7 @@ function otherView() {
           </div>
           <div class="tt-export-card-actions">
             <button type="button" class="btn-pri" id="export-rooms-csv-btn"><re-icon icon="building"></re-icon> Export Room Audit (CSV)</button>
-            <button type="button" class="btn-out" onclick="window.location.href='/rooms'"><re-icon icon="building2"></re-icon> Campus Facilities</button>
+            ${(window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageRooms')) ? '' : '<button type="button" class="btn-out" onclick="window.location.href=\'/rooms\'"><re-icon icon="building2"></re-icon> Campus Facilities</button>'}
           </div>
         </div>
 
@@ -9683,7 +9709,8 @@ function openTtAddSubjectModal() {
   // Populate depts
   const deptSelect = document.getElementById('tt-subj-dept');
   if (deptSelect) {
-    const userObj = JSON.parse(sessionStorage.getItem('eams_user') || sessionStorage.getItem('user') || '{}');
+    let userObj = {};
+    try { userObj = JSON.parse(sessionStorage.getItem('eams_user') || sessionStorage.getItem('user') || '{}') || {}; } catch (_) {}
     const userDeptName = (userObj.TTdeptName || userObj.department || '').trim().toLowerCase();
     const curDept = state.subjectDeptFilter;
     const matchDept = (_masterData.departments || []).find(d =>
@@ -9706,6 +9733,7 @@ function openTtAddSubjectModal() {
   }
 
   renderTtBlendMappingWrap();
+  modal.style.display = 'flex';
   modal.classList.add('open');
 }
 
@@ -9760,11 +9788,16 @@ function openTtEditSubjectModal(id) {
   }
 
   renderTtBlendMappingWrap(sub);
+  modal.style.display = 'flex';
   modal.classList.add('open');
 }
 
 function closeTtSubjectModal() {
-  document.getElementById('tt-subject-modal')?.classList.remove('open');
+  const modal = document.getElementById('tt-subject-modal');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
 }
 
 async function saveTtSubject() {
@@ -9860,6 +9893,7 @@ async function saveTtSubject() {
     try {
       const refreshedMaster = await apiCall('GET', '/timetable/master-data');
       _masterData = refreshedMaster;
+      window._masterData = _masterData;
       SUBJECTS = (_masterData.subjects || []).map(s => s.name).filter(Boolean);
     } catch (_) {}
     await loadSubjectsData();
@@ -9890,6 +9924,7 @@ async function deleteTtSubject(id) {
     try {
       const refreshedMaster = await apiCall('GET', '/timetable/master-data');
       _masterData = refreshedMaster;
+      window._masterData = _masterData;
       SUBJECTS = (_masterData.subjects || []).map(s => s.name).filter(Boolean);
     } catch (_) {}
     await loadSubjectsData();
@@ -12654,16 +12689,24 @@ async function initTabWorkspace() {
 
         const cleanup = (result) => {
           confModal.classList.remove('open');
+          confModal.style.display = 'none';
           acceptBtn?.removeEventListener('click', onAccept);
           cancelBtn?.removeEventListener('click', onCancel);
+          confModal.removeEventListener('modal:before-close', onBeforeClose);
           resolve(result);
         };
 
         const onAccept = () => cleanup(true);
         const onCancel = () => cleanup(false);
+        const onBeforeClose = (e) => {
+          e.preventDefault();
+          cleanup(false);
+        };
 
         acceptBtn?.addEventListener('click', onAccept);
         cancelBtn?.addEventListener('click', onCancel);
+        confModal.addEventListener('modal:before-close', onBeforeClose);
+        confModal.style.display = 'flex';
         confModal.classList.add('open');
       });
     },
@@ -14352,7 +14395,20 @@ function openEntryModal(entry = null, preset = {}) {
   setTimeout(() => modal.querySelector('select, input')?.focus(), 0);
 }
 
-function closeModal() {
+const _coreCloseModal = typeof window.closeModal === 'function' ? window.closeModal : null;
+
+function closeModal(id) {
+  if (id && id !== 'slot-modal') {
+    if (_coreCloseModal && _coreCloseModal !== closeModal) {
+      return _coreCloseModal(id);
+    }
+    const target = typeof id === 'string' ? document.getElementById(id) : id;
+    if (target) {
+      target.classList.remove('open');
+      target.style.display = 'none';
+    }
+    return;
+  }
   const modal = $('#slot-modal');
   if (modal) {
     modal.classList.remove('open');
@@ -15046,6 +15102,7 @@ function confirmModal(opts = {}) {
       }
     }
 
+    modal.style.display = 'flex';
     modal.classList.add('open');
     btnAccept?.focus();
   });
@@ -15053,7 +15110,10 @@ function confirmModal(opts = {}) {
 
 function closeConfirmModal(result = false) {
   const modal = $('#confirm-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   const btnAccept = $('#accept-confirm-btn');
   if (btnAccept) {
     btnAccept.className = 'btn-pri';
@@ -15091,6 +15151,7 @@ function promptCommentModal(opts = {}) {
       inputEl.placeholder = opts.placeholder || 'e.g. Special lab session, guest lecture, bring laptops…';
     }
 
+    modal.style.display = 'flex';
     modal.classList.add('open');
     setTimeout(() => {
       if (inputEl) {
@@ -15103,7 +15164,10 @@ function promptCommentModal(opts = {}) {
 
 function closeCommentModal(result = null) {
   const modal = $('#comment-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   if (_commentResolver) {
     const fn = _commentResolver;
     _commentResolver = null;
@@ -15154,11 +15218,16 @@ function openPresetModal(preset = null) {
     </label>
   `;
 
+  modal.style.display = 'flex';
   modal.classList.add('open');
 }
 
 function closePresetModal() {
-  $('#preset-modal')?.classList.remove('open');
+  const modal = $('#preset-modal');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   state.selectedPresetId = null;
 }
 
@@ -15253,7 +15322,9 @@ function openSavePublishModal() {
   const currentSection = state.filterSection || 'Current Section';
   const totalSlots = state.entries.length;
 
-  const user = typeof getUser === 'function' ? getUser() : (JSON.parse(sessionStorage.getItem('eams_user') || sessionStorage.getItem('user') || '{}'));
+  let fallbackUser = {};
+  try { fallbackUser = JSON.parse(sessionStorage.getItem('eams_user') || sessionStorage.getItem('user') || '{}') || {}; } catch (_) {}
+  const user = typeof getUser === 'function' ? getUser() : fallbackUser;
   const isReadOnlyAdminOrPrincipal = isUserAdminOrPrincipalReadOnly(user);
   const isHod = isUserHod(user);
   const isCoord = (typeof isCurrentUserClassCoordinator === 'function' && isCurrentUserClassCoordinator()) || isUserTTC(user);
@@ -17027,22 +17098,27 @@ async function onSectionChange(newSection) {
 // ── HOD Hotfix Fast-Lane & Scheduled Go-Live UI ──
 
 function openScheduleDeployModal(commitTrackId = null) {
+  document.getElementById('schedule-deploy-modal')?.remove();
   const backdrop = document.createElement('div');
-  backdrop.className = 'modal-backdrop open';
+  backdrop.className = 'modal-bg open';
   backdrop.id = 'schedule-deploy-modal';
+  backdrop.style.zIndex = '10500';
 
   const minIso = new Date(Date.now() + 5 * 60 * 1000).toISOString().slice(0, 16);
 
   backdrop.innerHTML = `
-    <div class="modal-box" style="max-width:500px;border-radius:12px;overflow:hidden;">
-      <div class="modal-hd" style="background:#f0fdf4;border-bottom:1px solid #bbf7d0;padding:16px 20px;">
-        <div style="display:flex;align-items:center;gap:8px;color:#166534;">
-          <span style="font-size:20px;">🕒</span>
-          <h3 style="margin:0;font-size:16px;font-weight:700;">Scheduled Production Deployment</h3>
+    <div class="modal" style="max-width:500px;border-radius:12px;overflow:hidden;">
+      <div class="modal-hd" style="background:#f0fdf4;border-bottom:1px solid #bbf7d0;padding:16px 20px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;color:#166534;">
+            <span style="font-size:20px;">🕒</span>
+            <h3 style="margin:0;font-size:16px;font-weight:700;">Scheduled Production Deployment</h3>
+          </div>
+          <p style="margin:4px 0 0;font-size:12px;color:#15803d;">
+            Schedule an approved timetable commit for future activation (e.g. semester start date).
+          </p>
         </div>
-        <p style="margin:4px 0 0;font-size:12px;color:#15803d;">
-          Schedule an approved timetable commit for future activation (e.g. semester start date).
-        </p>
+        <button type="button" class="modal-close" id="close-schedule-modal-x" aria-label="Close">×</button>
       </div>
       <div class="modal-bd" style="padding:20px;display:flex;flex-direction:column;gap:14px;">
         <div class="fg">
@@ -17067,11 +17143,16 @@ function openScheduleDeployModal(commitTrackId = null) {
 
   document.body.appendChild(backdrop);
 
+  const onScheduleKey = (e) => { if (e.key === 'Escape') closeModal(); };
   const closeModal = () => {
+    document.removeEventListener('keydown', onScheduleKey);
     backdrop.classList.remove('open');
     setTimeout(() => backdrop.remove(), 150);
   };
 
+  document.addEventListener('keydown', onScheduleKey);
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
+  backdrop.querySelector('#close-schedule-modal-x')?.addEventListener('click', closeModal);
   backdrop.querySelector('#cancel-schedule-modal')?.addEventListener('click', closeModal);
 
   const input = backdrop.querySelector('#schedule-golive-input');
@@ -18215,6 +18296,18 @@ function bindGlobal() {
   $('#preset-modal')?.addEventListener('click', e => {
     if (e.target.id === 'preset-modal') closePresetModal();
   });
+  $('#preset-modal')?.addEventListener('modal:before-close', e => {
+    e.preventDefault();
+    closePresetModal();
+  });
+  $('#tt-subject-modal')?.addEventListener('modal:before-close', e => {
+    e.preventDefault();
+    closeTtSubjectModal();
+  });
+  $('#slot-modal')?.addEventListener('modal:before-close', e => {
+    e.preventDefault();
+    closeModal();
+  });
 
   // Modal actions (Confirm pop modal)
   $('#accept-confirm-btn')?.addEventListener('click', () => closeConfirmModal(true));
@@ -18222,6 +18315,12 @@ function bindGlobal() {
   $('#close-confirm-modal')?.addEventListener('click', () => closeConfirmModal(false));
   $('#confirm-modal')?.addEventListener('click', e => {
     if (e.target.id === 'confirm-modal') closeConfirmModal(false);
+  });
+  $('#confirm-modal')?.addEventListener('modal:before-close', e => {
+    if (_confirmResolver) {
+      e.preventDefault();
+      closeConfirmModal(false);
+    }
   });
 
   // Modal actions (Comment pop modal)
@@ -18233,6 +18332,10 @@ function bindGlobal() {
   $('#close-comment-modal')?.addEventListener('click', () => closeCommentModal(null));
   $('#comment-modal')?.addEventListener('click', e => {
     if (e.target.id === 'comment-modal') closeCommentModal(null);
+  });
+  $('#comment-modal')?.addEventListener('modal:before-close', e => {
+    e.preventDefault();
+    closeCommentModal(null);
   });
   $('#slot-comment-input')?.addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || !e.shiftKey)) {

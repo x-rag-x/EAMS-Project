@@ -665,29 +665,7 @@
   margin-bottom: 8px;
 }
 
-/* ── TOAST ─── */
-.toast {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  background: #fff;
-  border: 1px solid var(--br);
-  border-left: 4px solid var(--gM);
-  border-radius: 12px;
-  padding: 12px 18px;
-  font-size: 12.5px;
-  color: var(--td);
-  box-shadow: var(--shd);
-  z-index: 9999;
-  transform: translateY(70px);
-  opacity: 0;
-  transition: all .4s cubic-bezier(.34, 1.56, .64, 1);
-  max-width: 340px;
-}
-.toast.show {
-  transform: none;
-  opacity: 1;
-}
+/* ── TOAST (base styles in base.css; semantic border variants below) ─── */
 .toast.error, .toast.t-error {
   border-left-color: #ef4444;
 }

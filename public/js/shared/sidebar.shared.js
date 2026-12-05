@@ -101,13 +101,24 @@
     }
   }
 
+  function isSelectorHidden() {
+    var pub = window._pubSettings || (window.Guard && window.Guard.publicSettings);
+    var p = pub && pub.pages && pub.pages.pageSelector;
+    return p === false || String(p || '').toLowerCase() === 'hidden';
+  }
+
   function homeTarget(user) {
     if (!user) return '/index.html';
     if (user.role === 'student') return '/student';
-    if (isAdmin(user)) return '/home';
+    if (isAdmin(user)) return isSelectorHidden() ? '/admin' : '/home';
     var landing = accessLanding();
     // the server still names landings by file (teacher.html); navigate to the new address (URL plan Task 4)
-    if (landing) return window.MusterRoute ? window.MusterRoute.toAddress(landing) : landing;
+    if (landing) {
+      if (isSelectorHidden() && (landing === 'selector.html' || landing === '/home')) {
+        return '/teacher';
+      }
+      return window.MusterRoute ? window.MusterRoute.toAddress(landing) : landing;
+    }
     if (user.role === 'teacher') return '/teacher';
     return '/index.html';
   }
@@ -461,8 +472,27 @@
     if (role && user) setText(role, roleLabel(user));
   }
 
+  /** Extract full display name (only name) for the hover tooltip. */
+  function nameTipText(raw) {
+    var clean = String(raw || '').replace(/\s+/g, ' ').trim();
+    return clean && clean !== '—' ? clean : '';
+  }
+
+  function syncNameTip(prof) {
+    var trigger = triggerOf(prof);
+    var name = prof.querySelector('.msb-name');
+    if (!trigger || !name) return;
+    var tip = child(trigger, 'msb-name-tip');
+    if (!tip) {
+      tip = create('span', 'msb-name-tip');
+      trigger.appendChild(tip);
+    }
+    setText(tip, nameTipText(name.textContent));
+  }
+
   function syncMenuHead(prof) {
     showRole(prof);
+    syncNameTip(prof);
     var name = prof.querySelector('.msb-name');
     var role = prof.querySelector('.msb-role');
     var head = prof.querySelector('.msb-menu-name');
@@ -531,6 +561,7 @@
     var trigger = triggerOf(prof);
     if (!trigger || prof.getAttribute('data-msb-ready')) return;
     prof.setAttribute('data-msb-ready', '1');
+    syncNameTip(prof);
 
     trigger.addEventListener('click', function () {
       if (prof.classList.contains('is-open')) closeMenu(prof); else openMenu(prof);
@@ -673,6 +704,10 @@
       if (role && typeof MutationObserver === 'function') {
         new MutationObserver(function () { showRole(prof); }).observe(role, { childList: true, characterData: true, subtree: true });
       }
+      var name = prof.querySelector('.msb-name');
+      if (name && typeof MutationObserver === 'function') {
+        new MutationObserver(function () { syncNameTip(prof); }).observe(name, { childList: true, characterData: true, subtree: true });
+      }
     });
     window.addEventListener('muster:profile-updated', function () { fillUser(); });
     all('.msb-toggle').forEach(function (button) { button.addEventListener('click', toggle); });
@@ -709,6 +744,7 @@
     badgeKind: badgeKind,
     fitItems: fitItems,
     tipParts: tipParts,
+    nameTipText: nameTipText,
     initial: initial,
     roleLabel: roleLabel,
     homeTarget: homeTarget,

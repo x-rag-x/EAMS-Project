@@ -198,20 +198,20 @@ const columns = [
   {
     key: 'residency',
     label: 'Residency',
-    required: true,
+    required: false,
     aliases: ['residency', 'residencetype', 'residence', 'stay', 'staytype', 'hostelordayscholar', 'dayscholarorhosteller'],
     example: 'dayscholar',
-    help: 'dayscholar or hosteller',
+    help: 'dayscholar or hosteller (default: dayscholar)',
     normalize: (v) => {
       const s = String(v || '').toLowerCase().trim();
-      if (!s) return '';
+      if (!s) return 'dayscholar';
       if (s.includes('hostel')) return 'hostel';
       if (s.includes('day') || s.includes('scholar')) return 'dayscholar';
       return s;
     },
     validate: (v, raw) => {
       const s = String(raw || '').toLowerCase().trim();
-      if (!s) return 'Residency missing';
+      if (!s) return null;
       if (!s.includes('hostel') && !s.includes('day') && !s.includes('scholar')) {
         return `Residency "${raw}" invalid: must be Dayscholar or Hosteller`;
       }
@@ -221,20 +221,19 @@ const columns = [
   {
     key: 'admissionType',
     label: 'AdmissionType',
-    required: true,
+    required: false,
     aliases: ['admissiontype', 'entrytype', 'admission', 'entry', 'regularorlateral', 'lateralentry'],
     example: 'Regular',
-    help: 'Regular or Lateral Entry',
+    help: 'Regular or Lateral Entry (default: Regular)',
     normalize: (v) => {
       const s = String(v || '').toLowerCase().trim();
-      if (!s) return '';
+      if (!s) return 'Regular';
       if (s.includes('lateral')) return 'Lateral Entry';
-      if (s.includes('regular')) return 'Regular';
-      return String(v || '').trim();
+      return 'Regular';
     },
     validate: (v, raw) => {
       const s = String(raw || '').toLowerCase().trim();
-      if (!s) return 'AdmissionType missing';
+      if (!s) return null;
       if (!s.includes('lateral') && !s.includes('regular')) {
         return `AdmissionType "${raw}" invalid: must be Regular or Lateral Entry`;
       }

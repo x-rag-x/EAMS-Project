@@ -49,7 +49,7 @@ const PAGE_REGISTRY = {
   manage: {
     file: 'manage.html',
     name: 'Manage Portal',
-    tabs: ['overview', 'calendar', 'exam', 'years', 'settings'],
+    tabs: ['overview', 'calendar', 'exam', 'subjects', 'years'],
     actions: ['view', 'create', 'edit', 'export', 'change', 'publish']
   },
   control: {
@@ -311,12 +311,12 @@ function buildPagesDictionary(userDoc, access) {
       }
     };
     pages.manage = {
-      module: '-settings',
+      module: '*',
       actions: ['view'],
       scope: 'department',
       dept: userDept,
       deptId: userDeptId,
-      allowedTabs: parseAllowedTabs('manage', '-settings')
+      allowedTabs: parseAllowedTabs('manage', '*')
     };
     pages.export = {
       module: '-history',

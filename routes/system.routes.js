@@ -6,6 +6,7 @@ registerParamChecks(router);
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const M = require('../models');
+const countService = require('../services/countService');
 const { sendNotices } = require('../services/notify/legacy');
 const { authMiddleware, requirePage } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
@@ -407,6 +408,18 @@ router.post('/delete-adder', authMiddleware, validate(S['POST /delete-adder']), 
           const shadow = await M.User.deleteMany({ role: 'student' });
           deleted += shadow.deletedCount || 0;
         }
+      }
+    }
+
+    // Sync aggregated collection counts after bulk wipe
+    for (const name of collections) {
+      if (name === 'teachers') {
+        const remainingTeachers = await M.Teacher.countDocuments({}).catch(() => 0);
+        const remainingActiveTeachers = await M.User.countDocuments({ role: 'teacher', status: 'active' }).catch(() => 0);
+        await Promise.resolve(countService.setCount && countService.setCount('teachers', remainingTeachers)).catch(() => {});
+        await Promise.resolve(countService.setCount && countService.setCount('activeTeachers', remainingActiveTeachers)).catch(() => {});
+      } else {
+        await Promise.resolve(countService.setCount && countService.setCount(name, 0)).catch(() => {});
       }
     }
 

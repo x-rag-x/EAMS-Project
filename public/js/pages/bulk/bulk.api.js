@@ -278,7 +278,7 @@
     // verification
     verifyEntry: function (bid, body) { return req('POST', B + '/batches/' + id(bid) + '/verify-entry', body); },
     verifyEntries: function (bid, rowNumbers) { return req('POST', B + '/batches/' + id(bid) + '/verify-entries', { rowNumbers: rowNumbers }); },
-    verifyAll: function (bid) { return req('POST', B + '/batches/' + id(bid) + '/verify-all'); },
+    verifyAll: function (bid) { return req('POST', B + '/batches/' + id(bid) + '/verify-all', {}); },
 
     // sharing and catch-up
     shareCandidates: function (bid, q) { return req('GET', B + '/batches/' + id(bid) + '/share-candidates' + qs({ q: q })); },

@@ -51,12 +51,12 @@ const accessRequestRoutes = require('./accessRequest.routes');
 const manageAdminRoutes = require('./manageAdmins.routes');
 const deviceRoutes = require('./device.routes');
 const trustRoutes = require('./trust.routes');
-const responsibilityRoutes = require('./responsibility.routes');
 const workloadPolicyRoutes = require('./workloadPolicy.routes');
 const semesterSubjectSetRoutes = require('./semesterSubjectSet.routes');
 const autoGenRoutes = require('./autoGen.routes');
 const hallShiftRoutes = require('./hallShift.routes');
 const linksRoutes = require('./links.routes');
+const securityRoutes = require('./security.routes');
 
 // Mount routes
 // Nothing is written to a class while its batch is being archived (A-S9).
@@ -115,12 +115,12 @@ router.use('/access-requests',  accessRequestRoutes);
 router.use('/manage-admins',    manageAdminRoutes);
 router.use('/trust',            trustRoutes);
 router.use('/year',             yearRoutes);
-router.use('/responsibilities', responsibilityRoutes);
 router.use('/workload-policy',  workloadPolicyRoutes);
 router.use('/semester-sets',    semesterSubjectSetRoutes);
 router.use('/autogen',          autoGenRoutes);
 router.use('/hall-shifts',      hallShiftRoutes);
 router.use('/links',            linksRoutes);
+router.use('/security',         securityRoutes);
 
 // Fallback for undefined /api routes (preserves EAMS JSON contract)
 router.use((req, res) => {

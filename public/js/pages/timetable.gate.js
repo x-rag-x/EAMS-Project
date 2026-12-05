@@ -15,7 +15,7 @@
         ? window.MusterRoute.toAddress(window.location.pathname + window.location.search)
         : '/timetable';
       var ret = encodeURIComponent(here);
-      window.location.replace('/index.html?returnUrl=' + ret + '&verify=true');
+      window.location.replace('/signin?returnUrl=' + ret + '&verify=true');
     }
   } catch (e) {}
 })();

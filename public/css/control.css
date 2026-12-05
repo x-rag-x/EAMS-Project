@@ -434,48 +434,120 @@ body {
   border-bottom: 1px solid var(--brl, #f1f5f9);
 }
 
-.ug-role-pills {
-  display: inline-flex;
-  gap: 4px;
-  background: var(--gLt, #e8f5e9);
-  border-radius: 12px;
-  padding: 4px;
-  border: 1px solid rgba(27, 94, 32, 0.08);
-  flex-wrap: wrap;
+.ug-role-pills.exec-sw,
+.exec-sw {
+  position: relative !important;
+  display: flex !important;
+  width: max-content !important;
+  max-width: 100% !important;
+  overflow-x: auto !important;
+  scrollbar-width: none !important;
+  padding: 5px !important;
+  background: #fff !important;
+  border: 1px solid #d9e6d6 !important;
+  border-radius: 20px !important;
+  box-shadow: 0 4px 18px rgba(27, 94, 32, 0.08) !important;
+  box-sizing: border-box !important;
+  user-select: none !important;
 }
 
-.ug-tab {
-  padding: 7px 16px;
-  border-radius: 9px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  border: none;
-  background: transparent;
-  color: var(--tmu, #64748b);
-  font-family: 'Poppins', sans-serif;
-  transition: all .2s ease;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  user-select: none;
+.ug-role-pills.exec-sw::-webkit-scrollbar,
+.exec-sw::-webkit-scrollbar {
+  display: none;
 }
 
-.ug-tab:hover {
-  color: var(--gD, #1b5e20);
-  background: rgba(255, 255, 255, 0.7);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+.exec-tab-btn[hidden],
+.ug-tab.exec-tab-btn[hidden],
+.exec-tab-btn[style*="display: none"],
+.exec-tab-btn[style*="display:none"],
+.ug-tab.exec-tab-btn[style*="display: none"],
+.ug-tab.exec-tab-btn[style*="display:none"] {
+  display: none !important;
 }
 
-.ug-tab.act {
-  background: #fff;
-  color: var(--gD, #1b5e20);
-  font-weight: 700;
-  box-shadow: 0 2px 8px rgba(27, 94, 32, .14);
+.exec-tab-btn,
+.ug-tab.exec-tab-btn {
+  position: relative !important;
+  z-index: 1 !important;
+  flex: none !important;
+  width: auto !important;
+  min-width: 142px !important;
+  height: 46px !important;
+  padding: 0 18px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 9px !important;
+  border-radius: 15px !important;
+  font-family: 'Poppins', system-ui, sans-serif !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  color: #4b6b4f !important;
+  background: transparent !important;
+  border: none !important;
+  cursor: pointer !important;
+  transition: color 0.3s ease !important;
+  outline: none !important;
+  white-space: nowrap !important;
+  box-shadow: none !important;
+  transform: none !important;
 }
 
-.ug-tab:active {
-  transform: scale(0.97);
+.exec-tab-btn:hover,
+.ug-tab.exec-tab-btn:hover {
+  color: #1b5e20 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.exec-tab-btn re-icon,
+.ug-tab.exec-tab-btn re-icon {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.exec-tab-btn svg,
+.ug-tab.exec-tab-btn svg {
+  transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
+}
+
+.exec-tab-btn.act,
+.ug-tab.exec-tab-btn.act {
+  color: #ffffff !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-weight: 600 !important;
+}
+
+.exec-tab-btn.act svg,
+.ug-tab.exec-tab-btn.act svg {
+  animation: execTabPop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both !important;
+}
+
+@keyframes execTabPop {
+  0% { transform: scale(0.6) rotate(-24deg); }
+  60% { transform: scale(1.3) rotate(6deg); }
+  100% { transform: scale(1.12); }
+}
+
+.exec-tab-ind {
+  position: absolute !important;
+  top: 5px !important;
+  left: 0 !important;
+  width: 142px;
+  height: 46px !important;
+  border-radius: 15px !important;
+  background: linear-gradient(135deg, #43a047, #1b5e20) !important;
+  box-shadow: 0 6px 16px rgba(27, 94, 32, 0.35) !important;
+  pointer-events: none !important;
+  z-index: 0 !important;
+  transition: transform 0.45s cubic-bezier(0.34, 1.3, 0.5, 1), width 0.32s cubic-bezier(0.34, 1.3, 0.5, 1) !important;
+  will-change: transform, width !important;
+}
+
+.exec-tab-ind.no-anim {
+  transition: none !important;
 }
 
 .ug-toolbar-right-tools {
@@ -1438,6 +1510,8 @@ select.form-input {
   padding: 32px 28px;
   width: 440px;
   max-width: 95vw;
+  max-height: 90vh;
+  overflow-y: auto;
   box-shadow: 0 24px 70px rgba(0, 0, 0, .22);
   animation: mslide .25s cubic-bezier(0.16, 1, 0.3, 1);
   font-family: 'Poppins', sans-serif;

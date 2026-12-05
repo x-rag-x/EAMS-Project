@@ -234,6 +234,9 @@ function freezeUIOnLogout(reason) {
 }
 
 async function doLogout(reasonType) {
+  if (typeof window !== 'undefined' && window.__musterPwChangeRedirecting) {
+    return;
+  }
   var isAutoTimeout = reasonType === 'timeout' || reasonType === 'auto';
   if (isAutoTimeout) {
     if (typeof dbToast === 'function') {

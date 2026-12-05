@@ -18,6 +18,7 @@
   var root = null;
   var searchTimer = null;
   var loadSeq = 0;
+  var lastRenderedView = null;
 
   var TEMPLATES = [
     'We are looking into it and will update you today.',
@@ -161,12 +162,16 @@
   function headerHtml() {
     var scope = state.meta && state.meta.scope ? state.meta.scope.label : '';
     var tab = function (key, label, ic) {
-      return '<button type="button" data-view="' + key + '" aria-pressed="' + (state.view === key) + '">' + icon(ic) + label + '</button>';
+      var active = state.view === key;
+      return '<button type="button" class="tab exec-tab-btn' + (active ? ' act' : '') + '" data-view="' + key + '" aria-pressed="' + active + '">' + icon(ic, 18) + '<span>' + label + '</span></button>';
     };
     return '<div class="grv-head"><div><h1>Grievances</h1>' +
       '<p>Requests and complaints from staff. Reply, assign and resolve in one place; teachers are told at every step.</p></div>' +
       '<div class="grv-head-r">' + (scope ? '<span class="scope">' + icon('shield') + ' Scope <b>' + esc(scope) + '</b></span>' : '') +
-      '<span class="vt">' + tab('inbox', 'Inbox', 'inbox') + tab('board', 'Board', 'layout') + tab('insights', 'Insights', 'bar-chart-2') + '</span>' +
+      '<div class="sw exec-sw grv-sw' + (lastRenderedView === state.view ? ' grv-no-pop' : '') + '" id="grv-view-sw" role="group" aria-label="Grievances view">' +
+      '<i class="ind exec-tab-ind" id="grv-tab-ind" aria-hidden="true"></i>' +
+      tab('inbox', 'Inbox', 'inbox') + tab('board', 'Board', 'layout') + tab('insights', 'Insights', 'bar-chart-2') +
+      '</div>' +
       '<button type="button" class="btn sec" data-act="export">' + icon('download') + 'Export</button></div></div>';
   }
 
@@ -474,8 +479,44 @@
       '<button type="button" class="btn ' + (resolving ? 'pri' : 'dangerS') + '" data-act="confirm"' + (ready ? '' : ' disabled') + '>' + (resolving ? 'Resolve and notify' : 'Decline and notify') + '</button></span></div></div></div>';
   }
 
+  function syncViewIndicator(animate, prevRect) {
+    var switcher = document.getElementById('grv-view-sw');
+    var ind = document.getElementById('grv-tab-ind');
+    if (!switcher || !ind) return;
+    var actBtn = switcher.querySelector('.exec-tab-btn.act') || switcher.querySelector('.tab.act');
+    if (!actBtn || actBtn.offsetWidth === 0) return;
+
+    var x = actBtn.offsetLeft;
+    var w = actBtn.offsetWidth;
+
+    if (animate && prevRect && prevRect.w > 0) {
+      ind.classList.add('no-anim');
+      ind.style.transform = 'translateX(' + prevRect.x + 'px)';
+      ind.style.setProperty('width', prevRect.w + 'px', 'important');
+      void ind.offsetWidth;
+      requestAnimationFrame(function () {
+        ind.classList.remove('no-anim');
+        ind.style.transform = 'translateX(' + x + 'px)';
+        ind.style.setProperty('width', w + 'px', 'important');
+      });
+      return;
+    }
+
+    ind.classList.add('no-anim');
+    ind.style.transform = 'translateX(' + x + 'px)';
+    ind.style.setProperty('width', w + 'px', 'important');
+    void ind.offsetWidth;
+    requestAnimationFrame(function () {
+      ind.classList.remove('no-anim');
+    });
+  }
+
   function render() {
     if (!root) return;
+    var prevBtn = root.querySelector('#grv-view-sw .exec-tab-btn.act');
+    var prevRect = prevBtn && prevBtn.offsetWidth > 0 ? { x: prevBtn.offsetLeft, w: prevBtn.offsetWidth } : null;
+    var viewChanged = lastRenderedView !== null && lastRenderedView !== state.view;
+
     var focused = document.activeElement && root.contains(document.activeElement) ? document.activeElement : null;
     var focusId = focused && focused.id;
     var caret = focusId && 'selectionStart' in focused ? focused.selectionStart : null;
@@ -486,6 +527,8 @@
     var body = state.error ? '<div class="empty"><b>Grievances did not load</b><span>' + esc(state.error) + '</span><button type="button" class="btn sec" data-act="retry">Try again</button></div>'
       : state.view === 'board' ? boardHtml() : state.view === 'insights' ? insightsHtml() : inboxHtml();
     root.innerHTML = headerHtml() + kpisHtml() + body + bulkHtml() + modalHtml();
+    lastRenderedView = state.view;
+    syncViewIndicator(viewChanged, prevRect);
 
     var ticketId = state.current ? state.current.id : '';
     root.setAttribute('data-ticket', ticketId);
@@ -739,8 +782,13 @@
         if (e.key !== 'Escape' || !host.classList.contains('act') && !state.modal && !state.menu) return;
         if (state.modal || state.menu) { state.modal = null; state.menu = ''; render(); }
       });
+      window.addEventListener('resize', function () { syncViewIndicator(false); });
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(function () { syncViewIndicator(false); });
+      }
     }
     render();
+    setTimeout(function () { syncViewIndicator(false); }, 30);
     reload(true);
   }
 

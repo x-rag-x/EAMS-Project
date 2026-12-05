@@ -6,6 +6,7 @@ const { getSettings } = require('../utils/settingsCache');
 const { normalizeIp } = require('../utils/logAction');
 const maintenanceWindowService = require('../services/maintenanceWindow.service');
 const { writeRateLimiter } = require('./rateLimiter');
+const { createPwChangeToken } = require('../utils/passwordService');
 
 // Throttle DB activity writes to at most once per 60 seconds per session
 const ACTIVITY_DB_WRITE_INTERVAL_MS = 60 * 1000;
@@ -162,8 +163,8 @@ async function authMiddleware(req, res, next) {
   try {
     const decoded = jwt.verify(token, cfg.JWT_SECRET, { algorithms: ['HS256'] });
 
-    // Reject board tokens (aud: 'board') from user authentication
-    if (decoded.aud === 'board') {
+    // Reject board tokens (aud: 'board') and pre-login password-change tokens from user authentication
+    if (decoded.aud === 'board' || decoded.purpose === 'force_password_change') {
       return res.status(401).json({ error: 'Invalid token type for user session' });
     }
 
@@ -446,13 +447,15 @@ async function authMiddleware(req, res, next) {
         origUrl === '/api/year/current' ||
         origUrl === '/api/settings/public' ||
         origUrl === '/api/settings/teacher-portal' ||
+        origUrl === '/api/settings/student-portal' ||
         origUrl.startsWith('/api/settings/public');
 
       if (!isAllowedPasswordChangeEndpoint) {
         return res.status(403).json({
           error: 'Password change required: You must change your temporary password before accessing system resources.',
           code: 'PASSWORD_CHANGE_REQUIRED',
-          mustChangePassword: true
+          mustChangePassword: true,
+          pwChangeToken: createPwChangeToken(req.user)
         });
       }
     }

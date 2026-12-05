@@ -298,20 +298,13 @@
 
       const modal = document.createElement('div');
       modal.id = 'tt-compare-modal';
-      modal.className = 'tt-modal-overlay';
-      modal.style.position = 'fixed';
-      modal.style.inset = '0';
-      modal.style.background = 'rgba(15,23,42,0.6)';
-      modal.style.backdropFilter = 'blur(4px)';
+      modal.className = 'modal-bg open';
       modal.style.zIndex = '9999';
-      modal.style.display = 'flex';
-      modal.style.alignItems = 'center';
-      modal.style.justifyContent = 'center';
       modal.style.padding = '20px';
 
       modal.innerHTML = `
         <div class="tt-modal-container" style="background:#ffffff;border-radius:14px;max-width:1100px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 25px 50px -12px rgba(0,0,0,0.25);overflow:hidden;">
-          <div class="tt-modal-header" style="background:linear-gradient(135deg, #0f172a 0%, #1e293b 100%);color:#ffffff;padding:18px 24px;display:flex;justify-content:space-between;align-items:center;">
+          <div class="tt-modal-header" style="background:linear-gradient(135deg, var(--gD, #1b5e20) 0%, #2e7d32 100%);color:#ffffff;padding:18px 24px;display:flex;justify-content:space-between;align-items:center;">
             <div>
               <span style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.8;font-weight:700;">VISUAL COMPARE &amp; DELTA MATRIX</span>
               <h2 style="margin:2px 0 0 0;font-size:18px;font-weight:600;">Draft vs Live Production Differences</h2>
@@ -334,7 +327,12 @@
 
       document.body.appendChild(modal);
 
-      const close = () => modal.remove();
+      const onKey = (e) => { if (e.key === 'Escape') close(); };
+      const close = () => {
+        document.removeEventListener('keydown', onKey);
+        modal.remove();
+      };
+      document.addEventListener('keydown', onKey);
       modal.querySelector('#tt-compare-close-btn').addEventListener('click', close);
       modal.querySelector('#tt-compare-done-btn').addEventListener('click', close);
       modal.addEventListener('click', (e) => {

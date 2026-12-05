@@ -30,15 +30,32 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
     const rowsToCommit = eligibleRows.filter(r => !r.committed && !r.returned && (['dept', 'class', 'subject'].includes(batch.type) || r.isVerified));
     const allDepts = await M.Department.find({}).lean();
 
-    let addedCount = eligibleRows.filter(r => r.committed).length;
+    const typeMap = { student: 'students', teacher: 'teachers', dept: 'departments', class: 'classes', subject: 'subjects' };
+    const ent = typeMap[batch.type];
+    const previouslyCommittedCount = eligibleRows.filter(r => r.committed).length;
+    let newlyAddedCount = 0;
+    let syncedCount = 0;
+    let dirtyCommittedRows = false;
     const commitErrors = [];
 
-    for (let i = 0; i < rowsToCommit.length; i++) {
-      const entry = rowsToCommit[i];
-      const data = entry.data || {};
+    const flushCountDelta = async () => {
+      const delta = newlyAddedCount - syncedCount;
+      if (delta > 0 && ent) {
+        syncedCount += delta;
+        await Promise.resolve(countService.modifyCount && countService.modifyCount(ent, delta)).catch(() => {});
+        if (ent === 'teachers') {
+          await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', delta)).catch(() => {});
+        }
+      }
+    };
 
-      try {
-        if (batch.type === 'student') {
+    try {
+      for (let i = 0; i < rowsToCommit.length; i++) {
+        const entry = rowsToCommit[i];
+        const data = entry.data || {};
+
+        try {
+          if (batch.type === 'student') {
           const defaultPassword = data.password || cfg.STUDENT_PASSWORD || 'Student@123';
           const hash = await bcrypt.hash(defaultPassword, cfg.BCRYPT_ROUNDS);
           const generatedTrackId = (data.trackId && !data.trackId.startsWith('TRSTU_') && !data.trackId.startsWith('STU'))
@@ -107,7 +124,8 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
 
           entry.committed = true;
           entry.committedAt = new Date();
-          addedCount++;
+          newlyAddedCount++;
+          dirtyCommittedRows = true;
         } else if (batch.type === 'teacher') {
           const defaultPassword = data.password || cfg.TEACHER_PASSWORD || 'teacher123';
           const hash = await bcrypt.hash(defaultPassword, cfg.BCRYPT_ROUNDS);
@@ -161,7 +179,8 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
 
           entry.committed = true;
           entry.committedAt = new Date();
-          addedCount++;
+          newlyAddedCount++;
+          dirtyCommittedRows = true;
         } else if (batch.type === 'dept') {
           const codeUpper = String(data.code || '').trim().toUpperCase();
           await M.Department.create({
@@ -174,7 +193,8 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
           });
           entry.committed = true;
           entry.committedAt = new Date();
-          addedCount++;
+          newlyAddedCount++;
+          dirtyCommittedRows = true;
         } else if (batch.type === 'class') {
           // A10: Robust semester & hall mapping
           await M.Class.create({
@@ -190,7 +210,8 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
           });
           entry.committed = true;
           entry.committedAt = new Date();
-          addedCount++;
+          newlyAddedCount++;
+          dirtyCommittedRows = true;
         } else if (batch.type === 'subject') {
           const courseCode = data.courseCode || data.code;
           const shortForm = data.shortForm || data.shortName || '';
@@ -216,7 +237,8 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
           });
           entry.committed = true;
           entry.committedAt = new Date();
-          addedCount++;
+          newlyAddedCount++;
+          dirtyCommittedRows = true;
         }
       } catch (rowErr) {
         entry.commitError = rowErr.message;
@@ -227,24 +249,28 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
       if ((i + 1) % 25 === 0 || i === rowsToCommit.length - 1) {
         const pct = rowsToCommit.length ? Math.round(((i + 1) / rowsToCommit.length) * 100) : 100;
         await tracker.tick('rows', pct, `${i + 1} / ${rowsToCommit.length} records committed`, {
-          committed: addedCount
+          committed: previouslyCommittedCount + newlyAddedCount
         });
         await M.BulkImportBatch.updateOne(
           { _id: batchId },
           { $set: { eligibleRows: batch.eligibleRows } }
         ).catch(() => {});
+        dirtyCommittedRows = false;
+        await flushCountDelta();
       }
+      }
+    } finally {
+      if (dirtyCommittedRows) {
+        await M.BulkImportBatch.updateOne(
+          { _id: batchId },
+          { $set: { eligibleRows: batch.eligibleRows } }
+        ).catch(() => {});
+      }
+      await flushCountDelta();
     }
 
+    const addedCount = previouslyCommittedCount + newlyAddedCount;
     await tracker.done('rows', `Committed ${addedCount} records successfully`);
-    if (addedCount > 0) {
-      const typeMap = { student: 'students', teacher: 'teachers', dept: 'departments', class: 'classes', subject: 'subjects' };
-      const ent = typeMap[batch.type];
-      if (ent) {
-        await countService.modifyCount(ent, addedCount).catch(() => {});
-        if (ent === 'teachers') { await countService.modifyCount('activeTeachers', addedCount).catch(() => {}); }
-      }
-    }
 
     // Build ZIP Archive (Passwords redacted per A2)
     await tracker.start('zip', 'Compiling archive and scrubbing credentials');
@@ -366,11 +392,15 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
     }
 
     batch.backup = backupMeta;
+    const prevFa = batch.finalApproval && typeof batch.finalApproval.toObject === 'function'
+      ? batch.finalApproval.toObject()
+      : (batch.finalApproval || {});
     batch.finalApproval = {
+      ...prevFa,
       approved: true,
-      approvedBy: user.name || 'Sudo Admin',
-      approvedAt: new Date(),
-      notes: reqMeta.notes || 'Final approval and commit executed'
+      approvedBy: user.name || prevFa.approvedBy || 'Sudo Admin',
+      approvedAt: prevFa.approvedAt || new Date(),
+      notes: reqMeta.notes || prevFa.notes || 'Final approval and commit executed'
     };
 
     await batch.save();

@@ -418,9 +418,9 @@ body {
   gap: 4px;
 }
 .card-scope-badge.inst {
-  background: #eef2ff;
-  color: #3730a3;
-  border: 1px solid #c7d2fe;
+  background: var(--gLt, #e8f5e9);
+  color: var(--gD, #1b5e20);
+  border: 1px solid #a5d6a7;
 }
 .card-scope-badge.dept {
   background: #fdf2f8;
@@ -508,8 +508,9 @@ body {
   border-radius: 16px;
   max-width: 480px;
   width: 100%;
+  max-height: 90vh;
+  overflow-y: auto;
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
-  overflow: hidden;
   border: 1px solid var(--br, #e2e8f0);
 }
 .modal-hd {

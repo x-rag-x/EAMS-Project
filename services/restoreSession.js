@@ -21,6 +21,7 @@ const { compareCollectionData, getDocumentUniqueKey, findDifferences, swapCollec
 const restoreLock = require('./restoreLock');
 const { logAction } = require('../utils/logAction');
 const { invalidateSettingsCache } = require('../utils/settingsCache');
+const countService = require('./countService');
 
 const TTL_MS = 60 * 60 * 1000;
 const UNDO_MS = 24 * 60 * 60 * 1000;
@@ -543,6 +544,10 @@ async function execute(sessionId, user, { maintenance = true, notify = true, typ
         emitProgress(sessionId);
       }
       if (items.some(it => it.entry.model === 'Settings')) invalidateSettingsCache();
+      if (countService.recountAll) {
+        await Promise.resolve(countService.recountAll(user?.trackId || user?.name || 'restore')).catch(() => {});
+      }
+      if (countService.invalidateCountCache) countService.invalidateCountCache();
       run.totals = totals;
       run.status = 'done';
       run.finishedAt = new Date();
@@ -601,6 +606,10 @@ async function undo(runId, user, reqMeta = {}) {
       await replaceCollection(entry, docs);
     }
     if (Object.keys(snap.data || {}).some(k => (registry.resolve(k) || {}).model === 'Settings')) invalidateSettingsCache();
+    if (countService.recountAll) {
+      await Promise.resolve(countService.recountAll(user?.trackId || user?.name || 'restore_undo')).catch(() => {});
+    }
+    if (countService.invalidateCountCache) countService.invalidateCountCache();
     run.status = 'undone';
     run.undoneAt = new Date();
     run.undoneBy = user.name || 'Sudo Admin';

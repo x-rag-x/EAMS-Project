@@ -125,7 +125,11 @@
     );
 
     const dec = new TextDecoder();
-    return JSON.parse(dec.decode(decrypted));
+    try {
+      return JSON.parse(dec.decode(decrypted));
+    } catch (_) {
+      return null;
+    }
   }
 
   // ── Outbox Management ──
@@ -467,7 +471,8 @@
               TimetableOffline.updateStatusPill();
             };
           } catch (e) {
-            alert('Failed to re-submit: ' + e.message);
+            if (typeof showToast === 'function') showToast('Failed to re-submit: ' + e.message, 'error');
+            else if (typeof window.showModalAlert === 'function') window.showModalAlert('Failed to re-submit: ' + e.message, 'Offline Sync', 'error');
           }
         });
       });

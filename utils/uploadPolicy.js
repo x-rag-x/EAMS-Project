@@ -134,7 +134,13 @@ async function readXlsxRowsBounded(buf, opts = {}) {
     const rows = [];
     for await (const worksheetReader of reader) {
       for await (const row of worksheetReader) {
-        rows.push(row.values);
+        const vals = row.values;
+        if (Array.isArray(vals) && vals.some(v => v && typeof v === 'object' && typeof v.sharedString === 'number')) {
+          const ssErr = new Error('UNRESOLVED_SHARED_STRINGS');
+          ssErr.code = 'UNRESOLVED_SHARED_STRINGS';
+          throw ssErr;
+        }
+        rows.push(vals);
         if (rows.length > maxRows) {
           const err = new Error(`Spreadsheet exceeds maximum allowed ${maxRows} rows`);
           err.status = 400;
@@ -145,8 +151,8 @@ async function readXlsxRowsBounded(buf, opts = {}) {
     return rows;
   } catch (err) {
     if (err && err.status === 400) throw err;
-    if (err && /reading 'sheets'/.test(String(err.message))) {
-      // Fallback for XLSX archives whose sheet1.xml precedes workbook.xml in ZIP order
+    if (err && (/reading 'sheets'/.test(String(err.message)) || err.code === 'UNRESOLVED_SHARED_STRINGS')) {
+      // Fallback for XLSX archives whose sheet1.xml precedes workbook.xml or where sharedStrings failed to cache
       const wb = new ExcelJS.Workbook();
       await wb.xlsx.load(buf);
       const ws = wb.worksheets[0];

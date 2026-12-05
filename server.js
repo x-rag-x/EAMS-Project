@@ -31,8 +31,20 @@ initBoardSocket(server, { attachUpgrade: false });
 const { initTimetableSocket, handleTimetableUpgrade } = require('./services/timetable.socket');
 initTimetableSocket(server, { attachUpgrade: false });
 const { handleNotifyUpgrade } = require('./services/notify/socket');
+const { checkSystemBlockSync } = require('./utils/securityBlockService');
 
 server.on('upgrade', (req, socket, head) => {
+  if (cfg.NODE_ENV === 'production') {
+    const lock = checkSystemBlockSync({
+      cookieHeader: (req.headers && req.headers.cookie) || '',
+      deviceId: (req.headers && req.headers['x-device-id']) || '',
+    });
+    if (lock && lock.blocked) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nSystem temporarily blocked due to developer tools policy.\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+  }
   const pathname = (req.url || '').split('?')[0];
 
   if (pathname === '/ws/board' || pathname === '/ws/monitor') {

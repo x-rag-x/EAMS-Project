@@ -304,7 +304,7 @@
 
         <div style="display:flex;gap:10px;justify-content:center;">
           <button type="button" class="btn-out" onclick="DeviceVerificationAdvisor.closeModal()" style="flex:1;">Cancel</button>
-          <button type="button" class="btn-pri" id="btn-queue-request" style="flex:2;background:#4f46e5;">
+          <button type="button" class="btn-pri" id="btn-queue-request" style="flex:2;">
             <re-icon icon="send" size="14"></re-icon> Send to Super Admin
           </button>
         </div>
@@ -551,6 +551,8 @@
         + '<button class="btn-pri" id="dv-raise-submit" style="width:100%;" onclick="DeviceVerificationAdvisor.submitRaise()">Raise dispute</button>'
       : '<div style="font-size:12.5px;color:var(--tmu);text-align:center;padding:18px;">No recent penalties in your class can be disputed.</div>');
     modal.style.display = 'flex';
+    modal.classList.add('open');
+    bindDisputeModalClose();
   }
 
   async function submitRaise() {
@@ -695,6 +697,8 @@
 
     body.innerHTML = html;
     modal.style.display = 'flex';
+    modal.classList.add('open');
+    bindDisputeModalClose();
   }
 
   function d_type(t) { return t || 'Penalty'; }
@@ -706,6 +710,8 @@
       return;
     }
 
+    var btns = document.querySelectorAll('#dv-dispute-modal-body button');
+    btns.forEach(function (b) { b.disabled = true; });
     try {
       var res = await api('/api/trust/disputes/' + disputeId + '/teacher-statement', {
         method: 'POST',
@@ -718,6 +724,7 @@
       closeDisputeModal();
       await loadDisputesQueue();
     } catch (e) {
+      btns.forEach(function (b) { b.disabled = false; });
       if (typeof showToast === 'function') showToast(e.message, 'error');
     }
   }
@@ -729,6 +736,8 @@
       return;
     }
 
+    var btns = document.querySelectorAll('#dv-dispute-modal-body button');
+    btns.forEach(function (b) { b.disabled = true; });
     try {
       var res = await api('/api/trust/disputes/' + disputeId + '/advisor', {
         method: 'POST',
@@ -741,13 +750,31 @@
       closeDisputeModal();
       await loadDisputesQueue();
     } catch (e) {
+      btns.forEach(function (b) { b.disabled = false; });
       if (typeof showToast === 'function') showToast(e.message, 'error');
     }
   }
 
+  function bindDisputeModalClose() {
+    var modal = document.getElementById('dv-dispute-modal');
+    if (!modal || modal._dvBound) return;
+    modal._dvBound = true;
+    modal.addEventListener('click', function (e) {
+      if (e.target === modal) closeDisputeModal();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && modal.style.display === 'flex') {
+        closeDisputeModal();
+      }
+    });
+  }
+
   function closeDisputeModal() {
     var modal = document.getElementById('dv-dispute-modal');
-    if (modal) modal.style.display = 'none';
+    if (modal) {
+      modal.classList.remove('open');
+      modal.style.display = 'none';
+    }
   }
 
   // Export to window

@@ -75,7 +75,7 @@
   function restoreFocus(k) {
     if (!k) return;
     var el = document.getElementById(k.id);
-    if (!el) return;
+    if (!el || el === document.activeElement) return;
     el.focus({ preventScroll: true });
     try { if (k.s !== undefined && k.s !== null) el.setSelectionRange(k.s, k.e); } catch (_) {}
   }
@@ -107,16 +107,40 @@
     }
   }
 
+  function nodeKeyOf(n) {
+    return n && n.nodeType === 1 ? (n.getAttribute('data-key') || n.id || undefined) : undefined;
+  }
+
+  function morph(el, html) {
+    if (!el) return;
+    if (typeof root.morphdom !== 'function') { el.innerHTML = html; return; }
+    var next = el.cloneNode(false);
+    next.innerHTML = html;
+    root.morphdom(el, next, {
+      getNodeKey: nodeKeyOf,
+      onBeforeElUpdated: function (from, to) {
+        if (from.hasAttribute && from.hasAttribute('data-w') && to.hasAttribute && to.hasAttribute('data-w')) {
+          to.style.width = from.style.width;
+        }
+        if (from === document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(from.tagName) &&
+          from.disabled === to.disabled && nodeKeyOf(from) === nodeKeyOf(to)) {
+          return false;
+        }
+        return true;
+      }
+    });
+  }
+
   B.render = function () {
     var app = document.getElementById('bulk-app');
     if (!app) return;
     var keep = captureFocus();
     var scrolls = captureScrolls();
     app.classList.toggle('sb-off', Boolean(S.sbOff));
-    document.getElementById('sb-dyn').innerHTML = S.view === 'loading' ? '' : B.sidebar.render(S);
-    document.getElementById('bulk-main').innerHTML = renderMain();
-    var dlg = document.getElementById('share-dialog');
-    dlg.innerHTML = (S.shareOpen && S.chat && S.chat.batch) ? B.share.render(S) : '';
+    morph(document.getElementById('sb-dyn'), S.view === 'loading' ? '' : B.sidebar.render(S));
+    morph(document.getElementById('bulk-main'), renderMain());
+    morph(document.getElementById('share-dialog'), (S.shareOpen && S.chat && S.chat.batch) ? B.share.render(S) : '');
+    morph(document.getElementById('rows-dialog'), (S.pane.open && S.chat && S.chat.batch) ? B.pane.render(S) : '');
     applyWidths();
     restoreScrolls(scrolls);
     restoreFocus(keep);
@@ -391,12 +415,81 @@
     document.getElementById('share-dialog').addEventListener('click', function (ev) {
       if (ev.target && ev.target.classList && ev.target.classList.contains('modal')) store.set({ shareOpen: false });
     });
+    var rowsDlg = document.getElementById('rows-dialog');
+    if (rowsDlg) {
+      rowsDlg.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.classList && ev.target.classList.contains('modal')) B.pane.close();
+      });
+    }
     // The dialog lives outside #bulk-app's main, but inside it in the DOM: events already bubble to app.
     document.getElementById('bulk-file').addEventListener('change', function (ev) {
       var f = ev.target.files && ev.target.files[0];
       ev.target.value = '';
       if (f) store.setUi({ attached: f });
     });
+
+    function hasDragFiles(ev) {
+      var dt = ev.dataTransfer;
+      return Boolean(dt && dt.types && Array.prototype.indexOf.call(dt.types, 'Files') >= 0);
+    }
+    function dropZoneOf(ev) {
+      var t = ev.target;
+      if (!t || !t.closest) return null;
+      var zone = t.closest('.dock') || t.closest('.comp');
+      if (!zone) return null;
+      var comp = zone.classList.contains('comp') ? zone : zone.querySelector('.comp');
+      return comp ? { zone: zone, comp: comp } : null;
+    }
+    function clearDropHighlight() {
+      app.querySelectorAll('.comp.drop').forEach(function (el) { el.classList.remove('drop'); });
+    }
+    app.addEventListener('dragenter', function (ev) {
+      if (!hasDragFiles(ev)) return;
+      var hit = dropZoneOf(ev);
+      if (!hit) return;
+      ev.preventDefault();
+      if (hit.comp.getAttribute('data-drop-attach') === '1') hit.comp.classList.add('drop');
+    });
+    app.addEventListener('dragover', function (ev) {
+      if (!hasDragFiles(ev)) return;
+      var hit = dropZoneOf(ev);
+      if (!hit) { clearDropHighlight(); return; }
+      ev.preventDefault();
+      if (hit.comp.getAttribute('data-drop-attach') === '1') {
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+        hit.comp.classList.add('drop');
+      } else {
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'none';
+        hit.comp.classList.remove('drop');
+      }
+    });
+    app.addEventListener('dragleave', function (ev) {
+      var hit = dropZoneOf(ev);
+      if (!hit) return;
+      if (!ev.relatedTarget || !hit.zone.contains(ev.relatedTarget)) {
+        hit.comp.classList.remove('drop');
+      }
+    });
+    app.addEventListener('drop', function (ev) {
+      if (!hasDragFiles(ev)) return;
+      var hit = dropZoneOf(ev);
+      clearDropHighlight();
+      if (!hit) return;
+      ev.preventDefault();
+      if (hit.comp.getAttribute('data-drop-attach') !== '1') {
+        B.toast('You cannot attach a file at this stage.');
+        return;
+      }
+      var files = ev.dataTransfer && ev.dataTransfer.files;
+      var f = files && files[0];
+      if (!f) return;
+      if (!/\.(xlsx|csv)$/i.test(f.name || '')) {
+        B.toast('Please drop an .xlsx or .csv spreadsheet.');
+        return;
+      }
+      store.setUi({ attached: f });
+    });
+    document.addEventListener('dragend', clearDropHighlight);
   }
 
   // ── shell actions ──
@@ -413,6 +506,9 @@
 
   // ── boot ──
   function boot() {
+    if (root.Guard && typeof root.Guard.isPageHidden === 'function' && root.Guard.isPageHidden('pageBulk')) {
+      return;
+    }
     wireEvents();
     S.me = (typeof root.getUser === 'function' && root.getUser()) || {};
     loadCaps().then(function () {

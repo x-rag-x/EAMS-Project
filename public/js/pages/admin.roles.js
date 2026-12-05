@@ -14,9 +14,17 @@
     currentTab: 'departments',
     activeDeptId: null,
     activeDeptData: null,
+    activeAdvisorsClasses: [],
+    activeAdvisorsDept: null,
     targetRole: null,
     targetScopeId: null,
+    targetScopeLabel: '',
+    targetContextSub: '',
     expectedCurrentTeacherId: null,
+    expectedCurrentTeacherName: '',
+    selectedTeacherId: null,
+    pickerRequestSeq: 0,
+    pickerSubmitting: false,
     wardens: [],
     history: [],
     eligibleStaff: []
@@ -61,6 +69,63 @@
     }
   }
 
+  var MDG_PAGE_SETTING_MAP = {
+    manage: 'pageManage',
+    timetable: 'pageTimeTable',
+    bulk: 'pageBulk',
+    export: 'pageExport',
+    control: 'pageControl',
+    rooms: 'pageRooms',
+    logs: 'pageLogs',
+    hostel: 'pageHostel',
+    trust: 'pageTrust',
+    students: 'pageStudents',
+    teachers: 'pageTeachers',
+    controller: 'pageController'
+  };
+
+  function isPublicPageHidden(settingKey) {
+    if (!settingKey) return false;
+    var pub = window._pubSettings || (window.DB && DB.get('settings') && DB.get('settings').pages ? { pages: DB.get('settings').pages } : null);
+    var raw = pub && pub.pages ? pub.pages[settingKey] : undefined;
+    if (raw === undefined && window.Guard && typeof window.Guard.isPageHidden === 'function') {
+      return window.Guard.isPageHidden(settingKey);
+    }
+    return raw === false || String(raw || '').toLowerCase() === 'hidden';
+  }
+
+  function syncGrantModalPageOptions() {
+    document.querySelectorAll('.mdg-page-chk').forEach(function (chk) {
+      var settingKey = MDG_PAGE_SETTING_MAP[chk.value];
+      var hidden = isPublicPageHidden(settingKey);
+      var lbl = chk.closest('label');
+      if (hidden) {
+        chk.checked = false;
+        chk.disabled = true;
+        if (lbl) {
+          lbl.hidden = true;
+          lbl.style.display = 'none';
+        }
+      } else {
+        chk.disabled = false;
+        if (lbl) {
+          lbl.hidden = false;
+          lbl.style.display = 'flex';
+        }
+      }
+    });
+    var singleSel = document.getElementById('mdg-page-select');
+    if (singleSel && singleSel.options) {
+      Array.prototype.forEach.call(singleSel.options, function (opt) {
+        var settingKey = MDG_PAGE_SETTING_MAP[opt.value];
+        var hidden = isPublicPageHidden(settingKey);
+        opt.hidden = hidden;
+        opt.disabled = hidden;
+        if (hidden && opt.selected) opt.selected = false;
+      });
+    }
+  }
+
   function getHostelPortalState() {
     var pub = window._pubSettings || (window.DB && DB.get('settings') && DB.get('settings').pages ? { pages: DB.get('settings').pages } : null);
     var pageHostel = (pub && pub.pages && pub.pages.pageHostel !== undefined) ? pub.pages.pageHostel : (window._pubSettings ? 'enabled' : 'hidden');
@@ -83,18 +148,22 @@
   function updateExecutiveRolesTabVisibility() {
     var isSudo = isCurrentUserSudo();
     var isSuper = isCurrentUserSuperAdmin();
+    var canRolesTab = (window.Guard && typeof window.Guard.canTab === 'function') ? window.Guard.canTab('admin', 'roles') : false;
     var wardenBtn = document.getElementById('rtab-btn-wardens');
     var reqBtn = document.getElementById('rtab-btn-requests');
-    var shareBtn = document.getElementById('rtab-btn-share-notices');
+    var portalAdminsBtn = document.getElementById('rtab-btn-portal-admins');
     var wardenSec = document.getElementById('role-sec-wardens');
     var reqSec = document.getElementById('role-sec-requests');
-    var shareSec = document.getElementById('role-sec-share-notices');
+    var portalAdminsSec = document.getElementById('role-sec-portal-admins');
 
     if (!window._pubSettings && typeof fetch === 'function') {
-      fetch('/api/settings/public')
+      fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(pub) {
           window._pubSettings = pub;
+          if (window.Guard && typeof window.Guard.applyHiddenPagePolicies === 'function') {
+            window.Guard.applyHiddenPagePolicies(pub);
+          }
           updateExecutiveRolesTabVisibility();
         })
         .catch(function() {});
@@ -105,49 +174,67 @@
     var isHostelDisabled = hostelState === 'disabled';
 
     if (!isSudo || isHostelHidden) {
-      if (wardenBtn) wardenBtn.style.display = 'none';
-      if (wardenSec) wardenSec.style.display = 'none';
+      if (wardenBtn) {
+        wardenBtn.hidden = true;
+        wardenBtn.style.display = 'none';
+      }
+      if (wardenSec) {
+        wardenSec.hidden = true;
+        wardenSec.style.display = 'none';
+      }
       applyWardenTabState(wardenBtn, 'enabled');
     } else {
-      if (wardenBtn) wardenBtn.style.display = '';
+      if (wardenBtn) {
+        wardenBtn.hidden = false;
+        wardenBtn.style.display = '';
+      }
       applyWardenTabState(wardenBtn, hostelState);
-      if (isHostelDisabled && wardenSec) wardenSec.style.display = 'none';
-    }
-
-    if ((!isSudo || isHostelHidden || isHostelDisabled) && _rolesState.currentTab === 'wardens') {
-      _rolesState.currentTab = 'departments';
-      var deptBtn = document.getElementById('rtab-btn-departments');
-      var deptSec = document.getElementById('role-sec-departments');
-      if (wardenBtn) wardenBtn.classList.remove('act');
-      if (deptBtn) deptBtn.classList.add('act');
-      if (deptSec) deptSec.style.display = 'block';
+      if (isHostelDisabled && wardenSec) {
+        wardenSec.hidden = true;
+        wardenSec.style.display = 'none';
+      } else if (wardenSec) {
+        wardenSec.hidden = false;
+      }
     }
 
     if (!isSudo) {
-      if (reqBtn) reqBtn.style.display = 'none';
-      if (reqSec) reqSec.style.display = 'none';
-
-      if (_rolesState.currentTab === 'requests') {
-        _rolesState.currentTab = 'departments';
-        var deptBtn = document.getElementById('rtab-btn-departments');
-        var deptSec = document.getElementById('role-sec-departments');
-        var b = document.getElementById('rtab-btn-requests');
-        if (b) b.classList.remove('act');
-        if (deptBtn) deptBtn.classList.add('act');
-        if (deptSec) deptSec.style.display = 'block';
+      if (reqBtn) {
+        reqBtn.hidden = true;
+        reqBtn.style.display = 'none';
+      }
+      if (reqSec) {
+        reqSec.hidden = true;
+        reqSec.style.display = 'none';
       }
     } else {
-      if (reqBtn) reqBtn.style.display = '';
+      if (reqBtn) {
+        reqBtn.hidden = false;
+        reqBtn.style.display = '';
+      }
+      if (reqSec) reqSec.hidden = false;
     }
 
-    if (shareBtn) {
-      shareBtn.style.display = (isSudo || isSuper) ? '' : 'none';
+    if (portalAdminsBtn) {
+      var showPortalAdmins = Boolean(isSudo || isSuper || canRolesTab);
+      portalAdminsBtn.hidden = !showPortalAdmins;
+      portalAdminsBtn.style.display = showPortalAdmins ? '' : 'none';
     }
-    if (!isSudo && !isSuper) {
-      if (shareSec) shareSec.style.display = 'none';
-      if (_rolesState.currentTab === 'share-notices') {
-        _rolesState.currentTab = 'departments';
-      }
+    if (!(isSudo || isSuper || canRolesTab) && portalAdminsSec) {
+      portalAdminsSec.hidden = true;
+      portalAdminsSec.style.display = 'none';
+    } else if (portalAdminsSec) {
+      portalAdminsSec.hidden = false;
+    }
+
+    if (((!isSudo || isHostelHidden || isHostelDisabled) && _rolesState.currentTab === 'wardens') ||
+        (!isSudo && _rolesState.currentTab === 'requests') ||
+        (!(isSudo || isSuper || canRolesTab) && _rolesState.currentTab === 'portal-admins')) {
+      switchExecutiveTab('departments');
+      return;
+    }
+
+    if (typeof updateExecutiveTabIndicator === 'function') {
+      updateExecutiveTabIndicator(false);
     }
   }
 
@@ -419,68 +506,382 @@
     renderDepartmentCards();
   }
 
-  var _shareNoticesFilter = 'active';
+  var _portalAdminsCache = [];
+  var _teachersForPortalAdmin = [];
+  var _pamEventsBound = false;
 
-  function loadShareNotices(statusOpt) {
-    if (statusOpt) _shareNoticesFilter = statusOpt;
-    var container = document.getElementById('roles-share-notices-container');
-    var scopeNote = document.getElementById('share-notices-scope-note');
-    var badge = document.getElementById('badge-share-notices');
+  function populatePortalAdminDeptFilter() {
+    var sel = document.getElementById('pa-dept-filter');
+    if (!sel) return Promise.resolve();
+    var depts = Array.isArray(_rolesState.departments) ? _rolesState.departments : [];
+    if (depts.length === 0 && typeof apiCall === 'function') {
+      return apiCall('/api/roles/overview')
+        .then(function (data) {
+          if (Array.isArray(data)) _rolesState.departments = data;
+          populatePortalAdminDeptFilter();
+        })
+        .catch(function () {});
+    }
+    var cur = sel.value || '';
+    var opts = ['<option value="">All Departments</option>'];
+    depts.forEach(function (d) {
+      var label = (d.name || d.code || 'Department') + (d.code ? ' (' + d.code + ')' : '');
+      var val = d.name || d.code || '';
+      opts.push('<option value="' + escapeHtml(val) + '">' + escapeHtml(label) + '</option>');
+    });
+    sel.innerHTML = opts.join('');
+    if (cur) sel.value = cur;
+    return Promise.resolve();
+  }
 
-    ['active', 'expired', 'revoked', 'all'].forEach(function (st) {
-      var chip = document.getElementById('sn-chip-' + st);
-      if (chip) chip.classList.toggle('act', st === _shareNoticesFilter);
+  function renderPortalAdminsList() {
+    var container = document.getElementById('exec-portal-admins-list');
+    if (!container) return;
+    var deptFilterEl = document.getElementById('pa-dept-filter');
+    var deptFilter = deptFilterEl ? String(deptFilterEl.value || '').trim().toLowerCase() : '';
+
+    var list = _portalAdminsCache.filter(function (a) {
+      if (!deptFilter) return true;
+      return String(a.department || '').toLowerCase() === deptFilter;
     });
 
-    if (container) {
-      container.innerHTML = '<div style="text-align:center;padding:30px;color:var(--tmu);"><re-icon icon="refresh-cw" size="18" class="spin"></re-icon> Loading timetable share notices…</div>';
+    if (!list.length) {
+      container.innerHTML =
+        '<div class="pa-empty">' +
+        (deptFilter
+          ? 'No Manage Portal Admins found for this department.'
+          : 'No delegated Manage Portal Admins configured yet. Click "+ Add Admin" to grant access.') +
+        '</div>';
+      return;
     }
 
-    return apiCall('/api/roles/share-notices?status=' + encodeURIComponent(_shareNoticesFilter))
-      .then(function (res) {
-        var data = res.data || {};
-        var notices = Array.isArray(data.notices) ? data.notices : [];
-        if (scopeNote) {
-          scopeNote.textContent = data.scope === 'institution'
-            ? 'Institution-wide view (Sudo Admin): Faculty holding workspace shares without standing Timetable access (Rule SHR-10).'
-            : 'Department view (Super Admin): Shares in your department held by faculty without standing Timetable access (Rule SHR-10).';
-        }
-        if (badge && _shareNoticesFilter === 'active') {
-          badge.textContent = String(notices.length);
-          badge.style.display = notices.length > 0 ? '' : 'none';
-        }
-        if (!container) return;
-        if (!notices.length) {
-          container.innerHTML = '<div style="text-align:center;padding:36px;color:var(--tmu);">No matching temporary timetable shares without Timetable access.</div>';
-          return;
-        }
-        var rowsHtml = notices.map(function (n) {
-          var expLabel = n.expiresAt ? new Date(n.expiresAt).toLocaleDateString() : '—';
-          var stColor = n.status === 'active' ? '#166534;background:#dcfce7' : (n.status === 'expired' ? '#92400e;background:#fef3c7' : '#64748b;background:#f1f5f9');
-          return '<tr>' +
-            '<td><div style="font-weight:600;color:var(--td);">' + escapeHtml(n.recipientName || 'Collaborator') + '</div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(n.recipientDeptName || '') + '</div></td>' +
-            '<td><div style="font-weight:600;">' + escapeHtml(n.workspaceName || n.workspaceTrackId || '') + '</div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(n.workspaceDeptName || '') + '</div></td>' +
-            '<td><span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#e8f5e9;color:#1b5e20;">' + escapeHtml(n.level || 'view') + '</span> <span style="font-size:11px;color:var(--tmu);">(' + escapeHtml(n.scope || 'workspace') + ')</span></td>' +
-            '<td>' + escapeHtml(expLabel) + '</td>' +
-            '<td>' + escapeHtml(n.sharedByName || 'Coordinator') + '</td>' +
-            '<td><span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;color:' + stColor + ';">' + escapeHtml(n.status || 'active') + '</span></td>' +
-          '</tr>';
-        }).join('');
+    var moduleLabels = {
+      calendar: 'calendar',
+      exam: 'exam',
+      attendance: 'attendance',
+      subjects: 'subjects',
+      years: 'years',
+      settings: 'settings',
+      overview: 'overview'
+    };
 
-        container.innerHTML = '<div class="tw"><table class="tbl"><thead><tr>' +
-          '<th>Collaborator</th><th>Workspace</th><th>Access &amp; Scope</th><th>Expires</th><th>Shared By</th><th>Status</th>' +
-          '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
+    container.innerHTML = list.map(function (a) {
+      var perms = Array.isArray(a.permissions) && a.permissions.length ? a.permissions : ['calendar', 'exam', 'attendance', 'subjects', 'years'];
+      var chipsHtml = perms.map(function (p) {
+        var lbl = moduleLabels[p] || p;
+        return '<span class="pa-perm-chip">' + escapeHtml(lbl) + '</span>';
+      }).join('');
+
+      var isFull = Boolean(a.isFullAdmin);
+      var roleBadge = isFull
+        ? '<span class="pa-role-full"><re-icon icon="shield" size="11"></re-icon> Full Admin</span>'
+        : '<span class="pa-role-faculty"><re-icon icon="teacher" size="11"></re-icon> Faculty (' + escapeHtml(a.department || 'Staff') + ')</span>';
+      var statusBadge = a.active !== false
+        ? '<span class="pa-status-active">Active</span>'
+        : '<span class="pa-status-inactive">Inactive</span>';
+
+      var safeName = escapeHtml(a.name || 'Admin');
+      var safeUser = escapeHtml(a.username || '');
+      var safeEmail = a.email ? ' · ' + escapeHtml(a.email) : '';
+      var initial = safeName.trim() ? safeName.trim()[0].toUpperCase() : 'A';
+      var revokeId = String(a._id || a.grantId || a.teacherId || '');
+      var teacherId = String(a.teacherId || '');
+
+      var rightActions = isFull
+        ? '<span class="pa-full-badge">Full Access</span>'
+        : '<div class="pa-right-btns">' +
+            '<button type="button" class="btn-out btn-xs pa-edit-btn" data-teacher-id="' + escapeHtml(teacherId) + '">Edit Modules</button>' +
+            '<button type="button" class="btn-out btn-xs pa-btn-revoke pa-revoke-btn" data-revoke-id="' + escapeHtml(revokeId) + '" data-admin-name="' + safeName + '"><re-icon icon="trash2" size="12"></re-icon> Revoke</button>' +
+          '</div>';
+
+      return '' +
+        '<div class="pa-admin-card">' +
+          '<div class="pa-admin-av' + (isFull ? '' : ' is-faculty') + '">' + escapeHtml(initial) + '</div>' +
+          '<div class="pa-admin-info">' +
+            '<div class="pa-admin-name">' + safeName + ' ' + roleBadge + ' ' + statusBadge + '</div>' +
+            '<div class="pa-admin-meta">@' + safeUser + safeEmail + '</div>' +
+            '<div class="pa-chips">' + chipsHtml + '</div>' +
+          '</div>' +
+          '<div class="pa-right">' +
+            rightActions +
+            '<div class="pa-added-by">' + (a.addedBy ? 'Added by ' + escapeHtml(a.addedBy) : '') + '</div>' +
+          '</div>' +
+        '</div>';
+    }).join('');
+  }
+
+  function loadExecutivePortalAdmins() {
+    initPortalAdminsBindings();
+    var container = document.getElementById('exec-portal-admins-list');
+    if (container) {
+      container.innerHTML = '<div class="pa-empty"><re-icon icon="refresh-cw" size="16" class="spin"></re-icon> Loading Manage Portal Admins…</div>';
+    }
+    populatePortalAdminDeptFilter();
+
+    return apiCall('/api/manage-admins?_t=' + Date.now())
+      .then(function (data) {
+        _portalAdminsCache = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : []);
+        renderPortalAdminsList();
       })
       .catch(function (err) {
+        console.error('[loadExecutivePortalAdmins error]:', err);
         if (container) {
-          container.innerHTML = '<div style="text-align:center;padding:30px;color:#dc2626;">Failed to load share notices: ' + escapeHtml(err.message) + '</div>';
+          container.innerHTML = '<div class="pa-empty" style="color:var(--danger);border-color:#fecaca;background:#fef2f2;">Failed to load portal admins: ' + escapeHtml(err.message || 'Server error') + '</div>';
         }
       });
+  }
+
+  function filterPortalAdminsList() {
+    renderPortalAdminsList();
+  }
+
+  function syncPortalAdminChipStyles() {
+    document.querySelectorAll('#pam-perms-wrap .pa-mod-chip').forEach(function (lbl) {
+      var cb = lbl.querySelector('input[type="checkbox"]');
+      if (cb) lbl.classList.toggle('is-checked', Boolean(cb.checked));
+    });
+  }
+
+  function setPortalAdminPreview(details) {
+    var prev = document.getElementById('pam-teacher-preview');
+    var hidId = document.getElementById('pam-teacher-id');
+    if (!details || !details.teacherId) {
+      if (hidId) hidId.value = '';
+      if (prev) prev.style.display = 'none';
+      return;
+    }
+    if (hidId) hidId.value = details.teacherId;
+    var n = document.getElementById('pam-prev-name');
+    var u = document.getElementById('pam-prev-user');
+    var d = document.getElementById('pam-prev-dept');
+    var e = document.getElementById('pam-prev-email');
+    if (n) n.textContent = details.name || '—';
+    if (u) u.textContent = details.username ? '@' + details.username : '—';
+    if (d) d.textContent = details.department || 'Faculty';
+    if (e) e.textContent = details.email || '—';
+    if (prev) prev.style.display = 'block';
+  }
+
+  function loadTeachersForPortalAdminModal() {
+    var sel = document.getElementById('pam-teacher-select');
+    if (!sel) return Promise.resolve();
+    sel.innerHTML = '<option value="">— Loading Faculty Members… —</option>';
+    return apiCall('/api/teachers')
+      .then(function (data) {
+        _teachersForPortalAdmin = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : []);
+        var opts = ['<option value="">— Choose Faculty Member —</option>'];
+        _teachersForPortalAdmin.forEach(function (t) {
+          var name = t.name || t.fullName || 'Teacher';
+          var dept = t.dept || t.department || 'Faculty';
+          var user = t.username || '';
+          opts.push(
+            '<option value="' + escapeHtml(String(t._id)) + '" data-name="' + escapeHtml(name) + '" data-user="' + escapeHtml(user) + '" data-email="' + escapeHtml(t.email || '') + '" data-dept="' + escapeHtml(dept) + '">' +
+              escapeHtml(name + ' (' + dept + ') · @' + user) +
+            '</option>'
+          );
+        });
+        sel.innerHTML = opts.join('');
+      })
+      .catch(function () {
+        sel.innerHTML = '<option value="">— Could not load faculty list —</option>';
+      });
+  }
+
+  function onPortalAdminTeacherSelect() {
+    var sel = document.getElementById('pam-teacher-select');
+    var opt = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    if (opt && opt.value) {
+      setPortalAdminPreview({
+        teacherId: opt.value,
+        name: opt.getAttribute('data-name') || '',
+        username: opt.getAttribute('data-user') || '',
+        department: opt.getAttribute('data-dept') || 'Faculty',
+        email: opt.getAttribute('data-email') || '—'
+      });
+    } else {
+      setPortalAdminPreview(null);
+    }
+  }
+
+  function openPortalAdminModal(teacherId) {
+    initPortalAdminsBindings();
+    var existing = teacherId ? _portalAdminsCache.find(function (a) { return String(a.teacherId) === String(teacherId); }) : null;
+    var isEdit = Boolean(existing);
+
+    var titleEl = document.getElementById('pam-title');
+    var subEl = document.getElementById('pam-sub');
+    var saveLbl = document.getElementById('pam-save-lbl');
+    var selWrap = document.getElementById('pam-teacher-sel-wrap');
+    var grantInp = document.getElementById('pam-grant-id');
+    var revokeBtn = document.getElementById('pam-revoke-btn');
+
+    if (grantInp) grantInp.value = isEdit ? String(existing._id || existing.grantId || existing.teacherId || '') : '';
+    if (titleEl) titleEl.textContent = isEdit ? 'Edit Manage Portal Modules' : 'Grant Manage Portal Access';
+    if (subEl) subEl.textContent = isEdit
+      ? 'Update which Manage portal tabs this faculty member can access.'
+      : 'Select a faculty member and choose which Manage portal modules they can access.';
+    if (saveLbl) saveLbl.textContent = isEdit ? 'Save Modules' : 'Grant Access';
+    if (selWrap) selWrap.style.display = isEdit ? 'none' : '';
+    if (revokeBtn) revokeBtn.style.display = (isEdit && !existing.isFullAdmin) ? '' : 'none';
+
+    var activePerms = isEdit && Array.isArray(existing.permissions) ? existing.permissions : ['calendar', 'exam', 'attendance', 'subjects', 'years'];
+    document.querySelectorAll('#pam-perms-wrap input[type="checkbox"]').forEach(function (cb) {
+      cb.checked = isEdit ? activePerms.includes(cb.value) : true;
+    });
+    syncPortalAdminChipStyles();
+
+    if (isEdit) {
+      setPortalAdminPreview({
+        teacherId: existing.teacherId,
+        name: existing.name,
+        username: existing.username,
+        department: existing.department,
+        email: existing.email
+      });
+    } else {
+      setPortalAdminPreview(null);
+      loadTeachersForPortalAdminModal();
+    }
+
+    if (typeof openModal === 'function') openModal('modal-portal-admin');
+    else {
+      var m = document.getElementById('modal-portal-admin');
+      if (m) { m.style.display = 'flex'; m.classList.add('open'); }
+    }
+  }
+
+  function closePortalAdminModal() {
+    if (typeof closeModal === 'function') closeModal('modal-portal-admin');
+    else {
+      var m = document.getElementById('modal-portal-admin');
+      if (m) { m.classList.remove('open'); m.style.display = 'none'; }
+    }
+  }
+
+  function savePortalAdmin() {
+    var teacherIdEl = document.getElementById('pam-teacher-id');
+    var teacherId = teacherIdEl ? teacherIdEl.value.trim() : '';
+    if (!teacherId) {
+      if (typeof showToast === 'function') showToast('Please select a faculty member from the list', 'warn');
+      return;
+    }
+    var perms = [];
+    document.querySelectorAll('#pam-perms-wrap input[type="checkbox"]').forEach(function (cb) {
+      if (cb.checked) perms.push(cb.value);
+    });
+    if (!perms.length) {
+      if (typeof showToast === 'function') showToast('Please select at least one Manage portal module', 'warn');
+      return;
+    }
+
+    var saveBtn = document.getElementById('pam-save-btn');
+    if (saveBtn) saveBtn.disabled = true;
+    var isEdit = Boolean(document.getElementById('pam-grant-id') && document.getElementById('pam-grant-id').value);
+    if (typeof dbToast === 'function') dbToast(isEdit ? 'Updating modules…' : 'Granting access…', 'saving');
+
+    apiCall('/api/manage-admins', {
+      method: 'POST',
+      body: { teacherId: teacherId, permissions: perms }
+    })
+      .then(function () {
+        if (typeof dbToast === 'function') dbToast(isEdit ? 'Manage modules updated' : 'Manage portal access granted', 'success');
+        closePortalAdminModal();
+        loadExecutivePortalAdmins();
+      })
+      .catch(function (err) {
+        if (typeof dbToast === 'function') dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+        else if (typeof showToast === 'function') showToast(err && err.message ? err.message : 'Server error', 'error');
+      })
+      .finally(function () {
+        if (saveBtn) saveBtn.disabled = false;
+      });
+  }
+
+  async function revokePortalAdminDirect(id, name) {
+    if (!id) return;
+    var ok = typeof showConfirm === 'function'
+      ? await showConfirm('Remove Manage portal access for ' + (name || 'this user') + '?', 'Revoke Portal Access', null, null, { danger: true, confirmText: 'Revoke Access' })
+      : false;
+    if (!ok) return;
+
+    if (typeof dbToast === 'function') dbToast('Revoking access…', 'saving');
+    apiCall('/api/manage-admins/' + encodeURIComponent(id), { method: 'DELETE' })
+      .then(function () {
+        if (typeof dbToast === 'function') dbToast('Manage portal access revoked', 'success');
+        closePortalAdminModal();
+        loadExecutivePortalAdmins();
+      })
+      .catch(function (err) {
+        if (typeof dbToast === 'function') dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+      });
+  }
+
+  function initPortalAdminsBindings() {
+    if (_pamEventsBound || typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+    var deptFilter = document.getElementById('pa-dept-filter');
+    var refreshBtn = document.getElementById('pa-refresh-btn');
+    var addBtn = document.getElementById('pa-add-admin-btn');
+    var listEl = document.getElementById('exec-portal-admins-list');
+    var teacherSel = document.getElementById('pam-teacher-select');
+    var permsWrap = document.getElementById('pam-perms-wrap');
+    var allBtn = document.getElementById('pam-mods-all-btn');
+    var clrBtn = document.getElementById('pam-mods-clear-btn');
+    var saveBtn = document.getElementById('pam-save-btn');
+    var cancelBtn = document.getElementById('pam-cancel-btn');
+    var closeBtn = document.getElementById('pam-close-btn');
+    var revokeBtn = document.getElementById('pam-revoke-btn');
+
+    if (!listEl && !addBtn) return;
+    _pamEventsBound = true;
+
+    if (deptFilter) deptFilter.addEventListener('change', filterPortalAdminsList);
+    if (refreshBtn) refreshBtn.addEventListener('click', loadExecutivePortalAdmins);
+    if (addBtn) addBtn.addEventListener('click', function () { openPortalAdminModal(null); });
+    if (teacherSel) teacherSel.addEventListener('change', onPortalAdminTeacherSelect);
+    if (saveBtn) saveBtn.addEventListener('click', savePortalAdmin);
+    if (cancelBtn) cancelBtn.addEventListener('click', closePortalAdminModal);
+    if (closeBtn) closeBtn.addEventListener('click', closePortalAdminModal);
+    if (revokeBtn) {
+      revokeBtn.addEventListener('click', function () {
+        var gEl = document.getElementById('pam-grant-id');
+        var nEl = document.getElementById('pam-prev-name');
+        revokePortalAdminDirect(gEl ? gEl.value : '', nEl ? nEl.textContent : 'this user');
+      });
+    }
+    if (allBtn) {
+      allBtn.addEventListener('click', function () {
+        document.querySelectorAll('#pam-perms-wrap input[type="checkbox"]').forEach(function (cb) { cb.checked = true; });
+        syncPortalAdminChipStyles();
+      });
+    }
+    if (clrBtn) {
+      clrBtn.addEventListener('click', function () {
+        document.querySelectorAll('#pam-perms-wrap input[type="checkbox"]').forEach(function (cb) { cb.checked = false; });
+        syncPortalAdminChipStyles();
+      });
+    }
+    if (permsWrap) {
+      permsWrap.addEventListener('change', syncPortalAdminChipStyles);
+    }
+    if (listEl) {
+      listEl.addEventListener('click', function (e) {
+        var editBtn = e.target && e.target.closest ? e.target.closest('.pa-edit-btn') : null;
+        if (editBtn) {
+          openPortalAdminModal(editBtn.getAttribute('data-teacher-id'));
+          return;
+        }
+        var revBtn = e.target && e.target.closest ? e.target.closest('.pa-revoke-btn') : null;
+        if (revBtn) {
+          revokePortalAdminDirect(revBtn.getAttribute('data-revoke-id'), revBtn.getAttribute('data-admin-name'));
+        }
+      });
+    }
   }
 
   function switchExecutiveTab(tab) {
     var isSudo = isCurrentUserSudo();
     var isSuper = isCurrentUserSuperAdmin();
+    var canRolesTab = (window.Guard && typeof window.Guard.canTab === 'function') ? window.Guard.canTab('admin', 'roles') : false;
     var hostelState = getHostelPortalState();
     var isHostelHidden = hostelState === 'hidden';
     var isHostelDisabled = hostelState === 'disabled';
@@ -494,17 +895,19 @@
     if (!isSudo && tab === 'requests') {
       tab = 'departments';
     }
-    if (!isSudo && !isSuper && tab === 'share-notices') {
+    if (!(isSudo || isSuper || canRolesTab) && tab === 'portal-admins') {
       tab = 'departments';
     }
     _rolesState.currentTab = tab || 'departments';
 
-    ['departments', 'wardens', 'institution', 'requests', 'share-notices'].forEach(function (t) {
+    ['departments', 'wardens', 'institution', 'requests', 'portal-admins'].forEach(function (t) {
       var btn = document.getElementById('rtab-btn-' + t);
       if (btn) {
-        if ((t === 'wardens' && (!isSudo || isHostelHidden)) || (t === 'requests' && !isSudo) || (t === 'share-notices' && !isSudo && !isSuper)) {
+        if ((t === 'wardens' && (!isSudo || isHostelHidden)) || (t === 'requests' && !isSudo) || (t === 'portal-admins' && !(isSudo || isSuper || canRolesTab))) {
+          btn.hidden = true;
           btn.style.display = 'none';
         } else {
+          btn.hidden = false;
           btn.style.display = '';
         }
         if (t === 'wardens') applyWardenTabState(btn, hostelState);
@@ -513,10 +916,13 @@
 
       var sec = document.getElementById('role-sec-' + t);
       if (sec) {
-        if ((t === 'wardens' && (!isSudo || isHostelHidden || isHostelDisabled)) || (t === 'requests' && !isSudo) || (t === 'share-notices' && !isSudo && !isSuper)) {
+        if ((t === 'wardens' && (!isSudo || isHostelHidden || isHostelDisabled)) || (t === 'requests' && !isSudo) || (t === 'portal-admins' && !(isSudo || isSuper || canRolesTab))) {
+          sec.hidden = true;
           sec.style.display = 'none';
         } else {
-          sec.style.display = (t === _rolesState.currentTab) ? 'block' : 'none';
+          var isActSec = (t === _rolesState.currentTab);
+          sec.hidden = !isActSec;
+          sec.style.display = isActSec ? 'block' : 'none';
         }
       }
     });
@@ -536,8 +942,8 @@
       loadInstitutionOverview();
     } else if (_rolesState.currentTab === 'requests') {
       if (isSudo) loadAccessRequests();
-    } else if (_rolesState.currentTab === 'share-notices') {
-      if (isSudo || isSuper) loadShareNotices();
+    } else if (_rolesState.currentTab === 'portal-admins') {
+      if (isSudo || isSuper || canRolesTab) loadExecutivePortalAdmins();
     }
   }
 
@@ -561,7 +967,7 @@
       .then(function (data) {
         _rolesState.activeDeptData = data;
         renderPrivilegesDrawerContent(data);
-        if (autoOpenRole && isCurrentUserSudo()) {
+        if (autoOpenRole && (isCurrentUserSudo() || ['ttCoordinator', 'secondaryTtCoordinator', 'placementCoordinator'].includes(autoOpenRole))) {
           var roles = data.roles || {};
           var holder = roles[autoOpenRole];
           openStaffPickerForRole(
@@ -643,7 +1049,7 @@
       if (primaryHolder) {
         var changeBtn = primaryIsLocked
           ? '<span style="color:var(--tmu,#64748b);font-size:11.5px;display:flex;align-items:center;gap:4px;"><re-icon icon="lock" size="13"></re-icon> Locked</span>'
-          : '<button class="dpriv-assign-btn" onclick="openStaffPickerForRole(\'' + roleKey + '\',\'' + primaryHolder.teacherId + '\',\'' + escapeHtml(primaryHolder.teacherName) + '\')">Change</button>';
+          : '<button class="dpriv-assign-btn" onclick="openStaffPickerForRole(\'' + roleKey + '\',\'' + _escJsArg(primaryHolder.teacherId) + '\',\'' + _escJsArg(primaryHolder.teacherName) + '\')">Change</button>';
         primarySlotHtml =
           '<div class="dpriv-slot">' +
             '<div class="dpriv-slot-header"><span>Primary</span><span>' + (primaryIsRequired ? 'Required' : 'Optional') + '</span></div>' +
@@ -675,7 +1081,7 @@
               '<div class="dpriv-slot-row">' +
                 '<div><div class="dpriv-assigned-name">' + escapeHtml(secondaryHolder.teacherName) + '</div>' +
                 '<div class="dpriv-assigned-meta">' + escapeHtml(secondaryHolder.teacherTrackId || '') + '</div></div>' +
-                '<button class="dpriv-assign-btn" onclick="openStaffPickerForRole(\'' + secondaryKey + '\',\'' + secondaryHolder.teacherId + '\',\'' + escapeHtml(secondaryHolder.teacherName) + '\')">Change</button>' +
+                '<button class="dpriv-assign-btn" onclick="openStaffPickerForRole(\'' + secondaryKey + '\',\'' + _escJsArg(secondaryHolder.teacherId) + '\',\'' + _escJsArg(secondaryHolder.teacherName) + '\')">Change</button>' +
                 secRemoveBtn +
               '</div>' +
             '</div>';
@@ -737,16 +1143,19 @@
       }
     }
 
-    // ── Bulk Permissions (Sudo only)
+    // ── Bulk Permissions (Sudo only, hidden when pageBulk is 'hidden')
     var bulkWrap = document.getElementById('dpriv-bulk-wrap');
     var bulkChk  = document.getElementById('dpriv-bulk-chk');
     var bulkTag  = document.getElementById('dpriv-bulk-dept-tag');
+    var bulkHidden = isPublicPageHidden('pageBulk');
     if (bulkTag && dept && dept.code) {
       bulkTag.textContent = dept.code + ' ONLY';
     }
     if (bulkWrap) {
-      bulkWrap.style.display = isSudo ? '' : 'none';
-      if (bulkChk && roles.superAdmin) {
+      var showBulkWrap = Boolean(isSudo && !bulkHidden);
+      bulkWrap.hidden = !showBulkWrap;
+      bulkWrap.style.display = showBulkWrap ? '' : 'none';
+      if (showBulkWrap && bulkChk && roles.superAdmin) {
         bulkChk.checked = Boolean(data.superAdminSettings && data.superAdminSettings.bulkUploadsAllowed);
         bulkChk.onchange = function() { toggleSuperAdminBulk(roles.superAdmin.teacherId, bulkChk.checked); };
       }
@@ -765,6 +1174,28 @@
     // ── History Section
     var histList = document.getElementById('dpriv-history-list');
     var history  = data.history || [];
+    var HIST_ROLE_LABELS = {
+      hod: 'Head of Department',
+      secondaryHod: 'Secondary HOD',
+      superAdmin: 'Super Administrator',
+      ttCoordinator: 'Timetable Coordinator',
+      secondaryTtCoordinator: 'Secondary TT Coordinator',
+      placementCoordinator: 'Placement Coordinator',
+      classAdvisor: 'Class Advisor',
+      secondaryClassAdvisor: 'Secondary Class Advisor',
+      subAdmin: 'Sub-Admin Access',
+      bulkUpload: 'Bulk Upload Permission',
+      bulkAdvisorAccess: 'Advisor Bulk Access'
+    };
+    var HIST_BADGES = {
+      assigned: { label: 'Assigned', cls: 'assigned' },
+      replaced: { label: 'Replaced', cls: 'replaced' },
+      removed: { label: 'Removed', cls: 'removed' },
+      granted: { label: 'Delegated', cls: 'granted' },
+      updated: { label: 'Updated', cls: 'updated' },
+      revoked: { label: 'Revoked', cls: 'removed' },
+      permission: { label: 'Permission', cls: 'updated' }
+    };
     if (histList) {
       if (history.length === 0) {
         histList.className = 'dpriv-empty-row';
@@ -772,11 +1203,29 @@
           '<i class="dpriv-empty-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></i>' +
           'No previous role changes recorded.';
       } else {
-        histList.className = '';
-        histList.innerHTML = history.slice(0, 10).map(function(h) {
-          var dateStr = new Date(h.to || h.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-          return '<div class="dpriv-hist-row"><b>' + escapeHtml(h.role) + '</b>: ' + escapeHtml(h.teacherName) + ' ended on ' + dateStr +
-            (h.endReason ? ' (' + escapeHtml(h.endReason) + ')' : '') + '</div>';
+        histList.className = 'dpriv-hist-list';
+        histList.innerHTML = history.slice(0, 15).map(function(h) {
+          var rawDate = h.createdAt || h.to || h.from;
+          var dateStr = rawDate ? new Date(rawDate).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+          var actionType = h.actionType || (h.active === false ? 'removed' : 'assigned');
+          var badge = HIST_BADGES[actionType] || { label: 'Updated', cls: 'updated' };
+          var roleLabel = HIST_ROLE_LABELS[h.role] || h.role || 'Role';
+          var summary = h.summary || (
+            actionType === 'removed'
+              ? (roleLabel + ' removed from ' + (h.teacherName || 'faculty'))
+              : (roleLabel + ' assigned to ' + (h.teacherName || 'faculty') + (h.previousTeacherName ? ' (replacing ' + h.previousTeacherName + ')' : ''))
+          );
+          var metaParts = [];
+          if (h.actorName) metaParts.push('by ' + escapeHtml(h.actorName));
+          if (dateStr) metaParts.push(escapeHtml(dateStr));
+          if (h.reason || h.endReason) metaParts.push(escapeHtml(h.reason || h.endReason));
+          return '<div class="dpriv-hist-row">' +
+            '<span class="dpriv-hist-badge ' + badge.cls + '">' + escapeHtml(badge.label) + '</span>' +
+            '<div class="dpriv-hist-body">' +
+              '<div class="dpriv-hist-summary">' + escapeHtml(summary) + '</div>' +
+              (metaParts.length ? '<div class="dpriv-hist-meta">' + metaParts.join(' \u00b7 ') + '</div>' : '') +
+            '</div>' +
+          '</div>';
         }).join('');
       }
     }
@@ -784,8 +1233,57 @@
 
   // ── MANAGE ADVISORS DRAWER
 
+  var _advisorsLoadSeq = 0;
+
+  function renderAdvisorsLoadingState() {
+    var listEl = document.getElementById('dadv-classes-list');
+    if (!listEl) return;
+
+    var cardHtml =
+      '<div class="dpriv-role-gc dadv-skel-card">' +
+        '<div class="dpriv-role-gh">' +
+          '<span class="dadv-skel-box" style="width:28px;height:28px;border-radius:8px;flex:none;"></span>' +
+          '<span class="dadv-skel-box" style="width:46%;height:15px;"></span>' +
+          '<span class="dadv-skel-box" style="width:74px;height:13px;margin-left:auto;border-radius:99px;"></span>' +
+        '</div>' +
+        '<div class="dpriv-slot">' +
+          '<div class="dpriv-slot-header"><span>Primary</span><span>Required</span></div>' +
+          '<div class="dpriv-slot-row">' +
+            '<div style="flex:1;display:flex;flex-direction:column;gap:6px;">' +
+              '<span class="dadv-skel-box" style="width:58%;height:14px;"></span>' +
+              '<span class="dadv-skel-box" style="width:38%;height:11px;"></span>' +
+            '</div>' +
+            '<span class="dadv-skel-box dadv-skel-btn"></span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="dpriv-slot">' +
+          '<div class="dpriv-slot-header"><span>Secondary</span><span>Optional</span></div>' +
+          '<div class="dpriv-slot-row">' +
+            '<span class="dadv-skel-box" style="width:44%;height:13px;"></span>' +
+            '<span class="dadv-skel-box dadv-skel-btn"></span>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    listEl.innerHTML =
+      '<div class="dadv-loading-status" role="status" aria-live="polite">' +
+        '<re-icon icon="refresh-cw" size="18" class="spin"></re-icon>' +
+        '<span>Loading classes and advisor assignments…</span>' +
+      '</div>' +
+      '<div class="dadv-skel-batch" aria-hidden="true">' +
+        '<div class="dadv-skel-heading">' +
+          '<span class="dadv-skel-box" style="width:116px;height:12px;"></span>' +
+          '<span class="dadv-skel-box" style="width:68px;height:18px;border-radius:99px;"></span>' +
+        '</div>' +
+        '<div class="dadv-classes-grid">' +
+          cardHtml + cardHtml + cardHtml + cardHtml +
+        '</div>' +
+      '</div>';
+  }
+
   function openManageAdvisorsDrawer(deptId) {
     _rolesState.activeDeptId = deptId;
+    var seq = ++_advisorsLoadSeq;
     var drawer = document.getElementById('drawer-manage-advisors');
     var backdrop = document.getElementById('drawer-backdrop-advisors');
     if (!drawer || !backdrop) return;
@@ -793,17 +1291,33 @@
     backdrop.classList.add('open');
     drawer.classList.add('open');
 
+    var deptInfo = (_rolesState.overview || []).find(function (d) { return String(d._id) === String(deptId); }) ||
+      ((typeof DB !== 'undefined' && Array.isArray(DB.get('depts'))) ? DB.get('depts').find(function (d) { return String(d._id) === String(deptId); }) : null);
     var titleEl = document.getElementById('dadv-title');
     var metaEl = document.getElementById('dadv-sub');
-    if (titleEl) titleEl.textContent = 'Class Advisors';
-    if (metaEl) metaEl.textContent = 'Loading classes and assignments…';
+    var badgeEl = document.getElementById('dadv-dept-badge');
+    if (titleEl) titleEl.textContent = deptInfo && deptInfo.name ? (deptInfo.name + ' \u00b7 Advisors') : 'Class Advisors';
+    if (metaEl) metaEl.textContent = (deptInfo && deptInfo.code ? deptInfo.code + ' \u00b7 ' : '') + 'Loading classes and advisor assignments…';
+    if (badgeEl) badgeEl.style.display = 'none';
+    renderAdvisorsLoadingState();
 
     apiCall('/api/roles/departments/' + deptId + '/advisors')
       .then(function (classes) {
-        renderAdvisorsDrawerContent(classes);
+        if (seq !== _advisorsLoadSeq) return;
+        renderAdvisorsDrawerContent(classes, deptInfo);
       })
       .catch(function (err) {
+        if (seq !== _advisorsLoadSeq) return;
         console.error('[openManageAdvisorsDrawer error]:', err);
+        if (metaEl) metaEl.textContent = (deptInfo && deptInfo.code ? deptInfo.code + ' \u00b7 ' : '') + 'Unable to load advisor assignments';
+        var listEl = document.getElementById('dadv-classes-list');
+        if (listEl) {
+          listEl.innerHTML =
+            '<div class="dadv-error-box" role="alert">' +
+              '<re-icon icon="alert-circle" size="18"></re-icon>' +
+              '<span>Failed to load class advisors: ' + escapeHtml(err.message) + '</span>' +
+            '</div>';
+        }
         showToast('Failed to load class advisors: ' + err.message, 'error');
       });
   }
@@ -815,202 +1329,727 @@
     if (backdrop) backdrop.classList.remove('open');
   }
 
-  function renderAdvisorsDrawerContent(classes) {
+  function _escJsArg(v) {
+    return escapeHtml(String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+  }
+
+  function _batchSortScore(batchLabel) {
+    var m = String(batchLabel || '').match(/(\d{4})/);
+    return m ? parseInt(m[1], 10) : -1;
+  }
+
+  function renderAdvisorsDrawerContent(classes, deptInfo) {
     var listEl = document.getElementById('dadv-classes-list');
     if (!listEl) return;
 
-    if (!Array.isArray(classes) || classes.length === 0) {
-      listEl.innerHTML = '<div style="padding:24px;text-align:center;color:var(--tmu);">No classes registered in this department.</div>';
+    var list = Array.isArray(classes) ? classes : [];
+    _rolesState.activeAdvisorsClasses = list;
+    _rolesState.activeAdvisorsDept = deptInfo || null;
+    var metaEl = document.getElementById('dadv-sub');
+    var badgeEl = document.getElementById('dadv-dept-badge');
+    var totalCount = list.length;
+    var assignedCount = list.filter(function (c) { return Boolean(c.advisor); }).length;
+
+    if (metaEl) {
+      metaEl.textContent = (deptInfo && deptInfo.code ? deptInfo.code + ' \u00b7 ' : '') +
+        (totalCount ? (totalCount + ' class' + (totalCount === 1 ? '' : 'es') + ' grouped by batch') : 'Assign and manage faculty advisors per class');
+    }
+    if (badgeEl) {
+      if (totalCount > 0) {
+        badgeEl.textContent = assignedCount + ' / ' + totalCount + ' Primary Assigned';
+        badgeEl.style.display = '';
+      } else {
+        badgeEl.style.display = 'none';
+      }
+    }
+
+    if (list.length === 0) {
+      listEl.innerHTML =
+        '<div class="dpriv-empty-row">' +
+          '<i class="dpriv-empty-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/></svg></i>' +
+          'No classes registered in this department.' +
+        '</div>';
       return;
     }
 
-    listEl.innerHTML = classes.map(function (c) {
-      var hasAdvisor = Boolean(c.advisor);
-      var hasSecAdvisor = Boolean(c.secondaryAdvisor);
+    // Group classes by batch (newest batch first; unassigned last)
+    var groupsMap = Object.create(null);
+    list.forEach(function (c) {
+      var batchKey = String(c.batch || '').trim() || 'Unassigned Batch';
+      if (!groupsMap[batchKey]) groupsMap[batchKey] = [];
+      groupsMap[batchKey].push(c);
+    });
 
-      var statusBadge = '';
-      if (hasAdvisor && hasSecAdvisor) {
-        statusBadge = '<span class="badge" style="background:rgba(34,197,94,0.12);color:#16a34a;font-weight:600;padding:2px 8px;border-radius:6px;font-size:11px;">✅ Dual Assigned</span>';
-      } else if (hasAdvisor) {
-        statusBadge = '<span class="badge" style="background:rgba(34,197,94,0.12);color:#16a34a;font-weight:600;padding:2px 8px;border-radius:6px;font-size:11px;">✅ Primary Assigned</span>';
-      } else {
-        statusBadge = '<span class="badge" style="background:rgba(239,68,68,0.12);color:#ef4444;font-weight:600;padding:2px 8px;border-radius:6px;font-size:11px;">⚠ Primary Missing</span>';
-      }
+    var batchKeys = Object.keys(groupsMap).sort(function (a, b) {
+      if (a === 'Unassigned Batch') return 1;
+      if (b === 'Unassigned Batch') return -1;
+      var sa = _batchSortScore(a);
+      var sb = _batchSortScore(b);
+      if (sa !== sb) return sb - sa;
+      return b.localeCompare(a);
+    });
 
-      // Primary Advisor Row
-      var advisorInfo = hasAdvisor
-        ? '<div style="font-weight:700;font-size:13px;color:var(--td);">' + escapeHtml(c.advisor.fullName) + '</div>' +
-          '<div style="font-size:11px;color:var(--tmu);">' + escapeHtml(c.advisor.employeeNo || '') + ' · ' + escapeHtml(c.advisor.designation || '') + '</div>'
-        : '<div style="color:var(--tmu);font-size:12.5px;font-style:italic;">No primary advisor assigned</div>';
+    var classIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c0 2 3 3 6 3s6-1 6-3v-5"/></svg>';
+    var warnIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></svg>';
+    var removeXIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>';
 
-      var actionBtn = hasAdvisor
-        ? '<button class="btn-xs btn-out" onclick="openStaffPickerForClassAdvisor(\'' + c._id + '\', \'' + c.advisor._id + '\', \'' + escapeHtml(c.advisor.fullName) + '\')">Change ▾</button>' +
-          '<button class="btn-xs btn-ghost text-danger" style="margin-left:4px;" onclick="removeClassAdvisor(\'' + c._id + '\')" title="Remove"><re-icon icon="x" size="13"></re-icon></button>'
-        : '<button class="btn-xs btn-pri" onclick="openStaffPickerForClassAdvisor(\'' + c._id + '\', \'\', \'\')">Assign ▾</button>';
+    listEl.innerHTML = batchKeys.map(function (batchKey) {
+      var batchClasses = groupsMap[batchKey].slice().sort(function (a, b) {
+        var ya = Number(a.year) || 0;
+        var yb = Number(b.year) || 0;
+        if (ya !== yb) return ya - yb;
+        var sa = String(a.section || '');
+        var sb = String(b.section || '');
+        if (sa !== sb) return sa.localeCompare(sb);
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+      var batchAssigned = batchClasses.filter(function (c) { return Boolean(c.advisor); }).length;
+      var headingLabel = batchKey === 'Unassigned Batch' ? 'UNASSIGNED BATCH' : ('BATCH ' + escapeHtml(batchKey));
 
-      // Secondary Advisor Row (Optional)
-      var secAdvisorInfo = hasSecAdvisor
-        ? '<div style="font-weight:700;font-size:13px;color:var(--td);">' + escapeHtml(c.secondaryAdvisor.fullName) + '</div>' +
-          '<div style="font-size:11px;color:var(--tmu);">' + escapeHtml(c.secondaryAdvisor.employeeNo || '') + ' · ' + escapeHtml(c.secondaryAdvisor.designation || '') + '</div>'
-        : '<div style="color:var(--tmu);font-size:12.5px;font-style:italic;">None (Optional)</div>';
+      var cardsHtml = batchClasses.map(function (c) {
+        var hasAdvisor = Boolean(c.advisor);
+        var hasSecAdvisor = Boolean(c.secondaryAdvisor);
+        var subMeta = [c.year ? ('Year ' + c.year) : '', c.section ? ('Sec ' + c.section) : ''].filter(Boolean).join(' \u00b7 ');
 
-      var secActionBtn = hasSecAdvisor
-        ? '<button class="btn-xs btn-out" onclick="openStaffPickerForSecondaryClassAdvisor(\'' + c._id + '\', \'' + c.secondaryAdvisor._id + '\', \'' + escapeHtml(c.secondaryAdvisor.fullName) + '\')">Change ▾</button>' +
-          '<button class="btn-xs btn-ghost text-danger" style="margin-left:4px;" onclick="removeSecondaryClassAdvisor(\'' + c._id + '\')" title="Remove"><re-icon icon="x" size="13"></re-icon></button>'
-        : '<button class="btn-xs btn-out" onclick="openStaffPickerForSecondaryClassAdvisor(\'' + c._id + '\', \'\', \'\')">+ Add Secondary</button>';
-
-      return '' +
-        '<div class="adv-class-card">' +
-          '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px;">' +
-            '<div>' +
-              '<div style="font-weight:800;font-size:14px;color:var(--td);">' + escapeHtml(c.name) + '</div>' +
-              '<div style="font-size:11.5px;color:var(--tmu);">Year ' + c.year + ' · Sec ' + escapeHtml(c.section || 'A') + (c.batch ? ' · Batch ' + escapeHtml(c.batch) : '') + '</div>' +
-            '</div>' +
-            statusBadge +
-          '</div>' +
-          '<div style="display:flex;flex-direction:column;gap:8px;">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;background:var(--bg2,#f8fafc);padding:8px 12px;border-radius:8px;">' +
-              '<div>' +
-                '<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--tmu);margin-bottom:2px;">Primary Advisor</div>' +
-                advisorInfo +
+        var primarySlotHtml;
+        if (hasAdvisor) {
+          primarySlotHtml =
+            '<div class="dpriv-slot">' +
+              '<div class="dpriv-slot-header"><span>Primary</span><span>Required</span></div>' +
+              '<div class="dpriv-slot-row">' +
+                '<div>' +
+                  '<div class="dpriv-assigned-name">' + escapeHtml(c.advisor.fullName) + '</div>' +
+                  '<div class="dpriv-assigned-meta">' + escapeHtml([c.advisor.employeeNo, c.advisor.designation].filter(Boolean).join(' \u00b7 ')) + '</div>' +
+                '</div>' +
+                '<div class="dadv-slot-actions">' +
+                  '<button type="button" class="dpriv-assign-btn" onclick="openStaffPickerForClassAdvisor(\'' + _escJsArg(c._id) + '\', \'' + _escJsArg(c.advisor._id) + '\', \'' + _escJsArg(c.advisor.fullName) + '\')">Change</button>' +
+                  '<button type="button" class="dadv-remove-btn" onclick="removeClassAdvisor(\'' + _escJsArg(c._id) + '\')" title="Remove primary advisor" aria-label="Remove primary advisor">' + removeXIcon + '</button>' +
+                '</div>' +
               '</div>' +
-              '<div style="display:flex;align-items:center;">' + actionBtn + '</div>' +
-            '</div>' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;background:var(--bg2,#f8fafc);padding:8px 12px;border-radius:8px;">' +
-              '<div>' +
-                '<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--tmu);margin-bottom:2px;">Secondary Advisor (Optional)</div>' +
-                secAdvisorInfo +
+            '</div>';
+        } else {
+          primarySlotHtml =
+            '<div class="dpriv-slot dpriv-slot-rq">' +
+              '<div class="dpriv-slot-header"><span>Primary</span><span>Required</span></div>' +
+              '<div class="dpriv-slot-row">' +
+                '<span class="dpriv-warn-badge">' + warnIcon + ' Not assigned</span>' +
+                '<button type="button" class="dpriv-assign-btn" onclick="openStaffPickerForClassAdvisor(\'' + _escJsArg(c._id) + '\', \'\', \'\')">Assign</button>' +
               '</div>' +
-              '<div style="display:flex;align-items:center;">' + secActionBtn + '</div>' +
-            '</div>' +
+            '</div>';
+        }
+
+        var secondarySlotHtml;
+        if (hasSecAdvisor) {
+          secondarySlotHtml =
+            '<div class="dpriv-slot">' +
+              '<div class="dpriv-slot-header"><span>Secondary</span><span>Optional</span></div>' +
+              '<div class="dpriv-slot-row">' +
+                '<div>' +
+                  '<div class="dpriv-assigned-name">' + escapeHtml(c.secondaryAdvisor.fullName) + '</div>' +
+                  '<div class="dpriv-assigned-meta">' + escapeHtml([c.secondaryAdvisor.employeeNo, c.secondaryAdvisor.designation].filter(Boolean).join(' \u00b7 ')) + '</div>' +
+                '</div>' +
+                '<div class="dadv-slot-actions">' +
+                  '<button type="button" class="dpriv-assign-btn" onclick="openStaffPickerForSecondaryClassAdvisor(\'' + _escJsArg(c._id) + '\', \'' + _escJsArg(c.secondaryAdvisor._id) + '\', \'' + _escJsArg(c.secondaryAdvisor.fullName) + '\')">Change</button>' +
+                  '<button type="button" class="dadv-remove-btn" onclick="removeSecondaryClassAdvisor(\'' + _escJsArg(c._id) + '\')" title="Remove secondary advisor" aria-label="Remove secondary advisor">' + removeXIcon + '</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>';
+        } else {
+          secondarySlotHtml =
+            '<div class="dpriv-slot">' +
+              '<div class="dpriv-slot-header"><span>Secondary</span><span>Optional</span></div>' +
+              '<div class="dpriv-slot-row">' +
+                '<span class="dpriv-optional-nt">None (optional)</span>' +
+                '<button type="button" class="dpriv-assign-btn" onclick="openStaffPickerForSecondaryClassAdvisor(\'' + _escJsArg(c._id) + '\', \'\', \'\')">Assign</button>' +
+              '</div>' +
+            '</div>';
+        }
+
+        return '<div class="dpriv-role-gc">' +
+          '<div class="dpriv-role-gh">' +
+            '<i>' + classIcon + '</i>' +
+            '<span>' + escapeHtml(c.name) + '</span>' +
+            (subMeta ? '<span class="dadv-class-meta">' + escapeHtml(subMeta) + '</span>' : '') +
           '</div>' +
+          primarySlotHtml +
+          secondarySlotHtml +
         '</div>';
+      }).join('');
+
+      return '<section class="dpriv-section">' +
+        '<h3 class="dpriv-section-heading dadv-batch-heading">' +
+          '<span>' + headingLabel + '</span>' +
+          '<span class="dadv-batch-meta">' + batchClasses.length + ' class' + (batchClasses.length === 1 ? '' : 'es') + ' \u00b7 ' + batchAssigned + ' assigned</span>' +
+        '</h3>' +
+        '<div class="dadv-classes-grid">' + cardsHtml + '</div>' +
+      '</section>';
     }).join('');
   }
 
-  // ── STAFF PICKER & CONFIRMATION DIALOG ──
+  // ── STAFF PICKER & ROLE CONFIRMATION ──
 
-  function openStaffPickerForRole(roleKey, currentTeacherId, currentTeacherName) {
+  var PICKER_ICONS = {
+    crown: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l4 4 5-7 5 7 4-4-2 11H5z"/></svg>',
+    shield: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/></svg>',
+    calendar: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+    advisor: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c0 2 3 3 6 3s6-1 6-3v-5"/></svg>',
+    warden: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v6M3 18h18M6 9V7a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2M5 21v-3M19 21v-3"/></svg>',
+    principal: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>'
+  };
+
+  var ROLE_PICKER_CONFIG = {
+    hod: {
+      title: 'Choose the Head of Department',
+      tierLabel: 'Primary \u00b7 required',
+      tierType: 'primary',
+      icon: PICKER_ICONS.crown,
+      ctaLabel: 'Assign as HOD',
+      previewRole: 'primary HOD',
+      laterHint: 'You can change this later from Privileges.',
+      toastRole: 'Head of Department',
+      toastShort: 'primary HOD',
+      defaultReason: 'Appointed via Manage Privileges'
+    },
+    secondaryHod: {
+      title: 'Choose the Secondary HOD',
+      tierLabel: 'Secondary \u00b7 optional',
+      tierType: 'secondary',
+      icon: PICKER_ICONS.crown,
+      ctaLabel: 'Assign as Secondary HOD',
+      previewRole: 'secondary HOD',
+      laterHint: 'You can change or remove this anytime from Privileges.',
+      toastRole: 'Secondary HOD',
+      toastShort: 'secondary HOD',
+      defaultReason: 'Appointed via Manage Privileges'
+    },
+    superAdmin: {
+      title: 'Choose the Super Administrator',
+      tierLabel: 'Primary \u00b7 required',
+      tierType: 'primary',
+      icon: PICKER_ICONS.shield,
+      ctaLabel: 'Assign as Super Admin',
+      previewRole: 'Super Administrator',
+      laterHint: 'You can change this later from Privileges.',
+      toastRole: 'Super Administrator',
+      toastShort: 'Super Admin',
+      defaultReason: 'Appointed via Manage Privileges'
+    },
+    ttCoordinator: {
+      title: 'Choose the Timetable Coordinator',
+      tierLabel: 'Primary \u00b7 required',
+      tierType: 'primary',
+      icon: PICKER_ICONS.calendar,
+      ctaLabel: 'Assign as TTC',
+      previewRole: 'primary Timetable Coordinator',
+      laterHint: 'You can change this later from Privileges.',
+      toastRole: 'Timetable Coordinator',
+      toastShort: 'primary TTC',
+      defaultReason: 'Appointed via Manage Privileges'
+    },
+    secondaryTtCoordinator: {
+      title: 'Choose the Secondary TT Coordinator',
+      tierLabel: 'Secondary \u00b7 optional',
+      tierType: 'secondary',
+      icon: PICKER_ICONS.calendar,
+      ctaLabel: 'Assign as Secondary TTC',
+      previewRole: 'secondary Timetable Coordinator',
+      laterHint: 'You can change or remove this anytime from Privileges.',
+      toastRole: 'Secondary TT Coordinator',
+      toastShort: 'secondary TTC',
+      defaultReason: 'Appointed via Manage Privileges'
+    },
+    placementCoordinator: {
+      title: 'Choose the Placement Coordinator',
+      tierLabel: 'Primary \u00b7 optional',
+      tierType: 'secondary',
+      icon: PICKER_ICONS.advisor,
+      ctaLabel: 'Assign Coordinator',
+      previewRole: 'Placement Coordinator',
+      laterHint: 'You can change this later from Privileges.',
+      toastRole: 'Placement Coordinator',
+      toastShort: 'Placement Coordinator',
+      defaultReason: 'Appointed via Manage Privileges'
+    },
+    classAdvisor: {
+      title: 'Choose the Class Advisor',
+      tierLabel: 'Primary \u00b7 required',
+      tierType: 'primary',
+      icon: PICKER_ICONS.advisor,
+      ctaLabel: 'Assign as Advisor',
+      previewRole: 'primary Class Advisor',
+      laterHint: 'You can change this later from Class Advisors.',
+      toastRole: 'Class Advisor',
+      toastShort: 'primary advisor',
+      defaultReason: 'Appointed via Class Advisors'
+    },
+    secondaryClassAdvisor: {
+      title: 'Choose the Secondary Advisor',
+      tierLabel: 'Secondary \u00b7 optional',
+      tierType: 'secondary',
+      icon: PICKER_ICONS.advisor,
+      ctaLabel: 'Assign as Secondary Advisor',
+      previewRole: 'secondary Class Advisor',
+      laterHint: 'You can change or remove this anytime from Class Advisors.',
+      toastRole: 'Secondary Class Advisor',
+      toastShort: 'secondary advisor',
+      defaultReason: 'Appointed via Class Advisors'
+    },
+    warden: {
+      title: 'Choose the Hostel Warden',
+      tierLabel: 'Primary \u00b7 required',
+      tierType: 'primary',
+      icon: PICKER_ICONS.warden,
+      ctaLabel: 'Assign as Warden',
+      previewRole: 'Hostel Warden',
+      laterHint: 'You can change this later from Wardens.',
+      toastRole: 'Hostel Warden',
+      toastShort: 'warden',
+      defaultReason: 'Appointed via Wardens'
+    },
+    principal: {
+      title: 'Choose the College Principal',
+      tierLabel: 'Primary \u00b7 required',
+      tierType: 'primary',
+      icon: PICKER_ICONS.principal,
+      ctaLabel: 'Appoint as Principal',
+      previewRole: 'College Principal',
+      laterHint: 'You can change this later from Institution roles.',
+      toastRole: 'College Principal',
+      toastShort: 'College Principal',
+      defaultReason: 'Appointed via Executive Roles'
+    }
+  };
+
+  var ROLE_SHORT_LABELS = {
+    hod: 'Primary HOD',
+    secondaryHod: 'Secondary HOD',
+    superAdmin: 'Super Admin',
+    ttCoordinator: 'Primary TTC',
+    secondaryTtCoordinator: 'Secondary TTC',
+    placementCoordinator: 'Placement Coord.',
+    classAdvisor: 'Class Advisor',
+    secondaryClassAdvisor: 'Secondary Advisor',
+    warden: 'Warden',
+    principal: 'Principal'
+  };
+
+  function getRolePickerConfig(roleKey) {
+    return ROLE_PICKER_CONFIG[roleKey] || {
+      title: 'Select Faculty Member',
+      tierLabel: 'Primary \u00b7 required',
+      tierType: 'primary',
+      icon: PICKER_ICONS.crown,
+      ctaLabel: 'Assign Role',
+      previewRole: roleKey || 'role holder',
+      laterHint: 'You can change this later from Privileges.',
+      toastRole: roleKey || 'Role',
+      toastShort: roleKey || 'role',
+      defaultReason: 'Appointed via Executive Roles'
+    };
+  }
+
+  function notifyDb(msg, state, changes) {
+    if (typeof window.dbToast === 'function') {
+      window.dbToast(msg, state, changes);
+    } else if (typeof window.showToast === 'function') {
+      window.showToast(changes ? (msg + ' — ' + changes) : msg, state === 'saving' ? 'info' : state);
+    }
+  }
+
+  function getActiveDeptSummary() {
+    var dept = (_rolesState.activeDeptData && _rolesState.activeDeptData.department) || null;
+    if (!dept && _rolesState.activeDeptId) {
+      dept = (_rolesState.departments || []).find(function (d) { return String(d._id) === String(_rolesState.activeDeptId); }) || null;
+    }
+    if (!dept && typeof DB !== 'undefined' && Array.isArray(DB.get('depts')) && _rolesState.activeDeptId) {
+      dept = DB.get('depts').find(function (d) { return String(d._id) === String(_rolesState.activeDeptId); }) || null;
+    }
+    return dept;
+  }
+
+  function formatDeptHeaderContext(dept) {
+    if (!dept) return '';
+    var codePart = [dept.code || dept.threeLetterCode || '', dept.number || ''].filter(Boolean).join(' ');
+    return [dept.name || '', codePart].filter(Boolean).join(' \u00b7 ');
+  }
+
+  function getDeptShortLabel(dept) {
+    if (!dept) return '';
+    return dept.code || dept.threeLetterCode || dept.name || '';
+  }
+
+  function getIneligibleReasonLabel(staff, targetRole) {
+    var held = Array.isArray(staff.rolesHeld) ? staff.rolesHeld : [];
+    if (targetRole === 'superAdmin' && staff.isSudoAdmin) return 'Sudo Admin \u00b7 ineligible';
+    if (targetRole === 'secondaryHod' && held.includes('hod')) return 'Holds Primary HOD';
+    if (targetRole === 'hod' && held.includes('secondaryHod')) return 'Holds Secondary HOD';
+    if (targetRole === 'secondaryTtCoordinator' && held.includes('ttCoordinator')) return 'Holds Primary TTC';
+    if (targetRole === 'ttCoordinator' && held.includes('secondaryTtCoordinator')) return 'Holds Secondary TTC';
+    if (targetRole === 'warden' && held.includes('warden')) return 'Already Block Warden';
+    return 'Not eligible';
+  }
+
+  function bindStaffPickerModalEvents() {
+    var modal = document.getElementById('modal-role-staff-picker');
+    if (!modal || modal.dataset.rspBound === '1') return;
+    modal.dataset.rspBound = '1';
+
+    modal.addEventListener('click', function (e) {
+      if (e.target === modal && !_rolesState.pickerSubmitting) {
+        closeStaffPicker();
+      }
+    });
+
+    var closeBtn = document.getElementById('rsp-close-btn');
+    if (closeBtn) closeBtn.addEventListener('click', function () {
+      if (!_rolesState.pickerSubmitting) closeStaffPicker();
+    });
+
+    var cancelBtn = document.getElementById('rsp-cancel-btn');
+    if (cancelBtn) cancelBtn.addEventListener('click', function () {
+      if (!_rolesState.pickerSubmitting) closeStaffPicker();
+    });
+
+    var confirmBtn = document.getElementById('rsp-confirm-btn');
+    if (confirmBtn) confirmBtn.addEventListener('click', function () {
+      confirmStaffPickerSelection();
+    });
+
+    var searchInput = document.getElementById('rsp-search-input');
+    var clearBtn = document.getElementById('rsp-search-clear');
+    if (searchInput) {
+      searchInput.addEventListener('input', function () {
+        if (clearBtn) clearBtn.style.display = searchInput.value ? 'grid' : 'none';
+        filterStaffPickerList();
+      });
+    }
+    if (clearBtn && searchInput) {
+      clearBtn.addEventListener('click', function () {
+        searchInput.value = '';
+        clearBtn.style.display = 'none';
+        filterStaffPickerList();
+        searchInput.focus();
+      });
+    }
+
+    var listEl = document.getElementById('rsp-staff-list');
+    if (listEl) {
+      listEl.addEventListener('click', function (e) {
+        var row = e.target && e.target.closest ? e.target.closest('.rsp-staff-row') : null;
+        if (!row || row.classList.contains('is-disabled') || row.disabled) return;
+        var tid = row.getAttribute('data-teacher-id');
+        if (tid) selectPickerTeacher(tid);
+      });
+
+      listEl.addEventListener('keydown', function (e) {
+        var rows = Array.prototype.slice.call(listEl.querySelectorAll('.rsp-staff-row:not(.is-disabled)'));
+        if (!rows.length) return;
+        var idx = rows.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          var next = rows[(idx + 1) % rows.length];
+          if (next) {
+            next.focus();
+            var nextId = next.getAttribute('data-teacher-id');
+            if (nextId) selectPickerTeacher(nextId);
+          }
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          var prev = rows[(idx <= 0 ? rows.length - 1 : idx - 1)];
+          if (prev) {
+            prev.focus();
+            var prevId = prev.getAttribute('data-teacher-id');
+            if (prevId) selectPickerTeacher(prevId);
+          }
+        }
+      });
+    }
+  }
+
+  function setupStaffPickerModal(opts) {
+    bindStaffPickerModalEvents();
+
+    var roleKey = opts.roleKey;
+    var cfg = getRolePickerConfig(roleKey);
+
     _rolesState.targetRole = roleKey;
-    _rolesState.targetScopeId = _rolesState.activeDeptId;
-    _rolesState.expectedCurrentTeacherId = currentTeacherId || null;
+    _rolesState.targetScopeId = opts.scopeId || null;
+    _rolesState.targetScopeLabel = opts.scopeShort || '';
+    _rolesState.targetContextSub = opts.contextLabel || '';
+    _rolesState.expectedCurrentTeacherId = opts.currentTeacherId || null;
+    _rolesState.expectedCurrentTeacherName = opts.currentTeacherName || '';
+    _rolesState.selectedTeacherId = null;
+    _rolesState.pickerSubmitting = false;
+    _rolesState.eligibleStaff = [];
 
     var pickerModal = document.getElementById('modal-role-staff-picker');
-    if (!pickerModal) return;
+    if (!pickerModal) return null;
+
+    var iconEl = document.getElementById('rsp-role-icon');
+    var titleEl = document.getElementById('rsp-title');
+    var badgeEl = document.getElementById('rsp-role-badge');
+    var ctxEl = document.getElementById('rsp-context-label');
+    var searchInput = document.getElementById('rsp-search-input');
+    var clearBtn = document.getElementById('rsp-search-clear');
+    var listEl = document.getElementById('rsp-staff-list');
+    var hintEl = document.getElementById('rsp-footer-hint');
+    var confirmLabelEl = document.getElementById('rsp-confirm-label');
+
+    if (iconEl) iconEl.innerHTML = cfg.icon;
+    if (titleEl) titleEl.textContent = opts.titleOverride || cfg.title;
+    if (badgeEl) {
+      badgeEl.textContent = cfg.tierLabel;
+      badgeEl.className = 'rsp-tier-pill ' + (cfg.tierType === 'secondary' ? 'is-secondary' : 'is-primary');
+    }
+    if (ctxEl) {
+      ctxEl.textContent = opts.contextLabel || '';
+      ctxEl.style.display = opts.contextLabel ? '' : 'none';
+    }
+    if (searchInput) searchInput.value = '';
+    if (clearBtn) clearBtn.style.display = 'none';
+    if (hintEl) hintEl.textContent = 'Loading faculty…';
+    if (confirmLabelEl) confirmLabelEl.textContent = cfg.ctaLabel;
+    if (listEl) listEl.innerHTML = '<div class="rsp-state-empty">Loading eligible faculty members…</div>';
+
+    updateStaffPickerPreview();
 
     pickerModal.style.display = 'flex';
     pickerModal.classList.add('open');
 
-    var roleLabels = {
-      hod: 'Head of Department (HOD) [Primary]',
-      secondaryHod: 'Secondary HOD (Optional)',
-      superAdmin: 'Super Administrator',
-      ttCoordinator: 'Timetable Coordinator [Primary]',
-      secondaryTtCoordinator: 'Secondary Timetable Coordinator (Optional)',
-      placementCoordinator: 'Placement Coordinator',
-      principal: 'College Principal',
-      classAdvisor: 'Class Advisor',
-      secondaryClassAdvisor: 'Secondary Class Advisor (Optional)',
-      warden: 'Hostel Warden'
-    };
-    var roleDisplay = roleLabels[roleKey] || roleKey.toUpperCase();
-    var titleEl = document.getElementById('rsp-title');
-    if (titleEl) titleEl.textContent = 'Select Faculty for ' + roleDisplay;
+    setTimeout(function () {
+      if (searchInput && pickerModal.classList.contains('open')) {
+        searchInput.focus();
+      }
+    }, 60);
 
-    var listEl = document.getElementById('rsp-staff-list');
-    if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--tmu);">Loading eligible faculty members…</div>';
+    _rolesState.pickerRequestSeq = (_rolesState.pickerRequestSeq || 0) + 1;
+    return _rolesState.pickerRequestSeq;
+  }
 
-    apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/staff?role=' + roleKey)
+  function openStaffPickerForRole(roleKey, currentTeacherId, currentTeacherName) {
+    var dept = getActiveDeptSummary();
+    var seq = setupStaffPickerModal({
+      roleKey: roleKey,
+      scopeId: _rolesState.activeDeptId,
+      scopeShort: getDeptShortLabel(dept),
+      contextLabel: formatDeptHeaderContext(dept),
+      currentTeacherId: currentTeacherId,
+      currentTeacherName: currentTeacherName
+    });
+    if (!seq) return;
+
+    apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/staff?role=' + encodeURIComponent(roleKey))
       .then(function (staff) {
-        _rolesState.eligibleStaff = staff;
-        renderStaffPickerList(staff);
+        if (seq !== _rolesState.pickerRequestSeq) return;
+        _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
+        renderStaffPickerList(_rolesState.eligibleStaff);
       })
       .catch(function (err) {
+        if (seq !== _rolesState.pickerRequestSeq) return;
         console.error('[staff picker error]:', err);
-        showToast('Failed to load eligible faculty: ' + err.message, 'error');
+        var listEl = document.getElementById('rsp-staff-list');
+        if (listEl) listEl.innerHTML = '<div class="rsp-state-empty" style="color:var(--danger);">Failed to load faculty list.</div>';
+        notifyDb('Failed to load faculty', 'error', escapeHtml(err.message || 'Please try again'));
       });
   }
 
   function openStaffPickerForClassAdvisor(classId, currentTeacherId, currentTeacherName) {
-    _rolesState.targetRole = 'classAdvisor';
-    _rolesState.targetScopeId = classId;
-    _rolesState.expectedCurrentTeacherId = currentTeacherId || null;
+    var cls = (_rolesState.activeAdvisorsClasses || []).find(function (c) { return String(c._id) === String(classId); });
+    var dept = _rolesState.activeAdvisorsDept || getActiveDeptSummary();
+    var clsName = cls ? cls.name : 'Selected Class';
+    var ctx = [dept && dept.name ? dept.name : '', clsName].filter(Boolean).join(' \u00b7 ');
 
-    var pickerModal = document.getElementById('modal-role-staff-picker');
-    if (!pickerModal) return;
-
-    pickerModal.style.display = 'flex';
-    pickerModal.classList.add('open');
-    var titleEl = document.getElementById('rsp-title');
-    if (titleEl) titleEl.textContent = 'Select Class Advisor';
-
-    var listEl = document.getElementById('rsp-staff-list');
-    if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--tmu);">Loading eligible faculty members…</div>';
+    var seq = setupStaffPickerModal({
+      roleKey: 'classAdvisor',
+      scopeId: classId,
+      scopeShort: clsName,
+      contextLabel: ctx,
+      currentTeacherId: currentTeacherId,
+      currentTeacherName: currentTeacherName
+    });
+    if (!seq) return;
 
     apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/staff?role=classAdvisor')
       .then(function (staff) {
-        _rolesState.eligibleStaff = staff;
-        renderStaffPickerList(staff);
+        if (seq !== _rolesState.pickerRequestSeq) return;
+        _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
+        renderStaffPickerList(_rolesState.eligibleStaff);
       })
       .catch(function (err) {
+        if (seq !== _rolesState.pickerRequestSeq) return;
         console.error('[staff picker error]:', err);
-        showToast('Failed to load eligible faculty: ' + err.message, 'error');
+        notifyDb('Failed to load faculty', 'error', escapeHtml(err.message || 'Please try again'));
       });
   }
 
   function openStaffPickerForSecondaryClassAdvisor(classId, currentTeacherId, currentTeacherName) {
-    _rolesState.targetRole = 'secondaryClassAdvisor';
-    _rolesState.targetScopeId = classId;
-    _rolesState.expectedCurrentTeacherId = currentTeacherId || null;
+    var cls = (_rolesState.activeAdvisorsClasses || []).find(function (c) { return String(c._id) === String(classId); });
+    var dept = _rolesState.activeAdvisorsDept || getActiveDeptSummary();
+    var clsName = cls ? cls.name : 'Selected Class';
+    var ctx = [dept && dept.name ? dept.name : '', clsName].filter(Boolean).join(' \u00b7 ');
 
-    var pickerModal = document.getElementById('modal-role-staff-picker');
-    if (!pickerModal) return;
-
-    pickerModal.style.display = 'flex';
-    pickerModal.classList.add('open');
-    var titleEl = document.getElementById('rsp-title');
-    if (titleEl) titleEl.textContent = 'Select Secondary Class Advisor (Optional)';
-
-    var listEl = document.getElementById('rsp-staff-list');
-    if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--tmu);">Loading eligible faculty members…</div>';
+    var seq = setupStaffPickerModal({
+      roleKey: 'secondaryClassAdvisor',
+      scopeId: classId,
+      scopeShort: clsName,
+      contextLabel: ctx,
+      currentTeacherId: currentTeacherId,
+      currentTeacherName: currentTeacherName
+    });
+    if (!seq) return;
 
     apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/staff?role=secondaryClassAdvisor')
       .then(function (staff) {
-        _rolesState.eligibleStaff = staff;
-        renderStaffPickerList(staff);
+        if (seq !== _rolesState.pickerRequestSeq) return;
+        _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
+        renderStaffPickerList(_rolesState.eligibleStaff);
       })
       .catch(function (err) {
+        if (seq !== _rolesState.pickerRequestSeq) return;
         console.error('[staff picker error]:', err);
-        showToast('Failed to load eligible faculty: ' + err.message, 'error');
+        notifyDb('Failed to load faculty', 'error', escapeHtml(err.message || 'Please try again'));
       });
+  }
+
+  function isHodPickerRole(roleKey) {
+    return roleKey === 'hod' || roleKey === 'secondaryHod';
+  }
+
+  function getJoinedTimestamp(staff) {
+    var raw = staff && (staff.joiningDate || staff.joined);
+    if (!raw) return NaN;
+    return new Date(raw).getTime();
+  }
+
+  function sortStaffPickerRowsForRole(staffList, roleKey) {
+    var rows = Array.isArray(staffList) ? staffList.slice() : [];
+    if (!isHodPickerRole(roleKey)) return rows;
+
+    return rows.sort(function (a, b) {
+      var aHeld = Array.isArray(a.rolesHeld) ? a.rolesHeld : [];
+      var bHeld = Array.isArray(b.rolesHeld) ? b.rolesHeld : [];
+      var aAdmin = (a.isSudoAdmin || a.isSuperAdmin || aHeld.includes('superAdmin')) ? 1 : 0;
+      var bAdmin = (b.isSudoAdmin || b.isSuperAdmin || bHeld.includes('superAdmin')) ? 1 : 0;
+      if (aAdmin !== bAdmin) return aAdmin - bAdmin;
+
+      var aJoined = getJoinedTimestamp(a);
+      var bJoined = getJoinedTimestamp(b);
+      var aHasJoined = !isNaN(aJoined) ? 0 : 1;
+      var bHasJoined = !isNaN(bJoined) ? 0 : 1;
+      if (aHasJoined !== bHasJoined) return aHasJoined - bHasJoined;
+
+      if (aHasJoined === 0 && aJoined !== bJoined) return aJoined - bJoined;
+
+      return String(a.fullName || '').localeCompare(String(b.fullName || ''));
+    });
+  }
+
+  function formatJoinedExperience(rawDate) {
+    if (!rawDate) return '';
+    var d = new Date(rawDate);
+    if (isNaN(d.getTime())) return '';
+
+    var now = new Date();
+    var months = (now.getFullYear() - d.getFullYear()) * 12 + (now.getMonth() - d.getMonth());
+    if (now.getDate() < d.getDate()) months--;
+    if (months < 0) months = 0;
+
+    var years = Math.floor(months / 12);
+    var expStr = years >= 1
+      ? (years + (years === 1 ? ' yr exp' : ' yrs exp'))
+      : (months + (months === 1 ? ' mo exp' : ' mos exp'));
+
+    var joinedStr;
+    try {
+      joinedStr = new Intl.DateTimeFormat('en-IN', { month: 'short', year: 'numeric' }).format(d);
+    } catch (e) {
+      joinedStr = String(d.getFullYear());
+    }
+    return 'Joined ' + joinedStr + ' (' + expStr + ')';
   }
 
   function renderStaffPickerList(staffList) {
     var listEl = document.getElementById('rsp-staff-list');
+    var hintEl = document.getElementById('rsp-footer-hint');
     if (!listEl) return;
 
-    if (!Array.isArray(staffList) || staffList.length === 0) {
-      listEl.innerHTML = '<div style="text-align:center;padding:24px;color:var(--tmu);">No active faculty members in this department.</div>';
+    var targetRole = _rolesState.targetRole;
+    var isHodRole = isHodPickerRole(targetRole);
+    var rows = sortStaffPickerRowsForRole(Array.isArray(staffList) ? staffList : [], targetRole);
+    var totalAll = (_rolesState.eligibleStaff || []).length;
+    var eligibleCount = rows.filter(function (s) { return Boolean(s.isEligible); }).length;
+
+    if (hintEl) {
+      if (totalAll === 0) {
+        hintEl.textContent = '0 faculty members';
+      } else if (rows.length !== totalAll) {
+        hintEl.textContent = rows.length + ' of ' + totalAll + ' shown';
+      } else {
+        hintEl.textContent = eligibleCount + ' of ' + totalAll + ' eligible';
+      }
+    }
+
+    if (rows.length === 0) {
+      var hasQuery = Boolean((document.getElementById('rsp-search-input')?.value || '').trim());
+      listEl.innerHTML = '<div class="rsp-state-empty">' +
+        (hasQuery ? 'No faculty members match your search.' : 'No active faculty members in this department.') +
+      '</div>';
       return;
     }
 
-    listEl.innerHTML = staffList.map(function (s) {
-      var rolesBadge = (s.rolesHeld || []).map(function (r) {
-        return '<span class="badge" style="background:#e0e7ff;color:#4338ca;font-size:10.5px;padding:2px 6px;border-radius:4px;margin-right:4px;">' + escapeHtml(r) + '</span>';
-      }).join('');
+    var currentId = _rolesState.expectedCurrentTeacherId ? String(_rolesState.expectedCurrentTeacherId) : '';
+    var selectedId = _rolesState.selectedTeacherId ? String(_rolesState.selectedTeacherId) : '';
+    var checkSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
 
-      var disabled = !s.isEligible;
-      var notEligibleHtml = disabled ? '<span style="color:#ef4444;font-size:11px;margin-left:6px;">(Not eligible)</span>' : '';
+    listEl.innerHTML = rows.map(function (s) {
+      var tid = String(s._id);
+      var isEligible = s.isEligible !== false;
+      var isSelected = selectedId && tid === selectedId;
+      var isCurrent = currentId && tid === currentId;
+      var isSysAdmin = Boolean(s.isSudoAdmin || /system\s*admin/i.test(String(s.designation || '')));
+
+      var pillsHtml = '';
+      if (isCurrent) {
+        pillsHtml += '<span class="rsp-pill rsp-pill-current">Current</span>';
+      }
+      if (!isEligible) {
+        pillsHtml += '<span class="rsp-pill rsp-pill-ineligible">' + escapeHtml(getIneligibleReasonLabel(s, targetRole)) + '</span>';
+      } else {
+        var heldList = Array.isArray(s.rolesHeld) ? s.rolesHeld : [];
+        var otherRoles = heldList.filter(function (r) { return r !== targetRole; });
+        var extraAdminBadges = [];
+        if (isHodRole) {
+          if (s.isSudoAdmin) extraAdminBadges.push('Sudo Admin');
+          else if (s.isSuperAdmin && !otherRoles.includes('superAdmin')) extraAdminBadges.push('Super Admin');
+        }
+        if (otherRoles.length > 0) {
+          pillsHtml += otherRoles.slice(0, 2).map(function (r) {
+            return '<span class="rsp-pill rsp-pill-held">' + escapeHtml(ROLE_SHORT_LABELS[r] || r) + '</span>';
+          }).join('');
+        }
+        if (extraAdminBadges.length > 0) {
+          pillsHtml += extraAdminBadges.map(function (lbl) {
+            return '<span class="rsp-pill rsp-pill-held">' + escapeHtml(lbl) + '</span>';
+          }).join('');
+        }
+      }
+
+      var expMeta = isHodRole ? formatJoinedExperience(s.joiningDate || s.joined) : '';
+      var metaText = [s.employeeNo || 'No ID', s.designation || 'Faculty', expMeta].filter(Boolean).join(' \u00b7 ');
+      var rowCls = 'rsp-staff-row' + (isSelected ? ' is-selected' : '') + (!isEligible ? ' is-disabled' : '');
 
       return '' +
-        '<div class="staff-picker-row' + (disabled ? ' disabled' : '') + '" onclick="' + (disabled ? '' : 'selectStaffForRole(\'' + s._id + '\')') + '">' +
-          '<div style="flex:1;">' +
-            '<div style="font-weight:700;font-size:13.5px;color:var(--td);">' + escapeHtml(s.fullName) + notEligibleHtml + '</div>' +
-            '<div style="font-size:12px;color:var(--tmu);">' + escapeHtml(s.employeeNo || 'No ID') + ' · ' + escapeHtml(s.designation || 'Faculty') + '</div>' +
-            (rolesBadge ? '<div style="margin-top:4px;">' + rolesBadge + '</div>' : '') +
-          '</div>' +
-          '<button class="btn-xs btn-pri" ' + (disabled ? 'disabled' : '') + '>Select &rarr;</button>' +
-        '</div>';
+        '<button type="button" class="' + rowCls + '" role="radio" aria-checked="' + (isSelected ? 'true' : 'false') + '" data-teacher-id="' + escapeHtml(tid) + '"' + (!isEligible ? ' disabled aria-disabled="true"' : '') + '>' +
+          '<span class="rsp-avatar' + (isSysAdmin ? ' is-admin' : '') + '" aria-hidden="true">' + escapeHtml(getInitials(s.fullName)) + '</span>' +
+          '<span class="rsp-staff-info">' +
+            '<span class="rsp-staff-name-row">' +
+              '<span class="rsp-staff-name">' + escapeHtml(s.fullName) + '</span>' +
+              pillsHtml +
+            '</span>' +
+            '<span class="rsp-staff-meta">' + escapeHtml(metaText) + '</span>' +
+          '</span>' +
+          '<span class="rsp-radio" aria-hidden="true">' + (isSelected ? checkSvg : '') + '</span>' +
+        '</button>';
     }).join('');
   }
 
@@ -1024,7 +2063,73 @@
     renderStaffPickerList(filtered);
   }
 
+  function selectPickerTeacher(teacherId) {
+    var teacher = (_rolesState.eligibleStaff || []).find(function (t) { return String(t._id) === String(teacherId); });
+    if (!teacher || teacher.isEligible === false) return;
+
+    _rolesState.selectedTeacherId = String(teacher._id);
+    filterStaffPickerList();
+    updateStaffPickerPreview();
+  }
+
+  function updateStaffPickerPreview() {
+    var box = document.getElementById('rsp-preview-box');
+    var confirmBtn = document.getElementById('rsp-confirm-btn');
+    var confirmLabel = document.getElementById('rsp-confirm-label');
+    if (!box) return;
+
+    var role = _rolesState.targetRole;
+    var cfg = getRolePickerConfig(role);
+    var teacher = _rolesState.selectedTeacherId
+      ? (_rolesState.eligibleStaff || []).find(function (t) { return String(t._id) === String(_rolesState.selectedTeacherId); })
+      : null;
+
+    if (!teacher) {
+      box.className = 'rsp-preview-box is-empty';
+      box.innerHTML = '<div class="rsp-preview-placeholder">Select an eligible faculty member above to preview and assign this role.</div>';
+      if (confirmBtn) confirmBtn.disabled = true;
+      if (confirmLabel) confirmLabel.textContent = cfg.ctaLabel;
+      return;
+    }
+
+    var currentId = _rolesState.expectedCurrentTeacherId ? String(_rolesState.expectedCurrentTeacherId) : '';
+    var isSameHolder = Boolean(currentId && String(teacher._id) === currentId);
+    var scopeShort = _rolesState.targetScopeLabel || '';
+    var scopePhrase = scopeShort
+      ? ((role === 'classAdvisor' || role === 'secondaryClassAdvisor' || role === 'warden') ? (' for <strong>' + escapeHtml(scopeShort) + '</strong>') : (' of <strong>' + escapeHtml(scopeShort) + '</strong>'))
+      : '';
+    var prevName = _rolesState.expectedCurrentTeacherName || '';
+
+    var mainHtml;
+    var subText;
+    if (isSameHolder) {
+      box.className = 'rsp-preview-box is-unchanged';
+      mainHtml = '<strong>' + escapeHtml(teacher.fullName) + '</strong> is already the ' + escapeHtml(cfg.previewRole) + scopePhrase + '.';
+      subText = 'Choose a different faculty member to reassign this role.';
+    } else {
+      box.className = 'rsp-preview-box has-selection';
+      if (prevName) {
+        mainHtml = '<strong>' + escapeHtml(teacher.fullName) + '</strong> will replace <strong>' + escapeHtml(prevName) + '</strong> as the ' + escapeHtml(cfg.previewRole) + scopePhrase + '.';
+      } else {
+        mainHtml = '<strong>' + escapeHtml(teacher.fullName) + '</strong> will be the ' + escapeHtml(cfg.previewRole) + scopePhrase + '.';
+      }
+      subText = cfg.laterHint;
+    }
+
+    box.innerHTML =
+      '<div class="rsp-preview-av" aria-hidden="true">' + escapeHtml(getInitials(teacher.fullName)) + '</div>' +
+      '<div class="rsp-preview-text">' +
+        '<div class="rsp-preview-main">' + mainHtml + '</div>' +
+        '<div class="rsp-preview-sub">' + escapeHtml(subText) + '</div>' +
+      '</div>';
+
+    if (confirmBtn) confirmBtn.disabled = isSameHolder || _rolesState.pickerSubmitting;
+    if (confirmLabel) confirmLabel.textContent = _rolesState.pickerSubmitting ? 'Assigning…' : cfg.ctaLabel;
+  }
+
   function closeStaffPicker() {
+    _rolesState.pickerSubmitting = false;
+    _rolesState.selectedTeacherId = null;
     var pickerModal = document.getElementById('modal-role-staff-picker');
     if (pickerModal) {
       pickerModal.classList.remove('open');
@@ -1032,25 +2137,28 @@
     }
   }
 
-  async function selectStaffForRole(teacherId) {
-    closeStaffPicker();
+  function confirmStaffPickerSelection() {
+    if (_rolesState.pickerSubmitting || !_rolesState.selectedTeacherId) return;
+    return selectStaffForRole(_rolesState.selectedTeacherId);
+  }
 
+  async function selectStaffForRole(teacherId) {
     var teacher = (_rolesState.eligibleStaff || []).find(function (t) { return String(t._id) === String(teacherId); });
     if (!teacher) return;
 
     var role = _rolesState.targetRole;
+    var cfg = getRolePickerConfig(role);
     var scopeId = _rolesState.targetScopeId;
+    var scopeShort = _rolesState.targetScopeLabel || '';
     var expectedCurrentTeacherId = _rolesState.expectedCurrentTeacherId;
+    var prevName = _rolesState.expectedCurrentTeacherName || '';
+    var isReplacing = Boolean(expectedCurrentTeacherId);
 
-    var confirmMsg = 'Assign ' + role.toUpperCase() + ' to ' + teacher.fullName + '?';
-    if (role === 'hod') {
-      confirmMsg = 'Confirm HOD appointment: ' + teacher.fullName + ' will gain Controller Portal authority for this department.';
-    } else if (role === 'superAdmin') {
-      confirmMsg = 'Confirm Super Admin appointment: ' + teacher.fullName + ' will gain department-scoped administrative privileges.';
+    if (expectedCurrentTeacherId && String(expectedCurrentTeacherId) === String(teacherId)) {
+      return;
     }
 
-    var reason = await showPrompt(confirmMsg + '\n\nPlease enter reason / administrative note:', 'Appointed via Executive Roles Console', 'Assign Role');
-    if (reason === null) return; // user cancelled
+    var reason = isReplacing ? ('Replaced via ' + cfg.toastRole + ' picker') : cfg.defaultReason;
 
     var url = (role === 'classAdvisor')
       ? '/api/roles/classes/' + scopeId + '/advisor'
@@ -1062,7 +2170,19 @@
             ? '/api/roles/principal'
             : '/api/roles/departments/' + scopeId + '/' + role;
 
-    apiCall(url, {
+    _rolesState.pickerSubmitting = true;
+    updateStaffPickerPreview();
+
+    var safeTeacher = escapeHtml(teacher.fullName);
+    var safePrev = escapeHtml(prevName);
+    var safeScope = escapeHtml(scopeShort);
+    var savingTitle = (isReplacing ? 'Updating ' : 'Assigning ') + cfg.toastRole + '…';
+    var savingDetail = isReplacing && prevName
+      ? (safeTeacher + ' replacing ' + safePrev + (safeScope ? ' \u00b7 ' + safeScope : ''))
+      : (safeTeacher + (safeScope ? ' \u00b7 ' + safeScope : ''));
+    notifyDb(savingTitle, 'saving', savingDetail);
+
+    return apiCall(url, {
       method: 'PUT',
       body: {
         teacherId: teacherId,
@@ -1070,8 +2190,22 @@
         reason: reason
       }
     })
-    .then(function (res) {
-      showToast(res.message || 'Role assigned successfully', 'success');
+    .then(function () {
+      closeStaffPicker();
+
+      var successTitle = cfg.toastRole + (isReplacing ? ' updated' : ' assigned');
+      var successDetail;
+      if (isReplacing && prevName) {
+        successDetail = safeTeacher + ' replaced ' + safePrev + (safeScope ? ' in ' + safeScope : '');
+      } else if (role === 'principal') {
+        successDetail = safeTeacher + ' is now College Principal';
+      } else if (safeScope) {
+        successDetail = safeTeacher + ' is now ' + escapeHtml(cfg.toastShort) + ' of ' + safeScope;
+      } else {
+        successDetail = safeTeacher + ' assigned as ' + escapeHtml(cfg.toastShort);
+      }
+      notifyDb(successTitle, 'success', successDetail);
+
       // Refresh active drawer & cards
       if (role === 'classAdvisor' || role === 'secondaryClassAdvisor') {
         openManageAdvisorsDrawer(_rolesState.activeDeptId);
@@ -1111,7 +2245,12 @@
     })
     .catch(function (err) {
       console.error('[assign role error]:', err);
+      _rolesState.pickerSubmitting = false;
+      updateStaffPickerPreview();
+
       if (err.status === 409) {
+        closeStaffPicker();
+        notifyDb('Role slot updated elsewhere', 'warn', 'Refreshing latest assignments…');
         showPopup('Conflict: This role slot was recently updated by another administrator. Reloading current state...', 'Role Conflict Detected', 'warn');
         if (role === 'classAdvisor' || role === 'secondaryClassAdvisor') {
           openManageAdvisorsDrawer(_rolesState.activeDeptId);
@@ -1123,24 +2262,28 @@
           openManagePrivilegesDrawer(_rolesState.activeDeptId);
         }
       } else {
-        showToast('Failed to assign role: ' + err.message, 'error');
+        notifyDb('Role assignment failed', 'error', escapeHtml(err.message || 'Could not save role assignment'));
       }
     });
   }
 
   async function removeDepartmentRole(roleKey) {
-    const ok = await showConfirm('Are you sure you want to remove the ' + roleKey + ' role assignment?', 'Remove Role Assignment', null, null, { danger: true });
+    var cfg = getRolePickerConfig(roleKey);
+    const ok = await showConfirm('Are you sure you want to remove the ' + cfg.toastRole + ' assignment?', 'Remove Role Assignment', null, null, { danger: true });
     if (!ok) return;
 
     var reason = await showPrompt('Please enter reason for removing this role:', 'Ended by administrator', 'Reason for Removal');
     if (reason === null) return;
 
+    var deptShort = getDeptShortLabel(getActiveDeptSummary());
+    notifyDb('Removing ' + cfg.toastRole + '…', 'saving', escapeHtml(deptShort || 'Department role'));
+
     apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/' + roleKey, {
       method: 'DELETE',
       body: { reason: reason }
     })
-    .then(function (res) {
-      showToast(res.message || 'Role removed successfully', 'success');
+    .then(function () {
+      notifyDb(cfg.toastRole + ' removed', 'success', deptShort ? ('Cleared in ' + escapeHtml(deptShort) + ' Privileges') : 'Role slot cleared');
       openManagePrivilegesDrawer(_rolesState.activeDeptId);
       loadExecutiveRolesOverview();
 
@@ -1171,7 +2314,7 @@
     })
     .catch(function (err) {
       console.error('[remove role error]:', err);
-      showToast('Failed to remove role: ' + err.message, 'error');
+      notifyDb('Could not remove ' + cfg.toastRole, 'error', escapeHtml(err.message || 'Request failed'));
     });
   }
 
@@ -1182,18 +2325,22 @@
     var reason = await showPrompt('Please enter reason for removal:', 'Advisor reassignment', 'Reason for Removal');
     if (reason === null) return;
 
+    var cls = (_rolesState.activeAdvisorsClasses || []).find(function (c) { return String(c._id) === String(classId); });
+    var clsName = cls ? cls.name : '';
+    notifyDb('Removing Class Advisor…', 'saving', escapeHtml(clsName || 'Class slot'));
+
     apiCall('/api/roles/classes/' + classId + '/advisor', {
       method: 'DELETE',
       body: { reason: reason }
     })
-    .then(function (res) {
-      showToast(res.message || 'Class advisor removed successfully', 'success');
+    .then(function () {
+      notifyDb('Class Advisor removed', 'success', clsName ? ('Cleared for ' + escapeHtml(clsName)) : 'Advisor slot cleared');
       openManageAdvisorsDrawer(_rolesState.activeDeptId);
       loadExecutiveRolesOverview();
     })
     .catch(function (err) {
       console.error('[remove advisor error]:', err);
-      showToast('Failed to remove advisor: ' + err.message, 'error');
+      notifyDb('Could not remove advisor', 'error', escapeHtml(err.message || 'Request failed'));
     });
   }
 
@@ -1204,18 +2351,22 @@
     var reason = await showPrompt('Please enter reason for removal:', 'Ended by administrator', 'Reason for Removal');
     if (reason === null) return;
 
+    var cls = (_rolesState.activeAdvisorsClasses || []).find(function (c) { return String(c._id) === String(classId); });
+    var clsName = cls ? cls.name : '';
+    notifyDb('Removing Secondary Advisor…', 'saving', escapeHtml(clsName || 'Class slot'));
+
     apiCall('/api/roles/classes/' + classId + '/secondary-advisor', {
       method: 'DELETE',
       body: { reason: reason }
     })
-    .then(function (res) {
-      showToast(res.message || 'Secondary class advisor removed successfully', 'success');
+    .then(function () {
+      notifyDb('Secondary Advisor removed', 'success', clsName ? ('Cleared for ' + escapeHtml(clsName)) : 'Secondary slot cleared');
       openManageAdvisorsDrawer(_rolesState.activeDeptId);
       loadExecutiveRolesOverview();
     })
     .catch(function (err) {
       console.error('[remove secondary advisor error]:', err);
-      showToast('Failed to remove secondary advisor: ' + err.message, 'error');
+      notifyDb('Could not remove secondary advisor', 'error', escapeHtml(err.message || 'Request failed'));
     });
   }
 
@@ -1223,35 +2374,39 @@
     const ok = await showConfirm('Revoke this delegated grant from faculty member?', 'Revoke Delegated Grant', null, null, { danger: true });
     if (!ok) return;
 
+    notifyDb('Revoking delegated grant…', 'saving');
     apiCall('/api/roles/grants/' + teacherId + '/' + grantId, {
       method: 'DELETE'
     })
-    .then(function (res) {
-      showToast('Grant revoked successfully', 'success');
+    .then(function () {
+      notifyDb('Delegated access revoked', 'success', 'Sub-admin permissions updated');
       openManagePrivilegesDrawer(_rolesState.activeDeptId);
     })
     .catch(function (err) {
       console.error('[revoke grant error]:', err);
-      showToast('Failed to revoke grant: ' + err.message, 'error');
+      notifyDb('Could not revoke grant', 'error', escapeHtml(err.message || 'Request failed'));
     });
   }
 
   function toggleSuperAdminBulk(teacherId, enabled) {
     if (!teacherId) return;
+    var want = Boolean(enabled);
+    var deptShort = getDeptShortLabel(getActiveDeptSummary());
+    notifyDb('Updating bulk upload permission…', 'saving', escapeHtml(deptShort || 'Super Admin'));
+
     apiCall('/api/roles/super-admin/bulk-toggle', {
       method: 'PUT',
-      body: { teacherId: teacherId, enabled: Boolean(enabled) }
+      body: { teacherId: teacherId, enabled: want }
     })
     .then(function (res) {
-      var msg = (res && res.message) || ('Bulk upload permission ' + (enabled ? 'enabled' : 'disabled'));
-      if (typeof showToast === 'function') showToast(msg, 'success');
-      else if (typeof dbToast === 'function') dbToast(msg, 'success');
+      var title = want ? 'Bulk upload enabled' : 'Bulk upload disabled';
+      var detail = (res && res.message) ? escapeHtml(res.message) : (deptShort ? ('Updated for ' + escapeHtml(deptShort)) : 'Permission updated');
+      notifyDb(title, 'success', detail);
+      if (_rolesState.activeDeptId) openManagePrivilegesDrawer(_rolesState.activeDeptId);
     })
     .catch(function (err) {
       console.error('[toggleSuperAdminBulk error]:', err);
-      var errMsg = 'Failed to toggle bulk permission: ' + (err.message || err);
-      if (typeof showToast === 'function') showToast(errMsg, 'error');
-      else if (typeof dbToast === 'function') dbToast(errMsg, 'error');
+      notifyDb('Bulk permission update failed', 'error', escapeHtml(err.message || 'Please try again'));
     });
   }
 
@@ -1259,18 +2414,24 @@
     if (!deptId || !chk) return;
     var want = Boolean(chk.checked);
     chk.disabled = true;
+    var deptShort = getDeptShortLabel(getActiveDeptSummary());
+    notifyDb('Updating advisor bulk access…', 'saving', escapeHtml(deptShort || 'Department'));
+
     apiCall('/api/roles/departments/' + encodeURIComponent(deptId) + '/bulk-advisor-access', {
       method: 'PUT',
       body: { enabled: want }
     })
-    .then(function (res) {
-      var msg = (res && res.message) || (want ? 'Class advisors can now use Bulk imports.' : 'Class advisors can no longer use Bulk imports.');
-      if (typeof showToast === 'function') showToast(msg, 'success');
+    .then(function () {
+      notifyDb(
+        want ? 'Advisor bulk imports enabled' : 'Advisor bulk imports disabled',
+        'success',
+        deptShort ? ('Applied to ' + escapeHtml(deptShort) + ' advisors') : 'Permission updated'
+      );
+      if (_rolesState.activeDeptId) openManagePrivilegesDrawer(_rolesState.activeDeptId);
     })
     .catch(function (err) {
       chk.checked = !want;
-      var errMsg = (err && err.message) || 'Could not change Bulk imports access.';
-      if (typeof showToast === 'function') showToast(errMsg, 'error');
+      notifyDb('Could not update advisor access', 'error', escapeHtml((err && err.message) || 'Please try again'));
     })
     .finally(function () { chk.disabled = false; });
   }
@@ -1355,79 +2516,66 @@
   }
 
   async function openWardenPicker(blockId, currentTeacherId, hostelGender) {
-    _rolesState.targetRole = 'warden';
-    _rolesState.targetScopeId = blockId;
-    _rolesState.expectedCurrentTeacherId = currentTeacherId || null;
-
-    var pickerModal = document.getElementById('modal-role-staff-picker');
-    if (!pickerModal) {
-      var teacherId = await showPrompt('Enter Teacher Object ID / username to assign as Warden:', '', 'Assign Warden');
-      if (!teacherId || !teacherId.trim()) return;
-      var reason = await showPrompt('Administrative note / reason:', 'Assigned as hostel warden', 'Warden Note');
-      apiCall('/api/roles/blocks/' + blockId + '/warden', {
-        method: 'PUT',
-        body: {
-          teacherId: teacherId.trim(),
-          expectedCurrentTeacherId: currentTeacherId || null,
-          reason: reason || ''
+    var matchedHostel = null;
+    var matchedBlock = null;
+    (_rolesState.wardens || []).forEach(function (h) {
+      (h.blocks || []).forEach(function (b) {
+        if (String(b._id) === String(blockId)) {
+          matchedHostel = h;
+          matchedBlock = b;
         }
-      })
-      .then(function (res) {
-        showToast(res.message || 'Warden assigned successfully', 'success');
-        loadWardensOverview();
-      })
-      .catch(function (err) {
-        showToast('Failed to assign warden: ' + err.message, 'error');
       });
-      return;
-    }
+    });
 
-    pickerModal.style.display = 'flex';
-    pickerModal.classList.add('open');
-    var titleEl = document.getElementById('rsp-title');
-    if (titleEl) {
-      titleEl.textContent = 'Select Warden (' + (hostelGender === 'girls' ? 'Female Faculty Only' : 'Faculty Member') + ')';
-    }
+    var currentTeacherName = matchedBlock && matchedBlock.warden ? matchedBlock.warden.fullName : '';
+    var blockLabel = matchedBlock ? matchedBlock.name : 'Hostel Block';
+    var ctxLabel = [matchedHostel ? matchedHostel.name : '', blockLabel, hostelGender === 'girls' ? 'Female Faculty Only' : ''].filter(Boolean).join(' \u00b7 ');
 
-    var listEl = document.getElementById('rsp-staff-list');
-    if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--tmu);">Loading eligible faculty members…</div>';
+    var seq = setupStaffPickerModal({
+      roleKey: 'warden',
+      scopeId: blockId,
+      scopeShort: blockLabel,
+      contextLabel: ctxLabel,
+      currentTeacherId: currentTeacherId,
+      currentTeacherName: currentTeacherName
+    });
+    if (!seq) return;
 
     var staffUrl = '/api/roles/staff?role=warden' + (hostelGender === 'girls' ? '&gender=female' : '');
     apiCall(staffUrl)
       .then(function (staff) {
-        _rolesState.eligibleStaff = staff;
-        renderStaffPickerList(staff);
+        if (seq !== _rolesState.pickerRequestSeq) return;
+        _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
+        renderStaffPickerList(_rolesState.eligibleStaff);
       })
       .catch(function (err) {
+        if (seq !== _rolesState.pickerRequestSeq) return;
         console.error('[warden picker error]:', err);
-        showToast('Failed to load eligible faculty: ' + err.message, 'error');
+        notifyDb('Failed to load faculty', 'error', escapeHtml(err.message || 'Please try again'));
       });
   }
 
   function openStaffPickerForPrincipal(currentTeacherId, currentTeacherName) {
-    _rolesState.targetRole = 'principal';
-    _rolesState.targetScopeId = null;
-    _rolesState.expectedCurrentTeacherId = currentTeacherId || null;
-
-    var pickerModal = document.getElementById('modal-role-staff-picker');
-    if (!pickerModal) return;
-
-    pickerModal.style.display = 'flex';
-    pickerModal.classList.add('open');
-    var titleEl = document.getElementById('rsp-title');
-    if (titleEl) titleEl.textContent = 'Appoint College Principal';
-
-    var listEl = document.getElementById('rsp-staff-list');
-    if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--tmu);">Loading eligible faculty members…</div>';
+    var seq = setupStaffPickerModal({
+      roleKey: 'principal',
+      scopeId: null,
+      scopeShort: 'Institution',
+      contextLabel: 'Institution-wide',
+      currentTeacherId: currentTeacherId,
+      currentTeacherName: currentTeacherName
+    });
+    if (!seq) return;
 
     apiCall('/api/roles/staff?role=principal')
       .then(function (staff) {
-        _rolesState.eligibleStaff = staff;
-        renderStaffPickerList(staff);
+        if (seq !== _rolesState.pickerRequestSeq) return;
+        _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
+        renderStaffPickerList(_rolesState.eligibleStaff);
       })
       .catch(function (err) {
+        if (seq !== _rolesState.pickerRequestSeq) return;
         console.error('[principal picker error]:', err);
-        showToast('Failed to load eligible faculty: ' + err.message, 'error');
+        notifyDb('Failed to load faculty', 'error', escapeHtml(err.message || 'Please try again'));
       });
   }
 
@@ -1436,18 +2584,20 @@
     if (!ok) return;
 
     var reason = await showPrompt('Reason for removal:', 'Ended warden assignment', 'Reason for Removal');
+    if (reason === null) return;
 
+    notifyDb('Removing Hostel Warden…', 'saving');
     apiCall('/api/roles/blocks/' + blockId + '/warden', {
       method: 'DELETE',
       body: { reason: reason || '' }
     })
-    .then(function (res) {
-      showToast(res.message || 'Warden removed successfully', 'success');
+    .then(function () {
+      notifyDb('Hostel Warden removed', 'success', 'Block warden assignment cleared');
       loadWardensOverview();
     })
     .catch(function (err) {
       console.error('[remove warden error]:', err);
-      showToast('Failed to remove warden: ' + err.message, 'error');
+      notifyDb('Could not remove warden', 'error', escapeHtml(err.message || 'Request failed'));
     });
   }
 
@@ -1572,6 +2722,11 @@
 
   function toggleAllPageCheckboxes(checked) {
     document.querySelectorAll('.mdg-page-chk').forEach(function (chk) {
+      var lbl = chk.closest('label');
+      if (chk.disabled || isPublicPageHidden(MDG_PAGE_SETTING_MAP[chk.value]) || (lbl && (lbl.hidden || lbl.style.display === 'none'))) {
+        chk.checked = false;
+        return;
+      }
       chk.checked = Boolean(checked);
     });
   }
@@ -2005,6 +3160,7 @@
 
     // Preset 7 days by default
     setGrantDurationPreset(7);
+    syncGrantModalPageOptions();
 
     modal.style.display = 'flex';
     modal.classList.add('open');
@@ -2036,14 +3192,16 @@
     var validTo = document.getElementById('mdg-valid-to')?.value;
     var reason = document.getElementById('mdg-reason')?.value;
 
-    // Collect checked pages
+    // Collect checked pages (exclude any hidden portals)
     var selectedPages = [];
     document.querySelectorAll('.mdg-page-chk:checked').forEach(function (chk) {
-      if (chk.value) selectedPages.push(chk.value);
+      if (chk.value && !chk.disabled && !isPublicPageHidden(MDG_PAGE_SETTING_MAP[chk.value])) {
+        selectedPages.push(chk.value);
+      }
     });
     if (selectedPages.length === 0) {
       var singleSel = document.getElementById('mdg-page-select')?.value;
-      if (singleSel) selectedPages.push(singleSel);
+      if (singleSel && !isPublicPageHidden(MDG_PAGE_SETTING_MAP[singleSel])) selectedPages.push(singleSel);
     }
 
     if (!teacherId || selectedPages.length === 0 || !validTo || !reason) {
@@ -2123,6 +3281,8 @@
   window.openStaffPickerForPrincipal = openStaffPickerForPrincipal;
   window.openAssignPrincipalModal = openStaffPickerForPrincipal;
   window.selectStaffForRole = selectStaffForRole;
+  window.selectPickerTeacher = selectPickerTeacher;
+  window.confirmStaffPickerSelection = confirmStaffPickerSelection;
   window.closeStaffPicker = closeStaffPicker;
   window.filterStaffPickerList = filterStaffPickerList;
   window.removeDepartmentRole = removeDepartmentRole;
@@ -2135,7 +3295,12 @@
   window.openWardenPicker = openWardenPicker;
   window.removeWarden = removeWarden;
   window.loadInstitutionOverview = loadInstitutionOverview;
-  window.loadShareNotices = loadShareNotices;
+  window.loadExecutivePortalAdmins = loadExecutivePortalAdmins;
+  window.filterPortalAdminsList = filterPortalAdminsList;
+  window.openPortalAdminModal = openPortalAdminModal;
+  window.closePortalAdminModal = closePortalAdminModal;
+  window.savePortalAdmin = savePortalAdmin;
+  window.revokePortalAdminDirect = revokePortalAdminDirect;
   window.updateExecutiveRolesTabVisibility = updateExecutiveRolesTabVisibility;
 
   // Auto-run tab visibility check when DOM is ready

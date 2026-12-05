@@ -115,7 +115,9 @@ router.post('/batches/:id/shares', authMiddleware, bulkActionLimiter, validate(S
   emit(b._id, 'share', sharePayload(b));
   notifyTeachers([t._id], {
     message: `${req.user.name || 'A class advisor'} shared the bulk import "${b.title}" with you${perm === 'verify' ? ' to help verify rows' : ''}.`,
-    from: req.user.name || 'Muster'
+    from: req.user.name || 'Muster',
+    actor: req.user,
+    batch: b
   }).catch(() => {});
   audit(req, 'BULK_SHARE_ADD', b, { userId: String(t._id), perm });
   res.status(201).json({ ok: true, message: `Added ${entry.name}`, data: sharePayload(b) });
@@ -176,7 +178,9 @@ router.post('/batches/:id/assignments/split', authMiddleware, bulkActionLimiter,
   emit(b._id, 'share', sharePayload(b));
   notifyTeachers(verifiers.map(v => v.userId), {
     message: `${req.user.name || 'The class advisor'} gave you rows to verify in "${b.title}".`,
-    from: req.user.name || 'Muster'
+    from: req.user.name || 'Muster',
+    actor: req.user,
+    batch: b
   }).catch(() => {});
   audit(req, 'BULK_ROWS_SPLIT', b, { people: people.length, rows: rows.length });
   res.json({ ok: true, data: sharePayload(b) });
@@ -461,7 +465,9 @@ router.post('/batches/:id/final', authMiddleware, bulkActionLimiter, validate(S[
   await transition(b, 'committing', { user: req.user, from: ['pending_final_approval', 'verified_all'], details: { toCreate, rejectedRows: rejectRows.length, rejectedEdits: rejectEdits.length } });
   await postEvent(b._id, req.user, `${req.user.name || 'The Sudo Admin'} finalized the import`, { ev: 'finalized' });
   await postMessage(b._id, { kind: 'card', card: 'progress', author: 'system', payload: { jobKind: 'commit' } });
-  notifyUploaderOnDecision(b, 'finalized', reason ? `Rejected items: ${reason}` : '', req.user);
+  if (!isOwner(req.user, b) && b.flow !== 'direct') {
+    notifyUploaderOnDecision(b, 'finalized', reason ? `Rejected items: ${reason}` : '', req.user);
+  }
   audit(req, 'BULK_FINAL_APPROVE', b, { toCreate, rejectedRows: rejectRows.length, rejectedEdits: rejectEdits.length });
 
   res.status(202).json({ ok: true, status: 'committing', toCreate, message: `Finalizing: ${toCreate} to create.` });

@@ -7,8 +7,6 @@ var currentAction = null;
 var PAGE_NAMES = [
   "overview",
   "usergrid",
-  "roster",
-  "registry",
   "broadcasts",
   "data",
   "backup",
@@ -18,7 +16,7 @@ var PAGE_NAMES = [
   "maintenance",
 ];
 
-// Guard & Initial Route Boot (runs on DOMContentLoaded so _ugState, control.roster.js, and control.registry.js are initialized)
+// Guard & Initial Route Boot (runs on DOMContentLoaded so _ugState is initialized)
 document.addEventListener('DOMContentLoaded', function () {
   currentUser = getUser();
   if (!currentUser) return;
@@ -65,14 +63,12 @@ function nav(page) {
   if (window.history && window.history.replaceState) {
     var url = window.MusterRoute.legacyUrl();
     url.searchParams.set('tab', page);
-    if (page !== 'roster' && page !== 'registry') {
-      url.searchParams.delete('classId');
-      url.searchParams.delete('date');
-      url.searchParams.delete('period');
-      url.searchParams.delete('from');
-      url.searchParams.delete('to');
-      if (page !== 'archive') url.searchParams.delete('view');
-    }
+    url.searchParams.delete('classId');
+    url.searchParams.delete('date');
+    url.searchParams.delete('period');
+    url.searchParams.delete('from');
+    url.searchParams.delete('to');
+    if (page !== 'archive') url.searchParams.delete('view');
     if (page !== 'archive') ['batch', 'step', 'a', 'vtab', 'class'].forEach(function (k) { url.searchParams.delete(k); });
     window.MusterRouter.legacy(url); // URL plan 7e-7f: a tab change is a new history entry
   }
@@ -106,19 +102,13 @@ function nav(page) {
   if (page === "usergrid") {
     ugInit();
   }
-  if (page === "roster" && typeof rosterInit === 'function') {
-    rosterInit();
-  }
-  if (page === "registry" && typeof registryInit === 'function') {
-    registryInit();
-  }
   if (page === "broadcasts") {
     loadActiveBroadcastStatus();
     loadBroadcastHistory();
   }
   if (page === "data") refreshExportCount();
   if (page === "backup") loadBackupPage();
-  if (page === "archive" && typeof archiveInit === 'function') archiveInit();
+  if (page === "archive" && typeof window.archiveInit === 'function') window.archiveInit();
   if (page === "recycle-bin" || page === "undo") loadRecycleBinPage();
   if (page === "maintenance") loadMaintenance();
 }
@@ -986,60 +976,7 @@ function syncLabel(checkbox, labelId) {
     });
 });
 
-// Save settings (writes to MongoDB)
-function saveSettings(section) {
-  var payload = {};
-  if (section === "institution") {
-    payload = {
-      name: document.getElementById("inst-name").value,
-      short: document.getElementById("inst-short").value,
-      addr: document.getElementById("inst-addr").value,
-      email: document.getElementById("inst-email").value,
-      phone: document.getElementById("inst-phone").value,
-    };
-  } else if (section === "academic") {
-    payload = {
-      year: document.getElementById("acad-year").value,
-      sem: document.getElementById("acad-sem").value,
-      start: document.getElementById("acad-start").value,
-      end: document.getElementById("acad-end").value,
-      minAtt: document.getElementById("acad-minatt").value,
-      wdays: document.getElementById("acad-wdays").value,
-    };
-  } else if (section === "security") {
-    payload = {
-      forcePw: document.getElementById("sec-forcepw").checked,
-      strongPw: document.getElementById("sec-strongpw").checked,
-      timeout: document.getElementById("sec-timeout").checked,
-      timeoutMin: document.getElementById("sec-timeout-mins").value,
-      maxLogin: document.getElementById("sec-maxlogin").value,
-    };
-  }
-  showToast('<re-icon icon="timer"></re-icon> Saving to Database...');
-  apiCall("PUT", "/settings/" + section, { value: payload })
-    .then(function (d) {
-      if (d && d.error) {
-        showToast("Save failed: " + d.error);
-        return;
-      }
-      logLine("Settings saved to DB: " + section, "success");
-      showToast("" +
-        section.charAt(0).toUpperCase() +
-        section.slice(1) +
-        " settings saved to MongoDB",
-      );
-    })
-    .catch(function (e) {
-      showToast("Network error  — settings NOT saved: " + (e.message || ""));
-      logLine(
-        "Settings save failed: " +
-        section +
-        "  — " +
-        (e.message || "network error"),
-        "danger",
-      );
-    });
-}
+// Removed orphaned legacy saveSettings() (referenced deleted DOM elements & obsolete PUT /settings/:section)
 
 // Load settings (DB-backed)
 function applySettingsToForm(s) {
@@ -1116,44 +1053,7 @@ function loadAllSettings() {
     });
 }
 
-// Admin password reset
-async function resetAdminPassword() {
-  var nw = document.getElementById("admin-pw-new").value.trim();
-  var conf = document.getElementById("admin-pw-conf").value.trim();
-  if (!nw || !conf) {
-    showToast("Please fill both fields", "warn");
-    return;
-  }
-  if (nw.length < 6) {
-    showToast("Password must be at least 6 characters", "warn");
-    return;
-  }
-  if (nw !== conf) {
-    showToast("Passwords do not match", "warn");
-    return;
-  }
-
-  var currentPassword = await showPrompt("Enter your current admin password:", "", "Admin Verification", { type: "password" });
-  if (currentPassword === null) return;
-
-  apiCall("POST", "/auth/change-password", {
-    currentPassword: currentPassword,
-    newPassword: nw,
-  })
-    .then(function (d) {
-      if (d.error) {
-        showToast("" + d.error, "danger");
-        return;
-      }
-      document.getElementById("admin-pw-new").value = "";
-      document.getElementById("admin-pw-conf").value = "";
-      logLine("Admin password reset successfully", "success");
-      showToast("Admin password updated successfully");
-    })
-    .catch(function () {
-      showToast("Server error", "danger");
-    });
-}
+// Removed orphaned legacy resetAdminPassword() (referenced deleted DOM elements)
 
 // Confirm modal
 var ACTIONS = {
@@ -1223,11 +1123,11 @@ function openConfirm(action) {
     btn.disabled = false;
   }
   var modal = document.getElementById("confirm-modal");
-  if (modal) modal.classList.add("open");
+  if (modal) openModal(modal);
 }
 function closeConfirm() {
   var modal = document.getElementById("confirm-modal");
-  if (modal) modal.classList.remove("open");
+  if (modal) closeModal(modal);
   var inputWrap = document.getElementById("m-input-wrap");
   if (inputWrap) inputWrap.style.display = "none";
   currentAction = null;
@@ -1576,42 +1476,7 @@ function exportData(type) {
   exportDataSecure(type);
 }
 
-// Server utilities
-function pingServer() {
-  var start = Date.now();
-  fetch("/api/dashboard/summary", {
-    headers: { Authorization: "Bearer " + TOKEN },
-  })
-    .then(function (r) {
-      var ms = Date.now() - start;
-      document.getElementById("ping-result").innerHTML =
-        '<re-icon icon="alert-triangle"></re-icon> Server responded in <strong>' + ms + "ms</strong>";
-      logLine("Ping: " + ms + "ms", "success");
-    })
-    .catch(function () {
-      document.getElementById("ping-result").innerHTML = '<re-icon icon="alert-triangle"></re-icon> Server not responding';
-      logLine("Ping failed  — server offline?", "danger");
-    });
-}
-function checkDB() {
-  apiCall("GET", "/dashboard/summary")
-    .then(function (d) {
-      if (d.students !== undefined) {
-        document.getElementById("ping-result").innerHTML = '<re-icon icon="alert-triangle"></re-icon> MongoDB connected  — ' +
-          d.students +
-          " students, " +
-          d.teachers +
-          " teachers";
-        logLine("DB check: Connected  — ", "success");
-      } else {
-        document.getElementById("ping-result").innerHTML = '<re-icon icon="alert-triangle"></re-icon> DB response unexpected';
-      }
-    })
-    .catch(function () {
-      document.getElementById("ping-result").innerHTML = '<re-icon icon="alert-triangle"></re-icon> DB connection failed';
-      logLine("DB check: Failed", "danger");
-    });
-}
+// Removed orphaned legacy pingServer() and checkDB() (referenced deleted #ping-result)
 // Toast
 // — — Health stats (for Overview live strip)
 function loadHealth() {
@@ -2646,16 +2511,14 @@ function openRecycleInspectModal(id) {
   }
 
   if (modal) {
-    modal.style.display = "flex";
-    modal.classList.add("open");
+    openModal(modal);
   }
 }
 
 function closeRecycleInspectModal() {
   var modal = document.getElementById("recycle-inspect-modal");
   if (modal) {
-    modal.style.display = "none";
-    modal.classList.remove("open");
+    closeModal(modal);
   }
   _recycleCurrentInspectEntry = null;
 }
@@ -2716,12 +2579,52 @@ var _ugState = {
   isInitialized: false,
 };
 
+function updateUgRoleIndicator(animate) {
+  var switcher = document.getElementById("ug-role-pills");
+  var ind = document.getElementById("ug-tab-ind");
+  if (!switcher || !ind) return;
+  var actBtn = switcher.querySelector(".exec-tab-btn.act") || switcher.querySelector(".ug-tab.act");
+  if (!actBtn || actBtn.offsetWidth === 0) return;
+
+  var x = actBtn.offsetLeft;
+  var w = actBtn.offsetWidth;
+
+  if (animate === false) {
+    ind.classList.add("no-anim");
+  } else {
+    ind.classList.remove("no-anim");
+  }
+
+  ind.style.transform = "translateX(" + x + "px)";
+  ind.style.setProperty("width", w + "px", "important");
+
+  if (animate === false) {
+    void ind.offsetWidth;
+    requestAnimationFrame(function () {
+      ind.classList.remove("no-anim");
+    });
+  }
+}
+
+window.addEventListener("resize", function () {
+  updateUgRoleIndicator(false);
+});
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(function () {
+    updateUgRoleIndicator(false);
+  });
+}
+
 function ugInit() {
   if (!_ugState.isInitialized) {
     _ugState.isInitialized = true;
     initUGSearchableDropdowns();
     ugLoadFilterOptions();
   }
+  updateUgRoleIndicator(false);
+  setTimeout(function () {
+    updateUgRoleIndicator(false);
+  }, 30);
   ugLoadData();
 }
 
@@ -2942,6 +2845,24 @@ function onUGStuDeptChange() {
   updateUGStuClassList();
 }
 
+function ugOnModalDeptChange(role) {
+  if (role === "student") {
+    onUGStuDeptChange();
+    return;
+  }
+  var selId = role === "teacher" ? "ug-e-tch-dept" : "ug-e-adm-dept";
+  var deptSelect = document.getElementById(selId);
+  var val = deptSelect ? deptSelect.value : "";
+  var depts = _ugState.departments || [];
+  var dept = depts.find(function (d) {
+    return d.code === val || d.name === val || d._id === val || (d.code && d.code.toLowerCase() === val.toLowerCase());
+  });
+  var dIdEl = document.getElementById("ug-e-deptid");
+  var dCodeEl = document.getElementById("ug-e-deptcode");
+  if (dIdEl) dIdEl.value = dept ? (dept._id || "") : "";
+  if (dCodeEl) dCodeEl.value = dept ? (dept.code || "") : "";
+}
+
 function onUGStuClassChange() {
   var classSelect = document.getElementById("ug-e-stu-class");
   if (!classSelect) return;
@@ -3074,6 +2995,7 @@ function ugSetRole(role, btn) {
     var defaultBtn = document.getElementById("ugt-" + role);
     if (defaultBtn) defaultBtn.classList.add("act");
   }
+  updateUgRoleIndicator(true);
 
   var clsWrap = document.getElementById("ug-class-wrap") || document.getElementById("ug-class-filter");
   var dateWrap = document.getElementById("ug-date-wrap") || document.getElementById("ug-date-filter");
@@ -3664,11 +3586,11 @@ function openUGEdit(id) {
   }
 
   document.getElementById("ug-edit-modal-title").textContent = "Edit " + capitalize(user.role) + ": " + (user.name || user.fullName || user.username);
-  document.getElementById("ug-edit-modal").classList.add("open");
+  openModal("ug-edit-modal");
 }
 
 function ugCloseEditModal() {
-  document.getElementById("ug-edit-modal").classList.remove("open");
+  closeModal("ug-edit-modal");
 }
 
 function ugSubmitEdit() {
@@ -3914,11 +3836,11 @@ function openUGPasswordReset(id) {
     desc.textContent = "Setting a new password for @" + user.username + " (" + (user.name || user.fullName) + ") will terminate all active sessions.";
   }
 
-  document.getElementById("ug-pw-modal").classList.add("open");
+  openModal("ug-pw-modal");
 }
 
 function ugClosePwModal() {
-  document.getElementById("ug-pw-modal").classList.remove("open");
+  closeModal("ug-pw-modal");
 }
 
 function ugSubmitPasswordReset() {
@@ -4031,12 +3953,12 @@ function openUGDeleteModal(id) {
   }
 
   var modal = document.getElementById("ug-del-modal");
-  if (modal) modal.classList.add("open");
+  if (modal) openModal(modal);
 }
 
 function ugCloseDeleteModal() {
   var modal = document.getElementById("ug-del-modal");
-  if (modal) modal.classList.remove("open");
+  if (modal) closeModal(modal);
 }
 
 function ugConfirmDeleteRecord() {
@@ -4081,11 +4003,11 @@ function openUGAttEdit(id) {
   document.getElementById("ug-att-status").value = rec.status || "present";
   document.getElementById("ug-att-remarks").value = rec.remarks || "";
 
-  document.getElementById("ug-att-modal").classList.add("open");
+  openModal("ug-att-modal");
 }
 
 function ugCloseAttModal() {
-  document.getElementById("ug-att-modal").classList.remove("open");
+  closeModal("ug-att-modal");
 }
 
 function ugSubmitAttEdit() {
@@ -4169,7 +4091,7 @@ function confirmClearStorage() {
   if (clearedToken) {
     showToast("Session cleared — logging out");
     setTimeout(function () {
-      window.location.href = "/index.html";
+      window.location.href = "/signin";
     }, 600);
   } else {
     showToast("Cleared " + checked.length + " item(s)");
@@ -4179,9 +4101,9 @@ function openAttendanceDateModal() {
   openModal("m-attendance-date");
 }
 async function requestDestructivePassword() {
-  var pw = window.prompt("Enter your delete/admin password to authorize this destructive action:");
-  if (!pw || !pw.trim()) return null;
-  return pw.trim();
+  var pw = await showPrompt("Enter your delete/admin password to authorize this destructive action:", "", "Admin Authorization", { type: "password", placeholder: "Admin password..." });
+  if (!pw || !String(pw).trim()) return null;
+  return String(pw).trim();
 }
 
 async function confirmAttendanceDelete(mode) {

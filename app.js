@@ -185,19 +185,48 @@ function stampHtmlAssets(html) {
     });
 }
 
-function serveStampedHtml(filePath, res) {
+const { systemLockGuard } = require('./middleware/systemLockGuard');
+const { checkSystemBlockSync } = require('./utils/securityBlockService');
+
+function injectProductionGuardTags(html) {
+  const metaTag = '<meta name="muster-env" content="production">';
+  const cssTag = `<link rel="stylesheet" href="${stampUrl('/css/prodGuard.css')}">`;
+  const jsTag = `<script src="${stampUrl('/js/shared/prodGuard.js')}"></script>`;
+  const block = `${metaTag}\n  ${cssTag}\n  ${jsTag}`;
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, (match) => `${match}\n  ${block}`);
+  }
+  return `${block}\n${html}`;
+}
+
+function serveStampedHtml(filePath, res, req) {
   try {
     const isProd = cfg.NODE_ENV === 'production';
     const stat = fs.statSync(filePath);
     const cached = htmlCache.get(filePath);
+    let html;
     if (isProd && cached && cached.mtimeMs === stat.mtimeMs) {
-      return res.type('html').send(cached.content);
+      html = cached.content;
+    } else {
+      html = fs.readFileSync(filePath, 'utf8');
+      html = stampHtmlAssets(html);
+      if (isProd) {
+        html = injectProductionGuardTags(html);
+        htmlCache.set(filePath, { mtimeMs: stat.mtimeMs, content: html });
+      }
     }
-    let html = fs.readFileSync(filePath, 'utf8');
-    html = stampHtmlAssets(html);
-    if (isProd) {
-      htmlCache.set(filePath, { mtimeMs: stat.mtimeMs, content: html });
+
+    if (isProd && req) {
+      const lock = checkSystemBlockSync({ cookieHeader: (req.headers && req.headers.cookie) || '' });
+      if (lock && lock.blocked && lock.expiresAtMs) {
+        res.setHeader('Cache-Control', 'no-store');
+        html = html.replace(
+          '<meta name="muster-env" content="production">',
+          `<meta name="muster-env" content="production">\n  <meta name="muster-sys-block" content="${lock.expiresAtMs}">`
+        );
+      }
     }
+
     return res.type('html').send(html);
   } catch (err) {
     return res.status(404).send('Not Found');
@@ -208,12 +237,14 @@ function serveStampedHtml(filePath, res) {
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   let relPath = req.path;
-  if (relPath === '/') relPath = '/index.html';
+  if (relPath === '/' || relPath === '/signin' || relPath === '/signin/') relPath = '/index.html';
+  else if (relPath === '/board' || relPath === '/board/') relPath = '/board.html';
+  else if (relPath === '/maintenance' || relPath === '/maintenance/') relPath = '/maintenance.html';
   if (relPath.endsWith('.html')) {
     const safePath = path.normalize(relPath).replace(/^(\.\.[\/\\])+/, '');
     const fullPath = path.join(__dirname, 'public', safePath);
     if (fs.existsSync(fullPath)) {
-      return serveStampedHtml(fullPath, res);
+      return serveStampedHtml(fullPath, res, req);
     }
   }
   next();
@@ -312,18 +343,21 @@ function setNoStoreHeaders(req, res, next) {
 }
 
 // M7: Apply high IP ceiling pre-auth so campus NAT bursts aren't throttled; strict per-user writeRateLimiter runs inside authMiddleware
-app.use('/api', writeIpCeilingLimiter, setNoStoreHeaders, require('./routes/index'));
+app.use('/api', writeIpCeilingLimiter, systemLockGuard, setNoStoreHeaders, require('./routes/index'));
 
 // Forward direct /timetable API requests to index router with write limiter + no-store, or serve timetable shell for HTML navigation (P3-T9, SHR-9, M8)
 app.use('/timetable', (req, res, next) => {
   if (req.accepts('html') && (req.method === 'GET' || req.method === 'HEAD') && !req.url.startsWith('/api') && !req.headers['x-requested-with']) {
-    return serveStampedHtml(path.join(__dirname, 'public', 'timetable.html'), res);
+    return serveStampedHtml(path.join(__dirname, 'public', 'timetable.html'), res, req);
   }
   writeIpCeilingLimiter(req, res, (limitErr) => {
     if (limitErr) return next(limitErr);
-    setNoStoreHeaders(req, res, () => {
-      req.url = '/timetable' + req.url;
-      require('./routes/index')(req, res, next);
+    systemLockGuard(req, res, (lockErr) => {
+      if (lockErr) return next(lockErr);
+      setNoStoreHeaders(req, res, () => {
+        req.url = '/timetable' + req.url;
+        require('./routes/index')(req, res, next);
+      });
     });
   });
 });
@@ -360,7 +394,7 @@ process.on('uncaughtException', (err) => {
 
 // QR Attendance entry point (attendance page only; its address never changes)
 app.get('/attendance', (req, res) => {
-  serveStampedHtml(path.join(__dirname, 'public', 'attendance.html'), res);
+  serveStampedHtml(path.join(__dirname, 'public', 'attendance.html'), res, req);
 });
 
 // Portal pages by address (URL plan Task 2): /admin, /admin/dept/q7m4x2k, /hod/att/daily, /student/req/od ...
@@ -369,7 +403,7 @@ app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   const page = pageFor(req.path);
   if (!page) return next();
-  return serveStampedHtml(path.join(__dirname, 'public', page), res);
+  return serveStampedHtml(path.join(__dirname, 'public', page), res, req);
 });
 
 // Global Express error handler (N15, C5, S13, B11)

@@ -117,16 +117,16 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId, req = nul
 
   if (col === 'departments' || col === 'department' || col === 'depts') {
     restored = await insertWithIdPreservation(M.Department, cleanBody, _id);
-    await countService.modifyCount('departments', 1).catch(() => {});
+    await Promise.resolve(countService.modifyCount && countService.modifyCount('departments', 1)).catch(() => {});
   } else if (col === 'classes' || col === 'class') {
     restored = await insertWithIdPreservation(M.Class, cleanBody, _id);
-    await countService.modifyCount('classes', 1).catch(() => {});
+    await Promise.resolve(countService.modifyCount && countService.modifyCount('classes', 1)).catch(() => {});
   } else if (col === 'subjects' || col === 'subject') {
     restored = await insertWithIdPreservation(M.Subject, cleanBody, _id);
-    await countService.modifyCount('subjects', 1).catch(() => {});
+    await Promise.resolve(countService.modifyCount && countService.modifyCount('subjects', 1)).catch(() => {});
   } else if (col === 'students' || col === 'student') {
     restored = await insertWithIdPreservation(M.Student, cleanBody, _id);
-    await countService.modifyCount('students', 1).catch(() => {});
+    await Promise.resolve(countService.modifyCount && countService.modifyCount('students', 1)).catch(() => {});
     // Reactivate or recreate shadow user
     const uName = restored.username || cleanBody.username;
     if (uName) {
@@ -156,13 +156,14 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId, req = nul
       designation: cleanBody.designation || cleanBody.desig
     };
     restored = await insertWithIdPreservation(M.Teacher, teacherData, _id);
-    await countService.modifyCount('teachers', 1).catch(() => {});
-    await countService.modifyCount('activeTeachers', 1).catch(() => {});
+    await Promise.resolve(countService.modifyCount && countService.modifyCount('teachers', 1)).catch(() => {});
     const uName = restored.username || cleanBody.username;
+    let teacherBecameActive = false;
     if (uName) {
       const existingUser = await M.User.findOne({ username: uName });
       if (existingUser) {
-        assertSafeUserReactivation(existingUser, restored.trackId || cleanBody.trackId, 'student');
+        assertSafeUserReactivation(existingUser, restored.trackId || cleanBody.trackId, 'teacher');
+        teacherBecameActive = existingUser.status !== 'active';
         existingUser.status = 'active';
         existingUser.failedLogins = 0;
         existingUser.lockedUntil = null;
@@ -175,7 +176,11 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId, req = nul
           status: 'active',
           password: cleanBody.password || '$2b$10$abcdefghijklmnopqrstuu'
         }).catch(() => {});
+        teacherBecameActive = true;
       }
+    }
+    if (teacherBecameActive) {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
     }
   } else if (col === 'users' || col === 'user') {
     // Snapshot has { user: {...}, roleDoc: {...} } or user directly
@@ -184,8 +189,10 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId, req = nul
     const { _id: uId, __v: uV, ...cleanUserData } = userSnapshot;
 
     let targetUser = await M.User.findOne({ username: userSnapshot.username });
+    let userBecameActive = false;
     if (targetUser) {
       assertSafeUserReactivation(targetUser, userSnapshot.trackId, userSnapshot.role || null);
+      userBecameActive = targetUser.status !== 'active';
       targetUser.status = 'active';
       targetUser.online = false;
       targetUser.failedLogins = 0;
@@ -197,6 +204,11 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId, req = nul
         ...cleanUserData,
         status: 'active'
       });
+      userBecameActive = true;
+    }
+
+    if (userSnapshot.role === 'teacher' && userBecameActive) {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
     }
 
     // Restore associated role document if available
@@ -204,10 +216,16 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId, req = nul
       const { _id: rId, __v: rV, ...cleanRoleData } = roleDocSnapshot;
       if (userSnapshot.role === 'student' && M.Student) {
         const existStu = await M.Student.findOne({ $or: [{ username: userSnapshot.username }, { trackId: userSnapshot.trackId }] });
-        if (!existStu) await insertWithIdPreservation(M.Student, cleanRoleData, rId);
+        if (!existStu) {
+          await insertWithIdPreservation(M.Student, cleanRoleData, rId);
+          await Promise.resolve(countService.modifyCount && countService.modifyCount('students', 1)).catch(() => {});
+        }
       } else if (userSnapshot.role === 'teacher' && M.Teacher) {
         const existTeach = await M.Teacher.findOne({ $or: [{ username: userSnapshot.username }, { trackId: userSnapshot.trackId }] });
-        if (!existTeach) await insertWithIdPreservation(M.Teacher, cleanRoleData, rId);
+        if (!existTeach) {
+          await insertWithIdPreservation(M.Teacher, cleanRoleData, rId);
+          await Promise.resolve(countService.modifyCount && countService.modifyCount('teachers', 1)).catch(() => {});
+        }
       }
     }
   } else if (col === 'years' || col === 'year') {
@@ -239,7 +257,7 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId, req = nul
     restored = await insertWithIdPreservation(M.Notification, cleanBody, _id);
   } else if (col === 'attendance' || col === 'classattendance') {
     restored = await insertWithIdPreservation(M.ClassAttendance, cleanBody, _id);
-    await countService.modifyCount('attendanceRecords', 1).catch(() => {});
+    await Promise.resolve(countService.modifyCount && countService.modifyCount('attendanceRecords', 1)).catch(() => {});
   } else if (col === 'templates' || col === 'exporttemplate') {
     restored = await insertWithIdPreservation(M.ExportTemplate, cleanBody, _id);
   } else {

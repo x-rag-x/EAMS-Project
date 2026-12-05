@@ -127,7 +127,8 @@ router.post('/window', authMiddleware, bulkActionLimiter, validate(S['POST /wind
     const sections = await windowSections(info);
     notifyTeachers(advisorIdsOf(sections), {
       message: `Student import is open until ${fmtDay(closesAt)}. Start your class's import from Bulk imports.`,
-      from: req.user.name || 'Muster'
+      from: req.user.name || 'Muster',
+      actor: req.user
     }).catch(() => {});
   }
   audit(req, 'BULK_WINDOW_CREATE', { windowId: String(doc._id), opensAt, closesAt });
@@ -168,7 +169,7 @@ router.patch('/window/:id', authMiddleware, bulkActionLimiter, validate(S['PATCH
   const msg = !info.open && before.open
     ? 'Student import is now closed. Imports already started can still be finished.'
     : (info.open ? `Student import is open until ${fmtDay(info.closesAt)}.` : '');
-  if (msg) notifyTeachers(advisorIdsOf(sections), { message: msg, from: req.user.name || 'Muster' }).catch(() => {});
+  if (msg) notifyTeachers(advisorIdsOf(sections), { message: msg, from: req.user.name || 'Muster', actor: req.user }).catch(() => {});
   audit(req, req.body.status === 'closed' ? 'BULK_WINDOW_CLOSE' : 'BULK_WINDOW_UPDATE', { windowId: String(w._id), changes: notes });
   res.json({ ok: true, message: info.open ? 'Saved.' : 'Student import is closed.', data: { window: info }, window: info });
 }));
@@ -198,13 +199,14 @@ router.post('/window/:id/remind', authMiddleware, bulkActionLimiter, validate(S[
     const want = new Set(req.body.classIds.map(String));
     sections = sections.filter(s => want.has(s.classId));
   }
-  const ids = advisorIdsOf(sections);
+  const ids = advisorIdsOf(sections).filter(id => String(id) !== String(req.user._id));
   for (const s of sections) {
     const to = [s.advisor && s.advisor.userId, s.secondary && s.secondary.userId].filter(Boolean);
     await notifyTeachers(to, {
       message: `Reminder: the student import for ${s.name} hasn't started. The window closes ${fmtDay(info.closesAt)}.`,
       from: req.user.name || 'Muster',
-      subject: `[Muster] Student import for ${s.name}`
+      subject: `[Muster] Student import for ${s.name}`,
+      actor: req.user
     });
   }
   w.remindersSentAt = new Date();

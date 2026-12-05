@@ -433,10 +433,10 @@ router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (
 
       // Sync active teachers count if status changed
       if (user.role === 'teacher' && previousStatus !== targetStatus) {
-        if ((previousStatus === 'inactive' || previousStatus === 'locked') && targetStatus === 'active') {
-          await countService.modifyCount('activeTeachers', 1).catch(() => {});
-        } else if (previousStatus === 'active' && (targetStatus === 'inactive' || targetStatus === 'locked')) {
-          await countService.modifyCount('activeTeachers', -1).catch(() => {});
+        if (previousStatus !== 'active' && targetStatus === 'active') {
+          await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
+        } else if (previousStatus === 'active' && targetStatus !== 'active') {
+          await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -1)).catch(() => {});
         }
       }
 
@@ -634,10 +634,14 @@ router.post('/:id/reset-password', authMiddleware, requirePage('control', 'edit'
     });
 
     // Reset lockout state
+    const previousStatus = user.status;
     user.status = 'active';
     user.failedLogins = 0;
     user.lockedUntil = null;
     await user.save();
+    if (user.role === 'teacher' && previousStatus !== 'active') {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
+    }
     invalidateUserStatusCache(user.trackId);
     await M.LoginHistory.updateOne(
       { trackId: user.trackId },
@@ -690,10 +694,14 @@ router.post('/:id/unlock', authMiddleware, requirePage('control', 'edit', { tab:
       return res.status(403).json({ error: 'Access denied: cannot unlock user in this tier' });
     }
 
+    const previousStatus = user.status;
     user.status = 'active';
     user.failedLogins = 0;
     user.lockedUntil = null;
     await user.save();
+    if (user.role === 'teacher' && previousStatus !== 'active') {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
+    }
 
     if (user.trackId) {
       await M.LoginHistory.updateOne(
@@ -796,18 +804,18 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
     let affectedCount = 0;
 
     if (action === 'activate') {
-      const teacherCount = users.filter(u => u.role === 'teacher' && u.status === 'inactive').length;
+      const teacherCount = users.filter(u => u.role === 'teacher' && u.status !== 'active').length;
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'active', failedLogins: 0, lockedUntil: null } });
       trackIds.forEach(invalidateUserStatusCache);
       if (trackIds.length) {
         await M.LoginHistory.updateMany({ trackId: { $in: trackIds } }, { $set: { failedLogins: 0, lockedUntil: null } });
       }
       if (teacherCount > 0) {
-        await countService.modifyCount('activeTeachers', teacherCount).catch(() => {});
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', teacherCount)).catch(() => {});
       }
       affectedCount = users.length;
     } else if (action === 'deactivate') {
-      const teacherCount = users.filter(u => u.role === 'teacher' && u.status !== 'inactive').length;
+      const teacherCount = users.filter(u => u.role === 'teacher' && u.status === 'active').length;
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'inactive', online: false } });
       trackIds.forEach(invalidateUserStatusCache);
       if (trackIds.length) {
@@ -832,19 +840,22 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
       }
       await M.ActiveSession.deleteMany({ userId: { $in: userIds } }).catch(() => {});
       if (teacherCount > 0) {
-        await countService.modifyCount('activeTeachers', -teacherCount).catch(() => {});
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -teacherCount)).catch(() => {});
       }
       affectedCount = users.length;
     } else if (action === 'unlock') {
+      const teacherCount = users.filter(u => u.role === 'teacher' && u.status !== 'active').length;
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'active', failedLogins: 0, lockedUntil: null } });
       if (trackIds.length) {
         await M.LoginHistory.updateMany({ trackId: { $in: trackIds } }, { $set: { failedLogins: 0, lockedUntil: null } });
       }
+      if (teacherCount > 0) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', teacherCount)).catch(() => {});
+      }
       affectedCount = users.length;
     } else if (action === 'delete') {
       const teacherUsers = users.filter(u => u.role === 'teacher');
-      const teacherCount = teacherUsers.length;
-      const activeTeacherCount = teacherUsers.filter(u => u.status !== 'inactive').length;
+      const activeTeacherCount = teacherUsers.filter(u => u.status === 'active').length;
 
       // Soft-delete with UndoLog snapshot
       for (const u of users) {
@@ -885,11 +896,8 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
       }
       await M.ActiveSession.deleteMany({ userId: { $in: userIds } }).catch(() => {});
 
-      if (teacherCount > 0) {
-        await countService.modifyCount('teachers', -teacherCount).catch(() => {});
-        if (activeTeacherCount > 0) {
-          await countService.modifyCount('activeTeachers', -activeTeacherCount).catch(() => {});
-        }
+      if (activeTeacherCount > 0) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -activeTeacherCount)).catch(() => {});
       }
       affectedCount = users.length;
     }
@@ -954,11 +962,16 @@ router.delete('/:id', authMiddleware, requirePage('control', 'delete', { tab: 'u
     }).catch(() => {});
 
     const isPermanent = req.query.permanent === 'true' || req.query.permanent === true || req.body?.permanent === true;
+    const wasActive = user.status === 'active';
+    let deletedRoleCount = 0;
 
     if (isPermanent) {
       await M.User.deleteOne({ _id: user._id });
       if (model && user.trackId) {
-        await model.deleteOne({ trackId: user.trackId }).catch(() => {});
+        const delRoleRes = await model.deleteOne({ trackId: user.trackId }).catch(() => null);
+        deletedRoleCount = delRoleRes && typeof delRoleRes.deletedCount === 'number'
+          ? delRoleRes.deletedCount
+          : (delRoleRes ? 1 : 0);
       }
     } else {
       user.status = 'inactive';
@@ -967,10 +980,14 @@ router.delete('/:id', authMiddleware, requirePage('control', 'delete', { tab: 'u
     }
 
     if (user.role === 'teacher') {
-      await countService.modifyCount('activeTeachers', -1).catch(() => {});
-      if (isPermanent) {
-        await countService.modifyCount('teachers', -1).catch(() => {});
+      if (wasActive) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -1)).catch(() => {});
       }
+      if (isPermanent && deletedRoleCount > 0) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('teachers', -deletedRoleCount)).catch(() => {});
+      }
+    } else if (user.role === 'student' && isPermanent && deletedRoleCount > 0) {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('students', -deletedRoleCount)).catch(() => {});
     }
 
     if (user.trackId) {

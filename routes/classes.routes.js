@@ -751,8 +751,10 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'str
         collectionName: 'classes', label: `Class: ${cls.name}`,
         snapshot: cls, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
       });
-      await M.Class.findByIdAndDelete(req.params.id);
-      await countService.modifyCount('classes', -1).catch(() => {});
+      const deletedCls = await M.Class.findByIdAndDelete(req.params.id);
+      if (deletedCls !== null) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('classes', -1)).catch(() => {});
+      }
     }
     await logAction(
       req.user.trackId || req.user._id,

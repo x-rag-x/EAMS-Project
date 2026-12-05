@@ -53,9 +53,9 @@
               '<div class="modal-title" id="eams-popup-title" style="font-size:17px;font-weight:700;line-height:1.3;">Notification</div>' +
               '<div class="modal-sub" id="eams-popup-sub" style="display:none;font-size:11.5px;color:var(--tmu);margin-top:2px;"></div>' +
             '</div>' +
-            '<div class="modal-close" id="eams-popup-close-btn" title="Close">' +
+            '<button type="button" class="modal-close" id="eams-popup-close-btn" title="Close" aria-label="Close popup">' +
               '<re-icon icon="x" size="14"></re-icon>' +
-            '</div>' +
+            '</button>' +
           '</div>' +
           '<div class="modal-body mbody" id="eams-popup-message" style="font-size:13.5px;color:var(--td);line-height:1.6;margin-bottom:16px;white-space:pre-line;word-break:break-word;"></div>' +
           '<div id="eams-popup-input-wrap" style="display:none;margin-bottom:18px;">' +
@@ -79,15 +79,27 @@
       }
 
       bg.addEventListener('click', function (e) {
-        if (e.target === bg && _activePopup && _activePopup.backdropClose !== false) {
+        if (e.target === bg && _activePopup) {
+          e.stopPropagation();
+          if (_activePopup.backdropClose === false) {
+            var card = document.getElementById('eams-popup-window-card');
+            if (card) {
+              card.classList.remove('modal-shake');
+              void card.offsetWidth;
+              card.classList.add('modal-shake');
+              setTimeout(function () { card.classList.remove('modal-shake'); }, 340);
+            }
+            return;
+          }
           closePopup(false);
         }
       });
 
       document.addEventListener('keydown', function (e) {
         if (!bg.classList.contains('open')) return;
-        if (e.key === 'Escape' && _activePopup && _activePopup.backdropClose !== false) {
+        if (e.key === 'Escape' && _activePopup && _activePopup.escapeClose !== false) {
           e.preventDefault();
+          e.stopImmediatePropagation();
           closePopup(false);
         } else if (e.key === 'Enter') {
           if (e.target && e.target.tagName === 'TEXTAREA') {
@@ -116,6 +128,7 @@
     var bg = document.getElementById('eams-popup-window-bg');
     if (bg) {
       bg.classList.remove('open');
+      bg.style.display = 'none';
     }
 
     var popup = _activePopup;
@@ -296,6 +309,7 @@
       }
 
       // Open Modal
+      bg.style.display = 'flex';
       bg.classList.add('open');
 
       // Autofocus
@@ -342,6 +356,7 @@
     }
     opts.isConfirm = true;
     opts.showCancel = true;
+    if (opts.backdropClose === undefined) opts.backdropClose = false;
 
     // Smart UX inference: if type was left as default 'warn' but action is affirmative (e.g. approve, permit, publish)
     if (!opts.type || opts.type === 'warn') {
@@ -381,6 +396,7 @@
     }
     opts.isPrompt = true;
     opts.showCancel = true;
+    if (opts.backdropClose === undefined) opts.backdropClose = false;
     opts.confirmText = opts.confirmText || 'OK';
     opts.cancelText = opts.cancelText || 'Cancel';
     return showPopup(opts);

@@ -1983,8 +1983,10 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'rep
         deletedBy: req.user?.name || req.user?.username || 'admin',
         expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
       }).catch(err => console.warn('[UndoLog Error]:', err.message));
-      await M.ClassAttendance.findByIdAndDelete(req.params.id);
-      await countService.modifyCount('attendanceRecords', -1).catch(() => {});
+      const deletedAtt = await M.ClassAttendance.findByIdAndDelete(req.params.id);
+      if (deletedAtt !== null) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('attendanceRecords', -1)).catch(() => {});
+      }
       await logAction(
         req.user.trackId || req.user._id,
         req.user.name || req.user.username,

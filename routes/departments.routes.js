@@ -115,8 +115,10 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'dep
         collectionName: 'departments', label: `Department: ${dept.name}`,
         snapshot: dept, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
       });
-      await M.Department.findByIdAndDelete(req.params.id);
-      await countService.modifyCount('departments', -1).catch(() => {});
+      const deletedDept = await M.Department.findByIdAndDelete(req.params.id);
+      if (deletedDept !== null) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('departments', -1)).catch(() => {});
+      }
     }
     await logAction(
       req.user.trackId || req.user._id,

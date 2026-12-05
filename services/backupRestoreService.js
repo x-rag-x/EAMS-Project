@@ -17,6 +17,7 @@ const { uploadBufferToDrive, BACKUP_FOLDER_ID } = require('../utils/googleDrive'
 const { sendBackupNotificationMail } = require('../utils/googleMailer');
 const { logAction } = require('../utils/logAction');
 const { invalidateSettingsCache } = require('../utils/settingsCache');
+const countService = require('./countService');
 
 /**
  * Extracts client telemetry (OS, Browser, Device Type) from user agent string.
@@ -862,6 +863,12 @@ async function executeBackupRestore({
   if (targetCollections.includes('settings')) {
     invalidateSettingsCache();
   }
+
+  // Reconcile aggregated collection counts after restore
+  if (countService.recountAll) {
+    await Promise.resolve(countService.recountAll(user?.trackId || user?.name || 'backup_restore')).catch(() => {});
+  }
+  if (countService.invalidateCountCache) countService.invalidateCountCache();
 
   // Audit logging
   await logAction(

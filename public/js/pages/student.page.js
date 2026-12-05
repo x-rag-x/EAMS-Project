@@ -52,6 +52,68 @@ function toast(msg, type) {
 
 // ══ API HELPER ════════════════════════════════════════════════════════
 
+function redirectStudentToPasswordChange(d) {
+  if (window.Guard && typeof window.Guard.redirectToPasswordChange === 'function') {
+    return window.Guard.redirectToPasswordChange(d);
+  }
+  var pubSec = (window._pubSettings && window._pubSettings.security) || (window._publicSettings && window._publicSettings.security) || {};
+  if (pubSec.forcePasswordChange === false) {
+    try { sessionStorage.removeItem('eams_mustChangePw'); } catch (_) {}
+    return false;
+  }
+  if (window.__musterPwChangeRedirecting) return true;
+  window.__musterPwChangeRedirecting = true;
+  var activeToken = '';
+  try { activeToken = sessionStorage.getItem('eams_token') || ''; } catch (_) {}
+  try {
+    if (d && d.pwChangeToken) sessionStorage.setItem('eams_pw_change_token', d.pwChangeToken);
+    if (d && d.user) sessionStorage.setItem('eams_pw_change_user', JSON.stringify(d.user));
+    sessionStorage.removeItem('eams_token');
+    sessionStorage.removeItem('eams_user');
+    sessionStorage.removeItem('eams_access');
+    sessionStorage.removeItem('eams_mustChangePw');
+  } catch (_) {}
+  if (activeToken) {
+    try {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + activeToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method: 'auto' }),
+        keepalive: true
+      }).catch(function () {});
+    } catch (_) {}
+  }
+  window.location.replace('/index.html?action=change-password');
+  return true;
+}
+
+function triggerStudentForcePw() {
+  if (typeof window.showForcePwModal === 'function') {
+    window.showForcePwModal();
+    return;
+  }
+  if (!window.__musterForcePwPromise) {
+    window.__musterForcePwPromise = new Promise(function(resolve) {
+      var s = document.createElement('script');
+      s.src = '/js/core/forceChangePw.js';
+      s.async = true;
+      s.onload = function() { resolve(true); };
+      s.onerror = function() {
+        window.__musterForcePwPromise = null;
+        resolve(false);
+      };
+      (document.head || document.documentElement).appendChild(s);
+    });
+  }
+  window.__musterForcePwPromise.then(function() {
+    if (typeof window.showForcePwModal === 'function') {
+      window.showForcePwModal();
+    } else if (typeof openChangePw === 'function') {
+      openChangePw();
+    }
+  });
+}
+
 function api(url, opts, skipLogout) {
 
   opts = opts || {};
@@ -61,10 +123,13 @@ function api(url, opts, skipLogout) {
   return fetch(url, opts).then(function(r) {
 
     if (r.status === 401 && !skipLogout) {
+      if (window.__musterPwChangeRedirecting) {
+        return new Promise(function() {});
+      }
       // URL plan: never signed in on this tab (a typed or shared link): sign in, then come back to this address
       if (!sessionStorage.getItem('eams_token') && window.MusterRoute) {
         var back = window.MusterRoute.safeReturn(window.location.pathname + window.location.search);
-        window.location.replace('/index.html' + (back ? '?next=' + encodeURIComponent(back) : ''));
+        window.location.replace('/signin' + (back ? '?next=' + encodeURIComponent(back) : ''));
         throw new Error('Not signed in');
       }
       doLogout(); throw new Error('Session expired');
@@ -73,8 +138,11 @@ function api(url, opts, skipLogout) {
       return r.text().then(function(txt) {
         var d; try { d = JSON.parse(txt); } catch(e) { throw new Error('Access forbidden (403)'); }
         if (d.code === 'PASSWORD_CHANGE_REQUIRED' || d.mustChangePassword) {
+          if (redirectStudentToPasswordChange(d)) {
+            return new Promise(function() {});
+          }
           sessionStorage.setItem('eams_mustChangePw', '1');
-          if (typeof openChangePw === 'function') openChangePw();
+          triggerStudentForcePw();
         }
         return d;
       });
@@ -86,7 +154,7 @@ function api(url, opts, skipLogout) {
 
         var d; try { d = JSON.parse(txt); } catch(e) { throw new Error('Server error (503)'); }
 
-        if (d.maintenance) { sessionStorage.setItem('maint_data', JSON.stringify(d)); window.location.href = '/maintenance.html'; }
+        if (d.maintenance) { sessionStorage.setItem('maint_data', JSON.stringify(d)); window.location.href = '/maintenance'; }
 
         throw new Error(d.error || 'Service unavailable');
 
@@ -473,13 +541,16 @@ var _ACTIVE_YEAR = '';
 
 // Load academic parameters strictly from settings
 
-var _settingsPromise = fetch('/api/settings/public')
+var _settingsPromise = fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
 
   .then(function(r){ return r.json(); })
 
   .then(function(pub){
 
     window._pubSettings = pub;
+    if (window.Guard && typeof window.Guard.applyHiddenPagePolicies === 'function') {
+      window.Guard.applyHiddenPagePolicies(pub);
+    }
 
     if (pub && pub.academic) {
 
@@ -666,7 +737,7 @@ function renderPortal(d) {
 
       + '<div style="flex:1;"><div style="font-size:13px;font-weight:700;color:#92400e;">Password Change Required</div><div style="font-size:11.5px;color:#b45309;margin-top:2px;">Your default password must be changed before proceeding.</div></div>'
 
-      + '<button' + studentCall('openChangePw') + ' style="padding:8px 16px;border-radius:10px;background:#f59e0b;border:none;color:#fff;font-size:12px;font-weight:700;cursor:pointer;font-family:Poppins,sans-serif;">Change Now <re-icon icon="arrow-right"></re-icon></button>'
+      + '<button' + studentCall('triggerStudentForcePw') + ' style="padding:8px 16px;border-radius:10px;background:#f59e0b;border:none;color:#fff;font-size:12px;font-weight:700;cursor:pointer;font-family:Poppins,sans-serif;">Change Now <re-icon icon="arrow-right"></re-icon></button>'
 
       + '</div>';
 
@@ -1558,7 +1629,15 @@ function renderProfilePage(d) {
 
     + '</div></div>';
 
+  function isStudentTrustHidden() {
+    if (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTrust')) return true;
+    var pages = window._pubSettings && window._pubSettings.pages;
+    return Boolean(pages && (pages.pageTrust === false || String(pages.pageTrust || '').toLowerCase() === 'hidden'));
+  }
+
   // ── SECTION 5: TRUST & DEVICES
+
+  if (!isStudentTrustHidden()) {
 
   var tData = window._studentTrustData || null;
 
@@ -1651,6 +1730,8 @@ function renderProfilePage(d) {
   }
 
   html += '</div></div>';
+
+  }
 
   document.getElementById('profile-content').innerHTML = html;
 
@@ -2049,7 +2130,7 @@ function renderErrorState(msg) {
 
     + '<button class="btn-pri"' + studentCall('loadStudentData') + ' style="padding:8px 20px;font-size:12px;cursor:pointer;"><re-icon icon="refresh"></re-icon> Retry</button>'
 
-    + '<a href="/index.html" class="btn-out" style="padding:8px 20px;font-size:12px;text-decoration:none;display:inline-flex;align-items:center;"><re-icon icon="arrow-left"></re-icon> Back to Login</a>'
+    + '<a href="/signin" class="btn-out" style="padding:8px 20px;font-size:12px;text-decoration:none;display:inline-flex;align-items:center;"><re-icon icon="arrow-left"></re-icon> Back to Login</a>'
 
     + '</div>'
 
@@ -2077,7 +2158,10 @@ function loadStudentData() {
     }
     _data = d;
 
-    if (d.user && shouldForcePasswordChange(d.user)) {
+    if (d.mustChangePassword || d.code === 'PASSWORD_CHANGE_REQUIRED' || (d.user && shouldForcePasswordChange(d.user))) {
+      if (redirectStudentToPasswordChange(d)) {
+        return;
+      }
       sessionStorage.setItem('eams_mustChangePw', '1');
     }
     renderPortal(d);
@@ -2085,7 +2169,7 @@ function loadStudentData() {
     if (window.StudentRoutes) window.StudentRoutes.start();
     else handleHashRoute();
     if (sessionStorage.getItem('eams_mustChangePw') === '1') {
-      setTimeout(openChangePw, 600);
+      setTimeout(triggerStudentForcePw, 300);
     }
     loadStudentTrustProfile();
     runStudentPulse();
@@ -5539,6 +5623,18 @@ function loadStudentTrustProfile() {
 
   if (!TOKEN) return;
 
+  Promise.resolve(_settingsPromise).catch(function() { return null; }).then(function() {
+    var chipEl0 = document.getElementById('st-trust-chip');
+    var banner0 = document.getElementById('st-trust-lock-banner');
+    var pages0 = window._pubSettings && window._pubSettings.pages;
+    var trustHiddenNow = (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTrust')) ||
+      Boolean(pages0 && (pages0.pageTrust === 'hidden' || pages0.pageTrust === false));
+    if (trustHiddenNow) {
+      if (chipEl0) { chipEl0.hidden = true; chipEl0.style.display = 'none'; }
+      if (banner0) { banner0.hidden = true; banner0.style.display = 'none'; }
+      return;
+    }
+
   fetch('/api/trust/me', {
 
     headers: { 'Authorization': 'Bearer ' + TOKEN, 'Accept': 'application/json' }
@@ -5561,8 +5657,15 @@ function loadStudentTrustProfile() {
 
     var textEl = document.getElementById('st-trust-text');
 
-    if (chipEl && iconEl && textEl) {
+    var trustHidden = (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTrust')) ||
+      Boolean(window._pubSettings && window._pubSettings.pages && (window._pubSettings.pages.pageTrust === 'hidden' || window._pubSettings.pages.pageTrust === false));
 
+    if (chipEl && trustHidden) {
+      chipEl.hidden = true;
+      chipEl.style.display = 'none';
+    } else if (chipEl && iconEl && textEl) {
+
+      chipEl.hidden = false;
       chipEl.style.display = 'inline-flex';
 
       var band = (data.band || 'normal').toUpperCase();
@@ -5615,7 +5718,10 @@ function loadStudentTrustProfile() {
 
     var bannerDesc = document.getElementById('st-lock-banner-desc');
 
-    if (data.isLocked || data.score < 40) {
+    if (banner && trustHidden) {
+      banner.hidden = true;
+      banner.style.display = 'none';
+    } else if (data.isLocked || data.score < 40) {
 
       if (banner) {
 
@@ -5670,6 +5776,8 @@ function loadStudentTrustProfile() {
   .catch(function(err) {
 
     console.warn('[Student Trust Profile Warn]:', err);
+
+  });
 
   });
 
@@ -6402,7 +6510,8 @@ async function submitSelfAbsent() {
 window.submitSelfAbsent = submitSelfAbsent;
 
 async function revokeSelfAbsent(id) {
-  if (!confirm('Are you sure you want to revoke this self-absence declaration?')) return;
+  var ok = await showConfirm('Are you sure you want to revoke this self-absence declaration?', 'Revoke Self-Absence', null, null, { danger: true, confirmText: 'Revoke' });
+  if (!ok) return;
 
   try {
     var res = await api('/api/student/self-absent/' + id, { method: 'DELETE' });
@@ -6445,6 +6554,7 @@ function studentCall(name, args, event) {
 
 var STUDENT_CALLS = {
   openChangePw: function () { openChangePw(); },
+  triggerStudentForcePw: function () { triggerStudentForcePw(); },
   showView: function (el, view) { showView(view); },
   toggleNamedDetail: function (el, id) { toggleNamedDetail(id); },
   switchSubjectCal: function (el, calId, index) { switchSubjectCalInTarget(calId, index, el); },
@@ -6592,6 +6702,12 @@ function initStudentActionListeners() {
       case 'toggle-timetable-view':
         if (ds.mode) toggleTimetableMode(ds.mode);
         break;
+      case 'open-student-group-od':
+        openStudentGroupODModal();
+        break;
+      case 'submit-student-group-od':
+        submitStudentGroupODDetails();
+        break;
     }
   });
 
@@ -6652,6 +6768,9 @@ function initStudentActionListeners() {
       case 'calc-od-days':
         calculateODDays();
         break;
+      case 'add-st-god-member':
+        addStudentGroupMember(el);
+        break;
     }
   });
 
@@ -6668,6 +6787,9 @@ function initStudentActionListeners() {
         break;
       case 'validate-rep-headcount':
         validateRepHeadcount();
+        break;
+      case 'filter-st-god-members':
+        filterStudentGroupMembers(el.value);
         break;
     }
   });

@@ -457,7 +457,9 @@ router.post('/batches/:id/comments', authMiddleware, validate(S['POST /batches/:
     notifyTeachers(others, {
       message: `${req.user.name || 'Someone'} in ${req.batch.title || 'a bulk import'}: ${text.slice(0, 200)}`,
       from: req.user.name || 'Muster',
-      subject: `[Muster] New message in ${req.batch.title || 'a bulk import'}`
+      subject: `[Muster] New message in ${req.batch.title || 'a bulk import'}`,
+      actor: req.user,
+      batch: req.batch
     }).catch(() => {});
 
     res.json({

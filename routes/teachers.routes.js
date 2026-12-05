@@ -22,6 +22,11 @@ const { getTeacherIdentity, resolveTeacherRange } = require('../utils/teacherSch
 const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { setPassword, syncPasswordUsername, terminateUserSessions } = require('../utils/passwordService');
 
+function cleanDeptText(val) {
+  const s = String(val || '').trim();
+  return (!s || /^[-—\s]*select[-—\s]*$/i.test(s)) ? '' : s;
+}
+
 // Compute next available Employee Track ID (e.g. TR-EMP-001, TR-EMP-002, ...)
 function buildTeacherTrackId(rawEmpNo) {
   const clean = String(rawEmpNo || '').trim().toUpperCase();
@@ -305,12 +310,13 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (
     const nameSplit = splitFirstLastName(cleanFullName);
 
     if (req.user.role === 'student') {
+      const cleanStuDept = cleanDeptText(teacher.department);
       return res.json({
         _id: teacher._id,
         name: cleanFullName,
         fullName: cleanFullName,
-        dept: teacher.department,
-        department: teacher.department,
+        dept: cleanStuDept,
+        department: cleanStuDept,
         deptCode: teacher.deptCode,
         desig: teacher.designation,
         designation: teacher.designation
@@ -329,6 +335,7 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (
       (callerDeptId && String(teacher.deptId) === callerDeptId) ||
       (callerDeptName && teacher.department && String(teacher.department).toLowerCase().trim() === callerDeptName.toLowerCase().trim());
 
+    const cleanDetailDept = cleanDeptText(teacher.department);
     res.json({
       _id: teacher._id,
       name: cleanFullName,
@@ -339,8 +346,8 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (
         : nameSplit.lastName,
       empId: isSameDept ? teacher.employeeNo : '',
       employeeNo: isSameDept ? teacher.employeeNo : '',
-      dept: teacher.department,
-      department: teacher.department,
+      dept: cleanDetailDept,
+      department: cleanDetailDept,
       deptId: teacher.deptId,
       deptCode: teacher.deptCode,
       desig: teacher.designation,
@@ -535,13 +542,14 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
         }
       }
 
+      const cleanListDept = cleanDeptText(t.department);
       if (isStudent) {
         return {
           _id: t._id,
           name: t.fullName,
           fullName: t.fullName,
-          dept: t.department,
-          department: t.department,
+          dept: cleanListDept,
+          department: cleanListDept,
           desig: t.designation,
           designation: t.designation
         };
@@ -553,8 +561,8 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
         fullName: t.fullName,
         empId: isSameDept ? t.employeeNo : '',
         employeeNo: isSameDept ? t.employeeNo : '',
-        dept: t.department,
-        department: t.department,
+        dept: cleanListDept,
+        department: cleanListDept,
         deptId: t.deptId,
         deptCode: t.deptCode,
         desig: t.designation,
@@ -595,9 +603,9 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers
     }
     const { fullName, firstName, lastName, employeeNo, department, deptId, deptCode, designation, username, password, email, gender, specials } = req.body;
 
-    if (!fullName || !username || !password) {
+    if (!fullName || !username || !password || !email) {
       return res.status(400).json({
-        error: 'fullName, username, password required'
+        error: 'fullName, email, username, password required'
       });
     }
     const cleanFullName = sanitizeFullName(fullName);
@@ -651,7 +659,10 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers
     }
 
     let finalDeptId = req.body.deptId || deptId;
-    let finalDept = department || req.body.department || '';
+    if (!finalDeptId) {
+      return res.status(400).json({ error: 'Department must be selected' });
+    }
+    let finalDept = cleanDeptText(department || req.body.department || '');
     let finalDeptCode = deptCode || req.body.deptCode || '';
     if ((!finalDept || !finalDeptCode) && finalDeptId) {
       const dDoc = await M.Department.findById(finalDeptId).lean();
@@ -755,9 +766,16 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
       if (lastName !== undefined) teacher.lastName = sanitizeFullName(lastName);
     }
     if (empId !== undefined) teacher.employeeNo = empId;
-    if (dept !== undefined) teacher.department = dept;
+    if (dept !== undefined) teacher.department = cleanDeptText(dept);
     if (deptId !== undefined) teacher.deptId = deptId || null;
     if (deptCode !== undefined) teacher.deptCode = deptCode || '';
+    if ((dept !== undefined || deptId !== undefined) && !teacher.department && teacher.deptId) {
+      const dDoc = await M.Department.findById(teacher.deptId).lean();
+      if (dDoc) {
+        teacher.department = dDoc.name || '';
+        if (!teacher.deptCode) teacher.deptCode = dDoc.code || dDoc.threeLetterCode || '';
+      }
+    }
     if (desig !== undefined) teacher.designation = desig;
     if (email !== undefined) teacher.email = (email || '').replace(/\s+/g, '').toLowerCase();
     if (req.body.joiningDate !== undefined) teacher.joiningDate = req.body.joiningDate ? new Date(req.body.joiningDate) : null;
@@ -844,6 +862,7 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
     let shadowUser = await M.User.findOne({ username: oldUsername, role: 'teacher' });
     let effectiveStatus = status || (active !== undefined ? (active ? 'active' : 'inactive') : null);
     if (shadowUser) {
+      const prevShadowStatus = shadowUser.status;
       if (username && teacher.username !== shadowUser.username) {
         const shadowClash = await M.User.findOne({ username: teacher.username, _id: { $ne: shadowUser._id } });
         if (shadowClash) {
@@ -855,6 +874,13 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
       if (status) shadowUser.status = status;
       effectiveStatus = shadowUser.status;
       await shadowUser.save();
+      if (prevShadowStatus !== effectiveStatus) {
+        if (prevShadowStatus !== 'active' && effectiveStatus === 'active') {
+          await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
+        } else if (prevShadowStatus === 'active' && effectiveStatus !== 'active') {
+          await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -1)).catch(() => {});
+        }
+      }
     }
 
     if (teacher.trackId) {
@@ -940,9 +966,17 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'tea
       snapshot, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
     });
     
-    await M.Teacher.findByIdAndDelete(teacher._id);
-    await countService.modifyCount('teachers', -1).catch(() => {});
-    await countService.modifyCount('activeTeachers', -1).catch(() => {});
+    const shadowUser = teacher.username
+      ? await M.User.findOne({ username: teacher.username, role: 'teacher' }).select('status').lean().catch(() => null)
+      : null;
+
+    const deletedTeacher = await M.Teacher.findByIdAndDelete(teacher._id);
+    if (deletedTeacher !== null) {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('teachers', -1)).catch(() => {});
+      if (!shadowUser || shadowUser.status === 'active') {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -1)).catch(() => {});
+      }
+    }
     
     // Also delete shadow user & terminate active sessions
     await M.User.deleteOne({ username: teacher.username, role: 'teacher' });

@@ -178,7 +178,14 @@ function applyTriStateUI(key, mode) {
 // Baseline Snapshot Store for Accurate Dirty Tracking
 var BASELINE_SNAPSHOT = window.BASELINE_SNAPSHOT || {};
 window.BASELINE_SNAPSHOT = BASELINE_SNAPSHOT;
-var ALL_SETTING_CARDS = ['institution', 'pages', 'attendance', 'teachers', 'models', 'security', 'device', 'trust', 'academic', 'broadcast', 'advanced'];
+var ALL_SETTING_CARDS = ['institution', 'pages', 'attendance', 'teachers', 'models', 'security', 'device', 'trust', 'academic', 'broadcast', 'advanced', 'driveSync', 'mailer'];
+
+function parseIntSafe(id, fallback) {
+  var el = document.getElementById(id);
+  if (!el || el.value === '' || el.value === null || el.value === undefined) return fallback;
+  var parsed = parseInt(el.value, 10);
+  return Number.isNaN(parsed) ? fallback : parsed;
+}
 
 function getCardValues(cardKey) {
   if (cardKey === 'institution') {
@@ -266,33 +273,33 @@ function getCardValues(cardKey) {
       requireStrongPassword: document.getElementById('sec-strongpw') ? document.getElementById('sec-strongpw').checked : true,
       sessionTimeout: document.getElementById('sec-timeout') ? document.getElementById('sec-timeout').checked : true,
       allowSubAdminLogs: document.getElementById('sec-subadmin-logs') ? document.getElementById('sec-subadmin-logs').checked : false,
-      sessionTimeoutMins: parseInt(document.getElementById('sec-timeout-mins')?.value, 10) || 10,
-      teacherInactivityMins: parseInt(document.getElementById('sec-teacher-inactivity')?.value, 10) || 10,
-      maxSessionLifetimeHours: parseInt(document.getElementById('sec-max-session-hours')?.value, 10) || 24,
-      studentDeviceSessionLifetimeDays: parseInt(document.getElementById('sec-student-device-days')?.value, 10) || 15,
-      maxLoginAttempts: parseInt(document.getElementById('sec-maxlogin')?.value, 10) || 3,
-      lockoutDurationMins: parseInt(document.getElementById('sec-lockout-mins')?.value, 10) || 15,
-      logRetentionDays: parseInt(document.getElementById('sec-log-retention')?.value, 10) || 0,
+      sessionTimeoutMins: parseIntSafe('sec-timeout-mins', 10),
+      teacherInactivityMins: parseIntSafe('sec-teacher-inactivity', 10),
+      maxSessionLifetimeHours: parseIntSafe('sec-max-session-hours', 24),
+      studentDeviceSessionLifetimeDays: parseIntSafe('sec-student-device-days', 15),
+      maxLoginAttempts: parseIntSafe('sec-maxlogin', 3),
+      lockoutDurationMins: parseIntSafe('sec-lockout-mins', 15),
+      logRetentionDays: parseIntSafe('sec-log-retention', 0),
       loginLocationRequired: document.getElementById('sec-loc-required') ? document.getElementById('sec-loc-required').checked : true,
       loginLocationAccuracyCheck: document.getElementById('sec-loc-acc-check') ? document.getElementById('sec-loc-acc-check').checked : true,
-      loginLocationMaxAccuracyM: document.getElementById('sec-loc-max-acc')?.value !== '' ? (parseInt(document.getElementById('sec-loc-max-acc')?.value, 10) ?? 2000) : 2000,
-      loginLocationMaxAgeSec: parseInt(document.getElementById('sec-loc-max-age')?.value, 10) || 300,
+      loginLocationMaxAccuracyM: parseIntSafe('sec-loc-max-acc', 2000),
+      loginLocationMaxAgeSec: parseIntSafe('sec-loc-max-age', 300),
       sudoMfaRequired: document.getElementById('sec-sudo-mfa') ? document.getElementById('sec-sudo-mfa').checked : false,
       sudoNotifyOnLogin: document.getElementById('sec-sudo-notify') ? document.getElementById('sec-sudo-notify').checked : true,
       sudoAllowedIps: (document.getElementById('sec-sudo-ips')?.value || '').trim(),
-      sudoSessionTimeoutMins: parseInt(document.getElementById('sec-sudo-timeout')?.value, 10) || 30,
-      sudoMaxSessionLifetimeHours: parseInt(document.getElementById('sec-sudo-lifetime')?.value, 10) || 24,
-      sudoForcePasswordChangeDays: parseInt(document.getElementById('sec-sudo-pw-days')?.value, 10) || 90
+      sudoSessionTimeoutMins: parseIntSafe('sec-sudo-timeout', 30),
+      sudoMaxSessionLifetimeHours: parseIntSafe('sec-sudo-lifetime', 24),
+      sudoForcePasswordChangeDays: parseIntSafe('sec-sudo-pw-days', 90)
     };
   } else if (cardKey === 'device') {
     return {
       requireRegisteredDevice: document.getElementById('dev-req-bound') ? document.getElementById('dev-req-bound').checked : true,
-      studentSessionDays: parseInt(document.getElementById('dev-session-days')?.value, 10) || 15,
-      credentialTtlMin: parseInt(document.getElementById('dev-cred-ttl')?.value, 10) || 10,
-      credentialMaxAttempts: parseInt(document.getElementById('dev-cred-attempts')?.value, 10) || 5,
-      verifyCodeTtlMin: parseInt(document.getElementById('dev-code-ttl')?.value, 10) || 5,
-      verifyCodeMaxAttempts: parseInt(document.getElementById('dev-code-attempts')?.value, 10) || 3,
-      replacementRequestsPerDay: parseInt(document.getElementById('dev-rep-limit')?.value, 10) || 3
+      studentSessionDays: parseIntSafe('dev-session-days', 15),
+      credentialTtlMin: parseIntSafe('dev-cred-ttl', 10),
+      credentialMaxAttempts: parseIntSafe('dev-cred-attempts', 5),
+      verifyCodeTtlMin: parseIntSafe('dev-code-ttl', 5),
+      verifyCodeMaxAttempts: parseIntSafe('dev-code-attempts', 3),
+      replacementRequestsPerDay: parseIntSafe('dev-rep-limit', 3)
     };
   } else if (cardKey === 'trust') {
     return {
@@ -342,8 +349,8 @@ function getCardValues(cardKey) {
     };
   } else if (cardKey === 'broadcast') {
     return {
-      defaultPopupDurationSec: parseInt(document.getElementById('bcast-duration')?.value, 10) || 10,
-      autoExpireHours: parseInt(document.getElementById('bcast-expire')?.value, 10) || 24,
+      defaultPopupDurationSec: parseIntSafe('bcast-duration', 10),
+      autoExpireHours: parseIntSafe('bcast-expire', 24),
       allowTeacherBroadcasts: document.getElementById('bcast-teacher-allow') ? document.getElementById('bcast-teacher-allow').checked : false,
     };
   } else if (cardKey === 'advanced') {
@@ -351,7 +358,7 @@ function getCardValues(cardKey) {
       debugMode: document.getElementById('adv-debug') ? document.getElementById('adv-debug').checked : false,
       multiAdminSession: document.getElementById('adv-multisess') ? document.getElementById('adv-multisess').checked : true,
       autoSeedDemoData: document.getElementById('adv-seed') ? document.getElementById('adv-seed').checked : false,
-      errorsCount: parseInt(document.getElementById('adv-errors-count')?.value, 10) || 20,
+      errorsCount: parseIntSafe('adv-errors-count', 20),
     };
   } else if (cardKey === 'driveSync') {
     return {
@@ -360,7 +367,7 @@ function getCardValues(cardKey) {
       backupFolderId: (document.getElementById('drive-folder-id')?.value || '').trim(),
       syncAttendanceReports: document.getElementById('drive-sync-att') ? document.getElementById('drive-sync-att').checked : true,
       syncSystemBackups: document.getElementById('drive-sync-backups') ? document.getElementById('drive-sync-backups').checked : true,
-      retentionDays: parseInt(document.getElementById('drive-retention')?.value, 10) || 30,
+      retentionDays: parseIntSafe('drive-retention', 30),
       serviceAccountEmail: (document.getElementById('drive-sa-email')?.value || '').trim(),
     };
   } else if (cardKey === 'mailer') {
@@ -370,7 +377,7 @@ function getCardValues(cardKey) {
       fromName: (document.getElementById('mail-from-name')?.value || '').trim(),
       fromEmail: (document.getElementById('mail-from-email')?.value || '').trim(),
       smtpHost: (document.getElementById('mail-smtp-host')?.value || '').trim(),
-      smtpPort: parseInt(document.getElementById('mail-smtp-port')?.value, 10) || 587,
+      smtpPort: parseIntSafe('mail-smtp-port', 587),
       smtpSecure: document.getElementById('mail-smtp-secure') ? document.getElementById('mail-smtp-secure').checked : false,
       smtpUser: (document.getElementById('mail-smtp-user')?.value || '').trim(),
       smtpPass: (document.getElementById('mail-smtp-pass')?.value || '').trim(),
@@ -629,28 +636,29 @@ function loadAllSettings() {
       setVal('drive-schedule', drive.backupSchedule || 'daily');
       setVal('drive-folder-id', drive.backupFolderId || '');
       setChk('drive-sync-att', drive.syncAttendanceReports !== false);
-      setChk('drive-sync-backups', drive.syncSystemBackups !== false);
-      setVal('drive-retention', drive.retentionDays !== undefined ? drive.retentionDays : 30);
+      setChk('drive-sync-backups', drive.syncSystemBackups !== undefined ? drive.syncSystemBackups !== false : drive.autoBackupSync !== false);
+      setVal('drive-retention', drive.retentionDays !== undefined ? drive.retentionDays : (drive.retainCloudDays !== undefined ? drive.retainCloudDays : 30));
       setVal('drive-sa-email', drive.serviceAccountEmail || '');
 
       // Mail Notifications
       var mail = data.mailer || {};
       setChk('mail-enabled', !!mail.enabled);
-      setVal('mail-provider', mail.provider || 'smtp');
-      setVal('mail-from-name', mail.fromName || '');
-      setVal('mail-from-email', mail.fromEmail || '');
+      setVal('mail-provider', mail.provider || 'gmail_api');
+      setVal('mail-from-name', mail.fromName !== undefined ? mail.fromName : (mail.senderName || ''));
+      setVal('mail-from-email', mail.fromEmail !== undefined ? mail.fromEmail : (mail.senderEmail || ''));
       setVal('mail-smtp-host', mail.smtpHost || '');
       setVal('mail-smtp-port', mail.smtpPort !== undefined ? mail.smtpPort : 587);
       setChk('mail-smtp-secure', !!mail.smtpSecure);
       setVal('mail-smtp-user', mail.smtpUser || '');
       setVal('mail-smtp-pass', mail.smtpPass || '');
-      setChk('mail-notify-absence', mail.notifyOnAbsence !== false);
-      setChk('mail-notify-leave', mail.notifyOnLeaveStatus !== false);
-      setChk('mail-notify-sudo', mail.notifyOnSudoLogin !== false);
+      setChk('mail-notify-absence', mail.notifyOnAbsence !== undefined ? !!mail.notifyOnAbsence : (mail.notifyDefaulterAlerts !== false));
+      setChk('mail-notify-leave', mail.notifyOnLeaveStatus !== undefined ? !!mail.notifyOnLeaveStatus : (mail.notifyLeaveStatus !== false));
+      setChk('mail-notify-sudo', mail.notifyOnSudoLogin !== undefined ? !!mail.notifyOnSudoLogin : (mail.notifySecurityAlerts !== false));
 
       recordBaselineSnapshot();
       setSettingStatus('saved', 'Saved');
       checkDirtyState();
+      syncPublishedPagesState(data.pages || SETTINGS_STATE.pages);
     })
     .catch(function (err) {
       setSettingStatus('error', 'Error');
@@ -777,6 +785,7 @@ function restoreCardValues(cardKey, snapshot) {
     setChk('mod-addstud', d.modelAddStudent !== false);
     setChk('mod-export', d.modelExportSheet !== false);
     setChk('mod-delpass', d.moduleDelUseAdminPass !== false);
+    setChk('mod-hodapproval', d.requireHodApproval !== false);
     setChk('mod-smartboards', d.modelSmartBoards !== false);
     setChk('mod-blend-subjects', d.modelBlendSubjects === true);
     setChk('mod-student-leave', d.modelStudentLeave !== false);
@@ -788,6 +797,9 @@ function restoreCardValues(cardKey, snapshot) {
     setChk('sec-timeout', d.sessionTimeout !== false);
     setChk('sec-subadmin-logs', !!d.allowSubAdminLogs);
     setVal('sec-timeout-mins', d.sessionTimeoutMins !== undefined ? d.sessionTimeoutMins : 10);
+    setVal('sec-teacher-inactivity', d.teacherInactivityMins !== undefined ? d.teacherInactivityMins : 10);
+    setVal('sec-max-session-hours', d.maxSessionLifetimeHours !== undefined ? d.maxSessionLifetimeHours : 24);
+    setVal('sec-student-device-days', d.studentDeviceSessionLifetimeDays !== undefined ? d.studentDeviceSessionLifetimeDays : 15);
     setVal('sec-maxlogin', d.maxLoginAttempts || 3);
     setVal('sec-lockout-mins', d.lockoutDurationMins || 15);
     setVal('sec-log-retention', d.logRetentionDays || 0);
@@ -864,22 +876,22 @@ function restoreCardValues(cardKey, snapshot) {
     setVal('drive-schedule', d.backupSchedule || 'daily');
     setVal('drive-folder-id', d.backupFolderId || '');
     setChk('drive-sync-att', d.syncAttendanceReports !== false);
-    setChk('drive-sync-backups', d.syncSystemBackups !== false);
-    setVal('drive-retention', d.retentionDays !== undefined ? d.retentionDays : 30);
+    setChk('drive-sync-backups', d.syncSystemBackups !== undefined ? d.syncSystemBackups !== false : d.autoBackupSync !== false);
+    setVal('drive-retention', d.retentionDays !== undefined ? d.retentionDays : (d.retainCloudDays !== undefined ? d.retainCloudDays : 30));
     setVal('drive-sa-email', d.serviceAccountEmail || '');
   } else if (cardKey === 'mailer') {
     setChk('mail-enabled', !!d.enabled);
-    setVal('mail-provider', d.provider || 'smtp');
-    setVal('mail-from-name', d.fromName || '');
-    setVal('mail-from-email', d.fromEmail || '');
+    setVal('mail-provider', d.provider || 'gmail_api');
+    setVal('mail-from-name', d.fromName !== undefined ? d.fromName : (d.senderName || ''));
+    setVal('mail-from-email', d.fromEmail !== undefined ? d.fromEmail : (d.senderEmail || ''));
     setVal('mail-smtp-host', d.smtpHost || '');
     setVal('mail-smtp-port', d.smtpPort !== undefined ? d.smtpPort : 587);
     setChk('mail-smtp-secure', !!d.smtpSecure);
     setVal('mail-smtp-user', d.smtpUser || '');
     setVal('mail-smtp-pass', d.smtpPass || '');
-    setChk('mail-notify-absence', d.notifyOnAbsence !== false);
-    setChk('mail-notify-leave', d.notifyOnLeaveStatus !== false);
-    setChk('mail-notify-sudo', d.notifyOnSudoLogin !== false);
+    setChk('mail-notify-absence', d.notifyOnAbsence !== undefined ? !!d.notifyOnAbsence : (d.notifyDefaulterAlerts !== false));
+    setChk('mail-notify-leave', d.notifyOnLeaveStatus !== undefined ? !!d.notifyOnLeaveStatus : (d.notifyLeaveStatus !== false));
+    setChk('mail-notify-sudo', d.notifyOnSudoLogin !== undefined ? !!d.notifyOnSudoLogin : (d.notifySecurityAlerts !== false));
   }
 }
 window.restoreCardValues = restoreCardValues;
@@ -932,6 +944,16 @@ function triggerAutoSaveForCard(cardKey, fieldName) {
 }
 window.triggerAutoSaveForCard = triggerAutoSaveForCard;
 
+function syncPublishedPagesState(pagesPayload) {
+  if (!pagesPayload) return;
+  window._pubSettings = Object.assign({}, window._pubSettings || {}, {
+    pages: Object.assign({}, (window._pubSettings && window._pubSettings.pages) || {}, pagesPayload)
+  });
+  if (window.Guard && typeof window.Guard.applyHiddenPagePolicies === 'function') {
+    window.Guard.applyHiddenPagePolicies(window._pubSettings);
+  }
+}
+
 function commitAutoSave() {
   if (pendingAutoSaveCards.size === 0) {
     setSettingStatus('saved', 'Saved');
@@ -948,6 +970,7 @@ function commitAutoSave() {
     return apiCall('PUT', '/settings/' + c, { value: payload })
       .then(function (res) {
         if (res && res.error) throw new Error(res.error);
+        if (c === 'pages') syncPublishedPagesState(payload);
         recordBaselineSnapshot(c);
         return true;
       });
@@ -1021,6 +1044,7 @@ function saveCard(cardKey, opts) {
         } catch(e) {}
       }
       try {
+        if (cardKey === 'pages') syncPublishedPagesState(payload);
         recordBaselineSnapshot(cardKey);
         checkDirtyState();
       } catch (snapErr) {
@@ -1358,12 +1382,15 @@ function changeAdminPassword() {
 
 // Factory Reset
 function openResetModal() {
-  document.getElementById('reset-admin-pw').value = '';
-  document.getElementById('reset-modal').classList.add('open');
+  var pw = document.getElementById('reset-admin-pw');
+  if (pw) pw.value = '';
+  if (typeof openModal === 'function') openModal('reset-modal');
+  else document.getElementById('reset-modal').classList.add('open');
 }
 
 function closeResetModal() {
-  document.getElementById('reset-modal').classList.remove('open');
+  if (typeof closeModal === 'function') closeModal('reset-modal');
+  else document.getElementById('reset-modal').classList.remove('open');
 }
 
 function executeResetSettings() {
@@ -2349,6 +2376,67 @@ var KEY_EXPLANATIONS = {
     "desc": "Sends high-priority security alert emails when Sudo account signs in.",
     "trueEffect": "Immediately dispatches email security notice with client IP, timestamp, and device fingerprint.",
     "falseEffect": "Suppresses email alerts on Sudo login."
+  },
+  "provider": {
+    "type": "string",
+    "name": "Mail Delivery Provider",
+    "desc": "Selects the outgoing email transport mechanism used for institutional alerts and credentials.",
+    "neutral": "Supports Gmail API OAuth2, Standard SMTP, Gmail Workspace, SendGrid, Amazon SES, or simulated mode."
+  },
+  "fromName": {
+    "type": "string",
+    "name": "Sender Display Name",
+    "desc": "Human-readable sender label shown in recipient inboxes alongside the sender address.",
+    "neutral": "Used as the formatted From display name in outbound emails."
+  },
+  "fromEmail": {
+    "type": "string",
+    "name": "Sender Email Address",
+    "desc": "Default institutional From address stamped on outgoing notifications.",
+    "neutral": "Must match an authorized sender or verified domain for your mail provider."
+  },
+  "smtpHost": {
+    "type": "string",
+    "name": "SMTP Host Server",
+    "desc": "Hostname of the outgoing SMTP relay server (e.g. smtp.gmail.com).",
+    "neutral": "Required when delivering mail over Standard SMTP."
+  },
+  "smtpPort": {
+    "type": "number",
+    "name": "SMTP Port",
+    "desc": "TCP port used for SMTP connections (typically 587 for STARTTLS or 465 for SSL/TLS).",
+    "neutral": "Valid TCP port range: 1 to 65535."
+  },
+  "smtpUser": {
+    "type": "string",
+    "name": "SMTP Username",
+    "desc": "Account username or email used to authenticate against the SMTP server.",
+    "neutral": "Used during SMTP AUTH handshake."
+  },
+  "smtpPass": {
+    "type": "string",
+    "name": "SMTP Password / App Password",
+    "desc": "Credential or app-specific password used to authenticate SMTP delivery.",
+    "neutral": "Stored restricted to settings administrators."
+  },
+  "smtpSecure": {
+    "type": "boolean",
+    "name": "SMTP SSL/TLS Direct Mode",
+    "desc": "Controls whether immediate TLS wrapping is negotiated upon socket connect (port 465 vs STARTTLS on 587).",
+    "trueEffect": "Forces implicit SSL/TLS connection (port 465).",
+    "falseEffect": "Uses standard STARTTLS upgrade where supported (port 587)."
+  },
+  "retentionDays": {
+    "type": "number",
+    "name": "Cloud Retention Period (Days)",
+    "desc": "Number of days historical backups are retained in Google Drive before cleanup.",
+    "neutral": "Valid retention range: 1 to 3650 days."
+  },
+  "serviceAccountEmail": {
+    "type": "string",
+    "name": "Google Service Account Email",
+    "desc": "Service account address granted Editor access to the institutional Drive backup folder.",
+    "neutral": "Optional contact/identifier for automated Drive backup credentials."
   }
 };
 

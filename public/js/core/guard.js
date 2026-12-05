@@ -42,6 +42,69 @@
     'maintenance': 'maintenance'
   };
 
+  var PORTAL_SETTING_BY_PAGE = {
+    student: 'pageStudents',
+    students: 'pageStudents',
+    teacher: 'pageTeachers',
+    teachers: 'pageTeachers',
+    controller: 'pageController',
+    hod: 'pageController',
+    rooms: 'pageRooms',
+    manage: 'pageManage',
+    bulk: 'pageBulk',
+    timetable: 'pageTimeTable',
+    tt: 'pageTimeTable',
+    selector: 'pageSelector',
+    home: 'pageSelector',
+    hostel: 'pageHostel',
+    trust: 'pageTrust',
+    export: 'pageExport',
+    control: 'pageControl',
+    logs: 'pageLogs'
+  };
+
+  var SUBADMIN_MODULE_SETTING_MAP = {
+    controlPage: 'pageControl',
+    timetablePage: 'pageTimeTable',
+    managePage: 'pageManage',
+    bulkPage: 'pageBulk'
+  };
+
+  function isSettingStateHidden(pagesMap, settingKey) {
+    if (!pagesMap || !settingKey) return false;
+    var val = pagesMap[settingKey];
+    return val === false || String(val || '').toLowerCase() === 'hidden';
+  }
+
+  function extractSettingKeyFromUrl(urlStr) {
+    if (!urlStr || typeof urlStr !== 'string') return null;
+    var trimmed = urlStr.trim();
+    var m = trimmed.match(/^(?:https?:\/\/[^\/]+)?\/?(selector|home|student|teacher|controller|hod|rooms|manage|bulk|timetable|hostel|export|control|logs)(?:\.html)?(?:[\/?#]|$)/i);
+    if (!m) return null;
+    return PORTAL_SETTING_BY_PAGE[m[1].toLowerCase()] || null;
+  }
+
+  function extractSettingKeyFromOnclick(onclickStr) {
+    if (!onclickStr || typeof onclickStr !== 'string') return null;
+    if (/\bnav\(\s*['"]trust['"]\s*\)/.test(onclickStr)) return 'pageTrust';
+    var urlMatch = onclickStr.match(/(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/) ||
+                   onclickStr.match(/window\.open\(\s*['"]([^'"]+)['"]/);
+    return urlMatch ? extractSettingKeyFromUrl(urlMatch[1]) : null;
+  }
+
+  function setGuardElementHidden(el, hidden) {
+    if (!el) return;
+    if (hidden) {
+      el.setAttribute('data-guard-hidden', '1');
+      el.hidden = true;
+      el.style.setProperty('display', 'none', 'important');
+    } else if (el.hasAttribute('data-guard-hidden')) {
+      el.removeAttribute('data-guard-hidden');
+      el.hidden = false;
+      el.style.removeProperty('display');
+    }
+  }
+
   var ALLOWED_PAGES_LIST = [
     'admin',
     'manage',
@@ -88,10 +151,73 @@
 
   function isForcedPasswordChangeEnabled(data) {
     var pub = window._pubSettings || window._publicSettings || {};
-    if (pub.isDev || (pub.security && pub.security.isDev)) return false;
     if (pub.security && pub.security.forcePasswordChange === false) return false;
     if (data && data.security && data.security.forcePasswordChange === false) return false;
     return true;
+  }
+
+  function redirectToPasswordChange(data) {
+    if (!isForcedPasswordChangeEnabled(data)) {
+      try { sessionStorage.removeItem('eams_mustChangePw'); } catch (_) {}
+      return false;
+    }
+    if (window.__musterPwChangeRedirecting) return true;
+    window.__musterPwChangeRedirecting = true;
+
+    var activeToken = '';
+    try { activeToken = sessionStorage.getItem('eams_token') || ''; } catch (_) {}
+
+    try {
+      if (data && data.pwChangeToken) {
+        sessionStorage.setItem('eams_pw_change_token', data.pwChangeToken);
+      }
+      if (data && data.user) {
+        sessionStorage.setItem('eams_pw_change_user', JSON.stringify(data.user));
+      }
+      sessionStorage.removeItem('eams_token');
+      sessionStorage.removeItem('eams_user');
+      sessionStorage.removeItem('eams_access');
+      sessionStorage.removeItem('eams_mustChangePw');
+    } catch (_) {}
+
+    if (activeToken) {
+      try {
+        fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + activeToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ method: 'auto' }),
+          keepalive: true
+        }).catch(function () {});
+      } catch (_) {}
+    }
+
+    window.location.replace('/index.html?action=change-password');
+    return true;
+  }
+
+  function triggerForcePwModal(data) {
+    if (typeof window.showForcePwModal === 'function') {
+      window.showForcePwModal(data);
+      return;
+    }
+    if (!window.__musterForcePwPromise) {
+      window.__musterForcePwPromise = new Promise(function (resolve) {
+        var s = document.createElement('script');
+        s.src = '/js/core/forceChangePw.js';
+        s.async = true;
+        s.onload = function () { resolve(true); };
+        s.onerror = function () {
+          window.__musterForcePwPromise = null;
+          resolve(false);
+        };
+        (document.head || document.documentElement).appendChild(s);
+      });
+    }
+    window.__musterForcePwPromise.then(function () {
+      if (typeof window.showForcePwModal === 'function') {
+        window.showForcePwModal(data);
+      }
+    });
   }
 
   function showNotificationToast(msg, type) {
@@ -117,6 +243,9 @@
   }
 
   function handleAuthFailure(reason) {
+    if (typeof window !== 'undefined' && window.__musterPwChangeRedirecting) {
+      return;
+    }
     if (typeof window.doLogout === 'function') {
       window.doLogout(reason || 'timeout');
       return;
@@ -132,6 +261,188 @@
     _readyCallbacks: [],
     _lastPingAt: 0,
     _pingTimer: null,
+    publicSettings: null,
+    redirectToPasswordChange: redirectToPasswordChange,
+
+    isPageHidden: function (settingKey, pubOverride) {
+      var pub = pubOverride || this.publicSettings || window._pubSettings;
+      if (!pub || !pub.pages || !settingKey) return false;
+      return isSettingStateHidden(pub.pages, settingKey);
+    },
+
+    fetchPublicSettings: function () {
+      var self = this;
+      return fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (pub) {
+          if (pub) {
+            self.publicSettings = pub;
+            window._pubSettings = pub;
+          }
+          return pub || null;
+        })
+        .catch(function () {
+          return self.publicSettings || window._pubSettings || null;
+        });
+    },
+
+    resolveSafeRedirectUrl: function (rawTarget, accessData, pubOverride) {
+      var pub = pubOverride || this.publicSettings || window._pubSettings || {};
+      var pagesMap = pub.pages || {};
+      var data = accessData || this.access || {};
+      var flags = data.flags || {};
+      var user = {};
+      try { user = JSON.parse(sessionStorage.getItem('eams_user') || '{}'); } catch (_) {}
+
+      var isStudentRole = Boolean(
+        data.accessRole === 'student' ||
+        data.kind === 'student' ||
+        (data.access && data.access.kind === 'student') ||
+        (data.user && data.user.role === 'student') ||
+        user.role === 'student'
+      );
+      var isAnyAdmin = Boolean(
+        flags.isSudo || flags.isSuper || flags.isSub || flags.isAdmin ||
+        data.isSuperAdmin || data.isSubAdmin ||
+        user.isAdmin || user.isSuperAdmin || user.role === 'admin' || user.role === 'sudo'
+      );
+
+      var candidate = rawTarget ? (window.MusterRoute ? window.MusterRoute.toAddress(rawTarget) : rawTarget) : null;
+      if (candidate) {
+        var candidateKey = extractSettingKeyFromUrl(candidate);
+        if (!candidateKey || !isSettingStateHidden(pagesMap, candidateKey)) {
+          return candidate;
+        }
+      }
+
+      if (isStudentRole) {
+        return isSettingStateHidden(pagesMap, 'pageStudents') ? '/index.html' : '/student';
+      }
+      if (isAnyAdmin) {
+        return '/admin';
+      }
+      var landing = data.landing ? (window.MusterRoute ? window.MusterRoute.toAddress(data.landing) : data.landing) : '';
+      var landingKey = extractSettingKeyFromUrl(landing);
+      if (landing && (!landingKey || !isSettingStateHidden(pagesMap, landingKey))) {
+        return landing;
+      }
+      if (!isSettingStateHidden(pagesMap, 'pageTeachers')) {
+        return '/teacher';
+      }
+      return '/index.html';
+    },
+
+    enforceCurrentPageNotHidden: function (accessData, pubOverride) {
+      var pub = pubOverride || this.publicSettings || window._pubSettings;
+      if (!pub || !pub.pages) return false;
+      var pageKey = getCurrentPageKey();
+      var settingKey = PORTAL_SETTING_BY_PAGE[pageKey];
+      if (!settingKey || !isSettingStateHidden(pub.pages, settingKey)) return false;
+
+      var target = this.resolveSafeRedirectUrl(null, accessData, pub);
+      var targetKey = extractSettingKeyFromUrl(target);
+      if (targetKey && targetKey === settingKey) {
+        target = '/index.html';
+      }
+      try {
+        sessionStorage.setItem('eams_flash_toast', JSON.stringify({
+          msg: 'This portal is currently hidden in System Settings.',
+          type: 'warn'
+        }));
+      } catch (_) {}
+      window.location.replace(target);
+      return true;
+    },
+
+    applyHiddenPagePolicies: function (pubOverride) {
+      var pub = pubOverride || this.publicSettings || window._pubSettings;
+      if (!pub || !pub.pages) return;
+      if (pubOverride && pubOverride.pages) {
+        this.publicSettings = pubOverride;
+        window._pubSettings = pubOverride;
+      }
+      var pagesMap = pub.pages;
+      var currentPage = getCurrentPageKey();
+
+      document.querySelectorAll('a[href]:not([data-msb="home"])').forEach(function (el) {
+        var key = extractSettingKeyFromUrl(el.getAttribute('href'));
+        if (!key) return;
+        var hidden = isSettingStateHidden(pagesMap, key);
+        setGuardElementHidden(el, hidden);
+        if (key === 'pageManage' && el.parentElement && el.parentElement.classList.contains('field-hint')) {
+          setGuardElementHidden(el.parentElement, hidden);
+        }
+      });
+
+      document.querySelectorAll('[onclick]').forEach(function (el) {
+        var key = extractSettingKeyFromOnclick(el.getAttribute('onclick'));
+        if (key) {
+          setGuardElementHidden(el, isSettingStateHidden(pagesMap, key));
+        }
+      });
+
+      document.querySelectorAll('[data-page="trust"]').forEach(function (el) {
+        setGuardElementHidden(el, isSettingStateHidden(pagesMap, 'pageTrust'));
+      });
+      if (currentPage === 'export') {
+        document.querySelectorAll('[data-page="tt"]').forEach(function (el) {
+          setGuardElementHidden(el, isSettingStateHidden(pagesMap, 'pageTimeTable'));
+        });
+      }
+      if (currentPage === 'controller' || currentPage === 'hod') {
+        document.querySelectorAll('[data-page="timetable"]').forEach(function (el) {
+          setGuardElementHidden(el, isSettingStateHidden(pagesMap, 'pageTimeTable'));
+        });
+      }
+
+      var explicitMap = [
+        ['#admin-hub-back-btn', 'pageSelector'],
+        ['#rtab-btn-wardens', 'pageHostel'],
+        ['#role-sec-wardens', 'pageHostel'],
+        ['.stat-card[onclick*="Hostel"]', 'pageHostel'],
+        ['#dpriv-bulk-wrap', 'pageBulk'],
+        ['#cd-room-board-btn', 'pageRooms'],
+        ['#st-trust-chip', 'pageTrust'],
+        ['#st-trust-lock-banner', 'pageTrust'],
+        ['#sn-device-verify', 'pageTrust'],
+        ['#appr-tab-devices', 'pageTrust'],
+        ['#sn-tt', 'pageTimeTable'],
+        ['#sn-tt-verify', 'pageTimeTable'],
+        ['#btn-coord-edit-tt', 'pageTimeTable'],
+        ['#appr-tab-timetable', 'pageTimeTable'],
+        ['#sn-controller', 'pageController'],
+        ['#role-tab-controller', 'pageController'],
+        ['#controller-btn', 'pageController']
+      ];
+      explicitMap.forEach(function (pair) {
+        document.querySelectorAll(pair[0]).forEach(function (el) {
+          if (isSettingStateHidden(pagesMap, pair[1])) {
+            setGuardElementHidden(el, true);
+          } else if (el.hasAttribute('data-guard-hidden')) {
+            setGuardElementHidden(el, false);
+          }
+        });
+      });
+
+      document.querySelectorAll('.subadmin-module-chk').forEach(function (chk) {
+        var sKey = SUBADMIN_MODULE_SETTING_MAP[chk.value];
+        if (!sKey) return;
+        var hidden = isSettingStateHidden(pagesMap, sKey);
+        var lbl = chk.closest('label');
+        if (hidden) {
+          chk.checked = false;
+          chk.disabled = true;
+          setGuardElementHidden(lbl, true);
+        } else if (lbl && lbl.hasAttribute('data-guard-hidden')) {
+          chk.disabled = false;
+          setGuardElementHidden(lbl, false);
+        }
+      });
+
+      if (window.MusterSidebar && typeof window.MusterSidebar.sync === 'function') {
+        window.MusterSidebar.sync();
+      }
+    },
 
     onReady: function (cb) {
       if (typeof cb !== 'function') return;
@@ -341,7 +652,7 @@
         return Promise.reject(new Error('No token'));
       }
 
-      return fetch('/api/auth/access', {
+      var accessPromise = fetch('/api/auth/access', {
         method: 'GET',
         headers: {
           'Authorization': 'Bearer ' + token,
@@ -356,16 +667,8 @@
         if (res.status === 403) {
           return res.json().then(function (data) {
             if (data && (data.code === 'PASSWORD_CHANGE_REQUIRED' || data.mustChangePassword)) {
-              if (isForcedPasswordChangeEnabled(data)) {
-                try { sessionStorage.setItem('eams_mustChangePw', '1'); } catch (e) {}
-                if (typeof window.showForcePwModal === 'function') {
-                  window.showForcePwModal();
-                } else if (typeof window.openForceChangePwModal === 'function') {
-                  window.openForceChangePwModal();
-                }
+              if (redirectToPasswordChange(data)) {
                 throw new Error('PASSWORD_CHANGE_REQUIRED');
-              } else {
-                try { sessionStorage.removeItem('eams_mustChangePw'); } catch (_) {}
               }
             }
             throw new Error('Failed to fetch access rights: HTTP 403');
@@ -374,21 +677,29 @@
         if (!res.ok) {
           throw new Error('Failed to fetch access rights');
         }
-        return res.json();
-      })
-      .then(function (data) {
+        return res.json().then(function (data) {
+          if (data && (data.code === 'PASSWORD_CHANGE_REQUIRED' || data.mustChangePassword || (data.user && data.user.mustChangePassword))) {
+            if (redirectToPasswordChange(data)) {
+              throw new Error('PASSWORD_CHANGE_REQUIRED');
+            }
+          }
+          return data;
+        });
+      });
+
+      return Promise.all([accessPromise, self.fetchPublicSettings()])
+      .then(function (results) {
+        var data = results[0];
+        var pub = results[1] || self.publicSettings;
         self.access = data;
         self.currentAccessVersion = data.accessVersion;
         try {
           sessionStorage.setItem('eams_access', JSON.stringify(data));
         } catch (e) {}
 
-        if (data && (data.mustChangePassword || (data.user && data.user.mustChangePassword)) && isForcedPasswordChangeEnabled(data)) {
-          try { sessionStorage.setItem('eams_mustChangePw', '1'); } catch (e) {}
-          if (typeof window.showForcePwModal === 'function') {
-            window.showForcePwModal();
-          } else if (typeof window.openForceChangePwModal === 'function') {
-            window.openForceChangePwModal();
+        if (data && (data.code === 'PASSWORD_CHANGE_REQUIRED' || data.mustChangePassword || (data.user && data.user.mustChangePassword))) {
+          if (redirectToPasswordChange(data)) {
+            return;
           }
         } else {
           try { sessionStorage.removeItem('eams_mustChangePw'); } catch (_) {}
@@ -405,6 +716,9 @@
         } else {
           try { sessionStorage.removeItem('eams_bootstrapPending'); } catch (e) {}
         }
+
+        if (pub) self.applyHiddenPagePolicies(pub);
+        if (self.enforceCurrentPageNotHidden(data, pub)) return;
 
         var isStudentRole = data && (data.accessRole === 'student' || data.kind === 'student' || (data.access && data.access.kind === 'student') || (data.user && data.user.role === 'student'));
         if (isStudentRole && pageKey !== 'student' && pageKey !== 'attendance' && pageKey !== 'index') {
@@ -423,13 +737,14 @@
             msg: "You don't have access to " + pageKey,
             type: 'error'
           }));
-          var fallback = isStudentRole ? '/student' : '/teacher';
-          window.location.replace(window.MusterRoute.toAddress(data.landing || fallback));
+          var safeFallback = self.resolveSafeRedirectUrl(data.landing, data, pub);
+          window.location.replace(safeFallback);
           return;
         }
 
         self.applyTabRestrictions();
         self.applyActionRestrictions();
+        if (pub) self.applyHiddenPagePolicies(pub);
         return data;
       });
     },
@@ -471,7 +786,14 @@
           handleAuthFailure('timeout');
           return null;
         }
-        return res.json();
+        return res.json().then(function (data) {
+          if (data && (data.code === 'PASSWORD_CHANGE_REQUIRED' || data.mustChangePassword || (data.user && data.user.mustChangePassword))) {
+            if (redirectToPasswordChange(data)) {
+              throw new Error('PASSWORD_CHANGE_REQUIRED');
+            }
+          }
+          return data;
+        });
       })
       .then(function (data) {
         if (!data || !data.success) return;
@@ -576,6 +898,9 @@
         // On student and attendance pages, attempt seamless 15-day device session refresh
         if ((pageKey === 'student' || pageKey === 'attendance') && typeof window.DeviceKey === 'object' && typeof window.DeviceKey.trySessionRefresh === 'function') {
           window.DeviceKey.trySessionRefresh().then(function (res) {
+            if (res && (res.requiresPasswordChange || res.code === 'PASSWORD_CHANGE_REQUIRED')) {
+              if (redirectToPasswordChange(res)) return;
+            }
             if (res && res.token) {
               self.init();
             } else {
@@ -597,7 +922,7 @@
       }
 
       // ── Access Check ──
-      fetch('/api/auth/access', {
+      var initAccessPromise = fetch('/api/auth/access', {
         method: 'GET',
         headers: {
           'Authorization': 'Bearer ' + token,
@@ -612,17 +937,8 @@
         if (res.status === 403) {
           return res.json().then(function (data) {
             if (data && (data.code === 'PASSWORD_CHANGE_REQUIRED' || data.mustChangePassword)) {
-              if (isForcedPasswordChangeEnabled(data)) {
-                try { sessionStorage.setItem('eams_mustChangePw', '1'); } catch (e) {}
-                if (typeof window.showForcePwModal === 'function') {
-                  window.showForcePwModal();
-                } else if (typeof window.openForceChangePwModal === 'function') {
-                  window.openForceChangePwModal();
-                }
-                self.revealPage();
+              if (redirectToPasswordChange(data)) {
                 throw new Error('PASSWORD_CHANGE_REQUIRED');
-              } else {
-                try { sessionStorage.removeItem('eams_mustChangePw'); } catch (_) {}
               }
             }
             throw new Error('Access check failed: HTTP ' + res.status);
@@ -631,9 +947,20 @@
         if (!res.ok) {
           throw new Error('Access check failed: HTTP ' + res.status);
         }
-        return res.json();
-      })
-      .then(function (data) {
+        return res.json().then(function (data) {
+          if (data && (data.code === 'PASSWORD_CHANGE_REQUIRED' || data.mustChangePassword || (data.user && data.user.mustChangePassword))) {
+            if (redirectToPasswordChange(data)) {
+              throw new Error('PASSWORD_CHANGE_REQUIRED');
+            }
+          }
+          return data;
+        });
+      });
+
+      Promise.all([initAccessPromise, self.fetchPublicSettings()])
+      .then(function (results) {
+        var data = results[0];
+        var pub = results[1] || self.publicSettings;
         self.access = data;
         self.currentAccessVersion = data.accessVersion;
 
@@ -641,12 +968,9 @@
           sessionStorage.setItem('eams_access', JSON.stringify(data));
         } catch (e) {}
 
-        if (data && (data.mustChangePassword || (data.user && data.user.mustChangePassword)) && isForcedPasswordChangeEnabled(data)) {
-          try { sessionStorage.setItem('eams_mustChangePw', '1'); } catch (e) {}
-          if (typeof window.showForcePwModal === 'function') {
-            window.showForcePwModal();
-          } else if (typeof window.openForceChangePwModal === 'function') {
-            window.openForceChangePwModal();
+        if (data && (data.code === 'PASSWORD_CHANGE_REQUIRED' || data.mustChangePassword || (data.user && data.user.mustChangePassword))) {
+          if (redirectToPasswordChange(data)) {
+            return;
           }
         } else {
           try { sessionStorage.removeItem('eams_mustChangePw'); } catch (_) {}
@@ -661,6 +985,9 @@
         } else {
           try { sessionStorage.removeItem('eams_bootstrapPending'); } catch (e) {}
         }
+
+        if (pub) self.applyHiddenPagePolicies(pub);
+        if (self.enforceCurrentPageNotHidden(data, pub)) return;
 
         // ── Authorization Gate ──
         var isStudentRole = data && (data.accessRole === 'student' || data.kind === 'student' || (data.access && data.access.kind === 'student') || (data.user && data.user.role === 'student'));
@@ -680,14 +1007,15 @@
             msg: "You don't have access to " + pageKey,
             type: 'error'
           }));
-          var fallback = isStudentRole ? '/student' : '/teacher';
-          window.location.replace(window.MusterRoute.toAddress(data.landing || fallback));
+          var safeFallback = self.resolveSafeRedirectUrl(data.landing, data, pub);
+          window.location.replace(safeFallback);
           return;
         }
 
         // ── Tab & Action Checks ──
         self.applyTabRestrictions();
         self.applyActionRestrictions();
+        if (pub) self.applyHiddenPagePolicies(pub);
 
         // ── Reveal Page ──
         self.revealPage();

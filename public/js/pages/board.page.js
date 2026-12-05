@@ -788,12 +788,13 @@ ws.onopen = function () {
     // ── Diagnostics Modal Interactions (Ctrl+D) ──
   function toggleDiagnostics(open) {
     if (!el.diagModal) return;
-    if (open === undefined) {
-      el.diagModal.classList.toggle('open');
-    } else if (open) {
+    var shouldOpen = open === undefined ? !el.diagModal.classList.contains('open') : Boolean(open);
+    if (shouldOpen) {
+      el.diagModal.style.display = 'flex';
       el.diagModal.classList.add('open');
     } else {
       el.diagModal.classList.remove('open');
+      el.diagModal.style.display = 'none';
     }
   }
   window.toggleDiagnostics = toggleDiagnostics;
@@ -825,12 +826,16 @@ ws.onopen = function () {
     if (errBox) errBox.style.display = 'none';
     if (inpId) inpId.value = deviceId || localStorage.getItem('eams_board_deviceId') || '';
     if (inpKey) inpKey.value = '';
+    modal.style.display = 'flex';
     modal.classList.add('open');
   };
 
   window.closeSetupModal = function() {
     const modal = document.getElementById('setupModal');
-    if (modal) modal.classList.remove('open');
+    if (modal) {
+      modal.classList.remove('open');
+      modal.style.display = 'none';
+    }
   };
 
   window.submitBoardSetup = async function() {

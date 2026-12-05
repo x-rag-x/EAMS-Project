@@ -101,6 +101,12 @@ module.exports = {
       newPassword: f.password
     }).strict()
   },
+  'POST /force-change-password': {
+    body: z.object({
+      currentPassword: loginPassword,
+      newPassword: f.password
+    }).strict()
+  },
   'POST /report-unknown': {
     body: z.object({
       sessionId: f.ref.optional()

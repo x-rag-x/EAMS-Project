@@ -13,8 +13,8 @@
   var plural = util.plural;
   var cfg = B.config;
 
-  function bot(inner, time) {
-    return '<div class="m"><span class="who">' + B.MARK + '</span><div><div class="nm">Muster <small>' + esc(time || '') + '</small></div>' + inner + '</div></div>';
+  function bot(inner, time, key) {
+    return '<div class="m"' + (key ? ' data-key="' + esc(key) + '"' : '') + '><span class="who">' + B.MARK + '</span><div><div class="nm">Muster <small>' + esc(time || '') + '</small></div>' + inner + '</div></div>';
   }
   function errline() { return '<div class="errline" hidden></div>'; }
   function stats(list) {
@@ -74,7 +74,7 @@
       }).join('') + '</div>';
     }
     if (!schema) h += '<p class="small-note"><span class="spin" aria-hidden="true"></span> Loading the columns…</p>';
-    return bot(h + '</div>', util.when(b.createdAt));
+    return bot(h + '</div>', util.when(b.createdAt), 'card-tpl-' + b._id);
   }
 
   // ── checks: live checklist while processing ──
@@ -108,7 +108,7 @@
         return '<div class="' + x[1] + '"><span class="st">' + (x[1] === 'done' ? B.ic('check', 'xs') : '') + '</span>' + esc(x[0]) +
           '<span class="cd">' + esc(x[1] ? x[2] : '') + '</span></div>';
       }).join('') + '</div></div>';
-    return bot(h, 'checking');
+    return bot(h, 'checking', 'card-checks-' + b._id);
   }
 
   // ── review: problem rows with Use {fix} / Skip row ──
@@ -181,7 +181,7 @@
         '<button class="btn pri" type="button" data-act="send-sudo"' + (left ? ' disabled' : '') + '>' + B.ic(direct ? 'check' : 'send', 's') +
         (direct ? 'Continue to verification' : 'Send to Sudo Admin') + '</button></div>';
     }
-    return bot(h + '</div>', util.when(b.updatedAt));
+    return bot(h + '</div>', util.when(b.updatedAt), 'card-review-' + b._id);
   }
 
   // ── wait: advisor and staff while Sudo Admin approves ──
@@ -208,7 +208,7 @@
         '<button class="btn ghost sm" type="button" data-act="pane-all">' + B.ic('rows', 's') + 'See the rows</button><span class="sp"></span>' +
         '<button class="btn ghost sm" type="button" data-act="withdraw">' + B.ic('x', 's') + 'Withdraw</button></div>';
     }
-    return bot(h + '</div>', util.when(b.updatedAt));
+    return bot(h + '</div>', util.when(b.updatedAt), 'card-wait-' + b._id);
   }
 
   // ── approval report (S2) ──
@@ -270,7 +270,7 @@
         '<button class="btn ghost" type="button" data-act="back-close">Cancel</button>';
     }
     h += '<span class="sp"></span><button class="btn ghost sm" type="button" data-act="pane-all">' + B.ic('eye', 's') + 'Look at the rows</button></div>';
-    return bot(h + '</div>', util.when(b.updatedAt));
+    return bot(h + '</div>', util.when(b.updatedAt), 'card-approval-' + b._id);
   }
 
   // ── verify ──
@@ -343,7 +343,7 @@
     h += '<button class="btn ghost sm" type="button" data-act="pane-done"><span>' + esc(plural(summary(b).edits || 0, 'field') + ' edited so far') + '</span></button><span class="sp"></span>';
     if (owner) h += '<button class="btn ghost sm" type="button" data-act="share-open">' + B.ic('userplus', 's') + 'Share</button>';
     if (b.flow === 'direct' && owner && b.myRole === 'sudo') h += '<button class="btn ghost sm" type="button" data-act="verify-all">Approve all remaining</button>';
-    return bot(h + '</div></div>', util.when(b.sudoInitialApproval && b.sudoInitialApproval.approvedAt));
+    return bot(h + '</div></div>', util.when(b.sudoInitialApproval && b.sudoInitialApproval.approvedAt), 'card-verify-' + b._id);
   }
 
   // ── mail-off card for Sudo Admins (S3) ──
@@ -364,7 +364,7 @@
     h += errline() + '</div><div class="cf"><button class="btn pri" type="button" data-act="mail-now">' + B.ic('send', 's') + '<span>Send ' + q + ' now</span></button>' +
       '<button class="btn sec" type="button" data-act="mail-pick" aria-expanded="' + Boolean(S.ui.mailPick) + '">' + B.ic('calendar', 's') + 'Pick a day</button>' +
       '<button class="btn ghost" type="button" data-act="mail-keep">Keep waiting</button><span class="sp"></span><span class="hintr">Any day, from Login emails waiting</span></div></div>';
-    return bot(h, 'just now');
+    return bot(h, 'just now', 'card-mailoff-' + b._id);
   }
 
   // ── final wait (advisor, staff) ──
@@ -375,13 +375,13 @@
       stats([{ n: total, l: (cfg.TYPES[b.type] || {}).label ? (cfg.TYPES[b.type].label.toLowerCase() + ' to create') : 'to create', cls: 'g' },
         { n: summary(b).edits || 0, l: 'fields edited' },
         { n: S.mailEnabled ? (m.sent || 0) : (m.queued || 0), l: S.mailEnabled ? 'logins emailed' : 'logins waiting' }]) + '</div></div>';
-    return bot(h, util.when(b.updatedAt));
+    return bot(h, util.when(b.updatedAt), 'card-finalwait-' + b._id);
   }
 
   // ── final review (S5) ──
   function finalReview(b) {
     var ch = S.chat && S.chat.changes;
-    if (!ch) return bot('<div class="card pad"><span class="spin" aria-hidden="true"></span> Loading every change…</div>', '');
+    if (!ch) return bot('<div class="card pad"><span class="spin" aria-hidden="true"></span> Loading every change…</div>', '', 'card-finalrev-' + b._id);
     var rej = S.ui.rej;
     var rejRows = Object.keys(rej.rows).filter(function (k) { return rej.rows[k]; });
     var rejEdits = Object.keys(rej.edits).filter(function (k) { return rej.edits[k]; });
@@ -437,7 +437,7 @@
       if (b.flow !== 'direct') h += '<button class="btn danger" type="button" data-act="send-all-back"' + (S.ui.finBackOpen && noReason ? ' disabled' : '') + '>' + B.ic('undo', 's') + 'Send everything back</button>';
       h += '<span class="sp"></span><span class="hintr">' + esc(anyRej ? 'Rejected items go back to ' + ownerFirst(b) : 'Creates the accounts in ' + cls) + '</span></div>';
     }
-    return bot(h + '</div>', util.when(b.updatedAt));
+    return bot(h + '</div>', util.when(b.updatedAt), 'card-finalrev-' + b._id);
   }
 
   // ── done ──
@@ -462,7 +462,7 @@
     h += '<div class="links"><button class="btn sec sm" type="button" data-act="report">' + B.ic('download', 's') + 'Import report</button>' +
       (drive && /^https:\/\//.test(drive) ? '<a class="btn sec sm" href="' + esc(drive) + '" target="_blank" rel="noopener noreferrer">' + B.ic('folder', 's') + 'Drive folder' + B.ic('ext', 'xs') + '</a>' : '') +
       '<a class="btn sec sm" href="/admin/student">' + B.ic('eye', 's') + 'See them in Admin</a></div>' + errline() + '</div></div>';
-    return bot(h, util.when(complete && complete.createdAt));
+    return bot(h, util.when(complete && complete.createdAt), 'card-done-' + b._id);
   }
 
   // ── error ──
@@ -480,13 +480,13 @@
       h += '<div class="cf"><button class="btn pri" type="button" data-act="retry">' + B.ic('refresh', 's') + 'Retry</button>' +
         (!commit ? '<button class="btn sec" type="button" data-act="replace-file">' + B.ic('upload', 's') + 'Upload a corrected file</button>' : '') + '</div>';
     }
-    return bot(h + '</div>', util.when(b.updatedAt));
+    return bot(h + '</div>', util.when(b.updatedAt), 'card-error-' + b._id);
   }
 
   function closed(b) {
     var txt = b.status === 'cancelled' ? 'This import was cancelled.'
       : 'This import was rejected' + (b.rejection && b.rejection.reason ? ': “' + esc(b.rejection.reason) + '”' : '.') + ' Start a new one when you’re ready.';
-    return bot('<div class="card"><div class="cb">' + big('x', b.status === 'cancelled' ? 'Cancelled' : 'Rejected', txt) + '</div></div>', util.when(b.updatedAt));
+    return bot('<div class="card"><div class="cb">' + big('x', b.status === 'cancelled' ? 'Cancelled' : 'Rejected', txt) + '</div></div>', util.when(b.updatedAt), 'card-closed-' + b._id);
   }
 
   // ── catch-up ──
@@ -494,7 +494,7 @@
   function catchup(b) {
     var c = S.chat && S.chat.catchup;
     if (!c || !c.items || !c.items.length || S.ui.dismissed[b._id]) return '';
-    var h = '<div class="catch" role="region" aria-label="While you were away"><h4>' + B.ic('history', 's') + 'While you were away<small>since ' + esc(util.when(c.since)) + '</small></h4>' +
+    var h = '<div class="catch" data-key="card-catchup-' + esc(b._id) + '" role="region" aria-label="While you were away"><h4>' + B.ic('history', 's') + 'While you were away<small>since ' + esc(util.when(c.since)) + '</small></h4>' +
       '<button class="ib" type="button" aria-label="Dismiss summary" data-act="catch-dismiss">' + B.ic('x', 's') + '</button><ul>';
     c.items.forEach(function (x) { h += '<li>' + B.ic(CATCH_ICON[x.kind] || 'info', 's') + '<span>' + esc(x.text) + '</span></li>'; });
     h += '</ul>';

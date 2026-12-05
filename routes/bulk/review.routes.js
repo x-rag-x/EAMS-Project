@@ -18,34 +18,11 @@ const { get24HourVerificationCount } = require('./batches.routes');
 const { normalizeYearRange, toBatchTrackId, buildStudentTrackId } = require('../../utils/yearFormat');
 const { sanitizeFullName, splitFirstLastName } = require('../../utils/nameFormat');
 const { logAction } = require('../../utils/logAction');
-const crypto = require('crypto');
-const { sendWelcomeCredentialsMail } = require('../../utils/mailer');
 const { notifySudoOnForward, notifySudoOnSubmitFinal, notifyUploaderOnDecision } = require('../../services/bulk/notifications');
 const { canVerifyRow, rowHolderName } = require('../../services/bulk/access');
 const { postEvent } = require('../../services/bulk/messages');
 const { approveRow, afterApprovals } = require('../../services/bulk/verify');
-
-function generateTempPassword(role) {
-  const rand = crypto.randomBytes(4).toString('hex');
-  return `${role === 'teacher' ? 'Teach' : 'Stud'}#${rand}!`;
-}
-
-function getPortalUrl(req) {
-  if (process.env.PORTAL_URL && String(process.env.PORTAL_URL).trim()) {
-    let p = String(process.env.PORTAL_URL).trim().replace(/\/+$/, '');
-    if (!p.endsWith('/index.html') && !p.endsWith('.html')) {
-      p = `${p}/index.html`;
-    }
-    return p;
-  }
-  const origin = req.get ? req.get('origin') : (req.headers && req.headers.origin);
-  if (origin) {
-    return `${origin.replace(/\/+$/, '')}/index.html`;
-  }
-  const host = (req.get ? req.get('host') : (req.headers && req.headers.host)) || 'localhost:3000';
-  const protocol = req.protocol || (req.secure ? 'https' : 'http');
-  return `${protocol}://${host}/index.html`;
-}
+const { isMailEnabled, portalUrlFrom, sendRowsAsync } = require('../../services/bulk/mail');
 
 // ── RESOLVE SKIPPED ROWS (PERSIST DONE TICKS) ──
 router.post('/batches/:id/resolve-skipped', authMiddleware, validate(S['POST /batches/:id/resolve-skipped']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
@@ -400,15 +377,21 @@ router.post('/batches/:id/verify-entries', authMiddleware, validate(S['POST /bat
       }
     }
 
+    const mailOn = await isMailEnabled();
+    const deferMail = todo.length > 5;
     let queued = 0;
     let sent = 0;
+    const deferredRows = [];
     for (const entry of todo) {
-      const r = await approveRow(batch, entry, req, {});
+      const r = await approveRow(batch, entry, req, { deferMail });
       if (r.mail === 'queued') queued++;
       if (r.mail === 'sent') sent++;
+      if (r.mail === 'deferred') deferredRows.push(entry.rowNumber);
     }
+    batch.markModified('eligibleRows');
+    batch.markModified('verificationAudit');
     await batch.save();
-    const after = await afterApprovals(batch, req, { queuedNow: queued });
+    const after = await afterApprovals(batch, req, { queuedNow: mailOn ? 0 : queued });
 
     bus.emit(`batch:${batch._id}`, { type: 'row', data: { rowNumbers: todo.map(e => e.rowNumber), isVerified: true, verifiedCount: after.verifiedCount, totalEligible: after.total } });
 
@@ -416,10 +399,28 @@ router.post('/batches/:id/verify-entries', authMiddleware, validate(S['POST /bat
       trackId: `BULK-${batch.batchTrackId || batch._id}`,
       action: 'BULK_VERIFY_ROWS',
       req,
-      details: { batchId: batch._id, count: todo.length, queued, sent }
+      details: { batchId: batch._id, count: todo.length, queued, sent, mailDeferred: deferredRows.length }
     }).catch(console.error);
 
-    res.json({ ok: true, approved: todo.length, queued, sent, verifiedCount: after.verifiedCount, total: after.total, movedToFinal: after.movedToFinal });
+    res.json({
+      ok: true,
+      approved: todo.length,
+      queued,
+      sent,
+      mailDispatching: mailOn && deferredRows.length > 0,
+      verifiedCount: after.verifiedCount,
+      total: after.total,
+      movedToFinal: after.movedToFinal
+    });
+
+    if (mailOn && deferredRows.length > 0) {
+      const portalUrl = portalUrlFrom(req);
+      setImmediate(() => {
+        sendRowsAsync(batch._id, deferredRows, { portalUrl }).catch(err => {
+          console.error('[BulkVerifyEntries Mail Error]:', err);
+        });
+      });
+    }
   } catch (err) {
     return next(err);
   }
@@ -436,71 +437,46 @@ router.post('/batches/:id/verify-all', authMiddleware, validate(S['POST /batches
       return res.status(409).json({ error: `Cannot verify entries in batch status "${batch.status}" — must be sudo_initial_approved or verifying.` });
     }
 
-    const unverified = (batch.eligibleRows || []).filter(r => !r.isVerified);
+    const unverified = (batch.eligibleRows || []).filter(r => r && !r.returned && !r.isVerified);
     if (!unverified.length) {
       return res.json({ ok: true, message: 'All entries already verified.' });
     }
 
-    const current24hCount = await get24HourVerificationCount();
-    const quotaRemaining = Math.max(0, 500 - current24hCount);
-    if (quotaRemaining === 0) {
-      return res.status(429).json({
-        error: 'Daily verification limit reached (500/500 entries verified in the last 24 hours).',
-        current24hCount
-      });
+    let toProcess = unverified;
+    if (['student', 'teacher'].includes(batch.type)) {
+      const current24hCount = await get24HourVerificationCount();
+      const quotaRemaining = Math.max(0, 500 - current24hCount);
+      if (quotaRemaining === 0) {
+        return res.status(429).json({
+          error: 'Daily verification limit reached (500/500 entries verified in the last 24 hours).',
+          current24hCount
+        });
+      }
+      toProcess = unverified.slice(0, quotaRemaining);
     }
 
-    const portalUrl = getPortalUrl(req);
-    const toProcess = unverified.slice(0, quotaRemaining);
-    let emailsDispatched = 0;
+    const mailOn = await isMailEnabled();
+    let queued = 0;
+    const deferredRows = [];
     for (const entry of toProcess) {
-      if (!entry.data.password || !String(entry.data.password).trim()) {
-        entry.data.password = generateTempPassword(batch.type);
-      }
-
-      const recipientEmail = entry.data.email;
-      const recipientName = entry.data.fullName || entry.data.name || '';
-      const identifier = entry.data.registerNo || entry.data.employeeNo || entry.data.username || '';
-
-      if (recipientEmail && !entry.emailSent) {
-        try {
-          const emailResult = await sendWelcomeCredentialsMail({
-            to: recipientEmail,
-            fullName: recipientName,
-            username: entry.data.username,
-            password: entry.data.password,
-            role: batch.type === 'teacher' ? 'teacher' : 'student',
-            institutionName: 'Muster Institution',
-            portalUrl
-          });
-          if (emailResult.sent && !emailResult.simulated) emailsDispatched++;
-          entry.emailSent = Boolean(emailResult.sent && !emailResult.simulated);
-          entry.emailSentAt = new Date();
-          entry.emailRecipient = recipientEmail;
-        } catch (_) {}
-      }
-
-      entry.isVerified = true;
-      entry.verifiedAt = new Date();
-      entry.verifiedBy = (req.user.name || 'Admin') + ' [BATCH]';
-
-      if (!Array.isArray(batch.verificationAudit)) {
-        batch.verificationAudit = [];
-      }
-      batch.verificationAudit.push({
-        rowNumber: entry.rowNumber,
-        entityName: recipientName,
-        identifier,
-        email: recipientEmail || '',
-        verifiedBy: (req.user.name || 'Admin') + ' [BATCH]',
-        verifiedAt: new Date(),
-        ip: req.ip || '',
-        userAgent: (req.headers && req.headers['user-agent']) || ''
-      });
+      const r = await approveRow(batch, entry, req, { deferMail: true });
+      if (r.mail === 'queued') queued++;
+      if (r.mail === 'deferred') deferredRows.push(entry.rowNumber);
     }
-
-    batch.verifiedCount = batch.eligibleRows.filter(r => r.isVerified).length;
+    batch.markModified('eligibleRows');
+    batch.markModified('verificationAudit');
     await batch.save();
+
+    const after = await afterApprovals(batch, req, { queuedNow: mailOn ? 0 : queued });
+    bus.emit(`batch:${batch._id}`, {
+      type: 'row',
+      data: {
+        rowNumbers: toProcess.map(e => e.rowNumber),
+        isVerified: true,
+        verifiedCount: after.verifiedCount,
+        totalEligible: after.total
+      }
+    });
 
     logAction({
       trackId: `BULK-${batch.batchTrackId || batch.trackId || batch._id}`,
@@ -510,44 +486,32 @@ router.post('/batches/:id/verify-all', authMiddleware, validate(S['POST /batches
         batchId: batch._id,
         type: batch.type,
         processedCount: toProcess.length,
-        verifiedCount: batch.verifiedCount,
-        emailsDispatched
+        verifiedCount: after.verifiedCount,
+        queued,
+        mailDeferred: deferredRows.length
       }
     }).catch(console.error);
-
-    if (batch.verifiedCount >= batch.eligibleCount) {
-      await transition(batch._id, 'verified_all', {
-        from: ['sudo_initial_approved', 'verifying'],
-        user: req.user
-      });
-      const existingFinal = await M.BulkChatMessage.findOne({
-        batchId: batch._id,
-        kind: 'card',
-        card: 'final'
-      }).lean();
-      if (!existingFinal) {
-        await postMessage(batch._id, {
-          kind: 'card',
-          card: 'final',
-          author: 'system',
-          actor: req.user,
-          payload: { eligibleCount: batch.eligibleCount, type: batch.type }
-        });
-      }
-    } else if (batch.status === 'sudo_initial_approved') {
-      await transition(batch._id, 'verifying', {
-        from: ['sudo_initial_approved'],
-        user: req.user
-      });
-    }
 
     res.json({
       ok: true,
       processed: toProcess.length,
-      emailsDispatched,
-      verifiedCount: batch.verifiedCount,
-      allVerified: batch.verifiedCount >= batch.eligibleCount
+      queued,
+      emailsDispatched: 0,
+      mailDispatching: mailOn && deferredRows.length > 0,
+      verifiedCount: after.verifiedCount,
+      total: after.total,
+      allVerified: after.verifiedCount >= after.total,
+      movedToFinal: after.movedToFinal
     });
+
+    if (mailOn && deferredRows.length > 0) {
+      const portalUrl = portalUrlFrom(req);
+      setImmediate(() => {
+        sendRowsAsync(batch._id, deferredRows, { portalUrl }).catch(err => {
+          console.error('[BulkVerifyAll Mail Error]:', err);
+        });
+      });
+    }
   } catch (err) {
     return next(err);
   }

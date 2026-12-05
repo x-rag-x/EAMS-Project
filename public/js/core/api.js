@@ -6,6 +6,32 @@ var _lowBandwidthBannerTimeout = null;
 var API_CACHE_TTL_MS = 10 * 60 * 1000;
 var API_CACHE_MAX_ENTRIES = 150;
 
+function triggerForcePwModal(opts) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof window.showForcePwModal === 'function') {
+    window.showForcePwModal(opts);
+    return;
+  }
+  if (!window.__musterForcePwPromise) {
+    window.__musterForcePwPromise = new Promise(function (resolve) {
+      var s = document.createElement('script');
+      s.src = '/js/core/forceChangePw.js';
+      s.async = true;
+      s.onload = function () { resolve(true); };
+      s.onerror = function () {
+        window.__musterForcePwPromise = null;
+        resolve(false);
+      };
+      (document.head || document.documentElement).appendChild(s);
+    });
+  }
+  window.__musterForcePwPromise.then(function () {
+    if (typeof window.showForcePwModal === 'function') {
+      window.showForcePwModal(opts);
+    }
+  });
+}
+
 function cloneCachedPayload(cachedData) {
   if (Array.isArray(cachedData)) {
     return cachedData.slice();
@@ -149,6 +175,13 @@ function api(arg1, arg2, arg3, arg4) {
   if (!tok && typeof getToken === 'function') tok = getToken();
 
   var isTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && (window.MusterRoute ? window.MusterRoute.isTeacherPortal(window.location.pathname) : /(^|\/)teacher(\.html)?$/i.test(window.location.pathname));
+  if (typeof window !== 'undefined' && window.__MUSTER_EXTENSION_RESTRICTED) {
+    return Promise.reject(Object.assign(new Error('Page restricted: please disable active browser extensions and refresh.'), {
+      status: 403,
+      isHttpError: true,
+      code: 'EXTENSION_RESTRICTED',
+    }));
+  }
   var headers = {};
   if (options.headers) {
     if (typeof Headers !== 'undefined' && options.headers instanceof Headers) {
@@ -163,6 +196,16 @@ function api(arg1, arg2, arg3, arg4) {
   if (tok && !headers['Authorization'] && !headers['authorization']) {
     headers['Authorization'] = 'Bearer ' + tok;
   }
+  try {
+    var devInstallId = localStorage.getItem('eams_device_id') || localStorage.getItem('eams_device_install_id');
+    if (devInstallId && !headers['X-Device-Id'] && !headers['x-device-id']) {
+      headers['X-Device-Id'] = devInstallId;
+    }
+    var fpHash = (typeof window !== 'undefined' && window.__MUSTER_FP_HASH) || sessionStorage.getItem('eams_fp_cache');
+    if (fpHash && !headers['X-Device-Fingerprint'] && !headers['x-device-fingerprint']) {
+      headers['X-Device-Fingerprint'] = fpHash;
+    }
+  } catch (_) {}
 
   // Process body and Content-Type
   var finalBody = body;
@@ -238,6 +281,9 @@ function api(arg1, arg2, arg3, arg4) {
 
       // Unauthorized / Expired session
       if (r.status === 401) {
+        if (typeof window !== 'undefined' && window.__musterPwChangeRedirecting) {
+          return new Promise(function () {});
+        }
         var neverSignedIn = false;
         try { neverSignedIn = !sessionStorage.getItem('eams_token'); } catch (e) {}
         if (neverSignedIn && window.MusterRoute && window.MusterRoute.portalOf(window.location.pathname)) {
@@ -291,6 +337,18 @@ function api(arg1, arg2, arg3, arg4) {
 
         // Forbidden with specific codes
         if (r.status === 403 && data) {
+          if (data.code === 'SYSTEM_DEVTOOLS_BLOCKED') {
+            try {
+              var untilMs = data.blockedUntil ? Date.parse(data.blockedUntil) : (Date.now() + 2 * 60 * 60 * 1000);
+              if (Number.isFinite(untilMs)) localStorage.setItem('muster_devtools_lock_until', String(untilMs));
+              sessionStorage.clear();
+            } catch (_) {}
+            window.location.replace('/index.html?lock=devtools');
+            var lockErr = new Error(data.error || 'System temporarily blocked.');
+            lockErr.status = 403;
+            lockErr.isHttpError = true;
+            throw lockErr;
+          }
           if (data.code === 'BOOTSTRAP_REQUIRED' || data.bootstrapPending) {
             try { sessionStorage.setItem('eams_bootstrapPending', '1'); } catch (e) {}
             window.location.replace('/index.html');
@@ -300,15 +358,41 @@ function api(arg1, arg2, arg3, arg4) {
             throw bootErr;
           }
           if (data.code === 'PASSWORD_CHANGE_REQUIRED') {
-            if (typeof showForcePwModal === 'function') {
-              showForcePwModal();
-            } else if (typeof window.showForcePwModal === 'function') {
-              window.showForcePwModal();
-            } else if (typeof openForceChangePwModal === 'function') {
-              openForceChangePwModal();
-            } else if (typeof openModal === 'function' && document.getElementById('m-change-password')) {
-              openModal('m-change-password');
+            if (typeof window !== 'undefined' && window.Guard && typeof window.Guard.redirectToPasswordChange === 'function') {
+              if (window.Guard.redirectToPasswordChange(data)) {
+                return new Promise(function () {});
+              }
+            } else {
+              var pubSec = (typeof window !== 'undefined' && ((window._pubSettings && window._pubSettings.security) || (window._publicSettings && window._publicSettings.security))) || {};
+              if (pubSec.forcePasswordChange !== false) {
+                var activeTok = '';
+                try { activeTok = sessionStorage.getItem('eams_token') || ''; } catch (_) {}
+                try {
+                  if (data.pwChangeToken) sessionStorage.setItem('eams_pw_change_token', data.pwChangeToken);
+                  if (data.user) sessionStorage.setItem('eams_pw_change_user', JSON.stringify(data.user));
+                  sessionStorage.removeItem('eams_token');
+                  sessionStorage.removeItem('eams_user');
+                  sessionStorage.removeItem('eams_access');
+                  sessionStorage.removeItem('eams_mustChangePw');
+                } catch (_) {}
+                if (activeTok) {
+                  try {
+                    fetch('/api/auth/logout', {
+                      method: 'POST',
+                      headers: { 'Authorization': 'Bearer ' + activeTok, 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ method: 'auto' }),
+                      keepalive: true
+                    }).catch(function () {});
+                  } catch (_) {}
+                }
+                if (typeof window !== 'undefined') {
+                  window.location.replace('/index.html?action=change-password');
+                  return new Promise(function () {});
+                }
+              }
             }
+            try { sessionStorage.setItem('eams_mustChangePw', '1'); } catch (e) {}
+            triggerForcePwModal(data);
             if (typeof showToast === 'function') showToast(data.error || 'Password change required before proceeding.', 'warn');
             var pwErr = new Error(data.error || 'Password change required');
             pwErr.status = 403;
@@ -511,6 +595,9 @@ function apiDownload(path, defaultFilename) {
     }
   }).then(function (r) {
     if (r.status === 401) {
+      if (typeof window !== 'undefined' && window.__musterPwChangeRedirecting) {
+        return new Promise(function () {});
+      }
       if (typeof doLogout === 'function') doLogout('timeout');
       throw new Error('Authentication failed');
     }

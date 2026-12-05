@@ -375,7 +375,18 @@ document.addEventListener('DOMContentLoaded', function () {
   const type = params.get('type') || 'info';
   const time = parseInt(params.get('time') || '0', 10);
   const method = params.get('method');
+  const action = params.get('action');
   const returnUrl = sanitizeReturnUrl(params.get('returnUrl') || params.get('redirect') || params.get('next'));
+
+  try {
+    if (sessionStorage.getItem('eams_pw_changed_flash') === '1') {
+      sessionStorage.removeItem('eams_pw_changed_flash');
+      msgToast('Password changed successfully! Please sign in again with your new password.', 'success');
+      if (pInp) pInp.value = '';
+      if (uInp && !uInp.value) uInp.focus();
+      else if (pInp) pInp.focus();
+    }
+  } catch (_) {}
 
   if (method === 'att') {
     const sid = params.get('sid') || '';
@@ -388,7 +399,7 @@ document.addEventListener('DOMContentLoaded', function () {
     sessionStorage.setItem('eams_return_url', attReturnUrl);
 
     // Update URL with &t=<encryptedTime>
-    history.replaceState({}, '', 'index.html?method=att&sid=' + encodeURIComponent(sid) + '&qid=' + encodeURIComponent(qid) + '&t=' + encodeURIComponent(t));
+    history.replaceState({}, '', '/signin?method=att&sid=' + encodeURIComponent(sid) + '&qid=' + encodeURIComponent(qid) + '&t=' + encodeURIComponent(t));
 
     // Fast-path: if student is already authenticated, redirect straight to attendance
     const existingToken = sessionStorage.getItem('eams_token');
@@ -404,7 +415,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (verify) {
       sessionStorage.setItem('eams_verify_return', 'true');
     }
-    history.replaceState({}, '', 'index.html?returnUrl=' + encodeURIComponent(returnUrl) + (verify ? '&verify=true' : ''));
+    history.replaceState({}, '', '/signin?returnUrl=' + encodeURIComponent(returnUrl) + (verify ? '&verify=true' : ''));
 
     // Check if user is already logged in
     var existingToken = sessionStorage.getItem('token') || sessionStorage.getItem('eams_token');
@@ -420,7 +431,7 @@ document.addEventListener('DOMContentLoaded', function () {
         } else {
           sessionStorage.removeItem('eams_return_url');
           sessionStorage.removeItem('eams_verify_return');
-          history.replaceState({}, '', 'index.html');
+          history.replaceState({}, '', '/signin');
           var errBox = document.getElementById('lerr');
           if (errBox) {
             errBox.textContent = 'User is not authorized to access this page. Coordinator or Admin credentials required.';
@@ -434,15 +445,33 @@ document.addEventListener('DOMContentLoaded', function () {
         return;
       }
     }
+  } else if (action === 'change-password') {
+    var pendingPwToken = null;
+    var pendingPwUser = null;
+    try {
+      pendingPwToken = sessionStorage.getItem('eams_pw_change_token');
+      pendingPwUser = JSON.parse(sessionStorage.getItem('eams_pw_change_user') || 'null');
+    } catch (_) {}
+    if (pendingPwToken) {
+      openLoginPasswordChangeModal(pendingPwToken, pendingPwUser);
+    } else {
+      history.replaceState({}, '', '/signin');
+      msgToast('Please sign in with your current credentials to update your password.', 'info');
+    }
   } else {
-    history.replaceState({}, '', 'index.html');
+    history.replaceState({}, '', '/signin');
   }
 
 
   var currentToken = sessionStorage.getItem('eams_token');
   var logoutReason = params.get('logout');
-  if (!currentToken && !logoutReason && typeof window.DeviceKey === 'object' && typeof window.DeviceKey.trySessionRefresh === 'function') {
+  var hasPendingPwChange = action === 'change-password' && Boolean(sessionStorage.getItem('eams_pw_change_token'));
+  if (!currentToken && !logoutReason && !hasPendingPwChange && typeof window.DeviceKey === 'object' && typeof window.DeviceKey.trySessionRefresh === 'function') {
     window.DeviceKey.trySessionRefresh().then(function (res) {
+      if (res && (res.requiresPasswordChange || res.code === 'PASSWORD_CHANGE_REQUIRED')) {
+        openLoginPasswordChangeModal(res.pwChangeToken, res.user, res.error);
+        return;
+      }
       if (res && res.token && res.user && res.user.role === 'student') {
         if (method === 'att') {
           var sid = params.get('sid') || '';
@@ -599,11 +628,47 @@ function escapeHtml(str) {
   return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+function openLoginPasswordChangeModal(pwChangeToken, userObj, message) {
+  try {
+    if (pwChangeToken) sessionStorage.setItem('eams_pw_change_token', pwChangeToken);
+    if (userObj) sessionStorage.setItem('eams_pw_change_user', JSON.stringify(userObj));
+    sessionStorage.removeItem('eams_token');
+    sessionStorage.removeItem('eams_user');
+    sessionStorage.removeItem('eams_access');
+    sessionStorage.removeItem('eams_mustChangePw');
+  } catch (_) {}
+
+  try {
+    history.replaceState({}, '', 'index.html?action=change-password');
+  } catch (_) {}
+
+  var opts = {
+    pwChangeToken: pwChangeToken,
+    user: userObj,
+    message: message || '',
+    isLoginPage: true
+  };
+
+  if (typeof window.showForcePwModal === 'function') {
+    window.showForcePwModal(opts);
+    return;
+  }
+  var s = document.createElement('script');
+  s.src = '/js/core/forceChangePw.js';
+  s.onload = function () {
+    if (typeof window.showForcePwModal === 'function') {
+      window.showForcePwModal(opts);
+    }
+  };
+  (document.head || document.documentElement).appendChild(s);
+}
+
 // ── Unified Single-Call Sign In ──
 var signingIn = false;
 
 async function doSignIn() {
   if (signingIn) return;
+  if (window.__MUSTER_DEVTOOLS_LOCKED || window.__MUSTER_EXTENSION_RESTRICTED) return;
   window._eamsLoginTiming.mark('submit');
 
   var uInp = document.getElementById('lu');
@@ -725,7 +790,14 @@ async function doSignIn() {
 
     if (response.status === 503 || data.maintenance) {
       sessionStorage.setItem('maint_data', JSON.stringify(data));
-      doRedirect('/maintenance.html');
+      doRedirect('/maintenance');
+      return;
+    }
+
+    if (data && (data.requiresPasswordChange || data.code === 'PASSWORD_CHANGE_REQUIRED')) {
+      resetSignInUI();
+      if (pInp) pInp.value = '';
+      openLoginPasswordChangeModal(data.pwChangeToken, data.user, data.error);
       return;
     }
 
@@ -739,6 +811,16 @@ async function doSignIn() {
       }
       msgToast('Account locked for 1 hour: Location access was not granted.', 'error');
       if (pInp) pInp.value = '';
+      return;
+    }
+
+    if (response.status === 403 && data.code === 'SYSTEM_DEVTOOLS_BLOCKED') {
+      resetSignInUI();
+      try {
+        var untilMs = data.blockedUntil ? Date.parse(data.blockedUntil) : (Date.now() + 2 * 60 * 60 * 1000);
+        if (Number.isFinite(untilMs)) localStorage.setItem('muster_devtools_lock_until', String(untilMs));
+      } catch (_) {}
+      window.location.replace('/signin?lock=devtools');
       return;
     }
 
@@ -1015,7 +1097,7 @@ function handleLoginResponse(data) {
     sessionStorage.setItem('eams_device_track_id', data.deviceTrackId);
   }
   var isDevMode = !!(window._eamsIsDev || (window._pubSettings && (window._pubSettings.isDev || (window._pubSettings.security && window._pubSettings.security.isDev))));
-  sessionStorage.setItem('eams_mustChangePw', (!isDevMode && data.mustChangePassword) ? '1' : '0');
+  sessionStorage.setItem('eams_mustChangePw', data.mustChangePassword ? '1' : '0');
   sessionStorage.setItem('eams_login_time', Date.now().toString());
 
   if (!isDevMode && data.bootstrapPending) {
@@ -1037,7 +1119,7 @@ function handleLoginResponse(data) {
       sessionStorage.setItem('eams_board_token', data.token);
       sessionStorage.setItem('eams_token', data.token);
     }
-    doRedirect('/board.html');
+    doRedirect('/board');
     return;
   }
 
@@ -1066,7 +1148,7 @@ function handleLoginResponse(data) {
           sessionStorage.removeItem('eams_sessionId');
           sessionStorage.removeItem('eams_return_url');
           sessionStorage.removeItem('eams_verify_return');
-          history.replaceState({}, '', 'index.html');
+          history.replaceState({}, '', '/signin');
           resetSignInUI();
           var errBox = document.getElementById('lerr');
           if (errBox) {
@@ -1223,26 +1305,6 @@ function togglePw(inputId, btn) {
       signInBtn.style.setProperty('--my', ((e.clientY - r.top) * k) + 'px');
     });
   }
-})();
-
-document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-document.addEventListener('keydown', function (e) {
-  if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['I', 'J', 'C', 'K'].includes(e.key)) || (e.ctrlKey && e.key === 'U')) {
-    e.preventDefault();
-    return false;
-  }
-});
-
-(function devDetect() {
-  if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') return;
-  var warned = false;
-  setInterval(function () {
-    var d = window.outerWidth - window.innerWidth > 200 || window.outerHeight - window.innerHeight > 200;
-    if (d && !warned) {
-      warned = true;
-      document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:Poppins,sans-serif;font-size:18px;color:#dc2626;flex-direction:column;gap:12px;"><span style="font-size:48px;">&#128274;</span><b>Developer tools are not allowed on this platform.</b></div>';
-    }
-  }, 1500);
 })();
 
 // ══════════════════════════════════════════════════════════════════════════════

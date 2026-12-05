@@ -111,8 +111,10 @@ async function deleteStudent(req, stu) {
     collectionName: 'students', label: `Student: ${stu.fullName} (${stu.registerNo})`,
     snapshot, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
   });
-  await M.Student.findByIdAndDelete(stu._id);
-  await Promise.resolve(countService.modifyCount && countService.modifyCount('students', -1)).catch(() => {});
+  const deletedStu = await M.Student.findByIdAndDelete(stu._id);
+  if (deletedStu !== null) {
+    await Promise.resolve(countService.modifyCount && countService.modifyCount('students', -1)).catch(() => {});
+  }
   await M.User.deleteOne({ username: stu.username, role: 'student' });
   await endSessions(stu.trackId);
 

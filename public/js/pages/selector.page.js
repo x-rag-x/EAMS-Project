@@ -246,6 +246,11 @@ function fetchAccessAuthority() {
 
 function onAccessReceived(accessData) {
   if (!accessData) return;
+  if (accessData.mustChangePassword || accessData.code === 'PASSWORD_CHANGE_REQUIRED' || (accessData.user && accessData.user.mustChangePassword)) {
+    if (window.Guard && typeof window.Guard.redirectToPasswordChange === 'function' && window.Guard.redirectToPasswordChange(accessData)) {
+      return;
+    }
+  }
   if (accessData.kind === 'student' || accessData.accessRole === 'student' || (accessData.user && accessData.user.role === 'student')) {
     window.location.replace('/student');
     return;
@@ -343,11 +348,32 @@ function fetchPortalStatus() {
         }
         if (pub.pages) {
           portalPagesState = Object.assign({}, portalPagesState, pub.pages);
+          window._pubSettings = pub;
           var user = currentUser || getUser() || {};
-          var isSudo = currentAccess?.flags?.isSudo || isSudoAdmin(user);
-          if (!isSudo && user.role === 'teacher' && !user.isAdmin && !user.isHod && !user.isTimeTableCoordinator && (portalPagesState.pageSelector === 'hidden' || portalPagesState.pageSelector === 'disabled')) {
+          var flags = (currentAccess && currentAccess.flags) || {};
+          var isSudo = Boolean(flags.isSudo || isSudoAdmin(user));
+          var isAnyAdminUser = Boolean(
+            isSudo || flags.isSuper || flags.isSub || flags.isAdmin ||
+            user.isAdmin || user.isSuperAdmin || user.role === 'admin' || user.role === 'sudo'
+          );
+          if (portalPagesState.pageSelector === 'hidden' || portalPagesState.pageSelector === false) {
+            var hiddenTarget = '/teacher';
+            if (user.role === 'student') {
+              hiddenTarget = (portalPagesState.pageStudents === 'hidden' || portalPagesState.pageStudents === false) ? '/index.html' : '/student';
+            } else if (isAnyAdminUser) {
+              hiddenTarget = '/admin';
+            } else if (currentAccess && currentAccess.landing && currentAccess.landing !== 'selector.html') {
+              hiddenTarget = window.MusterRoute ? window.MusterRoute.toAddress(currentAccess.landing) : ('/' + String(currentAccess.landing).replace(/^\/+/, ''));
+            }
+            window.location.replace(hiddenTarget);
+            return;
+          }
+          if (!isSudo && user.role === 'teacher' && !user.isAdmin && !user.isHod && !user.isTimeTableCoordinator && portalPagesState.pageSelector === 'disabled') {
             window.location.replace('/teacher');
             return;
+          }
+          if (currentAccess) {
+            renderCards(currentAccess, user);
           }
         }
       }
@@ -433,18 +459,26 @@ function getPortalDefinitions(accessData, user) {
     });
   }
 
-  // Tri-state settings from system settings (Sudo always sees enabled)
-  var teacherState = isSudo ? 'enabled' : (portalPagesState.pageTeachers || 'enabled');
-  var controllerState = isSudo ? 'enabled' : (portalPagesState.pageController || 'enabled');
-  var roomsState = isSudo ? 'enabled' : (portalPagesState.pageRooms || 'enabled');
-  var ttState = isSudo ? 'enabled' : (portalPagesState.pageTimeTable || 'enabled');
-  var manageState = isSudo ? 'enabled' : (portalPagesState.pageManage || 'enabled');
-  var bulkState = isSudo ? 'enabled' : (portalPagesState.pageBulk || 'enabled');
-  var hostelState = isSudo ? 'enabled' : (portalPagesState.pageHostel || 'enabled');
-  var trustState = isSudo ? 'enabled' : (portalPagesState.pageTrust || 'enabled');
-  var exportState = isSudo ? 'enabled' : (portalPagesState.pageExport || 'enabled');
-  var controlState = isSudo ? 'enabled' : (portalPagesState.pageControl || 'enabled');
-  var logsState = isSudo ? 'enabled' : (portalPagesState.pageLogs || 'enabled');
+  function resolvePortalState(rawState, isSudoAdminUser) {
+    if (rawState === false) return 'hidden';
+    var norm = String(rawState || 'enabled').toLowerCase();
+    if (norm === 'hidden') return 'hidden';
+    if (isSudoAdminUser) return 'enabled';
+    return norm === 'disabled' ? 'disabled' : 'enabled';
+  }
+
+  // Tri-state settings from system settings ('hidden' hides for all users including Sudo Admin)
+  var teacherState = resolvePortalState(portalPagesState.pageTeachers, isSudo);
+  var controllerState = resolvePortalState(portalPagesState.pageController, isSudo);
+  var roomsState = resolvePortalState(portalPagesState.pageRooms, isSudo);
+  var ttState = resolvePortalState(portalPagesState.pageTimeTable, isSudo);
+  var manageState = resolvePortalState(portalPagesState.pageManage, isSudo);
+  var bulkState = resolvePortalState(portalPagesState.pageBulk, isSudo);
+  var hostelState = resolvePortalState(portalPagesState.pageHostel, isSudo);
+  var trustState = resolvePortalState(portalPagesState.pageTrust, isSudo);
+  var exportState = resolvePortalState(portalPagesState.pageExport, isSudo);
+  var controlState = resolvePortalState(portalPagesState.pageControl, isSudo);
+  var logsState = resolvePortalState(portalPagesState.pageLogs, isSudo);
 
   var defs = [
     // Teacher Portal (Always present for staff)
@@ -855,11 +889,23 @@ function openRequestAccessModal(cardId, cardTitle, scopeDisplay) {
   if (durationInput) durationInput.value = '7';
 
   modal.style.display = 'flex';
+  modal.classList.add('open');
+  if (!modal._escBound) {
+    modal._escBound = true;
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && modal.classList.contains('open')) {
+        closeRequestAccessModal();
+      }
+    });
+  }
 }
 
 function closeRequestAccessModal() {
   var modal = document.getElementById('modal-request-access');
-  if (modal) modal.style.display = 'none';
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
 }
 
 function handleModalBgClick(event) {

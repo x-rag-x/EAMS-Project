@@ -100,14 +100,6 @@
    "onclick": "nav('usergrid')"
   },
   {
-   "data-page": "roster",
-   "onclick": "nav('roster')"
-  },
-  {
-   "data-page": "registry",
-   "onclick": "nav('registry')"
-  },
-  {
    "data-page": "broadcasts",
    "onclick": "nav('broadcasts')"
   },

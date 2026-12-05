@@ -10,21 +10,45 @@ async function getCachedSettings() {
   }
 }
 
-// Verify student portal access permissions
-async function checkStudentPortalGuard(req, res, next) {
-  if (req.user && isAdminUser(req.user)) return next();
-  const settings = await getCachedSettings();
-  const pageStudents = settings.pages?.pageStudents ?? 'enabled';
-  if (pageStudents === 'disabled' || pageStudents === 'hidden' || pageStudents === false) {
-    return res.status(403).json({
-      error: 'Students Login are paused temporary.',
-      code: 'STUDENTS_LOGIN_PAUSED',
-      portalDisabled: true,
-      portal: 'student'
-    });
-  }
-  next();
+function isPortalHiddenValue(v) {
+  return v === false || String(v || '').toLowerCase() === 'hidden';
 }
+
+function createPagePortalGuard({ settingKey, portal, label, disabledError, disabledCode }) {
+  return async function (req, res, next) {
+    const settings = await getCachedSettings();
+    const state = settings.pages?.[settingKey] ?? 'enabled';
+    if (isPortalHiddenValue(state)) {
+      return res.status(403).json({
+        error: `${label} is currently hidden by administrator.`,
+        code: 'PORTAL_HIDDEN',
+        portalDisabled: true,
+        portalHidden: true,
+        portal
+      });
+    }
+    if (req.user && isAdminUser(req.user)) return next();
+    if (state === 'disabled') {
+      const payload = {
+        error: disabledError || `${label} is currently disabled by administrator.`,
+        portalDisabled: true,
+        portal
+      };
+      if (disabledCode) payload.code = disabledCode;
+      return res.status(403).json(payload);
+    }
+    next();
+  };
+}
+
+// Verify student portal access permissions
+const checkStudentPortalGuard = createPagePortalGuard({
+  settingKey: 'pageStudents',
+  portal: 'student',
+  label: 'Student Portal',
+  disabledError: 'Students Login are paused temporary.',
+  disabledCode: 'STUDENTS_LOGIN_PAUSED'
+});
 
 // Verify attendance marking permissions
 async function checkAttendanceMarkGuard(req, res, next) {
@@ -79,34 +103,18 @@ function checkModuleGuard(moduleKey, moduleName) {
 }
 
 // Verify controller portal access permissions
-async function checkControllerPortalGuard(req, res, next) {
-  if (req.user && isAdminUser(req.user)) return next();
-  const settings = await getCachedSettings();
-  const pageController = settings.pages?.pageController ?? 'enabled';
-  if (pageController === 'disabled' || pageController === 'hidden' || pageController === false) {
-    return res.status(403).json({
-      error: 'Controller Portal is currently disabled by administrator.',
-      portalDisabled: true,
-      portal: 'controller'
-    });
-  }
-  next();
-}
+const checkControllerPortalGuard = createPagePortalGuard({
+  settingKey: 'pageController',
+  portal: 'controller',
+  label: 'Controller Portal'
+});
 
 // Verify rooms portal access permissions
-async function checkRoomsPortalGuard(req, res, next) {
-  if (req.user && isAdminUser(req.user)) return next();
-  const settings = await getCachedSettings();
-  const pageRooms = settings.pages?.pageRooms ?? 'enabled';
-  if (pageRooms === 'disabled' || pageRooms === 'hidden' || pageRooms === false) {
-    return res.status(403).json({
-      error: 'Room & Facilities Portal is currently disabled by administrator.',
-      portalDisabled: true,
-      portal: 'rooms'
-    });
-  }
-  next();
-}
+const checkRoomsPortalGuard = createPagePortalGuard({
+  settingKey: 'pageRooms',
+  portal: 'rooms',
+  label: 'Room & Facilities Portal'
+});
 
 // Verify rep share feature availability (Section 8.1, S8)
 async function checkRepShareGuard(req, res, next) {
@@ -130,34 +138,18 @@ async function checkRepShareGuard(req, res, next) {
 }
 
 // Verify hostel portal access permissions
-async function checkHostelPortalGuard(req, res, next) {
-  if (req.user && isAdminUser(req.user)) return next();
-  const settings = await getCachedSettings();
-  const pageHostel = settings.pages?.pageHostel ?? 'enabled';
-  if (pageHostel === 'disabled' || pageHostel === 'hidden' || pageHostel === false) {
-    return res.status(403).json({
-      error: 'Hostel Management Portal is currently disabled by administrator.',
-      portalDisabled: true,
-      portal: 'hostel'
-    });
-  }
-  next();
-}
+const checkHostelPortalGuard = createPagePortalGuard({
+  settingKey: 'pageHostel',
+  portal: 'hostel',
+  label: 'Hostel Management Portal'
+});
 
 // Verify trust & devices management portal access permissions
-async function checkTrustPortalGuard(req, res, next) {
-  if (req.user && isAdminUser(req.user)) return next();
-  const settings = await getCachedSettings();
-  const pageTrust = settings.pages?.pageTrust ?? 'enabled';
-  if (pageTrust === 'disabled' || pageTrust === 'hidden' || pageTrust === false) {
-    return res.status(403).json({
-      error: 'Trust & Devices Management is currently disabled by administrator.',
-      portalDisabled: true,
-      portal: 'trust'
-    });
-  }
-  next();
-}
+const checkTrustPortalGuard = createPagePortalGuard({
+  settingKey: 'pageTrust',
+  portal: 'trust',
+  label: 'Trust & Devices Management'
+});
 
 module.exports = {
   checkRepShareGuard,

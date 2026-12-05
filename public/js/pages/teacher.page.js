@@ -45,6 +45,7 @@ var _memStore = {};
       }) || null;
     }
   };
+  window.DB = DB;
 
   // DATE CONSTANTS
   const DAY_NAMES = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
@@ -418,7 +419,72 @@ var _memStore = {};
     if (window.MusterSidebar) window.MusterSidebar.toggle();
   }
 
+  function isTeacherPortalFeatureHidden(settingKey) {
+    if (!settingKey) return false;
+    if (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden(settingKey)) {
+      return true;
+    }
+    var pub = window._pubSettings || window._publicSettings;
+    var val = pub && pub.pages ? pub.pages[settingKey] : undefined;
+    return val === false || String(val || '').toLowerCase() === 'hidden';
+  }
+
+  function applyRoleSidebarHiddenState() {
+    if (!currentUser) return;
+    var isHod = !!(currentUser.isHOD || currentUser.isHod || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && (s.option === 'isHod' || s.option === 'isHOD' || s.option === 'isSecondaryHod') && s.value !== false; })));
+    var isHodOrPrincipal = !!(isHod || currentUser.isPrincipal || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && s.option === 'isPrincipal' && s.value !== false; })));
+    var isTTC = !!(currentUser.isTimeTableCoordinator || currentUser.isTTC || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && s.option === 'isTimeTableCoordinator' && s.value !== false; })));
+    var hasAdminPrivileges = !!(currentUser.isSudoAdmin || currentUser.isSuperAdmin || currentUser.isSubAdmin || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && s.option === 'isAdmin' && s.value !== false; })));
+
+    var ttHidden = isTeacherPortalFeatureHidden('pageTimeTable');
+    var ctrlHidden = isTeacherPortalFeatureHidden('pageController');
+    var selectorHidden = isTeacherPortalFeatureHidden('pageSelector');
+
+    var showTT = isTTC && !ttHidden;
+    var showCtrl = isHodOrPrincipal && !ctrlHidden;
+    var showVerify = (isHod || isTTC) && !ttHidden;
+    var showAdminHub = hasAdminPrivileges && !selectorHidden;
+
+    var ttBtn = document.getElementById('sn-tt');
+    if (ttBtn) { ttBtn.hidden = !showTT; ttBtn.style.display = showTT ? 'flex' : 'none'; }
+    var badge = document.getElementById('sn-tt-badge');
+    if (badge) badge.style.display = showTT ? 'inline-block' : 'none';
+    var wlBtn = document.getElementById('sn-fac-workload');
+    if (wlBtn) {
+      wlBtn.style.display = isHodOrPrincipal ? 'flex' : 'none';
+      var wlBadge = document.getElementById('sn-workload-badge');
+      if (wlBadge) wlBadge.textContent = currentUser.isPrincipal ? 'PRINCIPAL' : 'HOD';
+    }
+    var ctrlBtn = document.getElementById('sn-controller');
+    if (ctrlBtn) {
+      ctrlBtn.hidden = !showCtrl;
+      ctrlBtn.style.display = showCtrl ? 'flex' : 'none';
+      var ctrlBadge = document.getElementById('sn-controller-badge');
+      if (ctrlBadge) ctrlBadge.textContent = currentUser.isPrincipal ? 'PRINCIPAL' : 'HOD';
+    }
+    var hasRoleTools = showTT || showVerify || isHodOrPrincipal || showCtrl || showAdminHub;
+    var roleGrp = document.getElementById('sb-group-role-tools');
+    if (roleGrp) { roleGrp.hidden = !hasRoleTools; roleGrp.style.display = hasRoleTools ? 'block' : 'none'; }
+    var ttNavBtn = document.getElementById('sn-timetable');
+    if (ttNavBtn) ttNavBtn.style.display = (showTT || (isHodOrPrincipal && !ttHidden) || (hasAdminPrivileges && !ttHidden)) ? 'flex' : 'none';
+    var stuNavBtn = document.getElementById('sn-students');
+    if (stuNavBtn) stuNavBtn.style.display = (isHodOrPrincipal || hasAdminPrivileges) ? 'flex' : 'none';
+    var adminHubBtn = document.getElementById('sn-admin-hub');
+    if (adminHubBtn) { adminHubBtn.hidden = !showAdminHub; adminHubBtn.style.display = showAdminHub ? 'flex' : 'none'; }
+    var ttVerifyBtn = document.getElementById('sn-tt-verify');
+    if (ttVerifyBtn) { ttVerifyBtn.hidden = !showVerify; ttVerifyBtn.style.display = showVerify ? 'flex' : 'none'; }
+    var coordEditBtn = document.getElementById('btn-coord-edit-tt');
+    if (coordEditBtn) { coordEditBtn.hidden = !showTT; coordEditBtn.style.display = showTT ? 'inline-flex' : 'none'; }
+    if (window.MusterSidebar && typeof window.MusterSidebar.sync === 'function') {
+      window.MusterSidebar.sync();
+    }
+  }
+
   function goToTimetable() {
+    if (isTeacherPortalFeatureHidden('pageTimeTable')) {
+      if (typeof showToast === 'function') showToast('Timetable Hub is currently hidden.', 'warn');
+      return;
+    }
     // eams_user + eams_token already in sessionStorage — timetable.html reads them
     window.location.href = '/timetable/dashboard';
   }
@@ -474,44 +540,14 @@ var _memStore = {};
         var isHod = !!(currentUser.isHOD || currentUser.isHod || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && (s.option === 'isHod' || s.option === 'isHOD' || s.option === 'isSecondaryHod') && s.value !== false; })));
         var isHodOrPrincipal = !!(isHod || currentUser.isPrincipal || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && s.option === 'isPrincipal' && s.value !== false; })));
         var isTTC = !!(currentUser.isTimeTableCoordinator || currentUser.isTTC || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && s.option === 'isTimeTableCoordinator' && s.value !== false; })));
-        var ttBtn = document.getElementById('sn-tt');
-        if (ttBtn) ttBtn.style.display = isTTC ? 'flex' : 'none';
-        var badge = document.getElementById('sn-tt-badge');
-        if (badge) badge.style.display = isTTC ? 'inline-block' : 'none';
         var hasAdminPrivileges = !!(currentUser.isSudoAdmin || currentUser.isSuperAdmin || currentUser.isSubAdmin || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && s.option === 'isAdmin' && s.value !== false; })));
-        var hasRoleTools = isTTC || isHodOrPrincipal || hasAdminPrivileges;
-        var roleGrp = document.getElementById('sb-group-role-tools');
-        if (roleGrp) roleGrp.style.display = hasRoleTools ? 'block' : 'none';
-        var ttNavBtn = document.getElementById('sn-timetable');
-        if (ttNavBtn) ttNavBtn.style.display = (isTTC || isHodOrPrincipal || hasAdminPrivileges) ? 'flex' : 'none';
-        var stuNavBtn = document.getElementById('sn-students');
-        if (stuNavBtn) stuNavBtn.style.display = (isHodOrPrincipal || hasAdminPrivileges) ? 'flex' : 'none';
-        var wlBtn = document.getElementById('sn-fac-workload');
-        if (wlBtn) {
-          wlBtn.style.display = isHodOrPrincipal ? 'flex' : 'none';
-          var wlBadge = document.getElementById('sn-workload-badge');
-          if (wlBadge) wlBadge.textContent = currentUser.isPrincipal ? 'PRINCIPAL' : 'HOD';
-        }
-        var ctrlBtn = document.getElementById('sn-controller');
-        if (ctrlBtn) {
-          ctrlBtn.style.display = isHodOrPrincipal ? 'flex' : 'none';
-          var ctrlBadge = document.getElementById('sn-controller-badge');
-          if (ctrlBadge) ctrlBadge.textContent = currentUser.isPrincipal ? 'PRINCIPAL' : 'HOD';
-        }
-        var ttVerifyBtn = document.getElementById('sn-tt-verify');
-        if (ttVerifyBtn) {
-          ttVerifyBtn.style.display = (isHod || isTTC) ? 'flex' : 'none';
-        }
-        if (isHod || isTTC) {
+        applyRoleSidebarHiddenState();
+        if ((isHod || isTTC) && !isTeacherPortalFeatureHidden('pageTimeTable')) {
           updateHodTtVerificationBadge();
         }
         if (isHodOrPrincipal || hasAdminPrivileges) {
           if (typeof updateStudentListSubtitle === 'function') updateStudentListSubtitle();
           if (isHodOrPrincipal && typeof ensureWorkloadAssets === 'function') ensureWorkloadAssets();
-        }
-        if (hasAdminPrivileges) {
-          var adminHubBtn = document.getElementById('sn-admin-hub');
-          if (adminHubBtn) adminHubBtn.style.display = 'flex';
         }
         return currentUser;
       }).catch(function() { return null; });
@@ -844,49 +880,18 @@ var _memStore = {};
   }
 
   function bootApp() {
+    if (window.__musterPwChangeRedirecting || !currentUser) return;
     document.getElementById('app').classList.add('vis');
     if (typeof flushToastQueue === 'function') flushToastQueue();
     else if (typeof _loaderActive !== 'undefined') _loaderActive = false;
     document.getElementById('datelbl').textContent =
       new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
     var isTTC = !!(currentUser.isTimeTableCoordinator || currentUser.isTTC || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && s.option === 'isTimeTableCoordinator' && s.value !== false; })));
-    var ttBtn = document.getElementById('sn-tt');
-    if (ttBtn) ttBtn.style.display = isTTC ? 'flex' : 'none';
-    var badge = document.getElementById('sn-tt-badge');
-    if (badge) badge.style.display = isTTC ? 'inline-block' : 'none';
     var isHod = !!(currentUser.isHOD || currentUser.isHod || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && (s.option === 'isHod' || s.option === 'isHOD' || s.option === 'isSecondaryHod') && s.value !== false; })));
-    var isHodOrPrincipal = !!(isHod || currentUser.isPrincipal || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && s.option === 'isPrincipal' && s.value !== false; })));
-    var hasAdminPrivileges = !!(currentUser.isSudoAdmin || currentUser.isSuperAdmin || currentUser.isSubAdmin || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s && s.option === 'isAdmin' && s.value !== false; })));
-    var wlBtn = document.getElementById('sn-fac-workload');
-    if (wlBtn) {
-      wlBtn.style.display = isHodOrPrincipal ? 'flex' : 'none';
-      var wlBadge = document.getElementById('sn-workload-badge');
-      if (wlBadge) wlBadge.textContent = currentUser.isPrincipal ? 'PRINCIPAL' : 'HOD';
-    }
-    var ctrlBtn = document.getElementById('sn-controller');
-    if (ctrlBtn) {
-      ctrlBtn.style.display = isHodOrPrincipal ? 'flex' : 'none';
-      var ctrlBadge = document.getElementById('sn-controller-badge');
-      if (ctrlBadge) ctrlBadge.textContent = currentUser.isPrincipal ? 'PRINCIPAL' : 'HOD';
-    }
-    var hasRoleTools = isTTC || isHodOrPrincipal || hasAdminPrivileges;
-    var roleGrp = document.getElementById('sb-group-role-tools');
-    if (roleGrp) roleGrp.style.display = hasRoleTools ? 'block' : 'none';
-    var ttNavBtn = document.getElementById('sn-timetable');
-    if (ttNavBtn) ttNavBtn.style.display = (isTTC || isHodOrPrincipal || hasAdminPrivileges) ? 'flex' : 'none';
-    var stuNavBtn = document.getElementById('sn-students');
-    if (stuNavBtn) stuNavBtn.style.display = (isHodOrPrincipal || hasAdminPrivileges) ? 'flex' : 'none';
-    var adminHubBtn = document.getElementById('sn-admin-hub');
-    if (adminHubBtn) adminHubBtn.style.display = hasAdminPrivileges ? 'flex' : 'none';
-    var ttVerifyBtn = document.getElementById('sn-tt-verify');
-    if (ttVerifyBtn) {
-      ttVerifyBtn.style.display = (isHod || isTTC) ? 'flex' : 'none';
-    }
-    if (isHod || isTTC) {
+    applyRoleSidebarHiddenState();
+    if ((isHod || isTTC) && !isTeacherPortalFeatureHidden('pageTimeTable')) {
       updateHodTtVerificationBadge();
     }
-    var coordEditBtn = document.getElementById('btn-coord-edit-tt');
-    if (coordEditBtn) coordEditBtn.style.display = isTTC ? 'inline-flex' : 'none';
     populateAllFilters();
     initCalendar();
     renderNotifications();
@@ -1033,6 +1038,7 @@ var _memStore = {};
     if (pageName === 'my-leaves' && (mLeave === false || mStaffLeave === false)) return false;
     if (pageName === 'griev' && mGriev === false) return false;
     if (pageName === 'device-verify') {
+      if (isTeacherPortalFeatureHidden('pageTrust')) return false;
       var dvBtn = document.getElementById('sn-device-verify');
       var hasAccess = window.DeviceVerificationAdvisor && typeof window.DeviceVerificationAdvisor.hasAccess === 'function'
         ? window.DeviceVerificationAdvisor.hasAccess()
@@ -1184,6 +1190,7 @@ var _memStore = {};
   };
 
 
+  var _apprIndicatorInit = false;
   // ══ C6: UNIFIED APPROVALS INBOX CONTROLLER ══
   window.ApprovalsInbox = {
     activeTab: 'leaves',
@@ -1204,16 +1211,30 @@ var _memStore = {};
       this.updateRoleTabVisibility();
       this.switchTab(tab);
       this.bindKeyboardTriage();
+      setTimeout(function() {
+        updateExecTabIndicator('appr-tabs-bar', 'appr-tab-ind', false);
+      }, 30);
     },
 
     updateRoleTabVisibility: function() {
       var isAdvisor = window.DeviceVerificationAdvisor && typeof window.DeviceVerificationAdvisor.hasAccess === 'function' && window.DeviceVerificationAdvisor.hasAccess();
+      var showDevTab = Boolean(isAdvisor && !isTeacherPortalFeatureHidden('pageTrust'));
       var devTab = document.getElementById('appr-tab-devices');
-      if (devTab) devTab.style.display = isAdvisor ? 'inline-flex' : 'none';
+      if (devTab) {
+        devTab.hidden = !showDevTab;
+        devTab.style.display = showDevTab ? '' : 'none';
+      }
 
       var isHod = !!(currentUser && (currentUser.isHod || currentUser.isPrincipal || (currentUser.role && currentUser.role.toLowerCase() === 'hod')));
+      var showTtTab = Boolean(isHod && !isTeacherPortalFeatureHidden('pageTimeTable'));
       var ttTab = document.getElementById('appr-tab-timetable');
-      if (ttTab) ttTab.style.display = isHod ? 'inline-flex' : 'none';
+      if (ttTab) {
+        ttTab.hidden = !showTtTab;
+        ttTab.style.display = showTtTab ? '' : 'none';
+      }
+      if ((this.activeTab === 'devices' && !showDevTab) || (this.activeTab === 'timetable' && !showTtTab)) {
+        this.switchTab('leaves');
+      }
     },
 
     switchTab: function(tabName) {
@@ -1228,6 +1249,8 @@ var _memStore = {};
       });
       var targetBtn = document.getElementById('appr-tab-' + tabName);
       if (targetBtn) targetBtn.classList.add('act');
+      updateExecTabIndicator('appr-tabs-bar', 'appr-tab-ind', _apprIndicatorInit);
+      _apprIndicatorInit = true;
 
       var isTtTab = tabName === 'timetable';
       var apprRoot = document.getElementById('pg-approvals');
@@ -1415,6 +1438,7 @@ var _memStore = {};
       if (bDev) { bDev.textContent = devPending; bDev.style.display = devPending > 0 ? 'inline-block' : 'none'; }
       var bTt = document.getElementById('appr-badge-timetable');
       if (bTt) { bTt.textContent = ttPending; bTt.style.display = ttPending > 0 ? 'inline-block' : 'none'; }
+      updateExecTabIndicator('appr-tabs-bar', 'appr-tab-ind', false);
 
       var totalPending = leavesPending + odPending + devPending + ttPending;
       var sbTotal = document.getElementById('sn-appr-total-badge');
@@ -1716,11 +1740,12 @@ var _memStore = {};
       }
     },
 
-    bulkApproveSelected: function() {
+    bulkApproveSelected: async function() {
       var self = this;
       var ids = Array.from(this.selectedIds);
       if (!ids.length) return;
-      if (!confirm('Are you sure you want to approve ' + ids.length + ' selected requests?')) return;
+      var ok = await showConfirm('Are you sure you want to approve ' + ids.length + ' selected requests?', 'Approve Selected Requests', null, null, { confirmText: 'Approve All' });
+      if (!ok) return;
 
       var promises = ids.map(function(id) {
         if (self.activeTab === 'od') {
@@ -1741,11 +1766,12 @@ var _memStore = {};
       });
     },
 
-    bulkRejectSelected: function() {
+    bulkRejectSelected: async function() {
       var self = this;
       var ids = Array.from(this.selectedIds);
       if (!ids.length) return;
-      if (!confirm('Are you sure you want to reject ' + ids.length + ' selected requests?')) return;
+      var ok = await showConfirm('Are you sure you want to reject ' + ids.length + ' selected requests?', 'Reject Selected Requests', null, null, { danger: true, confirmText: 'Reject All' });
+      if (!ok) return;
 
       var promises = ids.map(function(id) {
         if (self.activeTab === 'od') {
@@ -1852,6 +1878,15 @@ var _memStore = {};
 
     if (['rep-att', 'rep-def', 'rep-stu', 'rep-insights'].indexOf(pageName) !== -1) {
       toggleReportGroup(true);
+    }
+
+    if ((apprSubtab === 'devices' || pageName === 'device-verify') && isTeacherPortalFeatureHidden('pageTrust')) {
+      apprSubtab = 'leaves';
+      pageName = pageName === 'device-verify' ? 'dash' : 'approvals';
+    }
+    if ((apprSubtab === 'timetable' || pageName === 'tt-verify') && isTeacherPortalFeatureHidden('pageTimeTable')) {
+      apprSubtab = 'leaves';
+      pageName = pageName === 'tt-verify' ? 'dash' : 'approvals';
     }
 
     if (apprSubtab === 'devices' || pageName === 'device-verify') {
@@ -3024,7 +3059,6 @@ var _memStore = {};
 
   function handleLeaveNotifClick(notifId) {
     if (notifId) markNotificationRead(notifId);
-    if (typeof closeModalBg === 'function') closeModalBg('m-notifications');
     var dd = document.getElementById('ndd');
     if (dd) dd.classList.remove('open');
     if (typeof navigateToTab === 'function') navigateToTab('my-leaves');
@@ -3476,22 +3510,40 @@ var _memStore = {};
 
   function markNotificationRead(id) {
     var tok = getToken();
-    api('/api/notifications/' + id, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body: JSON.stringify({ read: true })
-    }).catch(function() {});
-    DB.update('teacher-notifications', id, { read: true });
+    var all = DB.get('teacher-notifications') || [];
+    var existing = all.find(function(n) { return String(n._id) === String(id); });
+    if (existing && (existing.read || existing.status === 'Read')) return;
+    var prevRead = existing ? existing.read : false;
+    var prevStatus = existing ? existing.status : undefined;
+    var nextStatus = (prevStatus === 'Solved' || prevStatus === 'Cancelled') ? prevStatus : 'Read';
+    DB.update('teacher-notifications', id, { read: true, status: nextStatus, readAt: new Date().toISOString() });
     renderNotifications();
+    if (tok) {
+      api('/api/notifications/' + id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+        body: JSON.stringify({ read: true })
+      }).then(function(r) {
+        if (r && r.ok === false) throw new Error('HTTP ' + r.status);
+      }).catch(function() {
+        if (existing) {
+          DB.update('teacher-notifications', id, { read: prevRead, status: prevStatus });
+          renderNotifications();
+        }
+      });
+    }
   }
   var markNR = markNotificationRead;
+  window.markNotificationRead = markNotificationRead;
+  window.markNR = markNotificationRead;
 
   function clearAllNotifications(event) {
     if (event) event.stopPropagation();
-    DB.get('teacher-notifications').forEach(function(n) {
-      n.read = true;
-      n.status = 'Read';
+    var updated = (DB.get('teacher-notifications') || []).map(function(n) {
+      var nextStatus = (n.status === 'Solved' || n.status === 'Cancelled') ? n.status : 'Read';
+      return Object.assign({}, n, { read: true, status: nextStatus, readAt: new Date().toISOString() });
     });
+    DB.set('teacher-notifications', updated);
     renderNotifications();
     var tok = getToken();
     if (tok) {
@@ -3502,6 +3554,8 @@ var _memStore = {};
     }
   }
   var clearNotifs = clearAllNotifications;
+  window.clearAllNotifications = clearAllNotifications;
+  window.clearNotifs = clearAllNotifications;
 
   function toggleNotificationDropdown() {
     window.nav('notifications');
@@ -4397,7 +4451,7 @@ var _memStore = {};
 
     actionsHtml += '<button class="tt-pop-btn" onclick="document.getElementById(\'tt-active-popover\').remove();requestSubstituteForSlot(\'' + escapeHtml(slotKey) + '\')"><re-icon icon="user-plus"></re-icon> Request Substitute / Apply Leave</button>';
 
-    if (isTTC) {
+    if (isTTC && !isTeacherPortalFeatureHidden('pageTimeTable')) {
       actionsHtml += '<button class="tt-pop-btn" onclick="document.getElementById(\'tt-active-popover\').remove();goToTimetable()"><re-icon icon="edit"></re-icon> Edit in Timetable Workspace</button>';
     }
 
@@ -9069,30 +9123,8 @@ var _memStore = {};
     bootApp();
   })();
 
-// Change Password
+// Change Password (voluntary profile modal; forced change uses shared core/forceChangePw.js)
 var _pwToken = getToken();
-
-function showForcePwModal() {
-  var pub = window._pubSettings || window._publicSettings || {};
-  var sec = pub.security || {};
-  if (pub.isDev || sec.isDev || sec.forcePasswordChange === false) {
-    try { sessionStorage.removeItem('eams_mustChangePw'); } catch (_) {}
-    var m = document.getElementById('forcePwModal');
-    if (m) m.style.display = 'none';
-    if (typeof closeModal === 'function') {
-      try { closeModal('forcePwModal', true); } catch (_) {}
-    }
-    return;
-  }
-  var el = document.getElementById('forcePwModal');
-  if (el) {
-    el.style.display = 'flex';
-    if (typeof openModal === 'function') {
-      try { openModal('forcePwModal'); } catch (_) {}
-    }
-  }
-}
-window.showForcePwModal = showForcePwModal;
 
 function togglePwVisibility(inputId, btnEl) {
   var input = document.getElementById(inputId);
@@ -9109,42 +9141,20 @@ function openChangePwModal() {
   ['changePwCur','changePwNew','changePwConf'].forEach(function(id){ document.getElementById(id).value=''; });
   document.getElementById('changePwErr').style.display='none';
   document.getElementById('changePwOk').style.display='none';
-  document.getElementById('changePwModal').style.display='flex';
+  if (typeof openModal === 'function') {
+    openModal('changePwModal');
+  } else {
+    var m = document.getElementById('changePwModal');
+    if (m) { m.style.display='flex'; m.classList.add('open'); }
+  }
 }
 function closeChangePwModal() {
-  document.getElementById('changePwModal').style.display='none';
-}
-function submitForcePw() {
-  var cur = document.getElementById('forcePwCur').value.trim();
-  var nw = document.getElementById('forcePwNew').value.trim();
-  var conf = document.getElementById('forcePwConf').value.trim();
-  var err = document.getElementById('forcePwErr');
-  err.style.display = 'none';
-  if (!cur || !nw || !conf) { err.textContent = 'Please fill all fields.'; err.style.display = 'block'; return; }
-  if (nw.length < 6) { err.textContent = 'New password must be at least 6 characters.'; err.style.display = 'block'; return; }
-  if (nw !== conf) { err.textContent = 'Passwords do not match.'; err.style.display = 'block'; return; }
-  var tok = (typeof getToken === 'function' ? getToken() : null) || _pwToken || sessionStorage.getItem('eams_token');
-  api('/api/auth/change-password', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-    body: JSON.stringify({ currentPassword: cur, newPassword: nw })
-  }).then(function(r) { return r.json(); }).then(function(d) {
-    if (d.error) { err.textContent = d.error; err.style.display = 'block'; return; }
-    sessionStorage.setItem('eams_mustChangePw', '0');
-    var el = document.getElementById('forcePwModal');
-    if (el) el.style.display = 'none';
-    if (typeof closeModal === 'function') {
-      try { closeModal('forcePwModal', true); } catch (_) {}
-    }
-    showToast('Password changed successfully! Please remember your new password.', 'success');
-    if (typeof syncMySchedule === 'function') syncMySchedule(0);
-    if (typeof syncTeacherNotifications === 'function') syncTeacherNotifications();
-    if (typeof initDashboard === 'function') initDashboard();
-    if (typeof fetchTodaySessions === 'function') fetchTodaySessions();
-  }).catch(function(e) {
-    err.textContent = (e && e.message) ? e.message : 'Server error. Try again.';
-    err.style.display = 'block';
-  });
+  if (typeof closeModal === 'function') {
+    closeModal('changePwModal');
+  } else {
+    var m = document.getElementById('changePwModal');
+    if (m) { m.classList.remove('open'); m.style.display='none'; }
+  }
 }
 function submitChangePw() {
   var cur=document.getElementById('changePwCur').value.trim();
@@ -9372,23 +9382,45 @@ window.applyRepDraftToAttendance = applyRepDraftToAttendance;
 
 window.addEventListener('load', function(){
   var pub0 = window._pubSettings || window._publicSettings || {};
-  var isDev = !!(pub0.isDev || (pub0.security && pub0.security.isDev));
   var isForcePw = pub0.security ? (pub0.security.forcePasswordChange !== false) : true;
-  if(!isDev && isForcePw && sessionStorage.getItem('eams_mustChangePw')==='1'){ showForcePwModal(); }
+  if (isForcePw && sessionStorage.getItem('eams_mustChangePw') === '1') {
+    var existingPwTok = '';
+    try { existingPwTok = sessionStorage.getItem('eams_pw_change_token') || ''; } catch (_) {}
+    if (existingPwTok && window.Guard && typeof window.Guard.redirectToPasswordChange === 'function') {
+      window.Guard.redirectToPasswordChange({ pwChangeToken: existingPwTok, user: currentUser });
+      return;
+    }
+    if (window.Guard && typeof window.Guard.refreshAccess === 'function' && !window.__musterPwChangeRedirecting) {
+      window.Guard.refreshAccess().catch(function () {});
+    }
+  }
 
   function applyPortalSettings(pub) {
     if (!pub || typeof pub !== 'object') return;
     if (pub.security && pub.security.forcePasswordChange === false) {
       try { sessionStorage.removeItem('eams_mustChangePw'); } catch (_) {}
-      var fpwEl = document.getElementById('forcePwModal');
-      if (fpwEl) fpwEl.style.display = 'none';
-      if (typeof closeModal === 'function') {
-        try { closeModal('forcePwModal', true); } catch (_) {}
+      if (typeof window.closeForcePwModal === 'function') {
+        try { window.closeForcePwModal(); } catch (_) {}
       }
     }
     pub.attendance = pub.attendance || {};
+    var existingPages = (window._pubSettings && window._pubSettings.pages) || (window.Guard && window.Guard.publicSettings && window.Guard.publicSettings.pages) || null;
+    if (!pub.pages && existingPages) {
+      pub.pages = existingPages;
+    }
     window._pubSettings = pub;
     window._publicSettings = pub;
+    if (window.Guard && typeof window.Guard.applyHiddenPagePolicies === 'function' && pub.pages) {
+      window.Guard.applyHiddenPagePolicies(pub);
+    }
+    applyRoleSidebarHiddenState();
+    if (window.ApprovalsInbox && typeof window.ApprovalsInbox.updateRoleTabVisibility === 'function') {
+      window.ApprovalsInbox.updateRoleTabVisibility();
+    }
+    if (isTeacherPortalFeatureHidden('pageTrust')) {
+      var dvPage = document.getElementById('pg-device-verify');
+      if (dvPage && dvPage.classList.contains('active')) nav('dash');
+    }
 
     if (pub.institution) {
       var shortN = pub.institution.institutionShort || '';
@@ -9499,7 +9531,10 @@ window.addEventListener('load', function(){
     api('/api/settings/teacher-portal', { headers: (typeof authHeaders === 'function' ? authHeaders() : { 'Authorization': 'Bearer ' + portalToken }) })
       .then(function(r){
         if (r && r.status === 403 && r.code === 'PASSWORD_CHANGE_REQUIRED') {
-          showForcePwModal();
+          if (window.Guard && typeof window.Guard.redirectToPasswordChange === 'function' && window.Guard.redirectToPasswordChange(r)) {
+            return null;
+          }
+          if (typeof window.showForcePwModal === 'function') window.showForcePwModal();
         }
         return r && r.ok ? r.json() : (r && r.data ? r : null);
       })
@@ -9530,7 +9565,7 @@ window.addEventListener('load', function(){
     }
   } else {
     // Unauthenticated fallback: basic public layout
-    api('/api/settings/public')
+    api('/api/settings/public?_t=' + Date.now())
       .then(function(r){ return r.json(); })
       .then(function(pub){ applyPortalSettings(pub); })
       .catch(function(e){ console.warn(e); });
@@ -9574,28 +9609,115 @@ function initMyLeavesPage() {
   if (btnHod) btnHod.style.display = canReview ? '' : 'none';
   if (canReview) loadHodTeacherLeaves();
   switchTeacherLeaveSubTab(_tlCurrentSubTab || 'apps');
+  setTimeout(function() { updateExecTabIndicator('tl-tabs-bar', 'tl-tab-ind', false); }, 30);
 }
 
+var _tlIndicatorInit = false;
 function switchTeacherLeaveSubTab(subTab) {
   _tlCurrentSubTab = subTab;
   var btnApps = document.getElementById('tab-tl-apps');
   var btnDuties = document.getElementById('tab-tl-duties');
+  var btnSubInbox = document.getElementById('tab-tl-sub-inbox');
   var btnHod = document.getElementById('tab-tl-hod-pending');
   var contApps = document.getElementById('cont-tl-apps');
   var contDuties = document.getElementById('cont-tl-duties');
+  var contSubInbox = document.getElementById('cont-tl-sub-inbox');
   var contHod = document.getElementById('cont-tl-hod-pending');
 
   if (btnApps) btnApps.classList.toggle('act', subTab === 'apps');
   if (btnDuties) btnDuties.classList.toggle('act', subTab === 'duties');
+  if (btnSubInbox) btnSubInbox.classList.toggle('act', subTab === 'sub-inbox');
   if (btnHod) btnHod.classList.toggle('act', subTab === 'hod-pending');
   if (contApps) contApps.style.display = subTab === 'apps' ? '' : 'none';
   if (contDuties) contDuties.style.display = subTab === 'duties' ? '' : 'none';
+  if (contSubInbox) contSubInbox.style.display = subTab === 'sub-inbox' ? '' : 'none';
   if (contHod) contHod.style.display = subTab === 'hod-pending' ? '' : 'none';
 
-  if (subTab === 'hod-pending') {
+  updateExecTabIndicator('tl-tabs-bar', 'tl-tab-ind', _tlIndicatorInit);
+  _tlIndicatorInit = true;
+
+  if (subTab === 'sub-inbox') {
+    loadMySubstitutionRequests();
+  } else if (subTab === 'hod-pending') {
     loadHodTeacherLeaves();
   }
 }
+
+async function loadMySubstitutionRequests() {
+  var tbody = document.getElementById('tl-sub-inbox-tbody');
+  if (!tbody) return;
+  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--tdi);">Loading substitution requests…</td></tr>';
+  try {
+    var res = await api('/api/substitution/mine?_t=' + Date.now(), { headers: authHeaders() });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(data.error || 'Failed to load substitution requests');
+    var list = Array.isArray(data.substitutions) ? data.substitutions : [];
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--tdi);">No incoming substitution requests.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(function (s) {
+      var st = String(s.status || 'pending').toLowerCase();
+      var badgeCls = st === 'accepted' ? 'bgg' : (st === 'rejected' ? 'bgr' : 'bga');
+      var slotId = escapeHtml(String(s.slotId || ''));
+      var leaveId = escapeHtml(String(s.leaveId || ''));
+      var actionHtml = st === 'pending'
+        ? '<div style="display:flex;gap:6px;justify-content:center;">'
+          + '<button type="button" class="btn-pri btn-xs" onclick="acceptSubRequest(\'' + slotId + '\', \'' + leaveId + '\')">Accept</button>'
+          + '<button type="button" class="btn-out btn-xs" style="color:#dc2626;border-color:#fca5a5;" onclick="rejectSubRequest(\'' + slotId + '\', \'' + leaveId + '\')">Reject</button>'
+          + '</div>'
+        : '<span style="font-size:11px;color:var(--tmu);">' + escapeHtml(s.rejectionReason ? ('Declined: ' + s.rejectionReason) : 'Responded') + '</span>';
+      return '<tr>'
+        + '<td><b>' + escapeHtml(s.date || '—') + '</b><br><small style="color:var(--tmu);">' + escapeHtml(s.day || '') + ' · P' + escapeHtml(String(s.periodNumber || '—')) + '</small></td>'
+        + '<td>' + escapeHtml(s.className || '—') + '<br><small style="color:var(--tmu);">' + escapeHtml(s.hallNo || '—') + '</small></td>'
+        + '<td><b>' + escapeHtml(s.subjectName || s.subjectCode || '—') + '</b></td>'
+        + '<td>' + escapeHtml(s.teacherName || '—') + '</td>'
+        + '<td>' + escapeHtml(s.assignedBy || 'HOD / Faculty') + '</td>'
+        + '<td><span class="bge ' + badgeCls + '">' + escapeHtml(st.toUpperCase()) + '</span></td>'
+        + '<td style="text-align:center;">' + actionHtml + '</td>'
+        + '</tr>';
+    }).join('');
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:24px;color:#dc2626;">' + escapeHtml(e.message || 'Could not load substitution requests') + '</td></tr>';
+  }
+}
+window.loadMySubstitutionRequests = loadMySubstitutionRequests;
+
+async function acceptSubRequest(slotId, leaveId) {
+  try {
+    var res = await api('/api/substitution/' + encodeURIComponent(slotId) + '/accept', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ leaveId: leaveId })
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(data.error || 'Failed to accept substitution');
+    showToast('Substitution accepted ✓', 'success');
+    loadMySubstitutionRequests();
+  } catch (e) {
+    showToast(e.message || 'Failed to accept substitution', 'error');
+  }
+}
+window.acceptSubRequest = acceptSubRequest;
+
+async function rejectSubRequest(slotId, leaveId) {
+  var reason = await showPrompt('Enter reason for declining this substitution:', '', 'Decline Substitution', { placeholder: 'Reason required...' });
+  if (!reason || !String(reason).trim()) return;
+  try {
+    var res = await api('/api/substitution/' + encodeURIComponent(slotId) + '/reject', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ leaveId: leaveId, reason: String(reason).trim() })
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(data.error || 'Failed to reject substitution');
+    showToast('Substitution declined', 'info');
+    loadMySubstitutionRequests();
+  } catch (e) {
+    showToast(e.message || 'Failed to decline substitution', 'error');
+  }
+}
+window.rejectSubRequest = rejectSubRequest;
 
 function loadHodTeacherLeaves() {
   var tbody = document.getElementById('tl-hod-tbody');
@@ -11043,11 +11165,11 @@ window.HardOverduePrompt = HardOverduePrompt;
   window.initMyClassesPage = initMyClassesPage;
 
   var _mcIndicatorInit = false;
-  function updateMyClassesTabIndicator(animate) {
-    var switcher = document.getElementById('my-classes-tabs');
-    var ind = document.getElementById('mc-tab-ind');
+  function updateExecTabIndicator(switcherId, indId, animate) {
+    var switcher = document.getElementById(switcherId);
+    var ind = document.getElementById(indId);
     if (!switcher || !ind) return;
-    var actBtn = switcher.querySelector('.exec-tab-btn.act') || switcher.querySelector('.classes-tab-btn.act');
+    var actBtn = switcher.querySelector('.exec-tab-btn.act') || switcher.querySelector('.tab.act') || switcher.querySelector('.classes-tab-btn.act');
     if (!actBtn || actBtn.offsetWidth === 0) return;
 
     var x = actBtn.offsetLeft;
@@ -11069,15 +11191,21 @@ window.HardOverduePrompt = HardOverduePrompt;
       });
     }
   }
+  window.updateExecTabIndicator = updateExecTabIndicator;
+
+  function updateMyClassesTabIndicator(animate) {
+    updateExecTabIndicator('my-classes-tabs', 'mc-tab-ind', animate);
+  }
   window.updateMyClassesTabIndicator = updateMyClassesTabIndicator;
 
-  window.addEventListener('resize', function() {
-    updateMyClassesTabIndicator(false);
-  });
+  function syncAllExecTabIndicators() {
+    updateExecTabIndicator('my-classes-tabs', 'mc-tab-ind', false);
+    updateExecTabIndicator('appr-tabs-bar', 'appr-tab-ind', false);
+    updateExecTabIndicator('tl-tabs-bar', 'tl-tab-ind', false);
+  }
+  window.addEventListener('resize', syncAllExecTabIndicators);
   if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(function() {
-      updateMyClassesTabIndicator(false);
-    });
+    document.fonts.ready.then(syncAllExecTabIndicators);
   }
 
   function switchMyClassesTab(tabName) {

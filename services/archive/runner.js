@@ -16,6 +16,7 @@ const snapshot = require('./snapshot');
 const { buildContext, modelByName } = require('./context');
 const { mongoStore } = require('./store');
 const { ArchiveError, loadJob } = require('./batches');
+const countService = require('../countService');
 
 const STEPS = ['lock', 'export', 'snapshot', 'encrypt', 'upload', 'verify', 'remove', 'index', 'finish'];
 const RUNNABLE = ['ready', 'failed', 'running'];
@@ -246,6 +247,10 @@ function createRunner({ drive, store = mongoStore, now = () => new Date(), backo
       await M.Archive.updateOne({ archiveId: job.archiveId }, { $set: { status: 'active', undoUntil } });
       await save(job, { status: 'done' });
     });
+    if (countService.recountAll) {
+      await Promise.resolve(countService.recountAll(by?.id || by?.name || 'archive')).catch(() => {});
+    }
+    if (countService.invalidateCountCache) countService.invalidateCountCache();
     await M.ArchiveAccess.create({ userId: by.id, userName: by.name, sessionId: by.sessionId, ip: by.ip, action: 'run', archiveId: job.archiveId, at: now() });
     await logAction(by.id, by.name, 'teacher', 'Batch Archived', `${job.archiveId} batch ${job.batch}`, 'security', 'warn', by.ip || '', by.sessionId || '', { module: 'control', subType: 'action' });
     try {

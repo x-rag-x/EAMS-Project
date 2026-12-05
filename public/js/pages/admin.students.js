@@ -167,13 +167,21 @@
   };
   var TABS = [['overview', 'Overview'], ['attendance', 'Attendance'], ['academic', 'Activities'], ['leaves', 'Leaves'], ['trust', 'Trust & devices'], ['actions', 'Actions']];
 
+  function isTrustPortalHidden() {
+    if (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTrust')) return true;
+    var pages = window._pubSettings && window._pubSettings.pages;
+    return Boolean(pages && (pages.pageTrust === 'hidden' || pages.pageTrust === false));
+  }
+
   function drawerHtml(data, tab) {
     var p = data.profile;
-    var current = DRAWER[tab] ? tab : 'overview';
+    var trustHidden = isTrustPortalHidden();
+    var visibleTabs = trustHidden ? TABS.filter(function (t) { return t[0] !== 'trust'; }) : TABS;
+    var current = (DRAWER[tab] && !(trustHidden && tab === 'trust')) ? tab : 'overview';
     return '<header class="stx-dhead">' + avatar(p.name, 'xl') + '<div><h3>' + val(p.name) + '</h3><p><span class="mono">' + val(p.regNo) + '</span> · <span class="stx-cls">' + val(p.className) + '</span> ' +
       esc([p.deptCode || p.deptName, p.batch].filter(Boolean).join(' · ')) + ' ' + statusMark(p) + '</p></div>' +
       '<span class="push"><button type="button" class="stx-btn" data-act="edit">' + icon('edit-3') + 'Edit</button><button type="button" class="stx-ib" data-act="close-drawer" aria-label="Close">' + icon('x', 16) + '</button></span></header>' +
-      '<nav class="stx-tabs">' + TABS.map(function (t) { return '<button type="button" data-dtab="' + t[0] + '" aria-pressed="' + (t[0] === current) + '">' + t[1] + '</button>'; }).join('') + '</nav>' +
+      '<nav class="stx-tabs">' + visibleTabs.map(function (t) { return '<button type="button" data-dtab="' + t[0] + '" aria-pressed="' + (t[0] === current) + '">' + t[1] + '</button>'; }).join('') + '</nav>' +
       '<div class="stx-dbody">' + DRAWER[current](data) + '</div>';
   }
 
@@ -185,7 +193,7 @@
   /* ════════ browser ════════ */
   var PAGE = 25;
   var EMPTY = { q: '', batch: '', courseType: '', deptId: '', classId: '', gender: '', admissionType: '', status: '', att: '', residency: '' };
-  var state = { filters: Object.assign({}, EMPTY), view: 'table', sortBy: 'registerNo', sortDir: 'asc', page: 1, rows: [], total: 0, hasMore: false, summary: null, selected: {}, menu: '', more: false, loading: false, error: '' };
+  var state = { filters: Object.assign({}, EMPTY), view: 'table', sortBy: 'registerNo', sortDir: 'asc', page: 1, rows: [], total: 0, hasMore: false, summary: null, selected: {}, menu: '', dd: '', more: false, loading: false, error: '' };
   var host = null;
   var box = null;
   var seq = 0;
@@ -211,7 +219,11 @@
   var lockedDept = function () {
     return root.isCurrentUserSuperAdmin && root.isCurrentUserSuperAdmin() ? String(root.getCurrentUserDeptInfo().id || '') : '';
   };
-  var cached = function (key) { var v = root.DB && root.DB.get(key); return Array.isArray(v) ? v : []; };
+  var cached = function (key) {
+    var store = root.DB || (typeof DB !== 'undefined' ? DB : null);
+    var v = store && typeof store.get === 'function' ? store.get(key) : null;
+    return Array.isArray(v) ? v : [];
+  };
 
   function query(extra) {
     var out = [];
@@ -277,16 +289,36 @@
   function select(name, label, options) {
     var current = state.filters[name];
     var locked = name === 'deptId' && lockedDept();
-    return '<label class="stx-sel"><span>' + label + '</span><select data-filter="' + name + '"' + (locked ? ' disabled' : '') + '>' + (locked ? '' : '<option value="">All</option>') +
-      options.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(current) === String(o[0]) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></label>';
+    var allItems = (locked ? [] : [['', 'All']]).concat(options);
+    var activeOpt = allItems.filter(function (o) { return String(o[0]) === String(current); })[0];
+    var display = activeOpt ? activeOpt[1] : (locked ? '—' : 'All');
+    var open = !locked && state.dd === name;
+    var active = !locked && Boolean(current);
+    var menu = open ? '<div class="stx-dd-menu" role="listbox" aria-label="' + esc(label) + '">' +
+      allItems.map(function (o) {
+        var on = String(current) === String(o[0]);
+        return '<button type="button" class="stx-dd-opt' + (on ? ' on' : '') + '" role="option" aria-selected="' + on + '" data-dd-pick="' + name + '" data-val="' + esc(o[0]) + '">' +
+          '<span>' + esc(o[1]) + '</span>' + (on ? icon('check', 13) : '') + '</button>';
+      }).join('') + '</div>' : '';
+    return '<span class="stx-dd' + (open ? ' open' : '') + (active ? ' active' : '') + '">' +
+      '<button type="button" class="stx-dd-btn" data-dd="' + name + '" aria-haspopup="listbox" aria-expanded="' + open + '"' + (locked ? ' disabled' : '') + '>' +
+      '<span class="stx-dd-lbl">' + esc(label) + '</span><span class="stx-dd-val">' + esc(display) + '</span>' +
+      (locked ? '' : '<i class="stx-caret" aria-hidden="true"></i>') + '</button>' + menu + '</span>';
+  }
+
+  function normBatch(b) {
+    var m = String(b || '').trim().match(/^(\d{4})-(\d{2}|\d{4})$/);
+    if (!m) return String(b || '').trim();
+    return m[2].length === 2 ? m[1] + '-' + m[1].slice(0, 2) + m[2] : m[1] + '-' + m[2];
   }
 
   function options() {
     var f = state.filters;
     var depts = cached('depts');
+    var batchKey = f.batch ? normBatch(f.batch) : '';
     var classes = cached('classes').filter(function (c) {
       var dept = String((c.deptId && c.deptId._id) || c.deptId || '');
-      return (!f.deptId || dept === f.deptId) && (!f.batch || c.batch === f.batch);
+      return (!f.deptId || dept === f.deptId) && (!batchKey || normBatch(c.batch) === batchKey);
     });
     var batches = root.getActiveBatches ? root.getActiveBatches() : [];
     return {
@@ -313,7 +345,8 @@
     var more = state.more ? '<div class="stx-more">' + select('gender', 'Gender', o.gender) + select('admissionType', 'Admission', o.admissionType) +
       select('residency', 'Stays as', o.residency) + select('status', 'Status', o.status) + select('att', 'Attendance', o.att) + '</div>' : '';
     var view = function (key, label, ic) { return '<button type="button" data-viewmode="' + key + '" aria-pressed="' + (state.view === key) + '">' + icon(ic) + label + '</button>'; };
-    return '<div class="stx-tool"><label class="stx-search">' + icon('search', 15) + '<input type="search" id="stx-q" maxlength="64" placeholder="Search name, reg no. or email" value="' + esc(state.filters.q) + '"></label>' +
+    return '<div class="stx-tool"><label class="stx-search">' + icon('search', 15) + '<input type="search" id="stx-q" maxlength="64" placeholder="Search name, reg no. or email" value="' + esc(state.filters.q) + '">' +
+      (state.filters.q ? '<button type="button" class="stx-search-clear" data-act="clear-q" aria-label="Clear search">' + icon('x', 13) + '</button>' : '') + '</label>' +
       select('batch', 'Batch', o.batch) + select('courseType', 'Course', o.courseType) + select('deptId', 'Department', o.deptId) + select('classId', 'Class', o.classId) +
       '<button type="button" class="stx-btn" data-act="more" aria-expanded="' + state.more + '">' + icon('sliders') + 'More</button>' +
       '<span class="stx-views">' + view('table', 'Table', 'table') + view('cards', 'Cards', 'layout-grid') + '</span></div>' + more +
@@ -342,7 +375,7 @@
         state.rows.map(function (s) { return rowHtml(s, opts); }).join('') + '</tbody></table>';
     }
     return body + '<div class="stx-foot"><span>' + state.rows.length + ' of ' + state.total + ' students</span>' +
-      (state.hasMore ? '<button type="button" class="stx-btn" data-act="load-more"' + (state.loading ? ' disabled' : '') + '>Load ' + PAGE + ' more</button>' : '') + '</div>';
+      (state.hasMore ? '<button type="button" class="stx-btn stx-load-more" data-act="load-more"' + (state.loading ? ' disabled' : '') + '>' + (state.loading ? 'Loading…' : ('Load ' + PAGE + ' more')) + '</button>' : '') + '</div>';
   }
 
   function bulkHtml() {
@@ -581,8 +614,16 @@
       render();
       return student && ask(name, student);
     }
-    if (name === 'more') { state.more = !state.more; return render(); }
-    if (name === 'clear') { state.filters = Object.assign({}, EMPTY, lockedDept() ? { deptId: lockedDept() } : {}); return refresh(); }
+    if (name === 'more') { state.more = !state.more; state.dd = ''; return render(); }
+    if (name === 'clear-q') {
+      state.filters.q = '';
+      clearTimeout(searchTimer);
+      load(false);
+      var qEl = document.getElementById('stx-q');
+      if (qEl) qEl.focus();
+      return;
+    }
+    if (name === 'clear') { state.dd = ''; state.filters = Object.assign({}, EMPTY, lockedDept() ? { deptId: lockedDept() } : {}); return refresh(); }
     if (name === 'retry') return refresh();
     if (name === 'load-more') return load(true);
     if (name === 'add') return root.om('m-add-student');
@@ -601,6 +642,23 @@
   function onClick(e) {
     var el = e.target.closest('button');
     if (el && !el.disabled) {
+      if (el.hasAttribute('data-dd')) {
+        var ddName = el.getAttribute('data-dd');
+        state.dd = state.dd === ddName ? '' : ddName;
+        state.menu = '';
+        render();
+        if (state.dd) {
+          var btn = box.querySelector('[data-dd="' + ddName + '"]');
+          if (btn) btn.focus();
+        }
+        return;
+      }
+      if (el.hasAttribute('data-dd-pick')) {
+        var pickName = el.getAttribute('data-dd-pick');
+        var pickVal = el.getAttribute('data-val') || '';
+        state.dd = '';
+        return setFilter(pickName, pickVal);
+      }
       if (el.hasAttribute('data-act')) return act(el.getAttribute('data-act'), el.getAttribute('data-id'));
       if (el.hasAttribute('data-viewmode')) { state.view = el.getAttribute('data-viewmode'); return render(); }
       if (el.hasAttribute('data-unfilter')) return setFilter(el.getAttribute('data-unfilter'), '');
@@ -617,7 +675,10 @@
         return setFilter(map[0], state.filters[map[0]] === map[1] ? '' : map[1]);
       }
     }
-    if (state.menu && !e.target.closest('.stx-menu')) { state.menu = ''; render(); }
+    var changed = false;
+    if (state.menu && !e.target.closest('.stx-menu')) { state.menu = ''; changed = true; }
+    if (state.dd && !e.target.closest('.stx-dd')) { state.dd = ''; changed = true; }
+    if (changed) render();
   }
 
   function onChange(e) {
@@ -655,6 +716,11 @@
   }
 
   document.addEventListener('click', function (e) {
+    if (e.target && e.target.isConnected && box && !box.contains(e.target) && (state.dd || state.menu)) {
+      state.dd = '';
+      state.menu = '';
+      render();
+    }
     var el = drawerBox();
     if (!el || !el.contains(e.target)) return;
     var button = e.target.closest('button');
@@ -663,9 +729,25 @@
     if (button.hasAttribute('data-act')) act(button.getAttribute('data-act'), button.getAttribute('data-id'));
   });
   document.addEventListener('keydown', function (e) {
-    if (e.key !== 'Escape') return;
-    if (dialog) closeDialog();
-    else if (state.menu) { state.menu = ''; render(); }
+    if (e.key === 'Escape') {
+      if (dialog) closeDialog();
+      else if (state.dd) {
+        var closedDd = state.dd;
+        state.dd = '';
+        render();
+        var btn = box && box.querySelector('[data-dd="' + closedDd + '"]');
+        if (btn) btn.focus();
+      } else if (state.menu) { state.menu = ''; render(); }
+      return;
+    }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && state.dd && box && box.contains(document.activeElement)) {
+      var opts = Array.prototype.slice.call(box.querySelectorAll('.stx-dd-menu .stx-dd-opt'));
+      if (!opts.length) return;
+      e.preventDefault();
+      var idx = opts.indexOf(document.activeElement);
+      var next = e.key === 'ArrowDown' ? (idx + 1) % opts.length : (idx <= 0 ? opts.length - 1 : idx - 1);
+      opts[next].focus();
+    }
   });
 
   function applyFilter(filter) {
@@ -687,6 +769,7 @@
     state.filters = Object.assign({}, EMPTY, lockedDept() ? { deptId: lockedDept() } : {});
     state.summary = null;
     state.menu = '';
+    state.dd = '';
     if (root._pendingStudentFilter) {
       var pending = root._pendingStudentFilter;
       root._pendingStudentFilter = null;

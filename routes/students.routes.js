@@ -997,7 +997,7 @@ router.post('/', authMiddleware, checkModuleGuard('modelAddStudent', 'Manual Stu
     const studentObj = stu.toObject();
     delete studentObj.password;
 
-    await countService.modifyCount('students', 1).catch(() => {});
+    await Promise.resolve(countService.modifyCount && countService.modifyCount('students', 1)).catch(() => {});
 
     await logAction(
       req.user.trackId || req.user._id,

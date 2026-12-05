@@ -1,12 +1,23 @@
 const ExcelJS = require('exceljs');
 const { Readable } = require('stream');
 const M = require('../../models');
-const { getSchema, findColumn } = require('./schema');
+const { getSchema, findColumn, normalizeHeader } = require('./schema');
 const { isSudoCaller } = require('./access');
 const { assertInScope } = require('../../middleware/auth');
 const { normalizeYearRange, isValidYearRange, toBatchTrackId, buildStudentTrackId } = require('../../utils/yearFormat');
 const { sanitizeFullName, splitFirstLastName } = require('../../utils/nameFormat');
 const { todayIST } = require('../../utils/institutionTime');
+
+function isUnresolvedSharedString(cell) {
+  const val = cell && cell.value !== undefined ? cell.value : cell;
+  return Boolean(val && typeof val === 'object' && typeof val.sharedString === 'number');
+}
+
+function unresolvedSharedStringsError() {
+  const err = new Error('UNRESOLVED_SHARED_STRINGS');
+  err.code = 'UNRESOLVED_SHARED_STRINGS';
+  return err;
+}
 
 /**
  * Robust cell value extraction handling strings, numbers, dates, richText, formulas, and hyperlinks
@@ -155,156 +166,50 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
   const parsedRows = [];
   let hasSheet = false;
 
-  if (isXlsx) {
-    const zipCheck = inspectZipCentralDirectory(buffer, { maxEntries: 1000, maxUncompressedBytes: 50 * 1024 * 1024 });
-    if (!zipCheck.ok) {
-      throw new Error(zipCheck.error);
+  const initialFormulaCount = safety ? (safety.formulaCount || 0) : 0;
+  const initialFormulaRows = safety && Array.isArray(safety.formulaRows) ? safety.formulaRows.slice() : [];
+
+  const resetParseState = () => {
+    Object.keys(colIndexToKey).forEach(k => delete colIndexToKey[k]);
+    unknownColumns.length = 0;
+    mappedKeys.clear();
+    mappedHeaders.length = 0;
+    parsedRows.length = 0;
+    if (safety) {
+      safety.formulaCount = initialFormulaCount;
+      safety.formulaRows = initialFormulaRows.slice();
     }
+  };
 
-    try {
-      const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from(buffer), {
-        worksheets: 'emit',
-        sharedStrings: 'cache'
-      });
-
-      for await (const worksheetReader of reader) {
-        if (hasSheet) break;
-        hasSheet = true;
-        let rowNum = 0;
-
-        for await (const row of worksheetReader) {
-          rowNum++;
-          if (rowNum === 1) {
-            row.eachCell({ includeEmpty: false }, (cell, colNum) => {
-              const rawHeader = cellToText(cell);
-              if (!rawHeader) return;
-              const matchedCol = findColumn(type, rawHeader);
-              if (matchedCol) {
-                colIndexToKey[colNum] = matchedCol;
-                mappedKeys.add(matchedCol.key);
-                mappedHeaders.push(rawHeader);
-              } else {
-                unknownColumns.push({ colNum, header: rawHeader });
-              }
-            });
-
-            const missingRequired = schema.columns.filter(c => c.required && !mappedKeys.has(c.key) && !lockedKeys.has(c.key));
-
-            if (missingRequired.length > 0) {
-
-              throw missingColumnsError(missingRequired, unknownColumns, mappedHeaders);
-
-            }
-            continue;
-          }
-
-          if (parsedRows.length >= MAX_ROWS) {
-            throw new Error(`Spreadsheet exceeds maximum limit of ${MAX_ROWS} rows. Please split into smaller batches.`);
-          }
-
-          const rowObj = {};
-          let hasAnyData = false;
-          row.eachCell({ includeEmpty: true }, (cell, colNum) => {
-            const colDef = colIndexToKey[colNum];
-            if (colDef) {
-              const textVal = dataCellText(cell, rowNum, safety);
-              rowObj[colDef.key] = textVal;
-              if (textVal !== '') hasAnyData = true;
-            }
-          });
-          if (hasAnyData) {
-            parsedRows.push({ rowNumber: rowNum, data: rowObj });
-          }
-        }
-      }
-    } catch (err) {
-      if (/reading 'sheets'/.test(String(err.message))) {
-        // Fallback for XLSX archives where sheet XML precedes workbook.xml (ZIP central directory already verified <= 50MB / <= 1000 entries)
-        const workbook = new ExcelJS.Workbook();
-        try {
-          await workbook.xlsx.load(buffer);
-        } catch (loadErr) {
-          throw new Error('Invalid spreadsheet file: ' + loadErr.message);
-        }
-        const worksheet = workbook.worksheets[0];
-        if (!worksheet) throw new Error('Spreadsheet contains no sheets');
-        hasSheet = true;
-        parsedRows.length = 0;
-
-        const headerRow = worksheet.getRow(1);
-        headerRow.eachCell({ includeEmpty: false }, (cell, colNum) => {
-          const rawHeader = cellToText(cell);
-          if (!rawHeader) return;
-          const matchedCol = findColumn(type, rawHeader);
-          if (matchedCol) {
-            colIndexToKey[colNum] = matchedCol;
-            mappedKeys.add(matchedCol.key);
-                mappedHeaders.push(rawHeader);
-          } else {
-            unknownColumns.push({ colNum, header: rawHeader });
-          }
-        });
-
-        const missingRequired = schema.columns.filter(c => c.required && !mappedKeys.has(c.key) && !lockedKeys.has(c.key));
-        if (type === 'student' && !mappedKeys.has('registerNo') && !mappedKeys.has('rollNo')) {
-          missingRequired.push({ key: 'registerNo', label: 'RegisterNo (or RollNo)' });
-        }
-
-        if (missingRequired.length > 0) {
-
-          throw missingColumnsError(missingRequired, unknownColumns, mappedHeaders);
-
-        }
-
-        worksheet.eachRow({ includeEmpty: false }, (row, rowNum) => {
-          if (rowNum === 1) return;
-          if (parsedRows.length >= MAX_ROWS) {
-            throw new Error(`Spreadsheet exceeds maximum limit of ${MAX_ROWS} rows. Please split into smaller batches.`);
-          }
-          const rowObj = {};
-          let hasAnyData = false;
-          row.eachCell({ includeEmpty: true }, (cell, colNum) => {
-            const colDef = colIndexToKey[colNum];
-            if (colDef) {
-              const textVal = dataCellText(cell, rowNum, safety);
-              rowObj[colDef.key] = textVal;
-              if (textVal !== '') hasAnyData = true;
-            }
-          });
-          if (hasAnyData) {
-            parsedRows.push({ rowNumber: rowNum, data: rowObj });
-          }
-        });
-      } else {
-        if (/missing required column|exceeds maximum limit|Central Directory|uncompressed/i.test(err.message)) throw err;
-        throw new Error('Invalid spreadsheet file: ' + err.message);
-      }
-    }
-
-    if (!hasSheet) throw new Error('Spreadsheet contains no sheets');
-  } else {
-    const workbook = new ExcelJS.Workbook();
-    try {
-      await workbook.csv.read(Readable.from(buffer));
-    } catch (err) {
-      throw new Error('Invalid spreadsheet file: ' + err.message);
-    }
-
-    const worksheet = workbook.worksheets[0];
-    if (!worksheet) throw new Error('Spreadsheet contains no sheets');
-
-    const headerRow = worksheet.getRow(1);
-    headerRow.eachCell({ includeEmpty: false }, (cell, colNum) => {
-      const rawHeader = cellToText(cell);
-      if (!rawHeader) return;
-      const matchedCol = findColumn(type, rawHeader);
-      if (matchedCol) {
+  const mapHeaderCell = (cell, colNum) => {
+    const rawHeader = cellToText(cell);
+    if (!rawHeader) return;
+    const matchedCol = findColumn(type, rawHeader);
+    if (matchedCol) {
+      if (!mappedKeys.has(matchedCol.key)) {
         colIndexToKey[colNum] = matchedCol;
         mappedKeys.add(matchedCol.key);
-                mappedHeaders.push(rawHeader);
+        mappedHeaders.push(rawHeader);
       } else {
-        unknownColumns.push({ colNum, header: rawHeader });
+        const normRaw = normalizeHeader(rawHeader);
+        const isCanonical = normRaw === normalizeHeader(matchedCol.label) || normRaw === normalizeHeader(matchedCol.key);
+        if (isCanonical) {
+          for (const k of Object.keys(colIndexToKey)) {
+            if (colIndexToKey[k] && colIndexToKey[k].key === matchedCol.key) delete colIndexToKey[k];
+          }
+          colIndexToKey[colNum] = matchedCol;
+          mappedHeaders.push(rawHeader);
+        }
       }
+    } else {
+      unknownColumns.push({ colNum, header: rawHeader });
+    }
+  };
+
+  const extractFromWorksheet = (worksheet) => {
+    const headerRow = worksheet.getRow(1);
+    headerRow.eachCell({ includeEmpty: false }, (cell, colNum) => {
+      mapHeaderCell(cell, colNum);
     });
 
     const missingRequired = schema.columns.filter(c => c.required && !mappedKeys.has(c.key) && !lockedKeys.has(c.key));
@@ -313,9 +218,7 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
     }
 
     if (missingRequired.length > 0) {
-
       throw missingColumnsError(missingRequired, unknownColumns, mappedHeaders);
-
     }
 
     worksheet.eachRow({ includeEmpty: false }, (row, rowNum) => {
@@ -337,6 +240,95 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
         parsedRows.push({ rowNumber: rowNum, data: rowObj });
       }
     });
+  };
+
+  if (isXlsx) {
+    const zipCheck = inspectZipCentralDirectory(buffer, { maxEntries: 1000, maxUncompressedBytes: 50 * 1024 * 1024 });
+    if (!zipCheck.ok) {
+      throw new Error(zipCheck.error);
+    }
+
+    try {
+      const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from(buffer), {
+        worksheets: 'emit',
+        sharedStrings: 'cache'
+      });
+
+      for await (const worksheetReader of reader) {
+        if (hasSheet) break;
+        hasSheet = true;
+        let rowNum = 0;
+
+        for await (const row of worksheetReader) {
+          rowNum++;
+          if (rowNum === 1) {
+            row.eachCell({ includeEmpty: false }, (cell, colNum) => {
+              if (isUnresolvedSharedString(cell)) throw unresolvedSharedStringsError();
+              mapHeaderCell(cell, colNum);
+            });
+
+            const missingRequired = schema.columns.filter(c => c.required && !mappedKeys.has(c.key) && !lockedKeys.has(c.key));
+
+            if (missingRequired.length > 0) {
+
+              throw missingColumnsError(missingRequired, unknownColumns, mappedHeaders);
+
+            }
+            continue;
+          }
+
+          if (parsedRows.length >= MAX_ROWS) {
+            throw new Error(`Spreadsheet exceeds maximum limit of ${MAX_ROWS} rows. Please split into smaller batches.`);
+          }
+
+          const rowObj = {};
+          let hasAnyData = false;
+          row.eachCell({ includeEmpty: true }, (cell, colNum) => {
+            if (isUnresolvedSharedString(cell)) throw unresolvedSharedStringsError();
+            const colDef = colIndexToKey[colNum];
+            if (colDef) {
+              const textVal = dataCellText(cell, rowNum, safety);
+              rowObj[colDef.key] = textVal;
+              if (textVal !== '') hasAnyData = true;
+            }
+          });
+          if (hasAnyData) {
+            parsedRows.push({ rowNumber: rowNum, data: rowObj });
+          }
+        }
+      }
+    } catch (err) {
+      if (/reading 'sheets'/.test(String(err.message)) || err.code === 'UNRESOLVED_SHARED_STRINGS') {
+        // Fallback for XLSX archives where sheet XML precedes workbook.xml or sharedStrings are unresolved by WorkbookReader
+        resetParseState();
+        const workbook = new ExcelJS.Workbook();
+        try {
+          await workbook.xlsx.load(buffer);
+        } catch (loadErr) {
+          throw new Error('Invalid spreadsheet file: ' + loadErr.message);
+        }
+        const worksheet = workbook.worksheets[0];
+        if (!worksheet) throw new Error('Spreadsheet contains no sheets');
+        hasSheet = true;
+        extractFromWorksheet(worksheet);
+      } else {
+        if (/missing required column|exceeds maximum limit|Central Directory|uncompressed/i.test(err.message)) throw err;
+        throw new Error('Invalid spreadsheet file: ' + err.message);
+      }
+    }
+
+    if (!hasSheet) throw new Error('Spreadsheet contains no sheets');
+  } else {
+    const workbook = new ExcelJS.Workbook();
+    try {
+      await workbook.csv.read(Readable.from(buffer));
+    } catch (err) {
+      throw new Error('Invalid spreadsheet file: ' + err.message);
+    }
+
+    const worksheet = workbook.worksheets[0];
+    if (!worksheet) throw new Error('Spreadsheet contains no sheets');
+    extractFromWorksheet(worksheet);
   }
 
   if (!parsedRows.length) {
