@@ -1,9 +1,9 @@
 const mongoose = require('mongoose');
 
 const AcademicEventSchema = new mongoose.Schema({
-  eventId:           { type: String, unique: true, required: true }, // EVT-YYYY-XXXXXX
-  name:              { type: String, required: true, trim: true },
-  organizer:         { type: String, required: true, trim: true },
+  eventId:           { type: String, unique: true, required: true, maxlength: 64, trim: true }, // EVT-YYYY-XXXXXX
+  name:              { type: String, required: true, trim: true, maxlength: 120 },
+  organizer:         { type: String, required: true, trim: true, maxlength: 120 },
   type:              {
     type: String,
     required: true,
@@ -17,9 +17,9 @@ const AcademicEventSchema = new mongoose.Schema({
       'Extra-Curricular',
       'Other'
     ],
-    default: 'Technical'
+    default: 'Technical', maxlength: 64, trim: true
   },
-  subType:           { type: String, required: true, trim: true },
+  subType:           { type: String, required: true, trim: true, maxlength: 64 },
   level:             {
     type: String,
     required: true,
@@ -35,23 +35,23 @@ const AcademicEventSchema = new mongoose.Schema({
       'Industry',
       'Online'
     ],
-    default: 'Inter-Collegiate'
+    default: 'Inter-Collegiate', maxlength: 64, trim: true
   },
-  mode:              { type: String, enum: ['Offline', 'Online', 'Hybrid'], default: 'Offline' },
-  hostCollege:       { type: String, default: '' },
-  city:              { type: String, default: '' },
-  venue:             { type: String, default: '' },
-  websiteUrl:        { type: String, default: '' },
-  startDate:         { type: String, required: true }, // YYYY-MM-DD
-  endDate:           { type: String, required: true }, // YYYY-MM-DD
-  description:       { type: String, default: '' },
+  mode:              { type: String, enum: ['Offline', 'Online', 'Hybrid'], default: 'Offline', maxlength: 64, trim: true },
+  hostCollege:       { type: String, default: '', maxlength: 64, trim: true },
+  city:              { type: String, default: '', maxlength: 120, trim: true },
+  venue:             { type: String, default: '', maxlength: 120, trim: true },
+  websiteUrl:        { type: String, default: '', maxlength: 2048, trim: true },
+  startDate:         { type: String, required: true, maxlength: 64, trim: true }, // YYYY-MM-DD
+  endDate:           { type: String, required: true, maxlength: 64, trim: true }, // YYYY-MM-DD
+  description:       { type: String, default: '', maxlength: 2000, trim: true },
   createdBy: {
-    trackId:         { type: String, required: true },
-    name:            { type: String, default: '' },
-    role:            { type: String, default: '' }
+    trackId:         { type: String, required: true, maxlength: 64, trim: true },
+    name:            { type: String, default: '', maxlength: 120, trim: true },
+    role:            { type: String, default: '', maxlength: 64, trim: true }
   },
   participantsCount: { type: Number, default: 0 },
-  status:            { type: String, enum: ['upcoming', 'ongoing', 'completed', 'cancelled'], default: 'upcoming' }
+  status:            { type: String, enum: ['upcoming', 'ongoing', 'completed', 'cancelled'], default: 'upcoming', maxlength: 64, trim: true }
 }, { timestamps: true });
 
 AcademicEventSchema.index({ startDate: 1, endDate: 1 });

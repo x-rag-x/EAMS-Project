@@ -15,7 +15,7 @@ const AttendanceAdjustmentSchema = new mongoose.Schema({
     trim: true,
     default: function () {
       return 'ADJ-' + Math.random().toString(36).substring(2, 8).toUpperCase() + Date.now().toString(36).toUpperCase();
-    }
+    }, maxlength: 64
   },
   studentId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -27,7 +27,7 @@ const AttendanceAdjustmentSchema = new mongoose.Schema({
     type: String,
     required: true,
     trim: true,
-    index: true
+    index: true, maxlength: 64
   },
   semester: {
     type: Number,
@@ -35,7 +35,7 @@ const AttendanceAdjustmentSchema = new mongoose.Schema({
   },
   academicYear: {
     type: String,
-    default: ''
+    default: '', maxlength: 64, trim: true
   },
   deltaPct: {
     type: Number,
@@ -44,12 +44,12 @@ const AttendanceAdjustmentSchema = new mongoose.Schema({
   kind: {
     type: String,
     enum: ['DISPUTE_BONUS', 'DEVICE_SHARE_PENALTY', 'ADMIN_MANUAL'],
-    required: true
+    required: true, maxlength: 64, trim: true
   },
   reason: {
     type: String,
     required: true,
-    trim: true
+    trim: true, maxlength: 500
   },
   refDisputeId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -62,7 +62,7 @@ const AttendanceAdjustmentSchema = new mongoose.Schema({
   },
   appliedBy: {
     type: String,
-    required: true
+    required: true, maxlength: 120, trim: true
   },
   appliedAt: {
     type: Date,

@@ -1,0 +1,413 @@
+/**
+ * services/devDrafts.js
+ * Main Development drafts and workspace drafts of a class.
+ *
+ * - Every department has one default Development workspace (isDefault). It holds one main draft per
+ *   class of the department and is what the Development toggle opens.
+ * - Every other workspace holds its own drafts, seen only from inside that workspace.
+ * - Every Development draft carries an id TR-DDTT-xxxx and starts empty.
+ * - Publishing a workspace copies its drafts into the main drafts. A main draft that is not empty is
+ *   either replaced, or set aside (kept under its own id) while a new main draft takes its place.
+ * - The push to Production is a separate step from the main drafts (submit, HoD approval, go-live).
+ *   Each class that goes live gets a Production id TR-PTT-xxxx (services/timetableDeploy.js).
+ */
+
+'use strict';
+
+const M = require('../models');
+const TTBlocks = require('../utils/spanBlocks');
+const { blocksIn, isEmptyDraft, isPristineDraft } = require('./pristineDraft');
+const ttAccess = require('./ttAccess');
+const { getNextRequestId, getNextTrackIds } = require('../utils/requestIds');
+const { applyGridToDraft } = require('./draftApply');
+
+const DRAFT_PREFIX = 'TR-DDTT';
+const PROD_PREFIX = 'TR-PTT';
+const LOCKED_STATES = ['submitted', 'approved', 'committed'];
+const SYNC_TTL_MS = 60 * 1000;
+const _lastSync = new Map(); // deptId -> { at, wsId }
+
+class DraftError extends Error {
+  constructor(status, code, message, details = null) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.publicMessage = message; // written here for the person, never an internal error text
+    if (details) this.details = details;
+  }
+}
+
+async function lean(q) {
+  if (!q) return null;
+  return typeof q.lean === 'function' ? q.lean() : q;
+}
+
+const isLockedDraft = draft => Boolean(draft && LOCKED_STATES.includes(draft.state));
+
+async function nextDraftIds(count) {
+  if (!count || !ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) return new Array(count || 0).fill(null);
+  return getNextTrackIds(DRAFT_PREFIX, count);
+}
+
+/**
+ * Production id (TR-PTT-xxxx) of one class of a push that goes live; a repeated deploy of the same push
+ * keeps the id it has. An id that cannot be issued never stops a go-live: the class then has none.
+ */
+async function productionIdFor(commitTrackId, classId) {
+  try {
+    if (ttAccess.isModelQueryable(M.TimetableCommitClass, 'findOne')) {
+      const cc = await lean(M.TimetableCommitClass.findOne({ commitTrackId, classId }));
+      if (cc && cc.prodTrackId) return cc.prodTrackId;
+    }
+    if (!ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) return null;
+    const [id] = await getNextTrackIds(PROD_PREFIX, 1);
+    return id || null;
+  } catch (err) {
+    console.warn('[devDrafts] Production id not issued:', err.message);
+    return null;
+  }
+}
+
+/**
+ * Creates the missing drafts of a workspace, empty. Existing drafts are never touched.
+ * @returns {Promise<number>} how many were created
+ */
+async function createEmptyDrafts({ workspaceId, classes, actor = {} }) {
+  if (!classes || !classes.length) return 0;
+  const ids = classes.map(c => c._id);
+  const [existing, heads] = await Promise.all([
+    lean(M.WorkspaceClassDraft.find({ workspaceId, classId: { $in: ids } }).select('classId')),
+    lean(M.SectionTimetable.find({ classId: { $in: ids } }).select('classId headTrackId headSeq'))
+  ]);
+  const have = new Set((existing || []).map(d => String(d.classId)));
+  const headByClass = new Map((heads || []).map(h => [String(h.classId), h]));
+  const missing = classes.filter(c => !have.has(String(c._id)));
+  if (!missing.length) return 0;
+
+  const trackIds = await nextDraftIds(missing.length);
+  let created = 0;
+  for (let i = 0; i < missing.length; i++) {
+    const cls = missing[i];
+    const head = headByClass.get(String(cls._id));
+    try {
+      await M.WorkspaceClassDraft.create({
+        workspaceId,
+        classId: cls._id,
+        className: cls.name || '',
+        ...(trackIds[i] ? { trackId: trackIds[i] } : {}),
+        startedEmpty: true,
+        grid: [],
+        baseTrackId: (head && head.headTrackId) || null,
+        baseSeq: (head && head.headSeq) || 0,
+        revision: 1,
+        state: 'editing',
+        updatedBy: actor._id || null,
+        updatedByName: actor.name || ''
+      });
+      created++;
+    } catch (err) {
+      if (!err || err.code !== 11000) throw err; // another request created it first
+    }
+  }
+  return created;
+}
+
+/** Gives a TR-DDTT id to drafts stored before ids existed. */
+async function backfillDraftIds(workspaceId) {
+  const without = await lean(M.WorkspaceClassDraft.find({ workspaceId, trackId: null }).select('_id'));
+  if (!without || !without.length) return 0;
+  const ids = await nextDraftIds(without.length);
+  let done = 0;
+  for (let i = 0; i < without.length; i++) {
+    if (!ids[i]) continue;
+    await M.WorkspaceClassDraft.updateOne({ _id: without[i]._id, trackId: null }, { $set: { trackId: ids[i] } });
+    done++;
+  }
+  return done;
+}
+
+async function findDefaultWorkspace(deptId) {
+  if (!deptId || !ttAccess.isModelQueryable(M.TimetableWorkspace, 'findOne')) return null;
+  return lean(M.TimetableWorkspace.findOne({ deptId, isDefault: true, status: 'open' }));
+}
+
+async function freeSlug(deptId, base) {
+  let slug = base;
+  for (let n = 2; await lean(M.TimetableWorkspace.findOne({ deptId, slug }).select('_id')); n++) slug = `${base}-${n}`;
+  return slug;
+}
+
+/**
+ * The department's default Development workspace, created the first time its coordinator needs it,
+ * with one draft per class of the department. A workspace made by scripts/migrateLegacyDrafts.js
+ * ("Legacy drafts – <dept>") already is the department's old Development store, so it becomes the
+ * default one and its drafts stay the main drafts.
+ */
+async function ensureDefaultWorkspace({ deptId, deptName = '', ownerId = null, ownerName = '', actor = {}, force = false }) {
+  if (!deptId) return null;
+  if (!ttAccess.isModelQueryable(M.TimetableWorkspace, 'create') || !ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'create')) {
+    return findDefaultWorkspace(deptId);
+  }
+  const key = String(deptId);
+  const seen = _lastSync.get(key);
+  if (!force && seen && Date.now() - seen.at < SYNC_TTL_MS) {
+    const cached = await lean(M.TimetableWorkspace.findById(seen.wsId));
+    if (cached && cached.isDefault && cached.status === 'open') return cached;
+  }
+
+  let ws = await findDefaultWorkspace(deptId);
+  if (!ws) {
+    const legacy = await lean(M.TimetableWorkspace.findOne({
+      deptId, status: 'open', isAutogenOnly: { $ne: true }, name: /^Legacy drafts\b/i
+    }).sort({ lastActivityAt: -1 }));
+    try {
+      if (legacy) {
+        await M.TimetableWorkspace.updateOne({ _id: legacy._id }, { $set: { isDefault: true } });
+        ws = { ...legacy, isDefault: true };
+      } else {
+        const created = await M.TimetableWorkspace.create({
+          trackId: await getNextRequestId('WS'),
+          name: 'Development',
+          slug: await freeSlug(deptId, 'development'),
+          deptId,
+          deptName,
+          ownerId: ownerId || deptId,
+          ownerName,
+          status: 'open',
+          isDefault: true,
+          classIds: [],
+          forkedFrom: { kind: 'production' },
+          lastActivityAt: new Date(),
+          createdBy: actor._id || undefined
+        });
+        ws = typeof created.toObject === 'function' ? created.toObject() : created;
+      }
+    } catch (err) {
+      if (!err || err.code !== 11000) throw err;
+      ws = await findDefaultWorkspace(deptId);
+    }
+  }
+  if (!ws) return null;
+
+  const classes = (await lean(M.Class.find({ deptId }).select('_id name'))) || [];
+  await createEmptyDrafts({ workspaceId: ws._id, classes, actor });
+  await backfillDraftIds(ws._id);
+  const known = new Set((ws.classIds || []).map(String));
+  const add = classes.map(c => c._id).filter(id => !known.has(String(id)));
+  if (add.length) {
+    await M.TimetableWorkspace.updateOne({ _id: ws._id }, { $addToSet: { classIds: { $each: add } } });
+    ws.classIds = [...(ws.classIds || []), ...add];
+  }
+  _lastSync.set(key, { at: Date.now(), wsId: ws._id });
+  return ws;
+}
+
+/** Class ids of the main drafts that were edited and can go to Production. */
+async function editedClassIds(workspaceId) {
+  const drafts = (await lean(M.WorkspaceClassDraft.find({ workspaceId }))) || [];
+  const candidates = drafts.filter(d => !isLockedDraft(d) && !isPristineDraft(d) && !isEmptyDraft(d));
+  if (!candidates.length) return [];
+  const prod = (await lean(M.SectionTimetable.find({ classId: { $in: candidates.map(d => d.classId) } }).select('classId slots'))) || [];
+  const prodByClass = new Map(prod.map(p => [String(p.classId), JSON.stringify(TTBlocks.toCells(TTBlocks.blocksOf(p.slots || {})))]));
+  return candidates
+    .filter(d => JSON.stringify(TTBlocks.toCells(blocksIn(d))) !== prodByClass.get(String(d.classId)))
+    .map(d => String(d.classId));
+}
+
+/** What publishing a workspace would do to each main draft. Reads only. */
+async function publishPlan(ws, defaultWs) {
+  const [drafts, mains] = await Promise.all([
+    lean(M.WorkspaceClassDraft.find({ workspaceId: ws._id })),
+    defaultWs ? lean(M.WorkspaceClassDraft.find({ workspaceId: defaultWs._id })) : []
+  ]);
+  const mainByClass = new Map((mains || []).map(d => [String(d.classId), d]));
+  return (drafts || []).map(d => {
+    const main = mainByClass.get(String(d.classId)) || null;
+    const mainEmpty = !main || isEmptyDraft(main);
+    const same = Boolean(main) && JSON.stringify(TTBlocks.toCells(blocksIn(main))) === JSON.stringify(TTBlocks.toCells(blocksIn(d)));
+    return {
+      classId: String(d.classId),
+      className: d.className || '',
+      trackId: d.trackId || null,
+      slotCount: blocksIn(d).length,
+      ready: !isEmptyDraft(d),
+      mainTrackId: (main && main.trackId) || null,
+      mainSlotCount: main ? blocksIn(main).length : 0,
+      mainEmpty,
+      mainSame: same,
+      mainLocked: isLockedDraft(main),
+      mainUpdatedByName: (main && main.updatedByName) || '',
+      mainUpdatedAt: (main && main.updatedAt) || null,
+      needsChoice: !mainEmpty && !same
+    };
+  }).sort((a, b) => a.className.localeCompare(b.className, 'en', { numeric: true }));
+}
+
+/** Keeps a main draft's content and id aside, so a new main draft can take its place. */
+async function setAside(main, defaultWs, actor, reason) {
+  await M.WorkspaceDraftCopy.create({
+    trackId: main.trackId,
+    workspaceId: defaultWs._id,
+    classId: main.classId,
+    className: main.className || '',
+    grid: main.grid || [],
+    baseTrackId: main.baseTrackId || null,
+    baseSeq: main.baseSeq || 0,
+    draftAllocations: allocationsOf(defaultWs, main.classId),
+    reason: String(reason || '').slice(0, 200),
+    savedBy: actor._id || null,
+    savedByName: actor.name || ''
+  });
+}
+
+const allocationsOf = (ws, classId) => (Array.isArray(ws && ws.draftAllocations) ? ws.draftAllocations : [])
+  .filter(a => a && String(a.classId) === String(classId));
+
+async function writeAllocations(workspaceId, classId, rows) {
+  const cid = String(classId);
+  const fresh = await lean(M.TimetableWorkspace.findById(workspaceId).select('draftAllocations'));
+  const keep = (Array.isArray(fresh && fresh.draftAllocations) ? fresh.draftAllocations : []).filter(a => a && String(a.classId) !== cid);
+  await M.TimetableWorkspace.updateOne({ _id: workspaceId }, { $set: { draftAllocations: [...keep, ...rows] } });
+}
+
+/**
+ * Puts content into a class's main draft as logged actions, so it can be undone and shows in history.
+ * Writes the grid before the base version: a failure part-way never pairs new content's base with old content.
+ */
+async function writeMain({ defaultWs, main, grid, baseTrackId, baseSeq, trackId, allocations, actor, label }) {
+  const res = await applyGridToDraft({ workspaceId: defaultWs._id, classId: main.classId, grid, actor, label });
+  await M.WorkspaceClassDraft.updateOne(
+    { _id: main._id },
+    { $set: {
+      baseTrackId: baseTrackId || null,
+      baseSeq: baseSeq || 0,
+      state: 'editing',
+      submittedTrackId: null,
+      updatedBy: actor._id || null,
+      updatedByName: actor.name || '',
+      ...(trackId ? { trackId } : {})
+    } }
+  );
+  await writeAllocations(defaultWs._id, main.classId, allocations || []);
+  return res;
+}
+
+/**
+ * Copies workspace drafts into the department's main drafts.
+ * @param {Object} o
+ * @param {Object} o.ws           the workspace being published
+ * @param {Object} o.defaultWs    the department's default Development workspace
+ * @param {Array<{classId: string, mode?: 'replace'|'new'}>} o.classes
+ * @param {Object} o.actor        { _id, name }
+ */
+async function publishToDefault({ ws, defaultWs, classes, actor = {} }) {
+  const plan = new Map((await publishPlan(ws, defaultWs)).map(p => [p.classId, p]));
+  const wanted = new Map();
+  for (const c of classes || []) wanted.set(String(c.classId), c.mode || null);
+  if (!wanted.size) throw new DraftError(400, 'NO_CLASSES', 'Choose at least one class to publish.');
+
+  // Everything is checked before anything is written.
+  const unknown = [...wanted.keys()].filter(id => !plan.has(id));
+  if (unknown.length) throw new DraftError(400, 'CLASS_NOT_IN_WORKSPACE', 'A chosen class is not in this workspace.', { classIds: unknown });
+  const rows = [...wanted.keys()].map(id => plan.get(id));
+  const empty = rows.filter(p => !p.ready);
+  if (empty.length) {
+    throw new DraftError(400, 'DRAFT_EMPTY', `Nothing to publish yet: ${empty.map(p => p.className).join(', ')}.`, { classIds: empty.map(p => p.classId) });
+  }
+  const locked = rows.filter(p => p.mainLocked);
+  if (locked.length) {
+    throw new DraftError(409, 'SCR-6', `The main draft is waiting for approval or go-live: ${locked.map(p => p.className).join(', ')}. Withdraw that push first (Rule SCR-6).`, { classIds: locked.map(p => p.classId) });
+  }
+  const undecided = rows.filter(p => p.needsChoice && !wanted.get(p.classId));
+  if (undecided.length) {
+    throw new DraftError(409, 'DEFAULT_DRAFT_NOT_EMPTY', 'The main draft is not empty. Choose to replace it or to create a new draft.', { classes: undecided });
+  }
+
+  const drafts = (await lean(M.WorkspaceClassDraft.find({ workspaceId: ws._id, classId: { $in: rows.map(p => p.classId) } }))) || [];
+  const draftByClass = new Map(drafts.map(d => [String(d.classId), d]));
+  await createEmptyDrafts({
+    workspaceId: defaultWs._id,
+    classes: drafts.map(d => ({ _id: d.classId, name: d.className })),
+    actor
+  });
+  await M.TimetableWorkspace.updateOne({ _id: defaultWs._id }, { $addToSet: { classIds: { $each: drafts.map(d => d.classId) } } });
+  await backfillDraftIds(defaultWs._id);
+
+  const published = [];
+  for (const row of rows) {
+    const src = draftByClass.get(row.classId);
+    const main = await lean(M.WorkspaceClassDraft.findOne({ workspaceId: defaultWs._id, classId: row.classId }));
+    // Read again: the main draft may have been submitted or filled since the check above.
+    if (isLockedDraft(main)) throw new DraftError(409, 'SCR-6', `The main draft of ${row.className} was submitted while publishing.`, { published });
+    const mode = !isEmptyDraft(main) && row.needsChoice ? wanted.get(row.classId) : 'fill';
+    if (mode === 'fill' && !isEmptyDraft(main) && !row.mainSame) {
+      throw new DraftError(409, 'DEFAULT_DRAFT_NOT_EMPTY', `The main draft of ${row.className} was edited while publishing. Try again.`, { published });
+    }
+    let trackId = null;
+    if (mode === 'new') {
+      [trackId] = await nextDraftIds(1);
+      if (!trackId) throw new DraftError(503, 'ID_UNAVAILABLE', 'A draft id could not be issued. Try again.', { published });
+      await setAside(main, defaultWs, actor, `Set aside when ${ws.name} was published`);
+    }
+    await writeMain({
+      defaultWs, main,
+      grid: src.grid || [],
+      baseTrackId: src.baseTrackId, baseSeq: src.baseSeq,
+      trackId,
+      allocations: allocationsOf(ws, row.classId),
+      actor, label: 'publish'
+    });
+    published.push({ classId: row.classId, className: row.className, mode, fromTrackId: row.trackId, trackId: trackId || main.trackId || null });
+  }
+  return { published };
+}
+
+/** Earlier main drafts of a class that were set aside. */
+async function listCopies(defaultWs, classId = null) {
+  const rows = (await lean(M.WorkspaceDraftCopy.find({ workspaceId: defaultWs._id, ...(classId ? { classId } : {}) }).sort({ createdAt: -1 }).limit(200))) || [];
+  return rows.map(r => ({
+    trackId: r.trackId, classId: String(r.classId), className: r.className || '',
+    slotCount: blocksIn(r).length, reason: r.reason || '', savedByName: r.savedByName || '', savedAt: r.createdAt
+  }));
+}
+
+/** Makes a set-aside draft the main draft again; the present main draft is set aside in its place. */
+async function activateCopy({ defaultWs, classId, trackId, actor = {} }) {
+  const copy = await lean(M.WorkspaceDraftCopy.findOne({ workspaceId: defaultWs._id, classId, trackId }));
+  if (!copy) throw new DraftError(404, 'COPY_NOT_FOUND', 'That draft was not found.');
+  const main = await lean(M.WorkspaceClassDraft.findOne({ workspaceId: defaultWs._id, classId }));
+  if (!main) throw new DraftError(404, 'DRAFT_NOT_FOUND', 'This class has no main draft.');
+  if (isLockedDraft(main)) throw new DraftError(409, 'SCR-6', 'The main draft is waiting for approval or go-live (Rule SCR-6).');
+  if (!isEmptyDraft(main)) await setAside(main, defaultWs, actor, `Set aside when ${trackId} was made the main draft`);
+  await writeMain({
+    defaultWs, main,
+    grid: copy.grid || [],
+    baseTrackId: copy.baseTrackId, baseSeq: copy.baseSeq,
+    trackId: copy.trackId,
+    allocations: copy.draftAllocations || [],
+    actor, label: 'switch-draft'
+  });
+  await M.WorkspaceDraftCopy.deleteOne({ _id: copy._id });
+  return { classId: String(classId), trackId: copy.trackId, previousTrackId: main.trackId || null };
+}
+
+module.exports = {
+  DRAFT_PREFIX,
+  PROD_PREFIX,
+  DraftError,
+  isEmptyDraft,
+  isPristineDraft,
+  isLockedDraft,
+  nextDraftIds,
+  productionIdFor,
+  createEmptyDrafts,
+  backfillDraftIds,
+  findDefaultWorkspace,
+  ensureDefaultWorkspace,
+  editedClassIds,
+  publishPlan,
+  publishToDefault,
+  listCopies,
+  activateCopy,
+  _resetForTest: () => _lastSync.clear()
+};

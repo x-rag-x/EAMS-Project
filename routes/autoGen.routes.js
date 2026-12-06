@@ -1,831 +1,467 @@
+/**
+ * routes/autoGen.routes.js
+ * Rebuilt AutoGen v2 API:
+ *   GET  /api/autogen/conditions
+ *   POST /api/autogen/test
+ *   POST /api/autogen/runs
+ *   GET  /api/autogen/runs
+ *   GET  /api/autogen/runs/:runId
+ *   POST /api/autogen/runs/:runId/stop
+ *   POST /api/autogen/runs/:runId/validate-selection
+ *   POST /api/autogen/runs/:runId/apply
+ */
+'use strict';
+
 const express = require('express');
 const router = express.Router();
+const asyncHandler = require('../utils/asyncHandler');
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
+
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
-const { isSudo, isSudoAdmin, hasPageRight } = require('../utils/access');
-const { logAction, getNextLogTrackId } = require('../utils/logAction');
-const { sanitizeToString, escapeRegex } = require('../utils/sanitizeQuery');
-const { normalizeYearRange } = require('../utils/yearFormat');
-const { checkAutoGenReadiness } = require('../services/autoGenReadiness');
-const { AutoGenEngine } = require('../services/autoGenEngine');
-const TTBlocks = require('../utils/spanBlocks');
-const { proposeAllocations, lockAllocations } = require('../services/staffAllocator');
+const { validate, noInput } = require('../middleware/validate');
+const denySudoAndPrincipal = require('../middleware/denySudoAndPrincipal');
+const S = require('../validation/autoGen.schema');
+const ttAccess = require('../services/ttAccess');
+const { assertDraftsEditable } = require('../services/submitLock');
+const { autoGenTestLimiter, autoGenStartLimiter } = require('../utils/rateLimiters');
+const maintenanceWindowService = require('../services/maintenanceWindow.service');
+
+const conditionsSvc = require('../services/autogen/conditions');
+const snapshotSvc = require('../services/autogen/snapshot');
+const certifySvc = require('../services/autogen/certify');
+const runnerSvc = require('../services/autogen/runner');
+const applySvc = require('../services/autogen/apply');
+const optionWorkspacesSvc = require('../services/autogen/optionWorkspaces');
+require('../services/autogen/notifier');
 
 /**
- * Authorization helper: TTC, HOD, or Admin
+ * PUB-23 Timetable Maintenance Gate: blocks AutoGen operations for non-window coordinators during scheduled push maintenance.
  */
-function isTtcOrAdmin(req) {
-  if (!req.user) return false;
-  const u = req.user;
-  if (isSudo(req || u) || isSudoAdmin(u) || u.role === 'admin') return true;
-  if (u.isTimeTableCoordinator || u.isHod || u.isPrincipal) return true;
-  if (Array.isArray(u.specials) && u.specials.some(s => s && (s.option === 'isHod' || s.option === 'isTimeTableCoordinator' || s.option === 'isPrincipal') && s.value !== false)) return true;
-  if (req.access?.pages?.timetable || (typeof hasPageRight === 'function' && hasPageRight(u, 'timetable', 'view'))) return true;
-  return false;
+async function checkAutoGenMaintenance(req, res, next) {
+  try {
+    const activeWindow = typeof maintenanceWindowService.getCachedActiveMaintenanceWindow === 'function'
+      ? await maintenanceWindowService.getCachedActiveMaintenanceWindow().catch(() => null)
+      : null;
+    if (!activeWindow) return next();
+
+    const u = req.user || {};
+    const ids = new Set([u._id, u.roleId, u.teacherId, u.trackId].filter(Boolean).map(String));
+    const allowed = (activeWindow.coordinatorId && ids.has(String(activeWindow.coordinatorId)))
+      || (Array.isArray(activeWindow.allowedUsers) && activeWindow.allowedUsers.some(id => ids.has(String(id))));
+    if (!allowed) {
+      return res.status(503).json({
+        error: 'Timetable maintenance window in progress (Rule PUB-23). AutoGen is paused until maintenance finishes.',
+        code: 'PUB-23',
+        maintenance: true
+      });
+    }
+    return next();
+  } catch {
+    return next();
+  }
 }
 
-// ── Readiness Check ──
-// GET /api/autogen/readiness?deptId=&batch=&classId=&saturdayMode=
-router.get('/readiness', authMiddleware, async (req, res) => {
+/**
+ * Authorization helper (Rule ROLE-3): ONLY department timetable coordinator may run AutoGen on the workspace.
+ */
+async function requireAutogenCoordinator(req, res, next) {
   try {
-    if (!isTtcOrAdmin(req)) {
-      return res.status(403).json({ error: 'Access denied: Timetable Coordinator or HOD privileges required.' });
+    const wsId = req.body?.workspaceId || req.query?.workspaceId || req.params?.workspaceId;
+    const caller = await ttAccess.resolveCallerContext(req);
+    req.autogenCaller = caller;
+
+    if (!wsId) {
+      // Collection GET /runs without workspaceId: verify user is a coordinator of at least one dept
+      const perm = await ttAccess.checkWorkspacePermission({ user: req.user, caller, action: 'runAutogen' });
+      if (!perm.allowed) {
+        await ttAccess.logPermissionRefusal(req, 'runAutogen', perm);
+        return res.status(perm.status || 403).json({ error: perm.reason || 'Only the department timetable coordinator may run AutoGen (Rule ROLE-3)', code: perm.code || 'ROLE-3' });
+      }
+      return next();
     }
 
-    let rawDept = req.query.deptId ? sanitizeToString(req.query.deptId) : '';
-    let deptId = null;
-    if (rawDept && rawDept !== 'undefined' && rawDept !== 'null') {
-      const mongoose = require('mongoose');
-      if (mongoose.Types.ObjectId.isValid(rawDept)) {
-        deptId = rawDept;
+    if (!ttAccess.isModelQueryable(M.TimetableWorkspace, 'findById')) {
+      return res.status(404).json({ error: 'Workspace not found', code: 'WORKSPACE_NOT_FOUND' });
+    }
+    const workspace = await M.TimetableWorkspace.findById(wsId).lean();
+    if (!workspace) {
+      return res.status(404).json({ error: 'Workspace not found', code: 'WORKSPACE_NOT_FOUND' });
+    }
+
+    const classId = req.body?.targetClassId || null;
+    const perm = await ttAccess.checkWorkspacePermission({ user: req.user, caller, workspace, classId, action: 'runAutogen' });
+    if (!perm.allowed) {
+      await ttAccess.logPermissionRefusal(req, 'runAutogen', perm, { workspaceId: workspace._id });
+      return res.status(perm.status || 403).json({
+        error: perm.reason || 'Only the department timetable coordinator may run AutoGen (Rule ROLE-3)',
+        code: perm.code || 'ROLE-3'
+      });
+    }
+    req.autogenWorkspace = workspace;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * Loads a run by :runId and enforces ROLE-3 ownership against the run's workspace.
+ * Returns 404 + logs refusal on unauthorized/cross-department access to avoid existence leaks.
+ */
+async function loadOwnRun(req, res, next) {
+  try {
+    if (!ttAccess.isModelQueryable(M.AutoGenRun, 'findById')) {
+      return res.status(404).json({ error: 'AutoGen run not found' });
+    }
+    const run = await M.AutoGenRun.findById(req.params.runId).lean();
+    if (!run) {
+      return res.status(404).json({ error: 'AutoGen run not found' });
+    }
+
+    const ws = run.workspaceId && ttAccess.isModelQueryable(M.TimetableWorkspace, 'findById')
+      ? await M.TimetableWorkspace.findById(run.workspaceId).lean()
+      : null;
+
+    const caller = await ttAccess.resolveCallerContext(req);
+    let perm = { allowed: false, code: 'ROLE-3', reason: 'Cross-department AutoGen access refused' };
+    if (ws) {
+      perm = await ttAccess.checkWorkspacePermission({
+        user: req.user,
+        caller,
+        workspace: ws,
+        action: 'runAutogen'
+      });
+    } else if (req.method === 'GET' && run.legacy && run.deptId) {
+      const sameDept = caller && caller.deptId && String(caller.deptId) === String(run.deptId);
+      const isCoord = Boolean(caller && caller.isTTC) || ttAccess.isAdminUser?.(req.user) || Boolean(req.autogenCaller?.isTTC);
+      if (sameDept && (isCoord || ttAccess.isTimetableCoordinator?.(req.user))) {
+        perm = { allowed: true };
       } else {
-        const dDoc = await M.Department.findOne({ code: new RegExp('^' + escapeRegex(rawDept.trim()) + '$', 'i') }).lean();
-        if (dDoc) deptId = dDoc._id;
+        const deptPerm = await ttAccess.checkWorkspacePermission({ user: req.user, caller, action: 'runAutogen' });
+        if (sameDept && deptPerm.allowed) perm = { allowed: true };
       }
     }
-    if (!deptId && req.user?.deptId) {
-      deptId = req.user.deptId;
+
+    if ((!ws && !(req.method === 'GET' && run.legacy)) || !perm.allowed) {
+      await ttAccess.logPermissionRefusal(req, 'runAutogen', perm || { code: 'ROLE-3', reason: 'Cross-department AutoGen access refused' }, {
+        workspaceId: run.workspaceId || null
+      });
+      return res.status(404).json({ error: 'AutoGen run not found' });
     }
 
-    let batch = req.query.batch ? normalizeYearRange(req.query.batch) : '';
-    if (!batch || batch === 'undefined') {
-      const latestSet = await M.SemesterSubjectSet.findOne().sort({ updatedAt: -1 }).lean();
-      if (latestSet) batch = latestSet.batch;
-    }
-
-    const classId = (req.query.classId && req.query.classId !== 'undefined') ? sanitizeToString(req.query.classId) : null;
-    const saturdayMode = req.query.saturdayMode === 'copy_weekday' ? 'copy_weekday' : 'separate';
-
-    const result = await checkAutoGenReadiness({ deptId, batch, classId, saturdayMode });
-    return res.json({ ok: true, data: result });
+    req.autogenCaller = caller;
+    req.autogenWorkspace = ws;
+    req.autogenRun = run;
+    return next();
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}
 
-// ── Staff Allocation ──
-
-// GET /api/autogen/allocation?batch=&deptId=
-router.get('/allocation', authMiddleware, async (req, res) => {
-  try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
-
-    const batch = req.query.batch ? normalizeYearRange(req.query.batch) : '';
-    const deptId = req.query.deptId ? sanitizeToString(req.query.deptId) : (req.user.deptId || null);
-
-    if (!batch) return res.status(400).json({ error: 'Batch query parameter is required.' });
-
-    const result = await proposeAllocations({ batch, deptId });
-    return res.json({ ok: true, data: result });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /api/autogen/allocation/override
-router.post('/allocation/override', authMiddleware, async (req, res) => {
-  try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
-
-    const { classId, subjectId, component = 'both', staffId, staffName, reason } = req.body;
-    if (!classId || !subjectId || !staffId) {
-      return res.status(400).json({ error: 'classId, subjectId, and staffId are required.' });
-    }
-
-    await logAction({
-      action: 'OVERRIDE_FACULTY_ALLOCATION',
-      category: 'TIMETABLE',
-      details: { classId, subjectId, component, staffId, staffName, reason },
-      user: req.user
+function sendKnownError(res, err, next) {
+  const status = err && (err.status || err.statusCode);
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    return res.status(status).json({
+      error: err.message || 'AutoGen request failed',
+      code: err.code || 'AUTOGEN_ERROR',
+      ...(err.details ? { details: err.details } : {})
     });
+  }
+  return next(err);
+}
 
+// GET /api/autogen/conditions — Catalog of locked + selectable conditions + steps + budgets
+router.get('/conditions', authMiddleware, noInput(), denySudoAndPrincipal, asyncHandler(async (_req, res) => {
+  res.json({
+    ok: true,
+    message: 'AutoGen conditions loaded.',
+    data: {
+      steps: conditionsSvc.AUTOGEN_STEPS,
+      timeBudgets: conditionsSvc.TIME_BUDGETS,
+      ...conditionsSvc.describeConditions()
+    }
+  });
+}));
+
+// POST /api/autogen/test — Step 3 read-only pre-flight test (zero DB writes)
+router.post('/test', authMiddleware, validate(S['POST /test']), denySudoAndPrincipal, autoGenTestLimiter, checkAutoGenMaintenance, requireAutogenCoordinator, asyncHandler(async (req, res, next) => {
+  try {
+    const result = await certifySvc.runTest({
+      workspaceId: req.body.workspaceId,
+      scope: req.body.scope,
+      targetClassId: req.body.targetClassId || null,
+      strategy: req.body.strategy,
+      staffingMode: req.body.staffingMode || 'keep',
+      saturdayMode: req.body.saturdayMode || 'Mode 1',
+      conditions: req.body.conditions || []
+    });
     return res.json({
       ok: true,
-      message: 'Faculty allocation override applied successfully.',
-      data: { classId, subjectId, component, staffId, staffName, reason: reason || 'HOD Manual Override' }
+      message: result.canStart ? 'Pre-flight check passed.' : 'Pre-flight blockers detected.',
+      data: result
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return sendKnownError(res, err, next);
   }
-});
+}));
 
-// POST /api/autogen/allocation/lock
-router.post('/allocation/lock', authMiddleware, async (req, res) => {
+// POST /api/autogen/runs — Enqueue async solver run (202 Accepted)
+router.post('/runs', authMiddleware, validate(S['POST /runs']), denySudoAndPrincipal, autoGenStartLimiter, checkAutoGenMaintenance, requireAutogenCoordinator, asyncHandler(async (req, res, next) => {
   try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
-
-    const { batch, deptId, allocations = [] } = req.body;
-    if (!batch || !allocations.length) {
-      return res.status(400).json({ error: 'Batch and non-empty allocations array are required.' });
-    }
-
-    const result = await lockAllocations({
-      batch: normalizeYearRange(batch),
-      deptId,
-      allocations,
-      user: req.user
-    });
-
-    return res.json(result);
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-
-// POST /api/autogen/draft/save — save current development workspace snapshot
-router.post('/draft/save', authMiddleware, async (req, res) => {
-  try {
-    if (!isTtcOrAdmin(req)) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
-    const { name, batch, deptId, saturdayMode, pinnedWeekday, contents } = req.body;
-    if (!name || !batch) {
-      return res.status(400).json({ error: 'Draft name and batch are required.' });
-    }
-
-    const trackId = await getNextLogTrackId();
-    const draft = new M.AutoGenDraft({
-      trackId: `AGD-${trackId}`,
-      name: sanitizeToString(name),
-      batch: normalizeYearRange(batch),
-      deptId: deptId || req.user.deptId,
-      deptName: req.user.department || '',
-      saturdayMode: saturdayMode === 'copy_weekday' ? 'copy_weekday' : 'separate',
-      pinnedWeekday: sanitizeToString(pinnedWeekday || ''),
-      contents: contents || {},
-      status: 'saved',
-      savedBy: req.user.name || req.user.username || 'TTC'
-    });
-
-    await draft.save();
-
-    await logAction({
-      action: 'SAVE_AUTOGEN_DRAFT',
-      category: 'TIMETABLE',
-      details: { draftId: draft._id, name: draft.name, batch: draft.batch },
-      user: req.user
-    });
-
-    return res.json({ ok: true, message: 'Auto Gen draft saved successfully', data: draft });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /api/autogen/draft/init — initialize fresh development draft
-router.post('/draft/init', authMiddleware, async (req, res) => {
-  try {
-    if (!isTtcOrAdmin(req)) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
-    const { batch, deptId, saturdayMode, pinnedWeekday } = req.body;
-    if (!batch) return res.status(400).json({ error: 'Batch is required.' });
-
-    const trackId = await getNextLogTrackId();
-    const draft = new M.AutoGenDraft({
-      trackId: `AGD-${trackId}`,
-      name: `Active Draft (${normalizeYearRange(batch)})`,
-      batch: normalizeYearRange(batch),
-      deptId: deptId || req.user.deptId,
-      deptName: req.user.department || '',
-      saturdayMode: saturdayMode === 'copy_weekday' ? 'copy_weekday' : 'separate',
-      pinnedWeekday: sanitizeToString(pinnedWeekday || ''),
-      status: 'active',
-      savedBy: req.user.name || req.user.username || 'TTC'
-    });
-
-    await draft.save();
-    return res.json({ ok: true, data: draft });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// GET /api/autogen/drafts — list saved drafts
-router.get('/drafts', authMiddleware, async (req, res) => {
-  try {
-    if (!isTtcOrAdmin(req)) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
-    const filter = {};
-    if (req.query.deptId) filter.deptId = sanitizeToString(req.query.deptId);
-    if (req.query.batch) filter.batch = normalizeYearRange(req.query.batch);
-
-    const drafts = await M.AutoGenDraft.find(filter).sort({ updatedAt: -1 }).lean();
-    return res.json({ ok: true, data: drafts });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /api/autogen/drafts/:id/restore — restore saved draft
-router.post('/drafts/:id/restore', authMiddleware, async (req, res) => {
-  try {
-    if (!isTtcOrAdmin(req)) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
-    const draft = await M.AutoGenDraft.findById(req.params.id);
-    if (!draft) return res.status(404).json({ error: 'Draft not found.' });
-
-    draft.status = 'active';
-    await draft.save();
-
-    await logAction({
-      action: 'RESTORE_AUTOGEN_DRAFT',
-      category: 'TIMETABLE',
-      details: { draftId: draft._id, name: draft.name },
-      user: req.user
-    });
-
-    return res.json({ ok: true, message: 'Draft restored as active', data: draft });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// DELETE /api/autogen/drafts/:id
-router.delete('/drafts/:id', authMiddleware, async (req, res) => {
-  try {
-    if (!isTtcOrAdmin(req)) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
-    const draft = await M.AutoGenDraft.findByIdAndDelete(req.params.id);
-    if (!draft) return res.status(404).json({ error: 'Draft not found.' });
-
-    return res.json({ ok: true, message: 'Draft deleted' });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// ── Run Execution (Non-blocking async runner) ──
-
-// POST /api/autogen/run/start
-router.post('/run/start', authMiddleware, async (req, res) => {
-  try {
-    if (!isTtcOrAdmin(req)) {
-      return res.status(403).json({ error: 'Access denied: Timetable Coordinator or HOD required.' });
-    }
-
     const {
-      draftId,
-      deptId,
-      batch,
-      scope = 'single_class',
-      targetClassId,
-      effort = 'thorough',
-      saturdayMode = 'separate',
-      pinnedWeekday = 'Monday',
-      combinedGroups = [],
-      pinnedOrder = [],
-      specialActivities = []
+      workspaceId,
+      scope,
+      targetClassId = null,
+      strategy,
+      staffingMode = 'keep',
+      saturdayMode = 'Mode 1',
+      conditions = [],
+      timeBudget = 'auto',
+      subjectSetConfirmed = false,
+      seed
     } = req.body;
 
-    if (!batch) {
-      return res.status(400).json({ error: 'Batch is required to run auto-generation.' });
-    }
-
-    const trackId = await getNextLogTrackId();
-    const run = new M.AutoGenRun({
-      trackId: `AGR-${trackId}`,
-      draftId: draftId || null,
-      deptId: deptId || req.user.deptId,
-      batch: normalizeYearRange(batch),
-      scope: scope === 'batch' ? 'batch' : 'single_class',
-      targetClassId: targetClassId || null,
-      effort: ['quick', 'standard', 'thorough'].includes(effort) ? effort : 'thorough',
-      saturdayMode: saturdayMode === 'copy_weekday' ? 'copy_weekday' : 'separate',
-      combinedGroups,
-      pinnedOrder,
-      status: 'running',
-      startedAt: new Date(),
-      startedBy: req.user.name || req.user.username || 'TTC',
-      log: [{ at: new Date(), msg: `Run initiated for ${scope === 'batch' ? 'whole batch' : 'single class'}` }]
-    });
-
-    await run.save();
-
-    // Launch solver asynchronously without blocking the request loop
-    setImmediate(async () => {
-      try {
-        let cls = null;
-        if (targetClassId) {
-          cls = await M.Class.findById(targetClassId).lean();
-        }
-
-        const engine = new AutoGenEngine({
-          scope: run.scope,
-          classId: targetClassId,
-          className: cls ? (cls.name || cls.section) : 'Class',
-          deptId: run.deptId,
-          batch: run.batch,
-          year: cls ? (cls.year || cls.currentYear || 'I') : 'I',
-          semester: cls ? (cls.semester || 'I') : 'I',
-          saturdayMode: run.saturdayMode,
-          pinnedWeekday,
-          effort: run.effort,
-          combinedGroups,
-          specialActivities
+    // SCR-6 guard: prevent launching AutoGen on submitted/locked drafts
+    const scopedClassIds = scope === 'single_class' && targetClassId ? [targetClassId] : [];
+    if (typeof assertDraftsEditable === 'function' && ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'find')) {
+      const lockCheck = await assertDraftsEditable(workspaceId, scopedClassIds);
+      if (lockCheck && !lockCheck.ok) {
+        return res.status(lockCheck.status || 409).json({
+          error: lockCheck.error || 'Draft is submitted and locked (Rule SCR-6)',
+          code: lockCheck.code || 'SCR-6'
         });
-
-        const result = await engine.solve();
-
-        run.status = 'completed';
-        run.completedAt = new Date();
-        run.attempts = result.attempts || 1;
-        run.bestScore = result.bestScore || 0;
-        run.topVersions = result.topVersions || [];
-        run.log.push({ at: new Date(), msg: `Generated ${run.topVersions.length} versions. Best score: ${run.bestScore}` });
-        await run.save();
-      } catch (solverErr) {
-        run.status = 'failed';
-        run.completedAt = new Date();
-        run.log.push({ at: new Date(), msg: `Solver error: ${solverErr.message}` });
-        await run.save();
       }
+    }
+
+    const snap = await snapshotSvc.buildWorkspaceSnapshot({
+      workspaceId,
+      scope,
+      targetClassId,
+      saturdayMode
     });
 
-    await logAction({
-      action: 'START_AUTOGEN_RUN',
-      category: 'TIMETABLE',
-      details: { runId: run._id, trackId: run.trackId, scope, batch: run.batch },
-      user: req.user
-    });
+    const policy = conditionsSvc.buildConditionPolicy(conditions);
+    const { blockers, warnings } = certifySvc.checkFeasibility(snap, policy);
+    if (blockers.length > 0) {
+      return res.status(400).json({
+        error: blockers[0].message,
+        code: blockers[0].code || 'AUTOGEN_BLOCKED',
+        details: { blockers }
+      });
+    }
 
-    return res.json({
+    const u = req.user || {};
+    const callerEmail = u.email || (req.autogenCaller && req.autogenCaller.email) || '';
+    const runDoc = await runnerSvc.enqueueRun({
+      workspaceId,
+      deptId: req.autogenWorkspace.deptId,
+      batch: snap.batch || req.autogenWorkspace.academicYear || '',
+      scope,
+      targetClassId,
+      strategy,
+      staffingMode,
+      saturdayMode,
+      timeBudget,
+      conditions: policy.normalizedConditions,
+      subjectSetConfirmed: Boolean(subjectSetConfirmed),
+      seed,
+      startedBy: u.name || u.username || 'Coordinator',
+      startedByUserId: u.roleId || u._id || null,
+      startedByEmail: callerEmail,
+      preflightSummary: { blockersCount: 0, warningsCount: warnings.length }
+    }, snap);
+
+    return res.status(202).json({
       ok: true,
-      message: 'Auto-generation run started in background.',
+      message: 'AutoGen run started in background.',
       data: {
-        runId: run._id,
-        trackId: run.trackId,
-        status: run.status
+        runId: String(runDoc._id),
+        trackId: runDoc.trackId,
+        status: runDoc.status,
+        queuePosition: runDoc.queuePosition || 0,
+        optionWorkspaces: runDoc.optionWorkspaces || null
       }
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return sendKnownError(res, err, next);
   }
-});
+}));
 
-// GET /api/autogen/run/:runId/status
-router.get('/run/:runId/status', authMiddleware, async (req, res) => {
+// GET /api/autogen/draft-workspaces — Internal AutoGen Option 1/2 draft workspaces only
+router.get('/draft-workspaces', authMiddleware, validate(S['GET /draft-workspaces']), denySudoAndPrincipal, requireAutogenCoordinator, asyncHandler(async (req, res, next) => {
   try {
-    const run = await M.AutoGenRun.findById(req.params.runId).lean();
-    if (!run) return res.status(404).json({ error: 'Run not found.' });
+    const deptId = req.autogenCaller?.deptId || req.autogenWorkspace?.deptId || null;
+    const rows = await optionWorkspacesSvc.listAutogenDraftWorkspaces({
+      deptId,
+      parentWorkspaceId: req.query.workspaceId || null,
+      includeArchived: req.query.includeArchived === 'true'
+    });
+    return res.json({ ok: true, message: 'AutoGen draft workspaces loaded.', data: rows });
+  } catch (err) {
+    return sendKnownError(res, err, next);
+  }
+}));
 
+// POST /api/autogen/draft-workspaces/:workspaceId/archive — Archive an AutoGen-only workspace
+router.post('/draft-workspaces/:workspaceId/archive', authMiddleware, validate(S['POST /draft-workspaces/:workspaceId/archive']), denySudoAndPrincipal, requireAutogenCoordinator, asyncHandler(async (req, res, next) => {
+  try {
+    if (!ttAccess.isModelQueryable(M.TimetableWorkspace, 'findById')) {
+      return res.status(404).json({ error: 'AutoGen draft workspace not found' });
+    }
+    const ws = await M.TimetableWorkspace.findById(req.params.workspaceId);
+    if (!ws || !ws.isAutogenOnly) {
+      return res.status(404).json({ error: 'AutoGen draft workspace not found' });
+    }
+    ws.status = 'archived';
+    ws.archivedAt = new Date();
+    ws.archivedBy = req.user?._id || null;
+    await ws.save();
+    return res.json({ ok: true, message: 'AutoGen draft workspace archived.', data: { workspaceId: String(ws._id) } });
+  } catch (err) {
+    return sendKnownError(res, err, next);
+  }
+}));
+
+// GET /api/autogen/runs — List AutoGen runs history for workspace / department
+router.get('/runs', authMiddleware, validate(S['GET /runs']), denySudoAndPrincipal, requireAutogenCoordinator, asyncHandler(async (req, res, next) => {
+  try {
+    if (!ttAccess.isModelQueryable(M.AutoGenRun, 'find')) {
+      return res.json({ ok: true, message: 'Runs loaded.', data: [] });
+    }
+    const deptId = req.autogenCaller?.deptId || req.autogenWorkspace?.deptId || null;
+    const filter = req.query.workspaceId
+      ? (deptId
+          ? { $or: [{ workspaceId: req.query.workspaceId }, { workspaceId: null, legacy: true, deptId }] }
+          : { workspaceId: req.query.workspaceId })
+      : { deptId };
+    if (req.query.status) {
+      filter.status = String(req.query.status);
+    }
+    if (req.query.q && String(req.query.q).trim()) {
+      const escaped = String(req.query.q).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(escaped, 'i');
+      filter.$and = filter.$and || [];
+      filter.$and.push({ $or: [{ trackId: re }, { batch: re }, { startedBy: re }] });
+    }
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit || 25)));
+    const runs = await M.AutoGenRun.find(filter)
+      .select('-classResults.options.grid -topVersions')
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .lean();
+    return res.json({ ok: true, message: 'Runs loaded.', data: runs || [] });
+  } catch (err) {
+    return sendKnownError(res, err, next);
+  }
+}));
+
+// GET /api/autogen/runs/:runId — Poll run status, telemetry, and 2 options per class (hydrated with Matrix edits)
+router.get('/runs/:runId', authMiddleware, validate(S['GET /runs/:runId']), denySudoAndPrincipal, loadOwnRun, asyncHandler(async (req, res, next) => {
+  try {
+    let runObj = req.autogenRun;
+    const isTerminal = ['completed', 'partial', 'stopped'].includes(String(runObj.status || ''));
+    if (isTerminal && !runObj.legacy && Array.isArray(runObj.classResults) && runObj.classResults.length
+      && (!runObj.optionWorkspaces || !runObj.optionWorkspaces.syncedAt)) {
+      await optionWorkspacesSvc.syncOptionWorkspacesFromRun(req.params.runId).catch(() => {});
+      const fresh = await M.AutoGenRun.findById(req.params.runId).lean().catch(() => null);
+      if (fresh) runObj = fresh;
+    }
+    const hydrated = await optionWorkspacesSvc.hydrateRunOptionsFromWorkspaces(runObj);
     return res.json({
       ok: true,
+      message: 'Run details loaded.',
+      data: hydrated
+    });
+  } catch (err) {
+    return sendKnownError(res, err, next);
+  }
+}));
+
+// POST /api/autogen/runs/:runId/ensure-workspaces — Idempotently materializes Option 1/2 draft workspaces
+router.post('/runs/:runId/ensure-workspaces', authMiddleware, validate(S['POST /runs/:runId/ensure-workspaces']), denySudoAndPrincipal, loadOwnRun, asyncHandler(async (req, res, next) => {
+  try {
+    const syncRes = await optionWorkspacesSvc.syncOptionWorkspacesFromRun(req.params.runId);
+    const fresh = await M.AutoGenRun.findById(req.params.runId).lean().catch(() => req.autogenRun);
+    const hydrated = await optionWorkspacesSvc.hydrateRunOptionsFromWorkspaces(fresh || req.autogenRun);
+    return res.json({
+      ok: true,
+      message: 'AutoGen Option draft workspaces ready.',
       data: {
-        runId: run._id,
-        trackId: run.trackId,
-        status: run.status,
-        attempts: run.attempts,
-        bestScore: run.bestScore,
-        topVersionsCount: (run.topVersions || []).length,
-        startedAt: run.startedAt,
-        completedAt: run.completedAt,
-        log: run.log
+        optionWorkspaces: hydrated.optionWorkspaces || syncRes?.optionWorkspaces || null,
+        run: hydrated
       }
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return sendKnownError(res, err, next);
   }
-});
+}));
 
-// POST /api/autogen/run/:runId/stop
-router.post('/run/:runId/stop', authMiddleware, async (req, res) => {
+// POST /api/autogen/runs/:runId/stop — Cooperative stop with best-so-far preservation
+router.post('/runs/:runId/stop', authMiddleware, validate(S['POST /runs/:runId/stop']), denySudoAndPrincipal, checkAutoGenMaintenance, loadOwnRun, asyncHandler(async (req, res, next) => {
   try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
-
-    const run = await M.AutoGenRun.findById(req.params.runId);
-    if (!run) return res.status(404).json({ error: 'Run not found.' });
-
-    run.status = 'stopped';
-    run.stoppedBy = req.user.name || req.user.username;
-    run.completedAt = new Date();
-    await run.save();
-
-    return res.json({ ok: true, message: 'Run stopped successfully', data: run });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// GET /api/autogen/run/:runId/versions
-router.get('/run/:runId/versions', authMiddleware, async (req, res) => {
-  try {
-    const run = await M.AutoGenRun.findById(req.params.runId).lean();
-    if (!run) return res.status(404).json({ error: 'Run not found.' });
-
+    const updated = await runnerSvc.requestStop(req.params.runId, req.user?.name || req.user?.username || 'Coordinator');
     return res.json({
       ok: true,
-      data: run.topVersions || []
-    });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// ── Keep & Apply Version ──
-
-// POST /api/autogen/keep — Keep selected candidate version into development workspace
-router.post('/keep', authMiddleware, async (req, res) => {
-  try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
-
-    const { runId, versionIndex = 0, classId } = req.body;
-    if (!runId) return res.status(400).json({ error: 'runId is required.' });
-
-    const run = await M.AutoGenRun.findById(runId);
-    if (!run) return res.status(404).json({ error: 'Run not found.' });
-
-    const targetVersion = (run.topVersions || [])[versionIndex];
-    if (!targetVersion) return res.status(404).json({ error: 'Selected version not found in this run.' });
-
-    let appliedCount = 0;
-
-    // A. Whole Batch mode: apply across all classes
-    if (run.scope === 'batch' && targetVersion.batchGrids) {
-      for (const [cId, rawGrid] of Object.entries(targetVersion.batchGrids)) {
-        const grid = TTBlocks.blocksOf(rawGrid);
-        let template = await M.SemesterTemplate.findOne({ classId: cId, status: 'draft' });
-        if (!template) {
-          template = new M.SemesterTemplate({
-            classId: cId,
-            status: 'draft',
-            version: 1,
-            versionName: `Auto-Gen Batch Dev (Score ${targetVersion.score})`,
-            grid
-          });
-        } else {
-          template.grid = grid;
-          template.versionName = `Auto-Gen Batch Dev (Score ${targetVersion.score})`;
-        }
-        await template.save();
-
-        let clsDoc = await M.Class.findById(cId).lean();
-        const vDoc = new M.TimetableVersion({
-          semesterTemplateId: template._id,
-          classId: cId,
-          className: clsDoc ? (clsDoc.name || clsDoc.section) : '',
-          type: 'development',
-          versionName: `Auto-Gen Batch v${versionIndex + 1} (Score ${targetVersion.score})`,
-          label: `Auto-Gen Batch Candidate ${versionIndex + 1}`,
-          changeSummary: `Applied Auto-Gen batch schedule with score ${targetVersion.score}`,
-          snapshot: grid,
-          status: 'draft',
-          verificationStatus: 'none',
-          savedBy: req.user.name || req.user.username
-        });
-        await vDoc.save();
-        appliedCount++;
-      }
-    } else {
-      // B. Single Class mode
-      const targetClass = classId || run.targetClassId;
-      if (targetClass) {
-        let template = await M.SemesterTemplate.findOne({ classId: targetClass, status: 'draft' });
-        if (!template) {
-          template = new M.SemesterTemplate({
-            classId: targetClass,
-            status: 'draft',
-            version: 1,
-            versionName: `Auto-Gen Dev (Score ${targetVersion.score})`,
-            grid: TTBlocks.blocksOf(targetVersion.grid)
-          });
-        } else {
-          template.grid = TTBlocks.blocksOf(targetVersion.grid);
-          template.versionName = `Auto-Gen Dev (Score ${targetVersion.score})`;
-        }
-        await template.save();
-
-        let clsDoc = await M.Class.findById(targetClass).lean();
-        const versionDoc = new M.TimetableVersion({
-          semesterTemplateId: template._id,
-          classId: targetClass,
-          className: clsDoc ? (clsDoc.name || clsDoc.section) : '',
-          type: 'development',
-          versionName: `Auto-Gen v${versionIndex + 1} (Score ${targetVersion.score})`,
-          label: `Auto-Gen Candidate ${versionIndex + 1}`,
-          changeSummary: `Applied Auto-Gen candidate with score ${targetVersion.score}`,
-          snapshot: TTBlocks.blocksOf(targetVersion.grid),
-          status: 'draft',
-          verificationStatus: 'none',
-          savedBy: req.user.name || req.user.username
-        });
-        await versionDoc.save();
-        appliedCount = 1;
-      }
-    }
-
-    await logAction({
-      action: 'KEEP_AUTOGEN_VERSION',
-      category: 'TIMETABLE',
-      details: { runId, versionIndex, score: targetVersion.score, scope: run.scope, appliedCount },
-      user: req.user
-    });
-
-    return res.json({
-      ok: true,
-      message: `Version ${versionIndex + 1} kept and applied to development workspace (${appliedCount} section(s)).`,
+      message: 'Stop requested.',
       data: {
-        score: targetVersion.score,
-        scorecard: targetVersion.scorecard,
-        appliedSectionsCount: appliedCount
+        runId: String(req.params.runId),
+        status: updated?.status || req.autogenRun.status,
+        stopRequested: Boolean(updated?.stopRequested ?? true)
       }
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return sendKnownError(res, err, next);
   }
-});
+}));
 
-// POST /api/autogen/submit-approval — Submit development draft for HOD approval
-router.post('/submit-approval', authMiddleware, async (req, res) => {
+// POST /api/autogen/runs/:runId/validate-selection — Check Option 1/2 mix compatibility & staleness
+router.post('/runs/:runId/validate-selection', authMiddleware, validate(S['POST /runs/:runId/validate-selection']), denySudoAndPrincipal, loadOwnRun, asyncHandler(async (req, res, next) => {
   try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
-
-    const { classId, notes } = req.body;
-    if (!classId) return res.status(400).json({ error: 'classId is required.' });
-
-    const template = await M.SemesterTemplate.findOne({ classId, status: 'draft' });
-    if (!template) return res.status(404).json({ error: 'No development template found for this class.' });
-
-    template.status = 'pending_approval';
-    await template.save();
-
-    const tv = await M.TimetableVersion.findOne({ classId, type: 'development' }).sort({ createdAt: -1 });
-    if (tv) {
-      tv.status = 'pending_approval';
-      tv.verificationStatus = 'pending';
-      tv.verificationRequest = {
-        requestedBy: req.user.name || req.user.username,
-        requestedAt: new Date(),
-        notes: notes || 'Submitted from Auto-Gen workspace for HOD verification'
-      };
-      await tv.save();
-    }
-
-    await logAction({
-      action: 'SUBMIT_AUTOGEN_FOR_APPROVAL',
-      category: 'TIMETABLE',
-      details: { classId, notes },
-      user: req.user
+    const check = await applySvc.validateSelection({
+      runId: req.params.runId,
+      selections: req.body.selections,
+      runDoc: req.autogenRun
     });
-
-    return res.json({ ok: true, message: 'Timetable submitted for HOD approval.' });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// ── Version Diff against Production ──
-
-// GET /api/autogen/run/:runId/diff?versionIndex=0&classId=
-router.get('/run/:runId/diff', authMiddleware, async (req, res) => {
-  try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
-
-    const run = await M.AutoGenRun.findById(req.params.runId).lean();
-    if (!run) return res.status(404).json({ error: 'Run not found.' });
-
-    const vIdx = parseInt(req.query.versionIndex, 10) || 0;
-    const version = (run.topVersions || [])[vIdx];
-    if (!version) return res.status(404).json({ error: 'Candidate version not found.' });
-
-    const classId = req.query.classId || run.targetClassId;
-    let candidateSlots = [];
-    if (run.scope === 'batch' && version.batchGrids && classId) {
-      candidateSlots = TTBlocks.blocksOf(version.batchGrids[String(classId)] || []);
-    } else {
-      candidateSlots = TTBlocks.blocksOf(version.grid || []);
-    }
-
-    // Fetch active production template
-    let prodSlots = [];
-    if (classId) {
-      const prodTemplate = await M.SemesterTemplate.findOne({ classId, status: 'published' }).lean();
-      if (prodTemplate && Array.isArray(prodTemplate.grid)) {
-        prodSlots = TTBlocks.blocksOf(prodTemplate.grid);
-      }
-    }
-
-    // Calculate diffs
-    const addedSlots = [];
-    const removedSlots = [];
-    const changedFaculty = [];
-    const changedRoom = [];
-
-    const prodMap = new Map();
-    prodSlots.forEach(s => prodMap.set(`${s.day}_${s.period}`, s));
-
-    const candMap = new Map();
-    candidateSlots.forEach(s => candMap.set(`${s.day}_${s.period}`, s));
-
-    // Find new or changed
-    candMap.forEach((cSlot, key) => {
-      const pSlot = prodMap.get(key);
-      if (!pSlot) {
-        addedSlots.push(cSlot);
-      } else {
-        if (String(cSlot.teacherId || cSlot.teacher) !== String(pSlot.teacherId || pSlot.teacher)) {
-          changedFaculty.push({ day: cSlot.day, period: cSlot.period, from: pSlot.teacher, to: cSlot.teacher });
-        }
-        if (String(cSlot.roomId || cSlot.room) !== String(pSlot.roomId || pSlot.room)) {
-          changedRoom.push({ day: cSlot.day, period: cSlot.period, from: pSlot.room, to: cSlot.room });
-        }
-      }
-    });
-
-    // Find removed
-    prodMap.forEach((pSlot, key) => {
-      if (!candMap.has(key)) {
-        removedSlots.push(pSlot);
-      }
-    });
-
     return res.json({
       ok: true,
+      message: check.ok ? 'Selection is compatible.' : 'Selection has clashes or stale draft state.',
       data: {
-        versionScore: version.score,
-        addedSlotsCount: addedSlots.length,
-        removedSlotsCount: removedSlots.length,
-        changedFacultyCount: changedFaculty.length,
-        changedRoomCount: changedRoom.length,
-        totalDiffCount: addedSlots.length + removedSlots.length + changedFaculty.length + changedRoom.length,
-        addedSlots,
-        removedSlots,
-        changedFaculty,
-        changedRoom
+        ok: check.ok,
+        staleClasses: check.staleClasses,
+        editedClasses: check.editedClasses || [],
+        mixedClashes: check.mixedClashes,
+        externalClashes: check.externalClashes
       }
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return sendKnownError(res, err, next);
   }
-});
+}));
 
-// ── Conflict Cards (Accept/Deny) ──
-
-// In-memory or run-attached store for cards
-const _activeCardsMap = new Map();
-
-router.get('/run/:runId/conflicts', authMiddleware, async (req, res) => {
-  if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied: Timetable coordinator or admin role required' });
-  const cards = _activeCardsMap.get(req.params.runId) || [];
-  return res.json({ ok: true, data: cards });
-});
-
-router.post('/run/:runId/accept', authMiddleware, async (req, res) => {
-  if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied: Timetable coordinator or admin role required' });
-  const { cardId } = req.body;
-  const cards = _activeCardsMap.get(req.params.runId) || [];
-  const card = cards.find(c => c.cardId === cardId);
-  if (card) card.status = 'accepted';
-
-  await logAction({
-    action: 'ACCEPT_CONFLICT_CARD',
-    category: 'TIMETABLE',
-    details: { runId: req.params.runId, cardId },
-    user: req.user
-  });
-
-  return res.json({ ok: true, message: 'Conflict card accepted', data: card });
-});
-
-router.post('/run/:runId/deny', authMiddleware, async (req, res) => {
-  if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied: Timetable coordinator or admin role required' });
-  const { cardId } = req.body;
-  const cards = _activeCardsMap.get(req.params.runId) || [];
-  const card = cards.find(c => c.cardId === cardId);
-  if (card) card.status = 'denied';
-
-  await logAction({
-    action: 'DENY_CONFLICT_CARD',
-    category: 'TIMETABLE',
-    details: { runId: req.params.runId, cardId },
-    user: req.user
-  });
-
-  return res.json({ ok: true, message: 'Conflict card denied', data: card });
-});
-
-router.post('/run/:runId/undo', authMiddleware, async (req, res) => {
-  if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied: Timetable coordinator or admin role required' });
-  const cards = _activeCardsMap.get(req.params.runId) || [];
-  if (cards.length) cards[cards.length - 1].status = 'pending';
-  return res.json({ ok: true, message: 'Card action undone' });
-});
-
-
-// ── Hours Coverage Report ──
-
-// GET /api/autogen/coverage?classId=&batch=&semester=&deptId=
-router.get('/coverage', authMiddleware, async (req, res) => {
+// POST /api/autogen/runs/:runId/apply — Commit selected Option 1/2 per class to Development drafts
+router.post('/runs/:runId/apply', authMiddleware, validate(S['POST /runs/:runId/apply']), denySudoAndPrincipal, checkAutoGenMaintenance, loadOwnRun, asyncHandler(async (req, res, next) => {
   try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
-
-    const classId = req.query.classId ? sanitizeToString(req.query.classId) : null;
-    const batch = req.query.batch ? normalizeYearRange(req.query.batch) : '';
-    const semester = req.query.semester ? sanitizeToString(req.query.semester) : '';
-    const deptId = req.query.deptId ? sanitizeToString(req.query.deptId) : null;
-
-    let cls = null;
-    let grid = [];
-
-    if (classId) {
-      cls = await M.Class.findById(classId).lean();
-      const template = await M.SemesterTemplate.findOne({
-        classId,
-        status: { $in: ['published', 'draft', 'approved'] }
-      }).sort({ updatedAt: -1 }).lean();
-
-      if (template && Array.isArray(template.grid)) {
-        grid = template.grid;
-      }
-    }
-
-    // Default instructional horizon: 15 weeks / ~75 working days
-    let instructionalWeeks = 15;
-    let instructionalDays = 75;
-
-    try {
-      const workingDaysCount = await M.Calendar.countDocuments({ isHoliday: false, isInstructional: true });
-      if (workingDaysCount > 40) {
-        instructionalDays = workingDaysCount;
-        instructionalWeeks = Math.round(workingDaysCount / 5);
-      }
-    } catch (_) {}
-
-    // Group slots by subject
-    const subjectHours = {};
-    grid.forEach(slot => {
-      const sName = slot.subject || 'Subject';
-      const sId = slot.subjectId ? String(slot.subjectId) : sName;
-      if (!subjectHours[sId]) {
-        subjectHours[sId] = {
-          subjectId: slot.subjectId || null,
-          subjectName: sName,
-          type: slot.type || (slot.isLab ? 'Lab' : 'Theory'),
-          weeklyPeriods: 0
-        };
-      }
-      subjectHours[sId].weeklyPeriods++;
+    const result = await applySvc.applyRun({
+      runId: req.params.runId,
+      selections: req.body.selections,
+      confirmMixedClashes: Boolean(req.body.confirmMixedClashes),
+      replace: Boolean(req.body.replace),
+      confirmReplaceEdits: Boolean(req.body.confirmReplaceEdits),
+      actor: req.user || {},
+      label: req.body.label || 'autogen',
+      ip: req.ip,
+      sessionId: req.user?.sessionId || ''
     });
-
-    // Resolve target slots from SemesterSubjectSet if available
-    let sSet = null;
-    if (batch) {
-      let q = { batch };
-      if (deptId) q.deptId = deptId;
-      sSet = await M.SemesterSubjectSet.findOne(q).lean();
-    }
-
-    const subjectsCoverage = Object.values(subjectHours).map(item => {
-      let targetSlots = item.weeklyPeriods;
-      if (sSet && Array.isArray(sSet.subjects)) {
-        const found = sSet.subjects.find(s => String(s.subjectId) === String(item.subjectId));
-        if (found) targetSlots = found.slotsTarget || found.slotsMin || item.weeklyPeriods;
-      }
-
-      const projectedSemesterPeriods = item.weeklyPeriods * instructionalWeeks;
-      const requiredPeriods = targetSlots * instructionalWeeks;
-      const pct = requiredPeriods > 0 ? Math.round((projectedSemesterPeriods / requiredPeriods) * 100) : 100;
-
-      let status = 'Optimal';
-      if (pct < 75) status = 'Deficient';
-      else if (pct < 90) status = 'At Risk';
-      else if (pct < 100) status = 'Adequate';
-
-      return {
-        subjectId: item.subjectId,
-        subjectName: item.subjectName,
-        type: item.type,
-        weeklyPeriods: item.weeklyPeriods,
-        targetWeeklyPeriods: targetSlots,
-        projectedSemesterPeriods,
-        requiredPeriods,
-        coveragePercentage: pct,
-        status
-      };
-    });
-
     return res.json({
       ok: true,
-      data: {
-        classId: cls ? cls._id : classId,
-        className: cls ? (cls.name || cls.section) : 'Class',
-        instructionalWeeks,
-        instructionalDays,
-        subjectsCoverage
-      }
+      message: 'Selected timetable options applied to workspace draft.',
+      data: result
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return sendKnownError(res, err, next);
   }
-});
+}));
 
-module.exports = router;
+module.exports = router;

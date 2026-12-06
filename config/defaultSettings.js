@@ -5,14 +5,15 @@ const DEFAULT_SETTINGS_MAP = {
   institution: {
     card: 'Institution Details',
     value: {
-      institutionName:    '',
-      institutionShort:   '',
+      institutionName: '',
+      institutionShort: '',
       institutionTagline: '',
       institutionLogoUrl: '',
       institutionAddress: '',
-      institutionEmail:   '',
-      institutionPhone:   '',
+      institutionEmail: '',
+      institutionPhone: '',
       institutionWebsite: '',
+      timezone: 'Asia/Kolkata',
     }
   },
 
@@ -20,20 +21,20 @@ const DEFAULT_SETTINGS_MAP = {
   pages: {
     card: 'Pages & Portals',
     value: {
-      pageStudents:   'enabled',
-      pageTeachers:   'enabled',
+      pageStudents: 'enabled',
+      pageTeachers: 'enabled',
       pageController: 'enabled',
-      pageRooms:      'enabled',
-      pageManage:     'enabled',
-      pageBulk:       'enabled',
-      bulkChatUi:     true,
-      pageTimeTable:  'enabled',
-      pageSelector:   'enabled',
-      pageHostel:     'enabled',
-      pageTrust:      'enabled',
-      pageExport:     'enabled',
-      pageControl:    'enabled',
-      pageLogs:       'enabled',
+      pageRooms: 'enabled',
+      pageManage: 'enabled',
+      pageBulk: 'enabled',
+      bulkChatUi: true,
+      pageTimeTable: 'enabled',
+      pageSelector: 'enabled',
+      pageHostel: 'enabled',
+      pageTrust: 'enabled',
+      pageExport: 'enabled',
+      pageControl: 'enabled',
+      pageLogs: 'enabled',
     }
   },
 
@@ -41,23 +42,23 @@ const DEFAULT_SETTINGS_MAP = {
   attendance: {
     card: 'Attendance Policy',
     value: {
-      markAttendance:            true,
-      liveSessions:              true,
-      quickPass:                 true,
-      rotationCount:             2,
-      rotationTimeSec:           60,
-      qrIntervalSec:             60,
-      forwardToRep:              true,
-      allowAttendanceEdit:       true,
+      markAttendance: true,
+      liveSessions: true,
+      quickPass: true,
+      rotationCount: 2,
+      rotationTimeSec: 60,
+      qrIntervalSec: 60,
+      forwardToRep: true,
+      allowAttendanceEdit: true,
       maxAttendanceBackdateDays: 3,
-      requirePeriodRemark:       false,
-      autoLockAttendanceHours:   24,
-      defaultAttendanceStatus:   'Present',
-      timetableMatch:            'warn',
-      forceTimetableSlots:       false,
+      requirePeriodRemark: false,
+      autoLockAttendanceHours: 24,
+      defaultAttendanceStatus: 'Present',
+      timetableMatch: 'warn',
+      forceTimetableSlots: false,
       enforceAttendanceGeofence: true,
-      attendanceMaxRadiusM:      200,
-      attendanceMaxAccuracyM:    100,
+      attendanceMaxRadiusM: 200,
+      attendanceMaxAccuracyM: 100,
     }
   },
 
@@ -65,16 +66,16 @@ const DEFAULT_SETTINGS_MAP = {
   teachers: {
     card: 'Teachers Management',
     value: {
-      annualLeaveQuota:         15,
-      casualLeaveAllowance:     12,
-      medicalLeaveAllowance:    10,
-      earnedLeaveAllowance:     15,
-      maxConsecutiveLeaveDays:  3,
-      medicalDocThresholdDays:  3,
-      requireSubstitution:      true,
-      allowPeriodLeave:         true,
-      carryForward:             true,
-      autoEscalatePrincipal:    false,
+      annualLeaveQuota: 15,
+      casualLeaveAllowance: 12,
+      medicalLeaveAllowance: 10,
+      earnedLeaveAllowance: 15,
+      maxConsecutiveLeaveDays: 3,
+      medicalDocThresholdDays: 3,
+      requireSubstitution: true,
+      allowPeriodLeave: true,
+      carryForward: true,
+      autoEscalatePrincipal: false,
     }
   },
 
@@ -82,20 +83,22 @@ const DEFAULT_SETTINGS_MAP = {
   models: {
     card: 'Models & Features',
     value: {
-      modelLeave:            true,
-      modelStudentLeave:     true,
-      modelStaffLeave:       true,
-      modelGrievances:       true,
-      modelExams:            true,
-      modelNotifications:    true,
-      modelBackup:           true,
-      modelUndo:             true,
-      modelAddStudent:       true,
-      modelExportSheet:      true,
+      modelLeave: true,
+      modelStudentLeave: true,
+      modelStaffLeave: true,
+      modelGrievances: true,
+      modelArchive: false,
+      modelExams: true,
+      modelNotifications: true,
+      modelBackup: true,
+      modelUndo: true,
+      modelAddStudent: true,
+      modelExportSheet: true,
       moduleDelUseAdminPass: true,
-      requireHodApproval:    true,
-      bulkMailCredentials:   true,
-      modelSmartBoards:      true,
+      requireHodApproval: true,
+      bulkMailCredentials: true,
+      modelSmartBoards: true,
+      modelBlendSubjects: false,
       timetable: {
         workspaceV2: true,
         sharingLinks: true,
@@ -116,14 +119,16 @@ const DEFAULT_SETTINGS_MAP = {
   academic: {
     card: 'Academic Settings',
     value: {
-      academicYear:           '2026-2027',
-      currentSemesterType:    'Odd',
-      minAttendance:          75,
+      academicYear: '2026-2027',
+      academicYearStart: '06-01', // MM-DD on which the academic year begins (student attendance graph)
+      currentSemesterType: 'Odd',
+      minAttendance: 75,
       lowAttendanceThreshold: 65,
-      workingDays:            6,
-      periodsPerDay:          7,
-      fnPeriods:              4,
+      workingDays: 6,
+      periodsPerDay: 9,
+      fnPeriods: 4,
       regulationMinAttendance: {},
+      saturdayMode: 'Mode 1',
     }
   },
 
@@ -131,26 +136,26 @@ const DEFAULT_SETTINGS_MAP = {
   security: {
     card: 'Password Policy',
     value: {
-      forcePasswordChange:        true,
-      requireStrongPassword:      true,
-      sessionTimeout:             true,
-      sessionTimeoutMins:         10,
-      teacherInactivityMins:      10,
-      maxSessionLifetimeHours:    24,
+      forcePasswordChange: true,
+      requireStrongPassword: true,
+      sessionTimeout: true,
+      sessionTimeoutMins: 10,
+      teacherInactivityMins: 10,
+      maxSessionLifetimeHours: 24,
       studentDeviceSessionLifetimeDays: 15,
-      maxLoginAttempts:           3,
-      lockoutDurationMins:        15,
-      allowSubAdminLogs:          false,
-      logRetentionDays:           0,
-      loginLocationRequired:      true,
+      maxLoginAttempts: 3,
+      lockoutDurationMins: 15,
+      allowSubAdminLogs: false,
+      logRetentionDays: 0,
+      loginLocationRequired: true,
       loginLocationAccuracyCheck: true,
-      loginLocationMaxAccuracyM:  2000,
-      loginLocationMaxAgeSec:     300,
-      sudoMfaRequired:             false,
-      sudoAllowedIps:              '',
+      loginLocationMaxAccuracyM: 2000,
+      loginLocationMaxAgeSec: 300,
+      sudoMfaRequired: false,
+      sudoAllowedIps: '',
       sudoMaxSessionLifetimeHours: 8,
-      sudoSessionTimeoutMins:      15,
-      sudoNotifyOnLogin:           true,
+      sudoSessionTimeoutMins: 15,
+      sudoNotifyOnLogin: true,
       sudoForcePasswordChangeDays: 90,
     }
   },
@@ -159,9 +164,9 @@ const DEFAULT_SETTINGS_MAP = {
   broadcast: {
     card: 'System Broadcasts',
     value: {
-      defaultPopupDurationSec:  10,
-      autoExpireHours:          24,
-      allowTeacherBroadcasts:   false,
+      defaultPopupDurationSec: 10,
+      autoExpireHours: 24,
+      allowTeacherBroadcasts: false,
     }
   },
 
@@ -169,10 +174,10 @@ const DEFAULT_SETTINGS_MAP = {
   advanced: {
     card: 'System Utilities',
     value: {
-      debugMode:         false,
+      debugMode: false,
       multiAdminSession: true,
-      autoSeedDemoData:  false,
-      errorsCount:       20,
+      autoSeedDemoData: false,
+      errorsCount: 20,
     }
   },
 
@@ -180,11 +185,21 @@ const DEFAULT_SETTINGS_MAP = {
   maintenance: {
     card: 'System Utilities',
     value: {
-      active:        false,
-      message:       'System under maintenance. Please try again later.',
+      active: false,
+      message: 'System under maintenance. Please try again later.',
       affectedRoles: [],
-      endTime:       null,
-      startedAt:     null,
+      endTime: null,
+      startedAt: null,
+      scheduledWindowTrackId: null,
+      headsUpMinutes: 30,
+      freezeMinutes: 15,
+      signOutMinutes: 5,
+      specialUsers: [],
+      originalEndTime: null,
+      extendedByMinutes: 0,
+      extendedAt: null,
+      postBackOnlineUntil: null,
+      closingSummary: null
     }
   },
 
@@ -193,15 +208,15 @@ const DEFAULT_SETTINGS_MAP = {
     card: 'Controller Settings',
     value: {
       attendanceDeadlineMin: 10,
-      hardReminderEveryMin:  5,
-      campusGeofence:        { lat: null, lng: null, radiusM: 400 },
-      lowPresencePct:        50,
-      baselineDropPts:       20,
-      defaulterPct:          75,
-      condonationBandPct:    [65, 75],
-      digestEveryMin:        30,
-      dailyReportAt:         '17:30',
-      letterheadImage:       null
+      hardReminderEveryMin: 5,
+      campusGeofence: { lat: null, lng: null, radiusM: 400 },
+      lowPresencePct: 50,
+      baselineDropPts: 20,
+      defaulterPct: 75,
+      condonationBandPct: [65, 75],
+      digestEveryMin: 30,
+      dailyReportAt: '17:30',
+      letterheadImage: null
     }
   },
 
@@ -209,8 +224,8 @@ const DEFAULT_SETTINGS_MAP = {
   studentLeave: {
     card: 'Student Leave Policy',
     value: {
-      maxDaysByStudent:   3,
-      backdateDays:       3,
+      maxDaysByStudent: 3,
+      backdateDays: 3,
       certificateDueDays: 3
     }
   },
@@ -219,9 +234,9 @@ const DEFAULT_SETTINGS_MAP = {
   od: {
     card: 'On-Duty (OD) Settings',
     value: {
-      outcomeDueDays:     7,
+      outcomeDueDays: 7,
       outcomeReminderDay: 5,
-      scoreWeights:       { record: 40, request: 60 }
+      scoreWeights: { record: 40, request: 60 }
     }
   },
 
@@ -229,7 +244,7 @@ const DEFAULT_SETTINGS_MAP = {
   approvals: {
     card: 'Approval Engine Settings',
     value: {
-      remindAfterHours:   24,
+      remindAfterHours: 24,
       escalateAfterHours: 48
     }
   },
@@ -238,7 +253,8 @@ const DEFAULT_SETTINGS_MAP = {
   substitution: {
     card: 'Faculty Substitution Settings',
     value: {
-      expireBeforePeriodMin: 120
+      expireBeforePeriodMin: 120,
+      requireAcceptBeforeSubmit: false
     }
   },
 
@@ -255,8 +271,8 @@ const DEFAULT_SETTINGS_MAP = {
   evidence: {
     card: 'Evidence & Drive Storage',
     value: {
-      maxMB:              5,
-      types:              ['pdf', 'jpg', 'png'],
+      maxMB: 5,
+      types: ['pdf', 'jpg', 'png'],
       driveSharedDriveId: ''
     }
   },
@@ -265,14 +281,14 @@ const DEFAULT_SETTINGS_MAP = {
   hostel: {
     card: 'Hostel Settings',
     value: {
-      rollCall:               { reminderAt: '20:45', open: '21:00', close: '21:45', verifyBy: '22:15' },
-      qrRotateSec:            15,
-      selfCheckIn:            { requireBoundDevice: true, requireGeofence: true, spotCheckCount: 5 },
-      outing:                 { autoApprove: true, sameDayOnly: true, maxPerWeek: 3, notDuringClassHours: true },
-      homeLeave:              { daysPerMonth: 6, blackoutDates: [] },
-      overdueGraceMin:        120,
+      rollCall: { reminderAt: '20:45', open: '21:00', close: '21:45', verifyBy: '22:15' },
+      qrRotateSec: 15,
+      selfCheckIn: { enabled: true, requireBoundDevice: true, requireGeofence: true, spotCheckCount: 5 },
+      outing: { enabled: true, autoApprove: true, sameDayOnly: true, maxPerWeek: 3, notDuringClassHours: true },
+      homeLeave: { enabled: true, daysPerMonth: 6, blackoutDates: [] },
+      overdueGraceMin: 120,
       returnReminderBeforeMin: 180,
-      retentionDays:          730
+      retentionDays: 730
     }
   },
 
@@ -280,12 +296,12 @@ const DEFAULT_SETTINGS_MAP = {
   device: {
     card: 'Trust & Devices',
     value: {
-      requireRegisteredDevice:   true,
-      studentSessionDays:        15,
-      credentialTtlMin:          10,
-      credentialMaxAttempts:     5,
-      verifyCodeTtlMin:          5,
-      verifyCodeMaxAttempts:     3,
+      requireRegisteredDevice: true,
+      studentSessionDays: 15,
+      credentialTtlMin: 10,
+      credentialMaxAttempts: 5,
+      verifyCodeTtlMin: 5,
+      verifyCodeMaxAttempts: 3,
       replacementRequestsPerDay: 3,
     }
   },
@@ -294,21 +310,21 @@ const DEFAULT_SETTINGS_MAP = {
   trust: {
     card: 'Trust & Devices',
     value: {
-      enabled:                         true,
-      startScore:                      100,
-      bands:                           { normal: 80, monitor: 60, verify: 40 },
-      uninformedAbsencePenalty:        4,
-      frequentAbsenceThreshold:        6,
-      frequentAbsencePenalty:          2,
-      countApprovedLeaveInFrequency:   false,
-      teacherDeniedPenalty:            40,
-      teacherDeniedLockDays:           2,
-      deviceShareAbsentDays:           7,
-      deviceShareLockDays:             15,
+      enabled: true,
+      startScore: 100,
+      bands: { normal: 80, monitor: 60, verify: 40 },
+      uninformedAbsencePenalty: 4,
+      frequentAbsenceThreshold: 6,
+      frequentAbsencePenalty: 2,
+      countApprovedLeaveInFrequency: false,
+      teacherDeniedPenalty: 40,
+      teacherDeniedLockDays: 2,
+      deviceShareAbsentDays: 7,
+      deviceShareLockDays: 15,
       deviceShareAttendancePenaltyPct: 5,
-      disputeWindowDays:               7,
-      disputeBonusPct:                 2,
-      deviceWeights:                   { key: 25, match: 10, location: 10, campusIp: 5, spoofPenalty: 10 },
+      disputeWindowDays: 7,
+      disputeBonusPct: 2,
+      deviceWeights: { key: 25, match: 10, location: 10, campusIp: 5, spoofPenalty: 10 },
     }
   },
 
@@ -316,12 +332,12 @@ const DEFAULT_SETTINGS_MAP = {
   driveSync: {
     card: 'Google Drive Sync',
     value: {
-      enabled:                 true,
-      autoBackupSync:          true,
-      backupFolderId:          '10b4EV1DJ-ASRugnLjdIhjjuxeoZkPaUJ',
-      evidenceFolderId:        '1A05LHiBo_Nj0iglj0kY9iNEcq_FR3UOL',
-      syncFrequencyHours:      24,
-      retainCloudDays:         30,
+      enabled: true,
+      autoBackupSync: true,
+      backupFolderId: '10b4EV1DJ-ASRugnLjdIhjjuxeoZkPaUJ',
+      evidenceFolderId: '1A05LHiBo_Nj0iglj0kY9iNEcq_FR3UOL',
+      syncFrequencyHours: 24,
+      retainCloudDays: 30,
     }
   },
 
@@ -329,15 +345,33 @@ const DEFAULT_SETTINGS_MAP = {
   mailer: {
     card: 'Mail Notifications',
     value: {
-      enabled:                  true,
-      provider:                 'gmail_api',
-      senderName:               'Muster Notifications',
-      senderEmail:              'no-reply@institution.edu',
+      enabled: true,
+      provider: 'gmail_api',
+      senderName: 'Muster Notifications',
+      senderEmail: 'no-reply@institution.edu',
       notifyWelcomeCredentials: true,
-      notifyDefaulterAlerts:    true,
-      notifyLeaveStatus:        true,
-      notifySecurityAlerts:     true,
-      notifySudoOnBackup:       true,
+      notifyDefaulterAlerts: true,
+      notifyLeaveStatus: true,
+      notifySecurityAlerts: true,
+      notifySudoOnBackup: true,
+    }
+  },
+
+  // Grievance desk: due targets count working hours between dayStart and dayEnd on workingDays (0 = Sunday)
+  grievances: {
+    card: 'Grievances',
+    value: {
+      dayStart: '09:00',
+      dayEnd: '17:00',
+      workingDays: [1, 2, 3, 4, 5, 6],
+      reopenDays: 14,
+      autoCloseDays: 3,
+      sla: {
+        Urgent: { replyHours: 1, resolveHours: 8 },
+        High: { replyHours: 4, resolveHours: 24 },
+        Normal: { replyHours: 8, resolveHours: 40 },
+        Low: { replyHours: 16, resolveHours: 56 }
+      }
     }
   }
 };

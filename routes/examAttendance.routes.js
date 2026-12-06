@@ -1,13 +1,29 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/examAttendance.schema');
 const { authMiddleware, requireRole } = require('../middleware/auth');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { checkModuleGuard } = require('../middleware/portalGuard');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
+const { isSudo, isSudoAdmin, isPrincipalUser, hasInstitutionReach, isHodUser } = require('../utils/access');
+const { matchesUserDept } = require('../utils/leaveAuth');
 
-router.get('/', authMiddleware, async (req, res) => {
+router.use(authMiddleware, checkModuleGuard('modelExams', 'Exams Module'));
+
+function hasExamManagePrivilege(req) {
+  if (!req || !req.user) return false;
+  if (isSudo(req) || isSudoAdmin(req.user) || isPrincipalUser(req.user) || hasInstitutionReach(req.user)) return true;
+  const manage = req.access?.pages?.manage;
+  return Boolean(manage && (manage.canEdit || manage.canCreate) && ['institution', 'department'].includes(manage.scope));
+}
+
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const filter = {};
     if (req.query.examTrackId)    filter.examTrackId    = sanitizeToString(req.query.examTrackId);
@@ -32,23 +48,37 @@ router.get('/', authMiddleware, async (req, res) => {
     }
 
     res.json(records);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // GET /api/exam-attendance/halls-today  — summary per hall for a date
-router.get('/halls-today', authMiddleware, requireRole('teacher', 'admin'), async (req, res) => {
+router.get('/halls-today', authMiddleware, requireRole('teacher', 'admin'), validate(S['GET /halls-today']), asyncHandler(async (req, res, next) => {
   try {
     const { examTrackId, date } = req.query;
     if (!examTrackId) return res.status(400).json({ error: 'examTrackId required' });
+    const cleanExamTrackId = sanitizeToString(examTrackId);
+    const exam = await M.Exam.findOne({ ExamTrackId: cleanExamTrackId }).select('deptId deptName isCommonExam').lean();
+    if (!exam) return res.status(404).json({ error: 'Exam not found' });
+
+    const isInstMgr = isSudo(req) || isSudoAdmin(req.user) || isPrincipalUser(req.user) || hasInstitutionReach(req.user);
+    const isDeptMgr = isHodUser(req.user) || req.user.isHod || req.user.role === 'hod' || hasExamManagePrivilege(req);
+    if (!isInstMgr && !exam.isCommonExam && (exam.deptId || exam.deptName) && !matchesUserDept(req.user, exam)) {
+      return res.status(403).json({ error: 'Access denied: Exam belongs to another department' });
+    }
+
     const dateStr = date || await todayInInstitutionTz();
     const dateObj = new Date(dateStr + 'T00:00:00');
-    const records = await M.ExamAttendance.find({ examTrackId, date: dateObj }).sort({ markedAt: 1 });
+    const query = { examTrackId: cleanExamTrackId, date: dateObj };
+    if (!isInstMgr && !isDeptMgr) {
+      query.teacherTrackId = req.user.trackId;
+    }
+    const records = await M.ExamAttendance.find(query).sort({ markedAt: 1 });
     res.json(records);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // GET /api/exam-attendance/:id
-router.get('/:id', authMiddleware, async (req, res) => {
+router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (req, res, next) => {
   try {
     const rec = await M.ExamAttendance.findById(req.params.id).lean();
     if (!rec) return res.status(404).json({ error: 'Not found' });
@@ -61,34 +91,108 @@ router.get('/:id', authMiddleware, async (req, res) => {
       rec.records = [ownRecord];
     }
     res.json(rec);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // POST /api/exam-attendance  — upsert by (examTrackId, date, hallNo, teacherTrackId)
-router.post('/', authMiddleware, requireRole('teacher', 'admin'), checkModuleGuard('modelExams', 'Exams Module'), async (req, res) => {
+router.post('/', authMiddleware, requireRole('teacher', 'admin'), checkModuleGuard('modelExams', 'Exams Module'), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     const { examTrackId, date, hallNo, records, isFinalized } = req.body;
-    if (!examTrackId || !date || !hallNo) return res.status(400).json({ error: 'examTrackId, date, hallNo required' });
-    
+    if (typeof examTrackId !== 'string' || !examTrackId.trim() || examTrackId.trim().length > 64) {
+      return res.status(400).json({ error: 'Valid examTrackId is required' });
+    }
+    if (typeof hallNo !== 'string' || !hallNo.trim() || hallNo.trim().length > 64) {
+      return res.status(400).json({ error: 'Valid hallNo is required' });
+    }
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
+    }
+    const [dy, dm, dd] = date.split('-').map(Number);
+    const checkDate = new Date(Date.UTC(dy, dm - 1, dd));
+    if (checkDate.getUTCFullYear() !== dy || checkDate.getUTCMonth() !== dm - 1 || checkDate.getUTCDate() !== dd) {
+      return res.status(400).json({ error: 'Invalid calendar date' });
+    }
+    if (records !== undefined && (!Array.isArray(records) || records.length > 500)) {
+      return res.status(400).json({ error: 'records must be an array of at most 500 rows' });
+    }
+
+    const cleanExamTrackId = examTrackId.trim();
+    const cleanHallNo = hallNo.trim();
     const dateObj = new Date(date + 'T00:00:00');
-    const exam = await M.Exam.findOne({ ExamTrackId: examTrackId }).select('title examType');
-    
-    // Convert status from 'present'/'absent' to 'P'/'AB' if needed
-    const normalizedRecords = (records || []).map(r => ({
-      studentTrackId: r.studentTrackId || r._id, regNo: r.regNo,
-      status: r.status === 'present' ? 'P' : r.status === 'absent' ? 'AB' : r.status
-    }));
-    
+
+    // Convert status from 'present'/'absent' to 'P'/'AB' if needed and enforce enum before DB queries
+    const normalizedRecords = [];
+    for (const r of (records || [])) {
+      if (!r || typeof r !== 'object' || Array.isArray(r)) {
+        return res.status(400).json({ error: 'Invalid attendance record entry' });
+      }
+      const sid = r.studentTrackId !== undefined ? r.studentTrackId : r._id;
+      if (typeof sid !== 'string' || !sid.trim() || sid.trim().length > 64) {
+        return res.status(400).json({ error: 'Each record requires a valid studentTrackId' });
+      }
+      const rawStatus = typeof r.status === 'string' ? r.status.trim() : '';
+      const normStatus = rawStatus === 'present' ? 'P' : rawStatus === 'absent' ? 'AB' : rawStatus;
+      if (normStatus !== 'P' && normStatus !== 'AB') {
+        return res.status(400).json({ error: 'Record status must be P or AB' });
+      }
+      const cleanRegNo = typeof r.regNo === 'string' ? r.regNo.trim().slice(0, 64) : undefined;
+      normalizedRecords.push({
+        studentTrackId: sid.trim(),
+        ...(cleanRegNo !== undefined ? { regNo: cleanRegNo } : {}),
+        status: normStatus
+      });
+    }
+
+    const exam = await M.Exam.findOne({ ExamTrackId: cleanExamTrackId })
+      .select('title examType status isFinalized deptId deptName isCommonExam Dates sessions')
+      .lean();
+    if (!exam) {
+      return res.status(404).json({ error: 'Exam not found' });
+    }
+    if (exam.status === 'cancelled' || exam.isFinalized) {
+      return res.status(409).json({ error: 'Cannot record attendance for a cancelled or finalized exam' });
+    }
+    if (Array.isArray(exam.Dates) && exam.Dates.length > 0 && !exam.Dates.includes(date)) {
+      return res.status(400).json({ error: 'Selected date is not scheduled for this exam' });
+    }
+
+    const isInstOrAdmin = isSudo(req) || isSudoAdmin(req.user) || isPrincipalUser(req.user) || hasInstitutionReach(req.user);
+    const hasMgr = hasExamManagePrivilege(req);
+
+    if (!isInstOrAdmin && !exam.isCommonExam && (exam.deptId || exam.deptName) && !matchesUserDept(req.user, exam)) {
+      return res.status(403).json({ error: 'Access denied: Exam belongs to another department' });
+    }
+
+    if (Array.isArray(exam.sessions) && exam.sessions.length > 0) {
+      const dateSessions = exam.sessions.filter(s => s && String(s.date).split('T')[0] === date);
+      const scheduledHallNames = dateSessions.flatMap(s => Array.isArray(s.hallNames) ? s.hallNames : [])
+        .map(h => String(h).trim().toUpperCase())
+        .filter(Boolean);
+      if (scheduledHallNames.length > 0 && !scheduledHallNames.includes(cleanHallNo.toUpperCase()) && !isInstOrAdmin && !hasMgr) {
+        return res.status(403).json({ error: 'Selected hall is not scheduled for this exam date' });
+      }
+    }
+
+    const existingAtt = await M.ExamAttendance.findOne({ examTrackId: cleanExamTrackId, hallNo: cleanHallNo }).lean();
+    if (existingAtt) {
+      if (existingAtt.isFinalized) {
+        return res.status(409).json({ error: 'Exam attendance for this hall is already finalized' });
+      }
+      if (existingAtt.teacherTrackId && existingAtt.teacherTrackId !== req.user.trackId && !isInstOrAdmin && !hasMgr) {
+        return res.status(403).json({ error: 'This exam hall attendance record belongs to another invigilator' });
+      }
+    }
+
     const totalPresent = normalizedRecords.filter(r => r.status === 'P').length;
     const totalAbsent = normalizedRecords.filter(r => r.status === 'AB').length;
-    
-    const updateData = { examTrackId, examTitle: exam ? exam.title : '', examType: exam ? exam.examType : '', date: dateObj, hallNo, teacherTrackId: req.user.trackId,
+
+    const updateData = { examTrackId: cleanExamTrackId, examTitle: exam.title || '', examType: exam.examType || '', date: dateObj, hallNo: cleanHallNo, teacherTrackId: req.user.trackId,
       teacherName: req.user.name, markedAt: new Date(), records: normalizedRecords, totalPresent, totalAbsent };
-    
-    if (isFinalized) { updateData.isFinalized = true; }
-    
+
+    if (typeof isFinalized === 'boolean' && isFinalized) { updateData.isFinalized = true; }
+
     const doc = await M.ExamAttendance.findOneAndUpdate(
-      { examTrackId, date: dateObj, hallNo, teacherTrackId: req.user.trackId },
+      { examTrackId: cleanExamTrackId, hallNo: cleanHallNo },
       { $set: updateData },
       { returnDocument: 'after', upsert: true }
     );
@@ -111,7 +215,7 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), checkModuleGua
       }
     );
     res.json(doc);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 module.exports = router;

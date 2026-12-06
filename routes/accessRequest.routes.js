@@ -4,10 +4,16 @@
  */
 
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
+const { sendNotice } = require('../services/notify/legacy');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const { accessRequestSchema: S } = require('../validation/calendar.schema');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString, sanitizeToObjectId } = require('../utils/sanitizeQuery');
 
@@ -85,7 +91,7 @@ async function isHodOfDept(user, deptId) {
  * - Super Admin: sees own department or requested by self
  * - Staff: sees requested for self or by self
  */
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const isSudo = Boolean(req.user.isSudoAdmin || req.access?.flags?.isSudo);
     const isSuper = Boolean(req.access?.flags?.isSuper);
@@ -135,9 +141,9 @@ router.get('/', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('[GET /api/access-requests error]:', err);
-    res.status(500).json({ error: 'Failed to fetch access requests', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/access-requests
@@ -145,7 +151,7 @@ router.get('/', authMiddleware, async (req, res) => {
  * Both Super Admin and Sudo Admin can create sub-admin requests.
  * Workflow: Enters pending_hod -> HOD approves -> pending_sudo -> Sudo confirms.
  */
-router.post('/', authMiddleware, async (req, res) => {
+router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     const isSudo = Boolean(req.user.isSudoAdmin || req.access?.flags?.isSudo);
     const isSuper = Boolean(req.access?.flags?.isSuper);
@@ -304,14 +310,14 @@ router.post('/', authMiddleware, async (req, res) => {
             ? `New Sub-Admin Access Request [${requestId}]: ${reqName} requested access to "${pagesStr}" for ${targetTeacher.fullName || 'Faculty'}. Awaiting Department HOD approval.`
             : `New Sub-Admin Access Request [${requestId}]: ${reqName} requested access to "${pagesStr}" for ${targetTeacher.fullName || 'Faculty'}. Approved by HOD, awaiting Sudo Admin confirmation.`;
 
-          await M.Notification.create({
+          await sendNotice('acc.request', {
             type: 'request',
             from: reqName,
             fromRole: requesterRole,
             message: notifMsg,
             priority: 'High',
             status: 'Pending'
-          });
+          }, { to: [initialStatus === 'pending_hod' ? require('../services/notify/audience').hodOf(targetTeacher.deptId) : require('../services/notify/audience').sudoAdmins()], subject: { kind: (initialStatus === 'pending_hod' ? 'accessRequestHod' : 'accessRequest'), id: newRequest._id } });
         }
       } catch (notifErr) {
         console.warn('[access-request notify warning]:', notifErr.message);
@@ -344,16 +350,16 @@ router.post('/', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('[POST /api/access-requests error]:', err);
-    res.status(500).json({ error: 'Failed to submit access request', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/access-requests/:id/hod-approve
  * Department HOD reviews and endorses sub-admin request
  * Moves request to pending_sudo for final Sudo confirmation.
  */
-router.post('/:id/hod-approve', authMiddleware, async (req, res) => {
+router.post('/:id/hod-approve', authMiddleware, validate(S['POST /:id/hod-approve']), asyncHandler(async (req, res, next) => {
   try {
     const reqIdParam = req.params.id;
     const request = await M.AccessRequest.findOne({
@@ -396,14 +402,14 @@ router.post('/:id/hod-approve', authMiddleware, async (req, res) => {
       try {
         if (M.Notification) {
           const hodName = req.user.fullName || req.user.name || req.user.username;
-          await M.Notification.create({
+          await sendNotice('acc.request', {
             type: 'request',
             from: hodName,
             fromRole: 'hod',
             message: `Sub-Admin Request [${request.requestId}]: HOD ${hodName} endorsed access for ${request.forTeacherName}. Awaiting your Sudo confirmation.`,
             priority: 'High',
             status: 'Pending'
-          });
+          }, { to: [require('../services/notify/audience').sudoAdmins()], subject: { kind: 'accessRequest', id: request._id } });
         }
       } catch (e) {
         console.warn('[hod-approve notify err]:', e.message);
@@ -430,15 +436,15 @@ router.post('/:id/hod-approve', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('[POST /api/access-requests/:id/hod-approve error]:', err);
-    res.status(500).json({ error: 'Failed to approve request as HOD', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/access-requests/:id/hod-deny
  * Department HOD rejects sub-admin request
  */
-router.post('/:id/hod-deny', authMiddleware, async (req, res) => {
+router.post('/:id/hod-deny', authMiddleware, validate(S['POST /:id/hod-deny']), asyncHandler(async (req, res, next) => {
   try {
     const reason = sanitizeToString(req.body.reason || req.body.decisionNote);
     if (!reason || reason.trim().length === 0) {
@@ -485,7 +491,7 @@ router.post('/:id/hod-deny', authMiddleware, async (req, res) => {
       try {
         if (M.Notification) {
           const hodName = req.user.fullName || req.user.name || req.user.username;
-          await M.Notification.create({
+          await sendNotice('acc.decided', {
             type: 'info',
             from: hodName,
             fromRole: 'hod',
@@ -495,7 +501,7 @@ router.post('/:id/hod-deny', authMiddleware, async (req, res) => {
             message: `Access Request Denied by HOD [${request.requestId}]: ${reason}`,
             priority: 'Normal',
             status: 'Pending'
-          });
+          }, { reason: 'own_request', params: { status: 'denied' } });
         }
       } catch (e) {
         console.warn('[hod-deny notify err]:', e.message);
@@ -522,16 +528,16 @@ router.post('/:id/hod-deny', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('[POST /api/access-requests/:id/hod-deny error]:', err);
-    res.status(500).json({ error: 'Failed to deny access request as HOD', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/access-requests/:id/approve
  * Sudo Admin approves the request and provisions grants
  * Final confirmation: transitions status to approved.
  */
-router.post('/:id/approve', authMiddleware, async (req, res) => {
+router.post('/:id/approve', authMiddleware, validate(S['POST /:id/approve']), asyncHandler(async (req, res, next) => {
   try {
     const isSudo = Boolean(req.user.isSudoAdmin || req.access?.flags?.isSudo);
     if (!isSudo) {
@@ -623,7 +629,7 @@ router.post('/:id/approve', authMiddleware, async (req, res) => {
       try {
         if (M.Notification) {
           const decName = req.user.fullName || req.user.name || req.user.username;
-          await M.Notification.create({
+          await sendNotice('acc.decided', {
             type: 'info',
             from: decName,
             fromRole: 'sudoAdmin',
@@ -633,7 +639,7 @@ router.post('/:id/approve', authMiddleware, async (req, res) => {
             message: `Access Request Approved [${request.requestId}]: Sudo Admin confirmed and provisioned sub-admin access for ${teacher.fullName}.`,
             priority: 'Normal',
             status: 'Pending'
-          });
+          }, { reason: 'own_request', params: { status: 'approved' } });
         }
       } catch (e) {
         console.warn('[approve notify err]:', e.message);
@@ -660,15 +666,15 @@ router.post('/:id/approve', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('[POST /api/access-requests/:id/approve error]:', err);
-    res.status(500).json({ error: 'Failed to approve access request', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/access-requests/:id/approve-with-changes
  * Sudo Admin approves with customized pages / dates / actions
  */
-router.post('/:id/approve-with-changes', authMiddleware, async (req, res) => {
+router.post('/:id/approve-with-changes', authMiddleware, validate(S['POST /:id/approve-with-changes']), asyncHandler(async (req, res, next) => {
   try {
     const isSudo = Boolean(req.user.isSudoAdmin || req.access?.flags?.isSudo);
     if (!isSudo) {
@@ -758,7 +764,7 @@ router.post('/:id/approve-with-changes', authMiddleware, async (req, res) => {
       try {
         if (M.Notification) {
           const decName = req.user.fullName || req.user.name || req.user.username;
-          await M.Notification.create({
+          await sendNotice('acc.decided', {
             type: 'info',
             from: decName,
             fromRole: 'sudoAdmin',
@@ -768,7 +774,7 @@ router.post('/:id/approve-with-changes', authMiddleware, async (req, res) => {
             message: `Access Request Approved with Adjustments [${request.requestId}]: ${decisionNote || 'Adjustments made by Sudo Admin.'}`,
             priority: 'Normal',
             status: 'Pending'
-          });
+          }, { reason: 'own_request', params: { status: 'approved with changes' } });
         }
       } catch (e) {
         console.warn('[approve-modified notify err]:', e.message);
@@ -795,15 +801,15 @@ router.post('/:id/approve-with-changes', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('[POST /api/access-requests/:id/approve-with-changes error]:', err);
-    res.status(500).json({ error: 'Failed to approve request with changes', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/access-requests/:id/deny
  * Sudo Admin denies request
  */
-router.post('/:id/deny', authMiddleware, async (req, res) => {
+router.post('/:id/deny', authMiddleware, validate(S['POST /:id/deny']), asyncHandler(async (req, res, next) => {
   try {
     const isSudo = Boolean(req.user.isSudoAdmin || req.access?.flags?.isSudo);
     if (!isSudo) {
@@ -843,7 +849,7 @@ router.post('/:id/deny', authMiddleware, async (req, res) => {
       try {
         if (M.Notification) {
           const decName = req.user.fullName || req.user.name || req.user.username;
-          await M.Notification.create({
+          await sendNotice('acc.decided', {
             type: 'info',
             from: decName,
             fromRole: 'sudoAdmin',
@@ -853,7 +859,7 @@ router.post('/:id/deny', authMiddleware, async (req, res) => {
             message: `Access Request Denied [${request.requestId}]: ${reason}`,
             priority: 'Normal',
             status: 'Pending'
-          });
+          }, { reason: 'own_request', params: { status: 'denied' } });
         }
       } catch (e) {
         console.warn('[deny notify err]:', e.message);
@@ -880,15 +886,15 @@ router.post('/:id/deny', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('[POST /api/access-requests/:id/deny error]:', err);
-    res.status(500).json({ error: 'Failed to deny access request', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/access-requests/:id/withdraw
  * Requester withdraws pending request
  */
-router.post('/:id/withdraw', authMiddleware, async (req, res) => {
+router.post('/:id/withdraw', authMiddleware, validate(S['POST /:id/withdraw']), asyncHandler(async (req, res, next) => {
   try {
     const isSudo = Boolean(req.user.isSudoAdmin || req.access?.flags?.isSudo);
     const callerTrackId = req.user.trackId || String(req.user._id);
@@ -920,8 +926,8 @@ router.post('/:id/withdraw', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('[POST /api/access-requests/:id/withdraw error]:', err);
-    res.status(500).json({ error: 'Failed to withdraw access request', details: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

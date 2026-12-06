@@ -12,7 +12,26 @@
 const rateLimit = require('express-rate-limit');
 const existingLimiters = require('../utils/rateLimiters');
 
-// General per-user/IP mutating write rate limiter (N13)
+// High per-IP ceiling before auth for campus Wi-Fi / NAT bursts (M7)
+const writeIpCeilingLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000, // 5 minutes
+  max: 2000, // High NAT backstop per IP; authenticated requests are strictly limited per user via writeRateLimiter
+  keyGenerator: (req) => req.ip,
+  validate: { keyGeneratorIpFallback: false },
+  skip: (req) => {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return true;
+    if (process.env.NODE_ENV === 'development') return true;
+    if (process.env.NODE_ENV === 'test' && process.env.DISABLE_RATE_LIMIT_IN_TEST === 'true') return true;
+    return false;
+  },
+  message: {
+    error: 'Network write traffic ceiling reached temporarily. Please wait a moment and try again.'
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// General per-user mutating write rate limiter (N13, M7: runs after auth so req.user is populated)
 const writeRateLimiter = rateLimit({
   windowMs: 5 * 60 * 1000, // 5 minutes
   max: 120, // 120 mutating requests per 5 minutes per user
@@ -22,6 +41,7 @@ const writeRateLimiter = rateLimit({
     // Only apply to mutating HTTP methods
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return true;
     if (process.env.NODE_ENV === 'development') return true;
+    if (process.env.NODE_ENV === 'test' && process.env.DISABLE_RATE_LIMIT_IN_TEST === 'true') return true;
     return false;
   },
   message: {
@@ -79,6 +99,7 @@ const passwordAttemptLimiter = rateLimit({
 
 module.exports = {
   ...existingLimiters,
+  writeIpCeilingLimiter,
   writeRateLimiter,
   approvalRateLimiter,
   exportRateLimiter,

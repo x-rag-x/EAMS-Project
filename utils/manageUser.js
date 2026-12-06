@@ -3,6 +3,8 @@ const bcrypt = require('@node-rs/bcrypt');
 const M = require('../models');
 const cfg = require('../config');
 const { normalizeYearRange, toBatchTrackId } = require('./yearFormat');
+const { setPassword, syncPasswordUsername, terminateUserSessions } = require('./passwordService');
+const { invalidateUserStatusCache } = require('../middleware/auth');
 
 const ROLE_MODELS = {
   teacher: () => M.Teacher,
@@ -83,16 +85,40 @@ async function updateUser(role, id, fields) {
   if (newUsername) {
     roleDoc.username = newUsername;
   }
-  if (fields.password) roleDoc.password = await bcrypt.hash(fields.password, cfg.BCRYPT_ROUNDS);
+  let passwordUpdated = false;
+  if (fields.password) {
+    await setPassword(roleDoc, fields.password, {
+      mustChangePassword: fields.mustChangePassword !== undefined ? Boolean(fields.mustChangePassword) : Boolean(roleDoc.mustChangePassword),
+      saveRoleDoc: false,
+      terminateSessions: false,
+      migratedFrom: role
+    });
+    passwordUpdated = true;
+  }
 
   await roleDoc.save();
 
+  if (newUsername && newUsername !== oldUsername && roleDoc.trackId) {
+    await syncPasswordUsername(roleDoc.trackId, newUsername);
+  }
+
+  let effectiveStatus = null;
   const shadowUser = await M.User.findOne({ username: oldUsername, role });
   if (shadowUser) {
     if (fields.username) shadowUser.username = roleDoc.username;
     if (fields.status) shadowUser.status = fields.status;
     if (fields.active !== undefined) shadowUser.status = fields.active ? 'active' : 'inactive';
+    effectiveStatus = shadowUser.status;
     await shadowUser.save();
+  } else if (fields.status) {
+    effectiveStatus = fields.status;
+  } else if (fields.active !== undefined) {
+    effectiveStatus = fields.active ? 'active' : 'inactive';
+  }
+
+  if (roleDoc.trackId && (passwordUpdated || (effectiveStatus && effectiveStatus !== 'active'))) {
+    invalidateUserStatusCache(roleDoc.trackId);
+    await terminateUserSessions(roleDoc.trackId, effectiveStatus && effectiveStatus !== 'active' ? 'account_deactivated' : 'admin_reset');
   }
 
   return roleDoc;

@@ -4,12 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Muster – System Settings &amp; Security Hub</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <script src="js/core/escape.js"></script>
-  <script src="js/core/icons.js"></script>
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/settings.css?v=2.6.0">
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/router.shared.js"></script>
+  <script src="/js/core/escape.js"></script>
+  <script src="/js/core/icons.js"></script>
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/settings.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
 <body>
 
@@ -18,73 +22,116 @@
     <div class="sb-overlay" id="sb-overlay" onclick="toggleAdminSidebar()"></div>
 
     
-    <button class="sb-toggle-btn" id="sbtoggle" onclick="toggleAdminSidebar()" title="Toggle menu"><re-icon icon="x" size="16"></re-icon></button>
 
     
-    <nav class="sb">
-    <div class="sb-logo">
-      <div class="sb-logo-ic"><re-icon icon="settings"></re-icon></div>
-      <div>
-        <div class="sb-brand">Muster Settings</div>
-        <div class="sb-sub">CONFIGURATION HUB</div>
+    <nav class="sb msb" id="sidebar" aria-label="Sidebar">
+      <div class="msb-head">
+        <div class="msb-brand">
+          <div class="msb-brand-row">
+            <svg class="msb-logo" viewBox="416 584 1215 961" width="34" height="27" aria-hidden="true"><polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"></polygon><polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"></polygon><path d="M576 1108.5H831M576 1300.5H831" fill="none" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"></path><path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <span class="msb-wordmark">Muster</span>
+          </div>
+          <span class="msb-sub">Configure</span>
+        </div>
+        <span class="msb-railname msb-railname--solo" aria-hidden="true">Muster</span>
       </div>
-    </div>
 
-    <div style="flex:1;overflow-y:auto;padding:6px 0;">
-      <div class="sb-section-label">General</div>
-      <button class="sb-item act" onclick="nav('institution')"><span class="sbi-ic"><re-icon icon="chalkboard"></re-icon></span>Institution Info</button>
-      <button class="sb-item" onclick="nav('pages')"><span class="sbi-ic"><re-icon icon="globe"></re-icon></span>Pages &amp; Portals</button>
-      <button class="sb-item" onclick="nav('attendance')"><span class="sbi-ic"><re-icon icon="calendar"></re-icon></span>Attendance Policy</button>
+      <nav class="msb-nav" aria-label="Configure sections">
+        <div class="msb-track">
+        <span class="msb-pill msb-pill--off" aria-hidden="true"></span>
+        <div class="msb-sec"><span class="msb-sec-text">General</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item act msb-item" onclick="nav('institution')" type="button">
+            <span class="msb-ico"><re-icon icon="chalkboard"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Institution Info</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('academic')" type="button">
+            <span class="msb-ico"><re-icon icon="graduation-cap"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Academic Config</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="window.location.href='/manage/years'" type="button">
+            <span class="msb-ico"><re-icon icon="book-open"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Years &amp; Batches</span></span>
+            <span class="msb-ext"><re-icon icon="external-link" size="12"></re-icon></span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Rules</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" onclick="nav('attendance')" type="button">
+            <span class="msb-ico"><re-icon icon="calendar"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Attendance Policy</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('teachers')" type="button">
+            <span class="msb-ico"><re-icon icon="teacher"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Teachers Management</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('models')" type="button">
+            <span class="msb-ico"><re-icon icon="puzzle"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Models &amp; Features</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('workflows')" type="button">
+            <span class="msb-ico"><re-icon icon="git-merge"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Leave, OD &amp; Grievances</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('operations')" type="button">
+            <span class="msb-ico"><re-icon icon="clipboard-check"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Controller &amp; Hostel</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('broadcast')" type="button">
+            <span class="msb-ico"><re-icon icon="bullhorn"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Broadcast Defaults</span></span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Integrations</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" onclick="nav('driveSync')" type="button">
+            <span class="msb-ico"><re-icon icon="cloud"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Google Drive Sync</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('mailer')" type="button">
+            <span class="msb-ico"><re-icon icon="envelope"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Mail Notifications</span></span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Security</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" onclick="nav('security')" type="button">
+            <span class="msb-ico"><re-icon icon="shield-lock"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Security &amp; Auth</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('trust')" type="button">
+            <span class="msb-ico"><re-icon icon="shield-halved"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Trust &amp; Devices</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('history')" type="button">
+            <span class="msb-ico"><re-icon icon="scroll"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Change History</span></span>
+          </button>
+          <button class="sb-item msb-item" onclick="nav('advanced')" type="button">
+            <span class="msb-ico"><re-icon icon="flask"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">System Utilities</span></span>
+          </button>
+        </div>
+        </div>
+      </nav>
 
-      <div class="sb-section-label">Modules &amp; Rules</div>
-      <button class="sb-item" onclick="nav('teachers')"><span class="sbi-ic"><re-icon icon="teacher"></re-icon></span>Teachers Management</button>
-      <button class="sb-item" onclick="nav('models')"><span class="sbi-ic"><re-icon icon="puzzle"></re-icon></span>Models &amp; Features</button>
-      <button class="sb-item" onclick="nav('academic')"><span class="sbi-ic"><re-icon icon="graduation-cap"></re-icon></span>Academic Config</button>
-      <button class="sb-item" onclick="window.location.href='manage.html?tab=years'"><span class="sbi-ic"><re-icon icon="book-open"></re-icon></span>Years &amp; Batches <span style="font-size:10px;margin-left:auto;opacity:0.75;"><re-icon icon="external-link" size="12"></re-icon></span></button>
-      <button class="sb-item" onclick="nav('broadcast')"><span class="sbi-ic"><re-icon icon="bullhorn"></re-icon></span>Broadcast Defaults</button>
-
-      <div class="sb-section-label">Integrations &amp; Services</div>
-      <button class="sb-item" onclick="nav('driveSync')"><span class="sbi-ic"><re-icon icon="cloud"></re-icon></span>Google Drive Sync</button>
-      <button class="sb-item" onclick="nav('mailer')"><span class="sbi-ic"><re-icon icon="envelope"></re-icon></span>Mail Notifications</button>
-
-      <div class="sb-section-label">Security &amp; Audit</div>
-      <button class="sb-item" onclick="nav('security')"><span class="sbi-ic"><re-icon icon="shield-lock"></re-icon></span>Security &amp; Auth</button>
-      <button class="sb-item" onclick="nav('trust')"><span class="sbi-ic"><re-icon icon="shield-halved"></re-icon></span>Trust &amp; Devices</button>
-      <button class="sb-item" onclick="nav('history')"><span class="sbi-ic"><re-icon icon="scroll"></re-icon></span>Change History</button>
-      <button class="sb-item" onclick="nav('advanced')"><span class="sbi-ic"><re-icon icon="flask"></re-icon></span>System Utilities</button>
-    </div>
-
-    <div class="sb-bottom">
-      <div class="sb-user">
-        <div class="sb-uav" id="sb-av">A</div>
-        <div>
-          <div class="sb-uname" id="sb-name">Administrator</div>
-          <div class="sb-urole" id="sb-role">Admin</div>
+      <div class="msb-foot">
+        <div class="msb-prof">
+          <button class="msb-pbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="msb-menu">
+            <span class="msb-av" id="sb-av">—</span>
+            <span class="msb-pbtn-clip"><span class="msb-pbtn-text"><b class="msb-name" id="sb-name">—</b><i class="msb-role sb-urole" id="sb-role">—</i></span></span>
+            <svg class="msb-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
+            <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
+            <a class="msb-mi" role="menuitem" href="/home" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
+            <span class="msb-sep" aria-hidden="true"></span>
+            <button class="msb-mi msb-out" type="button" role="menuitem" data-msb="logout"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>Log out</button>
+          </div>
         </div>
       </div>
-      <div class="sb-actions-row">
-        <button class="sb-back-btn" onclick="goBackHub()" id="back-hub-btn" title="Back">
-          <div class="back-sign">
-            <svg viewBox="0 0 512 512">
-              <path d="M 86 253 L 257 106 L 257 189 C 355 189 426 255 426 405 C 390 345 335 316 257 316 L 257 399 Z"></path>
-            </svg>
-          </div>
-          <div class="back-text" id="back-hub-text">Back</div>
-        </button>
-
-        <button class="sb-logout-btn" onclick="doLogout()" title="Logout">
-          <div class="logout-sign">
-            <svg viewBox="0 0 512 512">
-              <path
-                d="M377.9 105.9L500.7 228.7c7.2 7.2 11.3 17.1 11.3 27.3s-4.1 20.1-11.3 27.3L377.9 406.1c-6.4 6.4-15 9.9-24 9.9c-18.7 0-33.9-15.2-33.9-33.9l0-62.1-128 0c-17.7 0-32-14.3-32-32l0-64c0-17.7 14.3-32 32-32l128 0 0-62.1c0-18.7 15.2-33.9 33.9-33.9c9 0 17.6 3.6 24 9.9zM160 96L96 96c-17.7 0-32 14.3-32 32l0 256c0 17.7 14.3 32 32 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-64 0c-53 0-96-43-96-96L0 128C0 75 43 32 96 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32z">
-              </path>
-            </svg>
-          </div>
-          <div class="logout-text">Logout</div>
-        </button>
-      </div>
-    </div>
-  </nav>
+    </nav>
 
   
   <div class="mc">
@@ -92,7 +139,10 @@
     
     <div class="topbar">
       <div class="topbar-left" style="display:flex;align-items:center;gap:12px;">
-        <div style="width:32px;flex-shrink:0;"></div>
+        <button class="msb-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect class="pn-fill" x="3" y="3" width="6" height="18" rx="2"></rect><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18"></path></svg>
+          <span class="msb-tip msb-tip--below" aria-hidden="true">Collapse sidebar</span>
+        </button>
         <div class="topbar-title">
           <re-icon icon="settings"></re-icon> Settings &amp; Security Hub
         </div>
@@ -153,194 +203,14 @@
             <label class="form-label">Website URL <span class="key-label">institutionWebsite</span></label>
             <input type="url" class="form-input" id="inst-web" placeholder="">
           </div>
-        </div>
-      </div>
-    </div>
-
-    
-    <div class="pg" id="pg-pages">
-      <div class="page-hd">
-        <div>
-          <div class="page-title"><re-icon icon="globe"></re-icon> Pages &amp; Portal Access Control</div>
-          <div class="page-sub">Configure access rules across all platform portals using the Tri-State model</div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-hd">
-          <div class="card-icon green"><re-icon icon="globe"></re-icon></div>
-          <div>
-            <div class="card-title">Portal Visibility &amp; Access Controls</div>
-            <div class="card-desc">Choose between Enabled (Active), Disabled (Locked badge), or Hidden (Removed from UI)</div>
+          <div class="form-group">
+            <label class="form-label">Institution Logo URL <span class="key-label">institutionLogoUrl</span></label>
+            <input type="url" class="form-input" id="inst-logo-url" placeholder="/img/brand/muster-mark.svg or https://...">
           </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="graduation-cap"></re-icon> Students Portal <span class="key-label">pageStudents</span></div>
-            <div class="toggle-hint">Controls student login access and student.html portal availability.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageStudents">
-            <button class="tristate-btn enabled" onclick="setTriState('pageStudents','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Accessible</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageStudents','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageStudents','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="teacher"></re-icon> Teachers Portal <span class="key-label">pageTeachers</span></div>
-            <div class="toggle-hint">Controls faculty sign-in and teacher.html roster management.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageTeachers">
-            <button class="tristate-btn enabled" onclick="setTriState('pageTeachers','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Accessible</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageTeachers','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageTeachers','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="building2"></re-icon> Controller Hub <span class="key-label">pageController</span></div>
-            <div class="toggle-hint">Controls access to controller.html executive oversight hub and approvals.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageController">
-            <button class="tristate-btn enabled" onclick="setTriState('pageController','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageController','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageController','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="building2"></re-icon> Room &amp; Board Facilities <span class="key-label">pageRooms</span></div>
-            <div class="toggle-hint">Controls access to rooms.html, smart board allocations, and campus facilities.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageRooms">
-            <button class="tristate-btn enabled" onclick="setTriState('pageRooms','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageRooms','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageRooms','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="clipboard-list"></re-icon> Data &amp; Calendar Manager <span class="key-label">pageManage</span></div>
-            <div class="toggle-hint">Controls access to manage.html, college term calendar, and exams.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageManage">
-            <button class="tristate-btn enabled" onclick="setTriState('pageManage','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageManage','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageManage','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="package"></re-icon> Bulk Upload Portal <span class="key-label">pageBulk</span></div>
-            <div class="toggle-hint">Controls access to bulk.html spreadsheet data upload center.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageBulk">
-            <button class="tristate-btn enabled" onclick="setTriState('pageBulk','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageBulk','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageBulk','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="calendar-days"></re-icon> Timetable Hub <span class="key-label">pageTimeTable</span></div>
-            <div class="toggle-hint">Controls access to timetable.html master schedules.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageTimeTable">
-            <button class="tristate-btn enabled" onclick="setTriState('pageTimeTable','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageTimeTable','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageTimeTable','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="bolt"></re-icon> Workspace Selector Hub <span class="key-label">pageSelector</span></div>
-            <div class="toggle-hint">When hidden or disabled, faculty logins bypass selector.html directly to teacher.html.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageSelector">
-            <button class="tristate-btn enabled" onclick="setTriState('pageSelector','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageSelector','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageSelector','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="building"></re-icon> Hostel Management Portal <span class="key-label">pageHostel</span></div>
-            <div class="toggle-hint">Controls access to hostel.html, warden night roll-calls, outing approvals, and block allocations.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageHostel">
-            <button class="tristate-btn enabled" onclick="setTriState('pageHostel','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageHostel','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageHostel','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="shield-halved"></re-icon> Trust &amp; Devices Management <span class="key-label">pageTrust</span></div>
-            <div class="toggle-hint">Controls access to Trust &amp; Devices tab in admin console, device registers, and trust ledgers.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageTrust">
-            <button class="tristate-btn enabled" onclick="setTriState('pageTrust','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageTrust','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageTrust','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="grid"></re-icon> Export &amp; Reports Center <span class="key-label">pageExport</span></div>
-            <div class="toggle-hint">Controls access to export.html institutional attendance registers and PDF reports.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageExport">
-            <button class="tristate-btn enabled" onclick="setTriState('pageExport','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageExport','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageExport','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="settings"></re-icon> Control Dashboard &amp; Health Hub <span class="key-label">pageControl</span></div>
-            <div class="toggle-hint">Controls access to control.html system health monitoring and maintenance.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageControl">
-            <button class="tristate-btn enabled" onclick="setTriState('pageControl','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageControl','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageControl','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
-          </div>
-        </div>
-
-        
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label"><re-icon icon="clipboard-list"></re-icon> Activity &amp; Audit Logs <span class="key-label">pageLogs</span></div>
-            <div class="toggle-hint">Controls access to logs.html system audit activity logs.</div>
-          </div>
-          <div class="tristate-wrap" data-key="pageLogs">
-            <button class="tristate-btn enabled" onclick="setTriState('pageLogs','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
-            <button class="tristate-btn disabled" onclick="setTriState('pageLogs','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
-            <button class="tristate-btn hidden-mode" onclick="setTriState('pageLogs','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          <div class="form-group">
+            <label class="form-label">Institution Timezone <span class="key-label">timezone</span></label>
+            <input type="text" class="form-input" id="inst-timezone" placeholder="Asia/Kolkata">
+            <span class="field-hint">IANA timezone used for day boundaries, clocks, and attendance windows (e.g. Asia/Kolkata).</span>
           </div>
         </div>
       </div>
@@ -463,7 +333,7 @@
             <div class="toggle-hint">Validation policy for marking unscheduled timetable periods: Warn faculty, Allow freely, or Block strictly.</div>
           </div>
           <div style="min-width:200px;">
-            <select class="form-input" id="att-timetable-match" style="font-size:12px;padding:6px 10px;height:auto;">
+            <select class="form-input form-select" id="att-timetable-match" style="font-size:12px;padding:6px 32px 6px 12px;min-height:auto;height:auto;">
               <option value="warn">Warn (Alert teacher)</option>
               <option value="allow">Allow (No restriction)</option>
               <option value="block">Block (Strict schedule only)</option>
@@ -678,6 +548,16 @@
 
         <div class="toggle-row">
           <div>
+            <div class="toggle-label"><re-icon icon="vault"></re-icon> Archive and Vault <span class="key-label">modelArchive</span></div>
+            <div class="toggle-hint">Move finished batches to an encrypted Google Drive vault. Sudo Admins only. Needs the archive keys on the server.</div>
+          </div>
+          <div class="toggle-wrap">
+            <label class="toggle"><input type="checkbox" id="mod-archive"><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
             <div class="toggle-label"><re-icon icon="file-text"></re-icon> Examination Management <span class="key-label">modelExams</span></div>
             <div class="toggle-hint">Exam schedules, seating, and hall attendance verification.</div>
           </div>
@@ -764,6 +644,66 @@
           <div class="toggle-wrap">
             <label class="toggle"><input type="checkbox" id="mod-smartboards" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
           </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="git-merge"></re-icon> Blended Subjects (Theory + Lab) <span class="key-label">modelBlendSubjects</span></div>
+            <div class="toggle-hint">When enabled, subjects can be configured as Blended (Theory + Lab) with separate Theory and Lab displays and prompts; when disabled, all blended subjects behave and display as normal subjects.</div>
+          </div>
+          <div class="toggle-wrap">
+            <label class="toggle"><input type="checkbox" id="mod-blend-subjects"><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:20px;">
+        <div class="card-hd">
+          <div class="card-icon blue"><re-icon icon="calendar-days"></re-icon></div>
+          <div>
+            <div class="card-title">Timetable Studio Capabilities <span class="key-label">models.timetable.*</span></div>
+            <div class="card-desc">Granular workspace, sharing, smart-fill, and production safety switches</div>
+          </div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Workspace V2 Drafts <span class="key-label">workspaceV2</span></div><div class="toggle-hint">Allow creating and editing isolated department timetable workspaces.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="mod-tt-workspace" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Sharing &amp; Collaboration Links <span class="key-label">sharingLinks</span></div><div class="toggle-hint">Allow sharing draft workspaces and supporting-dept collaboration links.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="mod-tt-sharing" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Visual Publish Diff <span class="key-label">visualPublishDiff</span></div><div class="toggle-hint">Display interactive grid diffs before deploying commits to production.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="mod-tt-diff" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Real-Time Board WebSocket Sync <span class="key-label">boardWsSync</span></div><div class="toggle-hint">Push live schedule updates to connected classroom smart boards.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="mod-tt-boardws" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Offline Local Drafts <span class="key-label">offlineDrafts</span></div><div class="toggle-hint">Cache unsaved draft grid changes locally in browser storage.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="mod-tt-offline" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Conflict Matrix Analyzer <span class="key-label">conflictMatrix</span></div><div class="toggle-hint">Run cross-department faculty/room clash scans during editing.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="mod-tt-conflict" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Grid Undo / Redo History <span class="key-label">undoRedo</span></div><div class="toggle-hint">Keep multi-step undo/redo timeline in the timetable editor.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="mod-tt-undo" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Smart Fill &amp; Auto-Suggestions <span class="key-label">smartFill</span></div><div class="toggle-hint">Suggest free faculty/hall slots inside the draft studio.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="mod-tt-smartfill" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Attendance Schedule Integration <span class="key-label">attendanceLink</span></div><div class="toggle-hint">Link published production timetables with Take Attendance slot detection.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="mod-tt-attlink" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Production Read-Only Guard <span class="key-label">productionReadOnly</span></div><div class="toggle-hint">Require workflow approvals instead of direct production edits.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="mod-tt-prodro" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
         </div>
       </div>
     </div>
@@ -906,7 +846,7 @@
         <div class="settings-grid" style="margin-top:20px;border-top:1px solid var(--brl);padding-top:20px;">
           <div class="form-group">
             <label class="form-label">Session Timeout (Minutes) <span class="key-label">sessionTimeoutMins</span></label>
-            <input type="number" class="form-input" id="sec-timeout-mins" min="1" max="240" placeholder="10">
+            <input type="number" class="form-input" id="sec-timeout-mins" min="5" max="240" placeholder="10">
           </div>
           <div class="form-group">
             <label class="form-label">Faculty Inactivity Timeout (Minutes) <span class="key-label">teacherInactivityMins</span></label>
@@ -925,7 +865,7 @@
           </div>
           <div class="form-group">
             <label class="form-label">Max Failed Login Attempts <span class="key-label">maxLoginAttempts</span></label>
-            <input type="number" class="form-input" id="sec-maxlogin" min="1" max="10" placeholder="3">
+            <input type="number" class="form-input" id="sec-maxlogin" min="3" max="20" placeholder="3">
           </div>
           <div class="form-group">
             <label class="form-label">Account Lockout Duration (Minutes) <span class="key-label">lockoutDurationMins</span></label>
@@ -937,7 +877,7 @@
           </div>
           <div class="form-group">
             <label class="form-label">Max Geolocation Accuracy (Meters) <span class="key-label">loginLocationMaxAccuracyM</span></label>
-            <input type="number" class="form-input" id="sec-loc-max-acc" min="0" max="50000" placeholder="2000">
+            <input type="number" class="form-input" id="sec-loc-max-acc" min="10" max="50000" placeholder="2000">
           </div>
           <div class="form-group">
             <label class="form-label">Max Geolocation Age (Seconds) <span class="key-label">loginLocationMaxAgeSec</span></label>
@@ -952,7 +892,7 @@
           <div class="card-icon amber"><re-icon icon="key"></re-icon></div>
           <div>
             <div class="card-title">Reset Admin Account Password</div>
-            <div class="card-desc">Immediately update the administrator login password</div>
+            <div class="card-desc">Immediately update the administrator login password (username: admin)</div>
           </div>
         </div>
         <div class="settings-grid">
@@ -1225,24 +1165,25 @@
           <div class="form-group">
             <label class="form-label">
               Active Academic Year <span class="key-label">academicYear</span>
-              <a href="manage.html?tab=years" class="btn-link-edit" style="margin-left:auto;font-size:11px;color:var(--gD);font-weight:600;display:inline-flex;align-items:center;gap:4px;text-decoration:none;" title="Open Years in manage.html">
+              <a href="/manage/years" class="btn-link-edit" style="margin-left:auto;font-size:11px;color:var(--gD);font-weight:600;display:inline-flex;align-items:center;gap:4px;text-decoration:none;" title="Open Years in manage.html">
                 <re-icon icon="external-link" size="12"></re-icon> Edit in Years
               </a>
             </label>
             <div style="display:flex;align-items:center;gap:8px;">
               <input type="text" class="form-input" id="acad-year" placeholder="2026-2027" readonly style="background:#f8fafc;cursor:default;font-weight:600;color:var(--td);">
-              <a href="manage.html?tab=years" class="btn btn-out" style="padding:8px 12px;font-size:12px;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;text-decoration:none;" title="Manage Academic Years & Batches">
+              <a href="/manage/years" class="btn btn-out" style="padding:8px 12px;font-size:12px;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;text-decoration:none;" title="Manage Academic Years & Batches">
                 <re-icon icon="edit" size="13"></re-icon> Edit
               </a>
             </div>
-            <span class="field-hint">Active year is managed in <a href="manage.html?tab=years" style="color:var(--gD);font-weight:600;text-decoration:underline;">Years tab (manage.html)</a>. Click Edit to change or set current.</span>
+            <span class="field-hint">Active year is managed in <a href="/manage/years" style="color:var(--gD);font-weight:600;text-decoration:underline;">Years tab (manage.html)</a>. Click Edit to change or set current.</span>
           </div>
           <div class="form-group">
             <label class="form-label">Current Semester Type <span class="key-label">currentSemesterType</span></label>
             <select class="form-input" id="acad-semtype">
               <option value="Odd">Odd Semesters (1, 3, 5, 7)</option>
               <option value="Even">Even Semesters (2, 4, 6, 8)</option>
-              <option value="All">All Semesters</option>
+              <option value="Summer">Summer Term</option>
+              <option value="Special">Special Term</option>
             </select>
             <span class="field-hint">Platform-wide active term type across student and teacher workspaces.</span>
           </div>
@@ -1263,8 +1204,35 @@
           </div>
           <div class="form-group">
             <label class="form-label">Academic Periods per Day <span class="key-label">periodsPerDay</span></label>
-            <input type="number" class="form-input" id="acad-periods" min="1" max="12" placeholder="7">
+            <input type="number" class="form-input" id="acad-periods" min="1" max="12" placeholder="9">
             <span class="field-hint">Number of regular lecture/lab periods scheduled per working day.</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Academic Year Start Month-Day <span class="key-label">academicYearStart</span></label>
+            <input type="text" class="form-input" id="acad-year-start" placeholder="06-01">
+            <span class="field-hint">MM-DD start boundary for academic calendar heatmaps (default: 06-01).</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Forenoon (FN) Periods Count <span class="key-label">fnPeriods</span></label>
+            <input type="number" class="form-input" id="acad-fn-periods" min="1" max="8" placeholder="4">
+            <span class="field-hint">Periods 1..N counted as Forenoon (FN); remaining periods count as Afternoon (AN).</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Saturday Timetable Policy <span class="key-label">saturdayMode</span></label>
+            <select class="form-input form-select" id="acad-saturday-mode">
+              <option value="odd_holiday_even_working">Odd Holiday / Even Working</option>
+              <option value="all_working">All Saturdays Working</option>
+              <option value="all_holiday">All Saturdays Holiday</option>
+              <option value="custom">Custom Calendar</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Saturday Substitution Mode <span class="key-label">saturdaySubMode</span></label>
+            <select class="form-input form-select" id="acad-saturday-submode">
+              <option value="rotation">Weekday Rotation</option>
+              <option value="fixed">Fixed Weekday Schedule</option>
+              <option value="manual">Manual Planner Overrides</option>
+            </select>
           </div>
         </div>
       </div>
@@ -1277,7 +1245,7 @@
             <div class="card-title">Curriculum Regulations &amp; Minimum Attendance</div>
             <div class="card-desc">Auto-linked with manage.html. Set minimum attendance requirements for each curriculum regulation.</div>
           </div>
-          <a href="manage.html?tab=years" class="btn btn-out btn-sm" style="display:inline-flex;align-items:center;gap:5px;text-decoration:none;" title="Manage Curriculum Regulations in Years tab">
+          <a href="/manage/years" class="btn btn-out btn-sm" style="display:inline-flex;align-items:center;gap:5px;text-decoration:none;" title="Manage Curriculum Regulations in Years tab">
             <re-icon icon="external-link" size="13"></re-icon> Manage Regulations in Years
           </a>
         </div>
@@ -1356,6 +1324,9 @@
             <option value="Academic Settings">Academic Config</option>
             <option value="Institution Details">Institution Info</option>
             <option value="System Broadcasts">Broadcasts</option>
+            <option value="Google Drive Sync">Google Drive Sync</option>
+            <option value="Mail Notifications">Mail Notifications</option>
+            <option value="Grievances">Grievances</option>
             <option value="System Utilities">System Utilities</option>
           </select>
           <input type="date" class="form-input" id="hist-date-filter" style="max-width:160px;" title="Filter by specific date" onchange="loadHistory(1)">
@@ -1502,7 +1473,7 @@
         <div class="settings-grid" style="grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--brl);">
           <div class="form-group">
             <label class="form-label">Backup Frequency <span class="key-label">backupSchedule</span></label>
-            <select class="form-select" id="drive-schedule">
+            <select class="form-input form-select" id="drive-schedule">
               <option value="disabled">Disabled</option>
               <option value="daily" selected>Daily (Midnight)</option>
               <option value="weekly">Weekly (Sunday)</option>
@@ -1522,6 +1493,10 @@
             <label class="form-label">Target Google Drive Folder ID <span class="key-label">backupFolderId</span></label>
             <input type="text" class="form-input" id="drive-folder-id" placeholder="e.g. 1BxiMVs0XRA5nFMdKvBHKrZKx_vG645tg">
             <div class="form-hint">ID of the shared Google Drive folder where files and backups will be stored.</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Evidence Upload Folder ID <span class="key-label">evidenceFolderId</span></label>
+            <input type="text" class="form-input" id="drive-evidence-folder-id" placeholder="Optional Google Drive folder ID for student OD/leave evidence">
           </div>
           <div class="form-group">
             <label class="form-label">Service Account Email <span class="key-label">serviceAccountEmail</span></label>
@@ -1590,14 +1565,36 @@
           </div>
         </div>
 
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="archive"></re-icon> Email Sudo Admin on System Backup <span class="key-label">notifySudoOnBackup</span></div>
+            <div class="toggle-hint">Dispatch encrypted backup password &amp; status email to Sudo Admins after backup creation.</div>
+          </div>
+          <div class="toggle-wrap">
+            <label class="toggle"><input type="checkbox" id="mail-notify-backup" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="key"></re-icon> Send Welcome Credentials Email <span class="key-label">notifyWelcomeCredentials</span></div>
+            <div class="toggle-hint">Allow emailing initial sign-in credentials to newly created users.</div>
+          </div>
+          <div class="toggle-wrap">
+            <label class="toggle"><input type="checkbox" id="mail-notify-welcome" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
+          </div>
+        </div>
+
         <div class="settings-grid" style="grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--brl);">
           <div class="form-group">
             <label class="form-label">Mail Delivery Provider <span class="key-label">provider</span></label>
-            <select class="form-select" id="mail-provider">
+            <select class="form-input form-select" id="mail-provider">
+              <option value="gmail_api">Gmail API (OAuth2)</option>
               <option value="smtp" selected>Standard SMTP</option>
               <option value="gmail">Gmail Workspace</option>
               <option value="sendgrid">SendGrid API</option>
               <option value="ses">Amazon SES</option>
+              <option value="none">Disabled (Simulated)</option>
             </select>
           </div>
           <div class="form-group">
@@ -1614,13 +1611,13 @@
           </div>
           <div class="form-group">
             <label class="form-label">SMTP Port <span class="key-label">smtpPort</span></label>
-            <input type="number" class="form-input" id="mail-smtp-port" value="587">
+            <input type="number" class="form-input" id="mail-smtp-port" min="1" max="65535" value="587">
           </div>
           <div class="form-group">
             <label class="form-label">SMTP Username <span class="key-label">smtpUser</span></label>
             <input type="text" class="form-input" id="mail-smtp-user" placeholder="username or email">
           </div>
-          <div class="form-group" style="grid-column: span 2;">
+          <div class="form-group full">
             <label class="form-label">SMTP Password / App Password <span class="key-label">smtpPass</span></label>
             <input type="password" class="form-input" id="mail-smtp-pass" placeholder="••••••••••••••••">
           </div>
@@ -1637,13 +1634,121 @@
         </div>
       </div>
     </div>
+
+    <div class="pg" id="pg-workflows">
+      <div class="page-hd">
+        <div>
+          <div class="page-title"><re-icon icon="git-merge"></re-icon> Leave, OD, Evidence &amp; Grievances Policies</div>
+          <div class="page-sub">Configure student leave limits, OD weights, escalation timers, substitutions, evidence uploads, and grievance SLA rules</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><div class="card-icon blue"><re-icon icon="calendar"></re-icon></div><div><div class="card-title">Student Leave &amp; Evidence Policy <span class="key-label">studentLeave · evidence</span></div><div class="card-desc">Bounds enforced on Student Portal Leave &amp; upload forms</div></div></div>
+        <div class="settings-grid">
+          <div class="form-group"><label class="form-label">Max Student Self-Apply Days <span class="key-label">maxDaysByStudent</span></label><input type="number" class="form-input" id="stulv-max-days" min="1" max="30" value="3"></div>
+          <div class="form-group"><label class="form-label">Allowed Backdate Days <span class="key-label">backdateDays</span></label><input type="number" class="form-input" id="stulv-backdate" min="0" max="30" value="3"></div>
+          <div class="form-group"><label class="form-label">Medical Certificate Due Days <span class="key-label">certificateDueDays</span></label><input type="number" class="form-input" id="stulv-cert-due" min="1" max="30" value="3"></div>
+          <div class="form-group"><label class="form-label">Evidence Max File Size (MB) <span class="key-label">evidence.maxMB</span></label><input type="number" class="form-input" id="evicfg-max-mb" min="1" max="25" value="5"></div>
+          <div class="form-group full"><label class="form-label">Allowed Evidence Extensions (comma-separated) <span class="key-label">evidence.types</span></label><input type="text" class="form-input" id="evicfg-types" placeholder="pdf, jpg, png"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <div class="card-hd"><div class="card-icon green"><re-icon icon="trophy"></re-icon></div><div><div class="card-title">On-Duty (OD) &amp; Score Weights <span class="key-label">od</span></div><div class="card-desc">Verification weights and outcome certificate timers</div></div></div>
+        <div class="settings-grid">
+          <div class="form-group"><label class="form-label">Outcome Due Days <span class="key-label">outcomeDueDays</span></label><input type="number" class="form-input" id="odcfg-outcome-due" min="1" max="60" value="7"></div>
+          <div class="form-group"><label class="form-label">Outcome Reminder Day <span class="key-label">outcomeReminderDay</span></label><input type="number" class="form-input" id="odcfg-outcome-rem" min="1" max="60" value="5"></div>
+          <div class="form-group"><label class="form-label">Participation History Weight (%) <span class="key-label">scoreWeights.record</span></label><input type="number" class="form-input" id="odcfg-wt-record" min="0" max="100" value="40"></div>
+          <div class="form-group"><label class="form-label">Request Evidence Weight (%) <span class="key-label">scoreWeights.request</span></label><input type="number" class="form-input" id="odcfg-wt-request" min="0" max="100" value="60"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <div class="card-hd"><div class="card-icon amber"><re-icon icon="clock"></re-icon></div><div><div class="card-title">Approval Reminders, Faculty Escalation &amp; Substitution <span class="key-label">approvals · facultyLeave · substitution</span></div><div class="card-desc">Automated escalation windows and class coverage timeouts</div></div></div>
+        <div class="settings-grid">
+          <div class="form-group"><label class="form-label">Pending Approval Reminder Lead (hrs) <span class="key-label">approvals.remindAfterHours</span></label><input type="number" class="form-input" id="appr-remind-hrs" min="1" max="720" value="24"></div>
+          <div class="form-group"><label class="form-label">Escalation Threshold (hrs) <span class="key-label">approvals.escalateAfterHours</span></label><input type="number" class="form-input" id="appr-esc-hrs" min="1" max="720" value="48"></div>
+          <div class="form-group"><label class="form-label">Principal Daily Reminder Times (comma-separated HH:MM) <span class="key-label">facultyLeave.principalReminderTimes</span></label><input type="text" class="form-input" id="faclv-rem-times" placeholder="16:00, 08:00"></div>
+          <div class="form-group"><label class="form-label">Emergency Leave Reminder Interval (min) <span class="key-label">facultyLeave.emergencyReminderEveryMin</span></label><input type="number" class="form-input" id="faclv-emerg-rem" min="1" max="720" value="30"></div>
+          <div class="form-group"><label class="form-label">Expire Substitute Request Before Period (min) <span class="key-label">substitution.expireBeforePeriodMin</span></label><input type="number" class="form-input" id="subcfg-expire-min" min="0" max="1440" value="120"></div>
+        </div>
+        <div class="toggle-row" style="margin-top:10px;">
+          <div><div class="toggle-label">Require Substitute Confirmation Before HOD Submit <span class="key-label">substitution.requireAcceptBeforeSubmit</span></div><div class="toggle-hint">When ON, faculty must have accepted substitute coverage before finalizing submission.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="subcfg-req-accept"><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <div class="card-hd"><div class="card-icon purple"><re-icon icon="ticket"></re-icon></div><div><div class="card-title">Grievances Desk SLA &amp; Lifecycle <span class="key-label">grievances</span></div><div class="card-desc">Resolution targets by priority and automatic ticket closing window</div></div></div>
+        <div class="settings-grid">
+          <div class="form-group"><label class="form-label">Normal SLA (Days) <span class="key-label">slaDays.Normal</span></label><input type="number" class="form-input" id="grv-sla-normal" min="1" max="90" value="7"></div>
+          <div class="form-group"><label class="form-label">High SLA (Days) <span class="key-label">slaDays.High</span></label><input type="number" class="form-input" id="grv-sla-high" min="1" max="90" value="3"></div>
+          <div class="form-group"><label class="form-label">Urgent SLA (Hours) <span class="key-label">slaUrgentHours</span></label><input type="number" class="form-input" id="grv-sla-urgent" min="1" max="168" value="24"></div>
+          <div class="form-group"><label class="form-label">Auto-Close Resolved After (Days) <span class="key-label">autoCloseDays</span></label><input type="number" class="form-input" id="grv-autoclose" min="0" max="90" value="7"></div>
+          <div class="form-group"><label class="form-label">Due-Soon Warning Lead (Hours) <span class="key-label">dueSoonHours</span></label><input type="number" class="form-input" id="grv-duesoon" min="1" max="168" value="24"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pg" id="pg-operations">
+      <div class="page-hd">
+        <div>
+          <div class="page-title"><re-icon icon="clipboard-check"></re-icon> Controller, Hostel &amp; Campus Network Policies</div>
+          <div class="page-sub">Live class supervision deadlines, hostel spot-check &amp; pass switches, and trusted campus IPs</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><div class="card-icon blue"><re-icon icon="bell"></re-icon></div><div><div class="card-title">Controller &amp; Compliance Thresholds <span class="key-label">controller</span></div><div class="card-desc">Live reminder cadence and defaulter warning band</div></div></div>
+        <div class="settings-grid">
+          <div class="form-group"><label class="form-label">Attendance Deadline After Period End (min) <span class="key-label">attendanceDeadlineMin</span></label><input type="number" class="form-input" id="ctrl-deadline" min="0" max="180" value="10"></div>
+          <div class="form-group"><label class="form-label">Hard Reminder Repeat (min) <span class="key-label">hardReminderEveryMin</span></label><input type="number" class="form-input" id="ctrl-hard-rem" min="1" max="120" value="5"></div>
+          <div class="form-group"><label class="form-label">Auto-Alert Baseline Drop (pts) <span class="key-label">baselineDropPts</span></label><input type="number" class="form-input" id="ctrl-baseline-drop" min="1" max="50" value="5"></div>
+          <div class="form-group"><label class="form-label">Defaulter Threshold (%) <span class="key-label">defaulterPct</span></label><input type="number" class="form-input" id="ctrl-defaulter-pct" min="1" max="100" value="75"></div>
+          <div class="form-group"><label class="form-label">Condonation Band Min (%) <span class="key-label">condonationBandPct[0]</span></label><input type="number" class="form-input" id="ctrl-cond-min" min="0" max="100" value="65"></div>
+          <div class="form-group"><label class="form-label">Condonation Band Max (%) <span class="key-label">condonationBandPct[1]</span></label><input type="number" class="form-input" id="ctrl-cond-max" min="0" max="100" value="75"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <div class="card-hd"><div class="card-icon green"><re-icon icon="home"></re-icon></div><div><div class="card-title">Hostel Operations <span class="key-label">hostel</span></div><div class="card-desc">Roll call QR timing, random verification count, and movement passes</div></div></div>
+        <div class="settings-grid">
+          <div class="form-group"><label class="form-label">QR Rotation Interval (sec) <span class="key-label">qrRotateSec</span></label><input type="number" class="form-input" id="hst-qr-rotate" min="5" max="120" value="15"></div>
+          <div class="form-group"><label class="form-label">Random Spot-Check Count <span class="key-label">spotCheckCount</span></label><input type="number" class="form-input" id="hst-spot-check" min="0" max="50" value="5"></div>
+        </div>
+        <div class="toggle-row" style="margin-top:10px;">
+          <div><div class="toggle-label">Hostel QR Self Check-In <span class="key-label">selfCheckIn</span></div><div class="toggle-hint">Allow hostel residents to scan the roll-call QR from bound phones.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="hst-self-checkin" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Outing Passes <span class="key-label">outing</span></div><div class="toggle-hint">Allow students to apply for same-day local outing passes.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="hst-outing" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-label">Home Leave Passes <span class="key-label">homeLeave</span></div><div class="toggle-hint">Allow multi-day home leave requests through Hostel Portal.</div></div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="hst-home-leave" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <div class="card-hd"><div class="card-icon purple"><re-icon icon="shield-lock"></re-icon></div><div><div class="card-title">Trusted Campus Wi-Fi / Public IPs <span class="key-label">college_ips</span></div><div class="card-desc">Allowed IPs or CIDR ranges used for device trust weighting &amp; Quick Pass campus IP verification</div></div></div>
+        <div class="settings-grid">
+          <div class="form-group full">
+            <label class="form-label">Allowed IPs / CIDRs (one per line or comma-separated)</label>
+            <textarea class="form-input" id="cip-list" rows="4" placeholder="127.0.0.1&#10;192.168.1.0/24"></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
     </div>
 
   </div>
   </div>
 
   <div class="modal-overlay" id="reset-modal">
-    <div class="modal-box">
+    <div class="modal-box" style="position:relative;">
+      <button type="button" class="modal-close" onclick="closeResetModal()" aria-label="Close modal" style="position:absolute;top:16px;right:16px;"><re-icon icon="x" size="14"></re-icon></button>
       <div style="font-size:36px;text-align:center;margin-bottom:12px;"><re-icon icon="alert-triangle"></re-icon></div>
       <div style="font-size:18px;font-weight:700;color:var(--td);text-align:center;margin-bottom:8px;">Reset All Settings to Default?</div>
       <div style="font-size:12.5px;color:var(--tmu);text-align:center;margin-bottom:18px;">
@@ -1651,11 +1756,11 @@
       </div>
       <div class="form-group" style="margin-bottom:18px;">
         <label class="form-label">Admin Password</label>
-        <input type="password" class="form-input" id="reset-admin-pw" placeholder="Enter admin password">
+        <input type="password" class="form-input" id="reset-admin-pw" placeholder="Enter admin password" onkeydown="if(event.key==='Enter'){event.preventDefault();executeResetSettings();}">
       </div>
       <div style="display:flex;gap:10px;">
-        <button class="btn btn-out" style="flex:1;justify-content:center;" onclick="closeResetModal()">Cancel</button>
-        <button class="btn btn-danger" style="flex:1;justify-content:center;" onclick="executeResetSettings()">Confirm Reset</button>
+        <button type="button" class="btn btn-out" style="flex:1;justify-content:center;" onclick="closeResetModal()">Cancel</button>
+        <button type="button" class="btn btn-danger" style="flex:1;justify-content:center;" onclick="executeResetSettings()">Confirm Reset</button>
       </div>
     </div>
   </div>
@@ -1664,12 +1769,17 @@
   <div class="toast" id="toast"><span id="toast-msg"></span></div>
   <div id="db-toast"></div>
 
-  <script src="js/core/session.js"></script>
-  <script src="js/core/api.js"></script>
-  <script src="js/core/toast.js"></script>
-  <script src="js/core/modal.js"></script>
-  <script src="js/core/popup.js"></script>
-  <script src="js/core/guard.js"></script>
-  <script src="js/pages/settings.page.js?v=2.6.0"></script>
+  <script src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/fieldRules.js"></script>
+  <script src="/js/core/api.js"></script>
+  <script src="/js/core/toast.js"></script>
+  <script src="/js/core/modal.js"></script>
+  <script src="/js/core/popup.js"></script>
+  <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/keyLabels.shared.js"></script>
+  <script src="/js/pages/pages.routes.js"></script>
+  <script src="/js/pages/settings.page.js?v=3.0.0-sb1"></script>
 </body>
 </html>

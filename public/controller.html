@@ -5,17 +5,22 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Muster – Controller Hub</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
     href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Poppins:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet">
-  <script src="js/core/escape.js"></script>
-  <script src="js/core/icons.js"></script>
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/controller.css">
-  <link rel="stylesheet" href="css/workload.shared.css">
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/router.shared.js"></script>
+  <script src="/js/core/escape.js"></script>
+  <script src="/js/core/icons.js"></script>
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/controller.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/workload.shared.css">
+  <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
 
 <body>
@@ -44,74 +49,92 @@
   <div id="app-shell" class="ctrl-shell">
 
     
-    <nav class="sb" id="sidebar">
-      <div class="sb-logo">
-        <div class="ctrl-logo-badge"><re-icon icon="building2"></re-icon></div>
-        <div class="ctrl-logo-text">
-          <div class="sb-brand" id="sidebar-role-title">Controller Hub</div>
-          <div class="sb-sub" id="sidebar-role-subtitle">Executive Oversight</div>
+    <nav class="sb msb" id="sidebar" aria-label="Sidebar">
+      <div class="msb-head">
+        <div class="msb-brand">
+          <div class="msb-brand-row">
+            <svg class="msb-logo" viewBox="416 584 1215 961" width="34" height="27" aria-hidden="true"><polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"></polygon><polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"></polygon><path d="M576 1108.5H831M576 1300.5H831" fill="none" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"></path><path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <span class="msb-wordmark">Muster</span>
+          </div>
+          <span class="msb-sub" id="sidebar-role-title">Controller Hub</span>
+        </div>
+        <div class="msb-mode">
+          <span class="msb-chip"><span class="msb-chip-dot"></span><span class="msb-chip-clip"><span class="msb-chip-text" id="sidebar-role-subtitle">Executive Oversight</span></span></span>
+          <span class="msb-railname" aria-hidden="true">Muster</span>
         </div>
       </div>
 
-            <div class="sb-navs">
-        
-        <div class="sb-section-label">Real-time operations</div>
-        <button class="sb-item act" data-page="dashboard" onclick="nav('dashboard')">
-          <span class="sbi-ic"><re-icon icon="layout-dashboard"></re-icon></span>Dashboard
-          <span class="sb-badge alert-badge" id="sb-live-alert-badge" style="display:none;background:var(--danger);color:#fff;">0</span>
-        </button>
-        <button class="sb-item" data-page="inbox" onclick="nav('inbox')">
-          <span class="sbi-ic"><re-icon icon="inbox"></re-icon></span>Inbox
-          <span class="sb-badge alert-badge" id="sb-inbox-badge" style="display:none;background:var(--warn);color:#fff;">0</span>
-        </button>
-
-        
-        <div class="sb-section-label">Academics</div>
-        <button class="sb-item" data-page="timetable" onclick="nav('timetable')">
-          <span class="sbi-ic"><re-icon icon="calendar-days"></re-icon></span>Timetable
-          <span class="sb-badge alert-badge" id="sb-tt-verify-badge" style="display:none;background:var(--warn);color:#fff;">0</span>
-        </button>
-        <button class="sb-item" data-page="attendance" onclick="nav('attendance')">
-          <span class="sbi-ic"><re-icon icon="clipboard-list"></re-icon></span>Attendance
-        </button>
-
-        
-        <div class="sb-section-label">People</div>
-        <button class="sb-item" data-page="students" onclick="nav('students')">
-          <span class="sbi-ic"><re-icon icon="graduation-cap"></re-icon></span>Student Management
-        </button>
-        <button class="sb-item" data-page="staff" onclick="nav('staff')">
-          <span class="sbi-ic"><re-icon icon="teacher"></re-icon></span>Staff Management
-        </button>
-
-        
-        <div class="sb-section-label">Communicate and govern</div>
-        <button class="sb-item" data-page="broadcast" onclick="nav('broadcast')">
-          <span class="sbi-ic"><re-icon icon="bullhorn"></re-icon></span>Broadcast
-        </button>
-        <button class="sb-item" data-page="policy-audit" onclick="nav('policy-audit')">
-          <span class="sbi-ic"><re-icon icon="shield-check"></re-icon></span>Policy &amp; Audit
-        </button>
-
-        
+      <nav class="msb-nav" aria-label="Controller sections">
+        <div class="msb-track">
+        <span class="msb-pill msb-pill--off" aria-hidden="true"></span>
+        <div class="msb-sec"><span class="msb-sec-text">Real-time operations</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item act msb-item" data-page="dashboard" onclick="nav('dashboard')" type="button">
+            <span class="msb-ico"><re-icon icon="layout-dashboard"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Dashboard</span></span>
+            <span class="sb-badge msb-badge alert-badge" id="sb-live-alert-badge" style="display:none;">0</span>
+          </button>
+          <button class="sb-item msb-item" data-page="inbox" onclick="nav('inbox')" type="button">
+            <span class="msb-ico"><re-icon icon="inbox"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Inbox</span></span>
+            <span class="sb-badge msb-badge alert-badge" id="sb-inbox-badge" style="display:none;">0</span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Academics</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" data-page="timetable" onclick="nav('timetable')" type="button">
+            <span class="msb-ico"><re-icon icon="calendar-days"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Timetable</span></span>
+            <span class="sb-badge msb-badge alert-badge" id="sb-tt-verify-badge" style="display:none;">0</span>
+          </button>
+          <button class="sb-item msb-item" data-page="attendance" onclick="nav('attendance')" type="button">
+            <span class="msb-ico"><re-icon icon="clipboard-list"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Attendance</span></span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">People</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" data-page="students" onclick="nav('students')" type="button">
+            <span class="msb-ico"><re-icon icon="graduation-cap"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Student Management</span></span>
+          </button>
+          <button class="sb-item msb-item" data-page="staff" onclick="nav('staff')" type="button">
+            <span class="msb-ico"><re-icon icon="teacher"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Staff Management</span></span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Communicate and govern</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" data-page="broadcast" onclick="nav('broadcast')" type="button">
+            <span class="msb-ico"><re-icon icon="bullhorn"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Broadcast</span></span>
+          </button>
+          <button class="sb-item msb-item" data-page="policy-audit" onclick="nav('policy-audit')" type="button">
+            <span class="msb-ico"><re-icon icon="shield-check"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Policy &amp; Audit</span></span>
+          </button>
+        </div>
         <span id="sb-leave-badge" style="display:none;"></span>
         <span id="sb-fl-badge" style="display:none;"></span>
         <span id="sb-part-badge" style="display:none;"></span>
-      </div>
+        </div>
+      </nav>
 
-      <div class="sb-bottom">
-        <button class="sb-back-btn" onclick="window.location.href='selector.html'" title="Switch Workspace">
-          <re-icon icon="arrow-left"></re-icon> Switch Workspace
-        </button>
-        <button class="sb-logout-btn" onclick="doLogout('manual', 'success', '7000')" title="Sign Out">
-          <div class="logout-sign">
-            <svg viewBox="0 0 512 512">
-              <path
-                d="M377.9 105.9L500.7 228.7c7.2 7.2 11.3 17.1 11.3 27.3s-4.1 20.1-11.3 27.3L377.9 406.1c-6.4 6.4-15 9.9-24 9.9c-18.7 0-33.9-15.2-33.9-33.9l0-62.1-128 0c-17.7 0-32-14.3-32-32l0-64c0-17.7 14.3-32 32-32l128 0 0-62.1c0-18.7 15.2-33.9 33.9-33.9c9 0 17.6 3.6 24 9.9zM160 96L96 96c-17.7 0-32 14.3-32 32l0 256c0 17.7 14.3 32 32 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-64 0c-53 0-96-43-96-96L0 128C0 75 43 32 96 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32z"></path>
-            </svg>
+      <div class="msb-foot">
+        <div class="msb-prof">
+          <button class="msb-pbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="msb-menu">
+            <span class="msb-av">—</span>
+            <span class="msb-pbtn-clip"><span class="msb-pbtn-text"><b class="msb-name">—</b><i class="msb-role sb-urole">—</i></span></span>
+            <svg class="msb-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
+            <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
+            <a class="msb-mi" role="menuitem" href="/home" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
+            <span class="msb-sep" aria-hidden="true"></span>
+            <button class="msb-mi msb-out" type="button" role="menuitem" data-msb="logout"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>Log out</button>
           </div>
-          <div class="logout-text">Logout</div>
-        </button>
+        </div>
       </div>
     </nav>
 
@@ -124,7 +147,10 @@
       
       <header class="ctrl-topbar">
         <div class="ctrl-topbar-left">
-          <button class="sb-toggle-btn" id="sbtoggle" onclick="toggleSidebar()" title="Toggle Menu"><re-icon icon="x" size="16"></re-icon></button>
+          <button class="msb-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect class="pn-fill" x="3" y="3" width="6" height="18" rx="2"></rect><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18"></path></svg>
+            <span class="msb-tip msb-tip--below" aria-hidden="true">Collapse sidebar</span>
+          </button>
           <div class="ctrl-scope-pill" id="ctrl-scope-pill">
             <span class="scope-icon" id="scope-icon"><re-icon icon="building2"></re-icon></span>
             <span class="scope-text" id="scope-text">Evaluating Access…</span>
@@ -152,20 +178,10 @@
             <kbd class="search-kbd">Ctrl K</kbd>
           </button>
 
-          <div class="profile-chip" onclick="nav('profile')">
-            <div class="profile-av" id="u-av">C</div>
-            <div class="profile-info">
-              <div class="profile-name" id="u-name">Loading…</div>
-              <div class="profile-role" id="u-role">Controller</div>
-            </div>
-          </div>
         </div>
       </header>
 
       <section class="ctrl-page act" id="pg-dashboard">
-        
-        <div class="ctrl-needs-attention-strip" id="ctrl-needs-attention-strip" style="display:none;margin-bottom:16px;"></div>
-
         
         <div class="ctrl-tabs" role="tablist" aria-label="Dashboard views" style="margin-bottom:16px;">
           <button class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-dash-board" onclick="switchDashboardTab('board')"><re-icon icon="grid" size="14"></re-icon> Live Board</button>
@@ -569,9 +585,6 @@
             <p class="page-sub">Weekly master schedules, allocated periods, and faculty course assignments (View-Only).</p>
           </div>
           <div class="page-actions" style="display:flex;align-items:center;gap:10px;">
-            <button type="button" class="btn btn-out" onclick="nav('tt-verify')" style="font-size:12px;color:#d97706;border-color:#fde68a;">
-              <re-icon icon="clipboard-list" size="14"></re-icon> Verification Queue <span id="ctrl-tt-view-badge" class="badge" style="display:none;background:#f59e0b;color:#fff;margin-left:4px;">0</span>
-            </button>
             <select id="tt-class-select" class="form-input form-select-sm" onchange="renderClassTimetable(this.value)">
               <option value="">Select Class / Section…</option>
             </select>
@@ -579,20 +592,6 @@
               <re-icon icon="users" size="14"></re-icon> Faculty Workload &amp; Schedule
             </button>
           </div>
-        </div>
-
-        
-        <div id="ctrl-tt-pending-alert" style="display:none;margin-bottom:14px;padding:12px 16px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
-          <div style="display:flex;align-items:center;gap:10px;">
-            <span style="font-size:20px;color:#d97706;"><re-icon icon="alert-triangle"></re-icon></span>
-            <div>
-              <strong style="font-size:13px;color:#92400e;">Timetable Draft Awaiting HoD Verification</strong>
-              <div style="font-size:12px;color:#b45309;" id="ctrl-tt-pending-alert-msg">A timetable coordinator submitted a new schedule draft for review.</div>
-            </div>
-          </div>
-          <button type="button" class="btn btn-pri" onclick="nav('tt-verify')" style="background:#d97706;border-color:#b45309;font-size:12px;padding:6px 14px;white-space:nowrap;">
-            <re-icon icon="clipboard-list" size="14"></re-icon> Review &amp; Verify Now
-          </button>
         </div>
 
         <div class="card">
@@ -624,69 +623,10 @@
         </div>
 
         <div class="ctrl-tab-panel" id="pg-tt-verify">
-
-        <div class="page-hd">
-          <div>
-            <h1 class="page-title"><re-icon icon="clipboard-list"></re-icon> Timetable Verification &amp; Approvals</h1>
-            <p class="page-sub">Review submitted class schedules for your department, inspect full schedule matrices, verify atomic diffs, and approve or reject.</p>
-          </div>
-          <div class="page-actions" style="display:flex;align-items:center;gap:8px;">
-            <button type="button" class="btn btn-out" onclick="loadCtrlTimetableVerificationPage()">
-              <re-icon icon="refresh" size="14"></re-icon> Refresh Queue
-            </button>
-            <button type="button" class="btn btn-pri" onclick="nav('timetable')">
-              <re-icon icon="calendar-days" size="14"></re-icon> Master Timetable View
-            </button>
-          </div>
+        <div class="card" style="padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+          <div style="font-size:13.5px;color:var(--td);">Timetable verification and approvals now live on the <b>Approvals</b> tab in the Timetable workspace.</div>
+          <a href="/timetable/approvals" class="btn btn-pri" style="white-space:nowrap;">Open Timetable Approvals</a>
         </div>
-
-        
-        <div class="stats-row" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:14px;margin-bottom:20px;">
-          <div class="card t-stat-mini">
-            <div class="t-stat-icon amber">
-              <re-icon icon="hourglass" size="20"></re-icon>
-            </div>
-            <div>
-              <div class="t-stat-val" id="ctrl-tt-kpi-pending">0</div>
-              <div class="t-stat-label">Pending HoD Review</div>
-            </div>
-          </div>
-          <div class="card t-stat-mini">
-            <div class="t-stat-icon green">
-              <re-icon icon="check" size="20"></re-icon>
-            </div>
-            <div>
-              <div class="t-stat-val" id="ctrl-tt-kpi-approved">0</div>
-              <div class="t-stat-label">Approved Schedules</div>
-            </div>
-          </div>
-          <div class="card t-stat-mini">
-            <div class="t-stat-icon blue">
-              <re-icon icon="rocket" size="20"></re-icon>
-            </div>
-            <div>
-              <div class="t-stat-val" id="ctrl-tt-kpi-published">0</div>
-              <div class="t-stat-label">Live in Production</div>
-            </div>
-          </div>
-        </div>
-
-        
-        <div class="card" style="padding:0;overflow:hidden;">
-          <div style="padding:14px 18px;border-bottom:1px solid var(--br);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:var(--bg2,#f8faf8);">
-            <div style="display:flex;align-items:center;gap:10px;">
-              <span style="font-weight:700;font-size:13px;color:var(--td);">Department Timetable Verification Requests</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <button type="button" class="sched-tab act" id="ctrl-tt-filter-pending" onclick="filterCtrlTtRequests('pending')">Pending Review</button>
-              <button type="button" class="sched-tab" id="ctrl-tt-filter-all" onclick="filterCtrlTtRequests('all')">All Requests</button>
-            </div>
-          </div>
-          <div id="ctrl-tt-table-container" style="overflow-x:auto;">
-            <div style="text-align:center;padding:36px;color:var(--tmu);font-size:13px;">Loading verification requests…</div>
-          </div>
-        </div>
-      
         </div>
 
         <div class="ctrl-tab-panel" id="pg-calendar">
@@ -1813,6 +1753,37 @@
               <span class="card-badge" id="broadcast-author-tag">Executive Author</span>
             </div>
             <form id="broadcast-form" onsubmit="handleSendBroadcast(event)">
+              <div class="form-row-2" style="margin-bottom:12px;">
+                <div class="form-group">
+                  <label for="bc-category">Broadcast Type:</label>
+                  <select id="bc-category" class="form-input form-select-sm" onchange="syncControllerBroadcastTypeUI()">
+                    <option value="announcement" selected>Announcement (Normal · 7d)</option>
+                    <option value="alert">Alert (IMP · 24h)</option>
+                    <option value="circular">Circular (Normal · Archived)</option>
+                    <option value="reminder">Reminder (IMP · Deadline)</option>
+                    <option value="update">Update (NEW · 3d)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="bc-status">Status Tier:</label>
+                  <select id="bc-status" class="form-input form-select-sm">
+                    <option value="">Auto by Type</option>
+                    <option value="imp">IMP</option>
+                    <option value="normal">NORMAL</option>
+                    <option value="new">NEW</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-group" id="ctrl-bc-ends-wrap" style="display:none;margin-bottom:12px;">
+                <label for="bc-ends-at">Reminder Ends At:</label>
+                <input type="datetime-local" id="bc-ends-at" class="form-input form-select-sm">
+              </div>
+              <div id="ctrl-bc-emergency-wrap" style="display:none;background:#fef2f2;border:1px solid #f87171;border-radius:8px;padding:8px 12px;margin-bottom:12px;">
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#7f1d1d;font-weight:700;cursor:pointer;">
+                  <input type="checkbox" id="bc-emergency" style="accent-color:#dc2626;">
+                  <span><re-icon icon="siren"></re-icon> Emergency Campus Safety Alert (Principal Only · P3 · Modal + Sticky Banner)</span>
+                </label>
+              </div>
               <div class="form-group" style="margin-bottom:12px;">
                 <label for="bc-msg">Announcement Message:</label>
                 <textarea id="bc-msg" class="form-input" rows="4" placeholder="Enter broadcast message text…" required></textarea>
@@ -1826,6 +1797,7 @@
                     <option value="warning">Important Notice</option>
                     <option value="urgent">Urgent Priority</option>
                     <option value="success">Success / Congratulatory</option>
+                    <option value="message">Inbox Notification</option>
                   </select>
                 </div>
                 <div class="form-group">
@@ -1845,7 +1817,7 @@
           
           <div class="card">
             <div class="card-hd">
-              <div class="card-title"><re-icon icon="scroll"></re-icon> Dispatch History</div>
+              <div class="card-title"><re-icon icon="history"></re-icon> Dispatch History</div>
               <span class="card-badge">Recent Dispatches</span>
             </div>
             <div class="broadcast-history-list" id="broadcast-history-list">
@@ -2087,44 +2059,13 @@
       </section>
 
       <section class="ctrl-page" id="pg-profile">
-
         <div class="page-hd">
           <div>
-            <h1 class="page-title">My Controller Profile</h1>
-            <p class="page-sub">Executive credentials, active privileges, and session authentication details.</p>
+            <h1 class="page-title">My Profile</h1>
+            <p class="page-sub">View your details and update your password.</p>
           </div>
         </div>
-
-        <div class="card profile-card-wrap">
-          <div class="profile-hero-row">
-            <div class="profile-hero-av" id="prof-hero-av">C</div>
-            <div>
-              <h2 class="profile-hero-name" id="prof-hero-name">Loading…</h2>
-              <div class="profile-hero-role" id="prof-hero-role">Executive Controller</div>
-              <div class="profile-hero-dept" id="prof-hero-dept">Institutional Administration</div>
-            </div>
-          </div>
-
-          <div class="profile-details-grid">
-            <div class="profile-field">
-              <label>System Username</label>
-              <div id="prof-username">—</div>
-            </div>
-            <div class="profile-field">
-              <label>Registered Email</label>
-              <div id="prof-email">—</div>
-            </div>
-            <div class="profile-field">
-              <label>Executive Scope</label>
-              <div id="prof-scope">—</div>
-            </div>
-            <div class="profile-field">
-              <label>Department Jurisdiction</label>
-              <div id="prof-dept-jurisdiction">—</div>
-            </div>
-          </div>
-        </div>
-      
+        <div id="profile-content"></div>
       </section>
 
     </div>
@@ -2728,18 +2669,24 @@
   </div>
 
   
-  <script src="js/core/session.js"></script>
-  <script src="js/core/api.js"></script>
-  <script src="js/core/toast.js"></script>
-  <script src="js/core/modal.js"></script>
-  <script src="js/core/popup.js"></script>
-  <script src="js/core/guard.js"></script>
-  <script src="js/shared/hod.js"></script>
-  <script src="js/shared/workload.shared.js"></script>
-  <script src="js/pages/controller.page.js"></script>
+  <script src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/fieldRules.js"></script>
+  <script src="/js/core/api.js"></script>
+  <script src="/js/core/toast.js"></script>
+  <script src="/js/core/modal.js"></script>
+  <script src="/js/core/popup.js"></script>
+  <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/profile.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/hod.js"></script>
+  <script src="/js/shared/workload.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/broadcast.shared.js"></script>
+  <script src="/js/pages/controller.page.js?v=3.0.0-sb1"></script>
+  <script src="/js/pages/controller.routes.js"></script>
 
   
-  <div id="m-global-search" class="modal-backdrop" onclick="if(event.target===this)closeGlobalSearch()">
+  <div id="m-global-search" class="modal-backdrop allow-backdrop-close" onclick="if(event.target===this)closeGlobalSearch()">
     <div class="modal-box ctrl-search-modal-box" role="dialog" aria-modal="true" aria-labelledby="global-search-title">
       <div class="ctrl-search-header">
         <re-icon icon="search" size="16"></re-icon>

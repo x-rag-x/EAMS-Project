@@ -28,11 +28,7 @@ if (USER) {
 
   var _initials = (USER.name || 'S').split(' ').map(function(w){return w[0];}).join('').slice(0,2).toUpperCase();
 
-  document.getElementById('av-initials').textContent = _initials;
-
   document.getElementById('sb-av').textContent = _initials;
-
-  document.getElementById('tb-name').textContent = USER.name || 'Student';
 
   document.getElementById('sb-name').textContent = USER.name || 'Student';
 
@@ -56,6 +52,68 @@ function toast(msg, type) {
 
 // ══ API HELPER ════════════════════════════════════════════════════════
 
+function redirectStudentToPasswordChange(d) {
+  if (window.Guard && typeof window.Guard.redirectToPasswordChange === 'function') {
+    return window.Guard.redirectToPasswordChange(d);
+  }
+  var pubSec = (window._pubSettings && window._pubSettings.security) || (window._publicSettings && window._publicSettings.security) || {};
+  if (pubSec.forcePasswordChange === false) {
+    try { sessionStorage.removeItem('eams_mustChangePw'); } catch (_) {}
+    return false;
+  }
+  if (window.__musterPwChangeRedirecting) return true;
+  window.__musterPwChangeRedirecting = true;
+  var activeToken = '';
+  try { activeToken = sessionStorage.getItem('eams_token') || ''; } catch (_) {}
+  try {
+    if (d && d.pwChangeToken) sessionStorage.setItem('eams_pw_change_token', d.pwChangeToken);
+    if (d && d.user) sessionStorage.setItem('eams_pw_change_user', JSON.stringify(d.user));
+    sessionStorage.removeItem('eams_token');
+    sessionStorage.removeItem('eams_user');
+    sessionStorage.removeItem('eams_access');
+    sessionStorage.removeItem('eams_mustChangePw');
+  } catch (_) {}
+  if (activeToken) {
+    try {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + activeToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method: 'auto' }),
+        keepalive: true
+      }).catch(function () {});
+    } catch (_) {}
+  }
+  window.location.replace('/index.html?action=change-password');
+  return true;
+}
+
+function triggerStudentForcePw() {
+  if (typeof window.showForcePwModal === 'function') {
+    window.showForcePwModal();
+    return;
+  }
+  if (!window.__musterForcePwPromise) {
+    window.__musterForcePwPromise = new Promise(function(resolve) {
+      var s = document.createElement('script');
+      s.src = '/js/core/forceChangePw.js';
+      s.async = true;
+      s.onload = function() { resolve(true); };
+      s.onerror = function() {
+        window.__musterForcePwPromise = null;
+        resolve(false);
+      };
+      (document.head || document.documentElement).appendChild(s);
+    });
+  }
+  window.__musterForcePwPromise.then(function() {
+    if (typeof window.showForcePwModal === 'function') {
+      window.showForcePwModal();
+    } else if (typeof openChangePw === 'function') {
+      openChangePw();
+    }
+  });
+}
+
 function api(url, opts, skipLogout) {
 
   opts = opts || {};
@@ -64,13 +122,27 @@ function api(url, opts, skipLogout) {
 
   return fetch(url, opts).then(function(r) {
 
-    if (r.status === 401 && !skipLogout) { doLogout(); throw new Error('Session expired'); }
+    if (r.status === 401 && !skipLogout) {
+      if (window.__musterPwChangeRedirecting) {
+        return new Promise(function() {});
+      }
+      // URL plan: never signed in on this tab (a typed or shared link): sign in, then come back to this address
+      if (!sessionStorage.getItem('eams_token') && window.MusterRoute) {
+        var back = window.MusterRoute.safeReturn(window.location.pathname + window.location.search);
+        window.location.replace('/signin' + (back ? '?next=' + encodeURIComponent(back) : ''));
+        throw new Error('Not signed in');
+      }
+      doLogout(); throw new Error('Session expired');
+    }
     if (r.status === 403) {
       return r.text().then(function(txt) {
         var d; try { d = JSON.parse(txt); } catch(e) { throw new Error('Access forbidden (403)'); }
         if (d.code === 'PASSWORD_CHANGE_REQUIRED' || d.mustChangePassword) {
+          if (redirectStudentToPasswordChange(d)) {
+            return new Promise(function() {});
+          }
           sessionStorage.setItem('eams_mustChangePw', '1');
-          if (typeof openChangePw === 'function') openChangePw();
+          triggerStudentForcePw();
         }
         return d;
       });
@@ -82,7 +154,7 @@ function api(url, opts, skipLogout) {
 
         var d; try { d = JSON.parse(txt); } catch(e) { throw new Error('Server error (503)'); }
 
-        if (d.maintenance) { sessionStorage.setItem('maint_data', JSON.stringify(d)); window.location.href = 'maintenance.html'; }
+        if (d.maintenance) { sessionStorage.setItem('maint_data', JSON.stringify(d)); window.location.href = '/maintenance'; }
 
         throw new Error(d.error || 'Service unavailable');
 
@@ -254,32 +326,50 @@ function openChangePw() { openModal('m-chpw'); }
 
 function toggleSidebar() {
 
-  var sb = document.getElementById('sidebar');
-
-  var ov = document.getElementById('sb-overlay');
-
-  sb.classList.toggle('sb-mobile-open');
-
-  ov.classList.toggle('show');
+  if (window.MusterSidebar) window.MusterSidebar.toggle();
 
 }
 
 function closeSidebar() {
-
-  document.getElementById('sidebar').classList.remove('sb-mobile-open');
-
-  document.getElementById('sb-overlay').classList.remove('show');
-
+  if (window.MusterSidebar) window.MusterSidebar.closeDrawer();
 }
 
 // ── Settings & Policy Loader ─
 var _portalSettings = null;
+function applyPublicModelLocks(pub) {
+  if (!pub) return;
+  var mods = pub.models || {};
+  var disabledLeave = window.MusterFeatureLock
+    ? window.MusterFeatureLock.resolveDisabledLeaveSettings(pub, 'student')
+    : ((mods.modelLeave === false || mods.modelStudentLeave === false) ? [{ key: 'models.modelLeave', label: 'Master Leave / OD System' }] : []);
+  var leaveLocked = disabledLeave.length > 0;
+  var navReq = document.getElementById('nav-requests') || document.getElementById('nav-leave');
+  if (window.MusterFeatureLock) {
+    window.MusterFeatureLock.setTabLocked(navReq, leaveLocked, leaveLocked ? ('Disabled in Settings: ' + disabledLeave.map(function(d){ return d.label; }).join(', ')) : '');
+  }
+
+  var notifLocked = mods.modelNotifications === false;
+  var notifBtn = document.getElementById('st-notif-btn');
+  if (notifBtn) {
+    if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(notifBtn, notifLocked, 'Notifications switched off in Settings (models.modelNotifications)');
+    notifBtn.disabled = notifLocked;
+  }
+
+  var exportLocked = mods.modelExportSheet === false;
+  document.querySelectorAll('.btn-export').forEach(function(b) {
+    if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(b, exportLocked, 'Export Sheet switched off in Settings (models.modelExportSheet)');
+    b.disabled = exportLocked;
+  });
+}
+
 function loadPortalSettings() {
   return api('/api/settings/student-portal')
     .then(function(res) {
       if (res && res.ok) {
         _portalSettings = res;
+        window._portalSettings = res;
         applyPortalSettings(res);
+        applyPublicModelLocks(res);
       }
     })
     .catch(function(err) {
@@ -289,6 +379,19 @@ function loadPortalSettings() {
 
 function applyPortalSettings(cfg) {
   if (!cfg) return;
+  window._portalSettings = cfg;
+
+  var trustEl = document.getElementById('st-trust-chip');
+  if (trustEl && cfg.trust && cfg.trust.enabled === false) {
+    trustEl.style.display = 'none';
+  }
+
+  var repNav = document.getElementById('nav-rep-att');
+  if (repNav && window.MusterFeatureLock && cfg.attendance && cfg.attendance.canMark === false) {
+    window.MusterFeatureLock.setTabLocked(repNav, true, 'Attendance marking is locked in Settings');
+  } else if (repNav && window.MusterFeatureLock) {
+    window.MusterFeatureLock.setTabLocked(repNav, false);
+  }
 
   // Leave limits & hints
   var leaveCfg = cfg.leave || {};
@@ -333,40 +436,45 @@ var _currentView = 'dashboard';
 
 function showView(name, skipHash) {
   _currentView = name;
+  var SX = window.StudentSx;
+  var redesigned = !!(SX && SX.handles(name)); // dashboard, attendance, leave, od
   if (!skipHash) {
-    if (window.location.hash !== '#' + name) {
-      window.location.hash = '#' + name;
+    if (window.MusterRouter && window.MusterRouter.now()) {
+      // URL plan 7d: /student/attendance, /student/requests/od (a new view is a new history entry)
+      window.MusterRouter.go({ legacyTab: name });
+    } else {
+      var want = (name === 'leave' || name === 'od') ? '#requests/' + name : '#' + name;
+      if (window.location.hash !== want) {
+        window.location.hash = want;
+      }
     }
   }
   document.querySelectorAll('.pg').forEach(function(v) { v.classList.remove('act'); });
   document.querySelectorAll('.sb-item').forEach(function(b) { b.classList.remove('active'); });
-  var viewEl = document.getElementById('view-' + name);
+  var viewEl = document.getElementById('view-' + (redesigned ? SX.viewFor(name) : name));
   if (viewEl) viewEl.classList.add('act');
+  if (window.MusterNotifications) {
+    if (name === 'notifications') window.MusterNotifications.mount({ el: viewEl, portal: 'student' });
+    else window.MusterNotifications.unmount();
+  }
   var navEl = document.getElementById('nav-' + name);
   if (navEl) navEl.classList.add('active');
-  var profileChip = document.querySelector('.profile-chip');
-  if (profileChip) {
-    if (name === 'profile') profileChip.classList.add('active');
-    else profileChip.classList.remove('active');
-  }
+  if (SX) SX.setNav(name);
   // Update topbar label
-  var labels = { dashboard: 'Dashboard', profile: 'My Profile', attendance: 'Attendance', leave: 'Apply Leave', od: 'On-Duty (OD)', 'rep-att': 'Class Rep Attendance', timetable: 'Class Timetable' };
+  var labels = { dashboard: 'Dashboard', profile: 'My Profile', attendance: 'Attendance', leave: 'Leave & OD', od: 'Leave & OD', 'rep-att': 'Class Rep Attendance', timetable: 'Timetable', notifications: 'Notifications' };
   var tbLabel = document.getElementById('tb-page-label');
   if (tbLabel) tbLabel.textContent = labels[name] || name;
-  // If data is ready, render the appropriate view
-  if (_data) {
-    if (name === 'dashboard') renderPortal(_data);
-    else if (name === 'profile') renderProfilePage(_data);
-    else if (name === 'attendance') renderAttendancePage(_data);
-    else if (name === 'leave') loadLeaveData();
-    else if (name === 'od') loadODData();
-    else if (name === 'rep-att') loadRepPendingSession();
-  } else if (name === 'leave') {
-    loadLeaveData();
-  } else if (name === 'od') {
-    loadODData();
-  } else if (name === 'rep-att') {
-    loadRepPendingSession();
+  if (redesigned) {
+    SX.show(name);
+  } else {
+    if (SX && SX.dashboard) SX.dashboard.hide();
+    // If data is ready, render the appropriate view
+    if (_data) {
+      if (name === 'profile') renderProfilePage(_data);
+      else if (name === 'rep-att') loadRepPendingSession();
+    } else if (name === 'rep-att') {
+      loadRepPendingSession();
+    }
   }
   closeSidebar();
   window.scrollTo(0, 0);
@@ -383,16 +491,25 @@ function handleHashRoute() {
   var primary = parts[0];
   var sub = parts[1];
 
-  if (primary === 'requests' && (sub === 'leave' || sub === 'od')) {
-    showView(sub, true);
+  // #requests/leave, #requests/od, #requests/od/<request id> (deep link from the attendance graph)
+  if (primary === 'requests') {
+    if (window.StudentSx) window.StudentSx.setFocusId(parts[2] ? decodeURIComponent(parts[2]) : '');
+    showView(sub === 'od' ? 'od' : 'leave', true);
+    routeHash(sub === 'od' ? 'od' : 'leave');
     return;
   }
 
-  var validViews = ['dashboard', 'profile', 'attendance', 'leave', 'od', 'rep-att', 'timetable'];
-  if (validViews.includes(primary)) {
-    showView(primary, true);
-  } else {
-    showView('dashboard', true);
+  var validViews = ['dashboard', 'profile', 'attendance', 'leave', 'od', 'rep-att', 'timetable', 'notifications'];
+  var view = validViews.includes(primary) ? primary : 'dashboard';
+  showView(view, true);
+  routeHash(view);
+}
+
+// URL plan 7d: once the router runs, an in-page #link (href="#attendance") becomes the new address
+// (/student/attendance), replacing the #entry the click made rather than adding a second one.
+function routeHash(view) {
+  if (window.MusterRouter && window.MusterRouter.now() && window.location.hash) {
+    window.MusterRouter.go({ legacyTab: view }, { replace: true });
   }
 }
 window.addEventListener('hashchange', handleHashRoute);
@@ -465,13 +582,16 @@ var _ACTIVE_YEAR = '';
 
 // Load academic parameters strictly from settings
 
-var _settingsPromise = fetch('/api/settings/public')
+var _settingsPromise = fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
 
   .then(function(r){ return r.json(); })
 
   .then(function(pub){
 
     window._pubSettings = pub;
+    if (window.Guard && typeof window.Guard.applyHiddenPagePolicies === 'function') {
+      window.Guard.applyHiddenPagePolicies(pub);
+    }
 
     if (pub && pub.academic) {
 
@@ -496,34 +616,19 @@ var _settingsPromise = fetch('/api/settings/public')
     }
 
     if (pub && pub.models) {
-
-      if (pub.models.modelLeave === false || pub.models.modelStudentLeave === false) {
-
-        var el = document.getElementById('nav-leave');
-
-        if (el) el.style.display = 'none';
-
-      }
-
-      if (pub.models.modelNotifications === false) {
-
-        var el = document.getElementById('st-notif-btn');
-
-        if (el) el.style.display = 'none';
-
-      }
-
-      if (pub.models.modelExportSheet === false) {
-
-        document.querySelectorAll('.btn-export').forEach(function(b){ b.style.display = 'none'; });
-
-      }
-
+      applyPublicModelLocks(pub);
     }
 
     return pub;
 
   }).catch(function(e){ console.warn(e); });
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('muster:settings-updated', function(e) {
+    if (e && e.detail && e.detail.pub) applyPublicModelLocks(e.detail.pub);
+    loadPortalSettings();
+  });
+}
 
 // Fetch active year from yearconfig
 
@@ -658,7 +763,7 @@ function renderPortal(d) {
 
       + '<div style="flex:1;"><div style="font-size:13px;font-weight:700;color:#92400e;">Password Change Required</div><div style="font-size:11.5px;color:#b45309;margin-top:2px;">Your default password must be changed before proceeding.</div></div>'
 
-      + '<button onclick="openChangePw()" style="padding:8px 16px;border-radius:10px;background:#f59e0b;border:none;color:#fff;font-size:12px;font-weight:700;cursor:pointer;font-family:Poppins,sans-serif;">Change Now <re-icon icon="arrow-right"></re-icon></button>'
+      + '<button' + studentCall('triggerStudentForcePw') + ' style="padding:8px 16px;border-radius:10px;background:#f59e0b;border:none;color:#fff;font-size:12px;font-weight:700;cursor:pointer;font-family:Poppins,sans-serif;">Change Now <re-icon icon="arrow-right"></re-icon></button>'
 
       + '</div>';
 
@@ -754,7 +859,7 @@ function renderPortal(d) {
 
     + '<div class="card-hd"><div class="card-title"><re-icon icon="user"></re-icon> Student Profile</div>'
 
-    + '<button onclick="showView(\'profile\')" style="font-size:11px;padding:4px 12px;border-radius:12px;border:1.5px solid var(--br);background:var(--gP);color:var(--tmu);cursor:pointer;font-family:Poppins,sans-serif;">View Full Profile <re-icon icon="arrow-right"></re-icon></button>'
+    + '<button' + studentCall('showView', ['profile']) + ' style="font-size:11px;padding:4px 12px;border-radius:12px;border:1.5px solid var(--br);background:var(--gP);color:var(--tmu);cursor:pointer;font-family:Poppins,sans-serif;">View Full Profile <re-icon icon="arrow-right"></re-icon></button>'
 
     + '</div>'
 
@@ -880,7 +985,7 @@ function renderSubjectTableInto(tbodyId, detailPrefix, subjects, minR) {
 
     var detailId = detailPrefix + idx;
 
-    html += '<tr style="cursor:pointer;" onclick="toggleNamedDetail(\'' + detailId + '\')">'
+    html += '<tr style="cursor:pointer;"' + studentCall('toggleNamedDetail', [detailId]) + '>'
 
       + '<td class="b"><re-icon icon="book-open"></re-icon> '+(s.subjectName||'—')+'</td>'
 
@@ -964,7 +1069,7 @@ function renderSubjectTabsInto(tabsId, calId, subjects) {
 
   var tabsHtml = subjects.map(function(s, idx) {
 
-    return '<button class="tab-btn' + (idx===0 ? ' act' : '') + '" onclick="switchSubjectCalInTarget(\'' + calId + '\',' + idx + ',this)">' + (s.subjectName||'Subject '+(idx+1)) + '</button>';
+    return '<button class="tab-btn' + (idx===0 ? ' act' : '') + '"' + studentCall('switchSubjectCal', [calId, idx]) + '>' + (s.subjectName||'Subject '+(idx+1)) + '</button>';
 
   }).join('');
 
@@ -1108,7 +1213,7 @@ function renderAttendancePage(d) {
 
     + '<div class="att-hero-title"><re-icon icon="grid"></re-icon> Attendance Analytics</div>'
 
-    + '<div class="att-hero-sub">' + (stu.name || 'Student') + ' &nbsp;·&nbsp; ' + (stu.regNo || '—') + ' &nbsp;·&nbsp; ' + (stu.deptName || '—') + '</div>'
+    + '<div class="att-hero-sub">' + escapeHtml(stu.name || 'Student') + ' &nbsp;·&nbsp; ' + escapeHtml(stu.regNo || '—') + ' &nbsp;·&nbsp; ' + escapeHtml(stu.deptName || '—') + '</div>'
 
     + '</div>'
 
@@ -1450,11 +1555,11 @@ function renderProfilePage(d) {
 
     + '<div class="act-btns">'
 
-    + '<button class="btn-out" onclick="openLoginActivity()" style="font-size:12px;padding:8px 16px;"><re-icon icon="clipboard-list"></re-icon> View Activity</button>'
+    + '<button class="btn-out"' + studentCall('openLoginActivity') + ' style="font-size:12px;padding:8px 16px;"><re-icon icon="clipboard-list"></re-icon> View Activity</button>'
 
-    + '<button class="btn-warn" onclick="openModal(\'m-unknown\')" style="font-size:12px;padding:8px 16px;"><re-icon icon="alert-triangle"></re-icon> Unknown Login?</button>'
+    + '<button class="btn-warn"' + studentCall('openModal', ['m-unknown']) + ' style="font-size:12px;padding:8px 16px;"><re-icon icon="alert-triangle"></re-icon> Unknown Login?</button>'
 
-    + '<button class="btn-danger" onclick="logoutAllDevices()" style="font-size:12px;padding:8px 16px;"><span class="status-dot red"></span> Logout from All Devices</button>'
+    + '<button class="btn-danger"' + studentCall('logoutAllDevices') + ' style="font-size:12px;padding:8px 16px;"><span class="status-dot red"></span> Logout from All Devices</button>'
 
     + '</div>'
 
@@ -1518,7 +1623,7 @@ function renderProfilePage(d) {
 
     + '<label class="fl">Current Password</label>'
 
-    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-old" placeholder="Current password"><button type="button" class="pw-eye" onclick="togglePw(\'prof-pw-old\',this)"><re-icon icon="eye"></re-icon></button></div>'
+    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-old" placeholder="Current password"><button type="button" class="pw-eye"' + studentCall('togglePw', ['prof-pw-old']) + '><re-icon icon="eye"></re-icon></button></div>'
 
     + '</div>'
 
@@ -1526,7 +1631,7 @@ function renderProfilePage(d) {
 
     + '<label class="fl">New Password</label>'
 
-    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-new" placeholder="Min. 6 characters" oninput="updateStrength(this.value,\'prof-pw-strength\')"><button type="button" class="pw-eye" onclick="togglePw(\'prof-pw-new\',this)"><re-icon icon="eye"></re-icon></button></div>'
+    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-new" placeholder="Min. 6 characters"' + studentCall('updateStrength', ['prof-pw-strength'], 'input') + '><button type="button" class="pw-eye"' + studentCall('togglePw', ['prof-pw-new']) + '><re-icon icon="eye"></re-icon></button></div>'
 
     + '<div class="strength-bar"><div class="strength-fill" id="prof-pw-strength" style="width:0%;"></div></div>'
 
@@ -1536,7 +1641,7 @@ function renderProfilePage(d) {
 
     + '<label class="fl">Confirm New Password</label>'
 
-    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-confirm" placeholder="Repeat new password"><button type="button" class="pw-eye" onclick="togglePw(\'prof-pw-confirm\',this)"><re-icon icon="eye"></re-icon></button></div>'
+    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-confirm" placeholder="Repeat new password"><button type="button" class="pw-eye"' + studentCall('togglePw', ['prof-pw-confirm']) + '><re-icon icon="eye"></re-icon></button></div>'
 
     + '</div>'
 
@@ -1544,13 +1649,21 @@ function renderProfilePage(d) {
 
     + '<div style="margin-top:16px;">'
 
-    + '<button class="btn-pri" onclick="doChangePwInline()" style="padding:10px 28px;">Update Password</button>'
+    + '<button class="btn-pri"' + studentCall('doChangePwInline') + ' style="padding:10px 28px;">Update Password</button>'
 
     + '</div>'
 
     + '</div></div>';
 
+  function isStudentTrustHidden() {
+    if (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTrust')) return true;
+    var pages = window._pubSettings && window._pubSettings.pages;
+    return Boolean(pages && (pages.pageTrust === false || String(pages.pageTrust || '').toLowerCase() === 'hidden'));
+  }
+
   // ── SECTION 5: TRUST & DEVICES
+
+  if (!isStudentTrustHidden()) {
 
   var tData = window._studentTrustData || null;
 
@@ -1596,7 +1709,7 @@ function renderProfilePage(d) {
 
     + '<div style="font-size:11.5px;color:var(--tmu);font-weight:600;text-transform:uppercase;">Registered Phone</div>'
 
-    + (tDev ? ('<div style="font-size:14px;font-weight:700;color:var(--td);margin:6px 0;">' + escapeHtml(tDev.model || tDev.os || 'Verified Device') + ' <span style="font-size:11px;color:#16a34a;font-weight:700;">✓ Trusted</span></div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(tDev.browser || 'Browser') + ' · ' + escapeHtml(tDev.os || '') + '</div><div style="margin-top:8px;"><button class="btn-sm btn-out" style="font-size:11px;padding:3px 10px;" onclick="openReplacementModal()"><re-icon icon="refresh" size="12"></re-icon> Request Replacement</button></div>') : '<div style="font-size:13px;color:#d97706;font-weight:700;margin:6px 0;">⚠ No Phone Registered</div><div style="font-size:11px;color:var(--tmu);">Visit your Class Advisor during a registration window to register your phone.</div><div style="margin-top:8px;"><button class="btn-sm btn-out" style="font-size:11px;padding:3px 10px;" onclick="openReplacementModal()"><re-icon icon="refresh" size="12"></re-icon> Request Device Replacement</button></div>')
+    + (tDev ? ('<div style="font-size:14px;font-weight:700;color:var(--td);margin:6px 0;">' + escapeHtml(tDev.model || tDev.os || 'Verified Device') + ' <span style="font-size:11px;color:#16a34a;font-weight:700;">✓ Trusted</span></div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(tDev.browser || 'Browser') + ' · ' + escapeHtml(tDev.os || '') + '</div><div style="margin-top:8px;"><button class="btn-sm btn-out" style="font-size:11px;padding:3px 10px;"' + studentCall('openReplacementModal') + '><re-icon icon="refresh" size="12"></re-icon> Request Replacement</button></div>') : '<div style="font-size:13px;color:#d97706;font-weight:700;margin:6px 0;">⚠ No Phone Registered</div><div style="font-size:11px;color:var(--tmu);">Visit your Class Advisor during a registration window to register your phone.</div><div style="margin-top:8px;"><button class="btn-sm btn-out" style="font-size:11px;padding:3px 10px;"' + studentCall('openReplacementModal') + '><re-icon icon="refresh" size="12"></re-icon> Request Device Replacement</button></div>')
 
     + '</div>'
 
@@ -1606,11 +1719,9 @@ function renderProfilePage(d) {
 
     html += '<div style="font-size:13px;font-weight:700;color:var(--td);margin-bottom:8px;">Trust Ledger History</div>'
 
-      + '<div style="overflow-x:auto;"><table class="tbl" style="width:100%;font-size:11.5px;"><thead><tr><th>Date</th><th>Type</th><th>Δ Points</th><th>Score</th><th>Reason</th><th>Action</th></tr></thead><tbody>';
+      + '<div style="overflow-x:auto;"><table class="tbl" style="width:100%;font-size:11.5px;"><thead><tr><th>Date</th><th>Type</th><th>Δ Points</th><th>Score</th><th>Reason</th></tr></thead><tbody>';
 
-    var nowMs = Date.now();
 
-    var sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
 
     tData.history.forEach(function(h) {
 
@@ -1618,17 +1729,8 @@ function renderProfilePage(d) {
 
       var dTxt = h.delta > 0 ? ('+' + h.delta) : h.delta;
 
-      var isNegative = h.delta < 0;
 
-      var isRecent = (nowMs - new Date(h.at).getTime()) <= sevenDaysMs;
 
-      var actionCol = '—';
-
-      if (isNegative && isRecent && !h.type.includes('CORRECTION') && !h.type.includes('UNLOCK')) {
-
-        actionCol = '<button class="btn-sm btn-out" style="color:#0284c7;border-color:#bae6fd;padding:2px 8px;font-size:11px;" onclick="openDisputeModal(\'' + escapeHtml(h.eventId) + '\', \'' + escapeHtml(h.type) + '\', ' + h.delta + ', \'' + escapeHtml(h.reason || '') + '\', \'' + escapeHtml(h.at) + '\')">Dispute</button>';
-
-      }
 
       html += '<tr>'
 
@@ -1642,7 +1744,6 @@ function renderProfilePage(d) {
 
         + '<td style="color:#475569;">' + escapeHtml(h.reason || '—') + '</td>'
 
-        + '<td>' + actionCol + '</td>'
 
         + '</tr>';
 
@@ -1650,9 +1751,13 @@ function renderProfilePage(d) {
 
     html += '</tbody></table></div>';
 
+    html += '<div style="font-size:11.5px;color:var(--tmu);margin-top:8px;">Think a penalty is wrong? Ask your class advisor to raise a dispute for you.</div>';
+
   }
 
   html += '</div></div>';
+
+  }
 
   document.getElementById('profile-content').innerHTML = html;
 
@@ -1663,120 +1768,6 @@ function renderProfilePage(d) {
   // Parse token for expiry
 
   updateTokenExpiry();
-
-}
-
-// ── Student Trust Dispute Handlers
-
-function openDisputeModal(eventId, eventType, delta, reason, at) {
-
-  var idEl = document.getElementById('dispute-event-id');
-
-  var dateEl = document.getElementById('dispute-event-date');
-
-  var deltaEl = document.getElementById('dispute-event-delta');
-
-  var typeEl = document.getElementById('dispute-event-type');
-
-  var reasonEl = document.getElementById('dispute-event-reason');
-
-  var inputEl = document.getElementById('dispute-student-reason');
-
-  if (idEl) idEl.value = eventId;
-
-  if (dateEl) dateEl.textContent = at ? new Date(at).toLocaleDateString() : '—';
-
-  if (deltaEl) deltaEl.textContent = delta ? delta + ' pts' : '—';
-
-  if (typeEl) typeEl.textContent = eventType || 'Trust Penalty';
-
-  if (reasonEl) reasonEl.textContent = reason ? ('Event reason: ' + reason) : '';
-
-  if (inputEl) inputEl.value = '';
-
-  if (typeof openModal === 'function') openModal('modal-dispute-event');
-
-}
-
-function submitDisputeForm() {
-
-  var eventId = document.getElementById('dispute-event-id') ? document.getElementById('dispute-event-id').value : '';
-
-  var reason = document.getElementById('dispute-student-reason') ? document.getElementById('dispute-student-reason').value.trim() : '';
-
-  if (!eventId) {
-
-    if (typeof showToast === 'function') showToast('Missing event ID for dispute', 'error');
-
-    return;
-
-  }
-
-  if (!reason || reason.length < 10) {
-
-    if (typeof showToast === 'function') showToast('Please enter an explanatory statement of at least 10 characters', 'error');
-
-    return;
-
-  }
-
-  var btn = document.getElementById('btn-submit-dispute');
-
-  if (btn) btn.disabled = true;
-
-  fetch('/api/trust/disputes', {
-
-    method: 'POST',
-
-    headers: {
-
-      'Content-Type': 'application/json',
-
-      'Authorization': 'Bearer ' + (TOKEN || ''),
-
-      'Accept': 'application/json'
-
-    },
-
-    body: JSON.stringify({ eventId: eventId, reason: reason })
-
-  })
-
-    .then(function(r) { return r.json(); })
-
-    .then(function(data) {
-
-      if (data.error) {
-
-        throw new Error(data.error);
-
-      }
-
-      if (typeof showToast === 'function') showToast('Dispute submitted successfully and evidence frozen.', 'success');
-
-      if (typeof closeModal === 'function') closeModal('modal-dispute-event');
-
-      loadStudentTrustProfile();
-
-      if (_currentView === 'profile' && typeof _data !== 'undefined') {
-
-        renderProfilePage(_data);
-
-      }
-
-    })
-
-    .catch(function(err) {
-
-      if (typeof showToast === 'function') showToast(err.message || 'Error submitting dispute', 'error');
-
-    })
-
-    .finally(function() {
-
-      if (btn) btn.disabled = false;
-
-    });
 
 }
 
@@ -2163,9 +2154,9 @@ function renderErrorState(msg) {
 
     + '<div style="display:flex;gap:10px;margin-top:10px;">'
 
-    + '<button class="btn-pri" onclick="loadStudentData()" style="padding:8px 20px;font-size:12px;cursor:pointer;"><re-icon icon="refresh"></re-icon> Retry</button>'
+    + '<button class="btn-pri"' + studentCall('loadStudentData') + ' style="padding:8px 20px;font-size:12px;cursor:pointer;"><re-icon icon="refresh"></re-icon> Retry</button>'
 
-    + '<a href="index.html" class="btn-out" style="padding:8px 20px;font-size:12px;text-decoration:none;display:inline-flex;align-items:center;"><re-icon icon="arrow-left"></re-icon> Back to Login</a>'
+    + '<a href="/signin" class="btn-out" style="padding:8px 20px;font-size:12px;text-decoration:none;display:inline-flex;align-items:center;"><re-icon icon="arrow-left"></re-icon> Back to Login</a>'
 
     + '</div>'
 
@@ -2193,13 +2184,18 @@ function loadStudentData() {
     }
     _data = d;
 
-    if (d.user && shouldForcePasswordChange(d.user)) {
+    if (d.mustChangePassword || d.code === 'PASSWORD_CHANGE_REQUIRED' || (d.user && shouldForcePasswordChange(d.user))) {
+      if (redirectStudentToPasswordChange(d)) {
+        return;
+      }
       sessionStorage.setItem('eams_mustChangePw', '1');
     }
     renderPortal(d);
-    handleHashRoute();
+    // URL plan 7d: the address picks the view (/student/attendance; old #attendance links are rewritten)
+    if (window.StudentRoutes) window.StudentRoutes.start();
+    else handleHashRoute();
     if (sessionStorage.getItem('eams_mustChangePw') === '1') {
-      setTimeout(openChangePw, 600);
+      setTimeout(triggerStudentForcePw, 300);
     }
     loadStudentTrustProfile();
     runStudentPulse();
@@ -2647,7 +2643,7 @@ function renderLeaveStatsAndLists(list) {
 
           + '<span style="font-size:10.5px;color:var(--tdi);">Applied ' + daysSince(r.createdAt) + '</span>'
 
-          + '<button class="btn-warn bsm" onclick="cancelLeaveRequest(\'' + (r.requestId || r._id) + '\')" style="padding:4px 10px;font-size:11px;">Cancel</button>'
+          + '<button class="btn-warn bsm"' + studentCall('cancelLeaveRequest', [r.requestId || r._id]) + ' style="padding:4px 10px;font-size:11px;">Cancel</button>'
 
           + '</div>'
 
@@ -2743,7 +2739,7 @@ function renderLeaveStatsAndLists(list) {
 
           + '<td style="font-size:11.5px;color:var(--tmu);max-width:140px;white-space:normal;">' + escapeHtml(remarks) + '</td>'
 
-          + '<td>' + (canCancel ? '<button class="btn-out bsm" onclick="cancelLeaveRequest(\'' + (r.requestId || r._id) + '\')" style="padding:3px 8px;font-size:10.5px;color:#dc2626;border-color:#fca5a5;">Cancel</button>' : '—') + '</td>'
+          + '<td>' + (canCancel ? '<button class="btn-out bsm"' + studentCall('cancelLeaveRequest', [r.requestId || r._id]) + ' style="padding:3px 8px;font-size:10.5px;color:#dc2626;border-color:#fca5a5;">Cancel</button>' : '—') + '</td>'
 
           + '</tr>';
 
@@ -3883,7 +3879,7 @@ function renderODStatsAndLists(list) {
 
           + '<span style="font-size:10.5px;color:var(--tdi);">Applied ' + daysSince(r.createdAt) + '</span>'
 
-          + '<button class="btn-warn bsm" onclick="cancelODRequest(\'' + (r.requestId || r._id) + '\')" style="padding:4px 10px;font-size:11px;">Cancel</button>'
+          + '<button class="btn-warn bsm"' + studentCall('cancelODRequest', [r.requestId || r._id]) + ' style="padding:4px 10px;font-size:11px;">Cancel</button>'
 
           + '</div>'
 
@@ -3958,11 +3954,11 @@ function renderODStatsAndLists(list) {
 
         if (r.status === 'pending') {
 
-          actionsHtml = '<button class="btn-out bsm" onclick="cancelODRequest(\'' + (r.requestId || r._id) + '\')" style="padding:3px 8px;font-size:10.5px;color:#dc2626;border-color:#fca5a5;">Cancel</button>';
+          actionsHtml = '<button class="btn-out bsm"' + studentCall('cancelODRequest', [r.requestId || r._id]) + ' style="padding:3px 8px;font-size:10.5px;color:#dc2626;border-color:#fca5a5;">Cancel</button>';
 
         } else if (r.status === 'approved' && (!r.outcome || !r.outcome.submittedAt)) {
 
-          actionsHtml = '<button class="btn-pri bsm" onclick="openODOutcomeModal(\'' + (r.requestId || r._id) + '\', \'' + escapeHtml((r.eventDetails && r.eventDetails.name) || 'Event').replace(/'/g, "\\'") + '\')" style="padding:3px 8px;font-size:10.5px;background:#16a34a;"><re-icon icon="trophy" size="11"></re-icon> Submit Outcome</button>';
+          actionsHtml = '<button class="btn-pri bsm"' + studentCall('openODOutcomeModal', [r.requestId || r._id, (r.eventDetails && r.eventDetails.name) || 'Event']) + ' style="padding:3px 8px;font-size:10.5px;background:#16a34a;"><re-icon icon="trophy" size="11"></re-icon> Submit Outcome</button>';
 
         }
 
@@ -4533,7 +4529,7 @@ function renderStudentGroupMemberChips() {
 
       escapeHtml(m.fullName || m.name) + ' (' + escapeHtml(m.registerNo || m.class || '') + ')' +
 
-      '<span style="cursor:pointer;color:#ef4444;margin-left:2px;" onclick="removeStudentGroupMember(&quot;' + escapeHtml(m.trackId) + '&quot;)"><re-icon icon="x" size="12"></re-icon></span>' +
+      '<span style="cursor:pointer;color:#ef4444;margin-left:2px;"' + studentCall('removeStudentGroupMember', [m.trackId]) + '><re-icon icon="x" size="12"></re-icon></span>' +
 
     '</span>';
 
@@ -4685,7 +4681,7 @@ function fetchStudentNotifs() {
 
     var unread = _studentNotifs.filter(function(n) { return !n.read; }).length;
 
-    var badgeEl = document.getElementById('st-nbadge');
+    var badgeEl = null; // the shared Notifications module owns the bell count
 
     if (badgeEl) {
 
@@ -4735,13 +4731,15 @@ function renderStudentNotifsList() {
 
       : '<span style="background:rgba(59,130,246,.1);color:#1d4ed8;font-size:9px;font-weight:700;padding:1px 6px;border-radius:6px;margin-left:auto;display:inline-flex;align-items:center;gap:3px;"><re-icon icon="check"></re-icon> Delivered</span>';
 
-    return '<div onclick="markStudentNotifRead(\'' + n._id + '\')" style="padding:10px 14px;border-bottom:1px solid var(--brl);display:flex;gap:10px;align-items:flex-start;background:' + (isRead ? '#fff' : bg) + ';border-left:3px solid ' + border + ';cursor:pointer;" title="' + (!isRead ? 'Click to mark as read' : '') + '">'
+    return '<div' + studentCall('markStudentNotifRead', [n._id]) + ' style="padding:10px 14px;border-bottom:1px solid var(--brl);display:flex;gap:10px;align-items:flex-start;background:' + (isRead ? '#fff' : bg) + ';border-left:3px solid ' + border + ';cursor:pointer;" title="' + (!isRead ? 'Click to mark as read' : '') + '">'
 
       + '<div style="font-size:16px;">' + icon + '</div>'
 
       + '<div style="flex:1;">'
 
-      + '<div style="font-size:11.5px;font-weight:700;color:var(--td);display:flex;align-items:center;">' + escapeHtml(n.from) + statusBadge + '</div>'
+      + '<div style="font-size:11.5px;font-weight:700;color:var(--td);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' + escapeHtml(n.from)
+      + (n.broadcastCategory ? '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(n.broadcastCategory) + '" data-bc-emergency="' + (n.broadcastEmergency ? 'true' : 'false') + '">' + escapeHtml(n.broadcastEmergency ? 'EMERGENCY' : String(n.broadcastCategory).toUpperCase()) + '</span>' : '')
+      + statusBadge + '</div>'
 
       + '<div style="font-size:11px;color:var(--tmu);margin-top:2px;line-height:1.4;">' + escapeHtml(n.message) + '</div>'
 
@@ -4767,7 +4765,7 @@ function markStudentNotifRead(id) {
 
     var unread = _studentNotifs.filter(function(n) { return !n.read; }).length;
 
-    var badgeEl = document.getElementById('st-nbadge');
+    var badgeEl = null; // the shared Notifications module owns the bell count
 
     if (badgeEl) {
 
@@ -4786,17 +4784,7 @@ function markStudentNotifRead(id) {
 }
 
 function toggleStudentNotifs() {
-
-  var drop = document.getElementById('st-ndrop');
-
-  if (!drop) return;
-
-  var isOpen = drop.style.display === 'block';
-
-  drop.style.display = isOpen ? 'none' : 'block';
-
-  if (!isOpen) fetchStudentNotifs();
-
+  showView('notifications');
 }
 
 function clearStudentNotifs() {
@@ -4809,7 +4797,7 @@ function clearStudentNotifs() {
 
   });
 
-  var badgeEl = document.getElementById('st-nbadge');
+  var badgeEl = null; // the shared Notifications module owns the bell count
 
   if (badgeEl) {
 
@@ -4893,7 +4881,7 @@ function pollLiveSessionActive() {
 
           + '<input type="text" id="live-passcode" placeholder="----" maxlength="4" style="width:70px;text-align:center;font-size:18px;font-weight:bold;letter-spacing:3px;padding:8px;border:1px solid #f0abfc;border-radius:8px;">'
 
-          + '<button onclick="submitLiveSession()" style="padding:10px 16px;border-radius:10px;background:#d946ef;border:none;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-left:8px;">Mark</button>'
+          + '<button' + studentCall('submitLiveSession') + ' style="padding:10px 16px;border-radius:10px;background:#d946ef;border:none;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-left:8px;">Mark</button>'
 
           + '</div>';
 
@@ -5269,19 +5257,19 @@ function renderRepPendingSession(session, students) {
 
       + '<td style="text-align:center;font-weight:700;color:var(--tdi);">' + (idx + 1) + '</td>'
 
-      + '<td style="font-weight:700;font-family:monospace;color:var(--td);">' + (stu.registerNo || '—') + '</td>'
+      + '<td style="font-weight:700;font-family:monospace;color:var(--td);">' + escapeHtml(stu.registerNo || '—') + '</td>'
 
-      + '<td style="font-weight:600;color:var(--td);">' + (stu.fullName || '—') + '</td>'
+      + '<td style="font-weight:600;color:var(--td);">' + escapeHtml(stu.fullName || '—') + '</td>'
 
       + '<td style="text-align:center;">'
 
       + '  <div style="display:inline-flex;background:var(--gP);border-radius:8px;padding:3px;gap:3px;">'
 
-      + '    <button type="button" id="rep-btn-p-' + tid + '" onclick="setRepStatus(\'' + tid + '\',\'Present\')" class="btn-rep-status act-present" style="padding:4px 10px;font-size:11px;font-weight:800;border:none;border-radius:6px;cursor:pointer;background:#16a34a;color:#fff;">P</button>'
+      + '    <button type="button" id="rep-btn-p-' + tid + '"' + studentCall('setRepStatus', [tid, 'Present']) + ' class="btn-rep-status act-present" style="padding:4px 10px;font-size:11px;font-weight:800;border:none;border-radius:6px;cursor:pointer;background:#16a34a;color:#fff;">P</button>'
 
-      + '    <button type="button" id="rep-btn-a-' + tid + '" onclick="setRepStatus(\'' + tid + '\',\'Absent\')" class="btn-rep-status" style="padding:4px 10px;font-size:11px;font-weight:800;border:none;border-radius:6px;cursor:pointer;background:transparent;color:var(--td);">A</button>'
+      + '    <button type="button" id="rep-btn-a-' + tid + '"' + studentCall('setRepStatus', [tid, 'Absent']) + ' class="btn-rep-status" style="padding:4px 10px;font-size:11px;font-weight:800;border:none;border-radius:6px;cursor:pointer;background:transparent;color:var(--td);">A</button>'
 
-      + '    <button type="button" id="rep-btn-od-' + tid + '" onclick="setRepStatus(\'' + tid + '\',\'OD\')" class="btn-rep-status" style="padding:4px 10px;font-size:11px;font-weight:800;border:none;border-radius:6px;cursor:pointer;background:transparent;color:var(--td);">OD</button>'
+      + '    <button type="button" id="rep-btn-od-' + tid + '"' + studentCall('setRepStatus', [tid, 'OD']) + ' class="btn-rep-status" style="padding:4px 10px;font-size:11px;font-weight:800;border:none;border-radius:6px;cursor:pointer;background:transparent;color:var(--td);">OD</button>'
 
       + '  </div>'
 
@@ -5289,7 +5277,7 @@ function renderRepPendingSession(session, students) {
 
       + '<td>'
 
-      + '  <input type="text" class="fc2" placeholder="Optional remark" value="" onchange="updateRepRemark(\'' + tid + '\', this.value)" style="padding:5px 8px;font-size:11.5px;">'
+      + '  <input type="text" class="fc2" placeholder="Optional remark" value=""' + studentCall('updateRepRemark', [tid], 'change') + ' style="padding:5px 8px;font-size:11.5px;">'
 
       + '</td>'
 
@@ -5300,8 +5288,54 @@ function renderRepPendingSession(session, students) {
   tbody.innerHTML = html;
 
   updateRepStats();
+  repDraftStart();
 
 }
+
+
+// ── Rep Share shared draft: both reps edit one draft. Each change is pushed (batched) and the other rep's changes are polled. ──
+var _repDraftTimer = null, _repQueue = {}, _repFlush = null, _repLocalAt = {}, _repApplying = false;
+function repDraftId() { return _repSession ? (_repSession.sessionTrackId || _repSession._id) : ''; }
+function repAuthHeaders() { var t = TOKEN || sessionStorage.getItem('eams_token'); return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + t }; }
+function repDraftPush(tid, status) {
+  if (_repApplying || !_repSession) return;
+  _repLocalAt[tid] = Date.now();
+  _repQueue[tid] = /^a/i.test(status) ? 'Absent' : 'Present'; // on-duty counts as present; the server locks real on-duty students anyway
+  if (_repFlush) clearTimeout(_repFlush);
+  _repFlush = setTimeout(function () {
+    var marks = Object.keys(_repQueue).map(function (k) { return { studentTrackId: k, status: _repQueue[k] }; });
+    _repQueue = {}; _repFlush = null;
+    if (!marks.length || !_repSession) return;
+    fetch('/api/rep-share/draft/' + encodeURIComponent(repDraftId()), { method: 'PUT', headers: repAuthHeaders(), body: JSON.stringify({ marks: marks }) })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (x) { if (!x.ok && x.d && x.d.error) toast(x.d.error, 'error'); })
+      .catch(function () {});
+  }, 400);
+}
+function repDraftApply(draft) {
+  _repApplying = true;
+  try {
+    (draft || []).forEach(function (e) {
+      var tid = e.studentTrackId;
+      if (!_repMarkings[tid] || (_repLocalAt[tid] && Date.now() - _repLocalAt[tid] < 5000)) return;
+      var want = e.status === 'Absent' ? 'Absent' : 'Present';
+      if (_repMarkings[tid].status !== want && !(want === 'Present' && _repMarkings[tid].status === 'OD')) window.setRepStatus(tid, want);
+    });
+  } finally { _repApplying = false; }
+}
+function repDraftPoll() {
+  if (!_repSession || _currentView !== 'rep-att') { repDraftStop(); return; }
+  fetch('/api/rep-share/session/' + encodeURIComponent(repDraftId()), { headers: repAuthHeaders() })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (!d || !d.session) return;
+      if (d.session.status === 'rejected') { toast('The teacher cancelled this request.', 'info'); repDraftStop(); loadRepPendingSession(); return; }
+      if (d.session.status === 'submitted') { toast('Attendance was submitted for the teacher to review.', 'info'); repDraftStop(); _repSession = null; loadRepPendingSession(); return; }
+      repDraftApply(d.draft);
+    }).catch(function () {});
+}
+function repDraftStart() { repDraftStop(); repDraftPoll(); _repDraftTimer = setInterval(repDraftPoll, 4000); }
+function repDraftStop() { if (_repDraftTimer) clearInterval(_repDraftTimer); _repDraftTimer = null; }
 
 window.setRepStatus = function(tid, status) {
 
@@ -5340,6 +5374,7 @@ window.setRepStatus = function(tid, status) {
   }
 
   updateRepStats();
+  repDraftPush(tid, status);
 
 };
 
@@ -5569,6 +5604,7 @@ window.submitRepConfirmedAttendance = function() {
 
     }
 
+    repDraftStop();
     toast('Attendance submitted to teacher for review!', 'success');
 
     closeModal('modal-rep-confirm');
@@ -5615,6 +5651,18 @@ function loadStudentTrustProfile() {
 
   if (!TOKEN) return;
 
+  Promise.resolve(_settingsPromise).catch(function() { return null; }).then(function() {
+    var chipEl0 = document.getElementById('st-trust-chip');
+    var banner0 = document.getElementById('st-trust-lock-banner');
+    var pages0 = window._pubSettings && window._pubSettings.pages;
+    var trustHiddenNow = (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTrust')) ||
+      Boolean(pages0 && (pages0.pageTrust === 'hidden' || pages0.pageTrust === false));
+    if (trustHiddenNow) {
+      if (chipEl0) { chipEl0.hidden = true; chipEl0.style.display = 'none'; }
+      if (banner0) { banner0.hidden = true; banner0.style.display = 'none'; }
+      return;
+    }
+
   fetch('/api/trust/me', {
 
     headers: { 'Authorization': 'Bearer ' + TOKEN, 'Accept': 'application/json' }
@@ -5637,8 +5685,15 @@ function loadStudentTrustProfile() {
 
     var textEl = document.getElementById('st-trust-text');
 
-    if (chipEl && iconEl && textEl) {
+    var trustHidden = (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTrust')) ||
+      Boolean(window._pubSettings && window._pubSettings.pages && (window._pubSettings.pages.pageTrust === 'hidden' || window._pubSettings.pages.pageTrust === false));
 
+    if (chipEl && trustHidden) {
+      chipEl.hidden = true;
+      chipEl.style.display = 'none';
+    } else if (chipEl && iconEl && textEl) {
+
+      chipEl.hidden = false;
       chipEl.style.display = 'inline-flex';
 
       var band = (data.band || 'normal').toUpperCase();
@@ -5691,7 +5746,10 @@ function loadStudentTrustProfile() {
 
     var bannerDesc = document.getElementById('st-lock-banner-desc');
 
-    if (data.isLocked || data.score < 40) {
+    if (banner && trustHidden) {
+      banner.hidden = true;
+      banner.style.display = 'none';
+    } else if (data.isLocked || data.score < 40) {
 
       if (banner) {
 
@@ -5749,6 +5807,8 @@ function loadStudentTrustProfile() {
 
   });
 
+  });
+
 }
 
 window.loadStudentTrustProfile = loadStudentTrustProfile;
@@ -5782,7 +5842,7 @@ function applyPulseData(d) {
           + '<span style="font-size:24px;"><re-icon icon="radio"></re-icon></span>'
           + '<div style="flex:1;"><div style="font-size:13px;font-weight:700;color:#86198f;">Live Class Active: ' + escapeHtml(live.subjectName || 'Current Lecture') + '</div><div style="font-size:11.5px;color:#701a75;margin-top:2px;">Enter the passcode shown by your teacher to mark attendance.</div></div>'
           + '<input type="text" id="live-passcode" placeholder="----" maxlength="4" style="width:70px;text-align:center;font-size:18px;font-weight:bold;letter-spacing:3px;padding:8px;border:1px solid #f0abfc;border-radius:8px;">'
-          + '<button onclick="submitLiveSession()" style="padding:10px 16px;border-radius:10px;background:#d946ef;border:none;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-left:8px;">Mark</button>'
+          + '<button' + studentCall('submitLiveSession') + ' style="padding:10px 16px;border-radius:10px;background:#d946ef;border:none;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-left:8px;">Mark</button>'
           + '</div>';
       }
     } else {
@@ -5825,7 +5885,7 @@ function applyPulseData(d) {
 
   // Notifications Unread Count
   var unread = typeof d.unreadNotifsCount === 'number' ? d.unreadNotifsCount : 0;
-  var notifBadge = document.getElementById('st-nbadge');
+  var notifBadge = null; // the shared Notifications module owns the bell count
   if (notifBadge) {
     notifBadge.textContent = unread;
     notifBadge.style.display = unread > 0 ? 'inline-block' : 'none';
@@ -5918,6 +5978,20 @@ async function loadStudentTimetable(silent) {
 }
 window.loadStudentTimetable = loadStudentTimetable;
 
+function formatSubjectDisplay(slot) {
+  if (!slot) return 'Lecture';
+  var sub = slot.subject || slot.subjectName || '';
+  if (!sub || /^[0-9a-fA-F]{24}$/.test(String(sub).trim())) {
+    if (slot.subjectCode) return slot.subjectCode;
+    var cached = window._masterData && window._masterData.subjects ? window._masterData.subjects.find(function(s) {
+      return String(s._id) === String(slot.subjectId || sub);
+    }) : null;
+    if (cached) return cached.name || cached.subjectName || cached.code || 'Subject';
+    return slot.type ? (slot.type + ' Session') : 'Class Session';
+  }
+  return sub;
+}
+
 function renderDashboardCurrentSlot(data) {
   var banner = document.getElementById('st-current-slot-banner');
   if (!banner || !data) return;
@@ -5999,7 +6073,7 @@ function renderDashboardCurrentSlot(data) {
     html += '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;">'
       + '  <div style="flex:1;min-width:220px;">'
       + '    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
-      + '      <span style="font-size:16px;font-weight:800;color:var(--td);">' + escapeHtml(displaySlot.subject || 'Lecture') + '</span>'
+      + '      <span style="font-size:16px;font-weight:800;color:var(--td);">' + escapeHtml(formatSubjectDisplay(displaySlot)) + '</span>'
       + subBadge
       + (displaySlot.isCancelled ? '<span class="badge badge-danger">Cancelled</span>' : '')
       + '    </div>'
@@ -6014,7 +6088,7 @@ function renderDashboardCurrentSlot(data) {
     if (next && next !== displaySlot) {
       html += '  <div style="background:var(--gP);border:1px solid var(--br);border-radius:10px;padding:8px 12px;font-size:11.5px;min-width:180px;">'
         + '    <div style="font-size:10px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Next Lecture</div>'
-        + '    <div style="font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(next.subject || 'Next Slot') + '</div>'
+        + '    <div style="font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(formatSubjectDisplay(next)) + '</div>'
         + '    <div style="color:var(--tmu);font-size:11px;">P' + next.period + ' · ' + escapeHtml(next.room || '') + ' · ' + escapeHtml(next.start || '') + '</div>'
         + '  </div>';
     }
@@ -6023,7 +6097,7 @@ function renderDashboardCurrentSlot(data) {
   } else if (isBreak) {
     html += '<div style="font-size:15px;font-weight:700;color:var(--td);">' + escapeHtml(current.label) + ' (' + escapeHtml(current.start) + ' – ' + escapeHtml(current.end) + ')</div>';
     if (next) {
-      html += '<div style="font-size:12px;color:var(--tmu);margin-top:4px;">Next class resumes at <strong>' + escapeHtml(next.start) + '</strong>: ' + escapeHtml(next.subject) + ' (Period ' + next.period + ') in <strong>' + escapeHtml(next.room) + '</strong> with ' + escapeHtml(next.teacher) + '.</div>';
+      html += '<div style="font-size:12px;color:var(--tmu);margin-top:4px;">Next class resumes at <strong>' + escapeHtml(next.start) + '</strong>: ' + escapeHtml(formatSubjectDisplay(next)) + ' (Period ' + next.period + ') in <strong>' + escapeHtml(next.room) + '</strong> with ' + escapeHtml(next.teacher) + '.</div>';
     }
   } else {
     html += '<div style="font-size:14px;color:var(--tmu);">All lecture sessions for today have concluded. You can check upcoming classes in the full timetable.</div>';
@@ -6039,10 +6113,11 @@ function renderDashboardCurrentSlot(data) {
         ? 'background:var(--gD);color:#fff;border-color:var(--gD);'
         : (s.isSelfAbsent ? 'background:#fee2e2;color:#991b1b;border-color:#fca5a5;' : 'background:var(--gP);color:var(--td);border-color:var(--br);');
 
-      html += '<div style="display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border-radius:8px;border:1px solid;font-size:11px;font-weight:600;white-space:nowrap;' + pillStyle + '" title="' + escapeHtml(s.subject + ' (' + s.room + ')') + '">'
+      var sName = formatSubjectDisplay(s);
+      html += '<div style="display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border-radius:8px;border:1px solid;font-size:11px;font-weight:600;white-space:nowrap;' + pillStyle + '" title="' + escapeHtml(sName + ' (' + (s.room || '—') + ')') + '">'
         + '<span>P' + s.period + '</span>'
         + '<span style="opacity:.75;">·</span>'
-        + '<span>' + escapeHtml((s.subject || 'Slot').slice(0, 10)) + '</span>'
+        + '<span>' + escapeHtml(sName.slice(0, 10)) + '</span>'
         + (s.isSelfAbsent ? '<span style="font-size:9px;background:#dc2626;color:#fff;padding:1px 4px;border-radius:4px;margin-left:2px;">AB</span>' : '')
         + '</div>';
     });
@@ -6128,6 +6203,9 @@ function renderTimetablePage(data) {
   }
 
   container.innerHTML = html;
+  if (window.TimetableNotice && typeof window.TimetableNotice.render === 'function') {
+    window.TimetableNotice.render(container, data.notice || null, { id: 'st-pub19-notice-banner' });
+  }
 }
 
 function renderDaySchedule(day, periods, allSlots, fullData) {
@@ -6230,7 +6308,7 @@ function renderDaySchedule(day, periods, allSlots, fullData) {
       + '    </div>'
       + '    <div class="tt-slot-info">'
       + '      <div class="tt-subject-row">'
-      + '        <span class="tt-subject-name">' + escapeHtml(slot.subject || 'Lecture') + '</span>'
+      + '        <span class="tt-subject-name">' + escapeHtml(formatSubjectDisplay(slot)) + '</span>'
       + typeBadge
       + (isLive ? '<span class="tt-badge-live"><span class="live-dot" style="background:#fff;"></span> LIVE</span>' : '')
       + (slot.isCancelled ? '<span class="badge badge-danger">Cancelled</span>' : '')
@@ -6294,7 +6372,7 @@ function renderWeeklyMatrix(days, periods, slots, currentDay, selfAbsences) {
         var cardCls = 'tt-cell-card' + (slot.isLab ? ' lab' : '');
         html += '<td>'
           + '<div class="' + cardCls + '">'
-          + '  <strong style="color:var(--td);font-size:11.5px;">' + escapeHtml(slot.subject) + '</strong>'
+          + '  <strong style="color:var(--td);font-size:11.5px;">' + escapeHtml(formatSubjectDisplay(slot)) + '</strong>'
           + '  <span style="color:var(--tmu);font-size:10.5px;"><re-icon icon="map-pin" size="10"></re-icon> ' + escapeHtml(slot.room || '—') + '</span>'
           + '  <span style="color:var(--tdi);font-size:10px;">' + escapeHtml(slot.teacher || '') + '</span>'
           + '</div>'
@@ -6376,7 +6454,7 @@ async function populateAbsentPeriodsForDate(targetDate, prefPeriod) {
     var pNum = i;
     var slot = slotsForDay.find(function(s) { return s.period === pNum; });
     var pInfo = periodsInfo.find(function(pi) { return pi.periodNumber === pNum; });
-    var subName = slot ? slot.subject : 'Lecture';
+    var subName = slot ? formatSubjectDisplay(slot) : 'Lecture';
     var timeStr = pInfo ? (pInfo.start + '–' + pInfo.end) : '';
     var isChecked = activePeriods.has(pNum);
 
@@ -6460,7 +6538,8 @@ async function submitSelfAbsent() {
 window.submitSelfAbsent = submitSelfAbsent;
 
 async function revokeSelfAbsent(id) {
-  if (!confirm('Are you sure you want to revoke this self-absence declaration?')) return;
+  var ok = await showConfirm('Are you sure you want to revoke this self-absence declaration?', 'Revoke Self-Absence', null, null, { danger: true, confirmText: 'Revoke' });
+  if (!ok) return;
 
   try {
     var res = await api('/api/student/self-absent/' + id, { method: 'DELETE' });
@@ -6493,6 +6572,50 @@ function toggleTimetableMode(mode) {
   }
 }
 window.toggleTimetableMode = toggleTimetableMode;
+
+// ── Handlers for rendered markup ──
+// This page runs with script-src-attr 'none', so markup built here cannot carry on* attributes. It carries
+// data-call="name" (data-input-call / data-change-call) and data-args instead; only the names below can run.
+function studentCall(name, args, event) {
+  return ' data-' + (event ? event + '-' : '') + 'call="' + name + '" data-args="' + escapeHtml(JSON.stringify(args || [])) + '"';
+}
+
+var STUDENT_CALLS = {
+  openChangePw: function () { openChangePw(); },
+  triggerStudentForcePw: function () { triggerStudentForcePw(); },
+  showView: function (el, view) { showView(view); },
+  toggleNamedDetail: function (el, id) { toggleNamedDetail(id); },
+  switchSubjectCal: function (el, calId, index) { switchSubjectCalInTarget(calId, index, el); },
+  openLoginActivity: function () { openLoginActivity(); },
+  openModal: function (el, id) { openModal(id); },
+  logoutAllDevices: function () { logoutAllDevices(); },
+  togglePw: function (el, inputId) { togglePw(inputId, el); },
+  updateStrength: function (el, meterId) { updateStrength(el.value, meterId); },
+  doChangePwInline: function () { doChangePwInline(); },
+  openReplacementModal: function () { openReplacementModal(); },
+  loadStudentData: function () { loadStudentData(); },
+  cancelLeaveRequest: function (el, id) { cancelLeaveRequest(id); },
+  cancelODRequest: function (el, id) { cancelODRequest(id); },
+  openODOutcomeModal: function (el, id, name) { openODOutcomeModal(id, name); },
+  removeStudentGroupMember: function (el, trackId) { removeStudentGroupMember(trackId); },
+  markStudentNotifRead: function (el, id) { markStudentNotifRead(id); },
+  submitLiveSession: function () { window.submitLiveSession(); },
+  setRepStatus: function (el, trackId, status) { window.setRepStatus(trackId, status); },
+  updateRepRemark: function (el, trackId) { window.updateRepRemark(trackId, el.value); }
+};
+
+['click', 'input', 'change'].forEach(function (type) {
+  var attribute = type === 'click' ? 'data-call' : 'data-' + type + '-call';
+  document.addEventListener(type, function (e) {
+    var el = e.target.closest && e.target.closest('[' + attribute + ']');
+    if (!el) return;
+    var run = STUDENT_CALLS[el.getAttribute(attribute)];
+    if (!run || !Object.prototype.hasOwnProperty.call(STUDENT_CALLS, el.getAttribute(attribute))) return;
+    var args = [];
+    try { args = JSON.parse(el.getAttribute('data-args') || '[]'); } catch (err) { return; }
+    run.apply(null, [el].concat(args));
+  });
+});
 
 function initStudentActionListeners() {
   // Delegated click handler
@@ -6572,9 +6695,6 @@ function initStudentActionListeners() {
       case 'submit-od-outcome':
         submitODOutcome();
         break;
-      case 'submit-dispute-form':
-        submitDisputeForm();
-        break;
       case 'submit-device-replacement':
         submitDeviceReplacementRequest();
         break;
@@ -6609,6 +6729,12 @@ function initStudentActionListeners() {
         break;
       case 'toggle-timetable-view':
         if (ds.mode) toggleTimetableMode(ds.mode);
+        break;
+      case 'open-student-group-od':
+        openStudentGroupODModal();
+        break;
+      case 'submit-student-group-od':
+        submitStudentGroupODDetails();
         break;
     }
   });
@@ -6670,6 +6796,9 @@ function initStudentActionListeners() {
       case 'calc-od-days':
         calculateODDays();
         break;
+      case 'add-st-god-member':
+        addStudentGroupMember(el);
+        break;
     }
   });
 
@@ -6686,6 +6815,9 @@ function initStudentActionListeners() {
         break;
       case 'validate-rep-headcount':
         validateRepHeadcount();
+        break;
+      case 'filter-st-god-members':
+        filterStudentGroupMembers(el.value);
         break;
     }
   });
@@ -6713,3 +6845,16 @@ if (document.readyState === 'loading') {
 } else {
   initStudentActionListeners();
 }
+
+// ── Account menu (shared sidebar) ── Profile is a view on this page; Log out is the same call as data-action="logout".
+if (window.MusterSidebar) {
+  window.MusterSidebar.configure({
+    profile: function () { showView('profile'); },
+    logout: function () { doLogout(); },
+    notifications: function () { toggleStudentNotifs(); }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.MusterNotifications) window.MusterNotifications.watchBell({ badgeId: 'st-nbadge' });
+});

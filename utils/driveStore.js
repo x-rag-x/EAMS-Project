@@ -99,7 +99,6 @@ async function uploadEvidenceFile({
   let driveFileId = null;
   let webViewLink = '';
   let storageProvider = 'gdrive';
-  let localPath = null;
 
   if (drive && sharedDriveId) {
     try {
@@ -155,7 +154,7 @@ async function uploadEvidenceFile({
 
   if (!driveFileId) {
     driveFileId = `doc_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
-    storageProvider = 'cloud-pending';
+    storageProvider = 'local';
     webViewLink = '';
   }
 
@@ -167,6 +166,7 @@ async function uploadEvidenceFile({
     md5Checksum,
     webViewLink,
     storageProvider,
+    source: 'upload',
     localPath: null,
     uploadedBy,
     requestId,
@@ -180,7 +180,8 @@ async function uploadEvidenceFile({
 }
 
 /**
- * Handle a pasted Google Drive link by verifying and storing metadata.
+ * Handle a pasted Google Drive link by verifying URL format and storing metadata.
+ * Never fetches private Drive files via server credentials (prevents confused-deputy download, M20).
  * @param {Object} params
  * @param {string} params.driveLink - URL pasted by user
  * @param {string} params.uploadedBy - Track ID
@@ -195,31 +196,10 @@ async function importFromDriveLink({ driveLink, uploadedBy, requestId = null, re
   }
 
   const externalFileId = match[1];
-  const drive = getGoogleDriveClient();
-
-  let originalName = 'GoogleDrive_Document';
-  let mimeType = 'application/octet-stream';
-  let size = 0;
-  let md5Checksum = crypto.createHash('md5').update(externalFileId).digest('hex');
-
-  if (drive) {
-    try {
-      const meta = await drive.files.get({
-        fileId: externalFileId,
-        fields: 'id, name, mimeType, size, md5Checksum, webViewLink',
-        supportsAllDrives: true
-      });
-
-      if (meta.data) {
-        originalName = meta.data.name || originalName;
-        mimeType = meta.data.mimeType || mimeType;
-        size = Number(meta.data.size) || 0;
-        if (meta.data.md5Checksum) md5Checksum = meta.data.md5Checksum;
-      }
-    } catch (err) {
-      throw new Error('Unable to access Google Drive file. Ensure file sharing is set to "Anyone with the link can view".');
-    }
-  }
+  const originalName = 'GoogleDrive_Document';
+  const mimeType = 'application/octet-stream';
+  const size = 0;
+  const md5Checksum = crypto.createHash('md5').update(externalFileId).digest('hex');
 
   const evidenceDoc = await M.ActivityEvidence.create({
     driveFileId: externalFileId,
@@ -229,6 +209,7 @@ async function importFromDriveLink({ driveLink, uploadedBy, requestId = null, re
     md5Checksum,
     webViewLink: driveLink,
     storageProvider: 'gdrive',
+    source: 'external_link',
     uploadedBy,
     requestId,
     requestType
@@ -238,7 +219,7 @@ async function importFromDriveLink({ driveLink, uploadedBy, requestId = null, re
 }
 
 /**
- * Retrieve file stream and metadata for permission-checked download
+ * Retrieve file stream and metadata for permission-checked download (M20: app-uploaded files only)
  * @param {string} driveFileId
  * @returns {Promise<{ stream: ReadableStream, originalName: string, mimeType: string, size: number }>}
  */
@@ -246,6 +227,11 @@ async function getFileStream(driveFileId) {
   const record = await M.ActivityEvidence.findOne({ driveFileId }).lean();
   if (!record) {
     throw new Error('File not found');
+  }
+  if (record.source === 'external_link') {
+    const err = new Error('External Drive links cannot be streamed via server credentials');
+    err.status = 403;
+    throw err;
   }
 
   const drive = getGoogleDriveClient();

@@ -11,13 +11,13 @@ const RegistrationWindowSchema = new mongoose.Schema({
     required: true,
     unique: true,
     trim: true,
-    uppercase: true
+    uppercase: true, maxlength: 64
   },
   scope: {
     type: String,
     enum: ['department', 'class'],
     required: true,
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   deptId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -40,13 +40,13 @@ const RegistrationWindowSchema = new mongoose.Schema({
     required: true
   },
   createdBy: {
-    trackId: { type: String, default: '' },
-    name: { type: String, default: '' }
+    trackId: { type: String, default: '', maxlength: 64, trim: true },
+    name: { type: String, default: '', maxlength: 120, trim: true }
   },
   note: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 2000
   },
   active: {
     type: Boolean,

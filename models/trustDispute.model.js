@@ -15,7 +15,7 @@ const TrustDisputeSchema = new mongoose.Schema({
     trim: true,
     default: function () {
       return 'DISP-' + Math.random().toString(36).substring(2, 8).toUpperCase() + Date.now().toString(36).toUpperCase();
-    }
+    }, maxlength: 64
   },
   studentId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -27,23 +27,23 @@ const TrustDisputeSchema = new mongoose.Schema({
     type: String,
     required: true,
     trim: true,
-    index: true
+    index: true, maxlength: 64
   },
-  studentName: { type: String, default: '' },
-  regNo: { type: String, default: '' },
+  studentName: { type: String, default: '', maxlength: 120, trim: true },
+  regNo: { type: String, default: '', maxlength: 64, trim: true },
   deptId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Department',
     required: true,
     index: true
   },
-  deptCode: { type: String, default: '' },
+  deptCode: { type: String, default: '', maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
   classId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Class',
     index: true
   },
-  className: { type: String, default: '' },
+  className: { type: String, default: '', maxlength: 120, trim: true },
 
   // The disputed trust event
   eventId: {
@@ -52,9 +52,9 @@ const TrustDisputeSchema = new mongoose.Schema({
     default: null,
     index: true
   },
-  eventTrackId: { type: String, default: '' },
-  eventRefKey: { type: String, default: '' },
-  eventType: { type: String, default: '' },
+  eventTrackId: { type: String, default: '', maxlength: 64, trim: true },
+  eventRefKey: { type: String, default: '', maxlength: 64, trim: true },
+  eventType: { type: String, default: '', maxlength: 64, trim: true },
   pointsDeducted: { type: Number, default: 0 },
   eventDate: { type: Date, default: null },
 
@@ -62,7 +62,7 @@ const TrustDisputeSchema = new mongoose.Schema({
   reason: {
     type: String,
     required: true,
-    trim: true
+    trim: true, maxlength: 500
   },
 
   // Lifecycle status
@@ -78,27 +78,60 @@ const TrustDisputeSchema = new mongoose.Schema({
       'WITHDRAWN'            // Student withdrew
     ],
     default: 'PENDING_TEACHER',
-    index: true
+    index: true, maxlength: 64, trim: true
   },
 
   // Frozen Evidence Snapshot
   evidenceSnapshot: {
-    attendanceSession: { type: mongoose.Schema.Types.Mixed, default: null },
-    teacherVerification: { type: mongoose.Schema.Types.Mixed, default: null },
-    deviceSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    attendanceSession: {
+      type: new mongoose.Schema({
+        sessionTrackId: { type: String, default: '', maxlength: 64, trim: true },
+        date:           { type: String, default: '', maxlength: 64, trim: true },
+        periodNumber:   { type: Number, default: null },
+        className:      { type: String, default: '', maxlength: 120, trim: true },
+        subjectName:    { type: String, default: '', maxlength: 120, trim: true }
+      }, { _id: false, strict: false }),
+      default: null
+    },
+    teacherVerification: {
+      type: new mongoose.Schema({
+        result: { type: String, default: '', maxlength: 64, trim: true },
+        by:     { type: String, default: '', maxlength: 120, trim: true },
+        at:     { type: Date, default: null }
+      }, { _id: false, strict: false }),
+      default: null
+    },
+    deviceSnapshot: {
+      type: new mongoose.Schema({
+        deviceId:     { type: String, default: '', maxlength: 64, trim: true },
+        deviceName:   { type: String, default: '', maxlength: 120, trim: true },
+        ip:           { type: String, default: '', maxlength: 64, trim: true },
+        locationRisk: { type: Number, default: null }
+      }, { _id: false, strict: false }),
+      default: null
+    },
     trustBefore: { type: Number, default: 100 },
     trustAfter: { type: Number, default: 100 },
-    riskReasons: { type: [String], default: [] },
-    originalTrustEvent: { type: mongoose.Schema.Types.Mixed, default: null },
+    riskReasons: { type: [{ type: String, maxlength: 500, trim: true }], default: [] },
+    originalTrustEvent: {
+      type: new mongoose.Schema({
+        eventId: { type: String, default: '', maxlength: 64, trim: true },
+        type:    { type: String, default: '', maxlength: 64, trim: true },
+        delta:   { type: Number, default: 0 },
+        before:  { type: Number, default: null },
+        after:   { type: Number, default: null }
+      }, { _id: false, strict: false }),
+      default: null
+    },
     frozenAt: { type: Date, default: Date.now }
   },
 
   // Teacher involved & optional 48h statement
   teacherInvolved: {
     teacherId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
-    teacherTrackId: { type: String, default: '' },
-    teacherName: { type: String, default: '' },
-    statement: { type: String, default: '' },
+    teacherTrackId: { type: String, default: '', maxlength: 64, trim: true },
+    teacherName: { type: String, default: '', maxlength: 120, trim: true },
+    statement: { type: String, default: '', maxlength: 2000, trim: true },
     submittedAt: { type: Date, default: null },
     deadline: { type: Date, default: null }
   },
@@ -106,20 +139,20 @@ const TrustDisputeSchema = new mongoose.Schema({
   // Class Advisor review
   advisorReview: {
     advisorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
-    advisorTrackId: { type: String, default: '' },
-    advisorName: { type: String, default: '' },
-    action: { type: String, enum: ['SUPPORT', 'REJECT', null], default: null },
-    note: { type: String, default: '' },
+    advisorTrackId: { type: String, default: '', maxlength: 64, trim: true },
+    advisorName: { type: String, default: '', maxlength: 120, trim: true },
+    action: { type: String, enum: ['SUPPORT', 'REJECT', null], default: null, maxlength: 64, trim: true },
+    note: { type: String, default: '', maxlength: 2000, trim: true },
     reviewedAt: { type: Date, default: null }
   },
 
   // Department Super Admin / Sudo decision
   adminDecision: {
     decidedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
-    decidedByName: { type: String, default: '' },
-    decidedByRole: { type: String, default: '' },
-    decision: { type: String, enum: ['ACCEPT', 'REJECT', null], default: null },
-    note: { type: String, default: '' },
+    decidedByName: { type: String, default: '', maxlength: 120, trim: true },
+    decidedByRole: { type: String, default: '', maxlength: 64, trim: true },
+    decision: { type: String, enum: ['ACCEPT', 'REJECT', null], default: null, maxlength: 64, trim: true },
+    note: { type: String, default: '', maxlength: 2000, trim: true },
     newTrustScoreSet: { type: Number, default: null },
     decidedAt: { type: Date, default: null }
   },

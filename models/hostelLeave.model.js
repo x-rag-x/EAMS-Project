@@ -1,24 +1,24 @@
 const mongoose = require('mongoose');
 
 const ParentCallSchema = new mongoose.Schema({
-  status: { type: String, enum: ['pending', 'consent', 'refused', 'unreachable'], default: 'pending' },
-  number: { type: String, default: '', trim: true },
+  status: { type: String, enum: ['pending', 'consent', 'refused', 'unreachable'], default: 'pending', maxlength: 64, trim: true },
+  number: { type: String, default: '', trim: true, maxlength: 64 },
   calledAt: { type: Date, default: null },
-  by: { type: String, default: null, trim: true }, // Warden trackId
-  note: { type: String, default: '', trim: true },
+  by: { type: String, default: null, trim: true, maxlength: 64 }, // Warden trackId
+  note: { type: String, default: '', trim: true, maxlength: 2000 },
 }, { _id: false });
 
 const HostelLeaveSchema = new mongoose.Schema({
-  studentTrackId: { type: String, required: true, trim: true },
+  studentTrackId: { type: String, required: true, trim: true, maxlength: 64 },
   type: {
     type: String,
     enum: ['outing', 'home', 'medical', 'od', 'emergency'],
-    required: true,
+    required: true, maxlength: 64, trim: true,
   },
   from: { type: Date, required: true },
   to: { type: Date, required: true },
-  destination: { type: String, required: true, trim: true },
-  reason: { type: String, required: true, trim: true },
+  destination: { type: String, required: true, trim: true, maxlength: 120 },
+  reason: { type: String, required: true, trim: true, maxlength: 500 },
   autoApproved: { type: Boolean, default: false },
   parentCall: { type: ParentCallSchema, default: () => ({ status: 'pending' }) },
   academicLeaveId: { type: mongoose.Schema.Types.ObjectId, ref: 'LeaveRequest', default: null },
@@ -36,11 +36,11 @@ const HostelLeaveSchema = new mongoose.Schema({
       'returned',
       'overdue',
     ],
-    default: 'pending_warden',
+    default: 'pending_warden', maxlength: 64, trim: true,
   },
-  decidedBy: { type: String, default: null, trim: true },
+  decidedBy: { type: String, default: null, trim: true, maxlength: 120 },
   decidedAt: { type: Date, default: null },
-  decisionNote: { type: String, default: '', trim: true },
+  decisionNote: { type: String, default: '', trim: true, maxlength: 2000 },
   actualOut: { type: Date, default: null },
   actualBack: { type: Date, default: null },
   isLate: { type: Boolean, default: false },

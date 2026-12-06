@@ -1,6 +1,6 @@
 /**
  * bulk.util.js
- * Utility functions for EAMS Bulk Operations Chat Interface.
+ * Utility functions for the Muster Bulk imports page.
  */
 (function (root) {
   'use strict';
@@ -191,11 +191,69 @@
   }
 
   function computeTeacherTrackId(empId) {
-    var raw = String(empId || '').replace(/[^A-Za-z0-9]/g, '');
-    return raw ? ('TRTCH' + raw) : '';
+    var clean = String(empId || '').trim().toUpperCase();
+    if (!clean) return '';
+    var match = clean.match(/^(?:TR[-_]?)?EMP[-_]?([A-Z0-9]+)$/i);
+    if (match) return 'TR-EMP-' + match[1];
+    if (clean.indexOf('TR-') === 0) return clean;
+    return 'TR-EMP-' + clean.replace(/^TR[-_]?/, '');
+  }
+
+  function plural(n, one, many) {
+    return n + ' ' + (n === 1 ? one : (many || one + 's'));
+  }
+
+  function ini(name) {
+    return String(name || '?').replace(/^Dr\.?\s+/i, '').trim().split(/\s+/).map(function (w) { return w.charAt(0); })
+      .slice(0, 2).join('').toUpperCase() || '?';
+  }
+
+  function firstName(name) {
+    return String(name || '').replace(/^Dr\.?\s+/i, '').trim().split(/\s+/)[0] || '';
+  }
+
+  var IST = { timeZone: 'Asia/Kolkata' };
+  /** "just now", "10:40", "Wed 10:40", "12 Dec 2025" */
+  function when(d) {
+    if (!d) return '';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '';
+    var diff = Date.now() - t.getTime();
+    if (diff < 60 * 1000) return 'just now';
+    var time = t.toLocaleTimeString('en-IN', Object.assign({ hour: 'numeric', minute: '2-digit' }, IST));
+    if (diff < 20 * 3600 * 1000 && new Date().toDateString() === t.toDateString()) return time;
+    if (diff < 6 * 24 * 3600 * 1000) return t.toLocaleDateString('en-IN', Object.assign({ weekday: 'short' }, IST)) + ' ' + time;
+    return t.toLocaleDateString('en-IN', Object.assign({ day: 'numeric', month: 'short', year: 'numeric' }, IST));
+  }
+
+  /** "Tue 15 Dec" */
+  function day(d) {
+    if (!d) return '';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '';
+    return t.toLocaleDateString('en-IN', Object.assign({ weekday: 'short', day: 'numeric', month: 'short' }, IST));
+  }
+
+  /** YYYY-MM-DDTHH:mm in local time, for <input type="datetime-local"> */
+  function localInput(d) {
+    var t = d ? new Date(d) : new Date();
+    var pad = function (n) { return String(n).padStart(2, '0'); };
+    return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) + 'T' + pad(t.getHours()) + ':' + pad(t.getMinutes());
+  }
+
+  /** "2026-2030" -> "2026–2030" */
+  function dash(s) {
+    return String(s || '').replace(/-/g, '–');
   }
 
   root.Bulk.util = {
+    plural: plural,
+    ini: ini,
+    firstName: firstName,
+    when: when,
+    day: day,
+    localInput: localInput,
+    dash: dash,
     esc: esc,
     escapeHtml: esc,
     formatBytes: formatBytes,

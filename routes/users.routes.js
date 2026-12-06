@@ -1,11 +1,16 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const bcrypt = require('@node-rs/bcrypt');
 const M = require('../models');
 const cfg = require('../config');
 const countService = require('../services/countService');
-const { authMiddleware, getRoleModel, requirePage, scopeFilter, assertInScope } = require('../middleware/auth');
+const { authMiddleware, getRoleModel, requirePage, scopeFilter, assertInScope, invalidateUserStatusCache } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/users.schema');
 const { logAction } = require('../utils/logAction');
 const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
@@ -13,9 +18,11 @@ const { isSudo, isSudoAdmin, isSuperAdmin, isSubAdmin, isPrincipalUser, isAdminU
 const { assertNotLastSudoAdmin } = require('../utils/adminGuards');
 const { normalizeYearRange, toBatchTrackId } = require('../utils/yearFormat');
 const { validatePassword } = require('../utils/passwordValidator');
+const { setPassword, syncPasswordUsername, terminateUserSessions } = require('../utils/passwordService');
+const { selfPasswordChangeLimiter } = require('../utils/rateLimiters');
 
 // GET /api/users - List and search users with enriched profile and login status
-router.get('/', authMiddleware, requirePage('control', 'view', { tab: 'usergrid' }), async (req, res) => {
+router.get('/', authMiddleware, requirePage('control', 'view', { tab: 'usergrid' }), validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const filter = {};
     const roleQuery = req.query.role && req.query.role !== 'all' ? sanitizeToString(req.query.role) : null;
@@ -194,14 +201,13 @@ router.get('/', authMiddleware, requirePage('control', 'view', { tab: 'usergrid'
     });
 
     // Pagination
-    const page = Math.max(1, parseInt(req.query.page || '1', 10));
+    const page = Math.max(1, parseInt(req.query.page || '1', 10) || 1);
     const limitParam = req.query.limit;
-    const limit = (limitParam === '0' || limitParam === 'all') ? enriched.length : Math.max(1, parseInt(limitParam || '50', 10));
+    const parsedLimit = (limitParam === '0' || limitParam === 'all') ? 200 : parseInt(limitParam || '50', 10);
+    const limit = Math.min(200, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : 50));
     const total = enriched.length;
-    const pages = Math.max(1, Math.ceil(total / (limit || 1)));
-    const paginated = (limitParam === '0' || limitParam === 'all')
-      ? enriched
-      : enriched.slice((page - 1) * limit, page * limit);
+    const pages = Math.max(1, Math.ceil(total / limit));
+    const paginated = enriched.slice((page - 1) * limit, page * limit);
 
     res.json({
       users: paginated,
@@ -212,9 +218,9 @@ router.get('/', authMiddleware, requirePage('control', 'view', { tab: 'usergrid'
       stats,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 function isTargetAdminTier(targetRoleDoc, targetUser) {
   const target = targetRoleDoc || targetUser;
@@ -245,7 +251,7 @@ function isTargetAdminTier(targetRoleDoc, targetUser) {
 
 // PUT /api/users/:id - Update user across shadow User and role document
 // PUT /api/users/:id - Update user across shadow User and role document
-router.put('/:id', authMiddleware, async (req, res) => {
+router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
   try {
     let user = null;
     if (mongoose.Types.ObjectId.isValid(req.params.id)) {
@@ -300,12 +306,23 @@ router.put('/:id', authMiddleware, async (req, res) => {
         roleDoc.email = String(email).trim().toLowerCase();
       }
 
-      // Self password change requires current password verification
+      // Self password change requires rate-limiting (L11) and current password verification
       if (password && String(password).trim()) {
+        let rateLimitBlocked = false;
+        await new Promise((resolve) => {
+          selfPasswordChangeLimiter(req, res, (err) => {
+            if (err) rateLimitBlocked = true;
+            resolve();
+          });
+        });
+        if (rateLimitBlocked || res.headersSent) return;
+
         if (!currentPassword) {
           return res.status(400).json({ error: 'Current password is required to change password' });
         }
-        const match = await bcrypt.compare(currentPassword, roleDoc.password);
+        const pwDoc = user.trackId ? await M.Password.findOne({ trackId: user.trackId }).lean() : null;
+        const currentHash = pwDoc?.hash || roleDoc.password;
+        const match = currentHash ? await bcrypt.compare(currentPassword, currentHash) : false;
         if (!match) return res.status(401).json({ error: 'Current password incorrect' });
 
         const secSettings = await M.Settings.findOne({ key: 'security' });
@@ -315,7 +332,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
           return res.status(400).json({ error: validation.error });
         }
 
-        const history = roleDoc.passwordHistory || [];
+        const history = (pwDoc?.passwordHistory?.length ? pwDoc.passwordHistory : roleDoc.passwordHistory) || [];
         for (const prev of history.slice(-5)) {
           const prevMatch = await bcrypt.compare(password, prev.hash);
           if (prevMatch) {
@@ -323,24 +340,13 @@ router.put('/:id', authMiddleware, async (req, res) => {
           }
         }
 
-        const hashed = await bcrypt.hash(password, cfg.BCRYPT_ROUNDS);
-        if (!roleDoc.passwordHistory) roleDoc.passwordHistory = [];
-        if (roleDoc.password) {
-          roleDoc.passwordHistory.push({ hash: roleDoc.password, changedAt: new Date() });
-          if (roleDoc.passwordHistory.length > 5) {
-            roleDoc.passwordHistory = roleDoc.passwordHistory.slice(-5);
-          }
-        }
-        roleDoc.password = hashed;
-        roleDoc.mustChangePassword = false;
+        await setPassword(roleDoc, password, {
+          mustChangePassword: false,
+          saveRoleDoc: false,
+          terminateSessions: false,
+          migratedFrom: user.role
+        });
         passwordChanged = true;
-
-        if (M.Password && user.trackId) {
-          await M.Password.updateOne(
-            { trackId: user.trackId },
-            { $set: { hash: hashed, passwordChangedAt: new Date() } }
-          ).catch(() => {});
-        }
       }
 
       await roleDoc.save();
@@ -427,10 +433,10 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
       // Sync active teachers count if status changed
       if (user.role === 'teacher' && previousStatus !== targetStatus) {
-        if ((previousStatus === 'inactive' || previousStatus === 'locked') && targetStatus === 'active') {
-          await countService.modifyCount('activeTeachers', 1).catch(() => {});
-        } else if (previousStatus === 'active' && (targetStatus === 'inactive' || targetStatus === 'locked')) {
-          await countService.modifyCount('activeTeachers', -1).catch(() => {});
+        if (previousStatus !== 'active' && targetStatus === 'active') {
+          await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
+        } else if (previousStatus === 'active' && targetStatus !== 'active') {
+          await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -1)).catch(() => {});
         }
       }
 
@@ -441,6 +447,9 @@ router.put('/:id', authMiddleware, async (req, res) => {
       if (email !== undefined) roleDoc.email = email.trim().toLowerCase();
       if (username && username.trim().toLowerCase() !== roleDoc.username) {
         roleDoc.username = username.trim().toLowerCase();
+        if (user.trackId) {
+          await syncPasswordUsername(user.trackId, roleDoc.username);
+        }
       }
       if (department !== undefined) roleDoc.department = department.trim();
       if (deptId !== undefined) roleDoc.deptId = deptId || null;
@@ -519,7 +528,8 @@ router.put('/:id', authMiddleware, async (req, res) => {
           return res.status(400).json({ error: validation.error });
         }
 
-        const history = roleDoc.passwordHistory || [];
+        const pwDoc = user.trackId ? await M.Password.findOne({ trackId: user.trackId }).lean() : null;
+        const history = (pwDoc?.passwordHistory?.length ? pwDoc.passwordHistory : roleDoc.passwordHistory) || [];
         for (const prev of history.slice(-5)) {
           const prevMatch = await bcrypt.compare(password, prev.hash);
           if (prevMatch) {
@@ -527,24 +537,13 @@ router.put('/:id', authMiddleware, async (req, res) => {
           }
         }
 
-        const hashed = await bcrypt.hash(password, cfg.BCRYPT_ROUNDS);
-        if (!roleDoc.passwordHistory) roleDoc.passwordHistory = [];
-        if (roleDoc.password) {
-          roleDoc.passwordHistory.push({ hash: roleDoc.password, changedAt: new Date() });
-          if (roleDoc.passwordHistory.length > 5) {
-            roleDoc.passwordHistory = roleDoc.passwordHistory.slice(-5);
-          }
-        }
-        roleDoc.password = hashed;
-        roleDoc.mustChangePassword = mustChangePassword !== undefined ? !!mustChangePassword : true;
+        await setPassword(roleDoc, password, {
+          mustChangePassword: mustChangePassword !== undefined ? !!mustChangePassword : true,
+          saveRoleDoc: false,
+          terminateSessions: false,
+          migratedFrom: user.role
+        });
         passwordChanged = true;
-
-        if (M.Password && user.trackId) {
-          await M.Password.updateOne(
-            { trackId: user.trackId },
-            { $set: { hash: hashed, passwordChangedAt: new Date() } }
-          ).catch(() => {});
-        }
       }
 
       await roleDoc.save();
@@ -553,28 +552,13 @@ router.put('/:id', authMiddleware, async (req, res) => {
     // Invalidate sessions on password change or deactivation
     if (passwordChanged || targetStatus !== 'active') {
       const logoutReason = targetStatus !== 'active' ? 'account_deactivated' : (isSelf ? 'password_change' : 'admin_reset');
-      if (user.trackId) {
-        await Promise.all([
-          M.LoginSession.updateMany(
-            { trackId: user.trackId, active: true },
-            { $set: { active: false, logoutAt: new Date(), logoutMethod: logoutReason } }
-          ).catch(() => {}),
-          M.LoginHistory.updateOne(
-            { trackId: user.trackId },
-            {
-              $set: {
-                'history.$[elem].active': false,
-                'history.$[elem].current': 'Logged Out',
-                'history.$[elem].logoutTime': new Date(),
-                'history.$[elem].logoutMethod': logoutReason
-              }
-            },
-            { arrayFilters: [{ 'elem.active': true }] }
-          ).catch(() => {}),
-          M.User.updateOne({ trackId: user.trackId }, { $set: { online: false } }).catch(() => {})
-        ]);
-      }
-      await M.ActiveSession.deleteMany({ userId: user._id }).catch(() => {});
+      invalidateUserStatusCache(user.trackId);
+      await terminateUserSessions(user.trackId, logoutReason, {
+        excludeSessionId: (isSelf && targetStatus === 'active') ? req.user.sessionId : null,
+        userId: user._id
+      });
+    } else if (targetStatus === 'active') {
+      invalidateUserStatusCache(user.trackId);
     }
 
     await logAction(
@@ -592,12 +576,12 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     res.json({ success: true, message: isSelf ? 'Profile updated successfully' : 'User updated successfully' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/users/:id/reset-password - Admin reset user password
-router.post('/:id/reset-password', authMiddleware, requirePage('control', 'edit', { tab: 'usergrid' }), async (req, res) => {
+router.post('/:id/reset-password', authMiddleware, requirePage('control', 'edit', { tab: 'usergrid' }), validate(S['POST /:id/reset-password']), asyncHandler(async (req, res, next) => {
   try {
     const { newPassword, requireChangeOnLogin } = req.body;
     if (!newPassword || newPassword.trim().length < 8) {
@@ -634,7 +618,8 @@ router.post('/:id/reset-password', authMiddleware, requirePage('control', 'edit'
     }
 
     // Validate against last 5 passwords
-    const history = roleDoc.passwordHistory || [];
+    const pwDoc = user.trackId ? await M.Password.findOne({ trackId: user.trackId }).lean() : null;
+    const history = (pwDoc?.passwordHistory?.length ? pwDoc.passwordHistory : roleDoc.passwordHistory) || [];
     for (const prev of history.slice(-5)) {
       const prevMatch = await bcrypt.compare(newPassword, prev.hash);
       if (prevMatch) {
@@ -642,49 +627,29 @@ router.post('/:id/reset-password', authMiddleware, requirePage('control', 'edit'
       }
     }
 
-    const hashed = await bcrypt.hash(newPassword, cfg.BCRYPT_ROUNDS);
-    if (!roleDoc.passwordHistory) roleDoc.passwordHistory = [];
-    if (roleDoc.password) {
-      roleDoc.passwordHistory.push({ hash: roleDoc.password, changedAt: new Date() });
-      if (roleDoc.passwordHistory.length > 5) roleDoc.passwordHistory = roleDoc.passwordHistory.slice(-5);
-    }
-    roleDoc.password = hashed;
-    roleDoc.mustChangePassword = requireChangeOnLogin !== false;
-    await roleDoc.save();
+    await setPassword(roleDoc, newPassword, {
+      mustChangePassword: requireChangeOnLogin !== false,
+      terminateSessions: false,
+      migratedFrom: user.role
+    });
 
     // Reset lockout state
+    const previousStatus = user.status;
     user.status = 'active';
     user.failedLogins = 0;
     user.lockedUntil = null;
     await user.save();
+    if (user.role === 'teacher' && previousStatus !== 'active') {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
+    }
+    invalidateUserStatusCache(user.trackId);
     await M.LoginHistory.updateOne(
       { trackId: user.trackId },
       { $set: { failedLogins: 0, lockedUntil: null } }
     );
 
     // Invalidate all active sessions in LoginSession and LoginHistory to force re-login
-    await Promise.all([
-      M.LoginSession.updateMany(
-        { trackId: user.trackId, active: true },
-        { $set: { active: false, logoutAt: new Date(), logoutMethod: 'admin_reset' } }
-      ).catch(() => {}),
-      M.LoginHistory.updateOne(
-        { trackId: user.trackId },
-        {
-          $set: {
-            'history.$[elem].active': false,
-            'history.$[elem].current': 'Logged Out',
-            'history.$[elem].logoutTime': new Date(),
-            'history.$[elem].logoutMethod': 'admin_reset'
-          }
-        },
-        { arrayFilters: [{ 'elem.active': true }] }
-      ).catch(() => {}),
-      M.User.updateOne({ trackId: user.trackId }, { $set: { online: false } }).catch(() => {})
-    ]);
-
-    // Invalidate active sessions to force re-login (legacy ActiveSession collection)
-    await M.ActiveSession.deleteMany({ userId: user._id }).catch(() => {});
+    await terminateUserSessions(user.trackId, 'admin_reset', { userId: user._id });
 
     await logAction(
       req.user.trackId || req.user._id,
@@ -701,20 +666,42 @@ router.post('/:id/reset-password', authMiddleware, requirePage('control', 'edit'
 
     res.json({ success: true, message: `Password reset successfully for ${user.username}.` });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/users/:id/unlock - Unlock locked user account
-router.post('/:id/unlock', authMiddleware, requirePage('control', 'edit', { tab: 'usergrid' }), async (req, res) => {
+router.post('/:id/unlock', authMiddleware, requirePage('control', 'edit', { tab: 'usergrid' }), validate(S['POST /:id/unlock']), asyncHandler(async (req, res, next) => {
   try {
     const user = await M.User.findById(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
+    const isSelf = Boolean(
+      (req.user?._id && String(req.user._id) === String(user._id)) ||
+      (req.user?.trackId && user.trackId && String(req.user.trackId).trim() === String(user.trackId).trim())
+    );
+    if (isSelf) {
+      return res.status(403).json({ error: 'Access denied: cannot unlock your own account' });
+    }
+
+    const model = getRoleModel(user.role);
+    const roleDoc = (model && user.trackId) ? await model.findOne({ trackId: user.trackId }).lean() : null;
+    const targetDept = roleDoc?.deptId || roleDoc?.department || user.department;
+    if (!assertInScope(req, targetDept)) {
+      return res.status(403).json({ error: 'Access denied: user is outside your department scope' });
+    }
+    if (isTargetAdminTier(roleDoc, user) && !canGrant(req.user, user.trackId || user._id)) {
+      return res.status(403).json({ error: 'Access denied: cannot unlock user in this tier' });
+    }
+
+    const previousStatus = user.status;
     user.status = 'active';
     user.failedLogins = 0;
     user.lockedUntil = null;
     await user.save();
+    if (user.role === 'teacher' && previousStatus !== 'active') {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
+    }
 
     if (user.trackId) {
       await M.LoginHistory.updateOne(
@@ -739,12 +726,12 @@ router.post('/:id/unlock', authMiddleware, requirePage('control', 'edit', { tab:
 
     res.json({ success: true, message: `Account for ${user.username} unlocked successfully.` });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/users/bulk-action - Batch action on multiple users
-router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab: 'usergrid' }), async (req, res) => {
+router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab: 'usergrid' }), validate(S['POST /bulk-action']), asyncHandler(async (req, res, next) => {
   try {
     const { userIds, action } = req.body;
     if (!Array.isArray(userIds) || userIds.length === 0) {
@@ -756,8 +743,51 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
       return res.status(400).json({ error: `Invalid action. Must be one of: ${validActions.join(', ')}` });
     }
 
+    if (action === 'delete') {
+      const deleteGuard = requirePage('control', 'delete', { tab: 'usergrid' });
+      let guardError = null;
+      await new Promise((resolve) => {
+        deleteGuard(req, res, (err) => {
+          if (err) guardError = err;
+          resolve();
+        });
+      });
+      if (guardError) return res.status(500).json({ error: guardError.message });
+      if (res.headersSent) return;
+    }
+
     const users = await M.User.find({ _id: { $in: userIds } });
     const trackIds = users.map(u => u.trackId).filter(Boolean);
+
+    // Refuse acting on yourself
+    const hitsSelf = users.some(u =>
+      (req.user?._id && String(req.user._id) === String(u._id)) ||
+      (req.user?.trackId && u.trackId && String(req.user.trackId).trim() === String(u.trackId).trim())
+    );
+    if (hitsSelf) {
+      return res.status(403).json({ error: 'Access denied: cannot include your own account in a bulk action' });
+    }
+
+    // Scope and tier checks for EVERY target
+    const teacherTIds = users.filter(u => u.role === 'teacher' && u.trackId).map(u => u.trackId);
+    const studentTIds = users.filter(u => u.role === 'student' && u.trackId).map(u => u.trackId);
+    const [bulkTeachers, bulkStudents] = await Promise.all([
+      teacherTIds.length ? M.Teacher.find({ trackId: { $in: teacherTIds } }).lean() : [],
+      studentTIds.length ? M.Student.find({ trackId: { $in: studentTIds } }).lean() : []
+    ]);
+    const bulkTMap = new Map(bulkTeachers.map(t => [t.trackId, t]));
+    const bulkSMap = new Map(bulkStudents.map(s => [s.trackId, s]));
+
+    for (const u of users) {
+      const rDoc = u.role === 'teacher' ? bulkTMap.get(u.trackId) : (u.role === 'student' ? bulkSMap.get(u.trackId) : null);
+      const targetDept = rDoc?.deptId || rDoc?.department || u.department;
+      if (!assertInScope(req, targetDept)) {
+        return res.status(403).json({ error: `Access denied: user '${u.username}' is outside your department scope` });
+      }
+      if (isTargetAdminTier(rDoc, u) && !canGrant(req.user, u.trackId || u._id)) {
+        return res.status(403).json({ error: `Access denied: cannot perform '${action}' on user '${u.username}' in this tier` });
+      }
+    }
 
     if (action === 'deactivate' || action === 'delete') {
       const targetIds = [
@@ -774,18 +804,20 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
     let affectedCount = 0;
 
     if (action === 'activate') {
-      const teacherCount = users.filter(u => u.role === 'teacher' && u.status === 'inactive').length;
+      const teacherCount = users.filter(u => u.role === 'teacher' && u.status !== 'active').length;
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'active', failedLogins: 0, lockedUntil: null } });
+      trackIds.forEach(invalidateUserStatusCache);
       if (trackIds.length) {
         await M.LoginHistory.updateMany({ trackId: { $in: trackIds } }, { $set: { failedLogins: 0, lockedUntil: null } });
       }
       if (teacherCount > 0) {
-        await countService.modifyCount('activeTeachers', teacherCount).catch(() => {});
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', teacherCount)).catch(() => {});
       }
       affectedCount = users.length;
     } else if (action === 'deactivate') {
-      const teacherCount = users.filter(u => u.role === 'teacher' && u.status !== 'inactive').length;
+      const teacherCount = users.filter(u => u.role === 'teacher' && u.status === 'active').length;
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'inactive', online: false } });
+      trackIds.forEach(invalidateUserStatusCache);
       if (trackIds.length) {
         await Promise.all([
           M.LoginSession.updateMany(
@@ -808,19 +840,22 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
       }
       await M.ActiveSession.deleteMany({ userId: { $in: userIds } }).catch(() => {});
       if (teacherCount > 0) {
-        await countService.modifyCount('activeTeachers', -teacherCount).catch(() => {});
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -teacherCount)).catch(() => {});
       }
       affectedCount = users.length;
     } else if (action === 'unlock') {
+      const teacherCount = users.filter(u => u.role === 'teacher' && u.status !== 'active').length;
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'active', failedLogins: 0, lockedUntil: null } });
       if (trackIds.length) {
         await M.LoginHistory.updateMany({ trackId: { $in: trackIds } }, { $set: { failedLogins: 0, lockedUntil: null } });
       }
+      if (teacherCount > 0) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', teacherCount)).catch(() => {});
+      }
       affectedCount = users.length;
     } else if (action === 'delete') {
       const teacherUsers = users.filter(u => u.role === 'teacher');
-      const teacherCount = teacherUsers.length;
-      const activeTeacherCount = teacherUsers.filter(u => u.status !== 'inactive').length;
+      const activeTeacherCount = teacherUsers.filter(u => u.status === 'active').length;
 
       // Soft-delete with UndoLog snapshot
       for (const u of users) {
@@ -838,6 +873,7 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
       }
 
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'inactive', online: false } });
+      trackIds.forEach(invalidateUserStatusCache);
       if (trackIds.length) {
         await Promise.all([
           M.LoginSession.updateMany(
@@ -860,11 +896,8 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
       }
       await M.ActiveSession.deleteMany({ userId: { $in: userIds } }).catch(() => {});
 
-      if (teacherCount > 0) {
-        await countService.modifyCount('teachers', -teacherCount).catch(() => {});
-        if (activeTeacherCount > 0) {
-          await countService.modifyCount('activeTeachers', -activeTeacherCount).catch(() => {});
-        }
+      if (activeTeacherCount > 0) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -activeTeacherCount)).catch(() => {});
       }
       affectedCount = users.length;
     }
@@ -884,23 +917,39 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
 
     res.json({ success: true, message: `Successfully performed '${action}' on ${affectedCount} user(s).`, affectedCount });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // DELETE /api/users/:id - Safe deactivate or delete user with undo log
-router.delete('/:id', authMiddleware, requirePage('control', 'delete', { tab: 'usergrid' }), async (req, res) => {
+router.delete('/:id', authMiddleware, requirePage('control', 'delete', { tab: 'usergrid' }), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
   try {
     const user = await M.User.findById(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const isSelf = Boolean(
+      (req.user?._id && String(req.user._id) === String(user._id)) ||
+      (req.user?.trackId && user.trackId && String(req.user.trackId).trim() === String(user.trackId).trim())
+    );
+    if (isSelf) {
+      return res.status(403).json({ error: 'Access denied: cannot delete or deactivate your own account' });
+    }
+
+    const model = getRoleModel(user.role);
+    const roleDoc = (model && user.trackId) ? await model.findOne({ trackId: user.trackId }).lean() : null;
+
+    const targetDept = roleDoc?.deptId || roleDoc?.department || user.department;
+    if (!assertInScope(req, targetDept)) {
+      return res.status(403).json({ error: 'Access denied: user is outside your department scope' });
+    }
+    if (isTargetAdminTier(roleDoc, user) && !canGrant(req.user, user.trackId || user._id)) {
+      return res.status(403).json({ error: 'Access denied: cannot delete user in this tier' });
+    }
 
     const check = await assertNotLastSudoAdmin(user.trackId || user.username || user._id);
     if (!check.allowed) {
       return res.status(403).json({ error: check.error });
     }
-
-    const model = getRoleModel(user.role);
-    const roleDoc = (model && user.trackId) ? await model.findOne({ trackId: user.trackId }).lean() : null;
 
     // Capture snapshot for undo log recovery
     await M.UndoLog.create({
@@ -913,11 +962,16 @@ router.delete('/:id', authMiddleware, requirePage('control', 'delete', { tab: 'u
     }).catch(() => {});
 
     const isPermanent = req.query.permanent === 'true' || req.query.permanent === true || req.body?.permanent === true;
+    const wasActive = user.status === 'active';
+    let deletedRoleCount = 0;
 
     if (isPermanent) {
       await M.User.deleteOne({ _id: user._id });
       if (model && user.trackId) {
-        await model.deleteOne({ trackId: user.trackId }).catch(() => {});
+        const delRoleRes = await model.deleteOne({ trackId: user.trackId }).catch(() => null);
+        deletedRoleCount = delRoleRes && typeof delRoleRes.deletedCount === 'number'
+          ? delRoleRes.deletedCount
+          : (delRoleRes ? 1 : 0);
       }
     } else {
       user.status = 'inactive';
@@ -926,34 +980,22 @@ router.delete('/:id', authMiddleware, requirePage('control', 'delete', { tab: 'u
     }
 
     if (user.role === 'teacher') {
-      await countService.modifyCount('activeTeachers', -1).catch(() => {});
-      if (isPermanent) {
-        await countService.modifyCount('teachers', -1).catch(() => {});
+      if (wasActive) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -1)).catch(() => {});
       }
+      if (isPermanent && deletedRoleCount > 0) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('teachers', -deletedRoleCount)).catch(() => {});
+      }
+    } else if (user.role === 'student' && isPermanent && deletedRoleCount > 0) {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('students', -deletedRoleCount)).catch(() => {});
     }
 
     if (user.trackId) {
-      await Promise.all([
-        M.LoginSession.updateMany(
-          { trackId: user.trackId, active: true },
-          { $set: { active: false, logoutAt: new Date(), logoutMethod: 'admin_reset' } }
-        ).catch(() => {}),
-        M.LoginHistory.updateOne(
-          { trackId: user.trackId },
-          {
-            $set: {
-              'history.$[elem].active': false,
-              'history.$[elem].current': 'Logged Out',
-              'history.$[elem].logoutTime': new Date(),
-              'history.$[elem].logoutMethod': 'admin_reset'
-            }
-          },
-          { arrayFilters: [{ 'elem.active': true }] }
-        ).catch(() => {})
-      ]);
+      invalidateUserStatusCache(user.trackId);
+      await terminateUserSessions(user.trackId, 'account_deactivated', { userId: user._id });
+    } else {
+      await M.ActiveSession.deleteMany({ userId: user._id }).catch(() => {});
     }
-
-    await M.ActiveSession.deleteMany({ userId: user._id }).catch(() => {});
 
     await logAction(
       req.user.trackId || req.user._id,
@@ -974,8 +1016,8 @@ router.delete('/:id', authMiddleware, requirePage('control', 'delete', { tab: 'u
       message: isPermanent ? `User ${user.username} permanently deleted.` : `User ${user.username} deactivated successfully.`
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

@@ -94,7 +94,7 @@ Muster has a new face. The sign-in page becomes an open register, the icons and 
   </tr>
   <tr>
     <td><b>Admin cards</b></td>
-    <td>Teacher cards with role colours for HOD, Super Admin and Sudo Admin. Department cards with coverage bars and the HOD in the footer. Executive Roles split into Programme and Supporting lanes.</td>
+    <td>Teacher cards with role colours for HOD, Super Admin and Sudo Admin. Department cards with coverage bars and the HOD in the footer. Executive Roles split into Programme and Service lanes.</td>
     <td>2.5.2</td>
   </tr>
   <tr>

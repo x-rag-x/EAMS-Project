@@ -4,37 +4,37 @@ const ActingRoleSchema = new mongoose.Schema({
   role: {
     type: String,
     enum: ['advisor', 'hod'],
-    required: true
+    required: true, maxlength: 64, trim: true
   },
   key: {
     type: String,
-    required: true // classId for advisor, deptCode for HOD
+    required: true, maxlength: 64, trim: true // classId for advisor, deptCode for HOD
   },
   holderTrackId: {
     type: String,
     required: true,
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   appointedBy: {
     type: String,
-    required: true
+    required: true, maxlength: 120, trim: true
   },
   from: {
     type: String,
-    required: true // YYYY-MM-DD (IST)
+    required: true, maxlength: 64, trim: true // YYYY-MM-DD (IST)
   },
   to: {
     type: String,
-    required: true // YYYY-MM-DD (IST)
+    required: true, maxlength: 64, trim: true // YYYY-MM-DD (IST)
   },
   sourceLeaveId: {
     type: String,
-    default: null
+    default: null, maxlength: 64, trim: true
   },
   status: {
     type: String,
     enum: ['pending', 'active', 'ended', 'cancelled'],
-    default: 'pending'
+    default: 'pending', maxlength: 64, trim: true
   }
 }, { timestamps: true });
 

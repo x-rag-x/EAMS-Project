@@ -20,22 +20,30 @@ async function assertNotLastSudoAdmin(targetIdentifiers) {
 
   if (targets.length === 0) return { allowed: true };
 
-  // Find all active teachers who are Sudo Admins
+  // Find all teachers who are Sudo Admins (supports both object and legacy array pageRights shapes)
   const candidates = await M.Teacher.find({
-    'specials.option': 'isAdmin',
-    pageRights: {
-      $elemMatch: {
-        page: '*',
-        accessRole: 'sudoAdmin',
-        scope: 'institution',
-        enabled: { $ne: false }
+    $or: [
+      { 'pageRights.accessRole': 'sudoAdmin' },
+      {
+        'specials.option': 'isAdmin',
+        pageRights: {
+          $elemMatch: {
+            page: '*',
+            accessRole: 'sudoAdmin',
+            scope: 'institution',
+            enabled: { $ne: false }
+          }
+        }
       }
-    }
+    ]
   }).select('_id trackId username specials pageRights').lean();
 
   const sudoCandidates = candidates.filter(isSudoAdmin);
   if (sudoCandidates.length === 0) {
-    return { allowed: true };
+    return {
+      allowed: false,
+      error: 'Action rejected: No active Sudo Administrators found in the system.'
+    };
   }
 
   const usernames = sudoCandidates.map(c => c.username).filter(Boolean);

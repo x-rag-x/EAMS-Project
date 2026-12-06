@@ -1,16 +1,25 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
 const { authMiddleware, requirePage, assertInScope, scopeFilter } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/export.schema');
 const { controllerAuth } = require('../middleware/hodAuth');
 const { isSudo, isSudoAdmin } = require('../utils/access');
 const { sanitizeToString, sanitizeToObjectId } = require('../utils/sanitizeQuery');
 const { getSetting } = require('../utils/settingsCache');
 const { criticalDeleteLimiter } = require('../utils/rateLimiters');
 const { computeStudentAttendance } = require('../utils/attendanceCalculator');
+const { percentageOf } = require('../services/students/attendance');
 const { logAction } = require('../utils/logAction');
 const { todayInInstitutionTz, getStartOfInstitutionDaySync } = require('../utils/institutionTime');
+const { checkModuleGuard, checkExportPortalGuard } = require('../middleware/portalGuard');
+
+router.use(authMiddleware, checkExportPortalGuard, checkModuleGuard('modelExportSheet', 'Export Sheet'));
 
 
 // Helper to escape CSV fields and neutralize formula injection (CWE-1236)
@@ -95,7 +104,7 @@ function getExportPermissions(reqOrUser) {
 }
 
 // GET /api/export/dashboard - Dashboard stats and recent exports
-router.get('/dashboard', authMiddleware, async (req, res) => {
+router.get('/dashboard', authMiddleware, validate(S['GET /dashboard']), asyncHandler(async (req, res, next) => {
   try {
     const userId = req.user._id;
     const role = req.user.role;
@@ -140,12 +149,12 @@ router.get('/dashboard', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Export dashboard error:', err);
-    res.status(500).json({ error: 'Failed to load dashboard', details: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/export/templates - List saved templates
-router.get('/templates', authMiddleware, async (req, res) => {
+router.get('/templates', authMiddleware, validate(S['GET /templates']), asyncHandler(async (req, res, next) => {
   try {
     const templates = await M.ExportTemplate
       .find({ userId: req.user._id })
@@ -155,12 +164,12 @@ router.get('/templates', authMiddleware, async (req, res) => {
     res.json({ ok: true, data: { templates } });
   } catch (err) {
     console.error('Export templates list error:', err);
-    res.status(500).json({ error: 'Failed to load templates', details: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/export/templates - Save template
-router.post('/templates', authMiddleware, async (req, res) => {
+router.post('/templates', authMiddleware, validate(S['POST /templates']), asyncHandler(async (req, res, next) => {
   try {
     const { templateName, reportType, config } = req.body;
 
@@ -199,12 +208,12 @@ router.post('/templates', authMiddleware, async (req, res) => {
     res.json({ ok: true, message: 'Template saved successfully', data: { template } });
   } catch (err) {
     console.error('Export template save error:', err);
-    res.status(500).json({ error: 'Failed to save template', details: err.message });
+    return next(err);
   }
-});
+}));
 
 // DELETE /api/export/templates/:id - Delete template
-router.delete('/templates/:id', authMiddleware, criticalDeleteLimiter, async (req, res) => {
+router.delete('/templates/:id', authMiddleware, validate(S['DELETE /templates/:id']), criticalDeleteLimiter, asyncHandler(async (req, res, next) => {
   try {
     const templateId = sanitizeToObjectId(req.params.id);
     if (!templateId) {
@@ -236,12 +245,12 @@ router.delete('/templates/:id', authMiddleware, criticalDeleteLimiter, async (re
     res.json({ ok: true, message: 'Template deleted successfully' });
   } catch (err) {
     console.error('Export template delete error:', err);
-    res.status(500).json({ error: 'Failed to delete template', details: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/export/history - Export history with pagination
-router.get('/history', authMiddleware, requirePage('export', 'view', { tab: 'history' }), async (req, res) => {
+router.get('/history', authMiddleware, validate(S['GET /history']), requirePage('export', 'view', { tab: 'history' }), asyncHandler(async (req, res, next) => {
   try {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
@@ -273,12 +282,12 @@ router.get('/history', authMiddleware, requirePage('export', 'view', { tab: 'his
     });
   } catch (err) {
     console.error('Export history error:', err);
-    res.status(500).json({ error: 'Failed to load history', details: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/export/preview - Preview export counts
-router.post('/preview', authMiddleware, async (req, res) => {
+router.post('/preview', authMiddleware, validate(S['POST /preview']), asyncHandler(async (req, res, next) => {
   try {
     const { reportType, config } = req.body;
 
@@ -294,14 +303,17 @@ router.post('/preview', authMiddleware, async (req, res) => {
       filters: config.filters || {}
     };
 
-    // Department scope enforcement
-    if (config.filters && config.filters.departmentId) {
-      if (!assertInScope(req, config.filters.departmentId, 'export')) {
+    // Department scope enforcement (unify departmentId and deptId; L10)
+    const reqDeptIdPreview = config.filters && (config.filters.departmentId || config.filters.deptId);
+    if (reqDeptIdPreview) {
+      if (!assertInScope(req, reqDeptIdPreview, 'export')) {
         return res.status(403).json({ error: 'Forbidden: department outside allowed scope' });
       }
+      if (!config.filters.departmentId) config.filters.departmentId = reqDeptIdPreview;
     } else if (!perms.canExportAll && perms.departmentId) {
       if (!config.filters) config.filters = {};
       config.filters.departmentId = perms.departmentId;
+      config.filters.deptId = perms.departmentId;
     }
 
     // Build filter based on report type and permissions
@@ -317,7 +329,8 @@ router.post('/preview', authMiddleware, async (req, res) => {
 
     // Apply additional filters
     if (config.filters) {
-      if (config.filters.departmentId) filter.deptId = sanitizeToString(config.filters.departmentId);
+      const fDept = config.filters.departmentId || config.filters.deptId;
+      if (fDept) filter.deptId = sanitizeToString(fDept);
       if (config.filters.year) filter.year = parseInt(config.filters.year, 10);
       if (config.filters.section) filter.section = sanitizeToString(config.filters.section);
     }
@@ -338,12 +351,12 @@ router.post('/preview', authMiddleware, async (req, res) => {
     res.json({ ok: true, data: { preview } });
   } catch (err) {
     console.error('Export preview error:', err);
-    res.status(500).json({ error: 'Failed to generate preview', details: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/export/student/complete - Complete student report
-router.post('/student/complete', authMiddleware, async (req, res) => {
+router.post('/student/complete', authMiddleware, validate(S['POST /student/complete']), asyncHandler(async (req, res, next) => {
   try {
     const { studentId, dateRange, format } = req.body;
 
@@ -416,12 +429,12 @@ router.post('/student/complete', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Student complete export error:', err);
-    res.status(500).json({ error: 'Failed to generate export', details: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/export/class/defaulters - Low attendance report
-router.post('/class/defaulters', authMiddleware, async (req, res) => {
+router.post('/class/defaulters', authMiddleware, validate(S['POST /class/defaulters']), asyncHandler(async (req, res, next) => {
   try {
     let { threshold, filters, format } = req.body;
 
@@ -431,13 +444,16 @@ router.post('/class/defaulters', authMiddleware, async (req, res) => {
       return res.status(403).json({ error: 'Insufficient permissions to export class reports' });
     }
 
-    if (filters && filters.departmentId) {
-      if (!assertInScope(req, filters.departmentId, 'export')) {
+    const reqDeptIdDef = filters && (filters.departmentId || filters.deptId);
+    if (reqDeptIdDef) {
+      if (!assertInScope(req, reqDeptIdDef, 'export')) {
         return res.status(403).json({ error: 'Forbidden: department outside allowed scope' });
       }
+      if (!filters.departmentId) filters.departmentId = reqDeptIdDef;
     } else if (!perms.canExportAll && perms.departmentId) {
       if (!filters) filters = {};
       filters.departmentId = perms.departmentId;
+      filters.deptId = perms.departmentId;
     }
 
     const thresholdValue = threshold || 75;
@@ -445,7 +461,8 @@ router.post('/class/defaulters', authMiddleware, async (req, res) => {
     // Build filter
     const filter = {};
     if (filters) {
-      if (filters.departmentId) filter.deptId = sanitizeToString(filters.departmentId);
+      const fDept = filters.departmentId || filters.deptId;
+      if (fDept) filter.deptId = sanitizeToString(fDept);
       if (filters.year) filter.year = parseInt(filters.year, 10);
       if (filters.section) filter.section = sanitizeToString(filters.section);
     }
@@ -509,12 +526,12 @@ router.post('/class/defaulters', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Defaulters export error:', err);
-    res.status(500).json({ error: 'Failed to generate export', details: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/export/generate - Universal export generator endpoint
-router.post('/generate', authMiddleware, async (req, res) => {
+router.post('/generate', authMiddleware, validate(S['POST /generate']), asyncHandler(async (req, res, next) => {
   try {
     let { reportType, format, dateRange, filters, studentId, threshold } = req.body;
     if (!reportType) {
@@ -526,14 +543,18 @@ router.post('/generate', authMiddleware, async (req, res) => {
       return res.status(403).json({ error: 'Insufficient permissions for export' });
     }
 
-    // Department scope enforcement
-    if (filters && filters.departmentId) {
-      if (!assertInScope(req, filters.departmentId, 'export')) {
+    // Department scope enforcement (unify departmentId and deptId; L10)
+    const reqDeptIdGen = filters && (filters.departmentId || filters.deptId);
+    if (reqDeptIdGen) {
+      if (!assertInScope(req, reqDeptIdGen, 'export')) {
         return res.status(403).json({ error: 'Forbidden: department outside allowed scope' });
       }
+      if (!filters.departmentId) filters.departmentId = reqDeptIdGen;
+      if (!filters.deptId) filters.deptId = reqDeptIdGen;
     } else if (!perms.canExportAll && perms.departmentId) {
       if (!filters) filters = {};
       filters.departmentId = perms.departmentId;
+      filters.deptId = perms.departmentId;
     }
 
     const reqScope = req.query.scope || req.headers['x-export-scope'] || req.body.scope;
@@ -548,7 +569,8 @@ router.post('/generate', authMiddleware, async (req, res) => {
     // Build query filter
     const query = {};
     if (filters) {
-      if (filters.departmentId) query.deptId = sanitizeToString(filters.departmentId);
+      const fDept = filters.departmentId || filters.deptId;
+      if (fDept) query.deptId = sanitizeToString(fDept);
       if (filters.year) query.year = parseInt(filters.year, 10);
       if (filters.section) query.section = sanitizeToString(filters.section);
     }
@@ -615,12 +637,12 @@ router.post('/generate', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Universal export generate error:', err);
-    res.status(500).json({ error: 'Failed to generate export', details: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/export/download/:trackId - Download generated export document
-router.get('/download/:trackId', authMiddleware, async (req, res) => {
+router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trackId']), asyncHandler(async (req, res, next) => {
   try {
     const trackId = req.params.trackId;
     const history = await M.ExportHistory.findOne({
@@ -653,7 +675,8 @@ router.get('/download/:trackId', authMiddleware, async (req, res) => {
     const dateRange = savedConfig.dateRange || {};
     const threshold = Number(savedConfig.options?.threshold) || 75;
 
-    if (filters.deptId) studentFilter.deptId = filters.deptId;
+    const effectiveDept = filters.deptId || filters.departmentId;
+    if (effectiveDept) studentFilter.deptId = effectiveDept;
     if (filters.classId) studentFilter.classId = filters.classId;
     if (filters.year) studentFilter.year = filters.year;
     if (filters.section) studentFilter.section = filters.section;
@@ -703,16 +726,24 @@ router.get('/download/:trackId', authMiddleware, async (req, res) => {
             totalHeld = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
             totalAttended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
           }
-          const pct = att && att.overallPercentage !== undefined
-            ? att.overallPercentage
-            : (s.attendancePercentage !== undefined ? s.attendancePercentage : (totalHeld > 0 ? Math.round((totalAttended / totalHeld) * 100) : 100));
-          const status = pct >= 75 ? 'Eligible' : 'Shortage';
-          csvContent += `${escapeCsv(s.registerNo || '')},${escapeCsv(s.fullName || '')},${escapeCsv(s.deptName || s.department || '')},${escapeCsv(s.year || '')},${escapeCsv(s.section || '')},${totalHeld},${totalAttended},${pct}%,${escapeCsv(status)}\n`;
+          const pct = percentageOf(att);
+          const status = pct === null ? 'No data' : pct >= 75 ? 'Eligible' : 'Shortage';
+          csvContent += `${escapeCsv(s.registerNo || '')},${escapeCsv(s.fullName || '')},${escapeCsv(s.deptName || s.department || '')},${escapeCsv(s.year || '')},${escapeCsv(s.section || '')},${totalHeld},${totalAttended},${pct === null ? '—' : pct + '%'},${escapeCsv(status)}\n`;
         });
       } else {
         csvContent = 'Index,Date,Class,Period,Subject,Faculty,Present,Absent,Total Students,Attendance %\n';
         const attQuery = {};
         if (filters.classId) attQuery.classId = filters.classId;
+        else if (studentFilter.deptId) {
+          const deptClasses = await M.Class.find({ deptId: studentFilter.deptId }).select('_id trackId classTrackId name').lean();
+          const classKeys = [];
+          (deptClasses || []).forEach(c => {
+            classKeys.push(String(c._id));
+            if (c.trackId) classKeys.push(c.trackId);
+            if (c.classTrackId) classKeys.push(c.classTrackId);
+          });
+          attQuery.classId = { $in: classKeys.length ? classKeys : ['__none__'] };
+        }
         if (dateRange?.startDate && dateRange?.endDate) {
           attQuery.date = { $gte: new Date(dateRange.startDate), $lte: new Date(dateRange.endDate) };
         }
@@ -725,7 +756,7 @@ router.get('/download/:trackId', authMiddleware, async (req, res) => {
             const pres = (p.records || []).filter(r => r.status === 'P').length;
             const abs = Math.max(0, total - pres);
             const pct = total > 0 ? Math.round((pres / total) * 100) : 0;
-            csvContent += `${idx + 1},"${dateStr}","${escapeCsv(sess.className || sess.classId || '')}","P${p.periodNumber || 1}","${escapeCsv(p.subjectName || '')}","${escapeCsv(p.markedBy || '')}",${pres},${abs},${total},${pct}%\n`;
+            csvContent += `${idx + 1},${escapeCsv(dateStr)},${escapeCsv(sess.className || sess.classId || '')},${escapeCsv('P' + (p.periodNumber || 1))},${escapeCsv(p.subjectName || '')},${escapeCsv(p.markedBy || '')},${pres},${abs},${total},${pct}%\n`;
           });
         }
       }
@@ -755,17 +786,15 @@ router.get('/download/:trackId', authMiddleware, async (req, res) => {
             totalHeld = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
             totalAttended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
           }
-          const pct = att && att.overallPercentage !== undefined
-            ? att.overallPercentage
-            : (s.attendancePercentage !== undefined ? s.attendancePercentage : (totalHeld > 0 ? Math.round((totalAttended / totalHeld) * 100) : 100));
-          const isEligible = pct >= threshold;
+          const pct = percentageOf(att);
+          const isEligible = pct === null || pct >= threshold;
           htmlRows += `<tr>
             <td>${idx + 1}</td>
             <td>${escapeHtml(s.registerNo || s.trackId || String(s._id))}</td>
             <td>${escapeHtml(s.fullName || '')}</td>
             <td>${escapeHtml(s.deptName || s.department || 'General')} (${escapeHtml(s.year || '')} Year)</td>
-            <td>${pct}% (${totalAttended}/${totalHeld})</td>
-            <td><span class="badge ${isEligible ? 'badge-ok' : 'badge-warn'}">${isEligible ? 'Eligible' : 'Shortage'}</span></td>
+            <td>${pct === null ? '—' : pct + '%'} (${totalAttended}/${totalHeld})</td>
+            <td><span class="badge ${isEligible ? 'badge-ok' : 'badge-warn'}">${pct === null ? 'No data' : isEligible ? 'Eligible' : 'Shortage'}</span></td>
           </tr>`;
         });
       }
@@ -833,25 +862,50 @@ router.get('/download/:trackId', authMiddleware, async (req, res) => {
 </html>
       `;
 
-      const filename = `EAMS_${reportType}_${history.exportTrackId}_${timestamp}.html`;
+      const filename = `Muster_${reportType}_${history.exportTrackId}_${timestamp}.html`;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       return res.send(htmlDoc);
     }
   } catch (err) {
     console.error('Download export error:', err);
-    res.status(500).json({ error: 'Failed to download export file', details: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/export/filter-options - Get filter options for dropdowns
-router.get('/filter-options', authMiddleware, async (req, res) => {
+router.get('/filter-options', authMiddleware, validate(S['GET /filter-options']), asyncHandler(async (req, res, next) => {
   try {
     const perms = getExportPermissions(req);
 
+    if (req.user?.role === 'student' || (!perms.canExportAll && !perms.canExportDepartment && !perms.canExportOwnClasses)) {
+      return res.status(403).json({ error: 'Insufficient permissions to view export filter options' });
+    }
+
     let departmentFilter = {};
-    if (perms.canExportDepartment && perms.departmentId) {
-      departmentFilter._id = perms.departmentId;
+    let subjectFilter = {};
+    let studentFilter = {};
+
+    if (perms.canExportDepartment) {
+      if (!perms.departmentId) {
+        return res.status(403).json({ error: 'Department scope required for export filters' });
+      }
+      departmentFilter = { _id: perms.departmentId };
+      subjectFilter = { deptId: perms.departmentId };
+      studentFilter = { deptId: perms.departmentId };
+    } else if (!perms.canExportAll && perms.canExportOwnClasses) {
+      const classIds = Array.isArray(perms.classIds) ? perms.classIds.filter(Boolean) : [];
+      if (!classIds.length) {
+        return res.json({
+          ok: true,
+          data: { departments: [], years: [], sections: [], subjects: [], students: [] }
+        });
+      }
+      const advisorClasses = await M.Class.find({ _id: { $in: classIds } }).select('deptId').lean();
+      const deptIds = [...new Set(advisorClasses.map(c => c.deptId).filter(Boolean))];
+      departmentFilter = deptIds.length ? { _id: { $in: deptIds } } : { _id: { $in: [] } };
+      subjectFilter = deptIds.length ? { deptId: { $in: deptIds } } : { _id: { $in: [] } };
+      studentFilter = { classId: { $in: classIds } };
     }
 
     const rawDepts = await M.Department.find(departmentFilter)
@@ -870,12 +924,6 @@ router.get('/filter-options', authMiddleware, async (req, res) => {
     const years = academicSettings?.years || [1, 2, 3, 4];
     const sections = academicSettings?.sections || ['A', 'B', 'C'];
 
-    // Get subjects based on permissions
-    let subjectFilter = {};
-    if (perms.canExportDepartment && perms.departmentId) {
-      subjectFilter.deptId = perms.departmentId;
-    }
-
     const rawSubjects = await M.Subject.find(subjectFilter)
       .select('name code shortName type')
       .sort({ name: 1 })
@@ -889,8 +937,8 @@ router.get('/filter-options', authMiddleware, async (req, res) => {
       label: `${s.name} (${s.shortName || s.code})`
     }));
 
-    // Get students list for modal selection
-    const rawStudents = await M.Student.find(departmentFilter)
+    // Get students list for modal selection within authorized scope
+    const rawStudents = await M.Student.find(studentFilter)
       .select('fullName registerNo classId')
       .sort({ fullName: 1 })
       .limit(150)
@@ -915,9 +963,9 @@ router.get('/filter-options', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Filter options error:', err);
-    res.status(500).json({ error: 'Failed to load filter options', details: err.message });
+    return next(err);
   }
-});
+}));
 
 router.escapeCsv = escapeCsv;
 module.exports = router;

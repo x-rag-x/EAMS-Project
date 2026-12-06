@@ -11,6 +11,7 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
+const { sendNotice } = require('./notify/legacy');
 const { logAction } = require('../utils/logAction');
 
 let _schedulerInterval = null;
@@ -69,7 +70,7 @@ async function runNightlyGrantExpiryJob() {
             try {
               if (M.Notification) {
                 const dateStr = new Date(g.validTo).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-                await M.Notification.create({
+                await sendNotice('acc.role_expiring', {
                   type: 'info',
                   from: 'System Authority',
                   fromRole: 'system',
@@ -79,7 +80,7 @@ async function runNightlyGrantExpiryJob() {
                   message: `Sub-Admin Grant Expiring Soon: Your delegated access for "${g.page}" ends on ${dateStr}. Contact your administrator if an extension is required.`,
                   priority: 'High',
                   status: 'Pending'
-                });
+                }, { reason: 'own_access' });
               }
             } catch (notifErr) {
               console.warn('[expiry reminder notification warn]:', notifErr.message);

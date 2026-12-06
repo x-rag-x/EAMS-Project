@@ -49,37 +49,7 @@ function esc(str) {
     .replace(/'/g, '&#39;');
 }
 
-function getToken() {
-  if (typeof SESSION !== 'undefined' && SESSION && SESSION.token) return SESSION.token;
-  return sessionStorage.getItem('eams_token') || sessionStorage.getItem('token') || '';
-
-
-
-
-}
-
-function ah() {
-  const token = getToken();
-  return {
-    'Content-Type': 'application/json',
-    'Authorization': token ? `Bearer ${token}` : ''
-  };
-}
-
-async function api(url, options = {}) {
-  const res = await fetch(url, {
-    ...options,
-    headers: { ...ah(), ...(options.headers || {}) }
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401) {
-      console.warn('[Muster Auth]: Session invalid or token expired (401).');
-    }
-    throw new Error(data.error || 'Server error (' + res.status + ')');
-  }
-  return data;
-}
+// Core session.js and api.js provide getToken() and api() with session activity, 401/403/503 handling, and error formatting.
 
 // ── ZERO ALERT MODAL POPUP ENGINE ──
 function customAlert(message, title = 'Notification') {
@@ -88,7 +58,10 @@ function customAlert(message, title = 'Notification') {
   const msgEl = document.getElementById('alert-modal-msg');
   if (titleEl) titleEl.textContent = title;
   if (msgEl) msgEl.textContent = message;
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function customConfirm(message, title = 'Confirm Action', onConfirm) {
@@ -101,12 +74,18 @@ function customConfirm(message, title = 'Confirm Action', onConfirm) {
     else msgEl.textContent = message;
   }
   pendingConfirmCallback = onConfirm;
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function executeConfirmCallback() {
   const modal = document.getElementById('modal-confirm');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   if (typeof pendingConfirmCallback === 'function') {
     const cb = pendingConfirmCallback;
     pendingConfirmCallback = null;
@@ -130,9 +109,9 @@ function switchMainTab(tab) {
 
   // Sync ?tab in URL query
   if (window.history && window.history.replaceState) {
-    const url = new URL(window.location);
+    const url = window.MusterRoute.legacyUrl();
     url.searchParams.set('tab', tab);
-    window.history.replaceState({}, '', url.toString());
+    window.MusterRouter.legacy(url); // URL plan 7e-7f: a tab change is a new history entry
   }
 
   // Update sidebar buttons
@@ -149,12 +128,40 @@ function switchMainTab(tab) {
   if (tab === 'maintenance') {
     renderMaintenanceTable();
   } else if (tab === 'boards') {
+    applyRoomsSettingsLock(window._pubSettings);
     renderBoardsTable();
   } else if (tab === 'audit') {
     renderAuditLogsTable();
   } else {
     renderCurrentExplorerLevel();
   }
+}
+
+function applyRoomsSettingsLock(pub) {
+  if (!pub || !pub.models || !window.MusterFeatureLock) return;
+  var boardsOff = pub.models.modelSmartBoards === false;
+  var boardsBtn = document.getElementById('tab-btn-boards');
+  var boardsView = document.getElementById('tab-view-boards');
+  window.MusterFeatureLock.setTabLocked(boardsBtn, boardsOff, 'Smart Boards module switched off in Settings (models.modelSmartBoards)');
+  if (boardsView) {
+    if (boardsOff) {
+      window.MusterFeatureLock.renderDisabledBanner(boardsView, {
+        bannerId: 'rooms-boards-lock',
+        title: 'Smart Boards Module is Locked',
+        message: 'Smart Board pairing, telemetry, and remote screen control are turned off in System Settings:',
+        disabledSettings: [{ key: 'models.modelSmartBoards', label: 'Smart Boards (models.modelSmartBoards)' }]
+      });
+    } else {
+      window.MusterFeatureLock.clearDisabledBanner(boardsView, 'rooms-boards-lock');
+    }
+    window.MusterFeatureLock.lockFormControls(boardsView, boardsOff);
+  }
+}
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('muster:settings-updated', function (e) {
+    if (e && e.detail && e.detail.pub) applyRoomsSettingsLock(e.detail.pub);
+  });
 }
 
 // ── Data Initialization ──
@@ -177,7 +184,7 @@ async function loadAllData() {
     populateFilterDropdowns();
 
     // Check URL parameters for direct deep-link navigation
-    const urlParams = new URLSearchParams(window.location.search);
+    const urlParams = window.MusterRoute.legacyParams();
     const qUnitId = urlParams.get('unitId') || urlParams.get('roomId');
     const qBlockId = urlParams.get('blockId');
     const qFloorNum = urlParams.get('floorNum');
@@ -204,6 +211,9 @@ async function loadAllData() {
     }
 
     renderCurrentExplorerLevel();
+    if (CURRENT_MAIN_TAB === 'boards') renderBoardsTable();
+    else if (CURRENT_MAIN_TAB === 'maintenance') renderMaintenanceTable();
+    else if (CURRENT_MAIN_TAB === 'audit') renderAuditLogsTable();
   } catch (err) {
     console.error('Failed to load facility data:', err);
     notify('Failed to load campus facilities: ' + err.message, 'error');
@@ -1033,9 +1043,10 @@ function renderUnitDetail(unitId) {
         </div>
         <div class="uis-item">
           <div class="uis-item-label">Board Actions</div>
-          <div class="uis-item-val" style="display:flex;gap:6px;margin-top:6px;">
-            <button class="btn-pri btn-xs" onclick="openLinkBoardModal('${room._id}')">${assignedBoard ? 'Re-link Board' : 'Link Board'}</button>
-            ${assignedBoard ? `<button class="btn-out btn-xs" onclick="openBoardLogsModal('${assignedBoard._id}')">View Logs</button>` : ''}
+          <div class="uis-item-val board-actions-wrap">
+            <button type="button" class="btn-pri btn-xs" id="btn-unit-link-board">${assignedBoard ? 'Re-link Board' : 'Link Board'}</button>
+            ${assignedBoard ? `<button type="button" class="btn-out btn-xs" id="btn-unit-board-logs">View Logs</button>` : ''}
+            ${assignedBoard ? `<button type="button" class="btn-out btn-xs text-danger" id="btn-unit-remove-board"><re-icon icon="trash2" size="12"></re-icon> Remove Board</button>` : ''}
           </div>
         </div>
       </div>
@@ -1082,7 +1093,7 @@ function renderUnitDetail(unitId) {
         </div>
         <div style="font-size:11px;color:var(--tmu);display:flex;align-items:center;gap:6px;margin-top:2px;">
           <re-icon icon="info" size="13"></re-icon>
-          <span>Use these credentials on the sign-in screen (<a href="index.html" target="_blank" style="color:var(--gD);font-weight:600;text-decoration:underline;">index.html</a>) or the physical classroom kiosk display to log into this board.</span>
+          <span>Use these credentials on the sign-in screen (<a href="/signin" target="_blank" style="color:var(--gD);font-weight:600;text-decoration:underline;">/signin</a>) or the physical classroom kiosk display to log into this board.</span>
         </div>
       </div>` : ''}
     </div>` : ''}`;
@@ -1168,6 +1179,19 @@ function renderUnitDetail(unitId) {
   }
 
   container.innerHTML = html;
+
+  const linkBtn = document.getElementById('btn-unit-link-board');
+  if (linkBtn) {
+    linkBtn.addEventListener('click', () => openLinkBoardModal(room._id));
+  }
+  const logsBtn = document.getElementById('btn-unit-board-logs');
+  if (logsBtn && assignedBoard) {
+    logsBtn.addEventListener('click', () => openBoardLogsModal(assignedBoard._id));
+  }
+  const removeBoardBtn = document.getElementById('btn-unit-remove-board');
+  if (removeBoardBtn && assignedBoard) {
+    removeBoardBtn.addEventListener('click', () => openRemoveBoardModal(assignedBoard._id, room._id));
+  }
 }
 
 // ── BLOCK CRUD OPERATIONS (MODAL POPUP, ZERO ALERT) ──
@@ -1197,6 +1221,7 @@ function openAddBlockModal() {
   if (modal) {
     const modalBox = modal.querySelector('.modal');
     if (modalBox) modalBox.scrollTop = 0;
+    modal.style.display = 'flex';
     modal.classList.add('open');
   }
 }
@@ -1232,6 +1257,7 @@ function openEditBlockModal(blockId) {
   if (modal) {
     const modalBox = modal.querySelector('.modal');
     if (modalBox) modalBox.scrollTop = 0;
+    modal.style.display = 'flex';
     modal.classList.add('open');
   }
 }
@@ -1365,7 +1391,10 @@ function openAddFloorModal() {
   document.getElementById('floor-input-label').value = `Floor ${nextFloorNum}`;
 
   const modal = document.getElementById('modal-floor');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 async function saveFloorForm() {
@@ -1478,7 +1507,10 @@ function openAddUnitModal(targetBlockId = null, targetFloorNum = null, targetCat
   updateUnitMapPreviewLink('', '');
 
   const modal = document.getElementById('modal-unit');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function openEditUnitModal(unitId) {
@@ -1531,7 +1563,10 @@ function openEditUnitModal(unitId) {
   updateUnitMapPreviewLink(room.latitude, room.longitude);
 
   const modal = document.getElementById('modal-unit');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function updateUnitMapPreviewLink(lat, lng) {
@@ -1755,7 +1790,7 @@ function openLinkBoardModal(roomId) {
   }
 
   const modal = document.getElementById('modal-link-board');
-  if (modal) modal.classList.add('open');
+  if (modal) openModal(modal);
 }
 
 async function submitLinkBoard() {
@@ -1805,6 +1840,149 @@ async function submitLinkBoard() {
   }
 }
 
+// ── REMOVE / UNLINK SMART BOARD MODAL ──
+function openRemoveBoardModal(boardId, roomId = '') {
+  const board = ALL_BOARDS.find(b => String(b._id) === String(boardId));
+  if (!board) {
+    notify('Smart board record not found.', 'warn');
+    return;
+  }
+
+  const resolvedRoomId = roomId || (board.roomId?._id || board.roomId) || '';
+  const room = resolvedRoomId ? ALL_ROOMS.find(r => String(r._id) === String(resolvedRoomId)) : null;
+  const isLinked = Boolean(board.roomId || resolvedRoomId);
+
+  const idInp = document.getElementById('remove-board-id');
+  const roomIdInp = document.getElementById('remove-board-room-id');
+  const targetInfoEl = document.getElementById('remove-board-target-info');
+  const devLblEl = document.getElementById('remove-board-device-label');
+  const roomLblEl = document.getElementById('remove-board-room-label');
+  const reasonInp = document.getElementById('remove-board-reason');
+  const unlinkOpt = document.getElementById('remove-board-opt-unlink');
+  const unlinkRadio = document.getElementById('remove-board-mode-unlink');
+  const deleteRadio = document.getElementById('remove-board-mode-delete');
+
+  if (idInp) idInp.value = board._id;
+  if (roomIdInp) roomIdInp.value = resolvedRoomId;
+  if (devLblEl) devLblEl.textContent = `${board.boardName || 'Smart Board'} (${board.deviceId || '—'})`;
+  if (roomLblEl) {
+    roomLblEl.textContent = room
+      ? `${room.hallNo}${room.name ? ' — ' + room.name : ''}`
+      : (isLinked ? 'Assigned Room' : 'Unassigned');
+  }
+  if (targetInfoEl) {
+    targetInfoEl.textContent = room
+      ? `Target Facility: ${room.hallNo} (${room.name || 'Room'})`
+      : `Device: ${board.deviceId || board.boardName}`;
+  }
+  if (reasonInp) reasonInp.value = '';
+
+  if (unlinkRadio && deleteRadio && unlinkOpt) {
+    if (isLinked) {
+      unlinkRadio.disabled = false;
+      unlinkOpt.classList.remove('disabled');
+      unlinkRadio.checked = true;
+      deleteRadio.checked = false;
+    } else {
+      unlinkRadio.disabled = true;
+      unlinkOpt.classList.add('disabled');
+      unlinkRadio.checked = false;
+      deleteRadio.checked = true;
+    }
+  }
+
+  syncRemoveBoardModalState();
+  openModal('modal-remove-board');
+}
+
+function syncRemoveBoardModalState() {
+  const unlinkOpt = document.getElementById('remove-board-opt-unlink');
+  const deleteOpt = document.getElementById('remove-board-opt-delete');
+  const deleteRadio = document.getElementById('remove-board-mode-delete');
+  const warnBox = document.getElementById('remove-board-warn');
+  const confirmBtn = document.getElementById('btn-confirm-remove-board');
+
+  const isDelete = Boolean(deleteRadio && deleteRadio.checked);
+  if (unlinkOpt) unlinkOpt.classList.toggle('active', !isDelete && !unlinkOpt.classList.contains('disabled'));
+  if (deleteOpt) deleteOpt.classList.toggle('active', isDelete);
+  if (warnBox) warnBox.style.display = isDelete ? 'flex' : 'none';
+  if (confirmBtn && !confirmBtn.classList.contains('btn-loading')) {
+    confirmBtn.innerHTML = isDelete
+      ? '<re-icon icon="trash2" size="14"></re-icon> Delete Board Permanently'
+      : '<re-icon icon="trash2" size="14"></re-icon> Remove from Room';
+  }
+}
+
+async function submitRemoveBoard() {
+  const btn = document.getElementById('btn-confirm-remove-board');
+  if (btn && (btn.disabled || btn.classList.contains('btn-loading'))) return;
+
+  const boardId = document.getElementById('remove-board-id')?.value;
+  const roomId = document.getElementById('remove-board-room-id')?.value;
+  const reason = (document.getElementById('remove-board-reason')?.value || '').trim();
+  const isDelete = Boolean(document.getElementById('remove-board-mode-delete')?.checked);
+
+  if (!boardId) {
+    customAlert('No smart board selected for removal.', 'Validation Error');
+    return;
+  }
+
+  const originalHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add('btn-loading');
+    btn.innerHTML = `<span class="btn-spinner"></span> ${isDelete ? 'Deleting...' : 'Removing...'}`;
+  }
+
+  try {
+    let res;
+    if (isDelete) {
+      res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ reason })
+      });
+    } else {
+      try {
+        res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}/unlink`, {
+          method: 'POST',
+          body: JSON.stringify({ reason })
+        });
+      } catch (unlinkErr) {
+        if (unlinkErr && /API route not found/i.test(unlinkErr.message || '')) {
+          res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ roomId: null, reason })
+          });
+        } else {
+          throw unlinkErr;
+        }
+      }
+    }
+
+    notify(
+      res.message || (isDelete ? 'Smart Board deleted permanently' : 'Smart Board removed from room'),
+      'success'
+    );
+    closeModal('modal-remove-board');
+    await loadAllData();
+    if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId && (!roomId || String(EXPLORER_STATE.unitId) === String(roomId))) {
+      renderUnitDetail(EXPLORER_STATE.unitId);
+    }
+    if (CURRENT_MAIN_TAB === 'boards') {
+      renderBoardsTable();
+    }
+  } catch (err) {
+    customAlert('Failed to remove smart board: ' + err.message, 'Server Error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove('btn-loading');
+      btn.innerHTML = originalHtml;
+      syncRemoveBoardModalState();
+    }
+  }
+}
+
 
 
 // ── SPECIAL HALL PRE-BOOKING POPUP (ZERO ALERT) ──
@@ -1822,7 +2000,10 @@ function openPreBookModal(roomId) {
   document.getElementById('prebook-input-notes').value = '';
 
   const modal = document.getElementById('modal-prebook-hall');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 async function submitPreBookHall() {
@@ -1936,9 +2117,12 @@ function renderBoardsTable() {
         <td><code>${esc(b.currentIp || '192.168.10.15')}</code></td>
         <td><span class="badge ${statusBadgeClass}">${esc(b.status)}</span></td>
         <td>
-          <button class="btn-out btn-xs" onclick="openBoardLogsModal('${b._id}')">Logs</button>
-          <button class="${toggleBtnClass} btn-xs" onclick="toggleBoardStatus('${b._id}', '${nextStatus}')">${toggleBtnText}</button>
-          <button class="btn-pri btn-xs" onclick="location.href='board.html?device=${encodeURIComponent(b.deviceId)}'" ${!isActive ? 'disabled title="Board is disabled"' : ''}>Open Kiosk</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn-out btn-xs" onclick="openBoardLogsModal('${esc(b._id)}')">Logs</button>
+            <button type="button" class="${toggleBtnClass} btn-xs" onclick="toggleBoardStatus('${esc(b._id)}', '${nextStatus}')">${toggleBtnText}</button>
+            <button type="button" class="btn-pri btn-xs" onclick="location.href='/board?device=${encodeURIComponent(b.deviceId)}'" ${!isActive ? 'disabled title="Board is disabled"' : ''}>Open Kiosk</button>
+            <button type="button" class="btn-out btn-xs text-danger" onclick="openRemoveBoardModal('${esc(b._id)}', '${esc(room?._id || '')}')"><re-icon icon="trash2" size="12"></re-icon> Remove</button>
+          </div>
         </td>
       </tr>`;
   }).join('');
@@ -1946,7 +2130,7 @@ function renderBoardsTable() {
 
 async function loadInitialData() {
   await loadAllData();
-  if (typeof CURRENT_TAB !== 'undefined' && CURRENT_TAB === 'boards' && typeof renderBoardsTable === 'function') {
+  if (CURRENT_MAIN_TAB === 'boards' && typeof renderBoardsTable === 'function') {
     renderBoardsTable();
   }
 }
@@ -1996,26 +2180,7 @@ async function renderAuditLogsTable() {
 
 // ── SIDEBAR TOGGLE & USER PROFILE ──
 function toggleAdminSidebar() {
-  const sidebar = document.querySelector('#app-shell .sb') || document.getElementById('sidebar');
-  const mainContent = document.querySelector('.mc') || document.getElementById('mc');
-  const toggleButton = document.getElementById('sbtoggle');
-  const overlay = document.getElementById('sb-overlay');
-  const isMobile = window.innerWidth <= 768;
-
-  if (!sidebar) return;
-
-  if (isMobile) {
-    const isOpen = sidebar.classList.toggle('sb-mobile-open');
-    if (overlay) overlay.classList.toggle('visible', isOpen);
-    if (toggleButton) toggleButton.innerHTML = isOpen ? '<re-icon icon="x"></re-icon>' : '<re-icon icon="menu"></re-icon>';
-  } else {
-    const isHidden = sidebar.classList.toggle('sb-hidden');
-    if (mainContent) mainContent.classList.toggle('sb-expanded', isHidden);
-    if (toggleButton) {
-      toggleButton.classList.toggle('closed', isHidden);
-      toggleButton.innerHTML = isHidden ? '<re-icon icon="menu"></re-icon>' : '<re-icon icon="x"></re-icon>';
-    }
-  }
+  if (window.MusterSidebar) window.MusterSidebar.toggle();
 }
 window.toggleAdminSidebar = toggleAdminSidebar;
 
@@ -2035,16 +2200,6 @@ function initUserProfile() {
   if (nameEl) nameEl.textContent = displayName;
   if (roleEl) roleEl.textContent = roleName;
 
-  const backBtn = document.getElementById('admin-hub-back-btn');
-  if (backBtn) {
-    if (!isAdm) {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Timetable';
-      backBtn.onclick = () => { location.href = 'timetable.html?tab=dashboard'; };
-    } else {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Hub';
-      backBtn.onclick = () => { location.href = 'selector.html'; };
-    }
-  }
 }
 
 function exportFacilityReport() {
@@ -2072,7 +2227,7 @@ function exportFacilityReport() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `EAMS-Campus-Facilities-${todayIST()}.csv`;
+  a.download = `Muster-Campus-Facilities-${todayIST()}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -2345,7 +2500,10 @@ function openBoardLogsModal(boardId) {
   }
 
   const modal = document.getElementById('modal-board-logs');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 window.openBoardLogsModal = openBoardLogsModal;
 
@@ -2561,6 +2719,7 @@ function openRegisterBoardModal(boardId = null) {
     }
   }
 
+  modal.style.display = 'flex';
   modal.classList.add('open');
 }
 
@@ -2792,8 +2951,30 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
-  const urlTab = new URLSearchParams(window.location.search).get('tab');
-  if (urlTab && ['explorer', 'maintenance', 'boards', 'audit'].includes(urlTab.toLowerCase())) {
+  const closeRemoveBtn = document.getElementById('btn-close-remove-board');
+  if (closeRemoveBtn) {
+    closeRemoveBtn.addEventListener('click', () => closeModal('modal-remove-board'));
+  }
+  const cancelRemoveBtn = document.getElementById('btn-cancel-remove-board');
+  if (cancelRemoveBtn) {
+    cancelRemoveBtn.addEventListener('click', () => closeModal('modal-remove-board'));
+  }
+  const confirmRemoveBtn = document.getElementById('btn-confirm-remove-board');
+  if (confirmRemoveBtn) {
+    confirmRemoveBtn.addEventListener('click', submitRemoveBoard);
+  }
+  const unlinkModeRadio = document.getElementById('remove-board-mode-unlink');
+  if (unlinkModeRadio) {
+    unlinkModeRadio.addEventListener('change', syncRemoveBoardModalState);
+  }
+  const deleteModeRadio = document.getElementById('remove-board-mode-delete');
+  if (deleteModeRadio) {
+    deleteModeRadio.addEventListener('change', syncRemoveBoardModalState);
+  }
+  const urlTab = window.MusterRoute.legacyParams().get('tab');
+  if (window.PageRoutes) {
+    window.PageRoutes.start(); // URL plan 7f: /rooms/boards
+  } else if (urlTab && ['explorer', 'maintenance', 'boards', 'audit'].includes(urlTab.toLowerCase())) {
     switchMainTab(urlTab.toLowerCase());
   }
   loadAllData();
@@ -2801,6 +2982,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // Expose functions globally for HTML onclick handlers
 window.openRegisterBoardModal = openRegisterBoardModal;
+window.openRemoveBoardModal = openRemoveBoardModal;
 window.autoGenerateDeviceId = autoGenerateDeviceId;
 window.onRegisterBoardNameInput = onRegisterBoardNameInput;
 window.onRegisterBoardBuildingChange = onRegisterBoardBuildingChange;

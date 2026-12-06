@@ -136,9 +136,12 @@ var pendingLeaveAction = null; // { type: 'approve'|'reject', ids: [] }
     var shell = document.getElementById('app-shell');
     if (shell) shell.classList.add('vis');
 
-    // Initial Load - URL Hash Routing & Role-Aware Default Landing
+    // Initial Load: the address picks the page and tab (/hod/attendance/daily; old #attendance/daily links are
+    // rewritten by the router). controller.routes.js applies the role-aware default for a bare /hod.
     var initialHash = window.location.hash ? window.location.hash.replace(/^#\/?/, '') : '';
-    if (initialHash) {
+    if (window.ControllerRoutes) {
+      window.ControllerRoutes.start();
+    } else if (initialHash) {
       var parts = initialHash.split('/');
       nav(parts[0], parts[1]);
     } else {
@@ -300,7 +303,10 @@ function fetchControllerInit() {
       if (!r.ok) {
         if (r.status === 403) {
           showToast('Access denied: HOD or Principal credentials required.');
-          window.location.replace('selector.html');
+          var fallbackUrl = (window.Guard && typeof window.Guard.resolveSafeRedirectUrl === 'function')
+            ? window.Guard.resolveSafeRedirectUrl('/home')
+            : '/teacher';
+          window.location.replace(fallbackUrl);
           return null;
         }
       }
@@ -389,9 +395,13 @@ function hydrateControllerHeader(ctx) {
     }
   }
 
+  window.controllerCtx = ctx;
   var authorTag = document.getElementById('broadcast-author-tag');
   if (authorTag) {
     authorTag.textContent = ctx.role === 'principal' ? 'Principal Directive' : ('HOD · ' + (ctx.deptCode || 'Department'));
+  }
+  if (typeof syncControllerBroadcastTypeUI === 'function') {
+    syncControllerBroadcastTypeUI();
   }
 }
 
@@ -437,10 +447,7 @@ function nav(pageId, tabId) {
   });
 
   // Close mobile sidebar
-  var sb = document.getElementById('sidebar');
-  var backdrop = document.getElementById('sb-backdrop');
-  if (sb) sb.classList.remove('open');
-  if (backdrop) backdrop.classList.remove('open');
+  if (window.MusterSidebar) window.MusterSidebar.closeDrawer();
 
   // Activate tab if page has tabs
   var activeTab = tabId || _activeTabs[pageId] || null;
@@ -449,15 +456,8 @@ function nav(pageId, tabId) {
     activatePageTab(pageId, activeTab);
   }
 
-  // Update URL hash safely without triggering infinite hashchange loops
-  var targetHash = activeTab ? (pageId + '/' + activeTab) : pageId;
-  if (window.location.hash !== '#' + targetHash) {
-    try {
-      history.replaceState(null, '', '#' + targetHash);
-    } catch (_) {
-      window.location.hash = targetHash;
-    }
-  }
+  // URL plan 7c: the address follows the page and tab (/hod/attendance/daily); a new page is a new history entry
+  if (window.MusterRouter) window.MusterRouter.go({ legacyTab: pageId, legacySub: activeTab });
 
   loadSectionData(pageId, activeTab);
 }
@@ -484,8 +484,10 @@ function activatePageTab(pageId, tabId) {
   var panels = parent.querySelectorAll('.ctrl-tab-panel');
   panels.forEach(function (p) {
     var match = (p.id === 'tab-' + pageId + '-' + tabId) ||
+                (p.id === 'tab-tt-' + tabId) ||
                 (p.id === 'tab-' + tabId) ||
                 (p.id === 'pg-' + tabId) ||
+                (p.id === 'pg-tt-' + tabId) ||
                 (p.id === tabId);
     if (match) {
       p.classList.add('act');
@@ -512,11 +514,12 @@ window.addEventListener('hashchange', function () {
 });
 
 function toggleSidebar() {
-  var sb = document.getElementById('sidebar');
-  var backdrop = document.getElementById('sb-backdrop');
-  if (sb) sb.classList.toggle('open');
-  if (backdrop) backdrop.classList.toggle('open');
+  if (window.MusterSidebar) window.MusterSidebar.toggle();
 }
+
+// Account menu (shared sidebar): Profile is a view on this page. Registered here, not at the end of the
+// file, so an error further down cannot leave the menu pointing at another page.
+if (window.MusterSidebar) window.MusterSidebar.configure({ profile: function () { nav('profile'); } });
 
 function loadSectionData(pageId, tabId) {
   if (LEGACY_PAGE_MAP[pageId]) {
@@ -540,7 +543,7 @@ function loadSectionData(pageId, tabId) {
       break;
     case 'timetable':
       if (tabId === 'verify') {
-        loadCtrlTimetableVerificationPage();
+        updateCtrlTtVerificationBadge();
       } else if (tabId === 'calendar') {
         loadAcademicCalendar();
       } else {
@@ -591,7 +594,7 @@ function loadSectionData(pageId, tabId) {
       }
       break;
     case 'profile':
-      loadProfileData();
+      if (window.MusterProfile) window.MusterProfile.show('profile-content');
       break;
   }
 }
@@ -821,7 +824,7 @@ function loadStaffCompliance() {
           '<div style="display:flex;flex-wrap:wrap;gap:8px;">' +
             gaps.map(function (g) {
               return '<span class="badge" style="background:#fef2f2;color:#dc2626;border:1px solid #fecaca;font-size:11.5px;padding:3px 8px;border-radius:6px;">' +
-                escapeHtml(g.className + (g.section ? (' ' + g.section) : '')) + (g.deptName ? (' (' + g.deptName + ')') : '') +
+                escapeHtml(g.className + (g.section ? (' ' + g.section) : '')) + (g.deptName ? (' (' + escapeHtml(g.deptName) + ')') : '') +
               '</span>';
             }).join('') +
           '</div>';
@@ -1364,7 +1367,10 @@ function openSubstituteModal(sessionId, teacherName, periodInfo) {
   if (list) list.innerHTML = '<div style="padding:20px;text-align:center;color:#94a3b8;font-size:12px;"><div class="spin" style="margin:0 auto 10px;"></div>Searching available faculty…</div>';
 
   var modal = document.getElementById('substitute-picker-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/controller/free-teachers?_t=' + Date.now(), {
@@ -1441,7 +1447,10 @@ function confirmAssignSubstituteFromRadio(trackId) {
 
 function closeSubstituteModal() {
   var modal = document.getElementById('substitute-picker-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   _currentSessionActionId = null;
 }
 
@@ -1454,12 +1463,18 @@ function openCancelSessionModal(sessionId, period, className) {
   var reason = document.getElementById('cancel-session-reason');
   if (reason) reason.value = '';
   var modal = document.getElementById('cancel-session-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeCancelSessionModal() {
   var modal = document.getElementById('cancel-session-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   _currentSessionActionId = null;
 }
 
@@ -1493,12 +1508,18 @@ function openMoveRoomModal(sessionId, currentRoom) {
   var input = document.getElementById('move-room-name');
   if (input) input.value = currentRoom || '';
   var modal = document.getElementById('move-room-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeMoveRoomModal() {
   var modal = document.getElementById('move-room-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   _currentSessionActionId = null;
 }
 
@@ -1533,12 +1554,18 @@ function openSessionNoteModal(sessionId) {
   var text = document.getElementById('session-note-text');
   if (text) text.value = '';
   var modal = document.getElementById('session-note-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeSessionNoteModal() {
   var modal = document.getElementById('session-note-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   _currentSessionActionId = null;
 }
 
@@ -1570,7 +1597,10 @@ function confirmSaveSessionNote() {
 // Student record & warning letter
 function openStudentRecordModal(trackId) {
   var modal = document.getElementById('student-record-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/controller/students/' + trackId + '/record', {
@@ -1637,7 +1667,10 @@ function openStudentRecordModal(trackId) {
 
 function closeStudentRecordModal() {
   var modal = document.getElementById('student-record-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   _currentStudentRecord = null;
 }
 
@@ -1645,7 +1678,7 @@ function generateWarningLetterFromCurrent() {
   if (!_currentStudentRecord) return;
   var st = _currentStudentRecord.student || {};
   var wlRef = document.getElementById('wl-ref-no');
-  if (wlRef) wlRef.textContent = 'EAMS/WL/' + new Date().getFullYear() + '/' + (st.registerNo || '001');
+  if (wlRef) wlRef.textContent = 'MUSTER/WL/' + new Date().getFullYear() + '/' + (st.registerNo || '001');
   var wlDate = document.getElementById('wl-date');
   if (wlDate) wlDate.textContent = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   var wlParent = document.getElementById('wl-parent-name');
@@ -1654,12 +1687,18 @@ function generateWarningLetterFromCurrent() {
   if (wlDetails) wlDetails.textContent = 'Roll No: ' + (st.rollNo || '—') + ' · Register No: ' + (st.registerNo || '—') + ' · Class: ' + (st.className || '—');
 
   var modal = document.getElementById('warning-letter-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeWarningLetterModal() {
   var modal = document.getElementById('warning-letter-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
 }
 
 function printWarningLetter() {
@@ -1990,7 +2029,10 @@ function handleBulkLeaveAction(action) {
     submitBtn.textContent = action === 'approve' ? 'Confirm Approval' : 'Confirm Rejection';
     submitBtn.className = action === 'approve' ? 'btn btn-pri' : 'btn btn-danger';
   }
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function openSingleLeaveAction(action, id) {
@@ -2017,12 +2059,18 @@ function openSingleLeaveAction(action, id) {
     submitBtn.textContent = action === 'approve' ? 'Confirm Approval' : 'Confirm Rejection';
     submitBtn.className = action === 'approve' ? 'btn btn-pri' : 'btn btn-danger';
   }
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeLeaveActionModal() {
   var modal = document.getElementById('leave-action-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   pendingLeaveAction = null;
   var remarks = document.getElementById('leave-action-remarks');
   if (remarks) remarks.value = '';
@@ -2486,12 +2534,18 @@ function openMeetDefaultersModal() {
   if (countEl) countEl.textContent = checked.length;
 
   var modal = document.getElementById('meet-modal');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeMeetDefaultersModal() {
   var modal = document.getElementById('meet-modal');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
   var note = document.getElementById('meet-custom-note');
   if (note) note.value = '';
 }
@@ -2815,11 +2869,41 @@ function exportReportToCsv() {
 }
 
 // ── BROADCAST HUB
+function syncControllerBroadcastTypeUI() {
+  var cat = document.getElementById('bc-category')?.value || 'announcement';
+  var endsWrap = document.getElementById('ctrl-bc-ends-wrap');
+  var emgWrap = document.getElementById('ctrl-bc-emergency-wrap');
+  var emgChk = document.getElementById('bc-emergency');
+  var isPrincipal = Boolean(
+    window.controllerCtx?.role === 'principal' ||
+    window.Guard?.access?.flags?.isPrincipal ||
+    window.Guard?.access?.flags?.isSudo
+  );
+  if (endsWrap) endsWrap.style.display = cat === 'reminder' ? 'block' : 'none';
+  if (emgWrap) emgWrap.style.display = (cat === 'alert' && isPrincipal) ? 'block' : 'none';
+  if (emgChk && !(cat === 'alert' && isPrincipal)) emgChk.checked = false;
+}
+
 function handleSendBroadcast(e) {
   e.preventDefault();
   var msg = document.getElementById('bc-msg')?.value || '';
+  var category = document.getElementById('bc-category')?.value || 'announcement';
+  var statusTier = document.getElementById('bc-status')?.value || '';
+  var emergency = Boolean(category === 'alert' && document.getElementById('bc-emergency')?.checked);
+  var endsAtRaw = document.getElementById('bc-ends-at')?.value || '';
+  var endsAt = endsAtRaw ? new Date(endsAtRaw).toISOString() : null;
   var level = document.getElementById('bc-level')?.value || 'info';
   var target = document.getElementById('bc-target')?.value || 'all';
+
+  var payload = {
+    message: msg,
+    category: category,
+    level: level,
+    emergency: emergency,
+    targetRoles: target === 'all' ? ['all'] : [target]
+  };
+  if (statusTier) payload.statusTier = statusTier;
+  if (endsAt && category === 'reminder') payload.endsAt = endsAt;
 
   var token = getToken();
   fetch('/api/controller/broadcast', {
@@ -2828,11 +2912,7 @@ function handleSendBroadcast(e) {
       'Content-Type': 'application/json',
       'Authorization': 'Bearer ' + token
     },
-    body: JSON.stringify({
-      message: msg,
-      level: level,
-      targetRoles: target === 'all' ? ['all'] : [target]
-    })
+    body: JSON.stringify(payload)
   })
     .then(function (r) { return r.json(); })
     .then(function (res) {
@@ -2840,7 +2920,7 @@ function handleSendBroadcast(e) {
         showToast('Error: ' + res.error);
         return;
       }
-      showToast('<re-icon icon="bullhorn"></re-icon> Broadcast announcement dispatched successfully!');
+      showToast('<re-icon icon="bullhorn"></re-icon> Broadcast announcement dispatched to ' + (res.sentCount || 0) + ' recipient(s)!');
       var msgBox = document.getElementById('bc-msg');
       if (msgBox) msgBox.value = '';
       loadBroadcastHistory();
@@ -2870,15 +2950,23 @@ function loadBroadcastHistory() {
         var dateStr = b.dispatchedAt ? new Date(b.dispatchedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
         var tagBadge = b.tag === 'principal'
           ? '<span class="chip chip-blue">Principal</span>'
-          : '<span class="chip chip-yellow">HOD</span>';
+          : (b.tag === 'coordinator' ? '<span class="chip chip-green">TT Coord</span>' : '<span class="chip chip-yellow">HOD</span>');
+        var isEmg = Boolean(b.emergency && b.category === 'alert');
+        var bMeta = (typeof MusterBroadcast !== 'undefined')
+          ? MusterBroadcast.getMeta(b.category, b.level, isEmg)
+          : { key: b.category || 'announcement', badge: isEmg ? 'EMERGENCY' : 'ANNOUNCEMENT', icon: isEmg ? 'siren' : 'bullhorn', defaultStatus: 'normal' };
+        var stTier = b.statusTier || bMeta.defaultStatus || 'normal';
+        var catBadge = '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(bMeta.key) + '" data-bc-emergency="' + (isEmg ? 'true' : 'false') + '"><re-icon icon="' + bMeta.icon + '" size="11"></re-icon> ' + escapeHtml(bMeta.badge) + '</span>';
+        var stBadge = '<span class="muster-bc-status" data-bc-status="' + escapeHtml(stTier) + '">' + escapeHtml(stTier.toUpperCase()) + '</span>';
+        var sentStr = (typeof b.sentCount === 'number' && b.sentCount > 0) ? (' · ' + b.sentCount + ' notified') : '';
 
         return '' +
-          '<div style="padding:12px;border:1px solid var(--br,#e2e8f0);border-radius:10px;margin-bottom:8px;background:#f8fafc;">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
-              '<div>' + tagBadge + ' <strong style="font-size:12.5px;color:var(--td);">' + (b.dispatchedBy?.name || 'Controller') + '</strong></div>' +
-              '<span style="font-size:11px;color:var(--tmu);">' + dateStr + '</span>' +
+          '<div class="muster-bc-card" data-bc-type="' + escapeHtml(bMeta.key) + '" data-bc-emergency="' + (isEmg ? 'true' : 'false') + '">' +
+            '<div class="muster-bc-card-head">' +
+              '<div class="muster-bc-card-tags">' + tagBadge + catBadge + stBadge + '<strong style="font-size:12.5px;color:var(--td);margin-left:4px;">' + escapeHtml(b.dispatchedBy?.name || 'Controller') + '</strong></div>' +
+              '<span class="muster-bc-meta">' + dateStr + escapeHtml(sentStr) + '</span>' +
             '</div>' +
-            '<div style="font-size:13px;color:var(--td);line-height:1.4;">' + escapeHtml(b.message || '') + '</div>' +
+            '<div class="muster-bc-card-msg">' + escapeHtml(b.message || '') + '</div>' +
           '</div>';
       }).join('');
     })
@@ -2929,7 +3017,6 @@ function loadAcademicCalendar() {
 
 // ── TIMETABLE VIEW ──
 function loadTimetableClasses() {
-  checkTimetablePendingAlert();
   var token = getToken();
   var url = '/api/controller/timetable?_t=' + Date.now();
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
@@ -3018,527 +3105,53 @@ function loadWorkloadSection() {
   });
 }
 
-// ── TIMETABLE VERIFICATION & APPROVALS (HOD & PRINCIPAL) ───
-var _ctrlTtRequests = [];
-var _ctrlTtFilter = 'pending';
+// ── TIMETABLE VERIFICATION & APPROVALS (RETIRED: moved to timetable.html?tab=approvals) ───
+function applyCtrlTtVerificationBadge(count) {
+  var safeCount = typeof count === 'number' && count > 0 ? count : 0;
+  var badge = document.getElementById('sb-tt-verify-badge');
+  if (badge) {
+    badge.textContent = safeCount;
+    badge.style.display = safeCount > 0 ? 'inline-block' : 'none';
+  }
+  var tabBadge = document.getElementById('tt-verify-tab-badge');
+  if (tabBadge) {
+    tabBadge.textContent = safeCount;
+    tabBadge.style.display = safeCount > 0 ? 'inline-block' : 'none';
+  }
+}
 
 function updateCtrlTtVerificationBadge(optionalCount) {
   if (typeof optionalCount === 'number') {
-    var badge = document.getElementById('sb-tt-verify-badge');
-    if (badge) {
-      badge.textContent = optionalCount;
-      badge.style.display = optionalCount > 0 ? 'inline-block' : 'none';
-    }
-    return;
+    applyCtrlTtVerificationBadge(optionalCount);
+    return Promise.resolve(optionalCount);
+  }
+  if (typeof controllerContext !== 'undefined' && controllerContext && controllerContext.role === 'principal') {
+    applyCtrlTtVerificationBadge(0);
+    return Promise.resolve(0);
   }
   var token = getToken();
-  fetch('/api/timetable/verification-requests?status=pending', {
+  if (!token) {
+    applyCtrlTtVerificationBadge(0);
+    return Promise.resolve(0);
+  }
+  return fetch('/api/timetable/commits/tracker?_t=' + Date.now(), {
     headers: { 'Authorization': 'Bearer ' + token }
   })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    var items = res && res.data ? res.data : (Array.isArray(res) ? res : []);
-    var count = Array.isArray(items) ? items.length : 0;
-    var badge = document.getElementById('sb-tt-verify-badge');
-    if (badge) {
-      badge.textContent = count;
-      badge.style.display = count > 0 ? 'inline-block' : 'none';
-    }
-    var viewBadge = document.getElementById('ctrl-tt-view-badge');
-    if (viewBadge) {
-      viewBadge.textContent = count;
-      viewBadge.style.display = count > 0 ? 'inline-block' : 'none';
-    }
-  })
-  .catch(function () {});
-}
-
-function checkTimetablePendingAlert() {
-  var token = getToken();
-  fetch('/api/timetable/verification-requests?status=pending', {
-    headers: { 'Authorization': 'Bearer ' + token }
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    var items = res && res.data ? res.data : (Array.isArray(res) ? res : []);
-    var count = Array.isArray(items) ? items.length : 0;
-    var alertEl = document.getElementById('ctrl-tt-pending-alert');
-    var badgeEl = document.getElementById('ctrl-tt-view-badge');
-    var msgEl = document.getElementById('ctrl-tt-pending-alert-msg');
-    if (badgeEl) {
-      badgeEl.textContent = count;
-      badgeEl.style.display = count > 0 ? 'inline-block' : 'none';
-    }
-    if (alertEl) {
-      if (count > 0) {
-        alertEl.style.display = 'flex';
-        if (msgEl) {
-          var names = items.slice(0, 3).map(function(x) { return x.className || 'Class'; }).join(', ');
-          msgEl.textContent = count + ' timetable schedule draft' + (count > 1 ? 's are' : ' is') + ' awaiting your verification (' + names + (count > 3 ? '...' : '') + ').';
-        }
-      } else {
-        alertEl.style.display = 'none';
-      }
-    }
-    updateCtrlTtVerificationBadge(count);
-  })
-  .catch(function () {});
-}
-
-async function loadCtrlTimetableVerificationPage() {
-  var container = document.getElementById('ctrl-tt-table-container');
-  if (!container) return;
-  container.innerHTML = '<div style="text-align:center;padding:36px;color:var(--tmu);font-size:13px;">Loading verification requests…</div>';
-
-  try {
-    var token = getToken();
-    var res = await fetch('/api/timetable/verification-requests', {
-      headers: { 'Authorization': 'Bearer ' + token }
-    }).then(function (r) { return r.json(); });
-
-    _ctrlTtRequests = res && res.data ? res.data : (Array.isArray(res) ? res : []);
-
-    var pendingCount = _ctrlTtRequests.filter(function(r) { return (r.verificationStatus || r.status) === 'pending'; }).length;
-    var approvedCount = _ctrlTtRequests.filter(function(r) { return (r.verificationStatus || r.status) === 'approved'; }).length;
-    var publishedCount = _ctrlTtRequests.filter(function(r) { return (r.verificationStatus || r.status) === 'published'; }).length;
-
-    var elPending = document.getElementById('ctrl-tt-kpi-pending');
-    var elApproved = document.getElementById('ctrl-tt-kpi-approved');
-    var elPublished = document.getElementById('ctrl-tt-kpi-published');
-    if (elPending) elPending.textContent = pendingCount;
-    if (elApproved) elApproved.textContent = approvedCount;
-    if (elPublished) elPublished.textContent = publishedCount;
-
-    updateCtrlTtVerificationBadge(pendingCount);
-
-    renderCtrlTtTable();
-  } catch (err) {
-    container.innerHTML = '<div style="text-align:center;padding:36px;color:#dc2626;font-size:13px;">Failed to load verification requests: ' + escapeHtml(err.message) + '</div>';
-  }
-}
-
-function filterCtrlTtRequests(filter) {
-  _ctrlTtFilter = filter;
-  var btnPending = document.getElementById('ctrl-tt-filter-pending');
-  var btnAll = document.getElementById('ctrl-tt-filter-all');
-  if (btnPending) btnPending.classList.toggle('act', filter === 'pending');
-  if (btnAll) btnAll.classList.toggle('act', filter === 'all');
-  renderCtrlTtTable();
-}
-
-function renderCtrlTtTable() {
-  var container = document.getElementById('ctrl-tt-table-container');
-  if (!container) return;
-
-  var filtered = _ctrlTtRequests;
-  if (_ctrlTtFilter === 'pending') {
-    filtered = _ctrlTtRequests.filter(function(r) { return (r.verificationStatus || r.status) === 'pending'; });
-  }
-
-  if (!filtered.length) {
-    container.innerHTML = '<div style="text-align:center;padding:48px 24px;color:var(--tmu);">'
-      + '<div style="font-size:32px;margin-bottom:8px;"><re-icon icon="clipboard-list"></re-icon></div>'
-      + '<div style="font-weight:700;font-size:14px;color:var(--td);margin-bottom:4px;">No Verification Requests Found</div>'
-      + '<div style="font-size:12px;">' + (_ctrlTtFilter === 'pending' ? 'There are currently no timetable drafts awaiting your verification.' : 'No timetable verification requests have been submitted.') + '</div>'
-      + '</div>';
-    return;
-  }
-
-  var html = '<table class="table" style="width:100%;border-collapse:collapse;font-size:12.5px;">'
-    + '<thead>'
-    + '<tr style="border-bottom:1.5px solid var(--br);background:var(--bg2,#f8faf8);text-align:left;">'
-    + '<th style="padding:10px 14px;">Class / Section</th>'
-    + '<th style="padding:10px 14px;">Version</th>'
-    + '<th style="padding:10px 14px;">Submitted By</th>'
-    + '<th style="padding:10px 14px;">Date</th>'
-    + '<th style="padding:10px 14px;">Status</th>'
-    + '<th style="padding:10px 14px;">Notes</th>'
-    + '<th style="padding:10px 14px;min-width:240px;text-align:right;">Actions</th>'
-    + '</tr>'
-    + '</thead>'
-    + '<tbody>'
-    + filtered.map(function(r) {
-        var status = r.verificationStatus || r.status || 'pending';
-        var isPending = status === 'pending';
-        var isApproved = status === 'approved';
-        var isPublished = status === 'published';
-        var isRejected = status === 'rejected';
-
-        var reqDate = (r.verificationRequest && r.verificationRequest.requestedAt) || r.createdAt;
-        var dateStr = reqDate ? new Date(reqDate).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-        var submitter = (r.verificationRequest && r.verificationRequest.requestedBy) || r.savedBy || 'Coordinator';
-
-        return '<tr style="border-bottom:1px solid var(--br);">'
-          + '<td style="padding:10px 14px;font-weight:700;color:var(--td);"><re-icon icon="chalkboard"></re-icon> ' + escapeHtml(r.className || 'General') + '</td>'
-          + '<td style="padding:10px 14px;"><span class="badge" style="background:#eef2ff;color:#4338ca;font-size:11px;font-weight:600;">' + escapeHtml(r.versionName || ('v' + r.version)) + '</span></td>'
-          + '<td style="padding:10px 14px;font-size:12px;"><re-icon icon="user"></re-icon> ' + escapeHtml(submitter) + '</td>'
-          + '<td style="padding:10px 14px;font-size:11.5px;color:var(--tmu);font-family:monospace;">' + dateStr + '</td>'
-          + '<td style="padding:10px 14px;">'
-          + (isPending ? '<span class="badge" style="background:#fef3c7;color:#b45309;"><re-icon icon="hourglass"></re-icon> Pending Review</span>' : '')
-          + (isApproved ? '<span class="badge" style="background:#dcfce7;color:#15803d;"><re-icon icon="check"></re-icon> Approved</span>' : '')
-          + (isPublished ? '<span class="badge" style="background:#dbeafe;color:#1d4ed8;"><re-icon icon="rocket"></re-icon> Published</span>' : '')
-          + (isRejected ? '<span class="badge" style="background:#fee2e2;color:#b91c1c;"><re-icon icon="x"></re-icon> Rejected</span>' : '')
-          + (status === 'withdrawn' ? '<span class="badge" style="background:#f1f5f9;color:#64748b;"><re-icon icon="x"></re-icon> Withdrawn</span>' : '')
-          + '</td>'
-          + '<td style="padding:10px 14px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--tmu);" title="' + escapeHtml((r.verificationRequest && r.verificationRequest.notes) || r.changeSummary || '') + '">'
-          + escapeHtml((r.verificationRequest && r.verificationRequest.notes) || r.changeSummary || '—')
-          + ((r.verificationRequest && r.verificationRequest.comment) ? '<br><small style="color:#15803d;"><b>HoD:</b> ' + escapeHtml(r.verificationRequest.comment) + '</small>' : '')
-          + '</td>'
-          + '<td style="padding:10px 14px;text-align:right;">'
-          + '<div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;">'
-          + '<button type="button" class="btn btn-sm btn-sec" onclick="openCtrlTimetableMatrixModal(\'' + escapeHtml(r._id) + '\')" style="font-size:11.5px;padding:4px 10px;"><re-icon icon="grid"></re-icon> View Matrix &amp; Changes</button>'
-          + (isPending ? '<button type="button" class="btn btn-sm btn-pri" onclick="ctrlReviewTimetable(\'' + escapeHtml(r._id) + '\', \'approve\')" style="font-size:11.5px;padding:4px 12px;background:#16a34a;font-weight:700;"><re-icon icon="check"></re-icon> Approve</button>'
-          + '<button type="button" class="btn btn-sm btn-danger" onclick="ctrlReviewTimetable(\'' + escapeHtml(r._id) + '\', \'reject\')" style="font-size:11.5px;padding:4px 9px;"><re-icon icon="x"></re-icon> Reject</button>' : '')
-          + '</div>'
-          + '</td>'
-          + '</tr>';
-      }).join('')
-    + '</tbody></table>';
-
-  container.innerHTML = html;
-}
-
-async function ctrlReviewTimetable(id, action) {
-  if (controllerContext?.role === 'principal') {
-    showToast('Timetable verification is reserved for departmental HoD jurisdiction.', 'warning');
-    return;
-  }
-  var comment = '';
-  // Locate item details from cached inbox or dedicated verification requests
-  var inboxItem = (typeof _inboxItems !== 'undefined' && Array.isArray(_inboxItems))
-    ? _inboxItems.find(function (i) { return String(i.id || i._id) === String(id); })
-    : null;
-  var reqItem = (typeof _ctrlTtRequests !== 'undefined' && Array.isArray(_ctrlTtRequests))
-    ? _ctrlTtRequests.find(function (r) { return String(r._id) === String(id); })
-    : null;
-
-  var className = (reqItem && reqItem.className) || (inboxItem && inboxItem.context && (inboxItem.context.className || inboxItem.context.class)) || (inboxItem && inboxItem.department) || 'Selected Class';
-  var versionName = (reqItem && (reqItem.versionName || ('v' + reqItem.version))) || (inboxItem && inboxItem.context && (inboxItem.context.versionName || inboxItem.context.version)) || 'Current Draft';
-  var submitter = (reqItem && ((reqItem.verificationRequest && reqItem.verificationRequest.requestedBy) || reqItem.savedBy)) || (inboxItem && (inboxItem.requester || (inboxItem.context && inboxItem.context.submitter))) || 'Coordinator';
-  var notes = (reqItem && ((reqItem.verificationRequest && reqItem.verificationRequest.notes) || reqItem.changeSummary)) || (inboxItem && inboxItem.context && inboxItem.context.notes) || '';
-
-  if (action === 'reject') {
-    var promptFn = window.showPrompt || (typeof showPrompt === 'function' ? showPrompt : null);
-    var promptHtml = '<div style="margin-bottom:12px;font-size:13.5px;color:var(--td);line-height:1.5;">' +
-      'Please enter your review feedback or reason for rejecting this timetable schedule:' +
-      '</div>' +
-      '<div style="background:var(--bg2,#f8fafc);border:1px solid var(--br);border-radius:12px;padding:12px 14px;margin-bottom:12px;">' +
-        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">' +
-          '<span style="font-weight:700;font-size:14px;color:var(--td);display:inline-flex;align-items:center;gap:6px;">' +
-            '<re-icon icon="chalkboard" size="14" style="color:#dc2626;"></re-icon> ' + escapeHtml(className) +
-          '</span>' +
-          '<span class="badge" style="background:#fee2e2;color:#b91c1c;border:1px solid #fecaca;font-size:11px;padding:2px 8px;border-radius:6px;font-weight:700;">' +
-            'Version: ' + escapeHtml(versionName) +
-          '</span>' +
-        '</div>' +
-        '<div style="font-size:12px;color:var(--tmu);"><re-icon icon="user" size="12"></re-icon> Submitted by: <b style="color:var(--td);">' + escapeHtml(submitter) + '</b></div>' +
-      '</div>';
-
-    comment = promptFn
-      ? await promptFn({
-          title: 'Reject Timetable Schedule',
-          type: 'danger',
-          icon: 'x-circle',
-          html: promptHtml,
-          inputLabel: 'Rejection Reason / Revision Notes:',
-          placeholder: 'Specify what conflicts or adjustments are needed (e.g. Period clashing, lab reallocation)...',
-          multiline: true,
-          confirmText: 'Reject Schedule',
-          cancelText: 'Cancel'
-        })
-      : await prompt('Please enter the reason for rejecting this timetable schedule (optional):');
-    if (comment === null) return;
-  } else {
-    var confFn = window.showConfirm || (typeof showConfirm === 'function' ? showConfirm : null);
-    var confirmHtml = '<div style="margin-bottom:14px;font-size:13.5px;color:var(--td);line-height:1.5;">' +
-      'Are you sure you want to approve this timetable schedule for department publication?' +
-      '</div>' +
-      '<div style="background:var(--bg2,#f8fafc);border:1px solid var(--br);border-radius:12px;padding:12px 14px;margin-bottom:14px;">' +
-        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;flex-wrap:wrap;">' +
-          '<span style="font-weight:700;font-size:14px;color:var(--td);display:inline-flex;align-items:center;gap:6px;">' +
-            '<re-icon icon="chalkboard" size="15" style="color:#16a34a;"></re-icon> ' + escapeHtml(className) +
-          '</span>' +
-          '<span class="badge" style="background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;font-size:11px;padding:2px 8px;border-radius:6px;font-weight:700;display:inline-flex;align-items:center;gap:4px;">' +
-            '<re-icon icon="git-branch" size="11"></re-icon> ' + escapeHtml(versionName) +
-          '</span>' +
-        '</div>' +
-        '<div style="font-size:12px;color:var(--tmu);display:flex;align-items:center;gap:6px;">' +
-          '<re-icon icon="user" size="12"></re-icon> Submitted by: <b style="color:var(--td);">' + escapeHtml(submitter) + '</b>' +
-        '</div>' +
-        (notes ? (
-          '<div style="font-size:12px;color:var(--td);background:#fff;border:1px solid var(--br);border-radius:8px;padding:8px 10px;margin-top:8px;display:flex;align-items:flex-start;gap:6px;">' +
-            '<re-icon icon="message-square" size="12" style="color:#2563eb;margin-top:2px;flex-shrink:0;"></re-icon>' +
-            '<span style="font-style:italic;color:var(--td);">"' + escapeHtml(notes) + '"</span>' +
-          '</div>'
-        ) : '') +
-      '</div>' +
-      '<div style="font-size:11.5px;color:var(--tmu);line-height:1.45;display:flex;align-items:center;gap:6px;">' +
-        '<re-icon icon="info" size="13" style="color:#16a34a;flex-shrink:0;"></re-icon>' +
-        '<span>Approving verifies this schedule. Coordinators can then publish it live to production for student and faculty portals.</span>' +
-      '</div>';
-
-    var confirmed = confFn
-      ? await confFn({
-          title: 'Approve Timetable Schedule',
-          type: 'success',
-          icon: 'check',
-          confirmText: 'Approve Schedule',
-          cancelText: 'Cancel',
-          html: confirmHtml
-        })
-      : await confirm('Approve this timetable schedule for department publication?');
-    if (!confirmed) return;
-  }
-
-  try {
-    showToast('Processing timetable ' + action + '…', 'info');
-    var token = getToken();
-    var res = await fetch('/api/timetable/verification-requests/' + id + '/review', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: action, comment: comment || '' })
-    }).then(function (r) { return r.json(); });
-
-    if (res && res.error) throw new Error(res.error);
-
-    showToast(res && res.message ? res.message : ('Timetable ' + (action === 'approve' ? 'approved' : 'rejected') + ' successfully!'), 'success');
-    closeCtrlMatrixModal();
-    await loadCtrlTimetableVerificationPage();
-    if (typeof loadInboxData === 'function') loadInboxData();
-  } catch (err) {
-    showToast('Error: ' + err.message, 'error');
-  }
-}
-
-function closeCtrlMatrixModal() {
-  var modal = document.getElementById('ctrl-ver-matrix-modal');
-  if (modal) {
-    modal.classList.remove('open');
-    setTimeout(function() { modal.remove(); }, 150);
-  }
-}
-
-async function openCtrlTimetableMatrixModal(id) {
-  showToast('Loading timetable matrix & diff…', 'info');
-  try {
-    var token = getToken();
-    var res = await fetch('/api/timetable/verification-requests/' + id + '/details', {
-      headers: { 'Authorization': 'Bearer ' + token }
-    }).then(function (r) { return r.json(); });
-
-    var data = (res && res.data) ? res.data : res;
-    if (!data || !data.request) throw new Error('Schedule details not found');
-
-    var req = data.request;
-    var submittedSlots = data.submittedSlots || [];
-    var diff = data.diff || { added: [], removed: [], modified: [], unchangedCount: 0 };
-    var stats = data.stats || { totalSlots: submittedSlots.length, addedCount: 0, modifiedCount: 0, removedCount: 0, unchangedCount: 0 };
-    var status = req.verificationStatus || req.status || 'pending';
-    var isPending = status === 'pending';
-    var isApproved = status === 'approved';
-
-    var reqDate = (req.verificationRequest && req.verificationRequest.requestedAt) || req.createdAt;
-    var dateStr = reqDate ? new Date(reqDate).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-    var submitter = (req.verificationRequest && req.verificationRequest.requestedBy) || req.savedBy || 'Coordinator';
-
-    var slotMap = new Map();
-    submittedSlots.forEach(function(s) {
-      var pNum = typeof s.period === 'number' ? s.period : (parseInt(String(s.period || '1').replace(/\D/g, ''), 10) || 1);
-      slotMap.set(s.day + '_' + pNum, s);
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (res) {
+      var commits = (res && Array.isArray(res.data)) ? res.data : [];
+      var count = commits.filter(function (c) {
+        return c && c.viewer && c.viewer.canApproveOwnRow;
+      }).length;
+      applyCtrlTtVerificationBadge(count);
+      return count;
+    })
+    .catch(function () {
+      applyCtrlTtVerificationBadge(0);
+      return 0;
     });
-
-    var addedKeys = new Set((diff.added || []).map(function(s) {
-      var pNum = typeof s.period === 'number' ? s.period : (parseInt(String(s.period || '1').replace(/\D/g, ''), 10) || 1);
-      return s.day + '_' + pNum;
-    }));
-    var modifiedKeys = new Set((diff.modified || []).map(function(m) { return m.day + '_' + m.period; }));
-
-    var days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    var maxPeriod = Math.max.apply(null, [8].concat(submittedSlots.map(function(s) {
-      return typeof s.period === 'number' ? s.period : (parseInt(String(s.period || '1').replace(/\D/g, ''), 10) || 1);
-    })));
-    var periods = [];
-    for (var i = 1; i <= maxPeriod; i++) periods.push(i);
-
-    closeCtrlMatrixModal();
-
-    var backdrop = document.createElement('div');
-    backdrop.className = 'modal-bg open';
-    backdrop.id = 'ctrl-ver-matrix-modal';
-    backdrop.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;z-index:99999;backdrop-filter:blur(3px);padding:16px;';
-
-    backdrop.innerHTML = '<div class="card" style="max-width:960px;width:95vw;max-height:92vh;display:flex;flex-direction:column;padding:0;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.3);">'
-      + '<div style="padding:16px 20px;border-bottom:1px solid var(--br);display:flex;justify-content:space-between;align-items:flex-start;background:var(--bg2,#f8faf8);">'
-      + '<div>'
-      + '<div style="font-size:11px;font-weight:700;color:#16a34a;text-transform:uppercase;letter-spacing:0.5px;">HOD Verification &amp; Audit Matrix</div>'
-      + '<h2 style="margin:2px 0 0 0;font-size:18px;font-weight:800;color:var(--td);display:flex;align-items:center;gap:8px;">'
-      + '<re-icon icon="grid"></re-icon> ' + escapeHtml(req.className || 'Class Schedule') + ' · ' + escapeHtml(req.versionName || ('v' + req.version))
-      + '</h2>'
-      + '<div style="font-size:12px;color:var(--tmu);margin-top:4px;">'
-      + 'Submitted by <b>' + escapeHtml(submitter) + '</b> on ' + dateStr + ' · '
-      + (isPending ? '<span class="badge" style="background:#fef3c7;color:#b45309;padding:2px 8px;">Pending Review</span>' : '')
-      + (isApproved ? '<span class="badge" style="background:#dcfce7;color:#15803d;padding:2px 8px;">Approved by HoD</span>' : '')
-      + (status === 'published' ? '<span class="badge" style="background:#dbeafe;color:#1d4ed8;padding:2px 8px;">Live in Production</span>' : '')
-      + (status === 'rejected' ? '<span class="badge" style="background:#fee2e2;color:#b91c1c;padding:2px 8px;">Rejected by HoD</span>' : '')
-      + '</div>'
-      + '</div>'
-      + '<button type="button" class="btn btn-sm btn-sec" onclick="closeCtrlMatrixModal()" style="font-size:16px;padding:4px 8px;line-height:1;">✕</button>'
-      + '</div>'
-
-      + '<div class="ver-matrix-tabs">'
-      + '<button type="button" class="ver-matrix-tab act" id="ctrl-tab-btn-matrix">'
-      + '<re-icon icon="grid"></re-icon> Timetable Matrix (' + submittedSlots.length + ' Slots)'
-      + '</button>'
-      + '<button type="button" class="ver-matrix-tab" id="ctrl-tab-btn-diff">'
-      + '<re-icon icon="refresh"></re-icon> What Changed (' + (stats.addedCount + stats.modifiedCount + stats.removedCount) + ' Changes)'
-      + '</button>'
-      + '</div>'
-
-      + '<div style="padding:16px 20px;overflow-y:auto;flex:1;">'
-      + '<!-- TAB 1: MATRIX VIEW -->'
-      + '<div id="ctrl-matrix-tab-view" style="display:block;">'
-      + '<div style="overflow-x:auto;">'
-      + '<table style="width:100%;border-collapse:collapse;min-width:700px;font-size:11.5px;text-align:center;">'
-      + '<thead>'
-      + '<tr style="background:#f0fdf4;border-bottom:2px solid var(--br);">'
-      + '<th style="padding:8px;border:1px solid var(--br);width:100px;text-align:left;font-weight:700;color:var(--td);">Day / Period</th>'
-      + periods.map(function(p) { return '<th style="padding:8px 4px;border:1px solid var(--br);font-weight:700;color:var(--td);min-width:90px;">Period ' + p + '</th>'; }).join('')
-      + '</tr>'
-      + '</thead>'
-      + '<tbody>'
-      + days.map(function(d) {
-          return '<tr>'
-            + '<td style="padding:8px 10px;border:1px solid var(--br);font-weight:700;text-align:left;background:var(--bg2,#f8faf8);color:var(--td);">' + d + '</td>'
-            + periods.map(function(p) {
-                var key = d + '_' + p;
-                var slot = slotMap.get(key);
-                if (!slot) return '<td style="padding:6px;border:1px solid var(--br);color:var(--tmu);background:#ffffff;">—</td>';
-                var isAdded = addedKeys.has(key);
-                var isMod = modifiedKeys.has(key);
-                var bg = isAdded ? '#f0fdf4' : (isMod ? '#fffbeb' : '#ffffff');
-                var border = isAdded ? '#86efac' : (isMod ? '#fde68a' : 'var(--br)');
-
-                return '<td style="padding:6px;border:1px solid ' + border + ';background:' + bg + ';text-align:left;vertical-align:top;">'
-                  + '<div style="font-weight:700;color:var(--td);font-size:11.5px;line-height:1.2;">' + escapeHtml(slot.subject || '—') + '</div>'
-                  + '<div style="font-size:10.5px;color:var(--tmu);margin-top:2px;">' + escapeHtml(slot.teacher || '—') + '</div>'
-                  + '<div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;font-size:10px;">'
-                  + '<span style="color:var(--tmu);font-weight:600;">' + escapeHtml(slot.room || '') + '</span>'
-                  + (slot.isLab ? '<span class="badge" style="font-size:9px;padding:1px 4px;background:#fef3c7;color:#b45309;">Lab</span>' : '')
-                  + '</div>'
-                  + (isAdded ? '<div style="font-size:9px;color:#16a34a;font-weight:700;margin-top:2px;">+ Added</div>' : '')
-                  + (isMod ? '<div style="font-size:9px;color:#d97706;font-weight:700;margin-top:2px;">~ Modified</div>' : '')
-                  + '</td>';
-              }).join('')
-            + '</tr>';
-        }).join('')
-      + '</tbody></table>'
-      + '</div>'
-      + '</div>'
-
-      + '<!-- TAB 2: WHAT CHANGED VIEW -->'
-      + '<div id="ctrl-diff-tab-view" style="display:none;">'
-      + '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:10px;margin-bottom:16px;">'
-      + '<div style="padding:10px;border-radius:8px;background:var(--bg2,#f8faf8);border:1px solid var(--br);text-align:center;"><div style="font-size:20px;font-weight:700;color:var(--td);">' + stats.totalSlots + '</div><div style="font-size:11px;color:var(--tmu);font-weight:600;">Total Slots</div></div>'
-      + '<div style="padding:10px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;text-align:center;"><div style="font-size:20px;font-weight:700;color:#16a34a;">+' + stats.addedCount + '</div><div style="font-size:11px;color:#166534;font-weight:600;">Added</div></div>'
-      + '<div style="padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;text-align:center;"><div style="font-size:20px;font-weight:700;color:#d97706;">~' + stats.modifiedCount + '</div><div style="font-size:11px;color:#92400e;font-weight:600;">Modified</div></div>'
-      + '<div style="padding:10px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;text-align:center;"><div style="font-size:20px;font-weight:700;color:#dc2626;">−' + stats.removedCount + '</div><div style="font-size:11px;color:#991b1b;font-weight:600;">Removed</div></div>'
-      + '<div style="padding:10px;border-radius:8px;background:var(--bg2,#f8faf8);border:1px solid var(--br);text-align:center;"><div style="font-size:20px;font-weight:700;color:var(--td);">' + stats.unchangedCount + '</div><div style="font-size:11px;color:var(--tmu);font-weight:600;">Unchanged</div></div>'
-      + '</div>'
-
-      + '<div style="margin-bottom:16px;padding:12px 14px;border-radius:8px;background:#f0fdf4;border:1px solid var(--br);">'
-      + '<div style="font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Submission Notes from Submitter:</div>'
-      + '<div style="font-size:12.5px;color:var(--td);">' + escapeHtml((req.verificationRequest && req.verificationRequest.notes) || req.changeSummary || 'No notes provided.') + '</div>'
-      + ((req.verificationRequest && req.verificationRequest.comment) ? '<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--br);font-size:12px;color:#166534;"><b>HoD Remark:</b> ' + escapeHtml(req.verificationRequest.comment) + ' (' + escapeHtml(req.verificationRequest.approvedBy || 'HoD') + ')</div>' : '')
-      + '</div>'
-
-      + '<div>'
-      + '<div style="font-size:12.5px;font-weight:700;color:var(--td);margin-bottom:8px;">Detailed Difference Breakdown</div>'
-      + ((diff.added.length || diff.modified.length || diff.removed.length) ? '<div style="display:flex;flex-direction:column;gap:8px;">'
-        + diff.modified.map(function(m) {
-            return '<div style="padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;font-size:12px;display:flex;align-items:flex-start;gap:8px;">'
-              + '<span style="color:#d97706;font-size:14px;margin-top:1px;"><re-icon icon="refresh"></re-icon></span>'
-              + '<div><b>' + m.day + ' Period ' + m.period + ':</b> Changed from <span style="text-decoration:line-through;color:var(--tmu);">' + escapeHtml((m.previous && m.previous.subject) || 'Empty') + ' (' + escapeHtml((m.previous && m.previous.teacher) || '—') + ', ' + escapeHtml((m.previous && m.previous.room) || '—') + ')</span> <re-icon icon="arrow-right"></re-icon> <b style="color:var(--td);">' + escapeHtml((m.current && m.current.subject) || 'Empty') + ' (' + escapeHtml((m.current && m.current.teacher) || '—') + ', ' + escapeHtml((m.current && m.current.room) || '—') + ')</b></div>'
-              + '</div>';
-          }).join('')
-        + diff.added.map(function(a) {
-            return '<div style="padding:10px 12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;font-size:12px;display:flex;align-items:flex-start;gap:8px;">'
-              + '<span style="color:#16a34a;font-size:14px;margin-top:1px;"><re-icon icon="check"></re-icon></span>'
-              + '<div><b>' + a.day + ' Period ' + a.period + ':</b> <b style="color:#166534;">+ Added</b> ' + escapeHtml(a.subject || '—') + ' (' + escapeHtml(a.teacher || '—') + ', Room: ' + escapeHtml(a.room || '—') + ')</div>'
-              + '</div>';
-          }).join('')
-        + diff.removed.map(function(r) {
-            return '<div style="padding:10px 12px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;font-size:12px;display:flex;align-items:flex-start;gap:8px;">'
-              + '<span style="color:#dc2626;font-size:14px;margin-top:1px;"><re-icon icon="trash2"></re-icon></span>'
-              + '<div><b>' + r.day + ' Period ' + r.period + ':</b> <b style="color:#991b1b;">− Removed</b> ' + escapeHtml(r.subject || '—') + ' (' + escapeHtml(r.teacher || '—') + ')</div>'
-              + '</div>';
-          }).join('')
-        + '</div>' : '<div style="padding:20px;text-align:center;color:var(--tmu);font-size:12.5px;background:var(--bg2,#f8faf8);border-radius:8px;">No differences detected compared to active production schedule.</div>')
-      + '</div>'
-      + '</div>'
-      + '</div>'
-
-      + '<div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:12px 20px;border-top:1px solid var(--br);background:var(--bg2,#f8faf8);">'
-      + (isPending ? '<button type="button" class="btn btn-sm btn-danger" style="padding:8px 16px;font-weight:600;" onclick="ctrlReviewTimetable(\'' + id + '\', \'reject\')"><re-icon icon="x"></re-icon> Reject</button>'
-      + '<button type="button" class="btn btn-sm btn-pri" style="background:#16a34a;padding:8px 20px;font-weight:700;" onclick="ctrlReviewTimetable(\'' + id + '\', \'approve\')"><re-icon icon="check"></re-icon> Approve Timetable</button>' : '')
-      + '<button type="button" class="btn btn-sm btn-sec" onclick="closeCtrlMatrixModal()">Close</button>'
-      + '</div>'
-      + '</div>';
-
-    document.body.appendChild(backdrop);
-
-    var tabMatrix = document.getElementById('ctrl-tab-btn-matrix');
-    var tabDiff = document.getElementById('ctrl-tab-btn-diff');
-    var viewMatrix = document.getElementById('ctrl-matrix-tab-view');
-    var viewDiff = document.getElementById('ctrl-diff-tab-view');
-
-    if (tabMatrix && tabDiff && viewMatrix && viewDiff) {
-      tabMatrix.onclick = function() {
-        tabMatrix.classList.add('act');
-        tabDiff.classList.remove('act');
-        viewMatrix.style.display = 'block';
-        viewDiff.style.display = 'none';
-      };
-      tabDiff.onclick = function() {
-        tabDiff.classList.add('act');
-        tabMatrix.classList.remove('act');
-        viewMatrix.style.display = 'none';
-        viewDiff.style.display = 'block';
-      };
-    }
-  } catch (err) {
-    showToast('Failed to open matrix modal: ' + err.message, 'error');
-  }
 }
 
-// ── MY PROFILE ──
-function loadProfileData() {
-  if (!controllerContext) return;
-  var ctx = controllerContext;
-
-  var heroAv = document.getElementById('prof-hero-av');
-  if (heroAv) heroAv.textContent = (ctx.name.charAt(0) || 'C').toUpperCase();
-
-  var heroName = document.getElementById('prof-hero-name');
-  if (heroName) heroName.textContent = ctx.name;
-
-  var heroRole = document.getElementById('prof-hero-role');
-  if (heroRole) heroRole.textContent = ctx.role === 'principal' ? 'Principal · Executive Authority' : 'Head of Department (HOD)';
-
-  var heroDept = document.getElementById('prof-hero-dept');
-  if (heroDept) heroDept.textContent = ctx.deptName ? (ctx.deptName + ' (' + ctx.deptCode + ')') : 'Sri Shakthi Institute of Engineering & Technology';
-
-  var pUser = document.getElementById('prof-username');
-  if (pUser) pUser.textContent = currentUser?.username || '—';
-
-  var pEmail = document.getElementById('prof-email');
-  if (pEmail) pEmail.textContent = ctx.email || currentUser?.email || '—';
-
-  var pScope = document.getElementById('prof-scope');
-  if (pScope) pScope.textContent = ctx.scope === 'college' ? 'Institutional (All College Departments)' : 'Department-Scoped Jurisdiction';
-
-  var pDept = document.getElementById('prof-dept-jurisdiction');
-  if (pDept) pDept.textContent = ctx.deptName || 'All Departments';
-}
 
 // ── APPROVALS INBOX (HOD & EXECUTIVE QUEUE) ─
 var _inboxItems = [];
@@ -3864,13 +3477,24 @@ function selectInboxItem(id) {
       '<div style="font-size:13.5px;color:var(--td);line-height:1.45;">' + escapeHtml(ctx.reason || item.subtitle || 'Late attendance entry requested.') + '</div>' +
     '</div>';
   } else if (item.type === 'timetable_verification') {
+    var classLabel = (Array.isArray(ctx.classNames) && ctx.classNames.length)
+      ? ctx.classNames.join(', ')
+      : (ctx.className || 'Class');
+    var trackLabel = ctx.trackId || id || 'Pending';
+    var coordLabel = ctx.submitter || item.requester || 'Coordinator';
+    var effLabel = ctx.effectiveDateKey || (ctx.effectiveDate ? new Date(ctx.effectiveDate).toLocaleDateString() : '');
+    var coordMsg = ctx.message || ctx.notes || 'Awaiting HoD approval.';
+    var extraNotes = (ctx.message && ctx.notes && ctx.notes !== ctx.message)
+      ? '<div style="font-size:12px;color:var(--tmu);margin-top:6px;">Notes: ' + escapeHtml(ctx.notes) + '</div>'
+      : '';
     metaCardsHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
-      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Class &amp; Version</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(ctx.className || 'Class') + ' (' + escapeHtml(ctx.versionName || 'Draft') + ')</div><div style="font-size:12px;color:var(--tmu);">Submitted by: ' + escapeHtml(ctx.submitter || item.requester || 'Coordinator') + '</div></div>' +
-      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Submission Date</div><div style="font-size:14px;font-weight:600;color:var(--td);margin-top:2px;">' + dateFull + '</div><button class="btn btn-sm btn-sec" onclick="openCtrlTimetableMatrixModal(\'' + id + '\')" style="margin-top:6px;font-size:11.5px;padding:4px 9px;"><re-icon icon="grid" size="12"></re-icon> Open Matrix View</button></div>' +
+      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Classes &amp; Track ID</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(classLabel) + '</div><div style="font-size:12px;color:var(--tmu);font-family:monospace;">Track ID: ' + escapeHtml(trackLabel) + '</div></div>' +
+      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Coordinator &amp; Effective Date</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(coordLabel) + '</div><div style="font-size:12px;color:var(--tmu);">' + (effLabel ? ('Effective: ' + escapeHtml(effLabel) + ' · ') : '') + 'Submitted: ' + dateFull + '</div><a href="/timetable/approvals" class="btn btn-sm btn-sec" style="margin-top:6px;font-size:11.5px;padding:4px 9px;"><re-icon icon="grid" size="12"></re-icon> Open Timetable Approvals</a></div>' +
     '</div>' +
     '<div class="card" style="padding:14px;margin-bottom:14px;">' +
-      '<div style="font-size:11.5px;color:var(--tmu);margin-bottom:4px;">Coordinator Notes</div>' +
-      '<div style="font-size:13.5px;color:var(--td);line-height:1.45;">' + escapeHtml(ctx.notes || 'Draft ready for departmental verification.') + '</div>' +
+      '<div style="font-size:11.5px;color:var(--tmu);margin-bottom:4px;">Coordinator Message</div>' +
+      '<div style="font-size:13.5px;color:var(--td);line-height:1.45;">' + escapeHtml(coordMsg) + '</div>' +
+      extraNotes +
     '</div>';
   } else if (item.type === 'role_access') {
     metaCardsHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
@@ -3927,12 +3551,8 @@ function selectInboxItem(id) {
       '<button type="button" class="btn btn-pri" style="background:#16a34a;font-weight:700;padding:8px 20px;" onclick="executeInboxAction(\'approve\', \'' + id + '\')"><re-icon icon="check" size="14"></re-icon> Unlock Attendance Session</button>' +
     '</div>';
   } else if (item.type === 'timetable_verification') {
-    actionsHtml = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
-      '<div style="display:flex;gap:8px;">' +
-        '<button type="button" class="btn btn-sec" onclick="openCtrlTimetableMatrixModal(\'' + id + '\')"><re-icon icon="grid" size="13"></re-icon> View Matrix</button>' +
-        '<button type="button" class="btn btn-danger" onclick="executeInboxAction(\'reject\', \'' + id + '\')"><re-icon icon="x" size="13"></re-icon> Reject Matrix</button>' +
-      '</div>' +
-      '<button type="button" class="btn btn-pri" style="background:#16a34a;font-weight:700;padding:8px 20px;" onclick="executeInboxAction(\'approve\', \'' + id + '\')"><re-icon icon="check" size="14"></re-icon> Approve Timetable</button>' +
+    actionsHtml = '<div style="display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;">' +
+      '<a href="/timetable/approvals" class="btn btn-pri" style="background:#16a34a;font-weight:700;padding:8px 20px;"><re-icon icon="grid" size="14"></re-icon> Open Timetable Approvals</a>' +
     '</div>';
   } else if (item.type === 'role_access') {
     actionsHtml = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
@@ -4039,11 +3659,15 @@ async function executeInboxAction(actionType, id) {
         hodDenyInboxSubAdmin(id);
       }
     } else if (item.type === 'timetable_verification') {
-      if (actionType === 'approve') {
-        ctrlReviewTimetable(id, 'approve');
-      } else if (actionType === 'reject') {
-        ctrlReviewTimetable(id, 'reject');
+      if (controllerContext?.role === 'principal') {
+        showToast('Timetable verification is reserved for departmental HoD jurisdiction.', 'warning');
+        return;
       }
+      if (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTimeTable')) {
+        showToast('Timetable Hub is currently hidden.', 'warning');
+        return;
+      }
+      window.location.href = '/timetable/approvals';
     }
   } catch (err) {
     console.error('[executeInboxAction err]:', err);
@@ -4092,6 +3716,46 @@ document.addEventListener('keydown', function (e) {
 });
 // ── FACULTY LEAVE & SUBSTITUTIONS ───
 var _pendingDirectAssign = null;
+
+// ── INBOX ACTIONS: attendance unlock requests and sub-admin access requests ──
+function controllerAction(url, body, done, failed) {
+  var options = { method: 'POST', headers: { 'Authorization': 'Bearer ' + getToken(), 'Content-Type': 'application/json' } };
+  if (body) options.body = JSON.stringify(body);
+  return fetch(url, options)
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      showToast(done.message || res.message || done.fallback, done.type);
+      loadInboxData();
+    })
+    .catch(function (err) { showToast(failed + ': ' + err.message, 'error'); });
+}
+
+function approveUnlockRequest(id) {
+  controllerAction('/api/controller/unlock-requests/' + encodeURIComponent(id) + '/approve', null,
+    { fallback: 'Attendance unlock request approved', type: 'success' }, 'Failed to approve unlock');
+}
+
+async function rejectUnlockRequest(id) {
+  var reason = await showPrompt('Enter reason for rejecting unlock request:', '', 'Reject Unlock');
+  if (!reason || !reason.trim()) return;
+  controllerAction('/api/controller/unlock-requests/' + encodeURIComponent(id) + '/reject', { reason: reason.trim() },
+    { fallback: 'Unlock request rejected', type: 'info' }, 'Failed to reject unlock');
+}
+
+async function hodApproveInboxSubAdmin(requestId) {
+  var ok = await showConfirm('Endorse sub-admin access request ' + requestId + ' and forward for Sudo Administrator confirmation?', 'HOD Endorsement');
+  if (!ok) return;
+  controllerAction('/api/access-requests/' + encodeURIComponent(requestId) + '/hod-approve', null,
+    { fallback: 'Request endorsed and forwarded to Sudo Admin', type: 'success' }, 'Failed to endorse');
+}
+
+async function hodDenyInboxSubAdmin(requestId) {
+  var reason = await showPrompt('Enter reason for denying access request ' + requestId + ':', '', 'HOD Denial');
+  if (!reason || !reason.trim()) return;
+  controllerAction('/api/access-requests/' + encodeURIComponent(requestId) + '/hod-deny', { reason: reason.trim() },
+    { fallback: 'Request denied by HOD', type: 'info' }, 'Failed to deny');
+}
 
 function loadFacultyLeaveData() {
   var token = getToken();
@@ -4342,7 +4006,10 @@ function openFacultyLeaveReviewModal(id) {
   if (body) body.innerHTML = '<div style="text-align:center;padding:30px;"><div class="spin" style="margin:0 auto 10px;"></div>Loading details…</div>';
 
   var modal = document.getElementById('m-fl-review');
-  if (modal) modal.style.display = 'flex';
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/leave/faculty/' + id, {
@@ -4440,7 +4107,10 @@ function openDirectAssignSubModal(leaveId, slotId, details) {
   if (list) list.innerHTML = '<div style="text-align:center;color:#64748b;font-size:12px;padding:12px;"><div class="spin" style="margin:0 auto 10px;"></div>Searching free teachers…</div>';
 
   var modal = document.getElementById('m-fl-assign-sub');
-  if (modal) modal.style.display = 'flex';
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/substitution/free-teachers?period=1&date=' + todayIST(), {
@@ -4505,7 +4175,10 @@ function confirmDirectAssignSub() {
 
 function openFacultyLeavePolicyModal() {
   var modal = document.getElementById('m-fl-policy-edit');
-  if (modal) modal.style.display = 'flex';
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
   var sub = document.getElementById('fl-policy-sub');
   if (sub) sub.textContent = 'Department: ' + (controllerContext?.deptCode || 'Department');
 
@@ -5079,7 +4752,10 @@ function openODDetailModal(id) {
   if (body) body.innerHTML = '<div style="text-align:center;padding:30px;"><div class="spin" style="margin:0 auto 10px;"></div>Loading activity details…</div>';
 
   var modal = document.getElementById('m-part-detail');
-  if (modal) modal.style.display = 'flex';
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/od/' + id, {
@@ -5203,7 +4879,10 @@ function openRejectODModal(id) {
   if (wrap) wrap.innerHTML = '<div style="color:var(--tmu);font-size:12px;">Loading dates…</div>';
 
   var modal = document.getElementById('m-part-reject-od');
-  if (modal) modal.style.display = 'flex';
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 
   var token = getToken();
   fetch('/api/od/' + id, {
@@ -5516,7 +5195,7 @@ function renderClassDrawer(data) {
       btnCall.href = 'tel:' + phone;
       btnCall.style.display = 'inline-flex';
     } else {
-      btnCall.href = '#';
+      btnCall.removeAttribute('href');
       btnCall.style.display = 'none';
     }
   }
@@ -5787,20 +5466,12 @@ window.loadAcademicCalendar = loadAcademicCalendar;
 window.loadTimetableClasses = loadTimetableClasses;
 window.renderClassTimetable = renderClassTimetable;
 window.loadWorkloadSection = loadWorkloadSection;
-window.loadProfileData = loadProfileData;
 window.loadAuditLogData = loadAuditLogData;
 window.changeAuditPage = changeAuditPage;
 window.handleAuditSearch = handleAuditSearch;
 
-// Timetable Verification (HoD & Principal)
-window.loadCtrlTimetableVerificationPage = loadCtrlTimetableVerificationPage;
-window.filterCtrlTtRequests = filterCtrlTtRequests;
-window.renderCtrlTtTable = renderCtrlTtTable;
-window.ctrlReviewTimetable = ctrlReviewTimetable;
-window.openCtrlTimetableMatrixModal = openCtrlTimetableMatrixModal;
-window.closeCtrlMatrixModal = closeCtrlMatrixModal;
+// Timetable Verification badge export (panel moved to timetable.html?tab=approvals)
 window.updateCtrlTtVerificationBadge = updateCtrlTtVerificationBadge;
-window.checkTimetablePendingAlert = checkTimetablePendingAlert;
 
 
 
@@ -5964,6 +5635,28 @@ function updateNeedsAttentionStrip(inboxCounts, liveOverdueCount) {
   }
 }
 
+function closeControllerModalBackdrop(modalEl) {
+  if (!modalEl || modalEl.classList.contains('no-backdrop-close')) return;
+  switch (modalEl.id) {
+    case 'substitute-picker-modal': closeSubstituteModal(); break;
+    case 'cancel-session-modal': closeCancelSessionModal(); break;
+    case 'move-room-modal': closeMoveRoomModal(); break;
+    case 'session-note-modal': closeSessionNoteModal(); break;
+    case 'student-record-modal': closeStudentRecordModal(); break;
+    case 'warning-letter-modal': closeWarningLetterModal(); break;
+    case 'leave-action-modal': closeLeaveActionModal(); break;
+    case 'meet-modal': closeMeetDefaultersModal(); break;
+    case 'm-global-search': closeGlobalSearch(); break;
+    default: closeModal(modalEl); break;
+  }
+}
+
+document.addEventListener('click', function (e) {
+  if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) {
+    closeControllerModalBackdrop(e.target);
+  }
+});
+
 // Global Keyboard Listeners for Ctrl+K & Search Navigation
 document.addEventListener('keydown', function (e) {
   // Ctrl+K or Cmd+K
@@ -5971,6 +5664,27 @@ document.addEventListener('keydown', function (e) {
     e.preventDefault();
     openGlobalSearch();
     return;
+  }
+
+  var popupBg = document.getElementById('eams-popup-window-bg');
+  if (e.key === 'Escape' && !e.defaultPrevented && !(popupBg && popupBg.classList.contains('open'))) {
+    var searchModalEl = document.getElementById('m-global-search');
+    if (searchModalEl && searchModalEl.style.display !== 'none' && searchModalEl.classList.contains('open')) {
+      e.preventDefault();
+      closeGlobalSearch();
+      return;
+    }
+    var openBackdrops = Array.from(document.querySelectorAll('.modal-backdrop')).filter(function (m) {
+      return m.id !== 'm-global-search' && (m.classList.contains('open') || (m.style.display && m.style.display !== 'none'));
+    });
+    if (openBackdrops.length) {
+      var topBackdrop = openBackdrops[openBackdrops.length - 1];
+      if (!topBackdrop.classList.contains('no-escape-close')) {
+        e.preventDefault();
+        closeControllerModalBackdrop(topBackdrop);
+        return;
+      }
+    }
   }
 
   var modal = document.getElementById('m-global-search');

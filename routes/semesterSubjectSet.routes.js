@@ -1,7 +1,12 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/semesterSubjectSet.schema');
 const { isSudo, isSudoAdmin } = require('../utils/access');
 const { logAction, getNextLogTrackId } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
@@ -34,7 +39,7 @@ function canApproveOrLock(req, deptId) {
 }
 
 // GET /api/semester-sets — list sets
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const filter = {};
     if (req.query.deptId) filter.deptId = sanitizeToString(req.query.deptId);
@@ -53,12 +58,12 @@ router.get('/', authMiddleware, async (req, res) => {
 
     res.json({ ok: true, message: 'Semester sets retrieved', data: sets });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/semester-sets/:id — single set
-router.get('/:id', authMiddleware, async (req, res) => {
+router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (req, res, next) => {
   try {
     const set = await M.SemesterSubjectSet.findById(req.params.id)
       .populate('deptId', 'name code')
@@ -74,12 +79,12 @@ router.get('/:id', authMiddleware, async (req, res) => {
     if (!set) return res.status(404).json({ error: 'Semester subject set not found' });
     res.json({ ok: true, message: 'Semester set retrieved', data: set });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/semester-sets/:id/capacity — capacity meter analysis
-router.get('/:id/capacity', authMiddleware, async (req, res) => {
+router.get('/:id/capacity', authMiddleware, validate(S['GET /:id/capacity']), asyncHandler(async (req, res, next) => {
   try {
     const set = await M.SemesterSubjectSet.findById(req.params.id).lean();
     if (!set) return res.status(404).json({ error: 'Semester subject set not found' });
@@ -88,12 +93,12 @@ router.get('/:id/capacity', authMiddleware, async (req, res) => {
     const capacity = computeCapacity(set, satMode);
     res.json({ ok: true, message: 'Capacity computed', data: capacity });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/semester-sets/:id/diff — diff against regulation master catalog
-router.get('/:id/diff', authMiddleware, async (req, res) => {
+router.get('/:id/diff', authMiddleware, validate(S['GET /:id/diff']), asyncHandler(async (req, res, next) => {
   try {
     const set = await M.SemesterSubjectSet.findById(req.params.id).populate('subjects.subjectId').lean();
     if (!set) return res.status(404).json({ error: 'Semester subject set not found' });
@@ -120,12 +125,12 @@ router.get('/:id/diff', authMiddleware, async (req, res) => {
       }
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/semester-sets — create draft set
-router.post('/', authMiddleware, async (req, res) => {
+router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     const {
       regulation,
@@ -203,19 +208,19 @@ router.post('/', authMiddleware, async (req, res) => {
 
     res.status(201).json({ ok: true, message: 'Semester subject set created', data: newSet });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // PUT /api/semester-sets/:id — update set (only allowed if not Locked)
-router.put('/:id', authMiddleware, async (req, res) => {
+router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
   try {
     const set = await M.SemesterSubjectSet.findById(req.params.id);
     if (!set) return res.status(404).json({ error: 'Semester subject set not found' });
 
-    if (set.status === 'Locked') {
+    if (set.status !== 'Draft') {
       return res.status(400).json({
-        error: 'This semester subject set is Locked. Use the amend endpoint to make changes with required HOD approval.'
+        error: `Cannot edit a "${set.status}" semester subject set. Only Draft sets can be edited; use the amend endpoint to unlock an approved or locked set first.`
       });
     }
 
@@ -239,14 +244,29 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     await set.save();
 
+    const actorName = req.user.name || req.user.fullName || req.user.username || 'Admin';
+    const nextLogTrackId = await getNextLogTrackId();
+    await logAction(
+      req.user.trackId || req.user._id,
+      actorName,
+      req.user.role || 'admin',
+      'Semester Subject Set Updated',
+      `${set.deptName || ''} ${set.batch} Year ${set.year} Sem ${set.semester}`.trim(),
+      'timetable',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { trackId: nextLogTrackId, setId: set._id }
+    );
+
     res.json({ ok: true, message: 'Semester subject set updated', data: set });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/semester-sets/:id/submit — submit draft for HOD approval
-router.post('/:id/submit', authMiddleware, async (req, res) => {
+router.post('/:id/submit', authMiddleware, validate(S['POST /:id/submit']), asyncHandler(async (req, res, next) => {
   try {
     const set = await M.SemesterSubjectSet.findById(req.params.id);
     if (!set) return res.status(404).json({ error: 'Set not found' });
@@ -268,14 +288,29 @@ router.post('/:id/submit', authMiddleware, async (req, res) => {
     });
 
     await set.save();
+
+    const nextLogTrackId = await getNextLogTrackId();
+    await logAction(
+      req.user.trackId || req.user._id,
+      actorName,
+      req.user.role || 'admin',
+      'Semester Subject Set Submitted',
+      `${set.deptName || ''} ${set.batch} Year ${set.year} Sem ${set.semester}`.trim(),
+      'timetable',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { trackId: nextLogTrackId, setId: set._id }
+    );
+
     res.json({ ok: true, message: 'Set submitted for HOD approval', data: set });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/semester-sets/:id/approve — HOD approval
-router.post('/:id/approve', authMiddleware, async (req, res) => {
+router.post('/:id/approve', authMiddleware, validate(S['POST /:id/approve']), asyncHandler(async (req, res, next) => {
   try {
     const set = await M.SemesterSubjectSet.findById(req.params.id);
     if (!set) return res.status(404).json({ error: 'Set not found' });
@@ -314,12 +349,12 @@ router.post('/:id/approve', authMiddleware, async (req, res) => {
 
     res.json({ ok: true, message: 'Semester subject set approved by HOD', data: set });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/semester-sets/:id/lock — lock semester subject set (ready for Auto Gen)
-router.post('/:id/lock', authMiddleware, async (req, res) => {
+router.post('/:id/lock', authMiddleware, validate(S['POST /:id/lock']), asyncHandler(async (req, res, next) => {
   try {
     const set = await M.SemesterSubjectSet.findById(req.params.id);
     if (!set) return res.status(404).json({ error: 'Set not found' });
@@ -360,12 +395,12 @@ router.post('/:id/lock', authMiddleware, async (req, res) => {
 
     res.json({ ok: true, message: 'Semester subject set locked successfully', data: set });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/semester-sets/:id/amend — unlock with amendment reason
-router.post('/:id/amend', authMiddleware, async (req, res) => {
+router.post('/:id/amend', authMiddleware, validate(S['POST /:id/amend']), asyncHandler(async (req, res, next) => {
   try {
     const set = await M.SemesterSubjectSet.findById(req.params.id);
     if (!set) return res.status(404).json({ error: 'Set not found' });
@@ -409,12 +444,12 @@ router.post('/:id/amend', authMiddleware, async (req, res) => {
 
     res.json({ ok: true, message: 'Set unlocked for amendment', data: set });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/semester-sets/:id/clone — clone from existing set
-router.post('/:id/clone', authMiddleware, async (req, res) => {
+router.post('/:id/clone', authMiddleware, validate(S['POST /:id/clone']), asyncHandler(async (req, res, next) => {
   try {
     const source = await M.SemesterSubjectSet.findById(req.params.id).lean();
     if (!source) return res.status(404).json({ error: 'Source set not found' });
@@ -467,14 +502,28 @@ router.post('/:id/clone', authMiddleware, async (req, res) => {
       createdBy: actorName
     });
 
+    const nextLogTrackId = await getNextLogTrackId();
+    await logAction(
+      req.user.trackId || req.user._id,
+      actorName,
+      req.user.role || 'admin',
+      'Semester Subject Set Cloned',
+      `Cloned ${source.trackId} -> ${cloned.trackId} (${normBatch} Year ${targetYear} Sem ${targetSemester})`,
+      'timetable',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { trackId: nextLogTrackId, setId: cloned._id, sourceSetId: source._id }
+    );
+
     res.status(201).json({ ok: true, message: 'Semester set cloned successfully', data: cloned });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // DELETE /api/semester-sets/:id — delete draft
-router.delete('/:id', authMiddleware, async (req, res) => {
+router.delete('/:id', authMiddleware, validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
   try {
     const set = await M.SemesterSubjectSet.findById(req.params.id);
     if (!set) return res.status(404).json({ error: 'Set not found' });
@@ -506,8 +555,8 @@ router.delete('/:id', authMiddleware, async (req, res) => {
 
     res.json({ ok: true, message: 'Semester subject set deleted successfully' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

@@ -5,10 +5,11 @@ const bus = new EventEmitter();
 bus.setMaxListeners(0);
 
 const LABELS = {
-  receive:  'Receiving file',
+  receive:  'Upload',
+  safety:   'Check the file is safe',
   drive:    'Saving to Google Drive',
-  read:     'Reading spreadsheet',
-  validate: 'Validating rows',
+  read:     'Read the sheet',
+  validate: 'Check each row',
   save:     'Saving to Muster',
   rows:     'Saving records to database',
   zip:      'Building encrypted backup archive',
@@ -17,14 +18,16 @@ const LABELS = {
 
 const PHASES = {
   stage: [
-    { key: 'receive',  w: 10 },
-    { key: 'drive',    w: 20 },
+    { key: 'receive',  w: 5 },
+    { key: 'safety',   w: 10 },
+    { key: 'drive',    w: 15 },
     { key: 'read',     w: 10 },
     { key: 'validate', w: 45 },
     { key: 'save',     w: 15 }
   ],
   rescan: [
-    { key: 'read',     w: 20 },
+    { key: 'safety',   w: 10 },
+    { key: 'read',     w: 10 },
     { key: 'validate', w: 60 },
     { key: 'save',     w: 20 }
   ],
@@ -124,8 +127,11 @@ function createTracker(batchId, kind = 'stage') {
       return flush(true);
     },
     fail: (k, err) => {
-      const errorMsg = err?.message || String(err);
-      const phase = findPhase(k);
+      const errorMsg = String(err?.message || err || 'Job failed').slice(0, 2000);
+      let phase = findPhase(k);
+      if (!phase) {
+        phase = st.phases.find(p => p.status === 'running') || st.phases.find(p => p.status === 'pending');
+      }
       if (phase) {
         Object.assign(phase, { status: 'error', detail: errorMsg });
       }

@@ -65,9 +65,7 @@
   z-index: 12;
 }
 
-.tt-class-selector-card.dropdown-active {
-  z-index: 500;
-}
+/* .tt-class-selector-card.dropdown-active, .tt-class-selector-left:hover .tt-class-selector-label, .tt-class-selector-details inherited from base.css */
 
 .tt-class-selector-left {
   display: flex;
@@ -76,10 +74,6 @@
   cursor: pointer;
   user-select: none;
   transition: all 0.15s ease;
-}
-
-.tt-class-selector-left:hover .tt-class-selector-label {
-  color: var(--gD, #1b5e20);
 }
 
 .tt-class-selector-icon {
@@ -94,11 +88,6 @@
   justify-content: center;
   font-size: 19px;
   flex-shrink: 0;
-}
-
-.tt-class-selector-details {
-  display: flex;
-  flex-direction: column;
 }
 
 .tt-class-selector-label {
@@ -168,12 +157,7 @@
   box-shadow: 0 2px 6px rgba(46, 125, 50, 0.08);
 }
 
-.tt-dropdown-trigger:focus-visible,
-.tt-custom-dropdown.is-open .tt-dropdown-trigger {
-  border-color: var(--gD, #1b5e20);
-  background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(27, 94, 32, 0.14);
-}
+/* focus-visible/.is-open and .is-open arrow inherited from base.css */
 
 .tt-dropdown-trigger-left {
   display: flex;
@@ -225,11 +209,6 @@
   line-height: 1;
 }
 
-.tt-custom-dropdown.is-open .tt-dropdown-trigger-arrow {
-  transform: rotate(180deg);
-  color: var(--gD, #1b5e20);
-}
-
 .tt-dropdown-menu {
   position: absolute;
   top: calc(100% + 6px);
@@ -244,17 +223,6 @@
   padding: 8px;
   animation: ttDropdownSlideDown 0.16s cubic-bezier(0.16, 1, 0.3, 1);
   box-sizing: border-box;
-}
-
-@keyframes ttDropdownSlideDown {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
 }
 
 .tt-dropdown-search-box {
@@ -295,32 +263,7 @@
   min-width: 0;
 }
 
-.tt-dropdown-search-input::placeholder {
-  color: #8da38d;
-  font-weight: 400;
-}
-
-.tt-dropdown-search-clear {
-  border: none;
-  background: rgba(0, 0, 0, 0.08);
-  color: #4b5563;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  font-size: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  padding: 0;
-  transition: all 0.12s ease;
-  flex-shrink: 0;
-}
-
-.tt-dropdown-search-clear:hover {
-  background: rgba(220, 38, 38, 0.15);
-  color: #dc2626;
-}
+/* .tt-dropdown-search-input::placeholder and .tt-dropdown-search-clear* inherited from base.css */
 
 .tt-dropdown-menu-header {
   display: flex;
@@ -354,14 +297,7 @@
   scrollbar-color: rgba(27, 94, 32, 0.25) transparent;
 }
 
-.tt-dropdown-list::-webkit-scrollbar {
-  width: 5px;
-}
-
-.tt-dropdown-list::-webkit-scrollbar-thumb {
-  background: rgba(27, 94, 32, 0.25);
-  border-radius: 4px;
-}
+/* .tt-dropdown-list::-webkit-scrollbar* inherited from base.css */
 
 .tt-dropdown-item {
   display: flex;
@@ -396,19 +332,7 @@
   flex: 1 1 auto;
 }
 
-.tt-dropdown-item-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #cbd5e1;
-  flex-shrink: 0;
-  transition: background 0.12s ease, transform 0.12s ease;
-}
-
-.tt-dropdown-item:hover .tt-dropdown-item-dot {
-  background: var(--gM, #2e7d32);
-  transform: scale(1.2);
-}
+/* .tt-dropdown-item-dot and :hover inherited from base.css */
 
 .tt-dropdown-item-text {
   overflow: hidden;
@@ -563,40 +487,7 @@
   margin: 2px 0 0;
 }
 
-.panel-body {
-  padding: 18px 22px;
-}
-
-/* ── PROGRESS BARS & LOAD BENCHMARK ── */
-.analytics-progress-wrap {
-  position: relative;
-  width: 100%;
-  height: 10px;
-  background: #e2e8f0;
-  border-radius: 6px;
-  overflow: visible;
-  margin-top: 4px;
-}
-
-.analytics-progress-bar {
-  height: 100%;
-  border-radius: 6px;
-  transition: width 0.3s ease;
-}
-
-.analytics-progress-bar.green { background: #16a34a; }
-.analytics-progress-bar.amber { background: #d97706; }
-.analytics-progress-bar.red { background: #dc2626; }
-.analytics-progress-bar.purple { background: #8b5cf6; }
-
-.analytics-avg-marker {
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  width: 2px;
-  background: #0f172a;
-  z-index: 2;
-}
+/* .panel-body and .analytics-progress-* / marker rules inherited from base.css */
 
 /* ── PILLS ── */
 .pill {
@@ -701,12 +592,7 @@
   vertical-align: middle !important;
 }
 
-.period-head {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  align-items: center;
-}
+/* .period-head inherited from base.css */
 
 .period-head .p-name {
   font-size: 12px;
@@ -753,13 +639,7 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 
-.faculty-slot-sub {
-  font-weight: 700;
-  color: var(--td, #1a2e1a);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+/* .faculty-slot-sub inherited from base.css */
 
 .faculty-slot-meta {
   display: flex;
@@ -768,38 +648,7 @@
   flex-wrap: wrap;
 }
 
-/* ── SEQUENTIAL FACULTY STREAM ── */
-.tt-faculty-stream-wrap {
-  margin-top: 24px;
-}
-
-.tt-faculty-quick-jump-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 10px 14px;
-  margin-bottom: 18px;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1.5px solid var(--br, rgba(27, 94, 32, 0.16));
-  border-radius: 12px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.04);
-  position: sticky;
-  top: 60px;
-  z-index: 50;
-  scrollbar-width: thin;
-}
-
-.tt-faculty-quick-jump-bar::-webkit-scrollbar {
-  height: 4px;
-}
-
-.tt-faculty-quick-jump-bar::-webkit-scrollbar-thumb {
-  background: var(--gD, #1b5e20);
-  border-radius: 4px;
-}
+/* ── SEQUENTIAL FACULTY STREAM (shared layout/card rules inherited from base.css) ── */
 
 .tt-quick-jump-pill {
   display: inline-flex;
@@ -822,34 +671,6 @@
   background: var(--gLt, #e8f5e9);
   color: var(--gD, #1b5e20);
   border-color: var(--gB, #a5d6a7);
-}
-
-.tt-faculty-stream-scrollable {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.tt-faculty-stream-card {
-  flex-shrink: 0;
-  min-height: min-content;
-  width: 100%;
-  box-sizing: border-box;
-  margin-bottom: 0;
-  scroll-margin-top: 130px;
-  border: 1.5px solid var(--br, rgba(27, 94, 32, 0.16));
-  border-radius: 12px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  background: #ffffff;
-  overflow: hidden;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.tt-faculty-stream-card:hover {
-  border-color: var(--gM, #2e7d32);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.07);
 }
 
 /* Responsive tweaks */

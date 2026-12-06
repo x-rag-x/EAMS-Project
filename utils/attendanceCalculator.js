@@ -23,6 +23,18 @@ async function computeStudentAttendance(studentTrackId, targetClassId) {
     if (!student) return null;
 
     const studentEffectiveTrackId = student.trackId || String(student._id);
+    // An arrear student whose class registers are archived keeps the totals as they were (Archive).
+    const kept = await M.StudentAttendance.findOne({ studentTrackId: studentEffectiveTrackId }).lean();
+    if (kept && kept.frozenAt) {
+      const records = kept.records || [];
+      return {
+        overallPercentage: kept.overallPercentage,
+        totalHeld: records.reduce((n, r) => n + (r.classesHeld || 0), 0),
+        totalAttended: records.reduce((n, r) => n + (r.classesAttended || 0), 0),
+        subjects: records,
+        frozen: true
+      };
+    }
     const studentIdentifiers = [
       studentEffectiveTrackId,
       student.registerNo,

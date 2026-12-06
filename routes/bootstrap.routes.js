@@ -1,7 +1,10 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/bootstrap.schema');
 const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
 
@@ -30,7 +33,7 @@ function requireBootstrapSudo(req, res, next) {
  * POST /api/bootstrap/department
  * Create initial department and associate with Sudo Admin
  */
-router.post('/department', authMiddleware, requireBootstrapSudo, async (req, res) => {
+router.post('/department', authMiddleware, validate(S['POST /department']), requireBootstrapSudo, asyncHandler(async (req, res, next) => {
   try {
     const { name, code, number, courseType, branch, icon } = req.body;
 
@@ -64,8 +67,8 @@ router.post('/department', authMiddleware, requireBootstrapSudo, async (req, res
       code: upperCode,
       threeLetterCode: upperCode,
       number: (number || '').trim(),
-      courseType: ['UG', 'PG'].includes(courseType) ? courseType : 'UG',
-      branch: ['M.E', 'M.TECH', 'B.E', 'B.TECH'].includes(branch) ? branch : 'B.E',
+      courseType: ['UG', 'PG', 'None'].includes(courseType) ? courseType : 'None',
+      branch: ['M.E', 'M.TECH', 'B.E', 'B.TECH', 'None', 'N/A'].includes(branch) ? branch : 'None',
       icon: (icon || 'building2').trim(),
       trackId
     });
@@ -110,15 +113,15 @@ router.post('/department', authMiddleware, requireBootstrapSudo, async (req, res
     });
   } catch (err) {
     console.error('[Bootstrap Department Error]:', err);
-    return res.status(500).json({ error: 'Failed to configure bootstrap department', details: err.message });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/bootstrap/profile
  * Configure personal details and complete bootstrap
  */
-router.post('/profile', authMiddleware, requireBootstrapSudo, async (req, res) => {
+router.post('/profile', authMiddleware, validate(S['POST /profile']), requireBootstrapSudo, asyncHandler(async (req, res, next) => {
   try {
     const { fullName, firstName, lastName, employeeNo, designation, email } = req.body;
 
@@ -186,8 +189,8 @@ router.post('/profile', authMiddleware, requireBootstrapSudo, async (req, res) =
     });
   } catch (err) {
     console.error('[Bootstrap Profile Error]:', err);
-    return res.status(500).json({ error: 'Failed to configure bootstrap profile', details: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

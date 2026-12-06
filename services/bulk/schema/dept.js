@@ -1,3 +1,5 @@
+const f = require('../../../validation/fields');
+
 const columns = [
   {
     key: 'name',
@@ -16,89 +18,61 @@ const columns = [
     key: 'code',
     label: 'Code',
     required: true,
-    aliases: ['code', 'deptcode'],
+    aliases: ['code', 'deptcode', 'threelettercode', '3lettercode', 'threelettercharacter'],
     example: 'CSE',
-    help: 'Unique uppercase department code',
+    help: 'Unique uppercase 3-letter department code',
     normalize: v => String(v || '').trim().toUpperCase(),
     validate: (v) => {
       if (!v) return 'Code missing';
+      if (!f.deptCode.safeParse(v).success) return `Code "${v}" invalid`;
+      return null;
+    }
+  },
+  {
+    key: 'twoLetterCode',
+    label: 'TwoLetterCode',
+    required: false,
+    aliases: ['twolettercode', '2lettercode', '2letter', 'shortcode', 'twolettercharacter'],
+    example: 'cs',
+    help: '2-letter lowercase department code (required for Programme, optional for Service)',
+    normalize: v => String(v || '').trim().toLowerCase(),
+    validate: (v) => {
+      if (v && !/^[a-z0-9]{1,4}$/.test(v)) return `TwoLetterCode "${v}" invalid: use 1–4 letters/digits`;
       return null;
     }
   },
   {
     key: 'number',
     label: 'Number',
-    required: true,
-    aliases: ['number', 'deptnumber', 'no'],
+    required: false,
+    aliases: ['number', 'deptnumber', 'no', 'departmentcode'],
     example: '104',
-    help: 'Administrative index or sequence number',
+    help: 'Administrative index / 3-digit department code (required for Programme, optional for Service)',
     normalize: v => String(v || '').trim(),
-    validate: (v) => {
-      if (!v) return 'Number missing';
-      return null;
-    }
-  },
-  {
-    key: 'courseType',
-    label: 'CourseType',
-    required: true,
-    aliases: ['coursetype', 'course'],
-    example: 'UG',
-    help: 'Academic level: UG or PG',
-    normalize: v => String(v || '').trim().toUpperCase(),
-    validate: (v) => {
-      if (!v) return 'CourseType missing';
-      if (!['UG', 'PG'].includes(v)) return `CourseType "${v}" invalid: must be UG or PG`;
-      return null;
-    }
-  },
-  {
-    key: 'branch',
-    label: 'Branch',
-    required: true,
-    aliases: ['branch', 'degreebranch', 'degree'],
-    example: 'B.E',
-    help: 'Degree branch: B.E, B.TECH, M.E, or M.TECH',
-    normalize: v => String(v || '').trim().toUpperCase(),
-    validate: (v) => {
-      if (!v) return 'Branch missing';
-      if (!['B.E', 'B.TECH', 'M.E', 'M.TECH'].includes(v)) {
-        return `Branch "${v}" invalid: must be B.E, B.TECH, M.E, or M.TECH`;
-      }
-      return null;
-    }
+    validate: () => null
   },
   {
     key: 'category',
     label: 'Category',
-    required: false,
+    required: true,
     aliases: ['category', 'deptcategory', 'classification', 'departmentcategory'],
     example: 'Programme',
-    help: 'Programme or Supportive',
+    help: 'Programme or Service',
     normalize: v => {
       const s = String(v || '').toLowerCase().trim();
-      if (s.includes('supp')) return 'supporting';
-      return 'programme';
+      if (!s) return '';
+      if (s.includes('serv') || s.includes('supp')) return 'supporting';
+      if (s.includes('prog')) return 'programme';
+      return s;
     },
     validate: (v, raw) => {
-      if (raw) {
-        const s = String(raw).toLowerCase().trim();
-        if (!s.includes('supp') && !s.includes('prog')) {
-          return `Category "${raw}" invalid: must be Programme or Supportive`;
-        }
+      const s = String(raw || '').toLowerCase().trim();
+      if (!s) return 'Category missing';
+      if (!s.includes('serv') && !s.includes('supp') && !s.includes('prog')) {
+        return `Category "${raw}" invalid: must be Programme or Service`;
       }
       return null;
     }
-  },
-  {
-    key: 'icon',
-    label: 'Icon',
-    required: false,
-    aliases: ['icon', 'depticon'],
-    example: 'building2',
-    help: 'Visual UI icon name (defaults to building2)',
-    normalize: v => String(v || 'building2').trim() || 'building2',
-    validate: () => null
   }
 ];
 

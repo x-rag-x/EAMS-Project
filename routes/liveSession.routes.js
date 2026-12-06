@@ -1,16 +1,23 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
-const { liveSessionMarkLimiter, liveSessionMarkIpLimiter } = require('../utils/rateLimiters');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/liveSession.schema');
+const { liveSessionMarkLimiter, liveSessionMarkIpLimiter, attendanceUpdateLimiter } = require('../utils/rateLimiters');
+const { checkExtraPass } = require('../utils/extraPass');
 const { checkLiveSessionGuard } = require('../middleware/portalGuard');
 const { verifyTeacherAssignment } = require('../utils/assignmentAuth');
 const { isSudoAdmin } = require('../utils/access');
 const { isCampusIpAllowed } = require('../utils/ipCheck');
 const { logAction } = require('../utils/logAction');
 const { evaluateDeviceTrust } = require('../utils/deviceTrust');
+const { markLiveAttendanceByPasscode } = require('../services/liveAttendanceMark');
 
 function generate12CharCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -21,7 +28,7 @@ function generate12CharCode() {
   return code;
 }
 
-router.post('/start', authMiddleware, checkLiveSessionGuard, async (req, res) => {
+router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /start']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only teachers can start live sessions' });
   }
@@ -156,11 +163,11 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, async (req, res) =>
     res.status(201).json(session);
   } catch (err) {
     console.error('[LiveSession /start Error]:', err);
-    res.status(500).json({ error: 'Failed to start live session: ' + err.message });
+    return next(err);
   }
-});
+}));
 
-router.get('/active', authMiddleware, checkLiveSessionGuard, async (req, res) => {
+router.get('/active', authMiddleware, checkLiveSessionGuard, validate(S['GET /active']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
   try {
     // Find student's classId
@@ -171,235 +178,106 @@ router.get('/active', authMiddleware, checkLiveSessionGuard, async (req, res) =>
     if (!student || !student.classId) return res.json({ active: false });
 
     // Find active session for this class
-    const session = await M.LiveSession.findOne({ classId: student.classId, active: true, expiresAt: { $gt: new Date() } }).populate('subjectId', 'name').lean();
+    const session = await M.LiveSession.findOne({ classId: student.classId, active: true, expiresAt: mongoose.trusted({ $gt: new Date() }) }, null, { sanitizeFilter: true }).populate('subjectId', 'name').lean();
     if (!session) return res.json({ active: false });
 
     // Check if already marked
     const alreadyMarked = session.markedStudents.some(s => String(s.studentId) === String(student._id));
 
     res.json({ active: true, sessionId: session._id, subjectName: session.subjectId?.name || 'Subject', alreadyMarked });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+  } catch (e) { return next(e); }
+}));
 
-router.post('/mark', authMiddleware, liveSessionMarkIpLimiter, liveSessionMarkLimiter, checkLiveSessionGuard, async (req, res) => {
-  if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
-  const { sessionId, passcode, deviceId, deviceProof, latitude, longitude, accuracy } = req.body;
+router.post('/mark', authMiddleware, checkLiveSessionGuard, validate(S['POST /mark']), liveSessionMarkIpLimiter, liveSessionMarkLimiter, asyncHandler(markLiveAttendanceByPasscode));
 
-  const cleanSessionId = String(sessionId || '').trim();
-  const cleanPasscode = String(passcode || '').trim();
-  const effectiveDeviceId = String(deviceId || deviceProof?.installId || '').trim();
+/** When the scheduled rotations end for a QR live session, and what the extra pass looks like. */
+function describeExtra(session, scanDoc) {
+  const rotationCount = (scanDoc && scanDoc.rotationCount) || 2;
+  const intervalSec = session.qrIntervalSec || (scanDoc && scanDoc.rotationTimeSec) || 60;
+  const startMs = scanDoc && scanDoc.startedAt ? new Date(scanDoc.startedAt).getTime() : new Date(session.createdAt || Date.now()).getTime();
+  const rotationsFinishedAt = new Date(startMs + rotationCount * intervalSec * 1000);
+  const used = !!(scanDoc && scanDoc.extraPassUsed);
+  const endsAt = scanDoc && scanDoc.extraPassEndsAt ? new Date(scanDoc.extraPassEndsAt) : null;
+  const canOfferExtra = session.attendanceMode === 'qr' && checkExtraPass({
+    seconds: 20,
+    extraPassUsed: used,
+    isFinalSaved: !!(scanDoc && scanDoc.isFinalSaved),
+    currentRotation: rotationCount,
+    rotationCount,
+    rotationsFinishedAt
+  }).ok;
+  return {
+    rotationCount,
+    rotationsFinishedAt,
+    canOfferExtra,
+    extraPass: {
+      used,
+      seconds: (scanDoc && scanDoc.extraPassSeconds) || 0,
+      endsAt,
+      remainingSec: endsAt ? Math.max(0, Math.round((endsAt.getTime() - Date.now()) / 1000)) : 0
+    }
+  };
+}
 
-  if (!cleanSessionId || cleanSessionId.length > 50) {
-    return res.status(400).json({ error: 'Valid session ID required' });
-  }
-  if (!cleanPasscode || cleanPasscode.length > 50) {
-    return res.status(400).json({ error: 'Valid passcode required' });
-  }
-  if (!effectiveDeviceId || effectiveDeviceId.length > 150) {
-    return res.status(400).json({ error: 'Device identification (max 150 chars) is required to mark attendance.' });
-  }
-
+// Add the one extra QR window for latecomers (after the last rotation, once per session, 20/30/45 s)
+router.post('/extra/:id', authMiddleware, checkLiveSessionGuard, validate(S['POST /extra/:id']), attendanceUpdateLimiter, asyncHandler(async (req, res, next) => {
+  if (req.user.role !== 'teacher' && req.user.role !== 'admin') return res.status(403).json({ error: 'Teachers only' });
   try {
-    let student = null;
-    if (req.user.trackId) student = await M.Student.findOne({ trackId: req.user.trackId });
-    if (!student && req.user.username) student = await M.Student.findOne({ username: req.user.username });
-    if (!student && req.user._id) student = await M.Student.findById(req.user._id);
-    if (!student) return res.status(404).json({ error: 'Student profile not found' });
-
-    const session = await M.LiveSession.findById(cleanSessionId);
-    if (!session || !session.active || session.expiresAt < new Date()) {
-      return res.status(400).json({ error: 'Session is no longer active' });
+    const teacherTrackId = req.user.trackId || String(req.user._id);
+    const idParam = req.params.id;
+    const idQueries = [{ trackId: idParam }];
+    if (typeof idParam === 'string' && mongoose.Types.ObjectId.isValid(idParam) && idParam.length === 24) {
+      idQueries.unshift({ _id: idParam });
     }
+    const query = { $or: mongoose.trusted(idQueries) };
+    if (!isSudoAdmin(req.user)) query.$and = mongoose.trusted([{ $or: [{ teacherId: req.user._id }, { teacherTrackId }] }]);
+    const session = await M.LiveSession.findOne(query, null, { sanitizeFilter: true });
+    if (!session) return res.status(404).json({ error: 'Session not found' });
+    if (session.attendanceMode !== 'qr') return res.status(400).json({ error: 'An extra pass is available for Scan Live sessions only.' });
 
-    // Gate on attendanceMode: QR-mode sessions must not accept passcode submissions
-    if (session.attendanceMode !== 'code') {
-      return res.status(400).json({ error: 'This session does not accept passcode submissions. Please scan the live QR code.' });
-    }
+    const scanDoc = await M.ScanLiveSession.findOne({ sessionTrackId: session.trackId }, null, { sanitizeFilter: true });
+    if (!scanDoc) return res.status(404).json({ error: 'Scan Live session record not found' });
 
-    // N16, L3: Server-side verify student enrollment/class membership against the session
-    const studentClassId = student.classId || student.class;
-    const sessionClassId = String(session.classId);
-    let isEnrolledInSessionClass = studentClassId && (
-      String(studentClassId) === sessionClassId ||
-      (student.class && String(student.class) === sessionClassId)
-    );
-    if (!isEnrolledInSessionClass && studentClassId) {
-      const cls = await M.Class.findOne({
-        $or: [
-          ...(mongoose.isValidObjectId(studentClassId) ? [{ _id: studentClassId }] : []),
-          { classTrackId: studentClassId },
-          { name: studentClassId }
-        ]
-      }).lean();
-      if (cls && (String(cls._id) === sessionClassId || cls.classTrackId === sessionClassId)) {
-        isEnrolledInSessionClass = true;
-      }
-    }
-    if (!isEnrolledInSessionClass) {
-      return res.status(403).json({ error: 'You are not enrolled in the class for this attendance session.' });
-    }
-
-    // C16: Idempotency Key Check
-    const idempotencyKey = String(req.body.idempotencyKey || req.headers['idempotency-key'] || '').trim();
-    if (idempotencyKey) {
-      const existingByKey = session.markedStudents.find(st => st.idempotencyKey === idempotencyKey);
-      if (existingByKey) {
-        return res.json({
-          success: true,
-          message: 'Attendance already marked (idempotent retry).',
-          alreadyMarked: true,
-          status: existingByKey.status,
-          security: existingByKey.security
-        });
-      }
-    }
-
-    // Device identification and proxy check
-    const deviceAlreadyUsed = session.markedStudents.some(
-      st => (st.deviceId === effectiveDeviceId || (deviceProof?.installId && st.security?.deviceTrackId === deviceProof.installId)) &&
-      String(st.studentId) !== String(student._id) &&
-      st.status === 'completed'
-    );
-    if (deviceAlreadyUsed) {
-      return res.status(403).json({ error: 'This physical device was already used by another student for this session.' });
-    }
-
-    // IP Check using shared CIDR-aware helper (L3: empty allowed list must not allow everyone)
-    const settings = await M.Settings.findOne({ key: 'college_ips' }).lean();
-    const allowedIps = settings ? settings.value : [];
-    if (!isCampusIpAllowed(req.ip, allowedIps)) {
-      return res.status(403).json({ error: 'Must connect via College Wi-Fi network' });
-    }
-
-    // Passcode Check
-    if (!session.passcode || session.passcode !== cleanPasscode) {
-      return res.status(400).json({ error: 'Incorrect Passcode' });
-    }
-
-    // Already marked?
-    const alreadyMarked = session.markedStudents.some(st => String(st.studentId) === String(student._id));
-    if (alreadyMarked) return res.json({ success: true, message: 'Already marked', alreadyMarked: true });
-
-    // Location verification on server (N16, L4): remove hardcoded bypasses
-    const attSettingsDoc = await M.Settings.findOne({ key: 'attendance' }).lean();
-    const attSettings = attSettingsDoc?.value || {};
-    const enforceGeofence = attSettings.enforceAttendanceGeofence !== false;
-    const maxRadiusM = Number(session.maxRadiusMeters) || Number(attSettings.classroomRadiusM) || 200;
-    const maxAccuracyM = Number(attSettings.attendanceMaxAccuracyM) || 150;
-
-    let isClassroomRadiusOk = true;
-    let isLocationOk = true;
-
-    const latNum = latitude !== undefined && latitude !== null ? Number(latitude) : null;
-    const lonNum = longitude !== undefined && longitude !== null ? Number(longitude) : null;
-    const accNum = accuracy !== undefined && accuracy !== null ? Number(accuracy) : null;
-
-    if (enforceGeofence) {
-      if (latNum === null || lonNum === null || isNaN(latNum) || isNaN(lonNum)) {
-        isLocationOk = false;
-        isClassroomRadiusOk = false;
-      } else if (accNum !== null && !isNaN(accNum) && accNum > maxAccuracyM) {
-        isLocationOk = false;
-        isClassroomRadiusOk = false;
-      } else if (session.latitude !== null && session.latitude !== undefined && session.longitude !== null && session.longitude !== undefined) {
-        // Haversine distance calculation in meters
-        const R = 6371000;
-        const dLat = (Number(session.latitude) - latNum) * Math.PI / 180;
-        const dLon = (Number(session.longitude) - lonNum) * Math.PI / 180;
-        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-          Math.cos(latNum * Math.PI / 180) * Math.cos(Number(session.latitude) * Math.PI / 180) *
-          Math.sin(dLon / 2) * Math.sin(dLon / 2);
-        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        const dist = R * c;
-        if (dist > maxRadiusM) {
-          isClassroomRadiusOk = false;
-          isLocationOk = false;
-        }
-      }
-    }
-
-    // Evaluate Device Trust & Risk Gate with computed server verification
-    const trustEval = await evaluateDeviceTrust({
-      student,
-      deviceProof,
-      payload: { sessionId: session.trackId || String(session._id), passcode: cleanPasscode },
-      location: {
-        latitude: latNum !== null ? latNum : undefined,
-        longitude: lonNum !== null ? lonNum : undefined,
-        accuracy: accNum !== null ? accNum : undefined,
-        isClassroomRadiusOk,
-        locationOk: isLocationOk
-      },
-      ip: req.ip,
-      deviceId: effectiveDeviceId
+    const info = describeExtra(session, scanDoc.toObject());
+    const verdict = checkExtraPass({
+      seconds: req.body && req.body.seconds,
+      extraPassUsed: scanDoc.extraPassUsed,
+      isFinalSaved: scanDoc.isFinalSaved,
+      currentRotation: info.rotationCount,
+      rotationCount: info.rotationCount,
+      rotationsFinishedAt: info.rotationsFinishedAt
     });
+    if (!verdict.ok) return res.status(verdict.status).json({ error: verdict.error, code: verdict.code });
 
-    if (!trustEval.allowed) {
-      return res.status(403).json({
-        error: trustEval.error,
-        code: trustEval.code,
-        trustScore: trustEval.trustScore,
-        isLocked: trustEval.isLocked
-      });
-    }
-
-    const markStatus = trustEval.requiresTeacherVerification ? 'pending' : 'completed';
-
-    // Atomic write (C15, N16) using updateOne with $ne condition to avoid double-marking race conditions
-    const markRecord = {
-      studentId: student._id,
-      regNo: student.registerNo || student.regNo || '',
-      time: new Date(),
-      ip: req.ip,
-      deviceId: effectiveDeviceId,
-      source: 'passcode',
-      status: markStatus,
-      idempotencyKey: idempotencyKey || undefined,
-      security: trustEval.security
-    };
-
-    const updateFilter = {
-      _id: session._id,
-      active: true,
-      'markedStudents.studentId': { $ne: student._id }
-    };
-    if (idempotencyKey) {
-      updateFilter['markedStudents.idempotencyKey'] = { $ne: idempotencyKey };
-    }
-
-    const updateResult = await M.LiveSession.updateOne(
-      updateFilter,
-      { $push: { markedStudents: markRecord } }
+    // Claim the single extra pass atomically, then open a genuinely new QR (new secret) for that long.
+    const now = new Date();
+    const endsAt = new Date(now.getTime() + verdict.seconds * 1000);
+    const newSecret = crypto.randomBytes(24).toString('hex');
+    const claimed = await M.ScanLiveSession.findOneAndUpdate(
+      { _id: scanDoc._id, extraPassUsed: { $ne: true }, isFinalSaved: { $ne: true } },
+      { $set: { extraPassUsed: true, extraPassSeconds: verdict.seconds, extraPassAt: now, extraPassEndsAt: endsAt, active: true, endedAt: null, qrSecret: newSecret, currentRotation: info.rotationCount + 1 } },
+      { returnDocument: 'after' }
     );
+    if (!claimed) return res.status(409).json({ error: 'The extra pass for this session has already been used.', code: 'already_used' });
+    await M.LiveSession.updateOne({ _id: session._id }, { $set: { active: true, qrSecret: newSecret, expiresAt: endsAt } });
 
-    if (updateResult.matchedCount === 0 || updateResult.modifiedCount === 0) {
-      const freshSession = await M.LiveSession.findById(session._id).lean();
-      if (freshSession) {
-        const alreadyMarkedNow = freshSession.markedStudents.some(
-          st => String(st.studentId) === String(student._id) || (idempotencyKey && st.idempotencyKey === idempotencyKey)
-        );
-        if (alreadyMarkedNow) {
-          return res.json({ success: true, message: 'Already marked', alreadyMarked: true });
-        }
-      }
-      return res.status(409).json({ error: 'Failed to record attendance. Session may be inactive or already marked.' });
-    }
+    try {
+      await logAction(
+        teacherTrackId, req.user.fullName || req.user.username, req.user.role || 'teacher',
+        'Scan Live Extra Pass', 'Extra pass of ' + verdict.seconds + 's added to Scan Live session ' + session.trackId,
+        'attendance', 'info', req.ip, req.user.sessionId,
+        { module: 'attendance', subType: 'extra-pass', sessionTrackId: session.trackId, seconds: verdict.seconds, req }
+      );
+    } catch (logErr) { console.error('[LiveSession Extra Log Error]:', logErr.message); }
 
-    res.json({
-      success: true,
-      status: markStatus,
-      pendingVerification: trustEval.requiresTeacherVerification,
-      requiresTeacherVerification: trustEval.requiresTeacherVerification,
-      riskLevel: trustEval.security.riskLevelAtMark,
-      message: trustEval.requiresTeacherVerification
-        ? 'Attendance recorded and pending teacher verification.'
-        : 'Attendance successfully marked!',
-      security: trustEval.security
-    });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+    res.json({ ok: true, active: true, extraPass: { used: true, seconds: verdict.seconds, endsAt, remainingSec: verdict.seconds } });
+  } catch (err) {
+    console.error('[LiveSession /extra Error]:', err);
+    return next(err);
+  }
+}));
 
-router.get('/status/:id', authMiddleware, checkLiveSessionGuard, async (req, res) => {
+router.get('/status/:id', authMiddleware, checkLiveSessionGuard, validate(S['GET /status/:id']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') return res.status(403).json({ error: 'Teachers only' });
   try {
     const teacherTrackId = req.user.trackId || String(req.user._id);
@@ -421,7 +299,16 @@ router.get('/status/:id', authMiddleware, checkLiveSessionGuard, async (req, res
       sessionTrackId: session.trackId
     }).select('studentId studentTrackId studentName regNo status qrWindowType markedAt verificationCompletedAt verificationDetails latitude longitude locationAccuracy deviceId').lean();
 
+    const scanDoc = await M.ScanLiveSession.findOne({ sessionTrackId: session.trackId })
+      .select('startedAt rotationCount rotationTimeSec extraPassUsed extraPassSeconds extraPassEndsAt isFinalSaved').lean();
+    const extraInfo = describeExtra(session, scanDoc);
+
     res.json({
+      extraPass: extraInfo.extraPass,
+      canOfferExtra: extraInfo.canOfferExtra,
+      rotationCount: extraInfo.rotationCount,
+      rotationsFinishedAt: extraInfo.rotationsFinishedAt,
+      serverNow: new Date(),
       active: session.active,
       passcode: session.attendanceMode === 'code' ? session.passcode : null, // Omit passcode for QR mode
       attendanceMode: session.attendanceMode || 'code',
@@ -433,11 +320,11 @@ router.get('/status/:id', authMiddleware, checkLiveSessionGuard, async (req, res
     });
   } catch (err) {
     console.error('[LiveSession /status Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/end/:id', authMiddleware, checkLiveSessionGuard, async (req, res) => {
+router.post('/end/:id', authMiddleware, checkLiveSessionGuard, validate(S['POST /end/:id']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') return res.status(403).json({ error: 'Teachers only' });
   try {
     const teacherTrackId = req.user.trackId || String(req.user._id);
@@ -465,8 +352,8 @@ router.post('/end/:id', authMiddleware, checkLiveSessionGuard, async (req, res) 
     res.json({ success: true });
   } catch (err) {
     console.error('[LiveSession /end Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

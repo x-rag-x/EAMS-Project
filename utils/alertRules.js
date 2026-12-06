@@ -70,10 +70,12 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
 
   let deadlineMin = 10;
   let lowPresenceThreshold = 50;
+  let baselineDropPts = 20;
   try {
     const settings = await getSettings(['controller']);
     deadlineMin = Number(settings?.controller?.attendanceDeadlineMin) || 10;
     lowPresenceThreshold = Number(settings?.controller?.lowPresencePct) || 50;
+    baselineDropPts = Number(settings?.controller?.baselineDropPts) || 20;
   } catch (_) {}
 
   const isDbConnected = mongoose.connection && mongoose.connection.readyState === 1;
@@ -109,6 +111,19 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
   const generatedAlerts = [];
   const teacherOverdueCounts = new Map();
   const roomSlotMap = new Map();
+
+  // Compute today's class turnout median for controller.baselineDropPts comparison (Rule A5)
+  const turnoutSamples = sessions
+    .map(s => (s.attendance?.total > 0 ? ((s.attendance.present || 0) / s.attendance.total) * 100 : null))
+    .filter(v => v !== null)
+    .sort((a, b) => a - b);
+  let classMedianPct = null;
+  if (turnoutSamples.length >= 2) {
+    const mid = Math.floor(turnoutSamples.length / 2);
+    classMedianPct = turnoutSamples.length % 2 === 0
+      ? (turnoutSamples[mid - 1] + turnoutSamples[mid]) / 2
+      : turnoutSamples[mid];
+  }
 
   // Evaluate session-level rules
   for (const session of sessions) {
@@ -224,12 +239,15 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
         }
       }
 
-      // A5: Low Presence (< 50%)
+      // A5: Low Presence (< lowPresenceThreshold% or >= baselineDropPts below median)
       const total = session.attendance?.total || 0;
       const present = session.attendance?.present || 0;
       if (total > 0) {
         const turnoutPct = (present / total) * 100;
-        if (turnoutPct < lowPresenceThreshold) {
+        const dropBelowMedian = classMedianPct !== null ? (classMedianPct - turnoutPct) : 0;
+        const isBelowThreshold = turnoutPct < lowPresenceThreshold;
+        const isBaselineDrop = classMedianPct !== null && dropBelowMedian >= baselineDropPts;
+        if (isBelowThreshold || isBaselineDrop) {
           const alertKeyA5 = `A5:${targetDate}:${session.classId}:${session.periodNumber}`;
           let existingA5 = null;
           try {
@@ -237,12 +255,15 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
           } catch (_) {}
 
           if (!existingA5) {
+            const reasonMsg = isBelowThreshold
+              ? `below the institutional threshold (${lowPresenceThreshold}%)`
+              : `${Math.round(dropBelowMedian)} pts below today's median (${Math.round(classMedianPct)}%, threshold: ${baselineDropPts} pts)`;
             const a5Data = {
               alertKey: alertKeyA5,
               ruleId: 'A5',
               rule: 'A5_LOW_PRESENCE',
               title: `Low Presence: ${session.className} P${session.periodNumber} (${Math.round(turnoutPct)}%)`,
-              message: `Turnout for ${session.className} P${session.periodNumber} is ${Math.round(turnoutPct)}% (${present}/${total} present), which is below the institutional threshold (${lowPresenceThreshold}%).`,
+              message: `Turnout for ${session.className} P${session.periodNumber} is ${Math.round(turnoutPct)}% (${present}/${total} present), which is ${reasonMsg}.`,
               severity: 'warning',
               priority: 'medium',
               deptCode: session.deptCode,

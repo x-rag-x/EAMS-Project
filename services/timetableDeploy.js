@@ -16,7 +16,8 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
-const { diffGrids } = require('./timetableDiff');
+const { sendNotice } = require('./notify/legacy');
+const { diffGrids, applyChangedSlotsToGrid } = require('./timetableDiff');
 const TTBlocks = require('../utils/spanBlocks');
 const { invalidateProductionCache } = require('../utils/teacherSchedule');
 const bellScheduler = require('./bellScheduler');
@@ -24,6 +25,13 @@ const { logAction } = require('../utils/logAction');
 const { resolveHodTeacher } = require('../utils/timetableResolver');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { detectConflictsV2 } = require('./timetableConflicts');
+const { productionIdFor } = require('./devDrafts');
+
+const isModelQueryable = (model, method = 'find') => {
+  if (!model || typeof model[method] !== 'function') return false;
+  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
+  return model[method] !== mongoose.Model[method];
+};
 
 /**
  * Convert a timetable grid array into a SectionTimetable.slots object
@@ -109,19 +117,51 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
   const resolvedClassGrids = new Map();
   for (const cId of commit.classIds) {
     const sId = String(cId);
+    let deltaApplied = false;
+    // PUB-17: If commit carries changedSlots delta (either in commit.classes or TimetableCommitClass),
+    // apply ONLY those changed slots onto Production so untouched Production slots remain intact.
+    const commitClassMeta = Array.isArray(commit.classes)
+      ? commit.classes.find(cc => cc && String(cc.classId) === sId)
+      : null;
+    let changedSlots = Array.isArray(commitClassMeta?.changedSlots) ? commitClassMeta.changedSlots : null;
+    if (!changedSlots && M.TimetableCommitClass && typeof M.TimetableCommitClass.findOne === 'function' && (mongoose.connection?.readyState === 1 || Object.prototype.hasOwnProperty.call(M.TimetableCommitClass, 'findOne'))) {
+      try {
+        const ccQ = M.TimetableCommitClass.findOne({ commitTrackId: commit.trackId, classId: cId });
+        const ccDoc = await (typeof ccQ?.lean === 'function' ? ccQ.lean() : ccQ);
+        if (ccDoc && Array.isArray(ccDoc.changedSlots) && ccDoc.changedSlots.length > 0) {
+          changedSlots = ccDoc.changedSlots;
+        }
+      } catch (_) {}
+    }
+
     if (classGrids[sId]) {
       resolvedClassGrids.set(sId, TTBlocks.blocksOf(classGrids[sId]));
-    } else if (commit.workspaceId && M.WorkspaceClassDraft) {
-      const draft = await M.WorkspaceClassDraft.findOne({ workspaceId: commit.workspaceId, classId: cId }).lean();
-      if (draft && draft.grid) resolvedClassGrids.set(sId, TTBlocks.blocksOf(draft.grid));
-    } else {
-      // Fallback: check SemesterTemplate or existing SectionTimetable
-      const tmpl = await M.SemesterTemplate.findOne({ classId: cId, status: { $in: ['approved', 'published', 'draft'] } }).sort({ updatedAt: -1 }).lean();
-      if (tmpl && tmpl.grid) {
-        resolvedClassGrids.set(sId, TTBlocks.blocksOf(tmpl.grid));
+    } else if (Array.isArray(changedSlots) && changedSlots.length > 0) {
+      const secQ = M.SectionTimetable.findOne({ classId: cId });
+      const sec = await (typeof secQ?.lean === 'function' ? secQ.lean() : secQ);
+      resolvedClassGrids.set(sId, applyChangedSlotsToGrid(sec?.slots || {}, changedSlots));
+      deltaApplied = true;
+    }
+
+    if (!resolvedClassGrids.has(sId) && !deltaApplied) {
+      if (commit.workspaceId && M.WorkspaceClassDraft) {
+        const draft = await M.WorkspaceClassDraft.findOne({ workspaceId: commit.workspaceId, classId: cId }).lean();
+        if (draft && draft.grid) resolvedClassGrids.set(sId, TTBlocks.blocksOf(draft.grid));
       } else {
-        const sec = await M.SectionTimetable.findOne({ classId: cId }).lean();
-        resolvedClassGrids.set(sId, TTBlocks.blocksOf(sec?.slots || {}));
+        // Fallback: check SemesterTemplate or existing SectionTimetable
+        let tmpl = null;
+        if (isModelQueryable(M.SemesterTemplate, 'findOne')) {
+          tmpl = await M.SemesterTemplate.findOne({ classId: cId, status: { $in: ['approved', 'published', 'draft'] } }).sort({ updatedAt: -1 }).lean().catch(() => null);
+        }
+        if (tmpl && tmpl.grid) {
+          resolvedClassGrids.set(sId, TTBlocks.blocksOf(tmpl.grid));
+        } else {
+          let sec = null;
+          if (isModelQueryable(M.SectionTimetable, 'findOne')) {
+            sec = await M.SectionTimetable.findOne({ classId: cId }).lean().catch(() => null);
+          }
+          resolvedClassGrids.set(sId, TTBlocks.blocksOf(sec?.slots || {}));
+        }
       }
     }
   }
@@ -135,23 +175,80 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       throw new Error(injectedFailure.error || 'Simulated failure at Stage 0 (Gate)');
     }
 
-    if (autoApprove && commit.status === 'pending_approval') {
-      commit.status = 'approved';
-      commit.approver = {
-        id: actor.id || actor._id || null,
-        name: actor.name || 'System Auto-Approve',
-        trackId: actor.trackId || '',
+    if (autoApprove && (commit.status === 'pending_approval' || commit.status === 'approved')) {
+      commit.status = 'committed';
+      commit.committedAt = commit.committedAt || new Date();
+      commit.committedBy = actor?.name || 'System Auto-Approve';
+      commit.approver = commit.approver || {
+        id: actor?.id || actor?._id || null,
+        name: actor?.name || 'System Auto-Approve',
+        trackId: actor?.trackId || '',
         at: new Date(),
         comment: 'Auto-approved via privileged publish'
       };
     }
 
-    if (commit.status !== 'approved') {
-      throw new Error(`Gate failed: Commit ${commit.trackId} has status '${commit.status}', must be 'approved'`);
+    // F4 / PUB-22: Require status 'committed' (no uncommitted pushes)
+    if (commit.status !== 'committed') {
+      throw new Error(`Gate failed (PUB-22): Commit ${commit.trackId} has status '${commit.status}', must be 'committed' before deployment`);
+    }
+
+    // F4 / PUB-23: Maintenance window enforcement
+    // Deployment must run inside an active, booked maintenance window for this commit
+    const now = options?.now ? new Date(options.now) : new Date();
+    if (!options?.skipWindowCheck) {
+      let activeWindow = options?.window || null;
+      if (!activeWindow && M.MaintenanceWindow && typeof M.MaintenanceWindow.find === 'function') {
+        try {
+          const wins = await M.MaintenanceWindow.find({
+            commitTrackId: commit.trackId,
+            status: { $in: ['scheduled', 'active'] }
+          }).sort({ createdAt: -1 });
+          if (Array.isArray(wins) && wins.length > 0) {
+            activeWindow = wins.find(w => {
+              const start = new Date(w.startTime);
+              const end = new Date(w.endTime);
+              return (w.status === 'active' || (start <= now && now <= end)) && !w.hasOpenErrors;
+            }) || wins[0];
+          }
+        } catch (_) {}
+      }
+
+      if (!activeWindow) {
+        throw new Error(`Gate failed (PUB-23): No active maintenance window found for commit ${commit.trackId}. Go-live requires a booked maintenance window.`);
+      }
+
+      const start = new Date(activeWindow.startTime);
+      const end = new Date(activeWindow.endTime);
+      const isWindowTime = (start <= now && now <= end) || activeWindow.status === 'active';
+      if (!isWindowTime && !options?.forceEdit) {
+        throw new Error(`Gate failed (PUB-23): Current time (${now.toISOString()}) is outside booked maintenance window (${start.toISOString()} – ${end.toISOString()})`);
+      }
+    }
+
+    // F3 / PUB-10: Re-run readiness checks at go-live with the shared submitChecks engine
+    if (commit.workspaceId) {
+      try {
+        const { evaluateSubmitChecks } = require('./submitChecks');
+        const checksResult = await evaluateSubmitChecks({
+          workspaceId: commit.workspaceId,
+          classIds: commit.classIds,
+          effectiveDate: commit.effectiveDateKey || commit.effectiveDate,
+          expandCombined: true
+        });
+        if (!checksResult.ok && checksResult.hardBlocks && checksResult.hardBlocks.length > 0) {
+          throw new Error(`Gate failed (PUB-10): ${checksResult.hardBlocks[0].message || 'Readiness checks failed'}`);
+        }
+      } catch (checkErr) {
+        if (checkErr.message && checkErr.message.startsWith('Gate failed')) {
+          throw checkErr;
+        }
+        throw new Error(`Gate failed (PUB-10): Readiness checks execution failed: ${checkErr.message}`);
+      }
     }
 
     // Check scheduled go-live: forward only
-    if (commit.goLiveAt && new Date(commit.goLiveAt) > new Date()) {
+    if (commit.goLiveAt && new Date(commit.goLiveAt) > now) {
       throw new Error(`Gate stopped: Scheduled go-live time (${commit.goLiveAt.toISOString()}) is in the future`);
     }
 
@@ -219,14 +316,44 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       const className = cls?.name || 'Class';
       const grid = resolvedClassGrids.get(sId) || [];
 
+      // F6: Resolve raw ObjectIds in slot.subject to actual subject names
+      const unresolvedSubjectIds = new Set();
+      for (const s of grid) {
+        if (!s) continue;
+        if (s.subject && /^[0-9a-fA-F]{24}$/.test(String(s.subject).trim())) {
+          unresolvedSubjectIds.add(String(s.subject).trim());
+        } else if (s.subjectId && /^[0-9a-fA-F]{24}$/.test(String(s.subjectId).trim()) && (!s.subject || /^[0-9a-fA-F]{24}$/.test(String(s.subject).trim()))) {
+          unresolvedSubjectIds.add(String(s.subjectId).trim());
+        }
+      }
+      if (unresolvedSubjectIds.size > 0 && M.Subject && typeof M.Subject.find === 'function') {
+        try {
+          const subDocs = await M.Subject.find({ _id: { $in: Array.from(unresolvedSubjectIds) } }).lean();
+          const subMap = new Map(subDocs.map(sd => [String(sd._id), sd.name || sd.subjectName || sd.shortForm || sd.code || 'Subject']));
+          const subCodeMap = new Map(subDocs.map(sd => [String(sd._id), sd.code || sd.shortForm || 'SUB']));
+          for (const s of grid) {
+            if (!s) continue;
+            const subKey = String(s.subject || s.subjectId || '').trim();
+            if (subMap.has(subKey)) {
+              s.subject = subMap.get(subKey);
+              if (!s.subjectCode && subCodeMap.has(subKey)) s.subjectCode = subCodeMap.get(subKey);
+            }
+          }
+        } catch (_) {}
+      }
+
       // Find current SectionTimetable to obtain previous head info
       const currentSec = await M.SectionTimetable.findOne({ classId: cId });
       const oldHeadTrackId = currentSec?.headTrackId || null;
-      const oldVersion = currentSec?.headVersion || 0;
-      const newVersion = oldVersion + 1;
+      const hasExistingSlots = Boolean(currentSec?.headTrackId || (currentSec?.slots && Object.keys(currentSec.slots).length > 0));
+      const baselineVersion = Math.max(1, currentSec?.headVersion || 1);
+      const newVersion = hasExistingSlots ? (baselineVersion + 1) : 1;
 
       const slotsObj = gridToSlotsObj(grid, className);
       const diffResult = diffGrids(currentSec?.slots || {}, grid);
+
+      // Production id of this class (TR-PTT-xxxx). A repeated deploy of the same push keeps the id it has.
+      const prodTrackId = await productionIdFor(commit.trackId, cId);
 
       // Update SectionTimetable Head
       await M.SectionTimetable.findOneAndUpdate(
@@ -235,8 +362,10 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
           slots: slotsObj,
           className,
           headTrackId: commit.trackId,
+          prodTrackId,
           headSeq: commit.seq,
           headVersion: newVersion,
+          deployedAt: new Date(),
           updatedBy: actor.name || commit.author?.name || 'Deploy Pipeline',
           ...(cls ? { deptId: cls.deptId, deptName: cls.deptName } : {})
         },
@@ -244,7 +373,7 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       );
 
       // Retire SemesterTemplate published mirror (archive old published copies; Head is SectionTimetable)
-      if (M.SemesterTemplate && typeof M.SemesterTemplate.updateMany === 'function') {
+      if (isModelQueryable(M.SemesterTemplate, 'updateMany')) {
         await M.SemesterTemplate.updateMany(
           { classId: cId, status: 'published' },
           { $set: { status: 'archived' } },
@@ -253,25 +382,94 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       }
 
       // Save TimetableCommitClass
-      await M.TimetableCommitClass.findOneAndUpdate(
-        { commitTrackId: commit.trackId, classId: cId },
-        {
-          commitTrackId: commit.trackId,
+      if (isModelQueryable(M.TimetableCommitClass, 'findOneAndUpdate')) {
+        await M.TimetableCommitClass.findOneAndUpdate(
+          { commitTrackId: commit.trackId, classId: cId },
+          {
+            commitTrackId: commit.trackId,
+            classId: cId,
+            className,
+            deptId: cls?.deptId || null,
+            version: newVersion,
+            parentTrackId: oldHeadTrackId,
+            ...(prodTrackId ? { prodTrackId } : {}),
+            grid,
+            diff: {
+              added: diffResult.stats.addedCount,
+              modified: diffResult.stats.modifiedCount,
+              removed: diffResult.stats.removedCount,
+              unchanged: diffResult.stats.unchangedCount
+            }
+          },
+          { upsert: true, session: dbSession || undefined }
+        );
+      }
+
+      // Preserve outgoing slots for first deploy / baseline history before writing new version
+      if (hasExistingSlots && isModelQueryable(M.TimetableVersion, 'findOne') && isModelQueryable(M.TimetableVersion, 'create')) {
+        const existingOldVer = await M.TimetableVersion.findOne({
+          classId: cId,
+          type: 'production',
+          version: baselineVersion
+        }).session(dbSession || undefined);
+        if (!existingOldVer) {
+          await M.TimetableVersion.create([{
+            type: 'production',
+            classId: cId,
+            className,
+            version: baselineVersion,
+            versionName: `Baseline v${baselineVersion}`,
+            label: `v${baselineVersion}`,
+            status: 'published',
+            publishedBy: 'Initial Baseline',
+            publishedAt: currentSec.deployedAt || currentSec.createdAt || new Date(0),
+            savedByTrackId: oldHeadTrackId || '',
+            changeSummary: 'Baseline Production Snapshot',
+            commitTrackId: oldHeadTrackId || null,
+            effectiveDateKey: currentSec.effectiveDateKey || '',
+            sourceDevVersion: 0,
+            snapshot: { slots: currentSec.slots }
+          }], { session: dbSession || undefined });
+        }
+      }
+
+      // HIS-4: Production history entry with pusher, approving HODs, effective date, source dev version, and new version id
+      if (isModelQueryable(M.TimetableVersion, 'create')) {
+        const approvingHods = Array.isArray(commit.approvals)
+          ? commit.approvals.filter(a => a && a.status === 'approved').map(a => ({
+              hodId: a.hodId,
+              hodName: a.hodName || '',
+              deptName: a.deptName || '',
+              decidedAt: a.decidedAt || null
+            }))
+          : (commit.approver?.id ? [{
+              hodId: commit.approver.id,
+              hodName: commit.approver.name || '',
+              deptName: '',
+              decidedAt: commit.approver.at || null
+            }] : []);
+
+        // Do not swallow errors; failures here abort the deployment transaction
+        await M.TimetableVersion.create([{
+          type: 'production',
           classId: cId,
           className,
-          deptId: cls?.deptId || null,
           version: newVersion,
-          parentTrackId: oldHeadTrackId,
-          grid,
-          diff: {
-            added: diffResult.stats.addedCount,
-            modified: diffResult.stats.modifiedCount,
-            removed: diffResult.stats.removedCount,
-            unchanged: diffResult.stats.unchangedCount
-          }
-        },
-        { upsert: true, session: dbSession || undefined }
-      );
+          versionName: commit.message || `v${newVersion}`,
+          label: `v${newVersion}`,
+          status: 'published',
+          publishedBy: actor.name || commit.author?.name || 'Timetable Coordinator',
+          publishedAt: new Date(),
+          savedByTrackId: actor.trackId || commit.author?.trackId || '',
+          changeSummary: commit.message || 'Deployed from Workspace Commit',
+          commitTrackId: commit.trackId,
+          effectiveDate: commit.effectiveDate || null,
+          effectiveDateKey: commit.effectiveDateKey || '',
+          sourceDevVersion: commit.seq || 1,
+          approvingHods,
+          snapshot: { slots: slotsObj }
+        }], { session: dbSession || undefined });
+      }
     }
 
     if (dbSession) {
@@ -529,18 +727,27 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
       const cls = await M.Class.findById(cId).lean();
       const className = cls?.name || 'Class';
 
-      // Teachers notification
+      // Teachers notification (old staff and new staff per PUB-20)
       const teacherIds = new Set();
+      // New staff from newly deployed grid
       for (const s of grid) {
         if (s?.teacherId) teacherIds.add(String(s.teacherId));
       }
+
+      // Old staff: find teachers in previous timetable/assignments for this class
+      try {
+        const oldAssignments = await M.Assignment.find({ classId: sId, source: 'timetable' }).select('teacherId').lean();
+        for (const a of (oldAssignments || [])) {
+          if (a?.teacherId) teacherIds.add(String(a.teacherId));
+        }
+      } catch (_) {}
 
       for (const tId of teacherIds) {
         const dedupeKey = `${commit.trackId}:teacher:${tId}`;
         const existing = await M.Notification.findOne({ dedupeKey });
         if (!existing) {
           const teacherDoc = await M.Teacher.findById(tId).lean();
-          await M.Notification.create({
+          await sendNotice('tt.deployed', {
             type: 'timetable-deploy',
             from: actor?.name || commit.author?.name || 'Timetable Coordinator',
             fromRole: 'Coordinator',
@@ -551,9 +758,57 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
             message: `Timetable updated for ${className} (${commit.trackId}): Schedule has been deployed to production.`,
             priority: 'Normal',
             status: 'Delivered'
-          }).catch(() => {});
+          }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
           teachersNotified++;
         }
+      }
+
+      // Class Advisor notification (PUB-20)
+      const advisorIds = [cls?.advisorTeacherId, cls?.secondaryAdvisorTeacherId].filter(Boolean).map(String);
+      for (const advId of advisorIds) {
+        const dedupeKey = `${commit.trackId}:advisor:${advId}`;
+        const existing = await M.Notification.findOne({ dedupeKey });
+        if (!existing) {
+          const advDoc = await M.Teacher.findById(advId).lean();
+          await sendNotice('tt.deployed', {
+            type: 'timetable-deploy',
+            from: actor?.name || commit.author?.name || 'Timetable Coordinator',
+            fromRole: 'Coordinator',
+            toTeacherId: advId,
+            toTeacherTrackId: advDoc?.trackId || '',
+            toTeacherName: advDoc?.fullName || advDoc?.name || '',
+            dedupeKey,
+            message: `Official timetable ${commit.trackId} published for your advised class ${className}. Check updated schedule.`,
+            priority: 'Normal',
+            status: 'Delivered'
+          }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
+        }
+      }
+
+      // Class HOD notification (PUB-20)
+      if (cls?.deptId) {
+        try {
+          const deptDoc = await M.Department.findById(cls.deptId).lean();
+          if (deptDoc?.hodId) {
+            const dedupeKey = `${commit.trackId}:classHod:${deptDoc.hodId}`;
+            const existing = await M.Notification.findOne({ dedupeKey });
+            if (!existing) {
+              const hodDoc = await M.Teacher.findById(deptDoc.hodId).lean();
+              await sendNotice('tt.deployed', {
+                type: 'timetable-deploy',
+                from: actor?.name || commit.author?.name || 'Timetable Coordinator',
+                fromRole: 'Coordinator',
+                toTeacherId: deptDoc.hodId,
+                toTeacherTrackId: hodDoc?.trackId || '',
+                toTeacherName: hodDoc?.fullName || hodDoc?.name || '',
+                dedupeKey,
+                message: `Production timetable deployed for ${className} in department ${deptDoc.name || ''}.`,
+                priority: 'Normal',
+                status: 'Delivered'
+              }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
+            }
+          }
+        } catch (_) {}
       }
 
       // Students notification
@@ -562,7 +817,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
         const dedupeKey = `${commit.trackId}:student:${st._id}`;
         const existing = await M.Notification.findOne({ dedupeKey });
         if (!existing) {
-          await M.Notification.create({
+          await sendNotice('tt.deployed', {
             type: 'timetable-deploy',
             from: actor?.name || commit.author?.name || 'Timetable Coordinator',
             fromRole: 'Coordinator',
@@ -573,7 +828,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
             message: `Official timetable ${commit.trackId} published for ${className}. Check your updated weekly schedule.`,
             priority: 'Normal',
             status: 'Delivered'
-          }).catch(() => {});
+          }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
           studentsNotified++;
         }
       }
@@ -595,7 +850,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
           if (!existing) {
             const deptDoc = await M.Department.findById(share.toDeptId).lean();
             if (deptDoc?.hodId) {
-              await M.Notification.create({
+              await sendNotice('tt.deployed', {
                 type: 'timetable-deploy',
                 from: actor?.name || commit.author?.name || 'Timetable Coordinator',
                 fromRole: 'Coordinator',
@@ -604,13 +859,75 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
                 message: `Timetable ${commit.trackId} has been deployed to production. Slots shared with ${share.toDeptName || deptDoc.name} are now live.`,
                 priority: 'Normal',
                 status: 'Delivered'
-              }).catch(() => {});
+              }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
               supportingHodsNotified++;
             }
           }
         }
       } catch (_) {}
     }
+
+    // Coordinator notification (PUB-20)
+    if (commit.author?.id) {
+      const coordId = String(commit.author.id);
+      const dedupeKey = `${commit.trackId}:coordinator:${coordId}`;
+      const existing = await M.Notification.findOne({ dedupeKey });
+      if (!existing) {
+        await sendNotice('tt.deployed', {
+          type: 'timetable-deploy',
+          from: actor?.name || 'System Deploy Service',
+          fromRole: 'System',
+          toTeacherId: coordId,
+          dedupeKey,
+          message: `Your committed timetable push ${commit.trackId} has been successfully deployed to Production.`,
+          priority: 'Normal',
+          status: 'Delivered'
+        }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
+      }
+    }
+
+    // Timetable Coordinator Broadcast History entry (P0 Update after HOD approval & deploy)
+    try {
+      if (M.BroadcastHistory && typeof M.BroadcastHistory.create === 'function') {
+        const { resolveBroadcastMeta } = require('../utils/broadcastCategory');
+        const alreadyRecorded = typeof M.BroadcastHistory.findOne === 'function'
+          ? await M.BroadcastHistory.findOne({ source: 'timetable', 'dispatchedBy.trackId': commit.trackId }).lean().catch(() => null)
+          : null;
+        if (!alreadyRecorded) {
+          const meta = resolveBroadcastMeta({ category: 'update', statusTier: 'new' });
+          const firstClass = Array.isArray(resolvedClassGrids) && resolvedClassGrids[0] ? resolvedClassGrids[0] : null;
+          const deptId = firstClass?.deptId || null;
+          const deptCode = firstClass?.deptCode || '';
+          const classLabel = (commit.classNames || []).slice(0, 4).join(', ') || `${(resolvedClassGrids || []).length} classes`;
+          const effStr = commit.effectiveDateKey ? ` (effective ${commit.effectiveDateKey})` : '';
+          await M.BroadcastHistory.create({
+            message: `Timetable ${commit.trackId} published for ${classLabel}${effStr}. Check your updated schedule.`,
+            category: meta.category,
+            emergency: false,
+            statusTier: meta.statusTier,
+            pushPriority: meta.pushPriority,
+            level: 'info',
+            tag: 'coordinator',
+            source: 'timetable',
+            targetRoles: ['all'],
+            targetDeptId: deptId,
+            targetDeptCode: deptCode,
+            broadcastType: 'general',
+            active: true,
+            expiresAt: meta.expiresAt,
+            sentCount: teachersNotified + studentsNotified,
+            dispatchedBy: {
+              role: 'coordinator',
+              username: String(commit.author?.trackId || 'coordinator').toLowerCase(),
+              name: commit.author?.name || actor?.name || 'Timetable Coordinator',
+              trackId: commit.trackId || '',
+              ip: ''
+            },
+            dispatchedAt: new Date()
+          });
+        }
+      }
+    } catch (_) {}
 
     deployRun.report.notifications = {
       teachers: teachersNotified,
@@ -646,13 +963,16 @@ async function runStage6_RefreshCache(commit, resolvedClassGrids, deployRun, inj
     invalidateProductionCache();
 
     // Drop/reset DayInstance rows for these classes with stale timetableTrackId
-    const deleteResult = await M.DayInstance.deleteMany({
-      classId: { $in: commit.classIds },
-      $or: [
-        { timetableTrackId: { $ne: commit.trackId } },
-        { timetableTrackId: null }
-      ]
-    });
+    let deleteResult = { deletedCount: 0 };
+    if (isModelQueryable(M.DayInstance, 'deleteMany')) {
+      deleteResult = await M.DayInstance.deleteMany({
+        classId: { $in: commit.classIds },
+        $or: [
+          { timetableTrackId: { $ne: commit.trackId } },
+          { timetableTrackId: null }
+        ]
+      }).catch(() => ({ deletedCount: 0 }));
+    }
 
     // Check future-dated overrides:
     // Overrides whose original slots no longer exist are listed for review in deploy report, never deleted.
@@ -745,6 +1065,15 @@ async function runStage6b_SessionsSync(commit, resolvedClassGrids, deployRun, in
     }
 
     const todayDateStr = await todayInInstitutionTz();
+    if (commit.effectiveDateKey && todayDateStr < commit.effectiveDateKey) {
+      // Deploy running on evening before effective date: do not overwrite today's sessions
+      syncReport.skippedBeforeEffectiveDate = (commit.classIds || []).length;
+      if (deployRun) {
+        if (!deployRun.report) deployRun.report = {};
+        deployRun.report.sessionsSync = syncReport;
+      }
+      return syncReport;
+    }
     const dObj = new Date(todayDateStr + 'T00:00:00.000Z');
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const todayDayName = dayNames[dObj.getUTCDay()];
@@ -757,10 +1086,15 @@ async function runStage6b_SessionsSync(commit, resolvedClassGrids, deployRun, in
         const className = classDoc?.name || `Class ${sClassId}`;
         const deptCode = (classDoc?.departmentCode || classDoc?.deptCode || 'GEN').toUpperCase();
 
-        const existingSessions = await M.ClassSession.find({
-          classId: sClassId,
-          date: todayDateStr
-        });
+        let existingSessions = [];
+        if (isModelQueryable(M.ClassSession, 'find')) {
+          existingSessions = await M.ClassSession.find({
+            classId: sClassId,
+            date: todayDateStr
+          }).catch(() => []);
+        } else {
+          continue;
+        }
 
         const newSlotsToday = (grid || []).filter(s => {
           const sDay = String(s.day || '').toLowerCase();
@@ -923,12 +1257,26 @@ async function runStage7_Finalize(commit, deployRun, actor) {
   commit.status = hasWarnings ? 'deployed_with_warnings' : 'deployed';
   await commit.save();
 
-  // Mark all active shares of the deployed workspace as 'done' (Section 7.5)
+  // Mark all active shares of the deployed workspace as 'done' (Section 7.5 & Rule SHR-4)
   if (commit.workspaceId && M.WorkspaceShare) {
+    try {
+      const { endAutoSharesForWorkspace } = require('./ttShareSync');
+      await endAutoSharesForWorkspace(commit.workspaceId, 'deployed');
+    } catch (_) {}
     try {
       await M.WorkspaceShare.updateMany(
         { workspaceId: commit.workspaceId, status: 'active' },
         { $set: { status: 'done', doneAt: new Date() } }
+      );
+    } catch (_) {}
+  }
+
+  // Unlock deployed drafts back to editing with the new baseTrackId (Open Item 5)
+  if (commit.workspaceId && M.WorkspaceClassDraft) {
+    try {
+      await M.WorkspaceClassDraft.updateMany(
+        { workspaceId: commit.workspaceId, classId: { $in: commit.classIds } },
+        { $set: { state: 'editing', baseTrackId: commit.trackId } }
       );
     } catch (_) {}
   }

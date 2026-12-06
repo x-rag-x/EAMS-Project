@@ -86,7 +86,22 @@ async function postMessage(batchId, {
   return msgDoc;
 }
 
+/**
+ * Centred event line in the transcript ("Priya Raman shared this with Karthik V").
+ * tone: '' | 'red' (send back, rejections) | 'amber' (mail waiting)
+ */
+function postEvent(batchId, actor, text, { tone = '', ev = '', data = {} } = {}) {
+  return postMessage(batchId, {
+    kind: 'event',
+    card: ev || 'event',
+    author: actor ? 'user' : 'system',
+    actor,
+    payload: { text: String(text || '').slice(0, 600), tone, ev, ...data }
+  });
+}
+
 module.exports = {
   preview,
-  postMessage
+  postMessage,
+  postEvent
 };

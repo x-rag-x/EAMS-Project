@@ -85,7 +85,7 @@ function checkAuth() {
     if (typeof window.Guard === 'object' && typeof window.Guard.init === 'function') {
       return user;
     }
-    window.location.href = 'index.html';
+    window.location.href = '/index.html';
     return null;
   }
   return user;
@@ -164,6 +164,12 @@ function applyUserRoleBadgeStyling(user) {
     }
   });
 
+  // shared sidebar / account menu avatars (public/js/shared/sidebar.shared.js), whatever their id
+  document.querySelectorAll('.msb-av').forEach(function (el) {
+    allRoleClasses.forEach(function (cls) { el.classList.remove(cls); });
+    if (roleClass) el.classList.add(roleClass);
+  });
+
   var chips = document.querySelectorAll('.profile-chip');
   chips.forEach(function (chip) {
     allRoleClasses.forEach(function (cls) { chip.classList.remove(cls); });
@@ -228,6 +234,9 @@ function freezeUIOnLogout(reason) {
 }
 
 async function doLogout(reasonType) {
+  if (typeof window !== 'undefined' && window.__musterPwChangeRedirecting) {
+    return;
+  }
   var isAutoTimeout = reasonType === 'timeout' || reasonType === 'auto';
   if (isAutoTimeout) {
     if (typeof dbToast === 'function') {
@@ -250,7 +259,16 @@ async function doLogout(reasonType) {
     }
   } catch (err) {}
   sessionStorage.clear();
-  var targetUrl = isAutoTimeout ? 'index.html?logout=timeout' : 'index.html?logout=manual';
+  try {
+    if (typeof localStorage !== 'undefined') {
+      Object.keys(localStorage).forEach(function (k) {
+        if (k && k.indexOf('eams_tt_scratchpad_') === 0) {
+          localStorage.removeItem(k);
+        }
+      });
+    }
+  } catch (err) {}
+  var targetUrl = isAutoTimeout ? '/index.html?logout=timeout' : '/index.html?logout=manual';
   try { if (typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', targetUrl); } catch (e) {}
   try { if (typeof window !== 'undefined' && window.location && window.location.replace) window.location.replace(targetUrl); } catch (e) {}
 }
@@ -370,26 +388,42 @@ async function doLogout(reasonType) {
     });
   }
 
-  // Sync security settings from public endpoint
-  function syncTimeoutSettings() {
+  function applySecurityTimeoutPayload(sec) {
+    if (!sec) return;
+    var timeoutEnabled = sec.sessionTimeout !== false;
+    var user = getUser();
+    var timeoutMins = 10;
+    if (isSudoAdmin(user) && sec.sudoSessionTimeoutMins !== undefined) {
+      timeoutMins = Number(sec.sudoSessionTimeoutMins);
+    } else if (user && user.role === 'teacher' && sec.teacherInactivityMins !== undefined) {
+      timeoutMins = Number(sec.teacherInactivityMins);
+    } else if (sec.sessionTimeoutMins !== undefined) {
+      timeoutMins = Number(sec.sessionTimeoutMins);
+    }
+    if (!Number.isFinite(timeoutMins) || timeoutMins < 1) timeoutMins = 10;
+    sessionStorage.setItem('eams_session_timeout', timeoutEnabled ? 'true' : 'false');
+    sessionStorage.setItem('eams_session_timeout_mins', String(timeoutMins));
+  }
+
+  // Sync security settings from public endpoint (or an already-fetched public snapshot)
+  function syncTimeoutSettings(pubOverride) {
+    if (pubOverride && pubOverride.security) {
+      applySecurityTimeoutPayload(pubOverride.security);
+      checkSessionExpiry();
+      return Promise.resolve(pubOverride.security);
+    }
     if (typeof fetch === 'function') {
-      fetch('/api/settings/public')
+      return fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(data) {
           if (data && data.security) {
-            var timeoutEnabled = data.security.sessionTimeout !== false;
-            var user = getUser();
-            var timeoutMins = 10;
-            if (user && user.role === 'teacher' && data.security.teacherInactivityMins !== undefined) {
-              timeoutMins = Number(data.security.teacherInactivityMins);
-            } else if (data.security.sessionTimeoutMins !== undefined) {
-              timeoutMins = Number(data.security.sessionTimeoutMins);
-            }
-            sessionStorage.setItem('eams_session_timeout', timeoutEnabled ? 'true' : 'false');
-            sessionStorage.setItem('eams_session_timeout_mins', String(timeoutMins));
+            applySecurityTimeoutPayload(data.security);
+            checkSessionExpiry();
           }
-        }).catch(function() {});
+          return data && data.security;
+        }).catch(function() { return null; });
     }
+    return Promise.resolve(null);
   }
 
   if (sessionStorage.getItem('eams_token') && !sessionStorage.getItem('eams_last_activity')) {
@@ -426,4 +460,8 @@ async function doLogout(reasonType) {
 
   checkSessionExpiry();
   setInterval(checkSessionExpiry, IDLE_CHECK_INTERVAL);
+  window.MusterSession = {
+    syncTimeoutSettings: syncTimeoutSettings,
+    checkSessionExpiry: checkSessionExpiry
+  };
 })();

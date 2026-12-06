@@ -1,16 +1,57 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
 const { authMiddleware, requirePage, logsAdminOnly } = require('../middleware/auth');
+const { checkLogsPortalGuard } = require('../middleware/portalGuard');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/logs.schema');
 const { logAction, normalizeIp } = require('../utils/logAction');
 const { decryptLog } = require('../utils/logCrypto');
 const { isSudo } = require('../utils/access');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
+const { csvCell } = require('../utils/csv');
 const { getStartOfInstitutionDaySync } = require('../utils/institutionTime');
+const { clientLogLimiter } = require('../utils/rateLimiters');
 const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const GENERAL_CLIENT_LOG_ACTIONS = new Set([
+  'Client Action',
+  'UI Interaction',
+  'Page View'
+]);
+
+const STAFF_CLIENT_LOG_ACTIONS = new Set([
+  'Logs Cleared',
+  'Request Approved',
+  'Notification Solved',
+  'Notification Cancelled',
+  'Notification Sent',
+  'Department Updated',
+  'Department Added',
+  'Department Deleted',
+  'Class Added',
+  'Class Updated',
+  'Class Deleted',
+  'Subject Added',
+  'Subject Updated',
+  'Subject Deleted',
+  'Assignments Bulk Saved',
+  'Assignment Removed',
+  'Teacher Assignments Bulk Saved',
+  'Student Added',
+  'Student Updated',
+  'Student Deleted',
+  'Teacher Added',
+  'Teacher Updated',
+  'Teacher Deleted',
+  'Teacher Action'
+]);
+
 // GET /api/logs/stats — Server-aggregated status cards metrics
-router.get('/stats', authMiddleware, logsAdminOnly, requirePage('logs', 'view'), async (req, res) => {
+router.get('/stats', authMiddleware, validate(S['GET /stats']), checkLogsPortalGuard, logsAdminOnly, requirePage('logs', 'view'), asyncHandler(async (req, res, next) => {
   try {
     const todayStart = getStartOfInstitutionDaySync();
     // normalized to institution start of day
@@ -53,12 +94,12 @@ router.get('/stats', authMiddleware, logsAdminOnly, requirePage('logs', 'view'),
       lockedCount
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/logs — Fetch filtered audit logs with decrypted payload & joined session history
-router.get('/', authMiddleware, logsAdminOnly, requirePage('logs', 'view'), async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), checkLogsPortalGuard, logsAdminOnly, requirePage('logs', 'view'), asyncHandler(async (req, res, next) => {
   try {
     const limitParam = sanitizeToString(req.query.limit);
     const limit = Math.min(100, Math.max(1, parseInt(limitParam, 10) || 50));
@@ -254,12 +295,12 @@ router.get('/', authMiddleware, logsAdminOnly, requirePage('logs', 'view'), asyn
     const total = await M.Log.countDocuments(filter);
     res.json({ logs: enrichedLogs, total, hasMore: logs.length === limit });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // GET /api/logs/detail/:id — Fetch single log with full decrypted details & session joins
-router.get('/detail/:id', authMiddleware, logsAdminOnly, requirePage('logs', 'view'), async (req, res) => {
+router.get('/detail/:id', authMiddleware, validate(S['GET /detail/:id']), checkLogsPortalGuard, logsAdminOnly, requirePage('logs', 'view'), asyncHandler(async (req, res, next) => {
   try {
     const id = req.params.id;
     const log = await M.Log.findOne({
@@ -343,38 +384,45 @@ router.get('/detail/:id', authMiddleware, logsAdminOnly, requirePage('logs', 'vi
       attendanceClassDaily: log.attendanceClassDaily || undefined
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-// POST /api/logs — Persist client-reported audit/activity log
-router.post('/', authMiddleware, async (req, res) => {
+// POST /api/logs — Persist client-reported audit/activity log (M17: fixed action allowlist, forced category/module/severity, rate limited)
+router.post('/', authMiddleware, clientLogLimiter, validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
-    const { action, details, category, module: mod, severity, subType } = req.body || {};
+    const { action, details } = req.body || {};
     const safeAction = sanitizeToString(action) || 'Client Action';
     const safeDetails = sanitizeToString(details) || '';
-    const safeCat = sanitizeToString(category) || 'general';
-    const safeMod = sanitizeToString(mod) || 'client';
+
+    const isStaffAction = STAFF_CLIENT_LOG_ACTIONS.has(safeAction);
+    const isGeneralAction = GENERAL_CLIENT_LOG_ACTIONS.has(safeAction);
+    if (!isStaffAction && !isGeneralAction) {
+      return res.status(400).json({ error: 'Invalid or disallowed client log action' });
+    }
+    if (isStaffAction && req.user?.role === 'student') {
+      return res.status(403).json({ error: 'Forbidden client log action for student role' });
+    }
 
     await logAction({
       req,
       user: req.user,
       action: safeAction,
       details: safeDetails,
-      category: safeCat,
-      module: safeMod,
-      subType: sanitizeToString(subType) || undefined,
-      severity: severity || 'info'
+      category: 'client',
+      module: 'client',
+      subType: 'client-event',
+      severity: 'info'
     });
 
     res.json({ ok: true, message: 'Log recorded successfully' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/logs/page-access — Track client page access
-router.post('/page-access', authMiddleware, async (req, res) => {
+router.post('/page-access', authMiddleware, validate(S['POST /page-access']), asyncHandler(async (req, res, next) => {
   try {
     const { page, title, module: clientModule } = req.body;
     if (!page) return res.status(400).json({ error: 'Page is required' });
@@ -411,12 +459,12 @@ router.post('/page-access', authMiddleware, async (req, res) => {
 
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /api/logs/export — Decrypted CSV export
-router.post('/export', authMiddleware, logsAdminOnly, requirePage('logs', 'export'), async (req, res) => {
+router.post('/export', authMiddleware, validate(S['POST /export']), checkLogsPortalGuard, logsAdminOnly, requirePage('logs', 'export'), asyncHandler(async (req, res, next) => {
   try {
     const { module: modFilter, subType, category, severity, role, from, to, search } = req.body;
     const filter = {};
@@ -466,16 +514,16 @@ router.post('/export', authMiddleware, logsAdminOnly, requirePage('logs', 'expor
       return [
         logTrackId,
         new Date(l.time || l.createdAt).toLocaleString('en-IN'),
-        `"${(l.userName || '').replace(/"/g, '""')}"`,
+        l.userName || '',
         l.role || '',
         resolvedTrackId,
         l.module || '',
         l.subType || '',
-        `"${(l.action || '').replace(/"/g, '""')}"`,
+        l.action || '',
         l.severity || 'info',
         normalizeIp(l.ip) || '',
-        `"${(det || '').replace(/"/g, '""')}"`
-      ].join(',');
+        det || ''
+      ].map(csvCell).join(',');
     });
 
     const csvContent = [headers.join(','), ...rows].join('\n');
@@ -483,12 +531,12 @@ router.post('/export', authMiddleware, logsAdminOnly, requirePage('logs', 'expor
     res.setHeader('Content-Disposition', `attachment; filename=EAMS_Audit_Logs_${Date.now()}.csv`);
     res.send(csvContent);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // DELETE /api/logs/all - Permanently disabled: audit logs are tamper-resistant and append-only (N23)
-router.delete('/all', authMiddleware, async (req, res) => {
+router.delete('/all', authMiddleware, validate(S['DELETE /all']), async (req, res) => {
   res.set('Allow', 'GET, POST');
   return res.status(405).json({
     error: 'Audit logs are tamper-resistant and append-only. Bulk log deletion is permanently disabled (N23).',
@@ -497,7 +545,7 @@ router.delete('/all', authMiddleware, async (req, res) => {
 });
 
 // DELETE /api/logs/:id - Permanently disabled: audit logs are tamper-resistant and append-only (N23)
-router.delete('/:id', authMiddleware, async (req, res) => {
+router.delete('/:id', authMiddleware, validate(S['DELETE /:id']), async (req, res) => {
   res.set('Allow', 'GET, POST');
   return res.status(405).json({
     error: 'Audit logs are tamper-resistant and append-only. Log deletion is permanently disabled (N23).',

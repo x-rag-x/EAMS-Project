@@ -273,6 +273,14 @@ ws.onopen = function () {
       setConnectionStatus('disconnected');
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (contextRefreshTimer) clearInterval(contextRefreshTimer);
+      if (event.code === 4003) {
+        sessionStorage.removeItem('eams_board_token');
+        localStorage.removeItem('eams_board_token');
+        boardToken = '';
+        boardApiKey = '';
+        if (window.openSetupModal) window.openSetupModal();
+        return;
+      }
       scheduleReconnect();
     };
 
@@ -362,8 +370,103 @@ ws.onopen = function () {
         renderContext(msg.context);
         break;
 
+      case 'board_unlinked':
+        logDiag('Smart board unlinked from room. Switching to pairing mode...', 'WARN');
+        activeContext = null;
+        if (el.classBadge) el.classBadge.style.display = 'none';
+        checkBoardPairingStatus();
+        break;
+
+      case 'board_deleted':
+        logDiag('Smart board was deregistered by administrator.', 'ERROR');
+        sessionStorage.removeItem('eams_board_token');
+        localStorage.removeItem('eams_board_token');
+        boardToken = '';
+        boardApiKey = '';
+        if (window.openSetupModal) window.openSetupModal();
+        break;
+
       case 'command':
         handleRemoteCommand(msg);
+        break;
+
+      case 'broadcast':
+        logDiag(`Live broadcast pushed to board: category=${msg.category || 'announcement'} emergency=${Boolean(msg.emergency)}`, msg.emergency ? 'WARN' : 'INFO');
+        (function renderBoardBroadcast() {
+          var bar = document.getElementById('boardBroadcastBar');
+          if (!bar) return;
+          if (window._boardBcTimer) {
+            clearTimeout(window._boardBcTimer);
+            window._boardBcTimer = null;
+          }
+          if (!msg.active || !msg.message) {
+            bar.classList.remove('vis');
+            return;
+          }
+          var cat = String(msg.category || 'announcement').toLowerCase();
+          var isEmg = Boolean(msg.emergency && cat === 'alert');
+          var st = String(msg.statusTier || (isEmg || cat === 'alert' ? 'imp' : 'normal')).toLowerCase();
+          bar.dataset.bcType = cat;
+          bar.dataset.bcEmergency = isEmg ? 'true' : 'false';
+          bar.dataset.bcStatus = st;
+          var pillEl = document.getElementById('boardBroadcastPill');
+          if (pillEl) pillEl.textContent = isEmg ? 'EMERGENCY' : String(msg.label || cat).toUpperCase();
+          var stEl = document.getElementById('boardBroadcastStatus');
+          if (stEl) {
+            stEl.dataset.bcStatus = st;
+            stEl.textContent = st.toUpperCase();
+          }
+          var msgEl = document.getElementById('boardBroadcastMsg');
+          if (msgEl) msgEl.textContent = msg.message;
+          var metaEl = document.getElementById('boardBroadcastMeta');
+          if (metaEl) metaEl.textContent = msg.senderName || '';
+          bar.classList.add('vis');
+
+          var autoEndAt = msg.endsAt || msg.expiresAt;
+          if (!isEmg && autoEndAt) {
+            var msLeft = new Date(autoEndAt).getTime() - Date.now();
+            if (msLeft > 0 && msLeft <= 24 * 3600 * 1000) {
+              window._boardBcTimer = setTimeout(function () {
+                bar.classList.remove('vis');
+              }, msLeft + 500);
+            }
+          }
+        })();
+        break;
+
+      case 'maintenance':
+        logDiag(`Timetable maintenance status update: active=${msg.active}`, 'WARN');
+        const maintEl = document.getElementById('maintenanceOverlay');
+        if (maintEl) {
+          if (window._boardMaintTimer) {
+            clearTimeout(window._boardMaintTimer);
+            window._boardMaintTimer = null;
+          }
+          if (msg.active) {
+            maintEl.style.display = 'flex';
+            const msgEl = document.getElementById('boardMaintMessage');
+            if (msgEl && msg.message) msgEl.textContent = msg.message;
+            const endEl = document.getElementById('boardMaintEndTime');
+            if (endEl && msg.endTime) {
+              const dt = new Date(msg.endTime);
+              endEl.textContent = `Estimated reopening: ${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+              const remainingMs = dt.getTime() - Date.now();
+              if (remainingMs > 0) {
+                window._boardMaintTimer = setTimeout(() => {
+                  maintEl.style.display = 'none';
+                  fetchTimetableContext();
+                }, remainingMs + 1000);
+              }
+            }
+            const winEl = document.getElementById('boardMaintWindowId');
+            if (winEl && msg.windowTrackId) {
+              winEl.textContent = `Window: ${msg.windowTrackId}`;
+            }
+          } else {
+            maintEl.style.display = 'none';
+            fetchTimetableContext();
+          }
+        }
         break;
 
       default:
@@ -419,6 +522,12 @@ ws.onopen = function () {
         headers: { 'Authorization': `Bearer ${boardToken}` }
       });
       const data = await res.json();
+      if (data.unlinked) {
+        activeContext = null;
+        if (el.classBadge) el.classBadge.style.display = 'none';
+        checkBoardPairingStatus();
+        return;
+      }
       if (data.ok && data.context) {
         renderContext(data.context);
       }
@@ -723,12 +832,13 @@ ws.onopen = function () {
     // ── Diagnostics Modal Interactions (Ctrl+D) ──
   function toggleDiagnostics(open) {
     if (!el.diagModal) return;
-    if (open === undefined) {
-      el.diagModal.classList.toggle('open');
-    } else if (open) {
+    var shouldOpen = open === undefined ? !el.diagModal.classList.contains('open') : Boolean(open);
+    if (shouldOpen) {
+      el.diagModal.style.display = 'flex';
       el.diagModal.classList.add('open');
     } else {
       el.diagModal.classList.remove('open');
+      el.diagModal.style.display = 'none';
     }
   }
   window.toggleDiagnostics = toggleDiagnostics;
@@ -760,12 +870,16 @@ ws.onopen = function () {
     if (errBox) errBox.style.display = 'none';
     if (inpId) inpId.value = deviceId || localStorage.getItem('eams_board_deviceId') || '';
     if (inpKey) inpKey.value = '';
+    modal.style.display = 'flex';
     modal.classList.add('open');
   };
 
   window.closeSetupModal = function() {
     const modal = document.getElementById('setupModal');
-    if (modal) modal.classList.remove('open');
+    if (modal) {
+      modal.classList.remove('open');
+      modal.style.display = 'none';
+    }
   };
 
   window.submitBoardSetup = async function() {
@@ -823,6 +937,7 @@ ws.onopen = function () {
 
       window.closeSetupModal();
       logDiag(`Board paired successfully as ${deviceId}. Connecting...`);
+      checkBoardPairingStatus();
       connectWebSocket();
     } catch (err) {
       if (errBox) { errBox.textContent = err.message; errBox.style.display = 'block'; }
@@ -863,9 +978,19 @@ ws.onopen = function () {
   let pairingCountdownTimer = null;
   let pairingPollTimer = null;
 
+  function getBoardPairingHeaders() {
+    const h = {};
+    if (boardToken) h['Authorization'] = `Bearer ${boardToken}`;
+    if (boardApiKey) h['x-board-key'] = boardApiKey;
+    return h;
+  }
+
   async function checkBoardPairingStatus() {
+    if (!boardToken && !boardApiKey) return;
     try {
-      const res = await fetch(`/api/timetable/boards/pairing-code?device=${encodeURIComponent(deviceId)}`);
+      const res = await fetch(`/api/timetable/boards/pairing-code?device=${encodeURIComponent(deviceId)}`, {
+        headers: getBoardPairingHeaders()
+      });
       const data = await res.json();
       if (!res.ok) return;
 
@@ -922,7 +1047,9 @@ ws.onopen = function () {
     if (pairingPollTimer) clearInterval(pairingPollTimer);
     pairingPollTimer = setInterval(async () => {
       try {
-        const res = await fetch(`/api/timetable/boards/pairing-code?device=${encodeURIComponent(deviceId)}`);
+        const res = await fetch(`/api/timetable/boards/pairing-code?device=${encodeURIComponent(deviceId)}`, {
+          headers: getBoardPairingHeaders()
+        });
         const data = await res.json();
         if (data.linked) {
           clearInterval(pairingPollTimer);
@@ -937,7 +1064,9 @@ ws.onopen = function () {
   }
 
   // ── Initialize ──
-  checkBoardPairingStatus();
+  if (boardToken || boardApiKey) {
+    checkBoardPairingStatus();
+  }
   connectWebSocket();
   logDiag(`Muster Smart Board initialized for device: ${deviceId}`);
 

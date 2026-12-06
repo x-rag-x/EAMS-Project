@@ -1,0 +1,557 @@
+/**
+ * public/js/shared/route.shared.js
+ * Muster page addresses (URL plan, dev/plan/ongoing/url-routing/PLAN.md, Task 1).
+ * UMD module: runs in the browser (window.MusterRoute) and on the server (require), like ttAddress.shared.js.
+ *
+ * Address format
+ *   /<portal>                                   the page picks its default tab
+ *   /<portal>/<tab>                             /admin/department
+ *   /<portal>/<tab>/<sub>                       /hod/attendance/daily
+ *   /<portal>/<tab>[/<sub>]/<record>            /admin/department/q7m4x2k
+ *   ...?pop=<popup>[&pt=<tab inside popup>]     /admin/department/q7m4x2k?pop=sttzg5
+ *
+ * Record codes are 7 characters and popup codes 6, both from CODE_ALPHABET (no vowels, no look-alikes), so a
+ * code can never read as a tab name. A record code is only an address: the record behind it is looked up
+ * through /api/links, and every data endpoint keeps its own access checks.
+ *
+ * Pages keep speaking their own tab ids ("depts", "my-classes", "policy-audit"): parse() returns them as
+ * legacyTab / legacySub, and build() accepts them. Only this file knows the path segments.
+ *
+ * Never put names, registration numbers, e-mails, tokens or database ids in an address. The one exception is
+ * the timetable grid, which keeps workspace and class *names* (user decision, see ttAddress.shared.js).
+ */
+
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.MusterRoute = factory();
+  }
+}(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const CODE_ALPHABET = 'bcdfghjkmnpqrstvwxz23456789';
+  const RECORD_RE = /^[bcdfghjkmnpqrstvwxz2-9]{7}$/;
+  const POP_RE = /^[bcdfghjkmnpqrstvwxz2-9]{6}$/;
+  const NAME_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
+  const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
+  const ROUTING_KEYS = ['tab', 'page', 'pop', 'pt'];
+
+  // ── Registry ──────────────────────────────────────────────────────────────────────────────────────────
+  // tabs : "segment:legacyId" pairs, first is the default tab.
+  // subs : per tab segment, "segment:legacyId" pairs.
+  // alias: legacy page ids that mean "<tab segment>/<sub segment>".
+  // pops : "code:element-id[:record kind]" (no kind = the popup needs no record).
+  // popTabs: tabs inside a popup, by element id.
+  const RAW = {
+    admin: {
+      file: 'admin.html',
+      wired: true,
+      tabs: 'dashboard:dash department:depts class:struct student:students teacher:teachers access:roles reports:reports trust:trust grievance:grievance notifications:notifications profile:profile logs:logs',
+      subs: {
+        access: 'departments:departments wardens:wardens institution:institution requests:requests portal-admins:portal-admins',
+        reports: 'department:dept overall:overall student:student',
+        trust: 'settings:settings students:students windows:windows queues:queues history:history'
+      },
+      pops: '4g69pc:m-add-dept sttzg5:m-edit-dept:department rbstj8:m-add-class-quick k8c4zc:m-cls-detail:class ' +
+        'j49zbw:m-assign-advisor:class g6t5h3:m-assign-representatives:class z25663:m-subj-unified:subject ' +
+        'qh649f:m-add-subj-ctx:class 8brd94:m-asgn-subj:class 9m78rj:m-add-student nk9jpb:m-stu-edit:student ' +
+        '524mf6:m-stu-detail:student rd92hh:m-add-teacher 5gbfmm:m-tch-detail:teacher 6zpzzp:m-add-asgn-t:teacher ' +
+        'r28vp8:m-notif-all ct9jwn:m-defaulters rp6mhg:m-notify:teacher r2gf8n:m-assign-principal ' +
+        '8wf7vd:m-assign-hod:department b5wc6p:m-grant-subadmin 3v5q7x:drawer-backdrop-privileges:department ' +
+        'rhrjrk:drawer-backdrop-advisors:department fd7hkq:modal-delegate-grant:teacher p6j757:modal-approve-with-changes:request ' +
+        'ndp2n5:m-trust-drawer:student hck8vx:m-adjust-trust:student qxtc82:m-create-window 4kdxs7:m-revoke-device:device ' +
+        'fvjvxd:m-admin-dispute-drawer:dispute p796ht:m-admin-case-drawer:case 7c62zd:modal-portal-admin',
+      popTabs: {
+        'm-edit-dept': 'overview classes subjects faculty edit',
+        'm-cls-detail': 'overview subjects students edit',
+        'm-subj-unified': 'overview assign edit',
+        'm-stu-detail': 'overview attendance academic leaves trust actions',
+        'm-tch-detail': 'overview allocations edit',
+        'm-trust-drawer': 'ledger devices'
+      }
+    },
+    teacher: {
+      file: 'teacher.html',
+      wired: true,
+      tabs: 'dashboard:dash schedule:sched attendance:att classes:my-classes approvals:approvals od:od leaves:my-leaves grievance:griev ' +
+        'roster:roster registry:registry workload:workload timetable-verify:tt-verify device-verify:device-verify reports:rep notifications:notifications profile:profile',
+      subs: {
+        schedule: 'timetable:tt week:week day:day',
+        classes: 'students:stu attendance:att defaulters:def insights:insights',
+        approvals: 'leaves:leaves od:od devices:devices timetable:timetable',
+        leaves: 'applications:apps duties:duties substitutes:sub-inbox hod-pending:hod-pending',
+        registry: 'forensic:forensic roster:roster',
+        reports: 'attendance:rep-att defaulters:rep-def students:rep-stu insights:rep-insights'
+      },
+      alias: { 'rep-att': 'reports/attendance', 'rep-def': 'reports/defaulters', 'rep-stu': 'reports/students', 'rep-insights': 'reports/insights' },
+      // teacher.page.js keeps the approvals queue in ?queue= (not in tab), so that sub-tab maps to that parameter
+      subParam: { approvals: 'queue' },
+      pops: 'ms6srx:dv-dispute-modal:dispute t3nrz6:dv-modal:student 67rh9s:msched csk3f3:mgriev 975phq:m-leave-review:leave ' +
+        'd9mgsw:m-teacher-apply-leave htrtkv:m-free-slot-finder pv5bn6:changePwModal f4brxz:m-advisor-file-leave ' +
+        'wdqw32:m-od-stage-review:od d275z6:m-od-outcome-verify:od n2vk6n:m-faculty-group-od wj53bs:roster-drawer:student'
+    },
+    hod: {
+      file: 'controller.html',
+      wired: true,
+      paths: ['/hod', '/hod.html', '/controller', '/controller.html'],
+      legacy: 'hash',
+      tabs: 'dashboard:dashboard inbox:inbox timetable:timetable attendance:attendance students:students staff:staff broadcast:broadcast policy-audit:policy-audit profile:profile',
+      subs: {
+        dashboard: 'board:board overview:overview alerts:alerts',
+        timetable: 'view:view verify:verify calendar:calendar',
+        attendance: 'overview:overview daily:daily defaulters:defaulters records:records reports:reports',
+        students: 'directory:directory participation:participation leaves:leaves',
+        staff: 'directory:directory workload:workload leaves:leaves compliance:compliance',
+        broadcast: 'compose:compose history:history',
+        'policy-audit': 'policy:policy audit:audit'
+      },
+      // controller.page.js LEGACY_PAGE_MAP
+      alias: {
+        board: 'dashboard/board', dash: 'dashboard/overview', leaves: 'students/leaves', 'faculty-leave': 'staff/leaves',
+        participation: 'students/participation', teachers: 'staff/directory', records: 'attendance/records',
+        defaulters: 'attendance/defaulters', reports: 'attendance/reports',
+        audit: 'policy-audit/audit', 'tt-verify': 'timetable/verify', workload: 'staff/workload',
+        calendar: 'timetable/calendar', settings: 'policy-audit/policy'
+      },
+      pops: 'npr2m4:meet-modal 93s6rt:leave-action-modal:leave t278gh:substitute-picker-modal:session ' +
+        'm3mp5p:cancel-session-modal:session f5xmpb:move-room-modal:session b9txbk:session-note-modal:session ' +
+        'f5brpz:student-record-modal:student n4qp6s:warning-letter-modal:student 4rpgtr:class-live-drawer:class ' +
+        '5rp98r:m-part-detail:activity kr62sb:m-part-reject-od:od gnprsn:m-fl-review:leave mdjdf7:m-fl-assign-sub:leave ' +
+        'sgccf5:m-fl-policy-edit 9t3x76:m-declare-holiday 9g86b6:m-extend-lock kqh4j3:m-global-search'
+    },
+    student: {
+      file: 'student.html',
+      wired: true,
+      legacy: 'hash',
+      tabs: 'dashboard:dashboard attendance:attendance requests:requests timetable:timetable reports:rep-att notifications:notifications profile:profile',
+      subs: { requests: 'leave:leave od:od' },
+      alias: { leave: 'requests/leave', od: 'requests/od' },
+      pops: 'pwggkh:m-chpw sxthsc:m-activity v5msw8:m-unknown j62g68:modal-od-outcome:od ' +
+        'njvgb3:modal-replacement-request 3p6xk4:m-self-absent'
+    },
+    timetable: {
+      file: 'timetable.html',
+      wired: true, // own address code (timetable.page.js ttSearch/ttUrlFor), no MusterRouter.start
+      tabs: 'hub:hub dashboard:dashboard grid:grid workload:workload free:free rooms:rooms overview:overview exports:exports ' +
+        'autogen:autogen subjects:subjects approvals:approvals history:history attendance:attendance',
+      pops: 'mqq388:slot-modal:slot dkfm5s:comment-modal:slot qhjwfz:faculty-conflict-modal:teacher wxxvxt:tt-subject-modal:subject'
+    },
+    control: {
+      file: 'control.html',
+      wired: true,
+      tabs: 'overview:overview users:usergrid pages:pages maintenance:maintenance backup:backup ' +
+        'archive:archive recycle-bin:recycle-bin data:data broadcasts:broadcasts',
+      pops: '9wpptv:ug-edit-modal:user hpw6kp:ug-att-modal:user mwfq22:recycle-inspect-modal:record ' +
+        '2jt7dh:m-attendance-date'
+    },
+    settings: {
+      file: 'settings.html',
+      wired: true,
+      tabs: 'institution:institution academic:academic attendance:attendance teachers:teachers models:models broadcast:broadcast ' +
+        'drive-sync:driveSync mailer:mailer security:security trust:trust history:history advanced:advanced',
+      pops: ''
+    },
+    manage: {
+      file: 'manage.html',
+      wired: true,
+      tabs: 'overview:overview calendar:calendar exam:exam subjects:subjects years:years',
+      subs: { exam: 'dates:dates attendance:attendance' },
+      pops: '483vh9:day-modal-bg:day vwffrn:exam-modal-bg:exam p3b7nf:view-att-bg:exam ' +
+        'nkwhc4:year-modal-bg dv39sk:batch-modal-bg:batch fc8ffn:reg-modal-bg cfm7r9:modal-sm-new-set ' +
+        'm5nnhb:modal-sm-add-subj:subjectset 3gjfc6:modal-sm-amend:subjectset tsk7r5:modal-sm-clone:subjectset'
+    },
+    export: {
+      file: 'export.html',
+      wired: true,
+      tabs: 'dashboard:dash student:student class:class subject:subject teacher:teacher department:dept bulk:bulk timetable:tt scheduled:scheduled ' +
+        'templates:templates history:history',
+      pops: 'b86f9m:modal-report-config'
+    },
+    logs: {
+      file: 'logs.html',
+      wired: true,
+      tabs: 'overview:overview admin:admin teacher:teacher student:student system:system',
+      pops: 'p7vqw4:m-log-detail:log'
+    },
+    rooms: {
+      file: 'rooms.html',
+      wired: true,
+      tabs: 'explorer:explorer maintenance:maintenance boards:boards audit:audit',
+      pops: 'fjcdfv:modal-block:block 585p6r:modal-floor:block rgnhjp:modal-unit:room x792n4:modal-link-board:room ' +
+        'd2wp5n:modal-board-logs:board tdpbzr:modal-register-board 47pvdb:modal-prebook-hall'
+    },
+    bulk: {
+      file: 'bulk.html',
+      wired: true,
+      bare: true,
+      tabs: 'chat:chat restore:restore window:window mail:mail new:new',
+      pops: '7hj3z6:share-dialog:chat'
+    },
+    hostel: {
+      file: 'hostel.html',
+      wired: true,
+      tabs: 'tonight:tonight leaves:leaves rooms:rooms history:history',
+      pops: 'ccvqpw:qr-modal bhtxgv:parent-call-modal:student'
+    },
+    home: {
+      file: 'selector.html',
+      wired: true,
+      bare: true,
+      tabs: 'main:main',
+      pops: 'ff2b4r:modal-request-access'
+    }
+  };
+
+  function pairs(str) {
+    return String(str || '').split(/\s+/).filter(Boolean).map(p => p.split(':'));
+  }
+
+  // Compile RAW into lookup tables.
+  const PORTALS = {};
+  const BY_FILE = {};
+  const BY_PATH = {};
+  Object.keys(RAW).forEach(name => {
+    const r = RAW[name];
+    const tabs = pairs(r.tabs).map(([seg, legacy]) => ({ seg, legacy }));
+    const subs = {};
+    Object.keys(r.subs || {}).forEach(tabSeg => {
+      subs[tabSeg] = pairs(r.subs[tabSeg]).map(([seg, legacy]) => ({ seg, legacy }));
+    });
+    const pops = {};
+    const popById = {};
+    pairs(r.pops).forEach(([code, id, kind]) => {
+      const pt = r.popTabs && r.popTabs[id] ? r.popTabs[id].split(/\s+/) : [];
+      pops[code] = { code, id, kind: kind || null, tabs: pt };
+      popById[id] = pops[code];
+    });
+    PORTALS[name] = {
+      // wired: the page runs MusterRouter (URL plan Task 7). Unwired pages get the bridge in router.shared.js.
+      name, file: r.file, base: '/' + name, legacy: r.legacy || 'query', bare: !!r.bare, wired: !!r.wired,
+      def: tabs[0].seg, tabs, subs, alias: r.alias || {}, subParam: r.subParam || {}, pops, popById
+    };
+    BY_FILE['/' + r.file] = name;
+    (r.paths || ['/' + name]).forEach(p => { BY_PATH[p] = name; });
+    BY_PATH['/' + name] = name;
+  });
+
+  const isRecordCode = v => typeof v === 'string' && RECORD_RE.test(v);
+  const isPopCode = v => typeof v === 'string' && POP_RE.test(v);
+  const isName = v => typeof v === 'string' && NAME_RE.test(v) && !OBJECT_ID_RE.test(v);
+
+  function tabBySeg(P, seg) { return P.tabs.find(t => t.seg === seg) || null; }
+  function tabByLegacy(P, legacy) { return P.tabs.find(t => t.legacy === legacy) || null; }
+  function subBySeg(P, tabSeg, seg) { return (P.subs[tabSeg] || []).find(s => s.seg === seg) || null; }
+  function subByLegacy(P, tabSeg, legacy) { return (P.subs[tabSeg] || []).find(s => s.legacy === legacy) || null; }
+
+  /** The portal an address belongs to: old file name (/admin.html), clean path (/admin) or new path (/admin/teacher). */
+  function portalOf(pathname) {
+    const path = String(pathname || '').toLowerCase().replace(/\/+$/, '') || '/';
+    if (BY_FILE[path]) return BY_FILE[path];
+    if (BY_PATH[path]) return BY_PATH[path];
+    const first = '/' + path.split('/')[1];
+    return BY_PATH[first] || null;
+  }
+
+  function splitQuery(search) {
+    const out = {};
+    const p = new URLSearchParams(search || '');
+    p.forEach((v, k) => { out[k] = v; });
+    return out;
+  }
+
+  /**
+   * Read an address.
+   * @returns {null | {portal, tab, sub, record, ws, cls, pop, popId, popKind, popTab, legacyTab, legacySub, query, unknown}}
+   *   null when the path is not a routed portal. `unknown` is true when part of the address was not understood
+   *   (the page should say so); what was not understood is left out, so the result is always safe to show.
+   */
+  function parse(pathname, search) {
+    const path = String(pathname || '');
+    const portal = portalOf(path);
+    if (!portal) return null;
+    if (/\.html$/i.test(path)) return null; // old file addresses go through fromLegacy
+    const P = PORTALS[portal];
+    const segs = path.split('/').filter(Boolean).slice(1).map(s => {
+      try { return decodeURIComponent(s); } catch (_) { return ''; }
+    });
+    const q = splitQuery(search);
+    const res = {
+      portal, tab: P.def, sub: null, record: null, ws: null, cls: null,
+      pop: null, popId: null, popKind: null, popTab: null,
+      legacyTab: null, legacySub: null, query: {}, unknown: false
+    };
+    Object.keys(q).forEach(k => { if (ROUTING_KEYS.indexOf(k) === -1) res.query[k] = q[k]; });
+
+    let i = 0;
+    if (segs.length) {
+      const t = tabBySeg(P, segs[0]);
+      if (t) { res.tab = t.seg; i = 1; } else { res.unknown = true; i = segs.length; }
+    }
+    if (portal === 'timetable' && res.tab === 'grid' && i < segs.length) {
+      const rest = segs.slice(i);
+      if (rest.length === 2 && isName(rest[0]) && isName(rest[1])) { res.ws = rest[0]; res.cls = rest[1]; }
+      else if (rest.length === 1 && isName(rest[0])) { res.cls = rest[0]; }
+      else res.unknown = true;
+      i = segs.length;
+    }
+    if (i < segs.length) {
+      const s = subBySeg(P, res.tab, segs[i]);
+      if (s) { res.sub = s.seg; i++; }
+    }
+    if (i < segs.length) {
+      if (isRecordCode(segs[i]) && i === segs.length - 1) { res.record = segs[i]; i++; }
+      else { res.unknown = true; i = segs.length; }
+    }
+    if (q.pop) {
+      const pop = isPopCode(q.pop) ? P.pops[q.pop] : null;
+      if (pop) {
+        res.pop = pop.code; res.popId = pop.id; res.popKind = pop.kind;
+        if (q.pt && pop.tabs.indexOf(q.pt) !== -1) res.popTab = q.pt;
+      } else res.unknown = true;
+    }
+    res.legacyTab = tabBySeg(P, res.tab).legacy;
+    if (res.sub) res.legacySub = subBySeg(P, res.tab, res.sub).legacy;
+    // A tab whose sub-tabs are separate legacy pages (teacher rep-att, rep-def, ...)
+    if (res.sub && P.alias) {
+      const key = Object.keys(P.alias).find(a => P.alias[a] === res.tab + '/' + res.sub && tabByLegacy(P, a) === null && subBySeg(P, res.tab, res.sub).legacy === a);
+      if (key) res.legacyTab = key;
+    }
+    return res;
+  }
+
+  /**
+   * Write an address.
+   * @param {{portal, tab?, sub?, legacyTab?, legacySub?, record?, ws?, cls?, pop?, popId?, popTab?, query?}} parts
+   *   tab/sub are segments; legacyTab/legacySub are the page's own ids. pop is a code, or popId an element id.
+   */
+  function build(parts) {
+    const P = parts && PORTALS[parts.portal];
+    if (!P) return null;
+    let tab = parts.tab && tabBySeg(P, parts.tab) ? parts.tab : null;
+    let sub = null;
+    if (!tab && parts.legacyTab) {
+      const t = tabByLegacy(P, parts.legacyTab);
+      if (t) tab = t.seg;
+      else if (P.alias[parts.legacyTab]) {
+        const [ts, ss] = P.alias[parts.legacyTab].split('/');
+        tab = ts; sub = ss;
+      }
+    }
+    if (!tab) tab = P.def;
+    if (parts.sub && subBySeg(P, tab, parts.sub)) sub = parts.sub;
+    else if (parts.legacySub) {
+      const s = subByLegacy(P, tab, parts.legacySub);
+      if (s) sub = s.seg;
+    }
+    let record = isRecordCode(parts.record) ? parts.record : null;
+    let pop = null;
+    if (parts.pop && P.pops[parts.pop]) pop = P.pops[parts.pop];
+    else if (parts.popId && P.popById[parts.popId]) pop = P.popById[parts.popId];
+
+    const segs = [P.base];
+    const bareOk = P.bare && tab === P.def && !sub && !record;
+    if (!bareOk) segs.push(tab);
+    if (P.name === 'timetable' && tab === 'grid' && isName(parts.cls)) {
+      if (isName(parts.ws)) segs.push(parts.ws);
+      segs.push(parts.cls);
+    }
+    if (sub) segs.push(sub);
+    if (record) segs.push(record);
+
+    const q = new URLSearchParams();
+    const extra = parts.query || {};
+    Object.keys(extra).forEach(k => {
+      if (ROUTING_KEYS.indexOf(k) === -1 && extra[k] !== undefined && extra[k] !== null && extra[k] !== '') q.set(k, String(extra[k]));
+    });
+    if (pop) {
+      q.set('pop', pop.code);
+      if (parts.popTab && pop.tabs.indexOf(parts.popTab) !== -1) q.set('pt', parts.popTab);
+    }
+    const qs = q.toString();
+    return segs.join('/') + (qs ? '?' + qs : '');
+  }
+
+  /**
+   * The new address for an old one (admin.html?tab=depts, student.html#requests/od, controller.html#attendance/daily),
+   * or null when the old address is not a routed page. Parameters other than tab/page are kept as they are.
+   */
+  function fromLegacy(pathname, search, hash) {
+    const path = String(pathname || '');
+    const portal = portalOf(path);
+    if (!portal) return null;
+    const P = PORTALS[portal];
+    const q = splitQuery(search);
+    const query = {};
+    Object.keys(q).forEach(k => { if (k !== 'tab' && k !== 'page') query[k] = q[k]; });
+
+    let legacyTab = null;
+    let legacySub = null;
+    if (P.legacy === 'hash') {
+      const h = String(hash || '').replace(/^#\/?/, '').trim();
+      if (h) {
+        const bits = h.split('/');
+        legacyTab = bits[0];
+        legacySub = bits[1] || null;
+        // student: #requests/od/<request id> - the id is dropped (never put database ids in an address)
+        if (portal === 'student' && legacyTab === 'requests') legacySub = legacySub === 'od' ? 'od' : 'leave';
+      }
+    } else {
+      legacyTab = q.tab || q.page || null;
+      const t = legacyTab && tabByLegacy(P, legacyTab);
+      const sp = t && P.subParam[t.seg];
+      if (sp && q[sp]) { legacySub = q[sp]; delete query[sp]; }
+    }
+
+    if (!legacyTab) {
+      const qs = new URLSearchParams(query).toString();
+      return P.base + (qs ? '?' + qs : '');
+    }
+
+    const parts = { portal, legacyTab, legacySub, query };
+    if (!tabByLegacy(P, legacyTab) && !P.alias[legacyTab]) parts.legacyTab = tabBySeg(P, P.def).legacy;
+    if (portal === 'timetable' && legacyTab === 'grid') {
+      parts.cls = isName(q.class) ? q.class : null;
+      parts.ws = parts.cls && isName(q.ws) ? q.ws : null;
+      delete query.class;
+      delete query.ws;
+    }
+    return build(parts);
+  }
+
+  /** The popup entry for an element id on a portal, or null when that popup gets no address. */
+  function popupFor(portal, elementId) {
+    const P = PORTALS[portal];
+    return (P && P.popById[elementId]) || null;
+  }
+
+  /** Record kinds any popup can need, per portal (used by /api/links to refuse unknown kinds). */
+  function recordKinds() {
+    const kinds = new Set(['chat']);
+    Object.keys(PORTALS).forEach(n => Object.values(PORTALS[n].pops).forEach(p => { if (p.kind) kinds.add(p.kind); }));
+    return Array.from(kinds).sort();
+  }
+
+  /** Every path a routed portal page is served under, for the server. */
+  function servedPaths() {
+    return Object.keys(BY_PATH);
+  }
+
+  /**
+   * The page key the access rules use (guard.js): the portal's file name without .html for a routed portal
+   * (/hod/attendance -> 'controller'), otherwise the last path segment as before ('/index.html' -> 'index').
+   */
+  function pageKeyOf(pathname) {
+    const portal = portalOf(pathname);
+    if (portal) return PORTALS[portal].file.replace(/\.html$/, '');
+    const last = String(pathname || '').split('/').pop().replace(/\.html$/i, '').toLowerCase();
+    if (!last || last === 'signin') return 'index';
+    return last;
+  }
+
+  /** True only on the teacher portal itself (never /admin/teacher or /admin/teachers). */
+  function isTeacherPortal(pathname) {
+    return portalOf(pathname) === 'teacher';
+  }
+
+  /**
+   * A return-after-sign-in address in the new form, rebuilt from its parsed parts so it can only ever be a
+   * same-site portal path; null for anything else (other sites, schemes, backslashes, unrouted pages).
+   * Old "name.html?..." return addresses are still checked by their own allow-lists in guard.js / login.page.js.
+   */
+  function safeReturn(url) {
+    if (typeof url !== 'string') return null;
+    if (!/^\/[A-Za-z0-9]/.test(url)) return null;
+    if (/[\\\s]|%2f|%5c|\/\//i.test(url)) return null;
+    const q = url.indexOf('?');
+    const pathname = q === -1 ? url : url.slice(0, q);
+    const search = q === -1 ? '' : url.slice(q);
+    const parsed = parse(pathname, search);
+    if (!parsed) return null;
+    return build(parsed);
+  }
+
+  /**
+   * The address to navigate to for a page value, which may be in the old file form the server still sends
+   * (landing: 'teacher.html', 'student.html#profile'). Old routed file addresses become new ones; other local
+   * pages (index.html, board.html) get a leading slash; anything that is not a local page becomes /index.html.
+   */
+  function toAddress(url) {
+    if (typeof url !== 'string' || !url.trim()) return '/index.html';
+    const u = url.trim();
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\\)/i.test(u) || /[\\\s]/.test(u)) return '/index.html';
+    const h = u.indexOf('#');
+    const hash = h === -1 ? '' : u.slice(h);
+    const noHash = h === -1 ? u : u.slice(0, h);
+    const q = noHash.indexOf('?');
+    const search = q === -1 ? '' : noHash.slice(q);
+    let pathname = q === -1 ? noHash : noHash.slice(0, q);
+    if (pathname.charAt(0) !== '/') pathname = '/' + pathname;
+    if (!/^\/[A-Za-z0-9/_.-]*$/.test(pathname)) return '/index.html';
+    if (/\.html$/i.test(pathname)) {
+      const next = fromLegacy(pathname, search, hash);
+      if (next) return next;
+      return pathname + search + hash;
+    }
+    return safeReturn(pathname + search) || (pathname + search + hash);
+  }
+
+  /**
+   * Bridge for a page not yet wired to the router (URL plan): the old form that page still reads, for a new
+   * address. /manage/years -> /manage?tab=years, /student/profile -> /student#profile, /hod/attendance/daily ->
+   * /hod#attendance/daily. Null when there is nothing to bridge (bare portal, unknown tab, not a portal).
+   * Popups and record codes are dropped: an unwired page cannot open them.
+   */
+  function toLegacy(pathname, search) {
+    const p = parse(pathname, search);
+    if (!p) return null;
+    const segs = String(pathname).split('/').filter(Boolean);
+    const P = PORTALS[p.portal];
+    if (segs.length < 2 || !tabBySeg(P, segs[1])) return null;
+    const base = P.base;
+    const tab = p.legacyTab;
+    if (P.legacy === 'hash') {
+      let h = tab;
+      if (p.portal === 'student' && p.tab === 'requests') h = 'requests/' + (p.legacySub || 'leave');
+      else if (p.portal === 'student' && (tab === 'leave' || tab === 'od')) h = 'requests/' + tab;
+      else if (p.legacySub) h += '/' + p.legacySub;
+      const qs = new URLSearchParams(p.query).toString();
+      return base + (qs ? '?' + qs : '') + '#' + h;
+    }
+    const q = new URLSearchParams(p.query);
+    q.set('tab', tab);
+    if (p.legacySub && P.subParam[p.tab]) q.set(P.subParam[p.tab], p.legacySub);
+    if (p.portal === 'timetable' && p.tab === 'grid' && p.cls) {
+      if (p.ws) q.set('ws', p.ws);
+      q.set('class', p.cls);
+    }
+    return base + '?' + q.toString();
+  }
+
+  /**
+   * The old-style query parameters a page reads (tab=..., queue=..., classId=...), whichever form the address
+   * is in. Lets page code that does params.get('tab') keep working on new addresses. Browser: defaults to
+   * the current location.
+   */
+  function legacyParams(pathname, search) {
+    if (pathname === undefined && typeof location !== 'undefined') { pathname = location.pathname; search = location.search; }
+    const s = String(search || '');
+    if (/\.html$/i.test(String(pathname)) || /[?&](tab|page)=/.test(s)) return new URLSearchParams(s);
+    const l = toLegacy(pathname, s);
+    return new URLSearchParams(l && l.indexOf('?') !== -1 ? l.slice(l.indexOf('?') + 1).split('#')[0] : s);
+  }
+
+  /** Browser: a URL object for the current page whose query holds the old-style parameters (see legacyParams). */
+  function legacyUrl() {
+    const u = new URL(location.href);
+    const qs = legacyParams().toString();
+    u.search = qs ? '?' + qs : '';
+    return u;
+  }
+
+  return {
+    CODE_ALPHABET, PORTALS, parse, build, fromLegacy, portalOf, popupFor, recordKinds, servedPaths,
+    isRecordCode, isPopCode, isName, pageKeyOf, isTeacherPortal, safeReturn, toAddress, toLegacy, legacyParams,
+    legacyUrl
+  };
+}));

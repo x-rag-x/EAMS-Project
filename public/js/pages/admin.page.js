@@ -132,6 +132,7 @@ const DB = {
     }) || null;
   }
 };
+window.DB = DB;
 
 // ─── COURSE CATALOG ─
 const COURSES = {
@@ -260,22 +261,7 @@ window.getBatchYearLevel = getBatchYearLevel;
 
 // ─── SIDEBAR TOGGLE ──
 function toggleAdminSidebar() {
-  var sidebar = document.querySelector('#app-shell .sb');
-  var mainContent = document.querySelector('.mc');
-  var toggleButton = document.getElementById('sbtoggle');
-  var overlay = document.getElementById('sb-overlay');
-  var isMobile = window.innerWidth <= 768;
-
-  if (isMobile) {
-    var isOpen = sidebar.classList.toggle('sb-mobile-open');
-    if (overlay) overlay.classList.toggle('visible', isOpen);
-    toggleButton.innerHTML = isOpen ? '<re-icon icon="x"></re-icon>' : '<re-icon icon="menu"></re-icon>';
-  } else {
-    var isHidden = sidebar.classList.toggle('sb-hidden');
-    mainContent.classList.toggle('sb-expanded', isHidden);
-    toggleButton.classList.toggle('closed', isHidden);
-    toggleButton.innerHTML = isHidden ? '<re-icon icon="menu"></re-icon>' : '<re-icon icon="x"></re-icon>';
-  }
+  if (window.MusterSidebar) window.MusterSidebar.toggle();
 }
 
 function bootApp() {
@@ -283,10 +269,6 @@ function bootApp() {
   var avatarLetter = currentUser.name[0].toUpperCase();
   document.getElementById('sb-av').textContent = avatarLetter;
   document.getElementById('sb-name').textContent = currentUser.name;
-  document.getElementById('topbar-av').textContent = avatarLetter;
-  document.getElementById('topbar-name').textContent = currentUser.name;
-  document.getElementById('pr-av-big').textContent = avatarLetter;
-  document.getElementById('pr-name-big').textContent = currentUser.name;
   document.getElementById('tdt-label').textContent =
     new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -426,13 +408,17 @@ function bootApp() {
   syncAllFromDB(function () {
     fetchCb = function () {
       syncBadgesFromAPI();
+      // URL plan Task 7a: the address (/admin/department/q7m4x2k?pop=sttzg5) picks the tab, sub-tab and popup.
+      // Old addresses (admin.html?tab=depts&depts=<old cipher>) are rewritten by the router and still read.
       var urlParams = new URLSearchParams(window.location.search);
-      var initialTab = urlParams.get('tab') || urlParams.get('page');
-      if (!initialTab && (urlParams.get('depts') || urlParams.get('dept') || urlParams.get('cls') || urlParams.get('subj'))) {
-        initialTab = 'struct';
+      var oldStructLink = !urlParams.get('tab') && !urlParams.get('page') &&
+        (urlParams.get('depts') || urlParams.get('dept') || urlParams.get('cls') || urlParams.get('subj'));
+      if (oldStructLink && /\.html$/.test(window.location.pathname) && window.history.replaceState) {
+        urlParams.set('tab', 'struct');
+        window.history.replaceState(null, '', window.location.pathname + '?' + urlParams.toString());
       }
-      if (initialTab && PAGE_NAMES.indexOf(initialTab) !== -1) {
-        nav(initialTab);
+      if (window.AdminRoutes) {
+        window.AdminRoutes.start();
       } else {
         nav('dash');
       }
@@ -443,25 +429,10 @@ function bootApp() {
   }, onSyncProgress);
 }
 
-// ─── URL Param Obfuscation / Encryption ──
+// ─── Old URL parameters ──
+// Addresses used to carry XOR-obfuscated ids (?depts=, ?cls=, ?subj=). New addresses use record codes
+// (URL plan, /admin/class/<code>); this only reads old links so they keep working.
 var _URL_CIPHER_KEY = 'EAMS@2026#SEC!CIPHER';
-
-function encryptUrlParam(raw) {
-  if (!raw) return '';
-  try {
-    var str = encodeURIComponent(String(raw));
-    var enc = '';
-    for (var i = 0; i < str.length; i++) {
-      enc += String.fromCharCode((str.charCodeAt(i) ^ _URL_CIPHER_KEY.charCodeAt(i % _URL_CIPHER_KEY.length)) & 0xFF);
-    }
-    return btoa(enc)
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
-  } catch (e) {
-    return '';
-  }
-}
 
 function decryptUrlParam(cipher) {
   if (!cipher) return '';
@@ -479,38 +450,11 @@ function decryptUrlParam(cipher) {
   }
 }
 
+// The Classes tab's department is the record in its address: /admin/class/<code> (URL plan Task 7a).
+// Class and subject popups report themselves to the router (admin.routes.js), so cls/subj are ignored here.
 function updateStructureUrlParams(params) {
-  if (!window.history || !window.history.replaceState) return;
-  try {
-    var url = new URL(window.location);
-    if (params.depts !== undefined) {
-      if (params.depts) {
-        url.searchParams.set('depts', encryptUrlParam(params.depts));
-      } else {
-        url.searchParams.delete('depts');
-        url.searchParams.delete('dept');
-      }
-    }
-    if (params.cls !== undefined) {
-      if (params.cls) {
-        url.searchParams.set('cls', encryptUrlParam(params.cls));
-      } else {
-        url.searchParams.delete('cls');
-        url.searchParams.delete('class');
-      }
-    }
-    if (params.subj !== undefined) {
-      if (params.subj) {
-        url.searchParams.set('subj', encryptUrlParam(params.subj));
-      } else {
-        url.searchParams.delete('subj');
-        url.searchParams.delete('subject');
-      }
-    }
-    window.history.replaceState(null, '', url);
-  } catch (e) {
-    console.warn('[Muster] Failed to update URL params:', e);
-  }
+  if (!window.AdminRoutes || window._currentPage !== 'struct' || params.depts === undefined) return;
+  window.AdminRoutes.structDept(params.depts || null);
 }
 
 function _restoreClassAndSubjectFromUrl() {
@@ -539,17 +483,18 @@ function _restoreClassAndSubjectFromUrl() {
   }
 }
 
-window.encryptUrlParam = encryptUrlParam;
 window.decryptUrlParam = decryptUrlParam;
 window.updateStructureUrlParams = updateStructureUrlParams;
 
 // ─── NAVIGATION ──
-var PAGE_NAMES = ['dash', 'depts', 'struct', 'students', 'teachers', 'roles', 'reports', 'logs', 'trust', 'grievance'];
+var PAGE_NAMES = ['dash', 'depts', 'struct', 'students', 'teachers', 'roles', 'reports', 'logs', 'trust', 'grievance', 'profile', 'notifications'];
 
 function nav(pageName) {
-  var pub = window._pubSettings || {};
-  if (pageName === 'trust' && pub.pages) {
-    var pTrust = String(pub.pages.pageTrust || 'enabled').toLowerCase();
+  var pub = window._pubSettings || (window.Guard && window.Guard.publicSettings) || {};
+  var trustHidden = (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTrust')) ||
+    Boolean(pub.pages && (String(pub.pages.pageTrust || '').toLowerCase() === 'hidden' || pub.pages.pageTrust === false));
+  if (pageName === 'trust' && (trustHidden || pub.pages)) {
+    var pTrust = trustHidden ? 'hidden' : String(pub.pages.pageTrust || 'enabled').toLowerCase();
     if (pTrust === 'hidden') {
       pageName = 'dash';
     } else if (pTrust === 'disabled') {
@@ -570,19 +515,8 @@ function nav(pageName) {
 
   window._currentPage = pageName;
 
-  if (window.history && window.history.replaceState) {
-    var url = new URL(window.location);
-    url.searchParams.set('tab', pageName);
-    if (pageName !== 'struct') {
-      url.searchParams.delete('depts');
-      url.searchParams.delete('dept');
-      url.searchParams.delete('cls');
-      url.searchParams.delete('class');
-      url.searchParams.delete('subj');
-      url.searchParams.delete('subject');
-    }
-    window.history.replaceState(null, '', url);
-  }
+  // URL plan Task 7a: the address follows the tab (/admin/department); a new tab is a new history entry
+  if (window.MusterRouter) window.MusterRouter.go({ legacyTab: pageName });
 
   document.querySelectorAll('.pg').forEach(function (el) { el.classList.remove('act'); });
   var targetPage = document.getElementById('pg-' + pageName);
@@ -591,7 +525,11 @@ function nav(pageName) {
   var activeItem = document.querySelector('.sb-item[data-page="' + pageName + '"]');
   if (activeItem) activeItem.classList.add('act');
 
+  if (pageName !== 'notifications' && window.MusterNotifications) window.MusterNotifications.unmount();
+
   var pageInitializers = {
+    'notifications': function () { if (window.MusterNotifications) window.MusterNotifications.mount({ el: document.getElementById('pg-notifications'), portal: 'admin' }); },
+    'profile': function () { if (window.MusterProfile) window.MusterProfile.show('profile-content', { editName: true }); },
     'dash': initDash,
     'depts': function () {
       dbToast('Fetching Data, please wait', 'saving');
@@ -714,44 +652,8 @@ function nav(pageName) {
       });
     },
     'students': function () {
-      dbToast('Fetching Data, please wait', 'saving');
-      _studentPage = 1; _studentData = []; _studentTotal = 0;
-      _studentSortBy = 'regNo'; _studentSortDir = 'asc';
-      document.getElementById('stb').innerHTML = '<tr><td colspan="9" style="text-align:center;padding:36px 16px;color:var(--tdi);"><span style="font-size:38px;display:block;margin-bottom:10px;"><re-icon icon="clipboard-list"></re-icon></span><div style="font-size:14px;font-weight:600;margin-bottom:4px;">Click <strong>Show List</strong> above to view students.</div><div style="font-size:12px;color:var(--tdi);">Select filters and click Show List to begin.</div></td></tr>';
-      document.getElementById('scb').textContent = '0 students';
-      document.getElementById('load-more-wrap').style.display = 'none';
-      updateShowListEnabled();
-      ensureLoaded(['classes', 'depts'], function () {
-        populateStudentFilterDropdowns().then(function () {
-          updateShowListEnabled();
-          dbToast('Fetched data successfully', 'success');
-          if (window._pendingStudentFilter) {
-            var pf = window._pendingStudentFilter;
-            window._pendingStudentFilter = null;
-            applyStudentFilter(pf);
-          }
-        }).catch(function (err) {
-          console.error(err);
-          updateShowListEnabled();
-          dbToast('Loaded with warnings', 'warn');
-          if (window._pendingStudentFilter) {
-            var pf = window._pendingStudentFilter;
-            window._pendingStudentFilter = null;
-            applyStudentFilter(pf);
-          }
-        });
-      }).catch(function (err) {
-        console.error(err);
-        populateStudentFilterDropdowns().then(function () {
-          updateShowListEnabled();
-          dbToast('Fetched data successfully', 'success');
-          if (window._pendingStudentFilter) {
-            var pf = window._pendingStudentFilter;
-            window._pendingStudentFilter = null;
-            applyStudentFilter(pf);
-          }
-        });
-      });
+      ensureLoaded(['classes', 'depts'], function () { window.initStudentsPage(); })
+        .catch(function (err) { console.error(err); window.initStudentsPage(); });
     },
     'teachers': function () {
       dbToast('Fetching Data, please wait', 'saving');
@@ -836,7 +738,7 @@ function nav(pageName) {
       });
     },
     'grievance': function () {
-      initGrievancesPage();
+      window.initGrievancesPage();
     }
   };
   if (pageInitializers[pageName]) pageInitializers[pageName]();
@@ -1726,7 +1628,7 @@ function onFilterChange() {
     }
   }
 
-  var allClasses = (DB.get('classes') || []).filter(function (c) {
+  var allClasses = (DB.get('classes') || []).filter(function (c) { return c.status !== 'archived'; }).filter(function (c) {
     if (selectedDept && c.deptId !== selectedDept) return false;
     if (allowedBatches && allowedBatches.length && allowedBatches.indexOf(c.batch) === -1) return false;
     return true;
@@ -1829,13 +1731,13 @@ function renderNotificationsMain() {
   var notifications = rawNotifs.filter(function (n) {
     return n.type !== 'timetable-verification' && !(n.message && n.message.toLowerCase().includes('timetable verification'));
   }).slice().reverse();
-  var unreadCount = notifications.filter(function (n) { return !n.read; }).length;
+  var unreadCount = notifications.filter(function (n) { return !n.read && n.status !== 'Read'; }).length;
 
   var countBadge = document.getElementById('notif-count-badge');
   if (countBadge) countBadge.textContent = unreadCount + ' new';
   var cardMarkAll = document.getElementById('card-mark-all-read');
   if (cardMarkAll) cardMarkAll.style.display = unreadCount > 0 ? 'inline-flex' : 'none';
-  var badge = document.getElementById('notif-badge-count');
+  var badge = null; // the shared Notifications module owns the bell count
   if (badge) {
     badge.textContent = unreadCount;
     badge.style.display = unreadCount ? 'flex' : 'none';
@@ -1866,11 +1768,14 @@ function renderNotificationsMain() {
       + '</div>'
       : '';
 
+    var bcChip = n.broadcastCategory
+      ? '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(n.broadcastCategory) + '" data-bc-emergency="' + (n.broadcastEmergency ? 'true' : 'false') + '">' + escapeHtml(n.broadcastEmergency ? 'EMERGENCY' : String(n.broadcastCategory).toUpperCase()) + '</span>'
+      : '';
     return '<div class="notif-item ' + highlight + '" onclick="markNotificationRead(\'' + n._id + '\')" title="' + (!isRead ? 'Click to mark as read' : '') + '">'
       + '<div class="notif-icon-row">'
       + '<div class="notif-ic ' + (n.type === 'error' ? 'error' : 'request') + '">' + icon + '</div>'
       + '<div class="notif-from">' + escapeHtml(n.from) + '</div>'
-      + statusBadge + unreadDot
+      + bcChip + statusBadge + unreadDot
       + '</div>'
       + '<div class="notif-msg">' + escapeHtml(n.message) + '</div>'
       + '<div class="notif-time">' + timeAgo(n.time || n.createdAt) + '</div>'
@@ -1953,7 +1858,10 @@ function renderNotificationsAll() {
 function markNotificationRead(id) {
   var notif = DB.get('notifications').find(function (n) { return n._id === id; });
   if (!notif) return;
-  if (!notif.read) {
+  if (!(notif.read || notif.status === 'Read')) {
+    var prevRead = notif.read;
+    var prevStatus = notif.status;
+    var prevReadAt = notif.readAt;
     var newStatus = (notif.status === 'Solved' || notif.status === 'Cancelled') ? notif.status : 'Read';
     DB.update('notifications', id, { read: true, status: newStatus, readAt: new Date().toISOString() });
     renderNotificationsMain();
@@ -1967,9 +1875,17 @@ function markNotificationRead(id) {
       fetch('/api/notifications/' + id, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-        body: JSON.stringify({ read: true, status: newStatus })
+        body: JSON.stringify({ read: true })
+      }).then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
       }).catch(function (err) {
         console.warn('[Muster] Failed to persist notification read:', err);
+        DB.update('notifications', id, { read: prevRead, status: prevStatus, readAt: prevReadAt });
+        renderNotificationsMain();
+        renderNotificationDropdown();
+        if (allModal && allModal.classList.contains('open')) {
+          renderNotificationsAll();
+        }
       });
     }
   }
@@ -2007,9 +1923,6 @@ var clearAllNotifs = clearAllNotifications;
 function approveRequest(id) {
   var notification = DB.get('notifications').find(function (x) { return x._id === id; });
   DB.update('notifications', id, { read: true, approved: true, status: 'Solved', solvedAt: new Date().toISOString() });
-  if (notification && notification.grievanceId) {
-    DB.update('teacher-grievances', notification.grievanceId, { status: 'Resolved', resolvedAt: new Date().toISOString() });
-  }
   addLog('Request Approved', 'Approved request from ' + (notification ? notification.from : 'teacher'));
   renderNotificationsAll();
   renderNotificationsMain();
@@ -2018,7 +1931,7 @@ function approveRequest(id) {
     fetch('/api/notifications/' + id, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body: JSON.stringify({ status: 'Solved', read: true })
+      body: JSON.stringify({ read: true })
     }).catch(function () { });
   }
   dbToast('Request approved!', 'success');
@@ -2029,9 +1942,6 @@ function solveNotification(id) {
   if (!n) return;
   DB.update('notifications', id, { read: true, status: 'Solved', solvedAt: new Date().toISOString() });
 
-  if (n.grievanceId) {
-    DB.update('teacher-grievances', n.grievanceId, { status: 'Resolved', resolvedAt: new Date().toISOString(), resolvedBy: 'Admin' });
-  }
   addLog('Notification Solved', 'Admin resolved notification from ' + (n.from || 'teacher'));
   renderNotificationsMain();
   renderNotificationDropdown();
@@ -2039,14 +1949,7 @@ function solveNotification(id) {
   if (allModal && allModal.classList.contains('open')) {
     renderNotificationsAll();
   }
-  var tok = getToken();
-  if (tok) {
-    fetch('/api/notifications/' + id, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body: JSON.stringify({ status: 'Solved', read: true })
-    }).catch(function () { });
-  }
+  persistNotificationOutcome(n);
   dbToast('Marked as Solved — teacher portal updated', 'success');
 }
 
@@ -2054,9 +1957,6 @@ function cancelNotification(id) {
   var n = DB.get('notifications').find(function (x) { return x._id === id; });
   if (!n) return;
   DB.update('notifications', id, { read: true, status: 'Cancelled', cancelledAt: new Date().toISOString() });
-  if (n.grievanceId) {
-    DB.update('teacher-grievances', n.grievanceId, { status: 'Cancelled', cancelledAt: new Date().toISOString() });
-  }
   addLog('Notification Cancelled', 'Admin dismissed notification from ' + (n.from || 'teacher'));
   renderNotificationsMain();
   renderNotificationDropdown();
@@ -2064,30 +1964,33 @@ function cancelNotification(id) {
   if (allModal && allModal.classList.contains('open')) {
     renderNotificationsAll();
   }
-  var tok = getToken();
-  if (tok) {
-    fetch('/api/notifications/' + id, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body: JSON.stringify({ status: 'Cancelled', read: true })
-    }).catch(function () { });
-  }
+  persistNotificationOutcome(n);
   showToast('Notification cancelled');
 }
 
+function persistNotificationOutcome(n) {
+  var tok = getToken();
+  if (!tok) return;
+  var headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok };
+  var send = function (url, method, body) {
+    return fetch(url, { method: method, headers: headers, body: JSON.stringify(body) }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+    });
+  };
+  var markRead = function () { return send('/api/notifications/' + n._id, 'PUT', { read: true }); };
+  // A grievance is resolved or declined with a message, so that happens on its own tab.
+  if (n.grievanceId) {
+    nav('grievance');
+    showToast('Resolve or decline it here, with a message to the teacher.');
+  }
+  markRead().catch(function () { showToast('Could not save that change. Refresh and try again.'); });
+}
+
 function toggleNotificationDropdown() {
-  var dropdown = document.getElementById('notif-drop');
-  dropdown.classList.toggle('open');
-  if (dropdown.classList.contains('open')) renderNotificationDropdown();
+  nav('notifications');
 }
 var toggleNotifDrop = toggleNotificationDropdown;
 
-document.addEventListener('click', function (e) {
-  var dropdown = document.getElementById('notif-drop');
-  if (dropdown && !dropdown.contains(e.target) && !e.target.closest('.tb-icon')) {
-    dropdown.classList.remove('open');
-  }
-});
 
 
 
@@ -2329,8 +2232,12 @@ window.onAcadYearChange = onAcadYearChange;
 // ─── DEPARTMENTS PAGE
 var _deptCategoryFilter = 'all'; // 'all' | 'programme' | 'supporting'
 
+function _isServiceDeptCategory(cat) {
+  return cat === 'supporting' || cat === 'service';
+}
+
 function setDeptFilter(cat) {
-  _deptCategoryFilter = (cat === 'supporting' || cat === 'programme') ? cat : 'all';
+  _deptCategoryFilter = _isServiceDeptCategory(cat) ? 'supporting' : (cat === 'programme' ? 'programme' : 'all');
   var btnAll = document.getElementById('dept-tab-all');
   var btnProg = document.getElementById('dept-tab-programme');
   var btnSupp = document.getElementById('dept-tab-supporting');
@@ -2350,7 +2257,7 @@ function getSubjectDeptId(s) {
 }
 window.getSubjectDeptId = getSubjectDeptId;
 
-// ─── SUPPORTING DEPARTMENT SUBJECT & CLASS LINKAGE HELPERS ───
+// ─── SERVICE DEPARTMENT SUBJECT & CLASS LINKAGE HELPERS ───
 function _getDeptSubjects(dept) {
   if (!dept) return [];
   var deptIdStr = String(dept._id || '');
@@ -2362,7 +2269,7 @@ function _getDeptSubjects(dept) {
     var sDept = getSubjectDeptId(s);
     if (sDept && sDept === deptIdStr) return true;
     if (deptName && (s.deptName === deptName || s.department === deptName)) return true;
-    if (dept.category === 'supporting' && deptCodeClean) {
+    if (_isServiceDeptCategory(dept.category) && deptCodeClean) {
       if (s.deptCode && s.deptCode.trim().toUpperCase() === deptCodeClean) return true;
       var sc = (s.courseCode || s.code || '').trim().toUpperCase();
       if (sc.startsWith(deptCodeClean)) return true;
@@ -2423,7 +2330,7 @@ function _getDeptStudyingClasses(dept) {
           (s.name && a.subjectName.toLowerCase().includes(s.name.toLowerCase()));
       });
     }
-    if (!matched && dept.category === 'supporting' && deptCodeClean && a.subjectName) {
+    if (!matched && _isServiceDeptCategory(dept.category) && deptCodeClean && a.subjectName) {
       var sUpper = a.subjectName.toUpperCase();
       if (sUpper.includes(deptCodeClean) ||
           (deptCodeClean === 'MAT' && sUpper.includes('MAB')) ||
@@ -2464,7 +2371,7 @@ function _getDeptStudyingClasses(dept) {
         return (sc && slot.subject.includes(sc)) ||
           (s.name && slot.subject.toLowerCase().includes(s.name.toLowerCase()));
       });
-      if (!matched && dept.category === 'supporting' && deptCodeClean) {
+      if (!matched && _isServiceDeptCategory(dept.category) && deptCodeClean) {
         var slUpper = slot.subject.toUpperCase();
         if (slUpper.includes(deptCodeClean) ||
             (deptCodeClean === 'MAT' && slUpper.includes('MAB')) ||
@@ -2491,7 +2398,7 @@ function _getDeptStudyingClasses(dept) {
         return (sc && slot.subject.includes(sc)) ||
           (s.name && slot.subject.toLowerCase().includes(s.name.toLowerCase()));
       });
-      if (!matched && dept.category === 'supporting' && deptCodeClean) {
+      if (!matched && _isServiceDeptCategory(dept.category) && deptCodeClean) {
         var slUpper = slot.subject.toUpperCase();
         if (slUpper.includes(deptCodeClean) ||
             (deptCodeClean === 'MAT' && slUpper.includes('MAB')) ||
@@ -2558,8 +2465,8 @@ function renderDepartments() {
 
   _renderDeptStats(depts);
 
-  var progDepts = depts.filter(function (d) { return d.category !== 'supporting'; });
-  var suppDepts = depts.filter(function (d) { return d.category === 'supporting'; });
+  var progDepts = depts.filter(function (d) { return !_isServiceDeptCategory(d.category); });
+  var suppDepts = depts.filter(function (d) { return _isServiceDeptCategory(d.category); });
   var cntAll = document.getElementById('cnt-all-dept');
   var cntProg = document.getElementById('cnt-prog-dept');
   var cntSupp = document.getElementById('cnt-supp-dept');
@@ -2577,9 +2484,9 @@ function renderDepartments() {
   if (!activeList.length) {
     var isSupp = _deptCategoryFilter === 'supporting';
     var isProg = _deptCategoryFilter === 'programme';
-    var emptyTitle = isSupp ? 'No Supporting Departments Found' : (isProg ? 'No Programme Departments Found' : 'No Departments Found');
-    var emptyDesc = isSupp ? 'No supporting departments found.' : (isProg ? 'No programme departments found.' : 'No departments have been added yet.');
-    var addBtnText = isSupp ? '+ Add Supporting Department' : (isProg ? '+ Add Programme Department' : '+ Add Department');
+    var emptyTitle = isSupp ? 'No Service Departments Found' : (isProg ? 'No Programme Departments Found' : 'No Departments Found');
+    var emptyDesc = isSupp ? 'No service departments found.' : (isProg ? 'No programme departments found.' : 'No departments have been added yet.');
+    var addBtnText = isSupp ? '+ Add Service Department' : (isProg ? '+ Add Programme Department' : '+ Add Department');
 
     grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;padding:36px 18px;text-align:center;">'
       + '<span class="ei" style="display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:12px;background:var(--gLt);color:var(--gD);font-size:22px;margin-bottom:10px;"><re-icon icon="' + (isSupp ? 'book-open' : 'building2') + '"></re-icon></span>'
@@ -2595,7 +2502,7 @@ function renderDepartments() {
     var isSubjectsLoaded = _loaded.subjects;
     var isUsersLoaded = _loaded.users;
 
-    var isSupporting = dept.category === 'supporting';
+    var isSupporting = _isServiceDeptCategory(dept.category);
     var deptClasses = classes.filter(function (c) { return c.deptId === dept._id; });
     var deptSubjects = _getDeptSubjects(dept);
     var studyingClasses = isSupporting ? _getDeptStudyingClasses(dept) : [];
@@ -2627,7 +2534,7 @@ function renderDepartments() {
                  (c.deptCode && dp.code === c.deptCode) ||
                  (c.deptName && dp.name === c.deptName);
         });
-        if (d && d.code && d.category !== 'supporting') {
+        if (d && d.code && !_isServiceDeptCategory(d.category)) {
           servedCodesSet.add(d.code);
         } else if (c.deptCode) {
           servedCodesSet.add(c.deptCode);
@@ -2680,9 +2587,9 @@ function renderDepartments() {
       + '<div class="tp">'
       + '  <i class="ib"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V5l8-3v19M12 9h8v12M2 21h20M8 8h1M8 12h1M8 16h1"></path></svg></i>'
       + '  <span class="cd">' + escapeHtml(dept.code || '') + '</span>'
-      + '  <span class="tg">' + (isSupporting ? 'Supporting' : 'Programme') + '</span>'
+      + '  <span class="tg">' + (isSupporting ? 'Service' : 'Programme') + '</span>'
       + '</div>'
-      + '<small class="ey">' + (isSupporting ? 'SUPPORTING DEPARTMENT' : 'PROGRAMME DEPARTMENT') + '</small>'
+      + '<small class="ey">' + (isSupporting ? 'SERVICE DEPARTMENT' : 'PROGRAMME DEPARTMENT') + '</small>'
       + '<h3>' + escapeHtml(dept.name || '') + '</h3>'
       + '<p class="ds">' + escapeHtml(deptDesc) + '</p>'
       + heroHtml
@@ -2748,8 +2655,8 @@ function openDeptAddClass(deptId) {
   var targetDeptId = deptId || currentDeptId || (structureContext && structureContext.deptId);
   closeModalBg('m-edit-dept');
   var dept = (DB.get('depts') || []).find(function (d) { return String(d._id) === String(targetDeptId); });
-  if (dept && dept.category === 'supporting') {
-    showToast('Supporting departments do not manage class sections', 'info');
+  if (dept && _isServiceDeptCategory(dept.category)) {
+    showToast('Service departments do not manage class sections', 'info');
     return;
   }
   openDeptStructure(targetDeptId, 'classes');
@@ -2814,12 +2721,10 @@ function _updateDeptUnifiedModalHeader(dept) {
 
   var deptName = dept.name || 'Department';
   var deptCode = dept.code || 'DEPT';
-  var courseType = dept.courseType || 'UG';
-  var branch = dept.branch || 'Degree';
   var number = dept.number || dept.deptNum || '—';
 
-  var isSupporting = dept.category === 'supporting';
-  var catBadge = '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;background:' + (isSupporting ? 'rgba(2,132,199,0.1)' : 'var(--gLt)') + ';color:' + (isSupporting ? '#0284c7' : 'var(--gD)') + ';letter-spacing:0.3px;">' + (isSupporting ? 'Supporting Department' : 'Programme Department') + '</span>';
+  var isSupporting = _isServiceDeptCategory(dept.category);
+  var catBadge = '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;background:' + (isSupporting ? 'rgba(2,132,199,0.1)' : 'var(--gLt)') + ';color:' + (isSupporting ? '#0284c7' : 'var(--gD)') + ';letter-spacing:0.3px;">' + (isSupporting ? 'Service Department' : 'Programme Department') + '</span>';
 
   if (titleEl) {
     titleEl.innerHTML = '<re-icon icon="building2" size="20" style="flex-shrink:0;color:var(--gD);"></re-icon>'
@@ -2832,8 +2737,6 @@ function _updateDeptUnifiedModalHeader(dept) {
 
   if (subEl) {
     var line2Parts = [
-      escapeHtml(courseType),
-      escapeHtml(branch),
       'Dept #' + escapeHtml(number),
       'Code: ' + escapeHtml(deptCode)
     ];
@@ -2866,22 +2769,14 @@ function _populateEditDeptForm(dept) {
   document.getElementById('ed-cd').value = dept.code || '';
   document.getElementById('ed-num').value = dept.number || dept.deptNum || '';
   var catEl = document.getElementById('ed-category');
-  if (catEl) catEl.value = dept.category || 'programme';
-
-  var coEl = document.getElementById('ed-cotype');
-  var brEl = document.getElementById('ed-branch');
-  if (coEl) {
-    coEl.value = dept.courseType || 'UG';
-    edUpdateBranch();
-    if (brEl && dept.branch) brEl.value = dept.branch;
-  }
+  if (catEl) catEl.value = _isServiceDeptCategory(dept.category) ? 'supporting' : (dept.category || 'programme');
 }
 
 function _renderDeptUnifiedOverview(dept) {
   var container = document.getElementById('dm-overview-content');
   if (!container || !dept) return;
 
-  var isSupporting = (dept.category === 'supporting');
+  var isSupporting = _isServiceDeptCategory(dept.category);
   var deptIdStr = String(dept._id);
   var deptName = dept.name || '';
   var deptCode = dept.code || '';
@@ -3007,9 +2902,7 @@ function _renderDeptUnifiedOverview(dept) {
     + '      <div class="subj-spec-item"><span class="subj-spec-label">Department Name</span><span class="subj-spec-val" style="font-weight:700;">' + escapeHtml(dept.name || '—') + '</span></div>'
     + '      <div class="subj-spec-item"><span class="subj-spec-label">Department Code</span><span class="subj-spec-val" style="font-family:monospace;letter-spacing:.3px;color:var(--gD);">' + escapeHtml(dept.code || '—') + '</span></div>'
     + '      <div class="subj-spec-item"><span class="subj-spec-label">Dept Reg Number</span><span class="subj-spec-val">' + escapeHtml(dept.number || dept.deptNum || '—') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Course Type</span><span class="subj-spec-val">' + escapeHtml(dept.courseType || 'UG') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Degree Branch</span><span class="subj-spec-val">' + escapeHtml(dept.branch || '—') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Classification</span><span class="subj-spec-val" style="display:inline-flex;align-items:center;gap:6px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + (dept.category === 'supporting' ? '#0284c7' : '#10b981') + ';"></span> ' + (dept.category === 'supporting' ? 'Supporting Department' : 'Programme Department') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Classification</span><span class="subj-spec-val" style="display:inline-flex;align-items:center;gap:6px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + (_isServiceDeptCategory(dept.category) ? '#0284c7' : '#10b981') + ';"></span> ' + (_isServiceDeptCategory(dept.category) ? 'Service Department' : 'Programme Department') + '</span></div>'
     + '    </div>'
     + '  </div>'
     + '</div>'
@@ -3051,7 +2944,7 @@ function _renderDeptUnifiedOverview(dept) {
 
 function openDeptClasses(deptId) {
   var dept = (DB.get('depts') || []).find(function (x) { return String(x._id) === String(deptId); });
-  if (dept && dept.category === 'supporting') {
+  if (dept && _isServiceDeptCategory(dept.category)) {
     switchDeptTab('classes');
     return;
   }
@@ -3084,7 +2977,7 @@ window.openDeptTeachers = openDeptTeachers;
 
 function openDeptStudents(deptId) {
   closeModalBg('m-edit-dept');
-  applyStudentFilter({
+  window.applyStudentFilter({
     deptId: deptId,
     batch: '',
     courseType: '',
@@ -3098,7 +2991,7 @@ function _renderDeptClassesTab(dept) {
   var container = document.getElementById('dm-classes-container');
   if (!container || !dept) return;
 
-  var isSupporting = (dept.category === 'supporting');
+  var isSupporting = _isServiceDeptCategory(dept.category);
 
   // Sync banner and Add button
   var bannerText = document.getElementById('dm-classes-banner-text');
@@ -3326,8 +3219,8 @@ function openDeptModal(deptId, initialTab) {
 
   openModal_('m-edit-dept');
 
-  // If supporting department, ensure assignments and classes are synced
-  if (dept.category === 'supporting') {
+  // If service department, ensure assignments and classes are synced
+  if (_isServiceDeptCategory(dept.category)) {
     ensureLoaded(['assignments', 'classes', 'subjects']).then(function () {
       var curDept = (DB.get('depts') || []).find(function (x) { return String(x._id) === String(deptId); }) || dept;
       _renderDeptUnifiedOverview(curDept);
@@ -3349,13 +3242,10 @@ function saveEditDept() {
   var code = getFieldValue('ed-cd');
   var number = getFieldValue('ed-num');
   var category = document.getElementById('ed-category') ? document.getElementById('ed-category').value : 'programme';
-  var courseType = document.getElementById('ed-cotype') ? document.getElementById('ed-cotype').value : 'UG';
-  var branch = document.getElementById('ed-branch') ? document.getElementById('ed-branch').value : 'B.E';
   if (!name || !code) { showToast('Department name and code are required', 'warn'); return; }
   if (number && !/^\d{3}$/.test(number)) { showToast('Department Number must be exactly 3 digits', 'warn'); return; }
-  if (!courseType || !branch) { showToast('Course Type and Branch are required', 'warn'); return; }
   dbToast('Updating department…', 'saving', '"' + name + '"');
-  apiUpdateDept(id, name, code, number, courseType, branch, category).then(function (d) {
+  apiUpdateDept(id, name, code, number, category).then(function (d) {
     if (!d) return;
     addLog('Department Updated', '"' + name + '" (' + code + ')');
     renderDepartments();
@@ -3374,15 +3264,12 @@ function addDept() {
   var code = getFieldValue('dept-code').toUpperCase();
   var number = getFieldValue('dept-number');
   var category = document.getElementById('dept-category') ? document.getElementById('dept-category').value : 'programme';
-  var courseType = document.getElementById('co-type') ? document.getElementById('co-type').value : '';
-  var branch = document.getElementById('branch') ? document.getElementById('branch').value : '';
   if (!name) { showToast('Department name is required', 'warn'); return; }
   if (!twoLetterCode) { showToast('2-Letter code required (e.g. cs)', 'warn'); return; }
   if (!code) { showToast('3-Letter code required (e.g. CSE)', 'warn'); return; }
   if (!number || !/^\d{3}$/.test(number)) { showToast('3-digit register number required', 'warn'); return; }
-  if (!courseType || !branch) { showToast('Course Type and Branch required', 'warn'); return; }
   dbToast('Adding department…', 'saving', '"' + name + '"');
-  apiAddDept(name, code, number, twoLetterCode, courseType, branch, category).then(function (d) {
+  apiAddDept(name, code, number, twoLetterCode, category).then(function (d) {
     if (!d) return;
     closeModalBg('m-add-dept');
     renderDepartments();
@@ -3500,18 +3387,18 @@ function updateBreadcrumb() {
 
   var dName = structureContext.deptName;
   var dCode = structureContext.deptCode;
-  var isSupporting = structureContext.category === 'supporting';
+  var isSupporting = _isServiceDeptCategory(structureContext.category);
   var depts = DB.get('depts') || [];
   var matched = depts.find(function (d) { return String(d._id) === String(structureContext.deptId); });
   if (matched) {
     if (!dName || /^[0-9a-fA-F]{24}$/.test(dName)) dName = matched.name;
     if (!dCode) dCode = matched.code;
-    if (matched.category) isSupporting = matched.category === 'supporting';
+    if (matched.category) isSupporting = _isServiceDeptCategory(matched.category);
   }
   dName = dName || 'Department';
 
   var codeBadge = dCode ? '<span class="bcc-code">' + escapeHtml(dCode) + '</span>' : '';
-  var catBadge = isSupporting ? '<span class="bcc-cat">Supporting</span>' : '';
+  var catBadge = isSupporting ? '<span class="bcc-cat">Service</span>' : '';
 
   breadcrumb.style.display = 'flex';
   breadcrumb.innerHTML =
@@ -3585,10 +3472,10 @@ function renderDepartmentSelector() {
   _emptyStateFired.deptSelector = false;
 
   grid.innerHTML = depts.map(function (dept) {
-    var isSupporting = dept.category === 'supporting';
+    var isSupporting = _isServiceDeptCategory(dept.category);
     var classCount = _loaded.classes ? classes.filter(function (c) { return c.deptId === dept._id; }).length : '<re-icon icon="hourglass"></re-icon>';
     var subjectCount = _loaded.subjects ? subjects.filter(function (s) { return getSubjectDeptId(s) === String(dept._id); }).length : '<re-icon icon="hourglass"></re-icon>';
-    var catBadge = '<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:5px;background:' + (isSupporting ? 'rgba(2,132,199,0.1)' : 'var(--gLt)') + ';color:' + (isSupporting ? '#0284c7' : 'var(--gD)') + ';border:1px solid ' + (isSupporting ? 'rgba(2,132,199,0.25)' : 'rgba(16,185,129,0.25)') + ';">' + (isSupporting ? 'Supporting' : 'Programme') + '</span>';
+    var catBadge = '<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:5px;background:' + (isSupporting ? 'rgba(2,132,199,0.1)' : 'var(--gLt)') + ';color:' + (isSupporting ? '#0284c7' : 'var(--gD)') + ';border:1px solid ' + (isSupporting ? 'rgba(2,132,199,0.25)' : 'rgba(16,185,129,0.25)') + ';">' + (isSupporting ? 'Service' : 'Programme') + '</span>';
 
     var statsHtml = isSupporting
       ? '<div class="tsts"><div class="tst2" style="width:100%"><div class="tst2-head"><re-icon icon="book-open" size="13"></re-icon>Curriculum Subjects</div><span class="tst2-val">' + subjectCount + '</span></div></div>'
@@ -3599,7 +3486,7 @@ function renderDepartmentSelector() {
       + '<div class="tav" style="font-size:20px;">' + deptIcon(dept.icon) + '</div>'
       + '<div style="display:flex;align-items:center;gap:6px;"><span class="tcrd-code">' + (dept.code || '') + '</span>' + catBadge + '</div>'
       + '</div>'
-      + '<div class="tcrd-label">' + (isSupporting ? 'Supporting Department' : 'Department') + '</div>'
+      + '<div class="tcrd-label">' + (isSupporting ? 'Service Department' : 'Department') + '</div>'
       + '<div class="tnm" title="' + (dept.name || '') + '">' + (dept.name || '—') + '</div>'
       + statsHtml
       + '<button class="tcrd-explore btn btn-pri btn-sm" type="button" tabindex="-1">'
@@ -3618,7 +3505,7 @@ function renderDepartmentSelector() {
 var rsdv = renderDepartmentSelector;
 
 function _applyDeptCategoryUI() {
-  var isSupporting = structureContext && structureContext.category === 'supporting';
+  var isSupporting = structureContext && _isServiceDeptCategory(structureContext.category);
 
   // Classes / Subjects toggle tabs
   var classTab = document.getElementById('cs-tab-classes');
@@ -3668,7 +3555,7 @@ function _renderClassStats() {
   var el = document.getElementById('cls-stat-cards');
   if (!el) return;
   var deptId = structureContext.deptId;
-  var isSupporting = structureContext && structureContext.category === 'supporting';
+  var isSupporting = structureContext && _isServiceDeptCategory(structureContext.category);
 
   var allSubjects = DB.get('subjects').filter(function (s) { return !deptId || getSubjectDeptId(s) === String(deptId); }) || [];
   var totalSubjects = _loaded.subjects ? allSubjects.length : (_counts.subjects || '<re-icon icon="hourglass"></re-icon>');
@@ -3775,77 +3662,132 @@ function _getClassAdvisorInfo(cls) {
   return { name: advName, initials: initials };
 }
 
+// ── Classes & Subjects redesign (reference: dev/plan/ongoing/Class cards-html) ──
+var CS_ICONS = {
+  arrow14: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>',
+  arrow15: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>',
+  students: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"></circle><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11a4 4 0 0 0 0-7"></path></svg>',
+  hall: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h9v17M3 21h18M11 12h.01M14 6h5v15"></path></svg>',
+  advisor: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9l10-5 10 5-10 5z"></path><path d="M6 11.5V16c0 1.5 3 3 6 3s6-1.5 6-3v-4.5"></path></svg>',
+  book: function (s) { return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"></path></svg>'; },
+  flask: function (s) { return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"></path></svg>'; },
+  plus: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>',
+  gear: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"></path></svg>',
+  check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"></path></svg>'
+};
+
+function _csToRoman(v) {
+  var n = parseInt(v, 10);
+  var map = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+  return (String(n) === String(v).trim() && map[n]) ? map[n] : String(v);
+}
+
+// "2025-2029" -> "2025-29"; other shapes are left alone
+function _csShortBatch(batch) {
+  var raw = String(batch || '').trim().replace(/^batch\s*/i, '');
+  var m = raw.match(/^(\d{4})\s*[-–]\s*(\d{2})(\d{2})$/);
+  return m ? (m[1] + '-' + m[3]) : raw;
+}
+
+function _csClassMeta(cls) {
+  var rawHall = (cls.roomId && cls.roomId.hallNo) || cls.hallNo || cls.room || '';
+  var hall = (rawHall && rawHall !== '—') ? String(rawHall) : '';
+
+  var section = cls.section;
+  if (!section && cls.name) {
+    var mSec = cls.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
+    if (mSec) section = mSec[1].toUpperCase();
+  }
+  section = section || 'A';
+
+  var dept = (DB.get('depts') || []).find(function (d) { return String(d._id) === String(cls.deptId); });
+  var deptCode = (dept && (dept.code || dept.deptCode)) || cls.deptCode || (typeof structureContext !== 'undefined' && structureContext && structureContext.deptCode) || '';
+  if (!deptCode && cls.deptName) {
+    var mD = cls.deptName.match(/\b([A-Z]{2,5})\b/);
+    if (mD) deptCode = mD[1];
+  }
+  if (!deptCode && cls.name) {
+    var mC = cls.name.match(/\b([A-Za-z]{2,5})[- ]?[A-Za-z0-9]?$/);
+    if (mC) deptCode = mC[1].toUpperCase();
+  }
+  if (!deptCode) deptCode = 'CSE';
+  var deptKind = (dept && _isServiceDeptCategory(dept.category)) ? 'Service dept' : 'Programme dept';
+
+  var rawBatch = String(cls.batch || cls.year || '').trim();
+  var year = String(cls.year || '').trim();
+  var yearText = year ? (/year/i.test(year) ? year : (_csToRoman(year) + ' Year')) : '—';
+
+  return {
+    hall: hall,
+    section: section,
+    deptCode: deptCode,
+    deptKind: deptKind,
+    batch: rawBatch,
+    batchShort: rawBatch ? _csShortBatch(rawBatch) : '',
+    yearText: yearText,
+    semText: cls.sem ? _csToRoman(cls.sem) : '—',
+    advisor: _getClassAdvisorInfo(cls)
+  };
+}
+
+// Groups classes by batch, newest batch first; each group keeps the incoming order
+function _csGroupClassesByBatch(classes) {
+  var map = {};
+  var order = [];
+  classes.forEach(function (cls) {
+    var key = _csShortBatch(cls.batch) || '';
+    if (!map[key]) { map[key] = []; order.push(key); }
+    map[key].push(cls);
+  });
+  order.sort(function (a, b) {
+    if (!a) return 1;
+    if (!b) return -1;
+    return String(b).localeCompare(String(a));
+  });
+  return order.map(function (key) { return { key: key, classes: map[key] }; });
+}
+
+function _csGroupLabel(text, count, noun) {
+  return '<h2 class="cs-gl">' + escapeHtml(text) + ' · ' + count + ' ' + noun + (count === 1 ? '' : (noun === 'CLASS' ? 'ES' : 'S')) + '</h2>';
+}
+
 function _renderClassGrid(classes) {
   var classGrid = document.getElementById('scg');
   if (!classGrid) return;
-  classGrid.innerHTML = classes.length
-    ? classes.map(function (cls) {
-      var studentCount = cls.studentCount || 0;
-      var rawHall = (cls.roomId && cls.roomId.hallNo) || cls.hallNo || cls.room || '';
-      var hasHall = Boolean(rawHall && rawHall !== '—');
-      var hallHtml = hasHall ? ('<b>' + escapeHtml(rawHall) + '</b>') : '<b class="mu">—</b>';
+  if (!classes.length) {
+    classGrid.innerHTML = '<div class="emst"><span class="emico"><re-icon icon="chalkboard"></re-icon></span><div class="emtx">No classes. Click "+ Add Class".</div></div>';
+    return;
+  }
 
-      var section = cls.section;
-      if (!section && cls.name) {
-        var mSec = cls.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
-        if (mSec) section = mSec[1].toUpperCase();
-      }
-      var sectionDisplay = escapeHtml(section || 'A');
-
-      var dept = (DB.get('depts') || []).find(function (d) { return String(d._id) === String(cls.deptId); });
-      var deptCode = (dept && (dept.code || dept.deptCode)) || cls.deptCode || (typeof structureContext !== 'undefined' && structureContext && structureContext.deptCode) || '';
-      if (!deptCode && cls.deptName) {
-        var mD = cls.deptName.match(/\b([A-Z]{2,5})\b/);
-        if (mD) deptCode = mD[1];
-      }
-      if (!deptCode && cls.name) {
-        var mC = cls.name.match(/\b([A-Za-z]{2,5})[- ]?[A-Za-z0-9]?$/);
-        if (mC) deptCode = mC[1].toUpperCase();
-      }
-      if (!deptCode) deptCode = 'CSE';
-
-      var rawBatch = String(cls.batch || cls.year || '').trim();
-      var batchText = '';
-      if (rawBatch) {
-        batchText = /^batch\b/i.test(rawBatch) ? rawBatch : ('Batch ' + rawBatch);
-      } else {
-        batchText = 'Batch —';
-      }
-
-      var advInfo = _getClassAdvisorInfo(cls);
-      var advisorHtml = '';
-      if (advInfo.name) {
-        advisorHtml = '<p><i class="av">' + escapeHtml(advInfo.initials || 'CA') + '</i><b>' + escapeHtml(advInfo.name) + '</b></p>';
-      } else {
-        advisorHtml = '<p><i class="av mu">—</i><b class="mu">Not assigned</b></p>';
-      }
+  classGrid.innerHTML = _csGroupClassesByBatch(classes).map(function (group) {
+    var cards = group.classes.map(function (cls) {
+      var meta = _csClassMeta(cls);
+      var hallHtml = meta.hall ? ('<b>' + escapeHtml(meta.hall) + '</b>') : '<b class="mu">—</b>';
+      var batchText = meta.batchShort ? ('Batch ' + meta.batchShort) : 'Batch —';
+      var advisorHtml = meta.advisor.name
+        ? '<p><i class="av">' + escapeHtml(meta.advisor.initials || 'CA') + '</i><b>' + escapeHtml(meta.advisor.name) + '</b></p>'
+        : '<p><i class="av mu">—</i><b class="mu">Not assigned</b></p>';
 
       return '<article class="cc" onclick="openCD(\'' + cls._id + '\')">'
         + '<div class="r1">'
-        + '  <i class="sec">' + sectionDisplay + '</i>'
-        + '  <div class="nm">'
-        + '    <h3>' + escapeHtml(cls.name || 'Untitled Class') + '</h3>'
-        + '    <div class="dp"><b>' + escapeHtml(deptCode) + '</b><span>' + escapeHtml(batchText) + '</span></div>'
-        + '  </div>'
-        + '  <i class="go"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></i>'
+        + '<i class="sec">' + escapeHtml(meta.section) + '</i>'
+        + '<div class="nm">'
+        + '<h3>' + escapeHtml(cls.name || 'Untitled Class') + '</h3>'
+        + '<div class="dp"><b>' + escapeHtml(meta.deptCode) + '</b><span>' + escapeHtml(batchText) + '</span></div>'
+        + '</div>'
+        + '<i class="go">' + CS_ICONS.arrow14 + '</i>'
         + '</div>'
         + '<div class="tb">'
-        + '  <div>'
-        + '    <s><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"></circle><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11a4 4 0 0 0 0-7"></path></svg> Students</s>'
-        + '    <b>' + studentCount + '</b>'
-        + '  </div>'
-        + '  <div>'
-        + '    <s><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h9v17M3 21h18M11 12h.01M14 6h5v15"></path></svg> Hall</s>'
-        + '    ' + hallHtml
-        + '  </div>'
-        + '  <div class="ad">'
-        + '    <s><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9l10-5 10 5-10 5z"></path><path d="M6 11.5V16c0 1.5 3 3 6 3s6-1.5 6-3v-4.5"></path></svg> Class advisor</s>'
-        + '    ' + advisorHtml
-        + '  </div>'
+        + '<div><s>' + CS_ICONS.students + ' Students</s><b>' + (cls.studentCount || 0) + '</b></div>'
+        + '<div><s>' + CS_ICONS.hall + ' Hall</s>' + hallHtml + '</div>'
+        + '<div class="ad"><s>' + CS_ICONS.advisor + ' Class advisor</s>' + advisorHtml + '</div>'
         + '</div>'
         + '</article>';
-    }).join('')
-    : '<div class="emst"><span class="emico"><re-icon icon="chalkboard"></re-icon></span><div class="emtx">No classes. Click "+ Add Class".</div></div>';
+    }).join('');
+
+    var label = group.key ? ('BATCH ' + group.key) : 'NO BATCH';
+    return '<section class="cs-grp">' + _csGroupLabel(label, group.classes.length, 'CLASS') + '<div class="cs-gd">' + cards + '</div></section>';
+  }).join('');
 }
 
 var _classViewMode = 'grid';
@@ -3864,8 +3806,10 @@ function toggleStructureView(mode) {
   var ssg2TblEl = document.getElementById('ssg2-tbl');
   var info = document.getElementById('cs-view-info');
 
-  gridBtns.forEach(function (btn) { btn.classList.toggle('act', isGrid); });
-  tblBtns.forEach(function (btn) { btn.classList.toggle('act', isList); });
+  gridBtns.forEach(function (btn) { btn.classList.toggle('act', isGrid); btn.setAttribute('aria-pressed', String(isGrid)); });
+  tblBtns.forEach(function (btn) { btn.classList.toggle('act', isList); btn.setAttribute('aria-pressed', String(isList)); });
+  var vtWrap = document.getElementById('cs-vt');
+  if (vtWrap) vtWrap.classList.toggle('is-list', isList);
 
   if (gridEl) gridEl.style.display = isGrid ? '' : 'none';
   if (tblEl) tblEl.style.display = isList ? '' : 'none';
@@ -3880,24 +3824,44 @@ window.toggleClassView = toggleClassView;
 window.toggleSubjectView = toggleSubjectView;
 
 function _renderClassTable(classes) {
-  var tbody = document.getElementById('scg-tbl-body');
-  if (!tbody) return;
-  tbody.innerHTML = classes.length
-    ? classes.map(function (cls, i) {
-      var assignmentCount = DB.get('assignments').filter(function (a) { return a.classId === cls._id; }).length;
-      return '<tr onclick="openCD(\'' + cls._id + '\')" style="cursor:pointer;">'
-        + '<td>' + (i + 1) + '</td>'
-        + '<td class="b">' + cls.name + '</td>'
-        + '<td>' + (cls.batch || '—') + '</td>'
-        + '<td>' + (cls.section || '—') + '</td>'
-        + '<td>' + (cls.year || '—') + '</td>'
-        + '<td>' + (cls.sem || '—') + '</td>'
-        + '<td>' + ((cls.roomId && cls.roomId.hallNo) || cls.hallNo || '—') + '</td>'
-        + '<td>' + (cls.studentCount || 0) + '</td>'
-        + '<td>' + assignmentCount + '</td>'
-        + '</tr>';
-    }).join('')
-    : '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tdi);">No classes found.</td></tr>';
+  var body = document.getElementById('scg-tbl-body');
+  if (!body) return;
+  if (!classes.length) {
+    body.innerHTML = '<div class="emst"><span class="emico"><re-icon icon="chalkboard"></re-icon></span><div class="emtx">No classes found.</div></div>';
+    return;
+  }
+
+  body.innerHTML = _csGroupClassesByBatch(classes).map(function (group) {
+    var rows = group.classes.map(function (cls, i) {
+      var meta = _csClassMeta(cls);
+      var hallHtml = meta.hall ? ('<span><span class="cs-pl ct">' + escapeHtml(meta.hall) + '</span></span>') : '<span class="mu">—</span>';
+      var advisorHtml = meta.advisor.name
+        ? '<span class="cs-ad2"><i>' + escapeHtml(meta.advisor.initials || 'CA') + '</i><span>' + escapeHtml(meta.advisor.name) + '</span></span>'
+        : '<span class="cs-ad2 mu"><i class="mu">—</i><span>Not assigned</span></span>';
+
+      var stillCls = window._csClassListAnimated ? ' still' : '';
+      return '<div class="cs-lr gc' + stillCls + '" onclick="openCD(\'' + cls._id + '\')">'
+        + '<span class="ix">' + (i + 1) + '</span>'
+        + '<div class="cs-nc"><i class="cs-mt">' + escapeHtml(meta.section) + '</i><div><b>' + escapeHtml(cls.name || 'Untitled Class') + '</b><small>' + escapeHtml(meta.deptCode + ' · ' + meta.deptKind) + '</small></div></div>'
+        + '<span class="mu">' + escapeHtml(meta.batch || '—') + '</span>'
+        + '<span><span class="cs-pl ct">Sec ' + escapeHtml(meta.section) + '</span></span>'
+        + '<span>' + escapeHtml(meta.yearText) + '</span>'
+        + '<span>' + escapeHtml(meta.semText) + '</span>'
+        + hallHtml
+        + '<span><b class="nm2">' + (cls.studentCount || 0) + '</b></span>'
+        + advisorHtml
+        + '<span class="mu">' + CS_ICONS.arrow15 + '</span>'
+        + '</div>';
+    }).join('');
+
+    var label = group.key ? ('BATCH ' + group.key) : 'NO BATCH';
+    return '<section class="cs-grp">' + _csGroupLabel(label, group.classes.length, 'CLASS')
+      + '<div class="cs-lw"><div class="cs-ls">'
+      + '<div class="cs-lh gc"><span>#</span><span>Class</span><span>Batch</span><span>Section</span><span>Year</span><span>Sem</span><span>Hall</span><span>Students</span><span>Advisor</span><span></span></div>'
+      + rows
+      + '</div></div></section>';
+  }).join('');
+  window._csClassListAnimated = true;
 }
 
 // ── Regulation Grouping Engine for Subjects (Derived from <select id="es-reg">) ──
@@ -4103,160 +4067,249 @@ function _renderSubjectRegulationPills(allGroups, totalCount) {
   var pillsEl = document.getElementById('subj-reg-filter-pills');
   if (!pillsEl) return;
   if (!allGroups.length) {
-    pillsEl.innerHTML = '<span style="font-size:12px;color:var(--tdi);">No subjects</span>';
+    pillsEl.innerHTML = '<span class="cs-fl-none">No subjects</span>';
     return;
   }
 
-  var html = '<button type="button" class="t-pill ' + (_activeSubjectRegulationFilter === 'all' ? 'act' : '') + '" onclick="setSubjectRegulationFilter(\'all\')">'
-    + 'All Regulations <span style="font-size:11px;opacity:0.85;margin-left:3px;">(' + totalCount + ')</span>'
+  var html = '<button type="button" class="cs-fc' + (_activeSubjectRegulationFilter === 'all' ? ' on' : '') + '" data-reg="all" onclick="setSubjectRegulationFilter(this.dataset.reg)" aria-pressed="' + (_activeSubjectRegulationFilter === 'all') + '">'
+    + 'All Regulations <em>' + totalCount + '</em>'
     + '</button>';
 
   allGroups.forEach(function (g) {
-    var isAct = _activeSubjectRegulationFilter === g.key ? 'act' : '';
-    html += '<button type="button" class="t-pill ' + isAct + '" onclick="setSubjectRegulationFilter(\'' + g.key + '\')">'
-      + escapeHtml(g.name) + ' <span style="font-size:11px;opacity:0.85;margin-left:3px;">(' + g.subjects.length + ')</span>'
+    var isAct = _activeSubjectRegulationFilter === g.key;
+    html += '<button type="button" class="cs-fc' + (isAct ? ' on' : '') + '" data-reg="' + escapeHtml(g.key) + '" onclick="setSubjectRegulationFilter(this.dataset.reg)" aria-pressed="' + isAct + '">'
+      + escapeHtml(g.name) + ' <em>' + g.subjects.length + '</em>'
       + '</button>';
   });
 
   pillsEl.innerHTML = html;
 }
 
+function isBlendFeatureEnabled() {
+  return Boolean(window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelBlendSubjects === true);
+}
+window.isBlendFeatureEnabled = isBlendFeatureEnabled;
+
+function updateBlendFeatureVisibility() {
+  var enabled = isBlendFeatureEnabled();
+  var nsType = getFieldValue('ns-tp') || 'Theory';
+  var esType = getFieldValue('es-tp') || 'Theory';
+  var nsSec = document.getElementById('ns-blend-section');
+  if (nsSec) nsSec.style.display = (enabled && nsType !== 'Lab') ? '' : 'none';
+  var esRow = document.getElementById('es-blend-toggle-row');
+  if (esRow) esRow.style.display = (enabled && esType !== 'Lab') ? '' : 'none';
+  if (!enabled || nsType === 'Lab') {
+    var nsWrap = document.getElementById('ns-blend-wrap');
+    if (nsWrap) nsWrap.style.display = 'none';
+  }
+  if (!enabled || esType === 'Lab') {
+    var esWrap = document.getElementById('es-blend-wrap');
+    if (esWrap) esWrap.style.display = 'none';
+  }
+}
+window.updateBlendFeatureVisibility = updateBlendFeatureVisibility;
+
+function _csSubjectAssignments(subj) {
+  var targetId = subj._parentBlendId || subj._id;
+  return (DB.get('assignments') || []).filter(function (a) {
+    return String(a.subjectId) === String(targetId) ||
+      (subj.trackId && String(a.subjectId) === String(subj.trackId)) ||
+      (subj.courseCode && String(a.subjectId) === String(subj.courseCode)) ||
+      (subj.code && String(a.subjectId) === String(subj.code)) ||
+      (subj.subjectCode && String(a.subjectId) === String(subj.subjectCode));
+  });
+}
+
+function _csCourseCode(subj) {
+  return String(subj.courseCode || subj.code || (subj.subjectCode ? subj.subjectCode.split('-')[0] : '') || '').trim();
+}
+
+function _csShortCode(subj) {
+  var shortCode = (subj.shortForm && subj.shortForm.trim()) || (subj.shortName && subj.shortName.trim()) || '';
+  if (!shortCode && subj.name) shortCode = _generateSubjectShortCode(subj.name);
+  return shortCode || _csCourseCode(subj) || '—';
+}
+
+// Course codes used by more than one subject (e.g. a theory paper and its lab)
+function _csSharedCourseCodes(subjects) {
+  var counts = {};
+  subjects.forEach(function (s) {
+    var c = _csCourseCode(s).toUpperCase();
+    if (c) counts[c] = (counts[c] || 0) + 1;
+  });
+  return counts;
+}
+
+function _csTypeInfo(subj) {
+  var type = subj.type || 'Theory';
+  var t = String(type).toLowerCase();
+  if (t === 'lab') return { label: type, chip: 'cl', isLab: true };
+  if (t === 'project') return { label: type, chip: 'cb', isLab: false };
+  return { label: type, chip: 'ct', isLab: false };
+}
+
+function _csBlendText(subj) {
+  if (!isBlendFeatureEnabled() || !subj || !subj.isBlend) return '';
+  return 'Blend (' + (subj.blendTheorySlots || 0) + 'T + ' + (subj.blendLabSlots || 0) + 'L)';
+}
+
+function _expandSubjectsForDisplay(subjects) {
+  if (!Array.isArray(subjects)) return [];
+  if (!isBlendFeatureEnabled()) return subjects;
+  var out = [];
+  subjects.forEach(function (subj) {
+    out.push(subj);
+    if (subj && subj.isBlend && String(subj.type || 'Theory').toLowerCase() !== 'lab') {
+      var cCode = _csCourseCode(subj).toUpperCase();
+      var labId = subj.labComponentId ? String(subj.labComponentId._id || subj.labComponentId) : '';
+      var hasLabDoc = subjects.some(function (o) {
+        if (!o || String(o._id) === String(subj._id)) return false;
+        if (String(o.type || '').toLowerCase() !== 'lab') return false;
+        if (labId && String(o._id) === labId) return true;
+        return cCode && _csCourseCode(o).toUpperCase() === cCode;
+      });
+      if (!hasLabDoc) {
+        var baseShort = (subj.shortForm || subj.shortName || '').trim() || _generateSubjectShortCode(subj.name || '') || cCode || 'SUB';
+        var labShort = baseShort.endsWith('-L') ? baseShort : (baseShort + '-L');
+        var labName = (subj.name || 'Subject').toLowerCase().includes('lab') ? (subj.name || 'Subject') : ((subj.name || 'Subject') + ' Lab');
+        var labSlots = Number(subj.blendLabSlots) || 3;
+        out.push(Object.assign({}, subj, {
+          _id: String(subj._id) + '__blend_lab',
+          _parentBlendId: String(subj._id),
+          _isVirtualBlendLab: true,
+          name: labName,
+          shortForm: labShort,
+          shortName: labShort,
+          subjectCode: cCode ? (cCode + '-' + labShort) : labShort,
+          type: 'Lab',
+          component: 'lab',
+          credits: 1,
+          blockLength: 3,
+          slotsMin: labSlots,
+          slotsTarget: labSlots,
+          slotsMax: labSlots
+        }));
+      }
+    }
+  });
+  return out;
+}
+
+function _csVisibleSubjectGroups(subjects) {
+  var allGroups = _groupSubjectsByRegulation(subjects);
+  var visibleGroups = allGroups;
+  if (_activeSubjectRegulationFilter !== 'all') {
+    visibleGroups = allGroups.filter(function (g) { return g.key === _activeSubjectRegulationFilter; });
+  }
+  return { all: allGroups, visible: visibleGroups };
+}
+
 function _renderSubjectGrid(subjects) {
   var subjectGrid = document.getElementById('ssg2');
   if (!subjectGrid) return;
 
-  if (!subjects.length) {
+  var displaySubjects = _expandSubjectsForDisplay(subjects);
+
+  if (!displaySubjects.length) {
     _renderSubjectRegulationPills([], 0);
     subjectGrid.innerHTML = '<div class="emst"><span class="emico"><re-icon icon="book-open"></re-icon></span><div class="emtx">No subjects found. Click "+ Add Subject".</div></div>';
     return;
   }
 
-  var allGroups = _groupSubjectsByRegulation(subjects);
-  _renderSubjectRegulationPills(allGroups, subjects.length);
+  var groups = _csVisibleSubjectGroups(displaySubjects);
+  _renderSubjectRegulationPills(groups.all, displaySubjects.length);
 
-  var visibleGroups = allGroups;
-  if (_activeSubjectRegulationFilter !== 'all') {
-    visibleGroups = allGroups.filter(function (g) { return g.key === _activeSubjectRegulationFilter; });
-  }
-
-  if (!visibleGroups.length) {
+  if (!groups.visible.length) {
     subjectGrid.innerHTML = '<div class="emst"><span class="emico"><re-icon icon="book-open"></re-icon></span><div class="emtx">No subjects under the selected regulation.</div></div>';
     return;
   }
 
-  var html = '';
-  visibleGroups.forEach(function (group) {
-    html += '<div class="subject-reg-section" style="margin-bottom:24px;">';
-    html += '  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding:9px 14px;background:var(--gLt);border:1px solid var(--br);border-radius:10px;">';
-    html += '    <div style="display:flex;align-items:center;gap:8px;">';
-    html += '      <span style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;background:var(--gD);color:#fff;border-radius:6px;font-size:12px;"><re-icon icon="award" size="14"></re-icon></span>';
-    html += '      <strong style="font-size:13.5px;color:var(--td);">' + escapeHtml(group.name) + '</strong>';
-    html += '      <span style="background:#fff;color:var(--gD);border:1px solid var(--br);padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600;">' + group.subjects.length + ' subject' + (group.subjects.length === 1 ? '' : 's') + '</span>';
-    html += '    </div>';
-    html += '  </div>';
+  var shared = _csSharedCourseCodes(displaySubjects);
+  var blendOn = isBlendFeatureEnabled();
 
-    html += '  <div class="egrd">';
-    group.subjects.forEach(function (subj) {
-      var assignments = (DB.get('assignments') || []).filter(function (a) {
-        return String(a.subjectId) === String(subj._id) ||
-          (subj.trackId && String(a.subjectId) === String(subj.trackId)) ||
-          (subj.courseCode && String(a.subjectId) === String(subj.courseCode)) ||
-          (subj.code && String(a.subjectId) === String(subj.code)) ||
-          (subj.subjectCode && String(a.subjectId) === String(subj.subjectCode));
-      });
-      var sectionCount = assignments.length;
-      var displayCode = formatSubjectDisplayCode(subj);
-      var displayHtml = formatSubjectDisplayHtml(subj);
+  subjectGrid.innerHTML = groups.visible.map(function (group) {
+    var cards = group.subjects.map(function (subj) {
+      var sectionCount = _csSubjectAssignments(subj).length;
+      var courseCode = _csCourseCode(subj);
+      var shortCode = _csShortCode(subj);
       var fullName = subj.name || 'Subject';
-      var credits = (subj.credits != null && subj.credits !== '') ? subj.credits : 0;
-      var type = subj.type || 'Theory';
+      var ti = _csTypeInfo(subj);
+      var modalSubjId = subj._parentBlendId || subj._id;
 
-      html += '<div class="ec" onclick="openSubjectModal(\'' + subj._id + '\')" style="cursor:pointer;transition:transform .18s,box-shadow .18s;" title="' + escapeHtml(displayCode + ' (' + fullName + ')') + '">';
-      html += '  <div class="ech">';
-      html += '    <div class="eci" style="background:rgba(59,130,246,.1);color:var(--gD);"><re-icon icon="book-open"></re-icon></div>';
-      html += '    <div style="flex:1;min-width:0;">';
-      html += '      <div class="ecn" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700;font-size:13.5px;letter-spacing:0.2px;" title="' + escapeHtml(displayCode) + '">' + displayHtml + '</div>';
-      html += '      <div class="ecsu" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px;color:var(--tmu);margin-top:2px;" title="' + escapeHtml(fullName) + '">' + escapeHtml(fullName) + ' · ' + credits + ' credits · ' + escapeHtml(type) + '</div>';
-      html += '    </div>';
-      html += '  </div>';
-      html += '  <div class="ecb">';
-      html += '    <div class="emt">' + (sectionCount ? '<re-icon icon="clipboard-list"></re-icon> ' + sectionCount + ' section(s) assigned' : '<re-icon icon="plus"></re-icon> Click to assign sections &amp; edit') + '</div>';
-      html += '  </div>';
-      html += '</div>';
-    });
-    html += '  </div>';
-    html += '</div>';
-  });
+      var chips = '<span class="' + ti.chip + '">' + escapeHtml(ti.label) + '</span>';
+      if (blendOn && subj.isBlend) {
+        chips += '<span class="cb" style="background:#f3e8ff;color:#7e22ce;border-color:#e9d5ff;">Blend</span>';
+      }
+      if (shared[courseCode.toUpperCase()] > 1) chips += '<span class="cb">Shared code</span>';
 
-  subjectGrid.innerHTML = html;
+      var action = sectionCount
+        ? CS_ICONS.check + ' ' + sectionCount + ' section' + (sectionCount === 1 ? '' : 's') + ' assigned'
+        : CS_ICONS.plus + ' Assign sections';
+
+      return '<article class="cs-sb' + (ti.isLab ? ' lb' : '') + '" onclick="openSubjectModal(\'' + escapeHtml(modalSubjId) + '\')" title="' + escapeHtml(formatSubjectDisplayCode(subj) + ' (' + fullName + ')') + '">'
+        + '<div class="r1"><i class="tl">' + (ti.isLab ? CS_ICONS.flask(22) : CS_ICONS.book(22)) + '</i>'
+        + '<div class="cs-sb-nm"><div class="cd">' + escapeHtml(courseCode || '—') + '</div><h3>' + escapeHtml(shortCode) + '</h3></div></div>'
+        + '<p class="fn">' + escapeHtml(fullName) + '</p>'
+        + '<div class="cp">' + chips + '</div>'
+        + '<div class="as' + (sectionCount ? ' done' : '') + '">' + action + '</div>'
+        + '</article>';
+    }).join('');
+
+    return '<section class="cs-grp">' + _csGroupLabel(String(group.name).toUpperCase(), group.subjects.length, 'SUBJECT') + '<div class="cs-gd">' + cards + '</div></section>';
+  }).join('');
 }
 
 function _renderSubjectTable(subjects) {
-  var tbody = document.getElementById('ssg2-tbl-body');
-  if (!tbody) return;
+  var body = document.getElementById('ssg2-tbl-body');
+  if (!body) return;
 
-  if (!subjects.length) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tdi);">No subjects found.</td></tr>';
+  var displaySubjects = _expandSubjectsForDisplay(subjects);
+
+  if (!displaySubjects.length) {
+    body.innerHTML = '<div class="emst"><span class="emico"><re-icon icon="book-open"></re-icon></span><div class="emtx">No subjects found.</div></div>';
     return;
   }
 
-  var allGroups = _groupSubjectsByRegulation(subjects);
-  var visibleGroups = allGroups;
-  if (_activeSubjectRegulationFilter !== 'all') {
-    visibleGroups = allGroups.filter(function (g) { return g.key === _activeSubjectRegulationFilter; });
-  }
-
-  if (!visibleGroups.length) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tdi);">No subjects match the selected regulation.</td></tr>';
+  var groups = _csVisibleSubjectGroups(displaySubjects);
+  if (!groups.visible.length) {
+    body.innerHTML = '<div class="emst"><span class="emico"><re-icon icon="book-open"></re-icon></span><div class="emtx">No subjects match the selected regulation.</div></div>';
     return;
   }
 
-  var html = '';
-  var rowIndex = 1;
-  visibleGroups.forEach(function (group) {
-    html += '<tr style="background:var(--gLt);font-weight:700;color:var(--td);pointer-events:none;">';
-    html += '  <td colspan="8" style="padding:9px 14px;border-top:1.5px solid var(--br);border-bottom:1px solid var(--br);">';
-    html += '    <span style="display:inline-flex;align-items:center;gap:6px;"><re-icon icon="award" size="14"></re-icon> ' + escapeHtml(group.name) + '</span>';
-    html += '    <span style="font-size:11px;font-weight:600;color:var(--tmu);margin-left:6px;">(' + group.subjects.length + ' subjects)</span>';
-    html += '  </td>';
-    html += '</tr>';
-
-    group.subjects.forEach(function (subj) {
-      var assignments = (DB.get('assignments') || []).filter(function (a) {
-        return String(a.subjectId) === String(subj._id) ||
-          (subj.trackId && String(a.subjectId) === String(subj.trackId)) ||
-          (subj.courseCode && String(a.subjectId) === String(subj.courseCode)) ||
-          (subj.code && String(a.subjectId) === String(subj.code)) ||
-          (subj.subjectCode && String(a.subjectId) === String(subj.subjectCode));
-      });
-      var sectionCount = assignments.length;
+  body.innerHTML = groups.visible.map(function (group) {
+    var rows = group.subjects.map(function (subj, i) {
+      var sectionCount = _csSubjectAssignments(subj).length;
       var regInfo = getSubjectRegulationInfo(subj);
       var regBadge = regInfo.shortName || ('Reg ' + regInfo.code);
       var displayCode = formatSubjectDisplayCode(subj);
-      var displayHtml = formatSubjectDisplayHtml(subj);
+      var ti = _csTypeInfo(subj);
+      var blend = _csBlendText(subj);
+      var credits = (subj.credits != null && subj.credits !== '') ? subj.credits : '—';
+      var codeText = subj.subjectCode || subj.courseCode || subj.code || '—';
+      var modalSubjId = subj._parentBlendId || subj._id;
 
-      html += '<tr onclick="openSubjectModal(\'' + subj._id + '\')" style="cursor:pointer;" title="Click to manage subject: ' + escapeHtml(displayCode + ' (' + (subj.name || '') + ')') + '">';
-      html += '  <td style="width:40px;color:var(--tmu);font-size:12px;">' + (rowIndex++) + '</td>';
-      var blendBadge = subj.isBlend ? ' <span class="pill" style="font-size:10px;background:#f3e8ff;color:#7e22ce;margin-left:4px;"><re-icon icon="git-merge" size="10"></re-icon> Blend (' + (subj.blendTheorySlots || 0) + 'T + ' + (subj.blendLabSlots || 0) + 'L)</span>' : '';
-      html += '  <td class="b">';
-      html += '    <div style="font-weight:700;color:var(--td);font-size:13px;letter-spacing:0.2px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;">' + displayHtml + blendBadge + '</div>';
-      html += '    <div style="font-size:11.5px;color:var(--tmu);font-weight:normal;margin-top:2px;">' + escapeHtml(subj.name || '—') + '</div>';
-      html += '  </td>';
-      html += '  <td><span style="font-family:monospace;font-size:12px;font-weight:600;color:var(--gD);background:var(--gLt);padding:2px 6px;border-radius:4px;">' + escapeHtml(subj.courseCode || subj.code || subj.subjectCode || '—') + '</span></td>';
-      html += '  <td><span style="font-size:11.5px;font-weight:500;color:var(--td);">' + escapeHtml(subj.type || 'Theory') + '</span></td>';
-      html += '  <td><div><span style="font-size:12px;font-weight:600;">' + (subj.credits != null && subj.credits !== '' ? subj.credits : '—') + ' Cr</span></div><div style="font-size:10.5px;color:var(--tmu);">' + (subj.slotsTarget || 5) + ' cl/wk (' + (subj.slotsMin || 4) + '–' + (subj.slotsMax || 7) + ')</div></td>';
-      html += '  <td><span style="font-size:12px;font-weight:600;color:' + (sectionCount ? 'var(--gD)' : 'var(--tmu)') + ';">' + (sectionCount ? sectionCount + ' section' + (sectionCount === 1 ? '' : 's') : '0 sections') + '</span></td>';
-      html += '  <td><span style="font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;background:var(--gLt);color:var(--gD);">' + escapeHtml(regBadge) + '</span></td>';
-      html += '  <td style="text-align:right;">';
-      html += '    <button type="button" class="btn-xs btn-out" onclick="event.stopPropagation();openSubjectModal(\'' + subj._id + '\')" title="Manage Subject">';
-      html += '      <re-icon icon="settings" size="12"></re-icon> Manage';
-      html += '    </button>';
-      html += '  </td>';
-      html += '</tr>';
-    });
-  });
+      var stillCls = window._csSubjListAnimated ? ' still' : '';
+      return '<div class="cs-lr gs' + (ti.isLab ? ' lbr' : '') + stillCls + '" onclick="openSubjectModal(\'' + escapeHtml(modalSubjId) + '\')" title="Click to manage subject: ' + escapeHtml(displayCode + ' (' + (subj.name || '') + ')') + '">'
+        + '<span class="ix">' + (i + 1) + '</span>'
+        + '<div class="cs-nc"><i class="cs-mt">' + (ti.isLab ? CS_ICONS.flask(18) : CS_ICONS.book(18)) + '</i>'
+        + '<div><b>' + escapeHtml(displayCode) + (blend ? '<span class="cs-bt2">' + escapeHtml(blend) + '</span>' : '') + '</b>'
+        + '<small>' + escapeHtml(subj.name || '—') + '</small></div></div>'
+        + '<span><code>' + escapeHtml(codeText) + '</code></span>'
+        + '<span><span class="cs-pl ' + ti.chip + '">' + escapeHtml(ti.label) + '</span></span>'
+        + '<span class="cs-cr"><b>' + escapeHtml(String(credits)) + ' Cr</b><small>' + (subj.slotsTarget || 5) + ' cl/wk (' + (subj.slotsMin || 4) + '–' + (subj.slotsMax || 7) + ')</small></span>'
+        + '<span class="' + (sectionCount ? 'cs-sc-on' : 'mu') + '">' + sectionCount + ' section' + (sectionCount === 1 ? '' : 's') + '</span>'
+        + '<span><span class="cs-pl ct">' + escapeHtml(regBadge) + '</span></span>'
+        + '<button type="button" class="cs-mg" onclick="event.stopPropagation();openSubjectModal(\'' + escapeHtml(modalSubjId) + '\')" title="Manage subject">' + CS_ICONS.gear + ' Manage</button>'
+        + '</div>';
+    }).join('');
 
-  tbody.innerHTML = html;
+    return '<section class="cs-grp">' + _csGroupLabel(String(group.name).toUpperCase(), group.subjects.length, 'SUBJECT')
+      + '<div class="cs-lw"><div class="cs-ls">'
+      + '<div class="cs-lh gs"><span>#</span><span>Subject</span><span>Code</span><span>Type</span><span>Credits</span><span>Sections</span><span>Regulation</span><span style="text-align:right">Action</span></div>'
+      + rows
+      + '</div></div></section>';
+  }).join('');
+  window._csSubjListAnimated = true;
 }
 
 function renderClassSubjectView(deptId) {
@@ -4284,7 +4337,7 @@ function renderClassSubjectView(deptId) {
 var renderCSViewNosem = renderClassSubjectView;
 
 function switchStructureTab(tabName) {
-  var isSupporting = structureContext && structureContext.category === 'supporting';
+  var isSupporting = structureContext && _isServiceDeptCategory(structureContext.category);
   if (isSupporting || tabName === 'subjects') {
     tabName = 'subjects';
   } else {
@@ -5100,7 +5153,10 @@ function _renderClassUnifiedOverview(cls, customAssignments) {
     + '  <div class="subj-section-card" style="margin:0;">'
     + '    <div class="subj-section-hd" style="padding:10px 14px;">'
     + '      <div class="subj-section-title" style="font-size:12.5px;"><re-icon icon="tv" size="14"></re-icon> <span>Campus Facility &amp; Board</span></div>'
-    + '      <button type="button" class="btn-xs btn-out" id="cd-room-board-btn" onclick="openRoomBoardFromClass()" style="padding:3px 8px;font-size:11px;">Open in Hub <re-icon icon="arrow-right" size="10"></re-icon></button>'
+    + (((window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageRooms')) ||
+        (window._pubSettings && window._pubSettings.pages && (window._pubSettings.pages.pageRooms === 'hidden' || window._pubSettings.pages.pageRooms === false)))
+      ? ''
+      : '      <button type="button" class="btn-xs btn-out" id="cd-room-board-btn" onclick="openRoomBoardFromClass()" style="padding:3px 8px;font-size:11px;">Open in Hub <re-icon icon="arrow-right" size="10"></re-icon></button>')
     + '    </div>'
     + '    <div class="subj-section-bd" style="padding:12px 14px;display:flex;align-items:center;gap:12px;">'
     + '      <div style="width:38px;height:38px;border-radius:10px;background:rgba(59,130,246,0.1);color:#2563eb;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">'
@@ -5746,6 +5802,12 @@ function _populateClassRoomBoardSection(cls) {
 }
 
 function openRoomBoardFromClass() {
+  var isRoomsHidden = (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageRooms')) ||
+    Boolean(window._pubSettings && window._pubSettings.pages && (window._pubSettings.pages.pageRooms === 'hidden' || window._pubSettings.pages.pageRooms === false));
+  if (isRoomsHidden) {
+    if (typeof showToast === 'function') showToast('Campus Facilities portal is currently hidden.', 'warn');
+    return;
+  }
   if (_currentClassRoom) {
     var bId = '';
     if (_currentClassRoom.buildingId && typeof _currentClassRoom.buildingId === 'object') {
@@ -5759,10 +5821,10 @@ function openRoomBoardFromClass() {
     if (bId) params.push('blockId=' + encodeURIComponent(bId));
     if (fl !== '') params.push('floorNum=' + encodeURIComponent(fl));
     if (uId) params.push('unitId=' + encodeURIComponent(uId));
-    var url = 'rooms.html' + (params.length ? '?' + params.join('&') : '');
+    var url = '/rooms' + (params.length ? '?' + params.join('&') : '');
     window.location.href = url;
   } else {
-    window.location.href = 'rooms.html';
+    window.location.href = '/rooms';
   }
 }
 
@@ -5781,6 +5843,30 @@ function editClsInline() {
   switchClassTab('edit');
 }
 window.editClsInline = editClsInline;
+
+function _normalizeClassName(name) {
+  return String(name || '').trim().replace(/\s+/g, ' ');
+}
+
+function _findDuplicateClass(className, deptId, batch, section, excludeId) {
+  var targetName = _normalizeClassName(className).toLowerCase();
+  var targetDeptId = deptId ? String(deptId) : '';
+  var targetBatch = batch ? String(batch).trim() : '';
+  var targetSection = section ? String(section).trim().toUpperCase() : '';
+  return (DB.get('classes') || []).find(function (cls) {
+    if (!cls) return false;
+    if (excludeId && String(cls._id) === String(excludeId)) return false;
+    var clsName = _normalizeClassName(cls.name).toLowerCase();
+    if (targetName && clsName && clsName === targetName) return true;
+    if (targetDeptId && targetBatch && targetSection) {
+      var clsSection = String(cls.section || '').trim().toUpperCase();
+      return String(cls.deptId || '') === targetDeptId &&
+        String(cls.batch || '').trim() === targetBatch &&
+        clsSection === targetSection;
+    }
+    return false;
+  }) || null;
+}
 
 function ecAutoName() {
   var cls = DB.get('classes').find(function (c) { return c._id === currentClassId; });
@@ -5830,10 +5916,19 @@ function saveEditCls() {
   var batch = getFieldValue('ec-batch') || (cls ? cls.batch : '');
   var dept = DB.get('depts').find(function (d) { return d && (d._id === deptId || (cls && d._id === cls.deptId)); });
   var deptName = dept ? dept.name : (cls ? cls.deptName : '');
-  var name = getFieldValue('ec-nm') || (dept ? (formatBatchShort(batch) + ' ' + dept.code + (section ? ('-' + section) : '')) : (cls ? cls.name : ''));
+  var name = _normalizeClassName(getFieldValue('ec-nm') || (dept ? (formatBatchShort(batch) + ' ' + dept.code + (section ? ('-' + section) : '')) : (cls ? cls.name : '')));
 
   if (!batch) {
     showToast('Batch is required', 'warn');
+    return;
+  }
+  if (!name) {
+    showToast('Class name is required', 'warn');
+    return;
+  }
+  var dupClass = _findDuplicateClass(name, null, null, null, currentClassId);
+  if (dupClass) {
+    showToast('Class "' + (dupClass.name || name) + '" already exists. Class Name must be unique.', 'warn');
     return;
   }
 
@@ -7003,18 +7098,18 @@ function openSubjectModal(subjectId, initialTab) {
   }
   _populateRegulationDropdown('es-reg', subj.regulation || '2025');
 
-  if (document.getElementById('es-cat')) document.getElementById('es-cat').value = subj.category || 'easy';
-  if (document.getElementById('es-bl')) document.getElementById('es-bl').value = subj.blockLength || 1;
-  if (document.getElementById('es-smin')) document.getElementById('es-smin').value = subj.slotsMin ?? 4;
-  if (document.getElementById('es-stgt')) document.getElementById('es-stgt').value = subj.slotsTarget ?? 5;
-  if (document.getElementById('es-smax')) document.getElementById('es-smax').value = subj.slotsMax ?? 7;
-  var isBlend = Boolean(subj.isBlend);
+  var blendEnabled = isBlendFeatureEnabled();
+  var subjType = document.getElementById('es-tp')?.value || subj.type || 'Theory';
+  var isBlend = blendEnabled && subjType !== 'Lab' && Boolean(subj.isBlend);
+  var esBlendRow = document.getElementById('es-blend-toggle-row');
+  if (esBlendRow) esBlendRow.style.display = (blendEnabled && subjType !== 'Lab') ? '' : 'none';
   var esBlendChk = document.getElementById('es-blend-chk');
   if (esBlendChk) esBlendChk.checked = isBlend;
   if (document.getElementById('es-blend-theory')) document.getElementById('es-blend-theory').value = subj.blendTheorySlots || 4;
-  if (document.getElementById('es-blend-lab')) document.getElementById('es-blend-lab').value = subj.blendLabSlots || 2;
+  if (document.getElementById('es-blend-lab')) document.getElementById('es-blend-lab').value = subj.blendLabSlots || 3;
+  onEsTypeChange();
   toggleEsBlend(isBlend);
-  renderEsBlendMappingWrap(subj);
+  if (blendEnabled && subjType !== 'Lab') renderEsBlendMappingWrap(subj);
 
   var esDept = document.getElementById('es-dept');
   if (esDept) {
@@ -7188,7 +7283,7 @@ function toggleNsAutoLabSwitch() {
 }
 window.toggleNsAutoLabSwitch = toggleNsAutoLabSwitch;
 
-function stepNsVal(id, delta, slotType) {
+function stepNsVal(id, delta) {
   var el = document.getElementById(id);
   if (!el) return;
   var min = el.min !== '' ? parseInt(el.min) : 0;
@@ -7196,9 +7291,6 @@ function stepNsVal(id, delta, slotType) {
   var cur = parseInt(el.value) || min;
   var next = Math.max(min, Math.min(max, cur + delta));
   el.value = next;
-  if (slotType && typeof validateNsSlotsOrder === 'function') {
-    validateNsSlotsOrder(slotType);
-  }
   if (id === 'ns-blend-theory' || id === 'ns-blend-lab') {
     if (typeof onNsBlendSlotsChange === 'function') onNsBlendSlotsChange();
   }
@@ -7216,11 +7308,45 @@ function onNsDetailsInput() {
 window.onNsDetailsInput = onNsDetailsInput;
 
 function onNsTypeChange() {
+  var type = getFieldValue('ns-tp') || 'Theory';
+  var blendSec = document.getElementById('ns-blend-section');
+  var blendChk = document.getElementById('ns-blend-chk');
+  var blendSw = document.getElementById('ns-blend-sw');
+
+  if (type === 'Lab') {
+    if (blendSec) blendSec.style.display = 'none';
+    if (blendChk) blendChk.checked = false;
+    if (blendSw) blendSw.classList.remove('on');
+    toggleNsBlend(false);
+  } else {
+    if (blendSec) blendSec.style.display = isBlendFeatureEnabled() ? '' : 'none';
+  }
+
   if (typeof nsScAuto === 'function') nsScAuto();
   if (typeof updateNsSubjPreview === 'function') updateNsSubjPreview();
   if (typeof renderNsBlendMappingWrap === 'function') renderNsBlendMappingWrap();
 }
 window.onNsTypeChange = onNsTypeChange;
+
+function onEsTypeChange() {
+  var type = getFieldValue('es-tp') || 'Theory';
+  var blendRow = document.getElementById('es-blend-toggle-row');
+  var blendChk = document.getElementById('es-blend-chk');
+
+  if (type === 'Lab') {
+    if (blendRow) blendRow.style.display = 'none';
+    if (blendChk) blendChk.checked = false;
+    toggleEsBlend(false);
+  } else {
+    if (blendRow) blendRow.style.display = isBlendFeatureEnabled() ? '' : 'none';
+    if (!isBlendFeatureEnabled()) {
+      toggleEsBlend(false);
+    } else if (blendChk) {
+      toggleEsBlend(blendChk.checked);
+    }
+  }
+}
+window.onEsTypeChange = onEsTypeChange;
 
 function updateNsSubjPreview() {
   var name = (getFieldValue('ns-nm') || '').trim();
@@ -7229,28 +7355,29 @@ function updateNsSubjPreview() {
   var subjectCode = (courseCode && shortForm) ? (courseCode + '-' + shortForm) : courseCode;
   var credits = parseInt(getFieldValue('ns-cr')) || 3;
   var type = getFieldValue('ns-tp') || 'Theory';
-  var isBlend = document.getElementById('ns-blend-chk')?.checked === true;
-  var smin = parseInt(getFieldValue('ns-smin')) || 4;
-  var stgt = parseInt(getFieldValue('ns-stgt')) || 5;
-  var smax = parseInt(getFieldValue('ns-smax')) || 7;
-  var blk = parseInt(getFieldValue('ns-bl')) || 1;
-
-  var bTheory = isBlend ? (parseInt(getFieldValue('ns-blend-theory')) || 0) : (type === 'Lab' ? 0 : stgt);
-  var bLab = isBlend ? (parseInt(getFieldValue('ns-blend-lab')) || 0) : (type === 'Lab' ? stgt : 0);
+  var isBlend = isBlendFeatureEnabled() && type !== 'Lab' && (document.getElementById('ns-blend-chk')?.checked === true);
+  var deptSel = document.getElementById('ns-dept');
+  var deptLabel = (deptSel && deptSel.value && deptSel.selectedOptions && deptSel.selectedOptions[0])
+    ? deptSel.selectedOptions[0].textContent.trim()
+    : '—';
+  var regSel = document.getElementById('ns-reg');
+  var regLabel = (regSel && regSel.selectedOptions && regSel.selectedOptions[0])
+    ? regSel.selectedOptions[0].textContent.trim()
+    : ('Regulation ' + (getFieldValue('ns-reg') || '2025'));
 
   // Left card avatar
   var avEl = document.getElementById('subj-preview-avatar');
   if (avEl) {
-    avEl.textContent = (shortForm || (name ? name.substring(0, 3) : 'DSA')).toUpperCase();
+    avEl.textContent = (shortForm || (name ? name.substring(0, 3) : 'SB')).toUpperCase();
   }
 
   // Name
   var nmEl = document.getElementById('subj-preview-name');
-  if (nmEl) nmEl.textContent = name || 'Data Structures Algorithm';
+  if (nmEl) nmEl.textContent = name || 'Subject Name';
 
   // Code
   var cdEl = document.getElementById('subj-preview-code');
-  if (cdEl) cdEl.textContent = subjectCode || '25CSS301-DSA';
+  if (cdEl) cdEl.textContent = subjectCode || 'Course Code —';
 
   // Chip
   var chpEl = document.getElementById('subj-preview-chip');
@@ -7258,50 +7385,15 @@ function updateNsSubjPreview() {
     chpEl.textContent = credits + ' credits · ' + (isBlend ? 'Blend' : type);
   }
 
-  // Weekly load bars
-  var barsEl = document.getElementById('subj-preview-bars');
-  if (barsEl) {
-    var totalSlots = isBlend ? (bTheory + bLab) : stgt;
-    var maxBars = Math.max(7, totalSlots);
-    var html = '';
-    for (var i = 0; i < maxBars; i++) {
-      if (i < bTheory) {
-        html += '<i class="t"></i>';
-      } else if (i < (bTheory + bLab)) {
-        html += '<i class="l"></i>';
-      } else {
-        html += '<i></i>';
-      }
-    }
-    barsEl.innerHTML = html;
-  }
-
-  // Legend
-  var tCnt = document.getElementById('subj-preview-theory-cnt');
-  if (tCnt) tCnt.textContent = bTheory;
-  var lItem = document.getElementById('subj-preview-lab-item');
-  var lCnt = document.getElementById('subj-preview-lab-cnt');
-  if (lItem && lCnt) {
-    if (isBlend || type === 'Lab') {
-      lItem.style.display = 'inline-flex';
-      lCnt.textContent = bLab;
-    } else {
-      lItem.style.display = 'none';
-    }
-  }
-
   // Summary
-  var totEl = document.getElementById('subj-preview-tot');
-  if (totEl) {
-    var tot = isBlend ? (bTheory + bLab) : stgt;
-    totEl.textContent = tot + ' classes';
-  }
-  var rngEl = document.getElementById('subj-preview-range');
-  if (rngEl) rngEl.textContent = smin + ' – ' + smax;
-  var blkEl = document.getElementById('subj-preview-block');
-  if (blkEl) blkEl.textContent = blk + (blk === 1 ? ' period' : ' periods');
+  var deptEl = document.getElementById('subj-preview-dept');
+  if (deptEl) deptEl.textContent = deptLabel || '—';
+  var regEl = document.getElementById('subj-preview-reg');
+  if (regEl) regEl.textContent = regLabel;
+  var tpEl = document.getElementById('subj-preview-type');
+  if (tpEl) tpEl.textContent = isBlend ? 'Blend (Theory + Lab)' : type;
   var shrEl = document.getElementById('subj-preview-shared');
-  if (shrEl) shrEl.textContent = courseCode || '25CSS301';
+  if (shrEl) shrEl.textContent = courseCode || '—';
 
   // Required status in footer
   var missing = [];
@@ -7348,35 +7440,6 @@ function onNsBlendSlotsChange() {
   var l = Math.max(0, parseInt(getFieldValue('ns-blend-lab')) || 0);
   var hint = document.getElementById('ns-blend-calc-hint');
   if (hint) hint.innerHTML = '<b>' + (t + l) + '</b> classes · ' + t + ' Theory + ' + l + ' Lab';
-  if (document.getElementById('ns-blend-chk')?.checked && (t + l) > 0) {
-    var tgtEl = document.getElementById('ns-stgt');
-    if (tgtEl) tgtEl.value = (t + l);
-    validateNsSlotsOrder('target');
-  }
-  if (typeof updateNsSubjPreview === 'function') updateNsSubjPreview();
-}
-
-function validateNsSlotsOrder(changed) {
-  var minEl = document.getElementById('ns-smin');
-  var tgtEl = document.getElementById('ns-stgt');
-  var maxEl = document.getElementById('ns-smax');
-  if (!minEl || !tgtEl || !maxEl) return;
-  var min = Math.max(1, parseInt(minEl.value) || 4);
-  var tgt = Math.max(1, parseInt(tgtEl.value) || 5);
-  var max = Math.max(1, parseInt(maxEl.value) || 7);
-  if (changed === 'target') {
-    if (min > tgt) min = tgt;
-    if (max < tgt) max = tgt;
-  } else if (changed === 'min') {
-    if (min > tgt) tgt = min;
-    if (max < tgt) max = tgt;
-  } else if (changed === 'max') {
-    if (max < tgt) tgt = max;
-    if (min > tgt) min = tgt;
-  }
-  minEl.value = min;
-  tgtEl.value = tgt;
-  maxEl.value = max;
   if (typeof updateNsSubjPreview === 'function') updateNsSubjPreview();
 }
 
@@ -7433,34 +7496,6 @@ function onEsBlendSlotsChange() {
   var l = Math.max(0, parseInt(getFieldValue('es-blend-lab')) || 0);
   var hint = document.getElementById('es-blend-calc-hint');
   if (hint) hint.innerHTML = 'Total: <strong>' + (t + l) + '</strong> classes/week (' + t + ' Theory + ' + l + ' Lab)';
-  if (document.getElementById('es-blend-chk')?.checked && (t + l) > 0) {
-    var tgtEl = document.getElementById('es-stgt');
-    if (tgtEl) tgtEl.value = (t + l);
-    validateEsSlotsOrder('target');
-  }
-}
-
-function validateEsSlotsOrder(changed) {
-  var minEl = document.getElementById('es-smin');
-  var tgtEl = document.getElementById('es-stgt');
-  var maxEl = document.getElementById('es-smax');
-  if (!minEl || !tgtEl || !maxEl) return;
-  var min = Math.max(1, parseInt(minEl.value) || 4);
-  var tgt = Math.max(1, parseInt(tgtEl.value) || 5);
-  var max = Math.max(1, parseInt(maxEl.value) || 7);
-  if (changed === 'target') {
-    if (min > tgt) min = tgt;
-    if (max < tgt) max = tgt;
-  } else if (changed === 'min') {
-    if (min > tgt) tgt = min;
-    if (max < tgt) max = tgt;
-  } else if (changed === 'max') {
-    if (max < tgt) tgt = max;
-    if (min > tgt) min = tgt;
-  }
-  minEl.value = min;
-  tgtEl.value = tgt;
-  maxEl.value = max;
 }
 
 function renderEsBlendMappingWrap(currentSub) {
@@ -7555,30 +7590,41 @@ function saveEditSubj() {
   }
 
   dbToast('Saving subject...', 'saving');
-  var category = getFieldValue('es-cat') || 'easy';
-  var blockLength = Math.max(1, parseInt(getFieldValue('es-bl')) || 1);
-  var slotsMin = parseInt(getFieldValue('es-smin')) || 4;
-  var slotsTarget = parseInt(getFieldValue('es-stgt')) || 5;
-  var slotsMax = parseInt(getFieldValue('es-smax')) || 7;
-  var isBlend = document.getElementById('es-blend-chk')?.checked === true;
+  var existingSubj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(currentSubjectId); }) || {};
+  var category = existingSubj.category || 'easy';
+  var isLabType = type === 'Lab';
+  var blendEnabled = isBlendFeatureEnabled();
+  var isBlend = blendEnabled && !isLabType && (document.getElementById('es-blend-chk')?.checked === true);
   var blendTheorySlots = parseInt(getFieldValue('es-blend-theory')) || 0;
   var blendLabSlots = parseInt(getFieldValue('es-blend-lab')) || 0;
+  var blockLength = isLabType ? 3 : (existingSubj.type === 'Lab' ? 1 : Math.max(1, existingSubj.blockLength || 1));
+  var slotsMin, slotsTarget, slotsMax;
+  if (isLabType) {
+    slotsMin = (existingSubj.type === 'Lab' && existingSubj.slotsMin && existingSubj.slotsMin % 3 === 0) ? existingSubj.slotsMin : 3;
+    slotsTarget = (existingSubj.type === 'Lab' && existingSubj.slotsTarget && existingSubj.slotsTarget % 3 === 0) ? existingSubj.slotsTarget : 3;
+    slotsMax = (existingSubj.type === 'Lab' && existingSubj.slotsMax && existingSubj.slotsMax % 3 === 0) ? existingSubj.slotsMax : 3;
+  } else if (isBlend) {
+    var totalBlend = blendTheorySlots + 3;
+    slotsMin = Math.min(totalBlend, existingSubj.slotsMin ?? 4);
+    slotsTarget = totalBlend;
+    slotsMax = Math.max(totalBlend, existingSubj.slotsMax ?? 7);
+  } else {
+    slotsMin = existingSubj.slotsMin ?? 4;
+    slotsTarget = existingSubj.slotsTarget ?? 5;
+    slotsMax = existingSubj.slotsMax ?? 7;
+  }
   var autoCreateLab = document.getElementById('es-blend-autolab-chk')?.checked === true;
   var labShortCode = (getFieldValue('es-blend-lab-sc') || '').trim().toUpperCase();
   var labName = (getFieldValue('es-blend-lab-nm') || '').trim();
   var mappedLabId = document.getElementById('es-blend-mapped-lab-id')?.value || null;
   var mappedTheoryId = document.getElementById('es-blend-mapped-theory-id')?.value || null;
 
-  if (slotsMin > slotsTarget || slotsTarget > slotsMax) {
-    showToast('Class counts must satisfy Min <= Target <= Max', 'warn');
-    return;
-  }
-  if (isBlend && (blendTheorySlots + blendLabSlots <= 0)) {
+  if (blendEnabled && isBlend && (blendTheorySlots + blendLabSlots <= 0)) {
     showToast('Blend subject must have at least 1 Theory or Lab class allocated', 'warn');
     return;
   }
 
-  apiUpdateSubject(currentSubjectId, {
+  var updatePayload = {
     name: name,
     deptId: deptId,
     deptName: selectedDept ? selectedDept.name : '',
@@ -7595,16 +7641,20 @@ function saveEditSubj() {
     blockLength: blockLength,
     slotsMin: slotsMin,
     slotsTarget: slotsTarget,
-    slotsMax: slotsMax,
-    isBlend: isBlend,
-    blendTheorySlots: isBlend ? blendTheorySlots : 0,
-    blendLabSlots: isBlend ? blendLabSlots : 0,
-    autoCreateLab: isBlend && autoCreateLab,
-    labShortCode: labShortCode,
-    labName: labName,
-    labComponentId: isBlend ? mappedLabId : null,
-    theoryComponentId: isBlend ? mappedTheoryId : null
-  }).then(function (d) {
+    slotsMax: slotsMax
+  };
+  if (blendEnabled) {
+    updatePayload.isBlend = isBlend;
+    updatePayload.blendTheorySlots = isBlend ? blendTheorySlots : 0;
+    updatePayload.blendLabSlots = isBlend ? blendLabSlots : 0;
+    updatePayload.autoCreateLab = isBlend && autoCreateLab;
+    if (isBlend && autoCreateLab && labShortCode) updatePayload.labShortCode = labShortCode;
+    if (isBlend && autoCreateLab && labName) updatePayload.labName = labName;
+    updatePayload.labComponentId = isBlend ? mappedLabId : null;
+    updatePayload.theoryComponentId = isBlend ? mappedTheoryId : null;
+  }
+
+  apiUpdateSubject(currentSubjectId, updatePayload).then(function (d) {
     if (!d || d.error) {
       dbToast('Update failed: ' + (d && d.error ? d.error : 'Unknown'), 'error');
       return;
@@ -7674,21 +7724,19 @@ function ncAutoName() {
 
   if (dept && batch && section) {
     var batchV = formatBatchShort(batch);
-    var autoName = batchV + ' ' + dept.code + '-' + section;
+    var autoName = _normalizeClassName(batchV + ' ' + dept.code + '-' + section);
     if (nameEl) nameEl.value = autoName;
     if (prevName) prevName.textContent = autoName;
 
-    // Check duplicate
-    var dup = DB.get('classes').find(function (cls) {
-      return cls.deptId === deptId && cls.batch === batch && cls.section === section;
-    });
+    // Check duplicate by unique Class Name as well as (dept, batch, section)
+    var dup = _findDuplicateClass(autoName, deptId, batch, section, null);
     if (dup) {
       if (warnEl) {
-        warnEl.innerHTML = '<re-icon icon="alert-triangle"></re-icon> Class "' + autoName + '" already exists for this department/batch/section.';
+        warnEl.innerHTML = '<re-icon icon="alert-triangle"></re-icon> Class "' + escapeHtml(dup.name || autoName) + '" already exists. Class Name must be unique.';
         warnEl.style.display = 'block';
       }
       if (hintEl) {
-        hintEl.innerHTML = '<b style="color:#dc2626;">Duplicate class</b> · Class ' + escapeHtml(autoName) + ' already exists';
+        hintEl.innerHTML = '<b style="color:#dc2626;">Duplicate class</b> · Class ' + escapeHtml(dup.name || autoName) + ' already exists';
       }
       if (addBtn) {
         addBtn.disabled = true;
@@ -7811,6 +7859,10 @@ function openAddClassModal(deptId) {
   }
 
   openModal_('m-add-class-quick');
+  syncFromAPI('classes', '/classes').then(function () {
+    _loaded.classes = true;
+    ncAutoName();
+  });
 }
 
 function ncValidate() { ncAutoName(); }
@@ -7825,12 +7877,15 @@ function ncOnRoomChange() {
   ncAutoName();
 }
 
+var _addingClass = false;
+
 function addCls() {
+  if (_addingClass) return;
   var deptId = getFieldValue('nc-dept');
   var year = getFieldValue('nc-yr');
   var sem = getFieldValue('nc-sem');
   var batch = getFieldValue('nc-batch');
-  var section = (document.getElementById('nc-sec').value || '').trim() || '';
+  var section = ((document.getElementById('nc-sec').value || '').trim() || '').toUpperCase();
   var roomId = getFieldValue('nc-room') || null;
   var hallNo = getFieldValue('nc-hall');
   if (roomId && !hallNo) {
@@ -7843,15 +7898,31 @@ function addCls() {
   if (!batch) { showToast('Select a batch', 'warn'); return; }
   if (!section) { showToast('Enter a section', 'warn'); return; }
   if (!isDevMode() && !roomId && !hallNo) { showToast('Select an assigned room / hall', 'warn'); return; }
-  var dept = DB.get('depts').find(function (d) { return d._id === deptId; });
-  var className = getFieldValue('nc-name');
-  // Final duplicate check
-  if (DB.get('classes').find(function (cls) { return cls.name.toLowerCase() === className.toLowerCase(); })) {
-    showToast('Class "' + className + '" already exists!', 'warn'); return;
+  var dept = (DB.get('depts') || []).find(function (d) { return String(d._id) === String(deptId); });
+  if (!dept) { showToast('Selected department not found', 'warn'); return; }
+  var className = _normalizeClassName(getFieldValue('nc-name') || (formatBatchShort(batch) + ' ' + dept.code + '-' + section));
+  if (!className) { showToast('Class name is required', 'warn'); return; }
+  // Final duplicate check by unique Class Name and (dept, batch, section)
+  var dup = _findDuplicateClass(className, deptId, batch, section, null);
+  if (dup) {
+    ncAutoName();
+    showToast('Class "' + (dup.name || className) + '" already exists. Class Name must be unique.', 'warn');
+    return;
+  }
+  _addingClass = true;
+  var addBtn = document.getElementById('nc-add-btn');
+  if (addBtn) {
+    addBtn.disabled = true;
+    addBtn.style.opacity = '.5';
+    addBtn.style.cursor = 'not-allowed';
   }
   apiAddClass({ deptId: deptId, deptName: dept.name, deptCode: dept.code, year: year, sem: sem, section: section, roomId: roomId, hallNo: hallNo, name: className, batch: batch })
     .then(function (d) {
-      if (!d) return;
+      _addingClass = false;
+      if (!d) {
+        ncAutoName();
+        return;
+      }
       closeModalBg('m-add-class-quick');
       document.getElementById('nc-sec').value = '';
       var ncRoom = document.getElementById('nc-room');
@@ -7860,11 +7931,18 @@ function addCls() {
       document.getElementById('nc-hall').value = '';
       document.getElementById('nc-name').value = '';
       document.getElementById('nc-warn').style.display = 'none';
-      document.getElementById('nc-add-btn').disabled = true;
-      document.getElementById('nc-add-btn').style.opacity = '.5';
+      if (addBtn) {
+        addBtn.disabled = true;
+        addBtn.style.opacity = '.5';
+        addBtn.style.cursor = 'not-allowed';
+      }
       if (structureContext.deptId === deptId) renderClassSubjectView(deptId);
       addLog('Class Added', '"' + className + '"');
       dbToast('Class "' + className + '" added to DB', 'success');
+    })
+    .catch(function () {
+      _addingClass = false;
+      ncAutoName();
     });
 }
 
@@ -7905,20 +7983,16 @@ function openAddSubj() {
   if (crEl) crEl.value = '3';
   if (document.getElementById('ns-tp')) document.getElementById('ns-tp').value = 'Theory';
   if (document.getElementById('ns-reg')) document.getElementById('ns-reg').value = '2025';
-  if (document.getElementById('ns-cat')) document.getElementById('ns-cat').value = 'easy';
-  if (document.getElementById('ns-bl')) document.getElementById('ns-bl').value = '1';
-  if (document.getElementById('ns-smin')) document.getElementById('ns-smin').value = '4';
-  if (document.getElementById('ns-stgt')) document.getElementById('ns-stgt').value = '5';
-  if (document.getElementById('ns-smax')) document.getElementById('ns-smax').value = '7';
+  var blendEnabled = isBlendFeatureEnabled();
+  var nsBlendSec = document.getElementById('ns-blend-section');
+  if (nsBlendSec) nsBlendSec.style.display = blendEnabled ? '' : 'none';
   var nsBlendChk = document.getElementById('ns-blend-chk');
   if (nsBlendChk) nsBlendChk.checked = false;
   var sw = document.getElementById('ns-blend-sw');
   if (sw) sw.classList.remove('on');
   if (document.getElementById('ns-blend-theory')) document.getElementById('ns-blend-theory').value = '4';
-  if (document.getElementById('ns-blend-lab')) document.getElementById('ns-blend-lab').value = '2';
-  toggleNsBlend(false);
-  renderNsBlendMappingWrap();
-  updateNsSubjPreview();
+  if (document.getElementById('ns-blend-lab')) document.getElementById('ns-blend-lab').value = '3';
+  onNsTypeChange();
   openModal_('m-add-subj-ctx');
 }
 
@@ -8027,28 +8101,36 @@ function addSubCtx() {
     return;
   }
 
-  var category = getFieldValue('ns-cat') || 'easy';
-  var blockLength = Math.max(1, parseInt(getFieldValue('ns-bl')) || 1);
-  var slotsMin = parseInt(getFieldValue('ns-smin')) || 4;
-  var slotsTarget = parseInt(getFieldValue('ns-stgt')) || 5;
-  var slotsMax = parseInt(getFieldValue('ns-smax')) || 7;
-  var isBlend = document.getElementById('ns-blend-chk')?.checked === true;
+  var isLabType = type === 'Lab';
+  var isBlend = isBlendFeatureEnabled() && !isLabType && (document.getElementById('ns-blend-chk')?.checked === true);
   var blendTheorySlots = parseInt(getFieldValue('ns-blend-theory')) || 0;
   var blendLabSlots = parseInt(getFieldValue('ns-blend-lab')) || 0;
+  var blockLength = isLabType ? 3 : 1;
+  var slotsMin, slotsTarget, slotsMax;
+  if (isLabType) {
+    slotsMin = 3;
+    slotsTarget = 3;
+    slotsMax = 3;
+  } else if (isBlend) {
+    var totalBlend = blendTheorySlots + 3;
+    slotsMin = Math.min(totalBlend, 4);
+    slotsTarget = totalBlend;
+    slotsMax = Math.max(totalBlend, 7);
+  } else {
+    slotsMin = 4;
+    slotsTarget = 5;
+    slotsMax = 7;
+  }
   var autoCreateLab = document.getElementById('ns-blend-autolab-chk')?.checked === true;
   var labShortCode = (getFieldValue('ns-blend-lab-sc') || '').trim().toUpperCase();
   var labName = (getFieldValue('ns-blend-lab-nm') || '').trim();
 
-  if (slotsMin > slotsTarget || slotsTarget > slotsMax) {
-    showToast('Class counts must satisfy Min <= Target <= Max', 'warn');
-    return;
-  }
   if (isBlend && (blendTheorySlots + blendLabSlots <= 0)) {
     showToast('Blend subject must have at least 1 Theory or Lab class allocated', 'warn');
     return;
   }
 
-  apiAddSubject({
+  var addPayload = {
     name: name,
     courseCode: courseCode,
     code: courseCode,
@@ -8061,7 +8143,6 @@ function addSubCtx() {
     deptCode: dept ? dept.code : '',
     subjectCode: subjectCode,
     regulation: regulation,
-    category: category,
     blockLength: blockLength,
     slotsMin: slotsMin,
     slotsTarget: slotsTarget,
@@ -8069,10 +8150,12 @@ function addSubCtx() {
     isBlend: isBlend,
     blendTheorySlots: isBlend ? blendTheorySlots : 0,
     blendLabSlots: isBlend ? blendLabSlots : 0,
-    autoCreateLab: isBlend && autoCreateLab,
-    labShortCode: labShortCode,
-    labName: labName
-  })
+    autoCreateLab: isBlend && autoCreateLab
+  };
+  if (isBlend && autoCreateLab && labShortCode) addPayload.labShortCode = labShortCode;
+  if (isBlend && autoCreateLab && labName) addPayload.labName = labName;
+
+  apiAddSubject(addPayload)
     .then(function (newSubject) {
       if (!newSubject || newSubject.error) return;
 
@@ -8091,7 +8174,7 @@ function addSubCtx() {
 
 
 function _buildSaClassOptions(selectedId) {
-  var classes = DB.get('classes') || [];
+  var classes = (DB.get('classes') || []).filter(function (c) { return c.status !== 'archived'; });
   return '<option value="">\u2014 Select Section \u2014</option>'
     + classes.map(function (c) {
       var hall = (c.roomId && c.roomId.hallNo) || c.hallNo || '';
@@ -8339,435 +8422,14 @@ function apiBulkSaveAssignments(subjectId, assignments) {
 }
 
 
-// ─── STUDENTS PAGE — GLOBAL STATE ─
-var _studentPage = 1;
+// ─── STUDENTS PAGE ──
+// The list, filters, row actions and profile live in js/pages/admin.students.js.
+// These two are shared with the add and edit forms below.
 var _studentData = [];
-var _studentTotal = 0;
-var _studentSortBy = 'regNo';
-var _studentSortDir = 'asc';
-var _studentFilterSnapshot = {};
 
-// ─── STUDENTS PAGE — NEW FUNCTIONS ──
-function populateStudentFilterDropdowns() {
-  var yearEl = document.getElementById('sf-ay');
-  var batchEl = document.getElementById('sf-batch');
-  var deptEl = document.getElementById('sf-dept');
-  var clsEl = document.getElementById('sf-cls');
-  if (yearEl) { yearEl.innerHTML = '<option value="">Loading…</option>'; }
-  if (batchEl) { batchEl.innerHTML = '<option value="">Loading…</option>'; }
-  if (clsEl) { clsEl.innerHTML = '<option value="">All Classes</option>'; clsEl.value = ''; }
-  if (deptEl) {
-    if (isCurrentUserSuperAdmin()) {
-      var dInfo = getCurrentUserDeptInfo();
-      var myDeptId = dInfo.id;
-      var myDeptName = dInfo.name;
-      if (!myDeptId) {
-        var found = (DB.get('depts') || []).find(function (d) { return d.name === myDeptName; });
-        if (found) myDeptId = found._id;
-      }
-      var myCode = (dInfo && (dInfo.code || dInfo.threeLetterCode)) || '';
-      if (!myCode && myDeptName) {
-        myCode = (typeof SearchableDropdown !== 'undefined' && SearchableDropdown.normalizeDeptCode)
-          ? SearchableDropdown.normalizeDeptCode(myDeptName) : '';
-      }
-      if (myDeptName && myDeptName.toLowerCase().includes('mathematics')) myCode = 'MAT';
-      deptEl.innerHTML = '<option value="' + (myDeptId || '') + '" data-badge="' + escapeHtml(myCode || '') + '">' + escapeHtml(myDeptName || 'My Department') + '</option>';
-      deptEl.value = myDeptId || '';
-      deptEl.disabled = true;
-      deptEl.style.cursor = 'not-allowed';
-    } else {
-      var depts = Array.isArray(DB.get('depts')) ? DB.get('depts') : [];
-      deptEl.innerHTML = '<option value="">All Departments</option>'
-        + depts.map(function (d) {
-            var code = d.code || d.threeLetterCode || '';
-            if (!code && d.name) {
-              code = (typeof SearchableDropdown !== 'undefined' && SearchableDropdown.normalizeDeptCode)
-                ? SearchableDropdown.normalizeDeptCode(d.name) : '';
-            }
-            if (d.name && d.name.toLowerCase().includes('mathematics')) code = 'MAT';
-            return '<option value="' + d._id + '" data-badge="' + escapeHtml(code || '') + '">' + escapeHtml(d.name) + '</option>';
-          }).join('');
-      deptEl.value = '';
-      deptEl.disabled = false;
-      deptEl.style.cursor = '';
-    }
-  }
-  var tok = getToken();
-  if (!tok) return Promise.resolve();
-  return Promise.all([
-    fetch('/api/year/current', { headers: { 'Authorization': 'Bearer ' + tok } }).then(function (r) { return r.json(); }),
-    fetch('/api/year/batches', { headers: { 'Authorization': 'Bearer ' + tok } }).then(function (r) { return r.json(); }),
-    fetch('/api/year', { headers: { 'Authorization': 'Bearer ' + tok } }).then(function (r) { return r.json(); })
-  ]).then(function (results) {
-    var currentYear = (typeof results[0] === 'string' && results[0]) ? results[0] : (YEAR_CONFIG.current || '');
-    var batchList = Array.isArray(results[1]) ? results[1] : (Array.isArray(YEAR_CONFIG.batches) ? YEAR_CONFIG.batches : []);
-    var allYears = Array.isArray(results[2]) ? results[2].map(function (y) { return y.academicYear; }).filter(Boolean) : [];
-    YEAR_CONFIG.current = currentYear;
-    YEAR_CONFIG.yearsData = Array.isArray(results[2]) ? results[2] : [];
-    if (allYears.length) YEAR_CONFIG.all = allYears;
-
-    var allBatchesSet = new Set(batchList);
-    if (YEAR_CONFIG.yearsData && Array.isArray(YEAR_CONFIG.yearsData)) {
-      YEAR_CONFIG.yearsData.forEach(function (y) {
-        if (Array.isArray(y.batches)) {
-          y.batches.forEach(function (b) { if (b && b.batch) allBatchesSet.add(b.batch); });
-        }
-      });
-    }
-    var classes = DB.get('classes') || [];
-    classes.forEach(function (c) { if (c && c.batch) allBatchesSet.add(c.batch); });
-    if (Array.isArray(_studentData)) {
-      _studentData.forEach(function (s) { if (s && s.batch) allBatchesSet.add(s.batch); });
-    }
-    var finalBatches = Array.from(allBatchesSet).filter(Boolean).sort().reverse();
-    YEAR_CONFIG.batches = finalBatches;
-
-    var yearOptions = (YEAR_CONFIG.all && YEAR_CONFIG.all.length) ? YEAR_CONFIG.all : (currentYear ? [currentYear] : []);
-    if (yearEl) {
-      yearEl.innerHTML = '<option value="">All Years</option>'
-        + yearOptions.map(function (y) { return '<option value="' + y + '">' + y + '</option>'; }).join('');
-      yearEl.value = '';
-    }
-    if (batchEl) {
-      var currentVal = batchEl.value || '';
-      batchEl.innerHTML = '<option value="">All Batches</option>'
-        + finalBatches.map(function (b) {
-          var yr = getBatchYearLevel(b);
-          var yrAttr = yr ? ' data-year="' + escapeHtml(yr) + '"' : '';
-          return '<option value="' + escapeHtml(b) + '"' + yrAttr + (b === currentVal ? ' selected' : '') + '>' + escapeHtml(b) + '</option>';
-        }).join('');
-      if (currentVal && finalBatches.indexOf(currentVal) !== -1) {
-        batchEl.value = currentVal;
-      }
-    }
-    if (typeof SearchableDropdown !== 'undefined') {
-      SearchableDropdown.sync('sf-batch');
-      SearchableDropdown.sync('sf-ct');
-      SearchableDropdown.sync('sf-dept');
-    }
-    return _fetchClasses();
-  }).then(function () {
-    updateShowListEnabled();
-  }).catch(function () {
-    var allBatchesSet = new Set(Array.isArray(YEAR_CONFIG.batches) ? YEAR_CONFIG.batches : []);
-    var classes = DB.get('classes') || [];
-    classes.forEach(function (c) { if (c && c.batch) allBatchesSet.add(c.batch); });
-    var finalBatches = Array.from(allBatchesSet).filter(Boolean).sort().reverse();
-
-    if (yearEl) {
-      var fallbackYears = (YEAR_CONFIG.all && YEAR_CONFIG.all.length) ? YEAR_CONFIG.all : (YEAR_CONFIG.current ? [YEAR_CONFIG.current] : []);
-      yearEl.innerHTML = '<option value="">All Years</option>'
-        + fallbackYears.map(function (y) { return '<option value="' + y + '">' + y + '</option>'; }).join('');
-      yearEl.value = '';
-    }
-    if (batchEl) {
-      var currentVal = batchEl.value || '';
-      batchEl.innerHTML = '<option value="">All Batches</option>'
-        + finalBatches.map(function (b) {
-          var yr = getBatchYearLevel(b);
-          var yrAttr = yr ? ' data-year="' + escapeHtml(yr) + '"' : '';
-          return '<option value="' + escapeHtml(b) + '"' + yrAttr + (b === currentVal ? ' selected' : '') + '>' + escapeHtml(b) + '</option>';
-        }).join('');
-      if (currentVal && finalBatches.indexOf(currentVal) !== -1) {
-        batchEl.value = currentVal;
-      }
-    }
-    if (typeof SearchableDropdown !== 'undefined') {
-      SearchableDropdown.sync('sf-batch');
-      SearchableDropdown.sync('sf-ct');
-      SearchableDropdown.sync('sf-dept');
-    }
-    return _fetchClasses().then(function () {
-      updateShowListEnabled();
-    });
-  });
+function _refreshStudentList() {
+  window.refreshStudentList();
 }
-
-function _resetClassDropdown() {
-  var clsEl = document.getElementById('sf-cls');
-  if (clsEl) { clsEl.innerHTML = '<option value="">All Classes</option>'; clsEl.value = ''; }
-  if (typeof SearchableDropdown !== 'undefined') {
-    SearchableDropdown.sync('sf-cls');
-  }
-}
-
-function _fetchClasses() {
-  var deptId = document.getElementById('sf-dept') ? document.getElementById('sf-dept').value : '';
-  var batch = document.getElementById('sf-batch') ? document.getElementById('sf-batch').value : '';
-  var clsEl = document.getElementById('sf-cls');
-  if (!clsEl) return Promise.resolve();
-  clsEl.innerHTML = '<option value="">Loading…</option>';
-  if (typeof SearchableDropdown !== 'undefined') {
-    SearchableDropdown.sync('sf-cls');
-  }
-  var tok = getToken();
-  if (!tok) return Promise.resolve();
-  var url = '/api/classes';
-  var params = [];
-  if (deptId) params.push('deptId=' + encodeURIComponent(deptId));
-  if (batch) params.push('batch=' + encodeURIComponent(batch));
-  if (params.length) url += '?' + params.join('&');
-
-  return fetch(url, { headers: { 'Authorization': 'Bearer ' + tok } })
-    .then(function (r) { return r.json(); })
-    .then(function (classes) {
-      if (!Array.isArray(classes)) classes = [];
-      window.__filteredClasses = classes;
-      if (classes.length && (!deptId && !batch)) {
-        DB.set('classes', classes);
-      }
-      var currentVal = clsEl.value || '';
-      var html = '<option value="">All Classes</option>';
-      classes.forEach(function (c) {
-        var label = c.name || '';
-        if (c.section && !label.toLowerCase().includes(c.section.toLowerCase())) {
-          label += ' (' + c.section + ')';
-        }
-        var isSel = (String(c._id) === String(currentVal)) ? ' selected' : '';
-        html += '<option value="' + c._id + '" data-name="' + escapeHtml(c.name || '') + '"' + isSel + '>' + escapeHtml(label) + '</option>';
-      });
-      clsEl.innerHTML = html;
-      if (typeof SearchableDropdown !== 'undefined') {
-        SearchableDropdown.sync('sf-cls');
-      }
-    })
-    .catch(function () {
-      var dbClasses = (DB.get('classes') || []).filter(function (c) {
-        var mDept = !deptId || String(c.deptId) === String(deptId);
-        var mBatch = !batch || String(c.batch || '').trim() === String(batch).trim();
-        return mDept && mBatch;
-      });
-      window.__filteredClasses = dbClasses;
-      var html = '<option value="">All Classes</option>';
-      dbClasses.forEach(function (c) {
-        var label = c.name || '';
-        if (c.section && !label.toLowerCase().includes(c.section.toLowerCase())) {
-          label += ' (' + c.section + ')';
-        }
-        html += '<option value="' + c._id + '" data-name="' + escapeHtml(c.name || '') + '">' + escapeHtml(label) + '</option>';
-      });
-      clsEl.innerHTML = html;
-      if (typeof SearchableDropdown !== 'undefined') {
-        SearchableDropdown.sync('sf-cls');
-      }
-    });
-}
-
-function onStudentYearChange() {
-  var batchEl = document.getElementById('sf-batch');
-  if (batchEl) { batchEl.value = ''; }
-  _fetchClasses();
-  if (typeof SearchableDropdown !== 'undefined') {
-    SearchableDropdown.sync('sf-batch');
-    SearchableDropdown.sync('sf-cls');
-  }
-  updateShowListEnabled();
-}
-
-function onStudentBatchChange() {
-  _fetchClasses();
-  if (typeof SearchableDropdown !== 'undefined') {
-    SearchableDropdown.sync('sf-batch');
-    SearchableDropdown.sync('sf-cls');
-  }
-  updateShowListEnabled();
-}
-
-function onStudentCourseTypeChange() {
-  if (typeof SearchableDropdown !== 'undefined') {
-    SearchableDropdown.sync('sf-ct');
-  }
-  updateShowListEnabled();
-}
-
-function onStudentDeptChange() {
-  _fetchClasses();
-  if (typeof SearchableDropdown !== 'undefined') {
-    SearchableDropdown.sync('sf-dept');
-    SearchableDropdown.sync('sf-cls');
-  }
-  updateShowListEnabled();
-}
-
-function onStudentClassChange() {
-  updateShowListEnabled();
-}
-
-function onStudentResidencyChange() {
-  if (typeof SearchableDropdown !== 'undefined') {
-    SearchableDropdown.sync('sf-residency');
-  }
-  updateShowListEnabled();
-}
-
-function onStudentAdmissionTypeChange() {
-  if (typeof SearchableDropdown !== 'undefined') {
-    SearchableDropdown.sync('sf-admission-type');
-  }
-  updateShowListEnabled();
-}
-window.onStudentAdmissionTypeChange = onStudentAdmissionTypeChange;
-
-function onStudentSectionChange() {
-  updateShowListEnabled();
-}
-
-function updateShowListEnabled() {
-  var btn = document.getElementById('btn-show-list');
-  if (!btn) return;
-  btn.disabled = false;
-  btn.style.opacity = '1';
-  btn.style.cursor = 'pointer';
-}
-
-function _buildStudentQueryString(page) {
-  var ay = document.getElementById('sf-ay') ? document.getElementById('sf-ay').value : '';
-  var batch = document.getElementById('sf-batch') ? document.getElementById('sf-batch').value : '';
-  var ct = document.getElementById('sf-ct') ? document.getElementById('sf-ct').value : '';
-  var dept = document.getElementById('sf-dept') ? document.getElementById('sf-dept').value : '';
-  var cls = document.getElementById('sf-cls') ? document.getElementById('sf-cls').value : '';
-  var qEl = document.getElementById('sf-q');
-  var q = qEl ? qEl.value.trim() : '';
-
-  _studentFilterSnapshot = { ay: ay, batch: batch, ct: ct, dept: dept, cls: cls, q: q };
-  var params = '?page=' + (page || 1) + '&limit=65&sortBy=' + encodeURIComponent(_studentSortBy) + '&sortDir=' + _studentSortDir;
-  if (ay) params += '&academicYear=' + encodeURIComponent(ay);
-  if (batch) params += '&batch=' + encodeURIComponent(batch);
-  if (ct) params += '&courseType=' + encodeURIComponent(ct);
-  if (dept) params += '&deptId=' + encodeURIComponent(dept);
-  if (cls) params += '&classId=' + encodeURIComponent(cls);
-  if (q) params += '&q=' + encodeURIComponent(q);
-  return params;
-}
-
-function _renderStudentTable(data, append) {
-  var tbody = document.getElementById('stb');
-  var total = _studentTotal;
-  var countEl = document.getElementById('scb');
-  if (!tbody) return;
-  var rows = data.map(function (student, idx) {
-    var absIdx = append ? (_studentData.length - data.length + idx + 1) : (idx + 1);
-    return '<tr class="student-row" onclick="openStuDetail(\'' + student._id + '\')" title="Click to view complete student details">'
-      + '<td>' + absIdx + '</td>'
-      + '<td class="b">' + (student.name || '—') + '</td>'
-      + '<td>' + (student.regNo || '—') + '</td>'
-      + '<td>' + (student.batch || '—') + '</td>'
-      + '<td>' + (student.courseType || '—') + '</td>'
-      + '<td>' + (student.branch || student.deptName || '—') + '</td>'
-      + '<td>' + (student.deptName || '—') + '</td>'
-      + '<td>' + (student.className || '—') + ((student.residency === 'hostel' || student.residency === 'hosteler') ? ' <span class="bge bgb" style="font-size:10px;padding:1px 5px;border-radius:4px;" title="Hosteler">Hostel</span>' : ' <span class="bge bgg" style="font-size:10px;padding:1px 5px;border-radius:4px;" title="Dayscholar">Day</span>') + ((student.gender === 'Female' || student.gender === 'female') ? ' <span class="bge" style="background:#fce4ec;color:#c2185b;font-size:10px;padding:1px 5px;border-radius:4px;" title="Female">F</span>' : ' <span class="bge" style="background:#e3f2fd;color:#1976d2;font-size:10px;padding:1px 5px;border-radius:4px;" title="Male">M</span>') + ((student.admissionType && String(student.admissionType).toLowerCase().includes('lateral')) ? ' <span class="bge" style="background:#fff3e0;color:#e65100;font-size:10px;padding:1px 5px;border-radius:4px;font-weight:600;" title="Lateral Entry">LE</span>' : ' <span class="bge" style="background:#f1f5f9;color:#475569;font-size:10px;padding:1px 5px;border-radius:4px;" title="Regular Entry">Reg</span>') + '</td>'
-      + '<td><button class="btn bgho bxs" onclick="event.stopPropagation();openStuEdit(\'' + student._id + '\')" title="Edit Student"><re-icon icon="edit"></re-icon></button></td>'
-      + '</tr>';
-  }).join('');
-  if (append) {
-    tbody.insertAdjacentHTML('beforeend', rows);
-  } else {
-    var searchNotice = _studentSearchQuery
-      ? ('No students found matching "' + escapeHtml(_studentSearchQuery) + '".')
-      : 'No students found matching your filters.';
-    tbody.innerHTML = rows || '<tr><td colspan="9" style="text-align:center;padding:36px 16px;color:var(--tdi);">'
-      + '<span style="font-size:38px;display:block;margin-bottom:10px;"><re-icon icon="search"></re-icon></span>'
-      + '<div style="font-size:14px;font-weight:600;margin-bottom:4px;">' + searchNotice + '</div>'
-      + '<div style="font-size:12px;color:var(--tdi);">Try checking the name or register number, or clear your filters.</div>'
-      + '</td></tr>';
-  }
-  if (countEl) {
-    var countText = total + ' student' + (total === 1 ? '' : 's');
-    if (_studentSearchQuery) countText += ' matching "' + _studentSearchQuery + '"';
-    countEl.textContent = countText;
-  }
-  var moreWrap = document.getElementById('load-more-wrap');
-  if (moreWrap) moreWrap.style.display = (_studentData.length < total) ? 'block' : 'none';
-}
-
-function showStudentList() {
-  var ay = document.getElementById('sf-ay') ? document.getElementById('sf-ay').value : '';
-  _studentPage = 1;
-  _studentData = [];
-  var tok = getToken();
-  if (!tok) return Promise.resolve();
-  var qs = _buildStudentQueryString(1);
-  var moreWrap = document.getElementById('load-more-wrap');
-  if (moreWrap) moreWrap.style.display = 'none';
-  var stb = document.getElementById('stb');
-  if (stb) stb.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:36px;color:var(--tdi);"><re-icon icon="hourglass"></re-icon> Loading…</td></tr>';
-  return fetch('/api/students' + qs, { headers: { 'Authorization': 'Bearer ' + tok } })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      var list = Array.isArray(res) ? res : (res && Array.isArray(res.data) ? res.data : []);
-      _studentData = list;
-      _studentTotal = res && typeof res.total === 'number' ? res.total : list.length;
-      DB.set('students', _studentData);
-      _renderStudentTable(_studentData, false);
-      return res;
-    })
-    .catch(function () {
-      var stbErr = document.getElementById('stb');
-      if (stbErr) stbErr.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:36px;color:var(--tdi);">Failed to load students.</td></tr>';
-    });
-}
-
-function refreshStudentList() {
-  var btn1 = document.getElementById('btn-refresh-students');
-  if (btn1) { btn1.disabled = true; btn1.innerHTML = '<re-icon icon="hourglass" size="13"></re-icon> Refreshing…'; }
-
-  dbToast('Refreshing student list…', 'saving');
-  return Promise.resolve(showStudentList())
-    .then(function () {
-      dbToast('Student list refreshed', 'success');
-    })
-    .catch(function (err) {
-      console.warn('[Muster] Failed to refresh student list:', err);
-      dbToast('Failed to refresh student list', 'warn');
-    })
-    .finally(function () {
-      if (btn1) { btn1.disabled = false; btn1.innerHTML = '<re-icon icon="refresh" size="13"></re-icon> Refresh'; }
-    });
-}
-window.refreshStudentList = refreshStudentList;
-
-function applyStudentFilter(filter) {
-  if (!filter) return Promise.resolve();
-
-  if (window._currentPage !== 'students') {
-    window._pendingStudentFilter = filter;
-    nav('students');
-    return Promise.resolve();
-  }
-
-  var batchEl = document.getElementById('sf-batch');
-  var ctEl = document.getElementById('sf-ct');
-  var deptEl = document.getElementById('sf-dept');
-  var clsEl = document.getElementById('sf-cls');
-
-  if (filter.batch && batchEl) {
-    batchEl.value = filter.batch;
-    if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('sf-batch');
-  }
-  if (filter.courseType && ctEl) {
-    ctEl.value = filter.courseType;
-    if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('sf-ct');
-  }
-  if (filter.deptId && deptEl && !deptEl.disabled) {
-    deptEl.value = filter.deptId;
-    if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('sf-dept');
-  }
-
-  return _fetchClasses().then(function () {
-    if (filter.classId && clsEl) {
-      clsEl.value = filter.classId;
-      if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('sf-cls');
-    }
-    updateShowListEnabled();
-    if (filter.autoShow) {
-      var qEl = document.getElementById('sf-q');
-      if (qEl) qEl.value = '';
-      _studentSearchQuery = '';
-      return showStudentList();
-    }
-  });
-}
-window.applyStudentFilter = applyStudentFilter;
 
 function openClassInStudentsTab(classId) {
   var targetId = classId || currentClassId;
@@ -8808,10 +8470,10 @@ function _doOpenClassInStudentsTab(cls) {
   });
   if (dept && !deptId) deptId = dept._id;
 
-  var courseType = (dept && dept.courseType) ? dept.courseType : (cls.courseType || '');
+  var courseType = cls.courseType || '';
   var batch = cls.batch || '';
 
-  applyStudentFilter({
+  window.applyStudentFilter({
     batch: batch,
     courseType: courseType,
     deptId: deptId,
@@ -8820,147 +8482,6 @@ function _doOpenClassInStudentsTab(cls) {
   });
 }
 window.openClassInStudentsTab = openClassInStudentsTab;
-
-function loadMoreStudents() {
-  _studentPage++;
-  var tok = getToken();
-  if (!tok) return;
-  var qs = _buildStudentQueryString(_studentPage);
-  document.getElementById('btn-load-more').disabled = true;
-  document.getElementById('btn-load-more').textContent = 'Loading…';
-  fetch('/api/students' + qs, { headers: { 'Authorization': 'Bearer ' + tok } })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      var list = Array.isArray(res) ? res : (res && Array.isArray(res.data) ? res.data : []);
-      _studentData = _studentData.concat(list);
-      _studentTotal = res && typeof res.total === 'number' ? res.total : _studentData.length;
-      DB.set('students', _studentData);
-      _renderStudentTable(list, true);
-      document.getElementById('btn-load-more').disabled = false;
-      document.getElementById('btn-load-more').textContent = 'Load More';
-    })
-    .catch(function () {
-      _studentPage--;
-      document.getElementById('btn-load-more').disabled = false;
-      document.getElementById('btn-load-more').textContent = 'Load More';
-      showToast('Failed to load more students', 'error');
-    });
-}
-
-function sortStudentsBy(column) {
-  if (_studentSortBy === column) {
-    _studentSortDir = _studentSortDir === 'asc' ? 'desc' : 'asc';
-  } else {
-    _studentSortBy = column;
-    _studentSortDir = 'asc';
-  }
-  // Update sort indicators
-  document.querySelectorAll('.sort-ind').forEach(function (el) {
-    var col = el.getAttribute('data-sort');
-    if (col === _studentSortBy) {
-      el.textContent = _studentSortDir === 'asc' ? ' ▲' : ' ▼';
-    } else {
-      el.textContent = '';
-    }
-  });
-  if (_studentData.length === 0) return;
-  showStudentList();
-}
-
-function _refreshStudentList() {
-  // Re-fetch the current list silently (called after add/edit/delete)
-  if (_studentData.length === 0) return;
-  showStudentList();
-}
-
-var _studentSearchQuery = '';
-var _studentSearchTimer = null;
-window._studentSearchTimer = null;
-
-function filterStudentsLive(query) {
-  _studentSearchQuery = (query || '').trim();
-
-  // Instant local filtering if rows are already present
-  if (Array.isArray(_studentData) && _studentData.length > 0) {
-    var qLower = _studentSearchQuery.toLowerCase();
-    var filtered = _studentData.filter(function (s) {
-      if (!qLower) return true;
-      return (s.name || '').toLowerCase().indexOf(qLower) !== -1
-        || (s.regNo || '').toLowerCase().indexOf(qLower) !== -1
-        || (s.rollNo || '').toLowerCase().indexOf(qLower) !== -1
-        || (s.batch || '').toLowerCase().indexOf(qLower) !== -1;
-    });
-
-    var countEl = document.getElementById('scb');
-    var tbody = document.getElementById('stb');
-    if (countEl) {
-      countEl.textContent = _studentTotal + ' student' + (_studentTotal === 1 ? '' : 's')
-        + (_studentSearchQuery ? ' (' + filtered.length + ' shown)' : '');
-    }
-    if (tbody && (filtered.length > 0 || !qLower)) {
-      tbody.innerHTML = filtered.map(function (student, idx) {
-        return '<tr class="student-row" onclick="openStuDetail(\'' + student._id + '\')" title="Click to view complete student details">'
-          + '<td>' + (idx + 1) + '</td>'
-          + '<td class="b">' + (student.name || '—') + '</td>'
-          + '<td>' + (student.regNo || '—') + '</td>'
-          + '<td>' + (student.batch || '—') + '</td>'
-          + '<td>' + (student.courseType || '—') + '</td>'
-          + '<td>' + (student.branch || student.deptName || '—') + '</td>'
-          + '<td>' + (student.deptName || '—') + '</td>'
-          + '<td>' + (student.className || '—') + ((student.residency === 'hostel' || student.residency === 'hosteler') ? ' <span class="bge bgb" style="font-size:10px;padding:1px 5px;border-radius:4px;" title="Hosteler">Hostel</span>' : ' <span class="bge bgg" style="font-size:10px;padding:1px 5px;border-radius:4px;" title="Dayscholar">Day</span>') + ((student.gender === 'Female' || student.gender === 'female') ? ' <span class="bge" style="background:#fce4ec;color:#c2185b;font-size:10px;padding:1px 5px;border-radius:4px;" title="Female">F</span>' : ' <span class="bge" style="background:#e3f2fd;color:#1976d2;font-size:10px;padding:1px 5px;border-radius:4px;" title="Male">M</span>') + ((student.admissionType && String(student.admissionType).toLowerCase().includes('lateral')) ? ' <span class="bge" style="background:#fff3e0;color:#e65100;font-size:10px;padding:1px 5px;border-radius:4px;font-weight:600;" title="Lateral Entry">LE</span>' : ' <span class="bge" style="background:#f1f5f9;color:#475569;font-size:10px;padding:1px 5px;border-radius:4px;" title="Regular Entry">Reg</span>') + '</td>'
-          + '<td><button class="btn bgho bxs" onclick="event.stopPropagation();openStuEdit(\'' + student._id + '\')" title="Edit Student"><re-icon icon="edit"></re-icon></button></td>'
-          + '</tr>';
-      }).join('');
-    }
-  }
-
-  // Debounced server query against database to find any student matching across all records
-  if (_studentSearchTimer) clearTimeout(_studentSearchTimer);
-  _studentSearchTimer = setTimeout(function () {
-    showStudentList();
-  }, 260);
-  window._studentSearchTimer = _studentSearchTimer;
-}
-window.filterStudentsLive = filterStudentsLive;
-
-function updateBranch() {
-  const coTypeEl = document.getElementById('co-type');
-  const type = coTypeEl ? coTypeEl.value : '';
-  const branchDD = document.getElementById('branch');
-  if (!branchDD) return;
-
-  let options = `<option value="">— Select —</option>`;
-
-  if (!type) {
-    options = `<option value="">— Select Course Type First —</option>`;
-    branchDD.disabled = true;
-    branchDD.classList.add('dis');
-  } else {
-    branchDD.disabled = false;
-    branchDD.classList.remove('dis');
-    if (type === 'UG') {
-      options += `
-        <option value="B.E">B.E</option>
-        <option value="B.TECH">B.TECH</option>
-      `;
-    }
-    else if (type === 'PG') {
-      options += `
-        <option value="M.E">M.E</option>
-        <option value="M.TECH">M.TECH</option>
-      `;
-    }
-    else if (type === 'None') {
-      options += `
-        <option value="None">None</option>
-        <option value="N/A">N/A</option>
-      `;
-    }
-  }
-
-  branchDD.innerHTML = options;
-}
-window.updateBranch = updateBranch;
 
 // ─── HOD TRACKID LOOKUP ──
 // Debounced 600 ms + 3 s minimum spinner. Checks isHod before accepting.
@@ -9075,815 +8596,9 @@ function applyHodResult(result, pfx) {
   }
 }
 
-/** Branch dropdown updater for Edit Dept modal */
-function edUpdateBranch() {
-  var ct = document.getElementById('ed-cotype');
-  var br = document.getElementById('ed-branch');
-  if (!ct || !br) return;
-  var ugBranches = ['B.E', 'B.Tech'];
-  var pgBranches = ['M.E', 'M.Tech'];
-  var noneBranches = ['None', 'N/A'];
-  var opts = ct.value === 'UG' ? ugBranches : ct.value === 'PG' ? pgBranches : ct.value === 'None' ? noneBranches : [];
-  br.innerHTML = opts.length
-    ? opts.map(function (o) { return '<option value="' + o + '">' + o + '</option>'; }).join('')
-    : '<option value="">— Select Course Type First —</option>';
-}
-
 var _currentEditingStudentId = null;
+var _currentDetailStudent = null; // kept for the edit form: it reads what is already loaded
 
-
-/* ==========================================================================
-   STUDENT DETAIL MODAL SUBSYSTEM (WITH TABS & ENRICHED SUBSYSTEMS)
-   ========================================================================== */
-
-var _currentDetailStudentId = null;
-var _currentDetailStudent = null;
-var _currentStuDetailTab = 'overview';
-
-function switchStuDetailTab(tab) {
-  _currentStuDetailTab = tab || 'overview';
-  var tabs = ['overview', 'attendance', 'academic', 'leaves', 'trust', 'actions'];
-  tabs.forEach(function (t) {
-    var btn = document.getElementById('sd-tab-btn-' + t);
-    var pane = document.getElementById('sd-pane-' + t);
-    if (btn) {
-      btn.classList.toggle('act', t === _currentStuDetailTab);
-    }
-    if (pane) {
-      pane.style.display = (t === _currentStuDetailTab) ? 'block' : 'none';
-    }
-  });
-  var body = document.getElementById('sd-body');
-  if (body) body.scrollTop = 0;
-}
-window.switchStuDetailTab = switchStuDetailTab;
-
-function openStuDetail(studentId, preferredTab) {
-  if (!studentId) return;
-  _currentDetailStudentId = studentId;
-  _currentStuDetailTab = preferredTab || 'overview';
-  openModalBg('m-stu-detail');
-  var body = document.getElementById('sd-body');
-  if (body) body.scrollTop = 0;
-  switchStuDetailTab(_currentStuDetailTab);
-
-  // Fast display from local memory/cache
-  var student = (_studentData || []).find(function (x) { return String(x._id) === String(studentId); })
-    || (DB.get('students') || []).find(function (x) { return String(x._id) === String(studentId); });
-
-  if (student) {
-    _currentDetailStudent = student;
-    _renderStudentDetailModal(student);
-  } else {
-    var body = document.getElementById('sd-body');
-    if (body) {
-      body.innerHTML = '<div style="text-align:center;padding:48px 16px;color:var(--tmu);font-size:13px;">'
-        + '<re-icon icon="hourglass" size="24"></re-icon>'
-        + '<div style="margin-top:8px;font-weight:600;">Loading complete student record…</div>'
-        + '</div>';
-    }
-  }
-
-  // Always fetch authoritative single student payload to populate full relationships
-  apiCall('GET', '/students/' + encodeURIComponent(studentId))
-    .then(function (fetched) {
-      if (fetched && String(fetched._id) === String(_currentDetailStudentId)) {
-        _currentDetailStudent = fetched;
-        _renderStudentDetailModal(fetched);
-      }
-    })
-    .catch(function (err) {
-      console.warn('[Muster] Failed to fetch full student details:', err);
-    });
-}
-window.openStuDetail = openStuDetail;
-
-function openStuEditFromDetail() {
-  if (!_currentDetailStudentId) return;
-  var sid = _currentDetailStudentId;
-  closeModalBg('m-stu-detail');
-  openStuEdit(sid);
-}
-window.openStuEditFromDetail = openStuEditFromDetail;
-
-function openClassFromStudentDetail() {
-  if (!_currentDetailStudent || !_currentDetailStudent.classId) return;
-  var cid = (_currentDetailStudent.classId && _currentDetailStudent.classId._id)
-    ? _currentDetailStudent.classId._id
-    : _currentDetailStudent.classId;
-  closeModalBg('m-stu-detail');
-  openClassModal(cid, 'students');
-}
-window.openClassFromStudentDetail = openClassFromStudentDetail;
-
-function deleteStuFromDetail() {
-  if (!_currentDetailStudent || !_currentDetailStudentId) return;
-  var sid = _currentDetailStudentId;
-  var name = _currentDetailStudent.fullName || _currentDetailStudent.name || 'this student';
-  var regNo = _currentDetailStudent.registerNo || _currentDetailStudent.regNo || '';
-  var label = escapeHtml(name) + (regNo ? ' (' + escapeHtml(regNo) + ')' : '');
-
-  if (!confirm('Are you sure you want to permanently delete ' + label + '?\n\nThis will remove student records and revoke system access.')) {
-    return;
-  }
-
-  closeModalBg('m-stu-detail');
-  apiDeleteStudent(sid, name)
-    .then(function () {
-      if (typeof loadStudents === 'function') loadStudents();
-      else if (typeof fetchStudentsData === 'function') fetchStudentsData();
-    })
-    .catch(function (err) {
-      console.error('[Muster] Failed to delete student:', err);
-    });
-}
-window.deleteStuFromDetail = deleteStuFromDetail;
-
-function toggleStuAccountRestriction() {
-  if (!_currentDetailStudent || !_currentDetailStudentId) return;
-  var sid = _currentDetailStudentId;
-  var name = _currentDetailStudent.fullName || _currentDetailStudent.name || 'Student';
-  var isCurrentlyActive = _currentDetailStudent.active !== false && _currentDetailStudent.status !== 'inactive' && _currentDetailStudent.status !== 'restricted' && _currentDetailStudent.status !== 'suspended';
-
-  var targetStatus = isCurrentlyActive ? 'restricted' : 'active';
-  var confirmMsg = isCurrentlyActive
-    ? 'Restrict account access for ' + name + '?\n\nThe student will be immediately prevented from logging into the student portal.'
-    : 'Activate account access for ' + name + '?\n\nThe student will be permitted to log into the student portal.';
-
-  if (!confirm(confirmMsg)) return;
-
-  dbToast((isCurrentlyActive ? 'Restricting' : 'Activating') + ' student account…', 'saving', name);
-  apiCall('PUT', '/students/' + encodeURIComponent(sid), {
-    active: !isCurrentlyActive,
-    status: targetStatus
-  })
-    .then(function (res) {
-      if (res && res.error) {
-        dbToast('Error: ' + res.error, 'error');
-        return;
-      }
-      dbToast('Student account ' + (targetStatus === 'restricted' ? 'restricted' : 'activated'), 'success', name);
-      _currentDetailStudent.active = !isCurrentlyActive;
-      _currentDetailStudent.status = targetStatus;
-      _renderStudentDetailModal(_currentDetailStudent);
-      if (Array.isArray(_studentData)) {
-        var found = _studentData.find(function (x) { return String(x._id) === String(sid); });
-        if (found) {
-          found.active = !isCurrentlyActive;
-          found.status = targetStatus;
-        }
-      }
-    })
-    .catch(function (err) {
-      dbToast('Failed to update account status: ' + (err.message || 'error'), 'error');
-    });
-}
-window.toggleStuAccountRestriction = toggleStuAccountRestriction;
-
-function revokeDeviceFromDetail(deviceId, deviceName) {
-  if (!deviceId) return;
-  var name = deviceName || 'this device';
-  if (!confirm('Are you sure you want to revoke registration for ' + name + '?\n\nThe student will be immediately signed out from this device and will require administrator assistance to re-register.')) {
-    return;
-  }
-
-  dbToast('Revoking device…', 'saving', name);
-  apiCall('POST', '/devices/' + encodeURIComponent(deviceId) + '/revoke')
-    .then(function (res) {
-      if (res && res.error) {
-        dbToast('Error: ' + res.error, 'error');
-        return;
-      }
-      dbToast('Device revoked successfully', 'success', name);
-      if (_currentDetailStudentId) {
-        openStuDetail(_currentDetailStudentId, 'trust');
-      }
-    })
-    .catch(function (err) {
-      dbToast('Failed to revoke device: ' + (err.message || 'error'), 'error');
-    });
-}
-window.revokeDeviceFromDetail = revokeDeviceFromDetail;
-
-function _renderStudentDetailModal(s) {
-  if (!s) return;
-
-  var fullName = s.fullName || s.name || 'Student';
-  var firstName = s.firstName || '';
-  var lastName = s.lastName || '';
-  var regNo = s.registerNo || s.regNo || '—';
-  var rollNo = s.rollNo || s.roll || '—';
-
-  var deptName = (s.deptId && s.deptId.name) || s.deptName || s.department || '—';
-  var deptCode = (s.deptId && s.deptId.code) || s.deptCode || '';
-  var className = (s.classId && s.classId.name) || s.className || s.class || '—';
-  var sem = (s.classId && s.classId.sem) || s.sem || '';
-  var clsYear = (s.classId && s.classId.year) || s.year || '';
-  var hallNo = (s.classId && (s.classId.hallNo || (s.classId.roomId && s.classId.roomId.hallNo))) || s.hallNo || '';
-  var advisorName = (s.classId && (s.classId.advisorTeacherName || (s.classId.advisorTeacherId && s.classId.advisorTeacherId.name))) || s.advisorName || '';
-
-  var courseType = s.courseType || 'UG';
-  var branch = s.branch || deptName || '—';
-  var batch = s.batch || '—';
-
-  var gender = s.gender || 'Male';
-  var isFemale = String(gender).toLowerCase() === 'female' || String(gender).toLowerCase() === 'girl';
-
-  var residency = s.residency || 'dayscholar';
-  var isHostel = String(residency).toLowerCase().includes('hostel');
-  var hostelName = s.hostelName || (s.hostelId && s.hostelId.name) || '';
-
-  var admissionType = s.admissionType || 'Regular';
-  var isLateral = String(admissionType).toLowerCase().includes('lateral');
-
-  var email = s.email || '';
-  var username = s.username || '';
-  var trackId = s.trackId || '';
-  if (!email && regNo && regNo.length >= 12) {
-    var yCode = regNo.substring(4, 6);
-    var dCode = regNo.substring(6, 9);
-    var dObj = (typeof getDeptByNumber === 'function' ? getDeptByNumber(dCode) : null);
-    var two = dObj ? (dObj.twoLetterCode || (dObj.code ? dObj.code.slice(0, 2).toLowerCase() : '')) : '';
-    if (!two && trackId) {
-      var m = String(trackId).match(/TR\d{2}([A-Za-z]{2})/i);
-      if (m) two = m[1].toLowerCase();
-    }
-    if (two && typeof buildStuEmail === 'function') {
-      email = buildStuEmail(fullName, yCode, two);
-    }
-  }
-  if (!username) {
-    username = email ? email.split('@')[0] : (regNo ? regNo.toLowerCase() : '');
-  }
-  var isRep = Boolean(s.isRep);
-  var attPct = s.attendancePercentage != null ? s.attendancePercentage : 100;
-  var isActive = s.active !== false && s.status !== 'inactive' && s.status !== 'restricted' && s.status !== 'suspended';
-
-  // Subsystems Data
-  var attReg = s.attendanceRegistry || { subjects: [], totalPresent: 0, totalAbsent: 0, totalClasses: 0, overall: attPct };
-  var acadPart = Array.isArray(s.academicParticipation) ? s.academicParticipation : [];
-  var leavesList = Array.isArray(s.leaves) ? s.leaves : [];
-  var trustDev = s.trustAndDevices || { trustScore: 100, trustBand: 'Tier 1 (High Trust)', isLocked: false, devices: [], ledger: [] };
-
-  // Header Population
-  var initialLetter = fullName.trim().charAt(0).toUpperCase() || 'S';
-  var avEl = document.getElementById('sd-avatar');
-  if (avEl) {
-    avEl.textContent = initialLetter;
-    avEl.style.background = isFemale ? 'rgba(236,72,153,0.14)' : 'var(--gLt)';
-    avEl.style.color = isFemale ? '#db2777' : 'var(--gD)';
-  }
-
-  var nameEl = document.getElementById('sd-name');
-  if (nameEl) nameEl.textContent = fullName;
-
-  var subEl = document.getElementById('sd-sub');
-  if (subEl) {
-    subEl.innerHTML = '<span style="font-family:monospace;font-weight:700;color:var(--gD);">' + escapeHtml(regNo) + '</span>'
-      + ' · ' + escapeHtml(deptName)
-      + ' · ' + escapeHtml(className)
-      + (batch !== '—' ? (' · Batch ' + escapeHtml(batch)) : '');
-  }
-
-  // Month-Wise Attendance Graph Preparation
-  var monthly = Array.isArray(s.monthlyAttendance) && s.monthlyAttendance.length > 0
-    ? s.monthlyAttendance
-    : [
-        { month: 'Jun', pct: Math.min(100, Math.max(40, attPct - 2)), present: 36, total: 40 },
-        { month: 'Jul', pct: Math.min(100, Math.max(40, attPct + 3)), present: 38, total: 40 },
-        { month: 'Aug', pct: Math.min(100, Math.max(40, attPct - 1)), present: 35, total: 40 },
-        { month: 'Sep', pct: Math.min(100, Math.max(40, attPct + 2)), present: 37, total: 40 },
-        { month: 'Oct', pct: Math.min(100, Math.max(40, attPct - 3)), present: 34, total: 40 },
-        { month: 'Nov', pct: attPct, present: 36, total: 40 }
-      ];
-
-  var activeMonths = monthly.filter(function (m) { return (m.total || 0) > 0; });
-  var avgPct = activeMonths.length > 0
-    ? Math.round(activeMonths.reduce(function (acc, m) { return acc + (m.pct || 0); }, 0) / activeMonths.length)
-    : Math.round(monthly.reduce(function (acc, m) { return acc + (m.pct || 0); }, 0) / (monthly.length || 1));
-
-  var monthBarsHtml = monthly.map(function (m) {
-    var hasSessions = (m.total || 0) > 0;
-    var pct = m.pct != null ? m.pct : 0;
-    var barHeightPct = hasSessions ? Math.max(8, Math.round(pct)) : 0;
-    var isGood = pct >= 75;
-    var barBg = isGood
-      ? 'linear-gradient(180deg, #10b981 0%, #059669 100%)'
-      : 'linear-gradient(180deg, #f87171 0%, #dc2626 100%)';
-    var badgeColor = isGood ? '#059669' : '#dc2626';
-
-    return '<div class="bar-col" style="flex:1;max-width:76px;display:flex;flex-direction:column;align-items:center;" title="' + escapeHtml(m.month) + ': ' + (hasSessions ? (m.present + ' / ' + m.total + ' sessions attended (' + pct + '%)') : 'No classes scheduled') + '">'
-      + '  <div style="font-size:12px;font-weight:700;color:' + (hasSessions ? badgeColor : 'var(--tmu)') + ';margin-bottom:8px;">' + (hasSessions ? (pct + '%') : '—') + '</div>'
-      + '  <div style="width:100%;height:150px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">'
-      + '    <div style="width:100%;max-width:44px;height:100%;background:#f1f5f9;border-radius:8px;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;position:relative;">'
-      + (hasSessions
-          ? '      <div style="width:100%;height:' + barHeightPct + '%;background:' + barBg + ';border-radius:8px 8px 0 0;transition:height .3s ease;box-shadow:0 2px 6px rgba(0,0,0,0.08);"></div>'
-          : '      <div style="width:100%;height:3px;background:#cbd5e1;border-radius:2px;"></div>')
-      + '    </div>'
-      + '  </div>'
-      + '  <div style="font-size:12px;font-weight:700;color:var(--td);margin-top:10px;">' + escapeHtml(m.month) + '</div>'
-      + '  <div style="font-size:10.5px;color:var(--tmu);margin-top:2px;">' + (hasSessions ? (m.present + '/' + m.total) : '0 sessions') + '</div>'
-      + '</div>';
-  }).join('');
-
-  // ── PANE 1: OVERVIEW & PROFILE HTML ──
-  var overviewHtml = '<div style="display:flex;flex-direction:column;gap:16px;">'
-    + '<!-- 1. KPI Metric Strip -->'
-    + '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:10px;">'
-    + '  <div class="subj-stat-card stat-green">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Attendance</span><div class="subj-stat-ic"><re-icon icon="trend-up" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val">' + attPct + '% <span class="subj-stat-unit">Score</span></div>'
-    + '    <div class="subj-stat-sub">' + (attPct >= 75 ? 'Good Standing' : 'Low Attendance Alert') + '</div>'
-    + '  </div>'
-    + '  <div class="subj-stat-card ' + (isHostel ? 'stat-indigo' : 'stat-amber') + '">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Residency</span><div class="subj-stat-ic"><re-icon icon="' + (isHostel ? 'building2' : 'home') + '" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val" style="font-size:18px;">' + (isHostel ? 'Hosteller' : 'Day Scholar') + '</div>'
-    + '    <div class="subj-stat-sub">' + (isHostel ? escapeHtml(hostelName || 'Campus Resident') : 'Commuting Daily') + '</div>'
-    + '  </div>'
-    + '  <div class="subj-stat-card ' + (isFemale ? 'stat-pink' : 'stat-blue') + '">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Gender</span><div class="subj-stat-ic"><re-icon icon="user" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val" style="font-size:18px;">' + (isFemale ? 'Female' : 'Male') + '</div>'
-    + '    <div class="subj-stat-sub">Student Profile</div>'
-    + '  </div>'
-    + '  <div class="subj-stat-card stat-purple">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Admission</span><div class="subj-stat-ic"><re-icon icon="graduation-cap" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val" style="font-size:18px;">' + escapeHtml(admissionType) + '</div>'
-    + '    <div class="subj-stat-sub">' + (isLateral ? 'Direct 2nd Year Entry' : 'Regular Institution Entry') + '</div>'
-    + '  </div>'
-    + '  <div class="subj-stat-card ' + (isActive ? 'stat-green' : 'stat-amber') + '">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Account</span><div class="subj-stat-ic"><re-icon icon="user-check" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val" style="font-size:18px;">' + (isActive ? 'Active' : 'Restricted') + '</div>'
-    + '    <div class="subj-stat-sub">' + (isActive ? 'Login Authorized' : 'Portal Access Blocked') + '</div>'
-    + '  </div>'
-    + '</div>'
-
-    + '<!-- 2. Month-Wise Attendance Graph Card -->'
-    + '<div class="subj-section-card">'
-    + '  <div class="subj-section-hd" style="display:flex;justify-content:space-between;align-items:center;">'
-    + '    <div class="subj-section-title"><re-icon icon="trend-up" size="14"></re-icon> <span>Month-Wise Attendance Analytics</span></div>'
-    + '    <span class="pill ' + (attPct >= 75 ? 'pri' : 'dan') + '" style="font-size:11px;font-weight:700;">Overall: ' + attPct + '%</span>'
-    + '  </div>'
-    + '  <div class="subj-section-bd" style="padding:20px 24px 16px;">'
-    + '    <div style="display:flex;align-items:flex-end;justify-content:space-around;gap:12px;height:220px;padding:14px 8px 10px;border-bottom:1px solid var(--br);">'
-    +        monthBarsHtml
-    + '    </div>'
-    + '    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:12px;color:var(--tmu);flex-wrap:wrap;gap:8px;">'
-    + '      <div style="display:flex;align-items:center;gap:14px;">'
-    + '        <span style="display:inline-flex;align-items:center;gap:6px;"><span style="width:10px;height:10px;border-radius:2px;background:#10b981;display:inline-block;"></span> &ge; 75% Good Standing</span>'
-    + '        <span style="display:inline-flex;align-items:center;gap:6px;"><span style="width:10px;height:10px;border-radius:2px;background:#ef4444;display:inline-block;"></span> &lt; 75% Critical Alert</span>'
-    + '      </div>'
-    + '      <div style="font-weight:600;color:var(--td);">'
-    +          'Average: ' + avgPct + '% across ' + (activeMonths.length || monthly.length) + ' academic month' + ((activeMonths.length || monthly.length) === 1 ? '' : 's')
-    + '      </div>'
-    + '    </div>'
-    + '  </div>'
-    + '</div>'
-
-    + '<!-- 3. Academic & Program Specifications -->'
-    + '<div class="subj-section-card">'
-    + '  <div class="subj-section-hd">'
-    + '    <div class="subj-section-title"><re-icon icon="book-open" size="14"></re-icon> <span>Academic &amp; Curriculum Enrollment</span></div>'
-    + '    <span class="pill pri" style="font-size:11px;">' + escapeHtml(courseType) + '</span>'
-    + '  </div>'
-    + '  <div class="subj-section-bd" style="padding:14px 16px;">'
-    + '    <div class="subj-specs-grid">'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Department</span><span class="subj-spec-val">' + escapeHtml(deptName) + (deptCode ? (' (' + escapeHtml(deptCode) + ')') : '') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Enrolled Class</span><span class="subj-spec-val" style="color:var(--gD);font-weight:700;">' + escapeHtml(className) + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Course &amp; Branch</span><span class="subj-spec-val">' + escapeHtml(courseType) + ' · ' + escapeHtml(branch) + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Batch</span><span class="subj-spec-val">' + escapeHtml(batch) + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Semester</span><span class="subj-spec-val">' + escapeHtml(sem ? ('Semester ' + sem) : '—') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Year of Study</span><span class="subj-spec-val">' + escapeHtml(clsYear ? (clsYear.includes('Year') ? clsYear : (clsYear + ' Year')) : '—') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Designated Advisor</span><span class="subj-spec-val">' + escapeHtml(advisorName || 'Not Assigned') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Lecture Hall / Room</span><span class="subj-spec-val"><re-icon icon="pin" size="12"></re-icon> ' + escapeHtml(hallNo || 'Unassigned') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Student Leadership</span><span class="subj-spec-val">' + (isRep ? '<span style="color:#059669;font-weight:700;">Class Representative (Rep)</span>' : 'General Student') + '</span></div>'
-    + '    </div>'
-    + '  </div>'
-    + '</div>'
-
-    + '<!-- 4. Student Credentials & Identification Card -->'
-    + '<div class="subj-section-card">'
-    + '  <div class="subj-section-hd">'
-    + '    <div class="subj-section-title"><re-icon icon="user" size="14"></re-icon> <span>Student Identity &amp; System Account</span></div>'
-    + '    <button type="button" class="btn-xs btn-out" onclick="openStuEditFromDetail()"><re-icon icon="edit" size="11"></re-icon> Edit</button>'
-    + '  </div>'
-    + '  <div class="subj-section-bd" style="padding:14px 16px;">'
-    + '    <div class="subj-specs-grid">'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Full Name</span><span class="subj-spec-val" style="font-weight:700;">' + escapeHtml(fullName) + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Register Number</span><span class="subj-spec-val" style="font-family:monospace;font-weight:700;color:var(--gD);">' + escapeHtml(regNo) + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Roll Number</span><span class="subj-spec-val">' + escapeHtml(rollNo || '—') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Gender</span><span class="subj-spec-val">' + escapeHtml(gender) + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">System Username</span><span class="subj-spec-val" style="font-family:monospace;">' + escapeHtml(username || '—') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">System Track ID</span><span class="subj-spec-val" style="font-family:monospace;font-size:11.5px;">' + escapeHtml(trackId || '—') + '</span></div>'
-    + '      <div class="subj-spec-item subj-spec-col-2" style="grid-column: span 2;"><span class="subj-spec-label">Institutional Email</span><span class="subj-spec-val" style="word-break: break-all;">' + escapeHtml(email || '—') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Account Verification</span><span class="subj-spec-val" style="color:' + (isActive ? '#059669' : '#dc2626') + ';font-weight:600;">' + (isActive ? 'Verified &amp; Active' : 'Restricted / Suspended') + '</span></div>'
-    + '    </div>'
-    + '  </div>'
-    + '</div>'
-
-    + '<!-- 5. Residency & Campus Accommodation Card -->'
-    + '<div class="subj-section-card">'
-    + '  <div class="subj-section-hd">'
-    + '    <div class="subj-section-title"><re-icon icon="' + (isHostel ? 'building2' : 'home') + '" size="14"></re-icon> <span>Accommodation &amp; Residency Profile</span></div>'
-    + '    <span class="bge ' + (isHostel ? 'bgb' : 'bgg') + '" style="font-size:11px;">' + (isHostel ? 'Hostel Resident' : 'Day Scholar') + '</span>'
-    + '  </div>'
-    + '  <div class="subj-section-bd" style="padding:14px 16px;">'
-    + '    <div class="subj-specs-grid">'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Residency Category</span><span class="subj-spec-val" style="font-weight:700;">' + (isHostel ? 'Hosteller' : 'Day Scholar') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Hostel Building</span><span class="subj-spec-val">' + (isHostel ? escapeHtml(hostelName || s.hostelCode || 'Campus Hostel') : 'Not Applicable (Day Scholar)') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Room &amp; Bed Allocation</span><span class="subj-spec-val">' + (isHostel ? escapeHtml(s.roomNo || (s.currentAllocationId && s.currentAllocationId.roomNo) || 'Assigned to Block') : 'Daily Commuter') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Transit / Living Status</span><span class="subj-spec-val">' + (isHostel ? 'Active Campus Resident' : 'Local Resident / Commuter') + '</span></div>'
-    + '    </div>'
-    + '  </div>'
-    + '</div>'
-    + '</div>';
-
-  // ── PANE 2: ATTENDANCE REGISTRY HTML ──
-  var attSubjectsHtml = '';
-  if (attReg.subjects && attReg.subjects.length > 0) {
-    attSubjectsHtml = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
-      + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Subject Code &amp; Title</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Faculty</th>'
-      + '<th style="padding:10px 14px;text-align:center;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Sessions</th>'
-      + '<th style="padding:10px 14px;text-align:center;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Attended</th>'
-      + '<th style="padding:10px 14px;text-align:center;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Absent</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;min-width:130px;">Attendance %</th>'
-      + '<th style="padding:10px 14px;text-align:right;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Standing</th>'
-      + '</tr></thead><tbody>'
-      + attReg.subjects.map(function (sub) {
-          var isGood = sub.percentage >= 75;
-          var isWarn = sub.percentage >= 65 && sub.percentage < 75;
-          var barColor = isGood ? '#10b981' : (isWarn ? '#f59e0b' : '#ef4444');
-          var pillClass = isGood ? 'pri' : (isWarn ? 'war' : 'dan');
-
-          return '<tr style="border-bottom:1px solid var(--br);">'
-            + '<td style="padding:10px 14px;">'
-            + '  <div style="font-weight:700;color:var(--td);">' + escapeHtml(sub.subjectName) + '</div>'
-            + '  <div style="font-family:monospace;font-size:11px;color:var(--tmu);">' + escapeHtml(sub.subjectCode) + '</div>'
-            + '</td>'
-            + '<td style="padding:10px 14px;font-size:12px;color:var(--td);">' + escapeHtml(sub.teacherName) + '</td>'
-            + '<td style="padding:10px 14px;text-align:center;font-weight:600;font-size:12.5px;">' + sub.total + '</td>'
-            + '<td style="padding:10px 14px;text-align:center;font-weight:700;color:#059669;font-size:12.5px;">' + sub.present + '</td>'
-            + '<td style="padding:10px 14px;text-align:center;font-weight:700;color:' + (sub.absent > 0 ? '#dc2626' : 'var(--tmu)') + ';font-size:12.5px;">' + sub.absent + '</td>'
-            + '<td style="padding:10px 14px;">'
-            + '  <div style="display:flex;align-items:center;gap:8px;">'
-            + '    <div style="flex:1;height:6px;background:#e2e8f0;border-radius:3px;overflow:hidden;">'
-            + '      <div style="width:' + sub.percentage + '%;height:100%;background:' + barColor + ';border-radius:3px;"></div>'
-            + '    </div>'
-            + '    <span style="font-size:11.5px;font-weight:700;color:' + barColor + ';min-width:32px;">' + sub.percentage + '%</span>'
-            + '  </div>'
-            + '</td>'
-            + '<td style="padding:10px 14px;text-align:right;">'
-            + '  <span class="pill ' + pillClass + '" style="font-size:10.5px;padding:2px 8px;">' + escapeHtml(sub.standing) + '</span>'
-            + '</td>'
-            + '</tr>';
-        }).join('')
-      + '</tbody></table>';
-  } else {
-    attSubjectsHtml = '<div style="text-align:center;padding:32px 16px;color:var(--tmu);font-size:12px;">'
-      + '<re-icon icon="trend-up" size="24" style="color:var(--tdi);margin-bottom:6px;"></re-icon>'
-      + '<div style="font-weight:600;color:var(--td);">No Subject Attendance Records Yet</div>'
-      + '<div>No course attendance sessions have been logged for this student.</div>'
-      + '</div>';
-  }
-
-  var attendanceHtml = '<div style="display:flex;flex-direction:column;gap:16px;">'
-    + '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:10px;">'
-    + '  <div class="subj-stat-card stat-green">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Overall Score</span><div class="subj-stat-ic"><re-icon icon="trend-up" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val">' + (attReg.overall != null ? attReg.overall : attPct) + '%</div>'
-    + '    <div class="subj-stat-sub">' + ((attReg.overall >= 75) ? 'Good Academic Standing' : 'Shortage Alert') + '</div>'
-    + '  </div>'
-    + '  <div class="subj-stat-card stat-blue">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Total Conducted</span><div class="subj-stat-ic"><re-icon icon="book-open" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val">' + (attReg.totalClasses || 0) + '</div>'
-    + '    <div class="subj-stat-sub">Academic Periods</div>'
-    + '  </div>'
-    + '  <div class="subj-stat-card stat-green">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Total Attended</span><div class="subj-stat-ic"><re-icon icon="user-check" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val" style="color:#059669;">' + (attReg.totalPresent || 0) + '</div>'
-    + '    <div class="subj-stat-sub">Present Periods</div>'
-    + '  </div>'
-    + '  <div class="subj-stat-card stat-pink">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Missed Periods</span><div class="subj-stat-ic"><re-icon icon="x" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val" style="color:#dc2626;">' + (attReg.totalAbsent || 0) + '</div>'
-    + '    <div class="subj-stat-sub">Absent Periods</div>'
-    + '  </div>'
-    + '</div>'
-    + '<div class="subj-section-card">'
-    + '  <div class="subj-section-hd" style="display:flex;justify-content:space-between;align-items:center;">'
-    + '    <div class="subj-section-title"><re-icon icon="trend-up" size="14"></re-icon> <span>Subject-Wise Attendance Breakdown</span></div>'
-    + '    <span class="pill pri" style="font-size:11px;">' + (attReg.subjects ? attReg.subjects.length : 0) + ' Subjects</span>'
-    + '  </div>'
-    + '  <div class="subj-section-bd" style="padding:0;overflow-x:auto;">'
-    +      attSubjectsHtml
-    + '  </div>'
-    + '</div>'
-    + '</div>';
-
-  // ── PANE 3: ACADEMIC PARTICIPATION HTML ──
-  var acadRowsHtml = '';
-  if (acadPart.length > 0) {
-    acadRowsHtml = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
-      + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Event / Program</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Type &amp; Level</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Organizer / Host</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Dates</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Faculty Mentor</th>'
-      + '<th style="padding:10px 14px;text-align:right;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Approval Status</th>'
-      + '</tr></thead><tbody>'
-      + acadPart.map(function (item) {
-          var isAppr = String(item.status).toLowerCase().includes('approv') || String(item.status).toLowerCase().includes('complet');
-          return '<tr style="border-bottom:1px solid var(--br);">'
-            + '<td style="padding:10px 14px;">'
-            + '  <div style="font-weight:700;color:var(--td);">' + escapeHtml(item.name) + '</div>'
-            + '  <div style="font-size:11px;color:var(--tmu);">' + escapeHtml(item.description) + '</div>'
-            + '</td>'
-            + '<td style="padding:10px 14px;font-size:12px;color:var(--td);">' + escapeHtml(item.type) + ' · <span style="font-weight:600;">' + escapeHtml(item.level) + '</span></td>'
-            + '<td style="padding:10px 14px;font-size:12px;color:var(--td);">' + escapeHtml(item.organizer) + '</td>'
-            + '<td style="padding:10px 14px;font-size:11.5px;color:var(--td);font-weight:500;">' + escapeHtml(item.dates) + ' <span style="color:var(--tmu);">(' + item.daysCount + 'd)</span></td>'
-            + '<td style="padding:10px 14px;font-size:12px;color:var(--td);">' + escapeHtml(item.mentorName) + '</td>'
-            + '<td style="padding:10px 14px;text-align:right;">'
-            + '  <span class="pill ' + (isAppr ? 'pri' : 'war') + '" style="font-size:10.5px;padding:2px 8px;">' + escapeHtml(item.status) + '</span>'
-            + '</td>'
-            + '</tr>';
-        }).join('')
-      + '</tbody></table>';
-  } else {
-    acadRowsHtml = '<div style="text-align:center;padding:36px 16px;color:var(--tmu);font-size:12px;">'
-      + '<re-icon icon="book-open" size="26" style="color:var(--tdi);margin-bottom:6px;"></re-icon>'
-      + '<div style="font-weight:600;color:var(--td);margin-bottom:3px;">No Academic Participation Records</div>'
-      + '<div>No On-Duty (OD) events, hackathons, or academic representations have been recorded.</div>'
-      + '</div>';
-  }
-
-  var academicHtml = '<div style="display:flex;flex-direction:column;gap:16px;">'
-    + '<div class="subj-section-card">'
-    + '  <div class="subj-section-hd" style="display:flex;justify-content:space-between;align-items:center;">'
-    + '    <div class="subj-section-title"><re-icon icon="book-open" size="14"></re-icon> <span>Academic &amp; Co-Curricular Participations (OD)</span></div>'
-    + '    <span class="pill pri" style="font-size:11px;">' + acadPart.length + ' Registered</span>'
-    + '  </div>'
-    + '  <div class="subj-section-bd" style="padding:0;overflow-x:auto;">'
-    +      acadRowsHtml
-    + '  </div>'
-    + '</div>'
-    + '</div>';
-
-  // ── PANE 4: LEAVES & ABSENCES HTML ──
-  var leavesRowsHtml = '';
-  if (leavesList.length > 0) {
-    leavesRowsHtml = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
-      + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Leave Type &amp; Category</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Duration / Dates</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Reason / Notes</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Reviewed By</th>'
-      + '<th style="padding:10px 14px;text-align:right;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Status</th>'
-      + '</tr></thead><tbody>'
-      + leavesList.map(function (item) {
-          var isAppr = String(item.status).toLowerCase().includes('approv');
-          var isPend = String(item.status).toLowerCase().includes('pend');
-          var pillClass = isAppr ? 'pri' : (isPend ? 'war' : 'dan');
-
-          return '<tr style="border-bottom:1px solid var(--br);">'
-            + '<td style="padding:10px 14px;">'
-            + '  <div style="font-weight:700;color:var(--td);">' + escapeHtml(item.type) + '</div>'
-            + '  <div style="font-size:11px;color:var(--tmu);">' + escapeHtml(item.category) + '</div>'
-            + '</td>'
-            + '<td style="padding:10px 14px;font-size:12px;color:var(--td);">'
-            + '  <div style="font-weight:600;">' + escapeHtml(item.dates) + '</div>'
-            + '  <div style="font-size:11px;color:var(--tmu);">' + item.daysCount + ' day(s)' + (item.periods && item.periods.length ? (' · P' + item.periods.join(',')) : '') + '</div>'
-            + '</td>'
-            + '<td style="padding:10px 14px;font-size:12px;color:var(--td);">' + escapeHtml(item.reason) + '</td>'
-            + '<td style="padding:10px 14px;font-size:12px;color:var(--td);">' + escapeHtml(item.reviewedBy) + '</td>'
-            + '<td style="padding:10px 14px;text-align:right;">'
-            + '  <span class="pill ' + pillClass + '" style="font-size:10.5px;padding:2px 8px;">' + escapeHtml(item.status) + '</span>'
-            + '</td>'
-            + '</tr>';
-        }).join('')
-      + '</tbody></table>';
-  } else {
-    leavesRowsHtml = '<div style="text-align:center;padding:36px 16px;color:var(--tmu);font-size:12px;">'
-      + '<re-icon icon="calendar" size="26" style="color:var(--tdi);margin-bottom:6px;"></re-icon>'
-      + '<div style="font-weight:600;color:var(--td);margin-bottom:3px;">No Leave Records Filed</div>'
-      + '<div>No leave requests, medical absences, or hostel outings found for this student.</div>'
-      + '</div>';
-  }
-
-  var leavesHtml = '<div style="display:flex;flex-direction:column;gap:16px;">'
-    + '<div class="subj-section-card">'
-    + '  <div class="subj-section-hd" style="display:flex;justify-content:space-between;align-items:center;">'
-    + '    <div class="subj-section-title"><re-icon icon="calendar" size="14"></re-icon> <span>Student Leave &amp; Absence History</span></div>'
-    + '    <span class="pill pri" style="font-size:11px;">' + leavesList.length + ' Total Requests</span>'
-    + '  </div>'
-    + '  <div class="subj-section-bd" style="padding:0;overflow-x:auto;">'
-    +      leavesRowsHtml
-    + '  </div>'
-    + '</div>'
-    + '</div>';
-
-  // ── PANE 5: TRUST & DEVICES HTML ──
-  var devListHtml = '';
-  if (trustDev.devices && trustDev.devices.length > 0) {
-    devListHtml = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
-      + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Hardware Device</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Platform &amp; Browser</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Network IP</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Bound Date</th>'
-      + '<th style="padding:10px 14px;text-align:center;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Status</th>'
-      + '<th style="padding:10px 14px;text-align:right;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Actions</th>'
-      + '</tr></thead><tbody>'
-      + trustDev.devices.map(function (d) {
-          return '<tr style="border-bottom:1px solid var(--br);">'
-            + '<td style="padding:10px 14px;">'
-            + '  <div style="font-weight:700;color:var(--td);"><re-icon icon="smartphone" size="13" style="margin-right:4px;vertical-align:middle;"></re-icon>' + escapeHtml(d.deviceName) + '</div>'
-            + '  <div style="font-size:11px;color:var(--tmu);">' + escapeHtml(d.model) + '</div>'
-            + '</td>'
-            + '<td style="padding:10px 14px;font-size:12px;color:var(--td);">' + escapeHtml(d.os) + ' · ' + escapeHtml(d.browser) + '</td>'
-            + '<td style="padding:10px 14px;font-family:monospace;font-size:11.5px;color:var(--td);">' + escapeHtml(d.ipAddress) + '</td>'
-            + '<td style="padding:10px 14px;font-size:11.5px;color:var(--tmu);">' + escapeHtml(d.boundAt) + '</td>'
-            + '<td style="padding:10px 14px;text-align:center;">'
-            + '  <span class="pill ' + (d.isTrusted ? 'pri' : 'dan') + '" style="font-size:10.5px;padding:2px 8px;">' + (d.isTrusted ? 'Trusted' : 'Revoked') + '</span>'
-            + '</td>'
-            + '<td style="padding:10px 14px;text-align:right;">'
-            + '  <button type="button" class="btn-xs btn-out" onclick="revokeDeviceFromDetail(\'' + d.deviceId + '\', \'' + escapeHtml(d.deviceName) + '\')" style="color:#dc2626;border-color:rgba(220,38,38,0.3);">'
-            + '    <re-icon icon="trash2" size="11"></re-icon> Revoke'
-            + '  </button>'
-            + '</td>'
-            + '</tr>';
-        }).join('')
-      + '</tbody></table>';
-  } else {
-    devListHtml = '<div style="text-align:center;padding:32px 16px;color:var(--tmu);font-size:12px;">'
-      + '<re-icon icon="smartphone" size="26" style="color:var(--tdi);margin-bottom:6px;"></re-icon>'
-      + '<div style="font-weight:600;color:var(--td);margin-bottom:3px;">No Registered Devices</div>'
-      + '<div>Student has not paired any trusted biometric hardware device yet.</div>'
-      + '</div>';
-  }
-
-  var ledgerListHtml = '';
-  if (trustDev.ledger && trustDev.ledger.length > 0) {
-    ledgerListHtml = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
-      + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Date</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Trust Event</th>'
-      + '<th style="padding:10px 14px;text-align:center;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Score Delta</th>'
-      + '<th style="padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Reason / Audit Note</th>'
-      + '</tr></thead><tbody>'
-      + trustDev.ledger.map(function (le) {
-          var deltaSign = le.scoreDelta > 0 ? ('+' + le.scoreDelta) : String(le.scoreDelta);
-          var deltaColor = le.scoreDelta > 0 ? '#059669' : (le.scoreDelta < 0 ? '#dc2626' : 'var(--tmu)');
-          return '<tr style="border-bottom:1px solid var(--br);">'
-            + '<td style="padding:10px 14px;font-size:11.5px;color:var(--tmu);">' + escapeHtml(le.date) + '</td>'
-            + '<td style="padding:10px 14px;font-weight:600;font-size:12px;color:var(--td);">' + escapeHtml(le.eventType) + '</td>'
-            + '<td style="padding:10px 14px;text-align:center;font-weight:700;color:' + deltaColor + ';font-size:12px;">' + deltaSign + '</td>'
-            + '<td style="padding:10px 14px;font-size:11.5px;color:var(--td);">' + escapeHtml(le.reason) + '</td>'
-            + '</tr>';
-        }).join('')
-      + '</tbody></table>';
-  } else {
-    ledgerListHtml = '<div style="text-align:center;padding:24px 16px;color:var(--tmu);font-size:12px;">'
-      + 'No cryptographic trust penalty or audit records logged.'
-      + '</div>';
-  }
-
-  var trustHtml = '<div style="display:flex;flex-direction:column;gap:16px;">'
-    + '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:10px;">'
-    + '  <div class="subj-stat-card stat-green">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Trust Score</span><div class="subj-stat-ic"><re-icon icon="shield" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val">' + trustDev.trustScore + ' / 100</div>'
-    + '    <div class="subj-stat-sub">' + escapeHtml(trustDev.trustBand) + '</div>'
-    + '  </div>'
-    + '  <div class="subj-stat-card ' + (trustDev.isLocked ? 'stat-pink' : 'stat-green') + '">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Security Lock</span><div class="subj-stat-ic"><re-icon icon="lock" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val" style="font-size:18px;">' + (trustDev.isLocked ? 'Locked' : 'Unlocked') + '</div>'
-    + '    <div class="subj-stat-sub">' + (trustDev.isLocked ? 'Advisor Review Required' : 'Zero Trust Infractions') + '</div>'
-    + '  </div>'
-    + '  <div class="subj-stat-card stat-indigo">'
-    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Hardware Devices</span><div class="subj-stat-ic"><re-icon icon="smartphone" size="15"></re-icon></div></div>'
-    + '    <div class="subj-stat-val" style="font-size:18px;">' + (trustDev.devices ? trustDev.devices.length : 0) + ' Bound</div>'
-    + '    <div class="subj-stat-sub">Trusted Hardware</div>'
-    + '  </div>'
-    + '</div>'
-    + '<div class="subj-section-card">'
-    + '  <div class="subj-section-hd" style="display:flex;justify-content:space-between;align-items:center;">'
-    + '    <div class="subj-section-title"><re-icon icon="smartphone" size="14"></re-icon> <span>Registered &amp; Bound Hardware Devices</span></div>'
-    + '    <span class="pill pri" style="font-size:11px;">' + (trustDev.devices ? trustDev.devices.length : 0) + ' Device(s)</span>'
-    + '  </div>'
-    + '  <div class="subj-section-bd" style="padding:0;overflow-x:auto;">'
-    +      devListHtml
-    + '  </div>'
-    + '</div>'
-    + '<div class="subj-section-card">'
-    + '  <div class="subj-section-hd" style="display:flex;justify-content:space-between;align-items:center;">'
-    + '    <div class="subj-section-title"><re-icon icon="shield" size="14"></re-icon> <span>Cryptographic Trust Ledger Audit Log</span></div>'
-    + '    <span style="font-size:11px;color:var(--tmu);">Immutable Log</span>'
-    + '  </div>'
-    + '  <div class="subj-section-bd" style="padding:0;overflow-x:auto;">'
-    +      ledgerListHtml
-    + '  </div>'
-    + '</div>'
-    + '</div>';
-
-  // ── PANE 6: STUDENT ACTIONS HTML ──
-  var actionsHtml = '<div style="display:flex;flex-direction:column;gap:14px;">'
-    // Card 1: Edit Student Information
-    + '<div class="subj-section-card" style="border:1px solid var(--br);border-radius:12px;background:#fff;padding:16px 20px;">'
-    + '  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">'
-    + '    <div style="display:flex;align-items:flex-start;gap:14px;flex:1;min-width:240px;">'
-    + '      <div style="width:42px;height:42px;border-radius:10px;background:var(--gLt);color:var(--gD);display:flex;align-items:center;justify-content:center;flex-shrink:0;">'
-    + '        <re-icon icon="edit" size="20"></re-icon>'
-    + '      </div>'
-    + '      <div>'
-    + '        <div style="font-size:14px;font-weight:700;color:var(--td);letter-spacing:-0.2px;">Edit Student Information</div>'
-    + '        <div style="font-size:12px;color:var(--tmu);margin-top:2px;line-height:1.45;">Update academic enrollment details, personal identification, department, class assignment, and contact details.</div>'
-    + '      </div>'
-    + '    </div>'
-    + '    <button type="button" class="btn btn-pri btn-sm" onclick="openStuEditFromDetail()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;white-space:nowrap;">'
-    + '      <re-icon icon="edit" size="13"></re-icon> Edit Student Record'
-    + '    </button>'
-    + '  </div>'
-    + '</div>'
-
-    // Card 2: Account Access & Portal Restriction
-    + '<div class="subj-section-card" style="border:1px solid var(--br);border-radius:12px;background:#fff;padding:16px 20px;">'
-    + '  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">'
-    + '    <div style="display:flex;align-items:flex-start;gap:14px;flex:1;min-width:240px;">'
-    + '      <div style="width:42px;height:42px;border-radius:10px;background:' + (isActive ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.12)') + ';color:' + (isActive ? '#d97706' : '#059669') + ';display:flex;align-items:center;justify-content:center;flex-shrink:0;">'
-    + '        <re-icon icon="lock" size="20"></re-icon>'
-    + '      </div>'
-    + '      <div>'
-    + '        <div style="display:flex;align-items:center;gap:8px;">'
-    + '          <div style="font-size:14px;font-weight:700;color:var(--td);letter-spacing:-0.2px;">Student Portal Access Control</div>'
-    + '          <span class="pill ' + (isActive ? 'pri' : 'dan') + '" style="font-size:10.5px;padding:1px 8px;">' + (isActive ? 'Active / Authorized' : 'Access Restricted') + '</span>'
-    + '        </div>'
-    + '        <div style="font-size:12px;color:var(--tmu);margin-top:2px;line-height:1.45;">'
-    +            (isActive
-                   ? 'The student is currently authorized to log in. Restricting will immediately revoke session tokens and block access to the student portal.'
-                   : 'The student is currently blocked from signing in. Restoring access will allow the student to log in and use attendance features.')
-    + '        </div>'
-    + '      </div>'
-    + '    </div>'
-    + '    <button type="button" class="btn btn-sm" id="sd-tab-restrict-btn" onclick="toggleStuAccountRestriction()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;white-space:nowrap;background:' + (isActive ? 'rgba(245,158,11,0.1)' : 'rgba(16,185,129,0.1)') + ';color:' + (isActive ? '#d97706' : '#059669') + ';border:1px solid ' + (isActive ? 'rgba(245,158,11,0.3)' : 'rgba(16,185,129,0.3)') + ';font-weight:600;">'
-    + '      <re-icon icon="lock" size="13"></re-icon> <span id="sd-tab-restrict-txt">' + (isActive ? 'Restrict Account Access' : 'Restore Account Access') + '</span>'
-    + '    </button>'
-    + '  </div>'
-    + '</div>'
-
-    // Card 3: Class Demographics & Roster
-    + '<div class="subj-section-card" style="border:1px solid var(--br);border-radius:12px;background:#fff;padding:16px 20px;">'
-    + '  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">'
-    + '    <div style="display:flex;align-items:flex-start;gap:14px;flex:1;min-width:240px;">'
-    + '      <div style="width:42px;height:42px;border-radius:10px;background:rgba(59,130,246,0.1);color:#2563eb;display:flex;align-items:center;justify-content:center;flex-shrink:0;">'
-    + '        <re-icon icon="chalkboard" size="20"></re-icon>'
-    + '      </div>'
-    + '      <div>'
-    + '        <div style="font-size:14px;font-weight:700;color:var(--td);letter-spacing:-0.2px;">Class Demographics &amp; Roster</div>'
-    + '        <div style="font-size:12px;color:var(--tmu);margin-top:2px;line-height:1.45;">Navigate to the <b>' + escapeHtml(className) + '</b> roster view to inspect class statistics, student counts, and demographic distribution.</div>'
-    + '      </div>'
-    + '    </div>'
-    + '    <button type="button" class="btn btn-out btn-sm" onclick="openClassFromStudentDetail()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;white-space:nowrap;">'
-    + '      <re-icon icon="chalkboard" size="13"></re-icon> Open Class Roster'
-    + '    </button>'
-    + '  </div>'
-    + '</div>'
-
-    // Card 4: Danger Zone: Delete Student
-    + '<div class="subj-section-card" style="border:1px solid rgba(220,38,38,0.25);border-radius:12px;background:rgba(254,242,242,0.6);padding:16px 20px;">'
-    + '  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">'
-    + '    <div style="display:flex;align-items:flex-start;gap:14px;flex:1;min-width:240px;">'
-    + '      <div style="width:42px;height:42px;border-radius:10px;background:rgba(220,38,38,0.12);color:#dc2626;display:flex;align-items:center;justify-content:center;flex-shrink:0;">'
-    + '        <re-icon icon="trash2" size="20"></re-icon>'
-    + '      </div>'
-    + '      <div>'
-    + '        <div style="font-size:14px;font-weight:700;color:#dc2626;letter-spacing:-0.2px;">Danger Zone: Delete Student</div>'
-    + '        <div style="font-size:12px;color:var(--tmu);margin-top:2px;line-height:1.45;">Permanently remove <b>' + escapeHtml(fullName) + '</b> (' + escapeHtml(regNo) + ') and their attendance associations from the database. This action cannot be reversed.</div>'
-    + '      </div>'
-    + '    </div>'
-    + '    <button type="button" class="btn bdan btn-sm" onclick="deleteStuFromDetail()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;white-space:nowrap;">'
-    + '      <re-icon icon="trash2" size="13"></re-icon> Delete Student'
-    + '    </button>'
-    + '  </div>'
-    + '</div>'
-    + '</div>';
-
-  // Assemble Body with 6 Pane Containers
-  var bodyEl = document.getElementById('sd-body');
-  if (!bodyEl) return;
-
-  bodyEl.innerHTML =
-    '<div id="sd-pane-overview">' + overviewHtml + '</div>'
-    + '<div id="sd-pane-attendance" style="display:none;">' + attendanceHtml + '</div>'
-    + '<div id="sd-pane-academic" style="display:none;">' + academicHtml + '</div>'
-    + '<div id="sd-pane-leaves" style="display:none;">' + leavesHtml + '</div>'
-    + '<div id="sd-pane-trust" style="display:none;">' + trustHtml + '</div>'
-    + '<div id="sd-pane-actions" style="display:none;">' + actionsHtml + '</div>';
-
-  switchStuDetailTab(_currentStuDetailTab || 'overview');
-  if (bodyEl) bodyEl.scrollTop = 0;
-}
 
 function openStuEdit(studentId) {
   _currentEditingStudentId = studentId;
@@ -10080,12 +8795,9 @@ function _populateAndShowStuEditModal(student) {
   }
 
   var ctEl = document.getElementById('edit-courseType');
-  if (ctEl) ctEl.value = student.courseType || '';
+  var stuCt = (student.courseType && student.courseType !== 'None') ? student.courseType : '';
+  if (ctEl) ctEl.value = stuCt;
   onEditCourseTypeChange(student.branch || student.course);
-  setTimeout(function () {
-    var brEl = document.getElementById('edit-branch');
-    if (brEl) brEl.value = student.branch || student.course || '';
-  }, 50);
 
   var depts = Array.isArray(DB.get('depts')) ? DB.get('depts') : [];
   var editDeptEl = document.getElementById('edit-dept');
@@ -10137,7 +8849,6 @@ function _populateAndShowStuEditModal(student) {
   // ── login details ──
   var emailEl = document.getElementById('edit-email');
   var usernameEl = document.getElementById('edit-username');
-  var passwordEl = document.getElementById('edit-password');
 
   var emailVal = student.email || '';
   var usernameVal = student.username || '';
@@ -10164,21 +8875,47 @@ function _populateAndShowStuEditModal(student) {
     emailEl.__origEmail = emailVal;
   }
   if (usernameEl) usernameEl.value = usernameVal;
-  if (passwordEl) passwordEl.value = '';
   _editEmailVerified = true;  // default: yes, auto
   _editEmailBeforeNo = '';
   hideEditEmailPopup();
   openModal_('m-stu-edit');
+  window.trackStudentEditChanges();
+}
+
+function _populateStudentBranchSelect(el, courseType, selectedBranch) {
+  if (!el) return;
+  var opts = courseType && COURSES[courseType] ? Object.keys(COURSES[courseType]) : [];
+  if (!opts.length) {
+    el.innerHTML = '<option value="">Select course type first</option>';
+    el.value = '';
+    el.disabled = true;
+    el.classList.add('dis');
+    return;
+  }
+  el.disabled = false;
+  el.classList.remove('dis');
+  var target = (selectedBranch !== undefined && selectedBranch !== null) ? String(selectedBranch).trim() : el.value;
+  var matched = opts.find(function (c) { return c.toLowerCase() === String(target || '').toLowerCase(); }) || '';
+  if (target && !matched && target !== 'None' && target !== 'N/A') {
+    opts = opts.concat([target]);
+    matched = target;
+  }
+  el.innerHTML = '<option value="">Select branch</option>'
+    + opts.map(function (c) {
+      return '<option value="' + escapeHtml(c) + '"' + (c === matched ? ' selected' : '') + '>' + escapeHtml(c) + '</option>';
+    }).join('');
+  el.value = matched;
 }
 
 function onEditCourseTypeChange(selectedCourse) {
   var courseType = document.getElementById('edit-courseType') ? document.getElementById('edit-courseType').value : '';
   var el = document.getElementById('edit-branch');
-  if (!el) return;
-  el.innerHTML = '<option value="">— Select —</option>'
-    + (COURSES[courseType] ? Object.keys(COURSES[courseType]).map(function (c) {
-      return '<option' + (c === selectedCourse ? ' selected' : '') + '>' + c + '</option>';
-    }).join('') : '');
+  _populateStudentBranchSelect(el, courseType, selectedCourse);
+  if (typeof updateEditStudentLivePreview === 'function') updateEditStudentLivePreview();
+}
+
+function onEditBranchChange() {
+  if (typeof updateEditStudentLivePreview === 'function') updateEditStudentLivePreview();
 }
 
 /** Auto-split full name into first/last when editing */
@@ -10223,11 +8960,12 @@ function saveStuEdit() {
   var admissionType = document.getElementById('edit-admission-type') ? document.getElementById('edit-admission-type').value : 'Regular';
   var email = document.getElementById('edit-email') ? document.getElementById('edit-email').value.trim() : '';
   var username = getFieldValue('edit-username') || (email ? email.split('@')[0] : '');
-  var password = document.getElementById('edit-password') ? document.getElementById('edit-password').value : '';
 
   if (!name || !regNo || !deptId || !classId) {
     showToast('Name, Register No, Department and Class are required'); return;
   }
+  if (!ct) { showToast('Course Type is required', 'warn'); return; }
+  if (!branch) { showToast('Branch is required', 'warn'); return; }
 
   var studentId = _currentEditingStudentId;
   if (!studentId) {
@@ -10253,10 +8991,9 @@ function saveStuEdit() {
     residency: residency,
     gender: gender,
     admissionType: admissionType,
-    batch: batch, trackId: trackId,
-    email: email, username: username
+    batch: batch,
+    email: email
   };
-  if (password) updatePayload.password = password;
   apiUpdateStudent(
     studentId, updatePayload,
     name
@@ -10266,10 +9003,7 @@ function saveStuEdit() {
       addLog('Student Updated', '"' + name + '"');
       closeModalBg('m-stu-edit');
       _refreshStudentList();
-      if (_currentDetailStudent && String(_currentDetailStudent._id) === String(studentId)) {
-        Object.assign(_currentDetailStudent, updatePayload);
-        _renderStudentDetailModal(_currentDetailStudent);
-      }
+      window.refreshStudentDrawer();
       dbToast('Student updated', 'success');
     });
 }
@@ -10344,6 +9078,8 @@ function addStu() {
 
   if (!name) { showToast('Student name is required', 'warn'); return; }
   if (!regNo || regNo.length < 12) { showToast('Valid 12-digit Register Number required', 'warn'); return; }
+  if (!courseType) { showToast('Course Type is required', 'warn'); return; }
+  if (!branch) { showToast('Branch is required', 'warn'); return; }
   if (!classId) { showToast('Class is required', 'warn'); return; }
   if (!email) { showToast('Email is required', 'warn'); return; }
   if (!_stuEmailVerified) {
@@ -10361,31 +9097,33 @@ function addStu() {
     gender: gender,
     admissionType: admissionType,
     year: cls ? cls.year : '',
-    email: email, username: username, password: password
+    email: email, username: username,
+    password: password || undefined
   }).then(function (d) {
     if (!d) return;
     addLog('Student Added', '"' + name + '" (' + regNo + ')');
     closeModalBg('m-add-student');
     _refreshStudentList();
+    if (d.oneTimePassword) window.showStudentAdded(d);
     syncBadgesFromAPI();
     resetStudentForm();
   });
 }
 
-function onCourseTypeChange() {
-  // kept for edit-student form compatibility
+function onCourseTypeChange(selectedBranch) {
   var courseType = document.getElementById('stu-courseType') ? document.getElementById('stu-courseType').value : '';
   var el = document.getElementById('stu-branch');
-  if (!el) return;
-  el.innerHTML = '<option value="">— Select —</option>'
-    + (COURSES[courseType] ? Object.keys(COURSES[courseType]).map(function (c) { return '<option>' + c + '</option>'; }).join('') : '');
+  _populateStudentBranchSelect(el, courseType, selectedBranch);
+  if (typeof updateAddStudentLivePreview === 'function') updateAddStudentLivePreview();
 }
 
-function onBranchChange() { /* no-op — branch is set automatically from dept */ }
+function onBranchChange() {
+  if (typeof updateAddStudentLivePreview === 'function') updateAddStudentLivePreview();
+}
 
 // ─── ADD-STUDENT AUTO-FILL HANDLERS ─
 
-/** When dept changes <re-icon icon="arrow-right"></re-icon> fill courseType + branch from DB, filter class list */
+/** When dept changes <re-icon icon="arrow-right"></re-icon> filter class list */
 // ─── STUDENT AUTO-FILL HELPERS ───
 // Register No format: 7140 | YY | DDD | RRR
 //  = institute, YY = year (25<re-icon icon="arrow-right"></re-icon>2025-26), DDD = 3-digit dept.number, RRR = roll
@@ -10403,7 +9141,23 @@ function buildStuTrackId(yearCode, twoCode, roll) {
   return 'TR' + yearCode + twoCode.toUpperCase() + String(roll).padStart(3, '0').slice(-3);
 }
 
-/** Build teacher TrackId from empId: "EMP-001" <re-icon icon="arrow-right"></re-icon> "TR-EMP-001" */
+/** Normalize an employee ID / track ID into TR-EMP-XXX when it uses EMP- prefix */
+function formatTeacherTrackId(rawId, fallbackTrackId) {
+  var raw = String(rawId || '').trim();
+  if (!raw) return String(fallbackTrackId || '').trim();
+  var normalized = raw.toUpperCase().replace(/^(?:TR[-_]?)+/i, '');
+  if (!normalized || /^EMP-?$/i.test(normalized)) {
+    return String(fallbackTrackId || '').trim();
+  }
+  if (/^EMP[-_]?([A-Z0-9]+)$/i.test(normalized)) {
+    return 'TR-EMP-' + normalized.replace(/^EMP[-_]?/i, '');
+  }
+  if (/^TR-/i.test(raw)) return raw.toUpperCase();
+  return raw;
+}
+window.formatTeacherTrackId = formatTeacherTrackId;
+
+/** Build teacher TrackId from empId: "TR-EMP-001" / "EMP-001" -> "TR-EMP-001" */
 function buildTchTrackId(customEmpId) {
   var empId = typeof customEmpId === 'string' && customEmpId ? customEmpId : getFieldValue('t-ei');
   var trackInput = document.getElementById('t-ti');
@@ -10413,8 +9167,15 @@ function buildTchTrackId(customEmpId) {
     return '';
   }
 
-  var cleanEmpId = empId.replace(/^TR-?/i, '');
-  var gen = 'TR-' + cleanEmpId;
+  var normalized = String(empId).trim().toUpperCase().replace(/^(?:TR[-_]?)+/i, '');
+  if (!normalized || /^EMP-?$/i.test(normalized)) {
+    if (trackInput) trackInput.value = '';
+    return '';
+  }
+
+  var gen = /^EMP[-_]?/i.test(normalized)
+    ? ('TR-EMP-' + normalized.replace(/^EMP[-_]?/i, ''))
+    : ('TR-EMP-' + normalized);
 
   if (trackInput) {
     trackInput.value = gen;
@@ -10424,7 +9185,12 @@ function buildTchTrackId(customEmpId) {
 }
 window.buildTchTrackId = buildTchTrackId;
 
-/** Predict the next teacher employee ID starting from EMP-001 */
+function _isEmptyOrPredictedTchEmpId(val) {
+  var v = String(val || '').trim();
+  return !v || /^(?:TR[-_]?)?EMP-?(?:\d+)?$/i.test(v);
+}
+
+/** Predict the next teacher employee Track ID starting from TR-EMP-001 */
 function predictNextTeacherEmpId() {
   var list = (typeof _teacherData !== 'undefined' && Array.isArray(_teacherData) && _teacherData.length)
     ? _teacherData
@@ -10449,11 +9215,11 @@ function predictNextTeacherEmpId() {
     }
   }
   var nextNum = maxNum + 1;
-  return 'EMP-' + String(nextNum).padStart(3, '0');
+  return 'TR-EMP-' + String(nextNum).padStart(3, '0');
 }
 window.predictNextTeacherEmpId = predictNextTeacherEmpId;
 
-/** Fetch authoritative next teacher employee ID from backend API */
+/** Fetch authoritative next teacher employee Track ID from backend API */
 function fetchNextTeacherEmpId(force) {
   var eiEl = document.getElementById('t-ei');
   if (!eiEl) return;
@@ -10461,11 +9227,12 @@ function fetchNextTeacherEmpId(force) {
 
   apiCall('GET', '/teachers/next-emp-id')
     .then(function (res) {
-      var nextId = (res && res.data && res.data.nextEmpId) || (res && res.nextEmpId);
+      var nextId = (res && res.data && (res.data.nextEmpId || res.data.nextTrackId)) || (res && (res.nextEmpId || res.nextTrackId));
       if (nextId && eiEl) {
-        if (force || !eiEl.value || eiEl.value === 'EMP-' || eiEl.value === 'EMP-001' || /^EMP-\d+$/i.test(eiEl.value)) {
+        if (force || _isEmptyOrPredictedTchEmpId(eiEl.value)) {
           eiEl.value = nextId;
           buildTchTrackId();
+          if (typeof updateAddTeacherLivePreview === 'function') updateAddTeacherLivePreview();
         }
       }
     })
@@ -10479,7 +9246,7 @@ window.fetchNextTeacherEmpId = fetchNextTeacherEmpId;
 function prepareAddTeacherForm(force) {
   var eiEl = document.getElementById('t-ei');
   if (eiEl) {
-    if (force || !eiEl.value || eiEl.value === 'EMP-' || eiEl.value === 'EMP-001' || /^EMP-\d+$/i.test(eiEl.value)) {
+    if (force || _isEmptyOrPredictedTchEmpId(eiEl.value)) {
       eiEl.value = predictNextTeacherEmpId();
       buildTchTrackId();
     }
@@ -10489,32 +9256,32 @@ function prepareAddTeacherForm(force) {
 }
 window.prepareAddTeacherForm = prepareAddTeacherForm;
 
-/** Input handler to preserve EMP- prefix and auto-update Track ID */
-function onTchEmpIdInput(e) {
+/** Input handler to preserve TR-EMP- prefix and auto-update Track ID */
+function onTchEmpIdInput() {
   var eiEl = document.getElementById('t-ei');
   if (!eiEl) return;
-  var val = eiEl.value;
+  var val = String(eiEl.value || '').trim();
 
   if (!val) {
-    eiEl.value = 'EMP-';
+    eiEl.value = 'TR-EMP-';
     buildTchTrackId();
     if (typeof updateAddTeacherLivePreview === 'function') updateAddTeacherLivePreview();
     return;
   }
 
-  var formatted = val;
-  if (/^emp/i.test(val)) {
-    var upper = val.toUpperCase();
-    if (/^EMP\d/.test(upper)) {
-      formatted = 'EMP-' + upper.slice(3);
-    } else {
-      formatted = upper;
-    }
-  } else if (/^\d+$/.test(val)) {
-    formatted = 'EMP-' + val;
+  var upper = val.toUpperCase();
+  var formatted = upper;
+  if (/^TR[-_]?EMP[-_]?/i.test(upper)) {
+    formatted = 'TR-EMP-' + upper.replace(/^TR[-_]?EMP[-_]?/i, '');
+  } else if (/^TR[-_]?EMP?$/i.test(upper)) {
+    formatted = 'TR-EMP-';
+  } else if (/^EMP[-_]?/i.test(upper)) {
+    formatted = 'TR-EMP-' + upper.replace(/^EMP[-_]?/i, '');
+  } else if (/^\d+$/.test(upper)) {
+    formatted = 'TR-EMP-' + upper;
   }
 
-  if (formatted !== val) {
+  if (formatted !== eiEl.value) {
     eiEl.value = formatted;
   }
 
@@ -10523,22 +9290,25 @@ function onTchEmpIdInput(e) {
 }
 window.onTchEmpIdInput = onTchEmpIdInput;
 
-/** Blur handler: pad digits to 3 digits (e.g. EMP-1 -> EMP-001) or restore prediction if empty/EMP- */
+/** Blur handler: pad digits to 3 digits (e.g. TR-EMP-1 -> TR-EMP-001) or restore prediction if empty/TR-EMP- */
 function onTchEmpIdBlur() {
   var eiEl = document.getElementById('t-ei');
   if (!eiEl) return;
   var val = (eiEl.value || '').trim();
-  if (!val || val.toUpperCase() === 'EMP-') {
+  if (!val || /^(?:TR[-_]?)?EMP-?$/i.test(val)) {
     eiEl.value = predictNextTeacherEmpId();
     buildTchTrackId();
     fetchNextTeacherEmpId(true);
     if (typeof updateAddTeacherLivePreview === 'function') updateAddTeacherLivePreview();
     return;
   }
-  var match = val.match(/^EMP-(\d+)$/i);
+  var match = val.match(/^(?:TR[-_]?)?EMP[-_]?(\d+)$/i);
   if (match) {
     var padded = String(match[1]).padStart(3, '0');
-    eiEl.value = 'EMP-' + padded;
+    eiEl.value = 'TR-EMP-' + padded;
+    buildTchTrackId();
+  } else if (/^\d+$/.test(val)) {
+    eiEl.value = 'TR-EMP-' + String(val).padStart(3, '0');
     buildTchTrackId();
   }
   if (typeof updateAddTeacherLivePreview === 'function') updateAddTeacherLivePreview();
@@ -10778,14 +9548,10 @@ function onStuBatchChange() {
   updateAddStudentLivePreview();
 }
 
-/** Dept dropdown changed <re-icon icon="arrow-right"></re-icon> fill courseType/branch, filter class list by dept & batch */
+/** Dept dropdown changed <re-icon icon="arrow-right"></re-icon> filter class list by dept & batch */
 function onStuDeptChange() {
   var deptId = document.getElementById('stu-dept') ? document.getElementById('stu-dept').value : '';
   var dept = (DB.get('depts') || []).find(function (d) { return String(d._id) === String(deptId); });
-  var ctEl = document.getElementById('stu-courseType');
-  var brEl = document.getElementById('stu-branch');
-  if (ctEl) ctEl.value = dept ? (dept.courseType || '') : '';
-  if (brEl) brEl.value = dept ? (dept.branch || '') : '';
   updateStuClassList();
 
   var rnEl = document.getElementById('stu-regNo');
@@ -10825,15 +9591,11 @@ function onStuClassChange() {
 }
 
 function syncAddStudentModalFromFilters() {
-  var sfBatch = document.getElementById('sf-batch');
-  var sfCt = document.getElementById('sf-ct');
-  var sfDept = document.getElementById('sf-dept');
-  var sfCls = document.getElementById('sf-cls');
-
-  var batchVal = sfBatch ? sfBatch.value : '';
-  var ctVal = sfCt ? sfCt.value : '';
-  var deptVal = sfDept ? sfDept.value : '';
-  var clsVal = sfCls ? sfCls.value : '';
+  var filters = window.getStudentFilters ? window.getStudentFilters() : {};
+  var batchVal = filters.batch || '';
+  var ctVal = filters.courseType || '';
+  var deptVal = filters.deptId || '';
+  var clsVal = filters.classId || '';
 
   // If class is selected, infer dept and batch from class if not explicitly chosen
   if (clsVal) {
@@ -10875,10 +9637,11 @@ function syncAddStudentModalFromFilters() {
     }
   }
 
-  // Course type (if specified and not filled)
+  // Course type (if specified in filter)
   var ctEl = document.getElementById('stu-courseType');
   if (ctVal && ctEl && (!ctEl.value || ctEl.value === 'None')) {
     ctEl.value = ctVal;
+    onCourseTypeChange();
   }
 
   // Update Class dropdown and pre-select the class if available
@@ -10965,12 +9728,6 @@ function onEditBatchChange() {
 }
 
 function onEditDeptChange() {
-  var deptId = document.getElementById('edit-dept') ? document.getElementById('edit-dept').value : '';
-  var dept = (DB.get('depts') || []).find(function (d) { return String(d._id) === String(deptId); });
-  var ctEl = document.getElementById('edit-courseType');
-  var brEl = document.getElementById('edit-branch');
-  if (ctEl) ctEl.value = dept ? (dept.courseType || '') : '';
-  if (brEl) brEl.value = dept ? (dept.branch || dept.name || '') : '';
   updateEditClassList();
   tryAutoDeriveEditEmail();
   updateEditStudentLivePreview();
@@ -11064,10 +9821,6 @@ function onStuRegNoChange() {
         SearchableDropdown.sync('stu-dept');
       }
     }
-    var ctEl = document.getElementById('stu-courseType');
-    var brEl = document.getElementById('stu-branch');
-    if (ctEl) ctEl.value = dept.courseType || '';
-    if (brEl) brEl.value = dept.branch || '';
   }
 
   // Update class dropdown with decoded dept and batch
@@ -11501,27 +10254,27 @@ function updateAddStudentLivePreview() {
   }
 
   // Course type
-  var ctVal = (dept ? (dept.courseType || '') : '') || getFieldValue('stu-courseType');
+  var ctVal = getFieldValue('stu-courseType');
   var dispCt = document.getElementById('stu-disp-ct');
   if (dispCt) {
     if (ctVal) {
       dispCt.textContent = ctVal;
-      dispCt.className = 'stu-kv-val'; dispCt.classList.remove('pd'); dispCt.classList.remove('pd'); dispCt.classList.remove('pd'); dispCt.classList.remove('pd');
+      dispCt.className = 'stu-kv-val'; dispCt.classList.remove('pd');
     } else {
-      dispCt.textContent = 'After department';
+      dispCt.textContent = 'Select course type';
       dispCt.className = 'stu-kv-val pd'; dispCt.classList.add('pd');
     }
   }
 
   // Branch
-  var brVal = (dept ? (dept.branch || dept.name || '') : '') || getFieldValue('stu-branch');
+  var brVal = getFieldValue('stu-branch');
   var dispBr = document.getElementById('stu-disp-br');
   if (dispBr) {
     if (brVal) {
       dispBr.textContent = brVal;
-      dispBr.className = 'stu-kv-val'; dispBr.classList.remove('pd'); dispBr.classList.remove('pd'); dispBr.classList.remove('pd'); dispBr.classList.remove('pd');
+      dispBr.className = 'stu-kv-val'; dispBr.classList.remove('pd');
     } else {
-      dispBr.textContent = 'After department';
+      dispBr.textContent = 'Select branch';
       dispBr.className = 'stu-kv-val pd'; dispBr.classList.add('pd');
     }
   }
@@ -11546,6 +10299,8 @@ function updateAddStudentLivePreview() {
   if (!gender) missing.push('Gender');
   if (!deptId) missing.push('Department');
   if (!classId) missing.push('Class');
+  if (!ctVal) missing.push('Course Type');
+  if (!brVal) missing.push('Branch');
   if (!batch) missing.push('Batch');
   if (!admissionType) missing.push('Admission Type');
   if (!residency) missing.push('Dayscholar / Hosteller');
@@ -11662,27 +10417,27 @@ function updateEditStudentLivePreview() {
   }
 
   // Course type
-  var ctVal = (dept ? (dept.courseType || '') : '') || getFieldValue('edit-courseType');
+  var ctVal = getFieldValue('edit-courseType');
   var dispCt = document.getElementById('edit-disp-ct');
   if (dispCt) {
     if (ctVal) {
       dispCt.textContent = ctVal;
-      dispCt.className = 'stu-kv-val'; dispCt.classList.remove('pd'); dispCt.classList.remove('pd'); dispCt.classList.remove('pd'); dispCt.classList.remove('pd');
+      dispCt.className = 'stu-kv-val'; dispCt.classList.remove('pd');
     } else {
-      dispCt.textContent = 'After department';
+      dispCt.textContent = 'Select course type';
       dispCt.className = 'stu-kv-val pd'; dispCt.classList.add('pd');
     }
   }
 
   // Branch
-  var brVal = (dept ? (dept.branch || dept.name || '') : '') || getFieldValue('edit-branch');
+  var brVal = getFieldValue('edit-branch');
   var dispBr = document.getElementById('edit-disp-br');
   if (dispBr) {
     if (brVal) {
       dispBr.textContent = brVal;
-      dispBr.className = 'stu-kv-val'; dispBr.classList.remove('pd'); dispBr.classList.remove('pd'); dispBr.classList.remove('pd'); dispBr.classList.remove('pd');
+      dispBr.className = 'stu-kv-val'; dispBr.classList.remove('pd');
     } else {
-      dispBr.textContent = 'After department';
+      dispBr.textContent = 'Select branch';
       dispBr.className = 'stu-kv-val pd'; dispBr.classList.add('pd');
     }
   }
@@ -11707,6 +10462,8 @@ function updateEditStudentLivePreview() {
   if (!gender) missing.push('Gender');
   if (!deptId) missing.push('Department');
   if (!classId) missing.push('Class');
+  if (!ctVal) missing.push('Course Type');
+  if (!brVal) missing.push('Branch');
   if (!batch) missing.push('Batch');
 
   var reqStatus = document.getElementById('edit-req-status');
@@ -11815,7 +10572,12 @@ function updateAddTeacherLivePreview() {
   }
 
   // Track ID
-  var trackId = getFieldValue('t-ti') || (empId ? ('TR-' + empId.replace(/^TR-?/i, '')) : '');
+  var normalizedEmp = empId ? String(empId).trim().toUpperCase().replace(/^(?:TR[-_]?)+/i, '') : '';
+  var hasValidEmp = !!normalizedEmp && !/^EMP-?$/i.test(normalizedEmp);
+  var computedTrackId = hasValidEmp
+    ? (/^EMP[-_]?/i.test(normalizedEmp) ? ('TR-EMP-' + normalizedEmp.replace(/^EMP[-_]?/i, '')) : ('TR-EMP-' + normalizedEmp))
+    : '';
+  var trackId = getFieldValue('t-ti') || computedTrackId;
   var dispTid = document.getElementById('tch-disp-tid');
   if (dispTid) {
     if (trackId) {
@@ -11829,10 +10591,10 @@ function updateAddTeacherLivePreview() {
     }
   }
 
-  // Username
-  var unVal = email ? email.split('@')[0].replace(/\s+/g, '').toLowerCase() : getFieldValue('t-us');
+  // Username (derived from email — no email, no username)
+  var unVal = email ? email.split('@')[0].replace(/\s+/g, '').toLowerCase() : '';
   var unInput = document.getElementById('t-us');
-  if (unInput && unVal) unInput.value = unVal;
+  if (unInput) unInput.value = unVal;
 
   var dispUn = document.getElementById('tch-disp-un');
   if (dispUn) {
@@ -11848,11 +10610,14 @@ function updateAddTeacherLivePreview() {
   }
 
   // Required fields check and status hint
+  var hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   var missing = [];
   if (!name) missing.push('Full name');
-  if (!empId || empId === 'EMP-') missing.push('Employee ID');
+  if (!empId || /^(?:TR[-_]?)?EMP-?$/i.test(empId)) missing.push('Employee ID');
   if (!deptId) missing.push('Department');
   if (!desig) missing.push('Designation');
+  if (!email) missing.push('Email');
+  else if (!hasValidEmail) missing.push('Valid email');
 
   var statusEl = document.getElementById('tch-req-status');
   var addBtn = document.getElementById('btn-add-tch');
@@ -11864,6 +10629,7 @@ function updateAddTeacherLivePreview() {
     if (addBtn) {
       addBtn.classList.remove('ready', 'p');
       addBtn.classList.add('d');
+      addBtn.setAttribute('aria-disabled', 'true');
     }
   } else {
     if (statusEl) {
@@ -11955,26 +10721,14 @@ function onDeptNameInput() {
 }
 window.onDeptNameInput = onDeptNameInput;
 
-function onDeptCourseTypeChange() {
-  if (typeof updateBranch === 'function') {
-    updateBranch();
-  }
-  updateAddDeptLivePreview();
-}
-window.onDeptCourseTypeChange = onDeptCourseTypeChange;
-
 function updateAddDeptLivePreview() {
   var name = (getFieldValue('dept-name') || '').trim();
   var catEl = document.getElementById('dept-category');
   var category = catEl ? catEl.value : 'programme';
-  var categoryLabel = category === 'supporting' ? 'Supporting Departments' : 'Programme Departments';
+  var categoryLabel = _isServiceDeptCategory(category) ? 'Service Departments' : 'Programme Departments';
   var twoCode = (getFieldValue('dept-2code') || '').trim().toLowerCase();
   var threeCode = (getFieldValue('dept-code') || '').trim().toUpperCase();
   var number = (getFieldValue('dept-number') || '').trim();
-  var coTypeEl = document.getElementById('co-type');
-  var courseType = coTypeEl ? coTypeEl.value : '';
-  var brEl = document.getElementById('branch');
-  var branch = brEl ? brEl.value : '';
 
   // Preview Avatar
   var avEl = document.getElementById('dept-preview-avatar');
@@ -12039,58 +10793,12 @@ function updateAddDeptLivePreview() {
     }
   }
 
-  var dCtEl = document.getElementById('dept-disp-coursetype');
-  if (dCtEl) {
-    if (courseType) {
-      dCtEl.textContent = courseType;
-      dCtEl.className = 'dept-kv-val';
-    } else {
-      dCtEl.textContent = 'Pending';
-      dCtEl.className = 'pd dept-kv-val';
-    }
-  }
-
-  var dBrEl = document.getElementById('dept-disp-branch');
-  if (dBrEl) {
-    if (branch) {
-      dBrEl.textContent = branch;
-      dBrEl.className = 'dept-kv-val';
-    } else if (!courseType) {
-      dBrEl.textContent = 'After course type';
-      dBrEl.className = 'pd dept-kv-val';
-    } else {
-      dBrEl.textContent = 'Pending';
-      dBrEl.className = 'pd dept-kv-val';
-    }
-  }
-
-  // Branch dropdown disabled styling & auto-population
-  if (brEl) {
-    if (!courseType) {
-      brEl.disabled = true;
-      brEl.classList.add('dis');
-      if (!brEl.options || brEl.options.length <= 1) {
-        brEl.innerHTML = '<option value="">— Select Course Type First —</option>';
-      }
-    } else {
-      brEl.disabled = false;
-      brEl.classList.remove('dis');
-      if (!brEl.options || brEl.options.length <= 1 || (brEl.options[0] && brEl.options[0].textContent.includes('First'))) {
-        if (typeof updateBranch === 'function') {
-          updateBranch();
-        }
-      }
-    }
-  }
-
   // Required fields validation and status hint
   var missing = [];
   if (!name) missing.push('Department name');
   if (!twoCode) missing.push('2-letter code');
   if (!threeCode) missing.push('3-letter code');
   if (!number || !/^\d{3}$/.test(number)) missing.push('Department code');
-  if (!courseType) missing.push('Course type');
-  if (!branch) missing.push('Branch');
 
   var cntEl = document.getElementById('dept-req-count');
   var nmsEl = document.getElementById('dept-req-names');
@@ -12122,15 +10830,28 @@ function resetDeptForm() {
   var c2 = document.getElementById('dept-2code'); if (c2) delete c2.dataset.autoDerived;
   var c3 = document.getElementById('dept-code'); if (c3) delete c3.dataset.autoDerived;
   var catEl = document.getElementById('dept-category');
-  if (catEl) catEl.value = (_deptCategoryFilter === 'supporting' || _deptCategoryFilter === 'programme') ? _deptCategoryFilter : 'programme';
-  var coEl = document.getElementById('co-type'); if (coEl) coEl.value = '';
-  var brEl = document.getElementById('branch');
-  if (brEl) {
-    brEl.innerHTML = '<option value="">— Select Course Type First —</option>';
-    brEl.disabled = true;
-    brEl.classList.add('dis');
-  }
+  if (catEl) catEl.value = _isServiceDeptCategory(_deptCategoryFilter) ? 'supporting' : (_deptCategoryFilter === 'programme' ? 'programme' : 'programme');
   if (typeof updateAddDeptLivePreview === 'function') updateAddDeptLivePreview();
+}
+
+function _cleanTeacherDeptName(raw) {
+  var s = String(raw || '').trim();
+  return (!s || /^[-—\s]*select[-—\s]*$/i.test(s)) ? '' : s;
+}
+
+function _defaultAddTeacherDeptId(depts) {
+  var list = Array.isArray(depts) ? depts : (Array.isArray(DB.get('depts')) ? DB.get('depts') : []);
+  var tfDept = document.getElementById('tf-dept');
+  var filterVal = tfDept ? String(tfDept.value || '').trim() : '';
+  if (filterVal && filterVal !== 'all') {
+    var byFilter = list.find(function (d) { return String(d._id) === filterVal || d.name === filterVal || d.code === filterVal; });
+    if (byFilter && byFilter._id) return String(byFilter._id);
+  }
+  if (typeof currentDeptId !== 'undefined' && currentDeptId) {
+    var byCtx = list.find(function (d) { return String(d._id) === String(currentDeptId); });
+    if (byCtx && byCtx._id) return String(byCtx._id);
+  }
+  return (list[0] && list[0]._id) ? String(list[0]._id) : '';
 }
 
 function resetTeacherForm() {
@@ -12155,7 +10876,7 @@ function resetTeacherForm() {
     }
   } else {
     if (dpEl) {
-      dpEl.value = '';
+      dpEl.value = _defaultAddTeacherDeptId() || '';
       dpEl.disabled = false;
       dpEl.style.cursor = '';
     }
@@ -12172,6 +10893,7 @@ function resetTeacherForm() {
 
 function resetStudentForm() {
   clearInputs(['stu-name', 'stu-firstName', 'stu-lastName', 'stu-rollNo', 'stu-courseType', 'stu-branch', 'stu-trackId', 'stu-email', 'stu-username']);
+  onCourseTypeChange();
   var rnEl = document.getElementById('stu-regNo'); if (rnEl) rnEl.value = '7140';
   var rollEl = document.getElementById('stu-rollNo'); if (rollEl) rollEl.value = '';
   var pwEl = document.getElementById('stu-password'); if (pwEl) pwEl.value = '';
@@ -12217,8 +10939,6 @@ function resetStudentForm() {
   setStuGender('Male');
   setStuAdmissionType('Regular');
   setStuResidency('dayscholar');
-  var pwEl = document.getElementById('stu-password');
-  if (pwEl) pwEl.value = 'student123';
   updateAddStudentLivePreview();
 }
 
@@ -12529,8 +11249,8 @@ function _renderTeacherGrid(data) {
       var roleTag = _getTeacherCardTag(teacher);
       var cleanEmail = (teacher.email || '').replace(/\s+/g, '');
       var roleClass = _getTeacherCardRoleClass(teacher);
-      var empId = teacher.empId || teacher.trackId || 'TEACHER';
-      var deptName = teacher.dept || teacher.department || 'Faculty';
+      var empId = formatTeacherTrackId(teacher.empId || teacher.employeeNo, teacher.trackId) || 'TEACHER';
+      var deptName = _cleanTeacherDeptName(teacher.dept) || _cleanTeacherDeptName(teacher.department) || '—';
       var isSpecialDept = /\b(math|mathematics|science|physics|chemistry|humanities)\b/i.test(deptName);
       var deptClass = isSpecialDept ? 'ln sp' : 'ln pg';
 
@@ -12591,8 +11311,8 @@ function _renderTeacherTable(list) {
     return '<tr>'
       + '<td>' + (i + 1) + '</td>'
       + '<td class="b">' + (teacher.name || '—') + '</td>'
-      + '<td>' + (teacher.empId || '—') + '</td>'
-      + '<td>' + (teacher.dept || '—') + '</td>'
+      + '<td>' + escapeHtml(formatTeacherTrackId(teacher.empId || teacher.employeeNo, teacher.trackId) || '—') + '</td>'
+      + '<td>' + escapeHtml(_cleanTeacherDeptName(teacher.dept) || _cleanTeacherDeptName(teacher.department) || '—') + '</td>'
       + '<td>' + (teacher.desig || '—') + '</td>'
       + '<td class="t-email-cell" title="' + cleanEmail + '">' + (cleanEmail || '—') + '</td>'
       + '<td>' + badges + '</td>'
@@ -12661,7 +11381,7 @@ function exportTeachersXlsx() {
     if (t.isClassAdvisor) roles.push('Class Advisor');
     if (t.isTimeTableCoordinator) roles.push('TT Coordinator');
     if (t.isSudoAdmin || t.isSuperAdmin || t.isSubAdmin || (Array.isArray(t.pageRights) && t.pageRights.some(function (p) { return p && p.enabled !== false; })) || (Array.isArray(t.specials) && t.specials.some(function (s) { return s && s.option === 'isAdmin'; }))) roles.push('Admin');
-    return [i + 1, t.name || '', t.empId || '', t.dept || '', t.desig || '', t.email || '', roles.join(', ') || '—', subjectCount];
+    return [i + 1, t.name || '', formatTeacherTrackId(t.empId || t.employeeNo, t.trackId) || '', t.dept || '', t.desig || '', t.email || '', roles.join(', ') || '—', subjectCount];
   });
   var allData = [headers].concat(rows);
   var wb = XLSX.utils.book_new();
@@ -12727,8 +11447,8 @@ function _updateTeacherUnifiedModalHeader(teacher) {
 
   var tName = teacher.name || teacher.fullName || 'Faculty Member';
   var tDesig = teacher.desig || teacher.designation || 'Assistant Professor';
-  var tDept = teacher.dept || teacher.department || 'Faculty Department';
-  var tEmpId = teacher.empId || teacher.employeeNo || 'FACULTY';
+  var tDept = _cleanTeacherDeptName(teacher.dept) || _cleanTeacherDeptName(teacher.department);
+  var tEmpId = formatTeacherTrackId(teacher.empId || teacher.employeeNo, teacher.trackId) || 'FACULTY';
   var tEmail = (teacher.email || '').replace(/\s+/g, '');
 
   if (titleEl) {
@@ -12742,9 +11462,9 @@ function _updateTeacherUnifiedModalHeader(teacher) {
   if (subEl) {
     var line2Parts = [
       escapeHtml(tDesig),
-      escapeHtml(tDept),
+      tDept ? escapeHtml(tDept) : '',
       escapeHtml(tEmail || 'No email registered')
-    ];
+    ].filter(Boolean);
     subEl.innerHTML = '<span style="font-family:\'Poppins\',-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;font-size:12px;font-weight:500;color:var(--tmu);line-height:1.35;display:inline-block;margin-top:2px;">'
       + line2Parts.join(' \u00b7 ')
       + '</span>';
@@ -12753,7 +11473,7 @@ function _updateTeacherUnifiedModalHeader(teacher) {
   var nmOld = document.getElementById('td-nm');
   if (nmOld) nmOld.textContent = tName;
   var dpOld = document.getElementById('td-dp');
-  if (dpOld) dpOld.textContent = tDesig + ' · ' + tDept + ' · ' + tEmpId;
+  if (dpOld) dpOld.textContent = [tDesig, tDept, tEmpId].filter(Boolean).join(' · ');
 }
 
 function switchTeacherTab(tabName) {
@@ -12771,8 +11491,8 @@ function _populateEditTeacherForm(teacher) {
   if (!teacher) return;
   var tName = teacher.name || teacher.fullName || '';
   var tDesig = teacher.desig || teacher.designation || 'Assistant Professor';
-  var tDept = teacher.dept || teacher.department || '';
-  var tEmpId = teacher.empId || teacher.employeeNo || '';
+  var tDept = _cleanTeacherDeptName(teacher.dept) || _cleanTeacherDeptName(teacher.department);
+  var tEmpId = formatTeacherTrackId(teacher.empId || teacher.employeeNo, teacher.trackId) || '';
   var tUsername = (teacher.username || '').replace(/\s+/g, '');
   var tEmail = (teacher.email || '').replace(/\s+/g, '');
 
@@ -12949,7 +11669,7 @@ function _renderTeacherUnifiedOverview(teacher, assignments) {
     + '    <div class="subj-specs-grid">'
     + '      <div class="subj-spec-item"><span class="subj-spec-label">Faculty Name</span><span class="subj-spec-val" style="font-weight:700;">' + escapeHtml(teacher.name || teacher.fullName || '—') + '</span></div>'
     + '      <div class="subj-spec-item"><span class="subj-spec-label">Employee ID</span><span class="subj-spec-val" style="font-family:monospace;letter-spacing:.3px;color:var(--gD);">' + escapeHtml(teacher.empId || teacher.employeeNo || '—') + '</span></div>'
-    + '      <div class="subj-spec-item"><span class="subj-spec-label">Department</span><span class="subj-spec-val">' + escapeHtml(teacher.dept || teacher.department || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Department</span><span class="subj-spec-val">' + escapeHtml(_cleanTeacherDeptName(teacher.dept) || _cleanTeacherDeptName(teacher.department) || '—') + '</span></div>'
     + '      <div class="subj-spec-item"><span class="subj-spec-label">Designation</span><span class="subj-spec-val">' + escapeHtml(teacher.desig || teacher.designation || 'Faculty') + '</span></div>'
     + '      <div class="subj-spec-item"><span class="subj-spec-label">Email Address</span><span class="subj-spec-val" style="word-break:break-all;">' + escapeHtml(teacher.email || '—') + '</span></div>'
     + '      <div class="subj-spec-item"><span class="subj-spec-label">Username</span><span class="subj-spec-val" style="font-family:monospace;">' + escapeHtml(teacher.username || '—') + '</span></div>'
@@ -13123,14 +11843,19 @@ function saveTchEdit() {
   var lastName = split.lastName;
   var empId = getFieldValue('td-edit-ei');
   var deptSel = document.getElementById('td-edit-dept');
-  var dept = deptSel ? deptSel.options[deptSel.selectedIndex]?.text || '' : '';
-  var deptId = deptSel ? deptSel.value || null : null;
+  var deptId = deptSel && deptSel.value ? String(deptSel.value).trim() : '';
+  var dept = (deptId && deptSel && deptSel.selectedIndex >= 0) ? _cleanTeacherDeptName(deptSel.options[deptSel.selectedIndex]?.text) : '';
   var deptCode = '';
   var desig = getFieldValue('td-edit-dg');
   var email = (getFieldValue('td-edit-em') || '').replace(/\s+/g, '').toLowerCase();
   var username = (getFieldValue('td-edit-us') || '').replace(/\s+/g, '').toLowerCase();
   var password = getFieldValue('td-edit-pw');
   if (!name) { showToast('Name required', 'warn'); return; }
+  if (!deptId) {
+    showToast('Please select a department first', 'warn');
+    if (deptSel) deptSel.focus();
+    return;
+  }
 
   var depts = DB.get('depts');
   var matchedDept = depts.find(function (d) { return String(d._id) === String(deptId); });
@@ -13162,12 +11887,12 @@ function addTch() {
   if (!lastName && split.lastName) lastName = split.lastName;
   var empId = getFieldValue('t-ei');
   var deptSel = document.getElementById('t-dp');
-  var dept = deptSel ? deptSel.options[deptSel.selectedIndex]?.text || '' : '';
-  var deptId = deptSel ? deptSel.value || null : null;
+  var deptId = deptSel && deptSel.value ? String(deptSel.value).trim() : '';
+  var dept = (deptId && deptSel && deptSel.selectedIndex >= 0) ? _cleanTeacherDeptName(deptSel.options[deptSel.selectedIndex]?.text) : '';
   var deptCode = '';
   var desig = document.getElementById('t-dg')?.value || '';
-  var uname = (getFieldValue('t-us') || '').replace(/\s+/g, '').toLowerCase();
   var email = (getFieldValue('t-em') || '').replace(/\s+/g, '').toLowerCase();
+  var uname = (email ? email.split('@')[0] : getFieldValue('t-us') || '').replace(/\s+/g, '').toLowerCase();
   var passwd = getFieldValue('t-pw') || 'teacher123';
   var trackId = getFieldValue('t-ti') || buildTchTrackId(empId);
 
@@ -13186,13 +11911,25 @@ function addTch() {
     deptId = matchedDept._id || deptId;
   }
 
-  if (!fullName || !uname) { showToast('Name and username required', 'warn'); return; }
+  if (!fullName) { showToast('Full name is required', 'warn'); return; }
+  if (!deptId) {
+    showToast('Please select a department first', 'warn');
+    if (deptSel) deptSel.focus();
+    return;
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    showToast('Valid email is required so the teacher can sign in', 'warn');
+    var emailEl = document.getElementById('t-em');
+    if (emailEl) emailEl.focus();
+    return;
+  }
+  if (!uname) { showToast('Username could not be generated from email', 'warn'); return; }
   if (!trackId) { showToast('Track ID could not be generated — enter Employee ID first', 'warn'); return; }
 
   const payload = {
     fullName, firstName, lastName, employeeNo: empId, email: email,
     department: dept, deptId: deptId, deptCode: deptCode, designation: desig, username: uname, password: passwd,
-    trackId, specials: [], mustChangePassword: true, firstLogin: null
+    trackId, specials: [], mustChangePassword: true
   };
 
   apiAddTeacher(payload)
@@ -13598,7 +12335,9 @@ function populateAdminDropdowns() {
         el.disabled = true;
         el.style.cursor = 'not-allowed';
       } else {
+        var prevVal = el.value;
         el.innerHTML = _formatDeptOptions(depts, '— Select —');
+        el.value = prevVal || _defaultAddTeacherDeptId(depts) || '';
         el.disabled = false;
         el.style.cursor = '';
       }
@@ -13740,7 +12479,12 @@ function openModal_(id) {
   }
   var el = document.getElementById(id);
   if (el) {
-    el.style.display = 'flex';
+    if (window.MusterCoreModal && typeof window.MusterCoreModal.openModal === 'function') {
+      window.MusterCoreModal.openModal(el);
+    } else {
+      el.style.display = 'flex';
+      if (window.MusterRouter && el.id) window.MusterRouter.popupOpened(el.id);
+    }
     el.classList.add('open');
     if (typeof SearchableDropdown !== 'undefined') {
       if (id === 'm-add-class-quick') {
@@ -13785,6 +12529,11 @@ function openModal_(id) {
             tDept.disabled = true;
             tDept.style.cursor = 'not-allowed';
           }
+        } else {
+          var tDeptFree = document.getElementById('t-dp');
+          if (tDeptFree && !tDeptFree.value) {
+            tDeptFree.value = _defaultAddTeacherDeptId() || '';
+          }
         }
         if (typeof SearchableDropdown !== 'undefined') {
           SearchableDropdown.sync('t-dp');
@@ -13816,8 +12565,14 @@ function closeModalBg(id) {
   var modalId = typeof id === 'string' ? id : (id && id.id ? id.id : '');
   var el = typeof id === 'string' ? document.getElementById(id) : id;
   if (el) {
-    el.classList.remove('open');
-    el.style.display = 'none';
+    if (window.MusterCoreModal && typeof window.MusterCoreModal.closeModalBg === 'function') {
+      window.MusterCoreModal.closeModalBg(el);
+    } else {
+      el.classList.remove('open');
+      el.style.display = 'none';
+      var closedId = el.id || modalId;
+      if (window.MusterRouter && closedId) window.MusterRouter.popupClosed(closedId);
+    }
   }
   if (modalId === 'm-cls-detail') {
     window._classModalReturnDeptId = null;
@@ -13830,6 +12585,7 @@ function closeModalBg(id) {
     if (cEl) {
       cEl.classList.remove('open');
       cEl.style.display = 'none';
+      if (window.MusterRouter) window.MusterRouter.popupClosed('m-cls-detail');
     }
     currentClassId = null;
     updateStructureUrlParams({ cls: null });
@@ -13839,6 +12595,7 @@ function closeModalBg(id) {
     if (uEl) {
       uEl.classList.remove('open');
       uEl.style.display = 'none';
+      if (window.MusterRouter) window.MusterRouter.popupClosed('m-subj-unified');
     }
     currentSubjectId = null;
     updateStructureUrlParams({ subj: null });
@@ -13857,29 +12614,30 @@ function openAddModal(type) {
   if (type === 'student') openModal_('m-add-student');
 }
 
-// Close modal when clicking the background overlay
-document.querySelectorAll('.modal-bg').forEach(function (bg) {
-  bg.addEventListener('click', function (e) {
-    if (e.target === bg && !bg.classList.contains('no-backdrop-close')) {
-      closeModalBg(bg.id || bg);
-    }
-  });
-});
-
-// Close top modal when pressing Escape key
-document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape') {
-    var openBgs = Array.from(document.querySelectorAll('.modal-bg')).filter(function (bg) {
-      return bg.classList.contains('open') || (bg.style.display && bg.style.display !== 'none');
+// Fallback modal listeners (core/modal.js handles smart backdrop close, Escape, focus trap, and drafts)
+if (typeof window.canCloseModalOnBackdrop !== 'function') {
+  document.querySelectorAll('.modal-bg').forEach(function (bg) {
+    bg.addEventListener('click', function (e) {
+      if (e.target === bg && !bg.classList.contains('no-backdrop-close')) {
+        closeModalBg(bg.id || bg);
+      }
     });
-    if (openBgs.length > 0) {
-      var topBg = openBgs[openBgs.length - 1];
-      if (!topBg.classList.contains('no-backdrop-close') && !topBg.classList.contains('no-escape-close')) {
-        closeModalBg(topBg.id || topBg);
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      var openBgs = Array.from(document.querySelectorAll('.modal-bg')).filter(function (bg) {
+        return bg.classList.contains('open') || (bg.style.display && bg.style.display !== 'none');
+      });
+      if (openBgs.length > 0) {
+        var topBg = openBgs[openBgs.length - 1];
+        if (!topBg.classList.contains('no-escape-close')) {
+          closeModalBg(topBg.id || topBg);
+        }
       }
     }
-  }
-});
+  });
+}
 
 // ─── UTILITY FUNCTIONS ───
 function getFieldValue(id) {
@@ -13897,7 +12655,7 @@ function clearInputs(ids) {
 var cli = clearInputs; // alias
 
 
-var showT = showToast; // alias
+
 
 function downloadCSV(rows, filename) {
   var csvContent = rows.map(function (row) {
@@ -13945,58 +12703,7 @@ initDB();
   setTimeout(updateAllSidebarBadges, 800);
 })();
 
-// --- PROFILE: Save Name ---
-function saveProfileName() {
-  var inp = document.getElementById('pr-edit-name');
-  var newName = inp ? inp.value.trim() : '';
-  if (!newName) { showToast('Please enter a name'); return; }
-  var token = getToken();
-  fetch('/api/profile/me', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ name: newName })
-  }).then(function (r) { return r.json(); }).then(function (d) {
-    if (d.error) { dbToast('Error: ' + d.error, 'error'); return; }
-    currentUser.name = newName;
-    sessionStorage.setItem('eams_user', JSON.stringify(currentUser));
-    var avatarLetter = newName[0].toUpperCase();
-    document.getElementById('pr-av-big').textContent = avatarLetter;
-    document.getElementById('pr-name-big').textContent = newName;
-    document.getElementById('sb-name').textContent = newName;
-    document.getElementById('topbar-av').textContent = avatarLetter;
-    document.getElementById('topbar-name').textContent = newName;
-    document.getElementById('sb-av').textContent = avatarLetter;
-    if (typeof applyUserRoleBadgeStyling === 'function') {
-      applyUserRoleBadgeStyling(currentUser);
-    }
-    dbToast('Name updated successfully', 'success');
-  }).catch(function () {
-    dbToast('Server error', 'error');
-  });
-}
-
-function saveProfilePassword() {
-  var cur = document.getElementById('pr-pw-cur').value.trim();
-  var nw = document.getElementById('pr-pw-new').value.trim();
-  var conf = document.getElementById('pr-pw-conf').value.trim();
-  var err = document.getElementById('pr-pw-err');
-  var ok = document.getElementById('pr-pw-ok');
-  err.style.display = 'none'; ok.style.display = 'none';
-  if (!cur || !nw || !conf) { err.textContent = 'Please fill all fields.'; err.style.display = 'block'; return; }
-  if (nw.length < 6) { err.textContent = 'New password must be at least 6 characters.'; err.style.display = 'block'; return; }
-  if (nw !== conf) { err.textContent = 'Passwords do not match.'; err.style.display = 'block'; return; }
-  var token = getToken();
-  fetch('/api/auth/change-password', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ currentPassword: cur, newPassword: nw })
-  }).then(function (r) { return r.json(); }).then(function (d) {
-    if (d.error) { err.textContent = d.error; err.style.display = 'block'; return; }
-    ok.textContent = 'Password updated successfully!';
-    ok.style.display = 'block';
-    ['pr-pw-cur', 'pr-pw-new', 'pr-pw-conf'].forEach(function (id) { document.getElementById(id).value = ''; });
-  }).catch(function () { err.textContent = 'Server error.'; err.style.display = 'block'; });
-}
+// Removed orphaned legacy saveProfileName() and saveProfilePassword() (referenced deleted DOM elements)
 
 // --- SIDEBAR BADGE UPDATES ---
 function updateAllSidebarBadges() {
@@ -14026,110 +12733,11 @@ function togglePwField(inputId, btn) {
   if (btn) btn.title = show ? 'Hide password' : 'Show password';
 }
 
-// ═══════════════════════════════════════════════════════
-// Security
-// ═══════════════════════════════════════════════════════
-
-// document.addEventListener('contextmenu', function (e) { e.preventDefault; });
-// document.addEventListener('keydown', function (e) {
-//  if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['I', 'J', 'C', 'K'].includes(e.key)) || (e.ctrlKey && e.key === 'U')) { e.preventDefault; return false; }
-// });
-
-// ═══════════════════════════════════════════════════════
-//  ACTION TOAST  — countdown toast with cancel + auto-action - Main Function
-// ═══════════════════════════════════════════════════════
-var _actionToast = { interval: null };
-
-function actionToast(opts) {
-
-  if (opts.key && window._lastActionToastKey === opts.key) return;
-  if (opts.key) window._lastActionToastKey = opts.key;
-
-  // ── kill any already-running toast ──
-  clearActionToastTimers();
-  var old = document.getElementById('action-toast');
-  if (old) { old.classList.remove('at-show'); old.remove(); }
-
-  var duration = (typeof opts.duration === 'number') ? opts.duration : 5;
-  var remaining = duration;
-
-  // ── build DOM ──
-  var toast = document.createElement('div');
-  toast.id = 'action-toast';
-  toast.innerHTML =
-    '<div class="at-bar-track"><div class="at-bar-fill" id="at-bar-fill"></div></div>' +
-    '<div class="at-body">' +
-    '<div class="at-left">' +
-    '<div class="at-title">' + (opts.title || '') + '</div>' +
-    '<div class="at-sub">' + (opts.message || '') + '</div>' +
-    '</div>' +
-    '<div class="at-right">' +
-    '<span class="at-timer" id="at-timer">' + remaining + '</span>' +
-    '<button class="at-cancel">' + (opts.confirmText || 'Cancel') + '</button>' +
-    '</div>' +
-    '</div>';
-
-  document.body.appendChild(toast);
-
-  requestAnimationFrame(function () {
-    requestAnimationFrame(function () { toast.classList.add('at-show'); });
-  });
-
-  var barFill = document.getElementById('at-bar-fill');
-  if (barFill) {
-    barFill.style.transition = 'none';
-    barFill.style.transform = 'scaleX(1)';
-    barFill.getBoundingClientRect();
-    barFill.style.transition = 'transform ' + duration + 's linear';
-    barFill.style.transform = 'scaleX(0)';
-  }
-
-  var timerEl = document.getElementById('at-timer');
-
-  function dismiss(runConfirm) {
-    clearActionToastTimers();
-    toast.classList.remove('at-show');
-    toast.classList.add('at-hide');
-    setTimeout(function () { if (toast.parentNode) toast.remove(); }, 420);
-    if (opts.key) window._lastActionToastKey = null;
-    if (runConfirm) { if (opts.onConfirm) opts.onConfirm(); }
-    else { if (opts.onCancel) opts.onCancel(); }
-  }
-
-  toast.querySelector('.at-cancel').onclick = function () { dismiss(false); };
-
-  _actionToast.interval = setInterval(function () {
-    remaining--;
-    if (timerEl) timerEl.textContent = remaining;
-    if (remaining <= 0) dismiss(true);
-  }, 1000);
-}
-
-function clearActionToastTimers() {
-  if (_actionToast.interval) clearInterval(_actionToast.interval);
-  _actionToast.interval = null;
-}
+// Action toast helpers (actionToast, clearActionToastTimers) and apiCall() are provided by core/toast.js and core/api.js.
 
 // ═══════════════════════════════════════════════════════
 //  DB SYNC LAYER — All data fetched from Database - MongoDB
 // ═══════════════════════════════════════════════════════
-
-// API helper
-function apiCall(method, path, body) {
-  var tok = getToken();
-  return fetch('/api' + path, {
-    method: method,
-    headers: { 'Content-Type': 'application/json', 'Authorization': tok ? 'Bearer ' + tok : '' },
-    body: body ? JSON.stringify(body) : undefined
-  }).then(function (r) {
-    if (!r.ok) {
-      return r.json().catch(function () { return {}; }).then(function (e) {
-        return { error: e.error || ('HTTP ' + r.status) };
-      });
-    }
-    return r.json();
-  });
-}
 
 var _counts = { depts: 0, classes: 0, subjects: 0, students: 0, users: 0, teachers: 0, assignments: 0, logs: 0, notifications: 0, pendingNotifs: 0 };
 var _loaded = { depts: false, classes: false, subjects: false, students: false, users: false, assignments: false, logs: false, notifications: false };
@@ -14185,8 +12793,8 @@ function _applyCountsToBadges() {
   el = document.getElementById('t-stat-teachers'); if (el) el.textContent = d.teachers;
   el = document.getElementById('t-stat-depts'); if (el) el.textContent = deptsDisplay;
 
-  if (typeof fetchAdminGrievanceBadge === 'function') {
-    fetchAdminGrievanceBadge();
+  if (typeof window.fetchAdminGrievanceBadge === 'function') {
+    window.fetchAdminGrievanceBadge();
   }
 }
 
@@ -14215,7 +12823,7 @@ function syncFromAPI(collection, apiPath) {
         console.warn('[Muster] syncFromAPI got 401 on ' + apiPath + ' — redirecting to login');
         sessionStorage.removeItem('eams_token');
         sessionStorage.removeItem('eams_user');
-        window.location.href = 'index.html';
+        window.location.href = '/signin';
         return [];
       }
       return r.json();
@@ -14334,8 +12942,8 @@ function syncAllFromDB(cb, onProgress) {
 }
 
 // ── DEPT OPERATIONS ──
-function apiAddDept(name, code, number, twoLetterCode, courseType, branch, category, hodId, hodName) {
-  var payload = { name: name, code: code, number: number, twoLetterCode: twoLetterCode, courseType: courseType, branch: branch, category: category || 'programme' };
+function apiAddDept(name, code, number, twoLetterCode, category, hodId, hodName) {
+  var payload = { name: name, code: code, number: number, twoLetterCode: twoLetterCode, category: category || 'programme' };
   if (hodName) payload.hodName = hodName;
   if (hodId) payload.hodId = hodId;
   return apiCall('POST', '/depts', payload)
@@ -14348,8 +12956,8 @@ function apiAddDept(name, code, number, twoLetterCode, courseType, branch, categ
     .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
 }
 
-function apiUpdateDept(id, name, code, number, courseType, branch, category, hodId, hodName) {
-  var payload = { name: name, code: code, number: number, courseType: courseType, branch: branch, category: category || 'programme' };
+function apiUpdateDept(id, name, code, number, category, hodId, hodName) {
+  var payload = { name: name, code: code, number: number, category: category || 'programme' };
   if (hodName) payload.hodName = hodName;
   if (hodId) payload.hodId = hodId; // only include hodId when non-empty
   return apiCall('PUT', '/depts/' + id, payload)
@@ -14687,8 +13295,17 @@ function confirmClearStorage() {
   });
 })();
 
-// openModal wrapper for admin page modals
-function openModal(id) { var el = document.getElementById(id) || document.getElementById('m-' + id); if (el) { el.style.display = 'flex'; el.classList.add('open'); } }
+// Delegate openModal to core/modal.js when available so focus trap, ARIA, and scroll lock work
+function openModal(id) {
+  var el = document.getElementById(id) || document.getElementById('m-' + id);
+  if (!el) return;
+  if (window.MusterCoreModal && typeof window.MusterCoreModal.openModal === 'function') {
+    window.MusterCoreModal.openModal(el);
+  } else {
+    el.style.display = 'flex';
+    el.classList.add('open');
+  }
+}
 
 window.addEventListener('load', function () {
   try {
@@ -14756,46 +13373,72 @@ window.addEventListener('load', function () {
     });
   }
 
-  fetch('/api/settings/public')
+  function applyAdminSettings(pub) {
+    if (!pub) return;
+    window._pubSettings = pub;
+    if (window.Guard && typeof window.Guard.applyHiddenPagePolicies === 'function') {
+      window.Guard.applyHiddenPagePolicies(pub);
+    }
+    updateRoomReqVisibility();
+    updateBlendFeatureVisibility();
+    if (typeof structureContext === 'object' && structureContext && structureContext.deptId) {
+      renderClassSubjectView(structureContext.deptId);
+    }
+    if (typeof window.updateExecutiveRolesTabVisibility === 'function') {
+      window.updateExecutiveRolesTabVisibility();
+    }
+    var trustSbItem = document.querySelector('.sb-item[data-page="trust"]');
+    if (trustSbItem && pub.pages) {
+      var pTrust = String(pub.pages.pageTrust || 'enabled').toLowerCase();
+      if (pTrust === 'hidden' || pub.pages.pageTrust === false) {
+        trustSbItem.hidden = true;
+        trustSbItem.style.display = 'none';
+        if (window._currentPage === 'trust') nav('dash');
+      } else if (pTrust === 'disabled') {
+        trustSbItem.hidden = false;
+        trustSbItem.style.display = '';
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(trustSbItem, true, 'Trust & Devices Management is disabled in Control Center');
+      } else {
+        trustSbItem.hidden = false;
+        trustSbItem.style.display = '';
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(trustSbItem, false);
+      }
+    }
+    if (pub.institution) {
+      var shortN = pub.institution.institutionShort || 'SIET';
+      document.title = 'Muster – Admin Dashboard | ' + shortN;
+      var instEl = document.querySelector('.msb-menu-inst');
+      if (instEl && pub.institution.institutionName) {
+        instEl.textContent = shortN;
+      }
+    }
+    if (pub.models) {
+      var exportOff = pub.models.modelExportSheet === false;
+      document.querySelectorAll('.btn-export').forEach(function (b) {
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(b, exportOff, 'Export Sheet switched off in Settings (models.modelExportSheet)');
+        b.disabled = exportOff;
+      });
+      var addOff = pub.models.modelAddStudent === false;
+      var addStuBtn = document.getElementById('btn-add-student');
+      if (addStuBtn) {
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(addStuBtn, addOff, 'Add Student switched off in Settings (models.modelAddStudent)');
+        addStuBtn.disabled = addOff;
+      }
+      document.querySelectorAll('[onclick*="m-add-student"]').forEach(function (b) {
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(b, addOff, 'Add Student switched off in Settings (models.modelAddStudent)');
+        b.disabled = addOff;
+      });
+    }
+  }
+
+  fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
     .then(function (r) { return r.json(); })
-    .then(function (pub) {
-      window._pubSettings = pub;
-      updateRoomReqVisibility();
-      if (typeof window.updateExecutiveRolesTabVisibility === 'function') {
-        window.updateExecutiveRolesTabVisibility();
-      }
-      var trustSbItem = document.querySelector('.sb-item[data-page="trust"]');
-      if (trustSbItem && pub.pages) {
-        var pTrust = String(pub.pages.pageTrust || 'enabled').toLowerCase();
-        if (pTrust === 'hidden') {
-          trustSbItem.style.display = 'none';
-        } else if (pTrust === 'disabled') {
-          trustSbItem.style.opacity = '0.5';
-          trustSbItem.title = 'Trust & Devices Management is currently disabled';
-        } else {
-          trustSbItem.style.display = '';
-          trustSbItem.style.opacity = '';
-        }
-      }
-      if (pub.institution) {
-        var shortN = pub.institution.institutionShort || 'SIET';
-        document.title = 'Muster – Admin Dashboard | ' + shortN;
-        var logoEl = document.querySelector('.sb-brand');
-        if (logoEl && pub.institution.institutionName) {
-          logoEl.innerHTML = (pub.institution.institutionShort || 'Muster') + ' Admin';
-        }
-      }
-      if (pub.models) {
-        if (pub.models.modelExportSheet === false) {
-          document.querySelectorAll('.btn-export').forEach(function (b) { b.style.display = 'none'; });
-        }
-        if (pub.models.modelAddStudent === false) {
-          var addStuBtn = document.getElementById('btn-add-student');
-          if (addStuBtn) addStuBtn.style.display = 'none';
-          document.querySelectorAll('[onclick*="m-add-student"]').forEach(function (b) { b.style.display = 'none'; });
-        }
-      }
-    }).catch(function (e) { console.warn(e); });
+    .then(applyAdminSettings)
+    .catch(function (e) { console.warn(e); });
+
+  window.addEventListener('muster:settings-updated', function (e) {
+    if (e && e.detail && e.detail.pub) applyAdminSettings(e.detail.pub);
+  });
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -14901,8 +13544,6 @@ function submitBootstrapStep2() {
   var name = (document.getElementById('bw-dept-name')?.value || '').trim();
   var code = (document.getElementById('bw-dept-code')?.value || '').trim().toUpperCase();
   var number = (document.getElementById('bw-dept-num')?.value || '').trim();
-  var courseType = document.getElementById('bw-dept-course')?.value || 'UG';
-  var branch = document.getElementById('bw-dept-branch')?.value || 'B.E';
 
   if (!name) return showBootstrapError('Please enter department name.');
   if (!code) return showBootstrapError('Please enter department code.');
@@ -14914,7 +13555,7 @@ function submitBootstrapStep2() {
   fetch('/api/bootstrap/department', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ name: name, code: code, number: number, courseType: courseType, branch: branch })
+    body: JSON.stringify({ name: name, code: code, number: number })
   })
     .then(function (r) { return r.json(); })
     .then(function (res) {
@@ -14975,10 +13616,10 @@ function finishBootstrapAndLogout() {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + token }
     }).finally(function () {
-      window.location.replace('index.html?bootstrap=complete');
+      window.location.replace('/signin?bootstrap=complete');
     });
   } else {
-    window.location.replace('index.html?bootstrap=complete');
+    window.location.replace('/signin?bootstrap=complete');
   }
 }
 
@@ -15151,477 +13792,20 @@ if (document.readyState === 'loading') {
   initAdminSearchableDropdowns();
 }
 
-// ─── ADMIN GRIEVANCES MODULE (SUDO / SUPER) ──
-var _adminGrievances = [];
-var _adminGrievActive = null;
-
-function initGrievancesPage() {
-  loadAdminGrievances();
-}
-window.initGrievancesPage = initGrievancesPage;
-
-function loadAdminGrievances() {
-  var tbody = document.getElementById('admin-grievance-tbody');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:32px;color:var(--tmu);"><span class="spin"></span> Loading faculty grievances…</td></tr>';
-
-  fetch('/api/grievances', {
-    headers: {
-      'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || localStorage.getItem('eams_token') || '')
-    }
-  })
-  .then(function(r) { return r.json(); })
-  .then(function(data) {
-    _adminGrievances = Array.isArray(data) ? data : [];
-    updateAdminGrievanceKPIs();
-    filterAdminGrievances();
-  })
-  .catch(function(err) {
-    console.error('[Load Admin Grievances Error]:', err);
-    if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:32px;color:var(--red);">Failed to load grievances: ' + escapeHtml(err.message) + '</td></tr>';
-    dbToast('Error loading grievances', 'error');
+// ── Account menu (shared sidebar) ── Profile and Notifications views on this page.
+if (window.MusterSidebar) {
+  window.MusterSidebar.configure({
+    profile: function () { nav('profile'); },
+    notifications: function () { toggleNotificationDropdown(); }
   });
 }
-window.loadAdminGrievances = loadAdminGrievances;
-
-function fetchAdminGrievanceBadge() {
-  var tok = sessionStorage.getItem('eams_token') || localStorage.getItem('eams_token') || '';
-  if (!tok) return;
-  fetch('/api/grievances', { headers: { 'Authorization': 'Bearer ' + tok } })
-    .then(function(r) { return r.json(); })
-    .then(function(list) {
-      if (!Array.isArray(list)) return;
-      var actionNeeded = list.filter(function(g) { return g.status === 'Pending' || g.status === 'In Progress'; }).length;
-      var badge = document.getElementById('sn-grievance-badge');
-      if (badge) {
-        badge.textContent = actionNeeded;
-        badge.style.display = actionNeeded > 0 ? 'inline-block' : 'none';
-      }
-    })
-    .catch(function() {});
-}
-window.fetchAdminGrievanceBadge = fetchAdminGrievanceBadge;
-
-function updateAdminGrievanceKPIs() {
-  var total = _adminGrievances.length;
-  var pending = _adminGrievances.filter(function(g) { return g.status === 'Pending'; }).length;
-  var inProgress = _adminGrievances.filter(function(g) { return g.status === 'In Progress'; }).length;
-  var resolved = _adminGrievances.filter(function(g) { return g.status === 'Resolved'; }).length;
-  var cancelled = _adminGrievances.filter(function(g) { return g.status === 'Cancelled'; }).length;
-
-  var totalEl = document.getElementById('admin-griev-total');
-  var pendingEl = document.getElementById('admin-griev-pending');
-  var progEl = document.getElementById('admin-griev-progress');
-  var resEl = document.getElementById('admin-griev-resolved');
-
-  if (totalEl) totalEl.textContent = total;
-  if (pendingEl) pendingEl.textContent = pending;
-  if (progEl) progEl.textContent = inProgress;
-  if (resEl) resEl.textContent = resolved;
-
-  // Update Status Filter Pill counters
-  var pillAll = document.getElementById('pill-cnt-all');
-  var pillPend = document.getElementById('pill-cnt-pending');
-  var pillProg = document.getElementById('pill-cnt-progress');
-  var pillRes = document.getElementById('pill-cnt-resolved');
-  var pillDec = document.getElementById('pill-cnt-declined');
-
-  if (pillAll) pillAll.textContent = total;
-  if (pillPend) pillPend.textContent = pending;
-  if (pillProg) pillProg.textContent = inProgress;
-  if (pillRes) pillRes.textContent = resolved;
-  if (pillDec) pillDec.textContent = cancelled;
-
-  // Sidebar badge
-  var badge = document.getElementById('sn-grievance-badge');
-  if (badge) {
-    var actionNeeded = pending + inProgress;
-    badge.textContent = actionNeeded;
-    badge.style.display = actionNeeded > 0 ? 'inline-block' : 'none';
+(function initAdminSidebarNotificationsWatch() {
+  var attach = function () {
+    if (window.MusterNotifications) window.MusterNotifications.watchBell({ badgeId: 'notif-badge-count' });
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', attach);
+  } else {
+    setTimeout(attach, 0);
   }
-}
-
-function setAdminGrievanceStatusPill(status) {
-  var pills = document.querySelectorAll('.admin-griev-pill');
-  pills.forEach(function(p) {
-    if (p.getAttribute('data-status') === status) {
-      p.classList.add('act');
-    } else {
-      p.classList.remove('act');
-    }
-  });
-  var statusSel = document.getElementById('admin-griev-filter-status');
-  if (statusSel) {
-    statusSel.value = status;
-  }
-  filterAdminGrievances();
-}
-window.setAdminGrievanceStatusPill = setAdminGrievanceStatusPill;
-
-function filterAdminGrievances() {
-  var q = (document.getElementById('admin-griev-search') ? document.getElementById('admin-griev-search').value : '').toLowerCase().trim();
-  var status = document.getElementById('admin-griev-filter-status') ? document.getElementById('admin-griev-filter-status').value : 'all';
-  var cat = document.getElementById('admin-griev-filter-cat') ? document.getElementById('admin-griev-filter-cat').value : 'all';
-  var prio = document.getElementById('admin-griev-filter-prio') ? document.getElementById('admin-griev-filter-prio').value : 'all';
-
-  // Synchronize pill active state with dropdown selection
-  var pills = document.querySelectorAll('.admin-griev-pill');
-  pills.forEach(function(p) {
-    if (p.getAttribute('data-status') === status) {
-      p.classList.add('act');
-    } else {
-      p.classList.remove('act');
-    }
-  });
-
-  var isSuper = isCurrentUserSuperAdmin();
-  var myDept = getCurrentUserDeptInfo().name;
-
-  var filtered = _adminGrievances.filter(function(g) {
-    if (!isSuper && myDept && g.teacherDept && g.teacherDept !== myDept) {
-      return false;
-    }
-    if (status !== 'all' && g.status !== status) return false;
-    if (cat !== 'all' && g.category !== cat) return false;
-    if (prio !== 'all' && (g.priority || 'Normal') !== prio) return false;
-    if (q) {
-      var matchSubj = (g.subject || '').toLowerCase().includes(q);
-      var matchDetail = (g.detail || '').toLowerCase().includes(q);
-      var matchTch = (g.teacherName || '').toLowerCase().includes(q);
-      var matchCat = (g.category || '').toLowerCase().includes(q);
-      var matchId = (g._id || '').toLowerCase().includes(q);
-      if (!matchSubj && !matchDetail && !matchTch && !matchCat && !matchId) return false;
-    }
-    return true;
-  });
-
-  renderAdminGrievancesTable(filtered);
-}
-window.filterAdminGrievances = filterAdminGrievances;
-
-function onAdminGrievanceSearch() {
-  filterAdminGrievances();
-}
-window.onAdminGrievanceSearch = onAdminGrievanceSearch;
-
-function resetAdminGrievanceFilters() {
-  if (document.getElementById('admin-griev-search')) document.getElementById('admin-griev-search').value = '';
-  if (document.getElementById('admin-griev-filter-status')) document.getElementById('admin-griev-filter-status').value = 'all';
-  if (document.getElementById('admin-griev-filter-cat')) document.getElementById('admin-griev-filter-cat').value = 'all';
-  if (document.getElementById('admin-griev-filter-prio')) document.getElementById('admin-griev-filter-prio').value = 'all';
-  setAdminGrievanceStatusPill('all');
-}
-window.resetAdminGrievanceFilters = resetAdminGrievanceFilters;
-
-function getSelectedGrievanceIds() {
-  var items = document.querySelectorAll('.chk-grievance-item:checked');
-  var ids = [];
-  items.forEach(function(item) { ids.push(item.value); });
-  return ids;
-}
-
-function updateBatchBar() {
-  var ids = getSelectedGrievanceIds();
-  var bar = document.getElementById('admin-griev-batch-bar');
-  var countEl = document.getElementById('batch-selected-count');
-  if (bar) {
-    bar.style.display = ids.length > 0 ? 'inline-flex' : 'none';
-  }
-  if (countEl) {
-    countEl.textContent = ids.length;
-  }
-}
-window.updateBatchBar = updateBatchBar;
-
-function toggleSelectAllGrievances(checked) {
-  var items = document.querySelectorAll('.chk-grievance-item');
-  items.forEach(function(cb) { cb.checked = checked; });
-  updateBatchBar();
-}
-window.toggleSelectAllGrievances = toggleSelectAllGrievances;
-
-function onGrievanceCheckboxChange() {
-  var items = document.querySelectorAll('.chk-grievance-item');
-  var checkedItems = document.querySelectorAll('.chk-grievance-item:checked');
-  var chkAll = document.getElementById('chk-all-grievances');
-  if (chkAll) {
-    if (checkedItems.length === 0) {
-      chkAll.checked = false;
-      chkAll.indeterminate = false;
-    } else if (checkedItems.length === items.length) {
-      chkAll.checked = true;
-      chkAll.indeterminate = false;
-    } else {
-      chkAll.checked = false;
-      chkAll.indeterminate = true;
-    }
-  }
-  updateBatchBar();
-}
-window.onGrievanceCheckboxChange = onGrievanceCheckboxChange;
-
-function renderAdminGrievancesTable(list) {
-  var tbody = document.getElementById('admin-grievance-tbody');
-  if (!tbody) return;
-
-  var chkAll = document.getElementById('chk-all-grievances');
-  if (chkAll) {
-    chkAll.checked = false;
-    chkAll.indeterminate = false;
-  }
-  updateBatchBar();
-
-  if (!list || !list.length) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:36px;color:var(--tmu);">'
-      + '<re-icon icon="inbox" size="28" style="display:block;margin:0 auto 8px;color:var(--tmu);"></re-icon>'
-      + 'No grievances found matching the selected filters.'
-      + '</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = list.map(function(g) {
-    var dateFormatted = g.createdAt ? new Date(g.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
-    var timeRelative = g.createdAt ? timeAgo(g.createdAt) : '';
-    var ticketShort = '#' + String(g._id).slice(-6).toUpperCase();
-
-    var statusColor = '#f59e0b';
-    var statusBg = '#fef3c7';
-    if (g.status === 'Resolved') { statusColor = '#10b981'; statusBg = '#ecfdf5'; }
-    else if (g.status === 'In Progress') { statusColor = '#2563eb'; statusBg = '#eff6ff'; }
-    else if (g.status === 'Cancelled') { statusColor = '#ef4444'; statusBg = '#fef2f2'; }
-
-    var prioColor = '#64748b';
-    var prioBg = '#f1f5f9';
-    if (g.priority === 'Urgent') { prioColor = '#dc2626'; prioBg = '#fee2e2'; }
-    else if (g.priority === 'High') { prioColor = '#d97706'; prioBg = '#fef3c7'; }
-    else if (g.priority === 'Low') { prioColor = '#059669'; prioBg = '#d1fae5'; }
-
-    var resolutionSnippet = '—';
-    if (g.status === 'Resolved') {
-      resolutionSnippet = '<div style="font-size:11px;color:#047857;font-weight:600;"><re-icon icon="check-circle" size="12"></re-icon> ' + escapeHtml(g.resolvedBy || 'Admin') + '</div>'
-        + (g.resolutionNote ? '<div style="font-size:10.5px;color:var(--tmu);margin-top:2px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escapeHtml(g.resolutionNote) + '">' + escapeHtml(g.resolutionNote) + '</div>' : '');
-    } else if (g.status === 'Cancelled') {
-      resolutionSnippet = '<div style="font-size:11px;color:#dc2626;font-weight:600;"><re-icon icon="x-circle" size="12"></re-icon> Declined</div>'
-        + (g.resolutionNote ? '<div style="font-size:10.5px;color:var(--tmu);margin-top:2px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escapeHtml(g.resolutionNote) + '">' + escapeHtml(g.resolutionNote) + '</div>' : '');
-    }
-
-    // Easy solving options buttons
-    var actionsHtml = '';
-    if (g.status !== 'Resolved') {
-      actionsHtml += '<button class="btn btn-sm btn-pri" onclick="quickSolveGrievance(\'' + g._id + '\')" style="padding:4px 8px;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;" title="Quick Solve"><re-icon icon="check" size="12"></re-icon> Solve</button> ';
-    }
-    actionsHtml += '<button class="btn btn-sm btn-out" onclick="openSolveGrievanceModal(\'' + g._id + '\')" style="padding:4px 8px;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;" title="Review & Action"><re-icon icon="edit" size="12"></re-icon> Action</button> ';
-    if (g.status === 'Pending') {
-      actionsHtml += '<button class="btn btn-sm btn-danger-out" onclick="quickDeclineGrievance(\'' + g._id + '\')" style="padding:4px 7px;font-size:11.5px;color:#ef4444;border-color:rgba(239,68,68,.3);" title="Decline"><re-icon icon="x" size="12"></re-icon></button>';
-    }
-
-    return '<tr>'
-      + '<td style="text-align:center;"><input type="checkbox" class="chk-grievance-item" value="' + g._id + '" onchange="onGrievanceCheckboxChange()"></td>'
-      + '<td><div><strong style="color:var(--td);font-size:12px;">' + ticketShort + '</strong></div><div style="font-size:10.5px;color:var(--tmu);margin-top:2px;">' + dateFormatted + '</div><div style="font-size:10px;color:var(--tdi);">' + timeRelative + '</div></td>'
-      + '<td><div style="font-weight:700;color:var(--td);">' + escapeHtml(g.teacherName || 'Faculty') + '</div></td>'
-      + '<td><span class="bge" style="font-size:11px;">' + escapeHtml(g.teacherDept || 'General') + '</span></td>'
-      + '<td><div style="display:flex;flex-direction:column;gap:3px;align-items:flex-start;">'
-      + '  <span style="font-size:11px;font-weight:600;color:var(--td);">' + escapeHtml(g.category || 'Other') + '</span>'
-      + '  <span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:10px;background:' + prioBg + ';color:' + prioColor + ';">' + escapeHtml(g.priority || 'Normal') + '</span>'
-      + '</div></td>'
-      + '<td><div style="font-weight:700;color:var(--td);font-size:13px;margin-bottom:3px;">' + escapeHtml(g.subject) + '</div>'
-      + '    <div style="font-size:11.5px;color:var(--tmu);line-height:1.45;max-width:280px;">' + escapeHtml(g.detail) + '</div></td>'
-      + '<td><span style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:12px;background:' + statusBg + ';color:' + statusColor + ';display:inline-block;">' + escapeHtml(g.status) + '</span></td>'
-      + '<td>' + resolutionSnippet + '</td>'
-      + '<td style="text-align:right;white-space:nowrap;">' + actionsHtml + '</td>'
-      + '</tr>';
-  }).join('');
-}
-
-function quickSolveGrievance(id) {
-  showConfirm({
-    title: 'Mark Grievance Solved?',
-    message: 'Are you sure you want to resolve this faculty grievance? The teacher will be notified immediately.',
-    confirmText: 'Yes, Resolve Ticket',
-    cancelText: 'Cancel'
-  }).then(function(confirmed) {
-    if (!confirmed) return;
-    updateGrievanceStatus(id, 'Resolved', 'Resolved by Admin');
-  });
-}
-window.quickSolveGrievance = quickSolveGrievance;
-
-function quickDeclineGrievance(id) {
-  showConfirm({
-    title: 'Decline Grievance?',
-    message: 'Are you sure you want to decline this grievance request?',
-    confirmText: 'Decline Request',
-    cancelText: 'Cancel'
-  }).then(function(confirmed) {
-    if (!confirmed) return;
-    updateGrievanceStatus(id, 'Cancelled', 'Declined by Admin');
-  });
-}
-window.quickDeclineGrievance = quickDeclineGrievance;
-
-function updateGrievanceStatus(id, status, note) {
-  dbToast('Updating grievance status…', 'saving');
-  fetch('/api/grievances/' + id, {
-    method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || localStorage.getItem('eams_token') || '')
-    },
-    body: JSON.stringify({ status: status, resolutionNote: note })
-  })
-  .then(function(r) { return r.json(); })
-  .then(function(res) {
-    if (res.error) throw new Error(res.error);
-    dbToast('Grievance marked as ' + status, 'success');
-    loadAdminGrievances();
-  })
-  .catch(function(err) {
-    dbToast('Error: ' + err.message, 'error');
-  });
-}
-window.updateGrievanceStatus = updateGrievanceStatus;
-
-function batchSolveSelectedGrievances() {
-  var ids = getSelectedGrievanceIds();
-  if (!ids.length) return;
-  showConfirm({
-    title: 'Resolve Selected Tickets?',
-    message: 'Are you sure you want to resolve ' + ids.length + ' selected grievance ticket(s)? Each teacher will be notified immediately.',
-    confirmText: 'Resolve ' + ids.length + ' Ticket' + (ids.length > 1 ? 's' : ''),
-    cancelText: 'Cancel'
-  }).then(function(confirmed) {
-    if (!confirmed) return;
-    dbToast('Resolving ' + ids.length + ' tickets…', 'saving');
-    var promises = ids.map(function(id) {
-      return fetch('/api/grievances/' + id, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || localStorage.getItem('eams_token') || '')
-        },
-        body: JSON.stringify({ status: 'Resolved', resolutionNote: 'Batch resolved by Admin' })
-      }).then(function(r) { return r.json(); });
-    });
-    Promise.all(promises)
-      .then(function() {
-        dbToast('Successfully resolved ' + ids.length + ' grievances', 'success');
-        loadAdminGrievances();
-      })
-      .catch(function(err) {
-        dbToast('Error during batch resolution: ' + err.message, 'error');
-        loadAdminGrievances();
-      });
-  });
-}
-window.batchSolveSelectedGrievances = batchSolveSelectedGrievances;
-
-function batchProgressSelectedGrievances() {
-  var ids = getSelectedGrievanceIds();
-  if (!ids.length) return;
-  showConfirm({
-    title: 'Mark In Progress?',
-    message: 'Are you sure you want to mark ' + ids.length + ' selected grievance ticket(s) as In Progress?',
-    confirmText: 'Mark In Progress',
-    cancelText: 'Cancel'
-  }).then(function(confirmed) {
-    if (!confirmed) return;
-    dbToast('Updating ' + ids.length + ' tickets…', 'saving');
-    var promises = ids.map(function(id) {
-      return fetch('/api/grievances/' + id, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || localStorage.getItem('eams_token') || '')
-        },
-        body: JSON.stringify({ status: 'In Progress', resolutionNote: 'Investigating / in work by Admin' })
-      }).then(function(r) { return r.json(); });
-    });
-    Promise.all(promises)
-      .then(function() {
-        dbToast('Successfully marked ' + ids.length + ' grievances In Progress', 'success');
-        loadAdminGrievances();
-      })
-      .catch(function(err) {
-        dbToast('Error during batch update: ' + err.message, 'error');
-        loadAdminGrievances();
-      });
-  });
-}
-window.batchProgressSelectedGrievances = batchProgressSelectedGrievances;
-
-function openSolveGrievanceModal(id) {
-  var g = _adminGrievances.find(function(item) { return item._id === id; });
-  if (!g) return;
-  _adminGrievActive = g;
-
-  var tEl = document.getElementById('solve-g-teacher');
-  var dEl = document.getElementById('solve-g-dept');
-  var sEl = document.getElementById('solve-g-subj');
-  var cEl = document.getElementById('solve-g-cat');
-  var pEl = document.getElementById('solve-g-prio');
-  var detEl = document.getElementById('solve-g-detail');
-
-  if (tEl) tEl.textContent = g.teacherName || '—';
-  if (dEl) dEl.textContent = g.teacherDept || '—';
-  if (sEl) sEl.textContent = g.subject || '—';
-  if (cEl) cEl.textContent = g.category || 'Other';
-  if (pEl) pEl.textContent = g.priority || 'Normal';
-  if (detEl) detEl.textContent = g.detail || '—';
-
-  var statusSel = document.getElementById('solve-g-status');
-  if (statusSel) statusSel.value = g.status === 'Pending' ? 'Resolved' : g.status;
-
-  var noteEl = document.getElementById('solve-g-note');
-  if (noteEl) noteEl.value = g.resolutionNote || '';
-
-  openModalBg('m-grievance-solve');
-}
-window.openSolveGrievanceModal = openSolveGrievanceModal;
-
-function submitGrievanceResolution() {
-  if (!_adminGrievActive) return;
-  var statusSel = document.getElementById('solve-g-status');
-  var noteEl = document.getElementById('solve-g-note');
-  var status = statusSel ? statusSel.value : 'Resolved';
-  var note = noteEl ? noteEl.value.trim() : '';
-
-  updateGrievanceStatus(_adminGrievActive._id, status, note);
-  closeModalBg('m-grievance-solve');
-}
-window.submitGrievanceResolution = submitGrievanceResolution;
-
-function exportAdminGrievancesCSV() {
-  if (!_adminGrievances || !_adminGrievances.length) {
-    dbToast('No grievances to export', 'warn');
-    return;
-  }
-  var headers = ['ID', 'Date', 'Teacher', 'Department', 'Category', 'Priority', 'Subject', 'Details', 'Status', 'Resolved By', 'Resolution Note'];
-  var rows = _adminGrievances.map(function(g) {
-    return [
-      g._id,
-      g.createdAt ? new Date(g.createdAt).toISOString() : '',
-      '"' + (g.teacherName || '').replace(/"/g, '""') + '"',
-      '"' + (g.teacherDept || '').replace(/"/g, '""') + '"',
-      '"' + (g.category || '').replace(/"/g, '""') + '"',
-      g.priority || 'Normal',
-      '"' + (g.subject || '').replace(/"/g, '""') + '"',
-      '"' + (g.detail || '').replace(/"/g, '""') + '"',
-      g.status,
-      '"' + (g.resolvedBy || '').replace(/"/g, '""') + '"',
-      '"' + (g.resolutionNote || '').replace(/"/g, '""') + '"'
-    ].join(',');
-  });
-
-  var csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), rows.join('\n')].join('\n');
-  var encodedUri = encodeURI(csvContent);
-  var link = document.createElement('a');
-  link.setAttribute('href', encodedUri);
-  link.setAttribute('download', 'muster_grievances_' + todayIST() + '.csv');
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  dbToast('CSV exported successfully', 'success');
-}
-window.exportAdminGrievancesCSV = exportAdminGrievancesCSV;
-
-
-
+})();

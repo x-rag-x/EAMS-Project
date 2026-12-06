@@ -5,86 +5,96 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Muster – Sign In</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link
-    href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=Libre+Baskerville:wght@700&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/login.css">
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/login.css">
 </head>
+
 <body>
 
   <main class="lp">
-  <aside class="lp-brand">
-    <div class="ll">
-      <img src="assets/logo.png" alt="Muster Logo" class="lg" style="object-fit:contain;border-radius:10px;">
-      <span class="lb" id="login-inst-name">Muster</span>
-    </div>
-    <div class="lp-pitch">
-      <!-- Typed in by login.page.js; the aria-label carries the full headline for screen readers -->
-      <h1 class="lp-headline" aria-label="You're here. That counts."><span id="lp-typed" aria-hidden="true">You're here.<br>That counts.</span><span id="lp-caret" class="lp-caret blink" aria-hidden="true"></span></h1>
-      <p class="lp-lede" id="lp-lede">Sign in to take the roll<br>or check your attendance.</p>
-    </div>
-    <div class="lp-version">Muster 2.5.3</div>
-  </aside>
-
-  <section class="lp-form">
-  <div class="lc">
-    <div class="lh" id="login-heading">Sign In</div>
-    <div class="lh-sub" id="login-sub">Use your roll number or staff ID.</div>
-
-    
-    <div id="maint-notice"
-      style="display:none;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);border-radius:10px;padding:10px 14px;font-size:12px;color:#92400e;margin-bottom:14px;position:relative;z-index:1;line-height:1.5;">
-      <re-icon icon="sledgehammer"></re-icon> <b>Maintenance in progress</b> — system access is temporarily restricted.
-    </div>
-
-    <div class="le" id="lerr">Invalid credentials. Please try again.</div>
-
-    <form id="login-form" onsubmit="event.preventDefault(); doSignIn();" novalidate>
-      <div class="lf2">
-        <label id="lbl-u" for="lu">Username</label>
-        <input type="text" id="lu" name="username" placeholder="Roll number or staff ID"
-          autocomplete="username" autofocus required>
+    <aside class="lp-brand">
+      <div class="ll">
+        <img src="/assets/logo.png" alt="Muster Logo" class="lg" style="object-fit:contain;border-radius:10px;">
+        <span class="lb" id="login-inst-name">Muster</span>
       </div>
+      <div class="lp-pitch">
+        <!-- Typed in by login.page.js; the aria-label carries the full headline for screen readers -->
+        <h1 class="lp-headline" aria-label="You're here. That counts."><span id="lp-typed" aria-hidden="true">You're
+            here.<br>That counts.</span><span id="lp-caret" class="lp-caret blink" aria-hidden="true"></span></h1>
+        <p class="lp-lede" id="lp-lede">Sign in to take the roll or check your attendance.</p>
+      </div>
+      <div class="lp-version">Muster 3.2</div>
+    </aside>
 
-      <div class="lf2">
-        <label id="lbl-p" for="lp">Password</label>
-        <div class="pw-wrap">
-          <input type="password" id="lp" name="password" placeholder="Your password"
-            autocomplete="current-password" required>
-          <button type="button" class="pw-eye" onclick="togglePw('lp',this)"
-            tabindex="-1" title="Show password" aria-label="Show password" aria-pressed="false"><svg class="pw-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+    <section class="lp-form">
+      <div class="lc">
+        <div class="lh" id="login-heading">Sign In</div>
+        <div class="lh-sub" id="login-sub">Use your credentials to login</div>
+
+
+        <div id="maint-notice"
+          style="display:none;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);border-radius:10px;padding:10px 14px;font-size:12px;color:#92400e;margin-bottom:14px;position:relative;z-index:1;line-height:1.5;">
+          <re-icon icon="sledgehammer"></re-icon> <b>Maintenance in progress</b> — system access is temporarily
+          restricted.
         </div>
-      </div>
 
-      
-      <div class="loc-chip-wrap">
-        <div id="loc-chip" class="loc-chip" data-state="idle" aria-live="polite">
-          <span class="loc-chip-dot"></span>
-          <span id="loc-chip-icon" class="loc-chip-icon" aria-hidden="true"><re-icon icon="map-pin"></re-icon></span>
-          <span id="loc-chip-text" class="loc-chip-text">Location required for security</span>
-          <button type="button" id="loc-chip-btn" class="loc-chip-action" style="display:none;"></button>
-        </div>
-      </div>
+        <div class="le" id="lerr">Invalid credentials. Please try again.</div>
 
-      
-      <div id="loc-help-drawer" class="loc-help-drawer" style="display:none;">
-        <div class="loc-help-header">
-          <strong><re-icon icon="alert-triangle"></re-icon> How to allow location access:</strong>
-          <button type="button" class="loc-help-close" onclick="toggleLocHelp(false)" aria-label="Close help"><re-icon icon="x" size="14"></re-icon></button>
-        </div>
-        <ol class="loc-help-steps">
-          <li>Click the <b>lock or tune icon</b> on the left of the address bar.</li>
-          <li>Set <b>Location</b> to <b>Allow</b>.</li>
-          <li>Click <b>Retry</b> below or reload the page.</li>
-        </ol>
-      </div>
+        <form id="login-form" onsubmit="event.preventDefault(); doSignIn();" novalidate>
+          <div class="lf2">
+            <label id="lbl-u" for="lu">Username</label>
+            <input type="text" id="lu" name="username" placeholder="Enter Username" autocomplete="username" autofocus
+              required>
+          </div>
 
-      <button type="submit" class="lbn lbn-glow" id="lbn"><span id="lbn-txt">Sign In</span></button>
-    </form>
-  </div>
-  </section>
+          <div class="lf2">
+            <label id="lbl-p" for="lp">Password</label>
+            <div class="pw-wrap">
+              <input type="password" id="lp" name="password" placeholder="Your password" autocomplete="current-password"
+                required>
+              <button type="button" class="pw-eye" onclick="togglePw('lp',this)" tabindex="-1" title="Show password"
+                aria-label="Show password" aria-pressed="false"><svg class="pw-ico" aria-hidden="true"
+                  viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                  stroke-linejoin="round">
+                  <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg></button>
+            </div>
+          </div>
+
+
+          <div class="loc-chip-wrap">
+            <div id="loc-chip" class="loc-chip" data-state="idle" aria-live="polite">
+              <span class="loc-chip-dot"></span>
+              <span id="loc-chip-icon" class="loc-chip-icon" aria-hidden="true"><re-icon
+                  icon="map-pin"></re-icon></span>
+              <span id="loc-chip-text" class="loc-chip-text">Location required for security</span>
+              <button type="button" id="loc-chip-btn" class="loc-chip-action" style="display:none;"></button>
+            </div>
+          </div>
+
+
+          <div id="loc-help-drawer" class="loc-help-drawer" style="display:none;">
+            <div class="loc-help-header">
+              <strong><re-icon icon="alert-triangle"></re-icon> How to allow location access:</strong>
+              <button type="button" class="loc-help-close" onclick="toggleLocHelp(false)"
+                aria-label="Close help"><re-icon icon="x" size="14"></re-icon></button>
+            </div>
+            <ol class="loc-help-steps">
+              <li>Click the <b>lock or tune icon</b> on the left of the address bar.</li>
+              <li>Set <b>Location</b> to <b>Allow</b>.</li>
+              <li>Click <b>Retry</b> below or reload the page.</li>
+            </ol>
+          </div>
+
+          <button type="submit" class="lbn lbn-glow" id="lbn"><span id="lbn-txt">Sign In</span></button>
+        </form>
+      </div>
+    </section>
   </main>
 
   <div id="msg-toast">
@@ -93,9 +103,11 @@
     <button id="msg-toast-close" onclick="hideMsgToast()"><re-icon icon="x"></re-icon></button>
   </div>
 
-  
-  <div class="modal-bg" id="m-bootstrap-wizard" style="display:none;z-index:99999;background:rgba(15,23,42,0.88);backdrop-filter:blur(8px);">
-    <div class="modal modal-lg" style="max-width:560px;border:1px solid rgba(255,255,255,0.15);box-shadow:0 25px 50px -12px rgba(0,0,0,0.5);">
+
+  <div class="modal-bg" id="m-bootstrap-wizard"
+    style="display:none;z-index:99999;background:rgba(15,23,42,0.88);backdrop-filter:blur(8px);">
+    <div class="modal modal-lg"
+      style="max-width:560px;border:1px solid rgba(255,255,255,0.15);box-shadow:0 25px 50px -12px rgba(0,0,0,0.5);">
       <div class="modal-hd" style="border-bottom:1px solid var(--br, #e2e8f0);padding-bottom:12px;">
         <div>
           <div class="modal-title" style="font-size:18px;font-weight:700;display:flex;align-items:center;gap:8px;">
@@ -107,31 +119,46 @@
         </div>
       </div>
 
-      
+
       <div style="display:flex;justify-content:space-between;align-items:center;margin:16px 0 20px 0;padding:0 8px;">
-        <div id="bw-step-ind-1" class="bw-step-badge" style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--gK, #2e7d32);">
-          <span id="bw-step-num-1" style="width:22px;height:22px;border-radius:50%;background:var(--gK, #2e7d32);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:11px;">1</span> Password
+        <div id="bw-step-ind-1" class="bw-step-badge"
+          style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--gK, #2e7d32);">
+          <span id="bw-step-num-1"
+            style="width:22px;height:22px;border-radius:50%;background:var(--gK, #2e7d32);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:11px;">1</span>
+          Password
         </div>
         <div style="flex:1;height:2px;background:var(--br, #e2e8f0);margin:0 8px;"></div>
-        <div id="bw-step-ind-2" class="bw-step-badge" style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--tmu, #5a7a5a);">
-          <span id="bw-step-num-2" style="width:22px;height:22px;border-radius:50%;background:var(--gLt, #e8f5e9);color:var(--tmu, #5a7a5a);display:inline-flex;align-items:center;justify-content:center;font-size:11px;">2</span> Department
+        <div id="bw-step-ind-2" class="bw-step-badge"
+          style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--tmu, #5a7a5a);">
+          <span id="bw-step-num-2"
+            style="width:22px;height:22px;border-radius:50%;background:var(--gLt, #e8f5e9);color:var(--tmu, #5a7a5a);display:inline-flex;align-items:center;justify-content:center;font-size:11px;">2</span>
+          Department
         </div>
         <div style="flex:1;height:2px;background:var(--br, #e2e8f0);margin:0 8px;"></div>
-        <div id="bw-step-ind-3" class="bw-step-badge" style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--tmu, #5a7a5a);">
-          <span id="bw-step-num-3" style="width:22px;height:22px;border-radius:50%;background:var(--gLt, #e8f5e9);color:var(--tmu, #5a7a5a);display:inline-flex;align-items:center;justify-content:center;font-size:11px;">3</span> Staff Profile
+        <div id="bw-step-ind-3" class="bw-step-badge"
+          style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--tmu, #5a7a5a);">
+          <span id="bw-step-num-3"
+            style="width:22px;height:22px;border-radius:50%;background:var(--gLt, #e8f5e9);color:var(--tmu, #5a7a5a);display:inline-flex;align-items:center;justify-content:center;font-size:11px;">3</span>
+          Staff Profile
         </div>
         <div style="flex:1;height:2px;background:var(--br, #e2e8f0);margin:0 8px;"></div>
-        <div id="bw-step-ind-4" class="bw-step-badge" style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--tmu, #5a7a5a);">
-          <span id="bw-step-num-4" style="width:22px;height:22px;border-radius:50%;background:var(--gLt, #e8f5e9);color:var(--tmu, #5a7a5a);display:inline-flex;align-items:center;justify-content:center;font-size:11px;">4</span> Complete
+        <div id="bw-step-ind-4" class="bw-step-badge"
+          style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--tmu, #5a7a5a);">
+          <span id="bw-step-num-4"
+            style="width:22px;height:22px;border-radius:50%;background:var(--gLt, #e8f5e9);color:var(--tmu, #5a7a5a);display:inline-flex;align-items:center;justify-content:center;font-size:11px;">4</span>
+          Complete
         </div>
       </div>
 
-      <div id="bw-err-msg" class="err-msg" style="display:none;margin-bottom:14px;padding:8px 12px;background:rgba(239,68,68,0.12);color:#ef4444;border-radius:6px;font-size:12px;"></div>
+      <div id="bw-err-msg" class="err-msg"
+        style="display:none;margin-bottom:14px;padding:8px 12px;background:rgba(239,68,68,0.12);color:#ef4444;border-radius:6px;font-size:12px;">
+      </div>
 
       <div class="modal-body" style="padding:0;">
-        
+
         <div id="bw-step-1" class="bw-step-panel">
-          <div style="font-size:13px;font-weight:600;margin-bottom:12px;">Step 1: Change Default Sudo Admin Password</div>
+          <div style="font-size:13px;font-weight:600;margin-bottom:12px;">Step 1: Change Default Sudo Admin Password
+          </div>
           <div class="fg" style="margin-bottom:12px;">
             <label class="fl">Current Password *</label>
             <input type="password" id="bw-cur-pw" class="fc" placeholder="Current password">
@@ -151,14 +178,14 @@
           </div>
         </div>
 
-        
+
         <div id="bw-step-2" class="bw-step-panel" style="display:none;">
           <div style="font-size:13px;font-weight:600;margin-bottom:12px;">Step 2: Create Primary Department</div>
           <div class="fg" style="margin-bottom:12px;">
             <label class="fl">Department Name *</label>
             <input type="text" id="bw-dept-name" class="fc" placeholder="e.g. Computer Science and Engineering">
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
             <div class="fg">
               <label class="fl">Department Code *</label>
               <input type="text" id="bw-dept-code" class="fc" placeholder="e.g. CSE" style="text-transform:uppercase;">
@@ -168,24 +195,6 @@
               <input type="text" id="bw-dept-num" class="fc" placeholder="e.g. 104">
             </div>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
-            <div class="fg">
-              <label class="fl">Course Type</label>
-              <select id="bw-dept-course" class="fc">
-                <option value="UG" selected>UG (Undergraduate)</option>
-                <option value="PG">PG (Postgraduate)</option>
-              </select>
-            </div>
-            <div class="fg">
-              <label class="fl">Branch Degree</label>
-              <select id="bw-dept-branch" class="fc">
-                <option value="B.E" selected>B.E</option>
-                <option value="B.TECH">B.TECH</option>
-                <option value="M.E">M.E</option>
-                <option value="M.TECH">M.TECH</option>
-              </select>
-            </div>
-          </div>
           <div class="form-actions" style="margin-top:16px;display:flex;justify-content:flex-end;">
             <button type="button" class="btn-form-pri" id="bw-btn-step2" onclick="submitBootstrapStep2()">
               Next: Staff Profile &rarr;
@@ -193,7 +202,7 @@
           </div>
         </div>
 
-        
+
         <div id="bw-step-3" class="bw-step-panel" style="display:none;">
           <div style="font-size:13px;font-weight:600;margin-bottom:12px;">Step 3: Setup Sudo Administrator Profile</div>
           <div class="fg" style="margin-bottom:12px;">
@@ -203,11 +212,12 @@
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
             <div class="fg">
               <label class="fl">Employee ID / No</label>
-              <input type="text" id="bw-prof-emp" class="fc" placeholder="e.g. ADM001">
+              <input type="text" id="bw-prof-emp" class="fc" placeholder="e.g. TR-EMP-001">
             </div>
             <div class="fg">
               <label class="fl">Designation</label>
-              <input type="text" id="bw-prof-desig" class="fc" placeholder="e.g. System Administrator" value="System Administrator">
+              <input type="text" id="bw-prof-desig" class="fc" placeholder="e.g. System Administrator"
+                value="System Administrator">
             </div>
           </div>
           <div class="fg" style="margin-bottom:16px;">
@@ -221,17 +231,21 @@
           </div>
         </div>
 
-        
+
         <div id="bw-step-4" class="bw-step-panel" style="display:none;text-align:center;padding:16px 0;">
-          <div style="width:56px;height:56px;border-radius:50%;background:rgba(34,197,94,0.15);color:#22c55e;display:inline-flex;align-items:center;justify-content:center;margin-bottom:14px;">
+          <div
+            style="width:56px;height:56px;border-radius:50%;background:rgba(34,197,94,0.15);color:#22c55e;display:inline-flex;align-items:center;justify-content:center;margin-bottom:14px;">
             <re-icon icon="check" size="28"></re-icon>
           </div>
           <div style="font-size:16px;font-weight:700;margin-bottom:6px;">Bootstrap Configuration Complete!</div>
-          <div style="font-size:13px;color:var(--tmu, #5a7a5a);max-width:420px;margin:0 auto 20px auto;line-height:1.5;">
-            Your department and administrator profile are now established. Please sign in with your new password to access the portal selector.
+          <div
+            style="font-size:13px;color:var(--tmu, #5a7a5a);max-width:420px;margin:0 auto 20px auto;line-height:1.5;">
+            Your department and administrator profile are now established. Please sign in with your new password to
+            access the portal selector.
           </div>
           <div>
-            <button type="button" class="btn-form-pri" style="padding:10px 24px;font-size:14px;" onclick="finishBootstrapAndLogout()">
+            <button type="button" class="btn-form-pri" style="padding:10px 24px;font-size:14px;"
+              onclick="finishBootstrapAndLogout()">
               Finish &amp; Sign In
             </button>
           </div>
@@ -240,9 +254,58 @@
     </div>
   </div>
 
-  <script src="js/core/escape.js"></script>
-  <script src="js/core/icons.js"></script>
-  <script src="js/core/deviceKey.js"></script>
-  <script src="js/pages/login.page.js"></script>
+  <div id="dt-blocked-screen" class="dt-blocked-screen" role="alertdialog" aria-modal="true"
+    aria-labelledby="dt-blocked-title" hidden>
+    <div class="dt-aur dt-a1"></div>
+    <div class="dt-aur dt-a2"></div>
+    <div class="dt-aur dt-a3"></div>
+    <div class="dt-gr"></div>
+    <div class="dt-orbit dt-o1"><i></i></div>
+    <div class="dt-orbit dt-o2"><i></i></div>
+    <div class="dt-orbit dt-o3"></div>
+    <div class="dt-vig"></div>
+    <div class="dt-stage">
+      <div class="dt-edge">
+        <div class="dt-card">
+          <div class="dt-emb">
+            <i class="dt-ring"></i>
+            <i class="dt-core">
+              <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="5" y="11" width="14" height="10" rx="2.5"></rect>
+                <path d="M8 11V8a4 4 0 0 1 8 0v3M12 15v2"></path>
+              </svg>
+            </i>
+          </div>
+          <span class="dt-chip"><i></i>Security notice</span>
+          <h1 id="dt-blocked-title">Developer tools are not allowed on this platform.</h1>
+          <p>Close the developer tools, then refresh the page to continue.</p>
+          <div id="dt-lock-countdown" class="dt-lock-countdown" hidden>
+            API access locked for <strong id="dt-lock-timer">02:00:00</strong>
+          </div>
+          <button type="button" id="dt-refresh-btn" class="dt-btn">
+            <span class="dt-shine"></span>
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"></path>
+            </svg>
+            Refresh page
+          </button>
+          <div class="dt-hint">or press <kbd>F5</kbd></div>
+        </div>
+      </div>
+    </div>
+    <div class="dt-br"><b>Muster</b>Attendance Management System</div>
+  </div>
+
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/fieldRules.js"></script>
+  <script src="/js/core/escape.js"></script>
+  <script src="/js/core/icons.js"></script>
+  <script src="/js/core/deviceKey.js"></script>
+  <script src="/js/shared/broadcast.shared.js"></script>
+  <script src="/js/core/forceChangePw.js"></script>
+  <script src="/js/pages/login.page.js?v=3.0.0-sb1"></script>
 </body>
+
 </html>

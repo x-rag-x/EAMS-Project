@@ -216,7 +216,7 @@ function calculateRequestEvidence(draft = {}) {
  * @returns {Promise<object>}
  */
 async function calculateODVerificationScore(studentTrackId, draft = {}) {
-  const settings = await getSettings();
+  const settings = await getSettings(['od']);
   const weights = settings?.od?.scoreWeights || { record: 40, request: 60 };
 
   const weightRecord = typeof weights.record === 'number' ? weights.record : 40;

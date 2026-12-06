@@ -99,6 +99,11 @@ function checkLoadingCompletion() {
 }
 
 (function initSelector() {
+  if (currentUser && currentUser.role === 'student') {
+    window.location.replace('/student');
+    return;
+  }
+  if (window.PageRoutes) window.PageRoutes.start(); // URL plan 7g: /home (single view)
   var token = getToken();
   if (!token && !currentUser.username && !currentUser.trackId) return;
 
@@ -215,16 +220,7 @@ function checkLoadingCompletion() {
 })();
 
 function openUserProfile() {
-  var u = (typeof getUser === 'function' ? getUser() : null) || currentUser || {};
-  if (u.role === 'teacher') {
-    window.location.href = 'teacher.html?tab=profile';
-  } else if (u.role === 'student') {
-    window.location.href = 'student.html';
-  } else if (['admin', 'sudo'].includes(u.role) || Boolean(u.isAdmin)) {
-    window.location.href = 'admin.html';
-  } else {
-    window.location.href = 'teacher.html?tab=profile';
-  }
+  if (window.MusterSidebar) window.MusterSidebar.openProfile();
 }
 window.openUserProfile = openUserProfile;
 
@@ -250,6 +246,15 @@ function fetchAccessAuthority() {
 
 function onAccessReceived(accessData) {
   if (!accessData) return;
+  if (accessData.mustChangePassword || accessData.code === 'PASSWORD_CHANGE_REQUIRED' || (accessData.user && accessData.user.mustChangePassword)) {
+    if (window.Guard && typeof window.Guard.redirectToPasswordChange === 'function' && window.Guard.redirectToPasswordChange(accessData)) {
+      return;
+    }
+  }
+  if (accessData.kind === 'student' || accessData.accessRole === 'student' || (accessData.user && accessData.user.role === 'student')) {
+    window.location.replace('/student');
+    return;
+  }
   currentUser = getUser() || {};
   if (accessData.user) {
     currentUser = Object.assign({}, currentUser, {
@@ -276,29 +281,9 @@ function hydrateUserHeader(user, accessData) {
   var nameEl = document.getElementById('u-name');
   if (nameEl) nameEl.textContent = name;
 
+  // Sudo Admin / Super Admin / TT Coor / Teacher / Student: one wording for every account menu
   var roleEl = document.getElementById('u-role');
-  if (roleEl) {
-    var flags = (accessData && accessData.flags) || {};
-    var accessRole = (accessData && (accessData.accessRole || accessData.user?.accessRole)) || user.accessRole || '';
-    var userDept = (accessData && accessData.user && accessData.user.department) || user.dept || '';
-
-    var roleText = 'User';
-    if (flags.isPrincipal || user.isPrincipal || user.adminFlag === 'principal') {
-      roleText = 'Principal · Institutional Executive';
-    } else if (flags.isSudo || accessRole === 'sudoAdmin' || isSudoAdmin(user)) {
-      roleText = 'Sudo Administrator · Institution-wide';
-    } else if (flags.isSuper || accessRole === 'superAdmin') {
-      roleText = 'Super Administrator' + (userDept ? (' · ' + userDept) : '');
-    } else if (flags.isSub || accessRole === 'subAdmin') {
-      roleText = 'Sub-Administrator' + (userDept ? (' · ' + userDept) : '');
-    } else if (flags.isHod || user.isHod) {
-      roleText = 'Head of Department (HOD)' + (userDept ? (' · ' + userDept) : '');
-    } else {
-      roleText = user.desig || 'Faculty Member';
-      if (userDept) roleText += ' · ' + userDept;
-    }
-    roleEl.textContent = roleText;
-  }
+  if (roleEl && window.MusterSidebar) roleEl.textContent = window.MusterSidebar.roleLabel(user);
 
   var welcomeEl = document.getElementById('welcome-title');
   if (welcomeEl) {
@@ -359,15 +344,36 @@ function fetchPortalStatus() {
             if (sub) sub.textContent = pub.institution.institutionName;
           }
           var foot = document.getElementById('sel-footer-inst');
-          if (foot) foot.textContent = (shortN || 'EAMS') + (pub.institution.institutionName ? (' · ' + pub.institution.institutionName) : '');
+          if (foot) foot.textContent = (shortN || 'Muster') + (pub.institution.institutionName ? (' · ' + pub.institution.institutionName) : '');
         }
         if (pub.pages) {
           portalPagesState = Object.assign({}, portalPagesState, pub.pages);
+          window._pubSettings = pub;
           var user = currentUser || getUser() || {};
-          var isSudo = currentAccess?.flags?.isSudo || isSudoAdmin(user);
-          if (!isSudo && user.role === 'teacher' && !user.isAdmin && !user.isHod && !user.isTimeTableCoordinator && (portalPagesState.pageSelector === 'hidden' || portalPagesState.pageSelector === 'disabled')) {
-            window.location.replace('teacher.html');
+          var flags = (currentAccess && currentAccess.flags) || {};
+          var isSudo = Boolean(flags.isSudo || isSudoAdmin(user));
+          var isAnyAdminUser = Boolean(
+            isSudo || flags.isSuper || flags.isSub || flags.isAdmin ||
+            user.isAdmin || user.isSuperAdmin || user.role === 'admin' || user.role === 'sudo'
+          );
+          if (portalPagesState.pageSelector === 'hidden' || portalPagesState.pageSelector === false) {
+            var hiddenTarget = '/teacher';
+            if (user.role === 'student') {
+              hiddenTarget = (portalPagesState.pageStudents === 'hidden' || portalPagesState.pageStudents === false) ? '/index.html' : '/student';
+            } else if (isAnyAdminUser) {
+              hiddenTarget = '/admin';
+            } else if (currentAccess && currentAccess.landing && currentAccess.landing !== 'selector.html') {
+              hiddenTarget = window.MusterRoute ? window.MusterRoute.toAddress(currentAccess.landing) : ('/' + String(currentAccess.landing).replace(/^\/+/, ''));
+            }
+            window.location.replace(hiddenTarget);
             return;
+          }
+          if (!isSudo && user.role === 'teacher' && !user.isAdmin && !user.isHod && !user.isTimeTableCoordinator && portalPagesState.pageSelector === 'disabled') {
+            window.location.replace('/teacher');
+            return;
+          }
+          if (currentAccess) {
+            renderCards(currentAccess, user);
           }
         }
       }
@@ -453,18 +459,26 @@ function getPortalDefinitions(accessData, user) {
     });
   }
 
-  // Tri-state settings from system settings (Sudo always sees enabled)
-  var teacherState = isSudo ? 'enabled' : (portalPagesState.pageTeachers || 'enabled');
-  var controllerState = isSudo ? 'enabled' : (portalPagesState.pageController || 'enabled');
-  var roomsState = isSudo ? 'enabled' : (portalPagesState.pageRooms || 'enabled');
-  var ttState = isSudo ? 'enabled' : (portalPagesState.pageTimeTable || 'enabled');
-  var manageState = isSudo ? 'enabled' : (portalPagesState.pageManage || 'enabled');
-  var bulkState = isSudo ? 'enabled' : (portalPagesState.pageBulk || 'enabled');
-  var hostelState = isSudo ? 'enabled' : (portalPagesState.pageHostel || 'enabled');
-  var trustState = isSudo ? 'enabled' : (portalPagesState.pageTrust || 'enabled');
-  var exportState = isSudo ? 'enabled' : (portalPagesState.pageExport || 'enabled');
-  var controlState = isSudo ? 'enabled' : (portalPagesState.pageControl || 'enabled');
-  var logsState = isSudo ? 'enabled' : (portalPagesState.pageLogs || 'enabled');
+  function resolvePortalState(rawState, isSudoAdminUser) {
+    if (rawState === false) return 'hidden';
+    var norm = String(rawState || 'enabled').toLowerCase();
+    if (norm === 'hidden') return 'hidden';
+    if (isSudoAdminUser) return 'enabled';
+    return norm === 'disabled' ? 'disabled' : 'enabled';
+  }
+
+  // Tri-state settings from system settings ('hidden' hides for all users including Sudo Admin)
+  var teacherState = resolvePortalState(portalPagesState.pageTeachers, isSudo);
+  var controllerState = resolvePortalState(portalPagesState.pageController, isSudo);
+  var roomsState = resolvePortalState(portalPagesState.pageRooms, isSudo);
+  var ttState = resolvePortalState(portalPagesState.pageTimeTable, isSudo);
+  var manageState = resolvePortalState(portalPagesState.pageManage, isSudo);
+  var bulkState = resolvePortalState(portalPagesState.pageBulk, isSudo);
+  var hostelState = resolvePortalState(portalPagesState.pageHostel, isSudo);
+  var trustState = resolvePortalState(portalPagesState.pageTrust, isSudo);
+  var exportState = resolvePortalState(portalPagesState.pageExport, isSudo);
+  var controlState = resolvePortalState(portalPagesState.pageControl, isSudo);
+  var logsState = resolvePortalState(portalPagesState.pageLogs, isSudo);
 
   var defs = [
     // Teacher Portal (Always present for staff)
@@ -474,7 +488,7 @@ function getPortalDefinitions(accessData, user) {
       desc: 'Mark daily student attendance, manage assigned subject rosters, track class records, and view schedule allocations.',
       icon: '<re-icon icon="teacher"></re-icon>',
       tag: 'Primary Workspace',
-      link: 'teacher.html',
+      link: '/teacher',
       accent: '#2e7d32',
       iconBg: '#e8f5e9',
       tagBg: '#e8f5e9',
@@ -496,7 +510,7 @@ function getPortalDefinitions(accessData, user) {
       desc: 'Attendance tracking, leave approval workflows, defaulters notices, and broadcasting.',
       icon: '<re-icon icon="building2"></re-icon>',
       tag: isPrincipal ? 'Principal · College-wide' : (isHod ? ('HOD · ' + (userDeptCode || 'Department')) : 'Executive Hub'),
-      link: 'controller.html',
+      link: '/hod',
       accent: '#0f766e',
       iconBg: '#f0fdfa',
       tagBg: '#f0fdfa',
@@ -518,7 +532,7 @@ function getPortalDefinitions(accessData, user) {
       desc: 'Master administration for departments, faculty structure, student lifecycle, and system governance.',
       icon: '<re-icon icon="shield"></re-icon>',
       tag: isSudo ? 'Master Admin · Institution' : ('Super Admin · ' + (userDeptCode || 'Dept')),
-      link: 'admin.html',
+      link: '/admin',
       accent: '#b91c1c',
       iconBg: '#fef2f2',
       tagBg: '#fef2f2',
@@ -542,7 +556,7 @@ function getPortalDefinitions(accessData, user) {
       desc: 'Institution calendar terms, examination schedules, subject catalogs, and year batch data.',
       icon: '<re-icon icon="clipboard-list"></re-icon>',
       tag: 'Academic Data',
-      link: 'manage.html',
+      link: '/manage',
       accent: '#2e7d32',
       iconBg: '#e8f5e9',
       tagBg: '#e8f5e9',
@@ -565,7 +579,7 @@ function getPortalDefinitions(accessData, user) {
       desc: 'Create master schedules, allocate teacher periods, manage class slots, and timetable coordination.',
       icon: '<re-icon icon="calendar"></re-icon>',
       tag: 'Timetable Hub',
-      link: 'timetable.html?tab=dashboard',
+      link: '/timetable/dashboard',
       accent: '#b45309',
       iconBg: '#fffbeb',
       tagBg: '#fffbeb',
@@ -589,7 +603,7 @@ function getPortalDefinitions(accessData, user) {
       desc: 'Mass import students, faculty, departments, classes, and subjects via formatted spreadsheets.',
       icon: '<re-icon icon="package"></re-icon>',
       tag: 'Bulk Operations',
-      link: 'bulk.html',
+      link: '/bulk',
       accent: '#c2410c',
       iconBg: '#fff7ed',
       tagBg: '#fff7ed',
@@ -612,7 +626,7 @@ function getPortalDefinitions(accessData, user) {
       desc: 'Institutional attendance registers, defaulter analysis, faculty workloads, and batch PDF/Excel downloads.',
       icon: '<re-icon icon="grid"></re-icon>',
       tag: 'Reports & Export',
-      link: 'export.html',
+      link: '/export',
       accent: '#0f766e',
       iconBg: '#f0fdfa',
       tagBg: '#f0fdfa',
@@ -635,12 +649,12 @@ function getPortalDefinitions(accessData, user) {
       desc: 'System health monitoring, user grid, audit logs, backup and maintenance controls.',
       icon: '<re-icon icon="settings"></re-icon>',
       tag: 'Control & Logs',
-      link: 'control.html',
+      link: '/control',
       accent: '#334155',
       iconBg: '#f1f5f9',
       tagBg: '#f1f5f9',
       tagCol: '#334155',
-      highlights: ['System Health', 'Audit Activity Logs', 'Backup & Undo'],
+      highlights: ['System Health', 'Pages & Portals', 'Backup & Undo'],
       scope: 'institution',
       scopeDept: '',
       actions: (pages.control && pages.control.actions) || ['view', 'create', 'edit', 'export', 'change'],
@@ -658,12 +672,12 @@ function getPortalDefinitions(accessData, user) {
       desc: 'Institutional preferences, security policies, portal switches, and change history audit trail.',
       icon: '<re-icon icon="settings"></re-icon>',
       tag: 'Configuration',
-      link: 'settings.html',
+      link: '/settings',
       accent: '#b91c1c',
       iconBg: '#fef2f2',
       tagBg: '#fef2f2',
       tagCol: '#991b1b',
-      highlights: ['Pages & Portals', 'Security Rules', 'Change History'],
+      highlights: ['Institution & Rules', 'Security Rules', 'Change History'],
       scope: 'institution',
       scopeDept: '',
       actions: (pages.settings && pages.settings.actions) || ['view', 'create', 'edit', 'change', 'publish'],
@@ -681,7 +695,7 @@ function getPortalDefinitions(accessData, user) {
       desc: 'System audit logs, authentication history, security alerts, and attendance transaction tracking.',
       icon: '<re-icon icon="shield"></re-icon>',
       tag: 'Audit & Security',
-      link: 'logs.html',
+      link: '/logs',
       accent: '#b91c1c',
       iconBg: '#fef2f2',
       tagBg: '#fef2f2',
@@ -704,7 +718,7 @@ function getPortalDefinitions(accessData, user) {
       desc: 'Campus classrooms, smart board allocations, hostel room blocks, and device assignments.',
       icon: '<re-icon icon="building2"></re-icon>',
       tag: 'Facilities',
-      link: 'rooms.html',
+      link: '/rooms',
       accent: '#0f766e',
       iconBg: '#f0fdfa',
       tagBg: '#f0fdfa',
@@ -750,7 +764,7 @@ function getPortalDefinitions(accessData, user) {
       desc: 'Nightly roll-calls, outing and home leave approvals, student room allocations, and resident management.',
       icon: '<re-icon icon="building"></re-icon>',
       tag: 'Hostel Portal',
-      link: 'hostel.html',
+      link: '/hostel',
       accent: '#0d9488',
       iconBg: '#f0fdfa',
       tagBg: '#ecfdf5',
@@ -875,11 +889,23 @@ function openRequestAccessModal(cardId, cardTitle, scopeDisplay) {
   if (durationInput) durationInput.value = '7';
 
   modal.style.display = 'flex';
+  modal.classList.add('open');
+  if (!modal._escBound) {
+    modal._escBound = true;
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && modal.classList.contains('open')) {
+        closeRequestAccessModal();
+      }
+    });
+  }
 }
 
 function closeRequestAccessModal() {
   var modal = document.getElementById('modal-request-access');
-  if (modal) modal.style.display = 'none';
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
 }
 
 function handleModalBgClick(event) {
@@ -939,3 +965,6 @@ function submitAccessRequest(event) {
     }
   });
 }
+
+// account menu (shared)
+if (window.MusterSidebar) window.MusterSidebar.configure({ profile: openUserProfile });

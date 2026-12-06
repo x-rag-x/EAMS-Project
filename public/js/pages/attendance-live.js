@@ -142,7 +142,8 @@ var currentMode = 'quick-pass';
 
       if (pill && nameSpan) {
 
-        nameSpan.textContent = user.name + (user.regNo ? ' (' + user.regNo + ')' : '');
+        var displayName = user.name || user.fullName || user.username || 'Student';
+        nameSpan.textContent = displayName + (user.regNo ? ' (' + user.regNo + ')' : '');
 
         pill.style.display = 'inline-flex';
 
@@ -840,7 +841,7 @@ var currentMode = 'quick-pass';
 
 
 
-    function startAutoCloseTimer(seconds, counterElId) {
+    function startAutoCloseTimer(seconds, counterElId, fallbackElId) {
 
       if (countdownTimer) clearInterval(countdownTimer);
 
@@ -864,7 +865,7 @@ var currentMode = 'quick-pass';
 
           try { window.close(); } catch (e) {}
 
-          var fallback = document.getElementById('close-fallback-msg');
+          var fallback = document.getElementById(fallbackElId || 'close-fallback-msg');
 
           if (fallback) fallback.style.display = 'block';
 
@@ -880,7 +881,7 @@ var currentMode = 'quick-pass';
 
       showView('view-completed');
 
-      startAutoCloseTimer(10, 'countdown-num');
+      startAutoCloseTimer(10, 'countdown-num', 'close-fallback-msg');
 
     }
 
@@ -894,7 +895,7 @@ var currentMode = 'quick-pass';
 
       if (reasonTxt) reasonTxt.textContent = reason || 'Awaiting teacher review.';
 
-      startAutoCloseTimer(15, 'pending-countdown-num');
+      startAutoCloseTimer(15, 'pending-countdown-num', 'pending-close-fallback-msg');
 
     }
 
@@ -956,13 +957,6 @@ var currentMode = 'quick-pass';
 
 // ── Delegated & Direct Event Listeners (Invariant S7: Zero Inline Handlers) ──
 document.addEventListener('DOMContentLoaded', function () {
-  // Prevent paste on OTP inputs
-  document.querySelectorAll('.otp-input').forEach(function (inp) {
-    inp.addEventListener('paste', function (e) {
-      e.preventDefault();
-    });
-  });
-
   // Mode buttons
   var qpBtn = document.getElementById('btn-mode-qp');
   if (qpBtn) {

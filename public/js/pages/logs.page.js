@@ -85,7 +85,8 @@ document.addEventListener('DOMContentLoaded', function () {
   checkAuthentication();
   setupEventListeners();
   loadStats();
-  switchSection('overview');
+  if (window.PageRoutes) window.PageRoutes.start(); // URL plan 7f: /logs/system
+  else switchSection('overview');
 });
 
 function checkAuthentication() {
@@ -110,90 +111,16 @@ function checkAuthentication() {
     if (clearBtn) clearBtn.style.display = 'inline-flex';
   }
 
-  // Back button text & routing
-  var backBtn = document.getElementById('btn-back-hub');
-  if (backBtn) {
-    var ref = (document.referrer || '').toLowerCase();
-    if (ref.includes('control.html')) {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Control Panel';
-    } else {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Hub';
-    }
-  }
 }
 
 function goBackHub() {
-  if (currentUser && currentUser.role === 'teacher') {
-    window.location.href = 'selector.html';
-  } else {
-    var ref = (document.referrer || '').toLowerCase();
-    if (ref.includes('control.html')) {
-      window.location.href = 'control.html';
-    } else {
-      window.location.href = 'admin.html';
-    }
-  }
+  if (window.MusterSidebar) window.MusterSidebar.goHome();
 }
 
-function freezeUIOnLogout(reason) {
-  try {
-    document.body.style.pointerEvents = 'none';
-    document.body.style.cursor = 'not-allowed';
-    document.body.style.userSelect = 'none';
-
-    var blockInteraction = function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-      return false;
-    };
-
-    ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'mousemove', 'keydown', 'keypress', 'keyup', 'touchstart', 'touchend', 'contextmenu', 'selectstart'].forEach(function (evt) {
-      window.addEventListener(evt, blockInteraction, { capture: true, passive: false });
-    });
-
-    var existingOverlay = document.getElementById('logout-freeze-overlay');
-    if (!existingOverlay) {
-      var overlay = document.createElement('div');
-      overlay.id = 'logout-freeze-overlay';
-      overlay.className = 'logout-freeze-overlay';
-      overlay.innerHTML = '<div style="width:58px;height:58px;border-radius:50%;background:#e8f5e9;border:2px solid #a5d6a7;display:flex;align-items:center;justify-content:center;font-size:26px;box-shadow:0 8px 30px rgba(0,0,0,0.35);"><re-icon icon="lock"></re-icon></div>' +
-        '<div style="font-size:18px;font-weight:700;letter-spacing:-0.3px;color:#ffffff;">' + (reason || 'Signing Out…') + '</div>' +
-        '<div style="font-size:12.5px;color:#a5d6a7;font-weight:500;">Securing session and clearing credentials…</div>' +
-        '<div style="width:22px;height:22px;border:2.5px solid rgba(255,255,255,0.25);border-top-color:#a5d6a7;border-radius:50%;animation:spinLoader 0.6s linear infinite;margin-top:4px;"></div>';
-      document.body.appendChild(overlay);
-    }
-  } catch (err) {}
-}
-
-function doLogout(reasonType) {
-  var isAutoTimeout = reasonType === 'timeout' || reasonType === 'auto';
-  var msg = isAutoTimeout ? 'Session Expired — Logging Out…' : 'Signing Out…';
-  freezeUIOnLogout(msg);
-
-  fetch('/api/auth/logout', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ method: isAutoTimeout ? 'auto' : 'manual' })
-  }).finally(function () {
-    sessionStorage.clear();
-    var targetUrl = isAutoTimeout ? 'index.html?logout=timeout' : 'index.html?logout=manual';
-    history.replaceState(null, '', targetUrl);
-    setTimeout(function() {
-      window.location.replace(targetUrl);
-    }, 400);
-  });
-}
+// Uses core/session.js freezeUIOnLogout() and doLogout() directly without shadowing.
 
 function toggleSidebar() {
-  var sb = document.getElementById('sidebar');
-  var backdrop = document.getElementById('sb-backdrop');
-  if (sb) {
-    sb.classList.toggle('open');
-    if (backdrop) {
-      backdrop.style.display = sb.classList.contains('open') ? 'block' : 'none';
-    }
-  }
+  if (window.MusterSidebar) window.MusterSidebar.toggle();
 }
 
 // STATS LOADING & RENDERING
@@ -653,6 +580,7 @@ function openLogDetail(idOrTrackId) {
   if (!modal || !body) return;
 
   body.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-muted);"><re-icon icon="hourglass"></re-icon> Loading full audit metrics & joins…</div>';
+  modal.style.display = 'flex';
   modal.classList.add('open');
 
   fetch('/api/logs/detail/' + idOrTrackId, {
@@ -672,7 +600,10 @@ function openLogDetail(idOrTrackId) {
 }
 
 function closeDetailModal() {
-  document.getElementById('m-log-detail')?.classList.remove('open');
+  var modal = document.getElementById('m-log-detail');
+  if (!modal) return;
+  modal.classList.remove('open');
+  modal.style.display = 'none';
 }
 
 function renderModalDetailContent(log) {
@@ -906,7 +837,7 @@ function exportFilteredCSV() {
       var url = window.URL.createObjectURL(blob);
       var a = document.createElement('a');
       a.href = url;
-      a.download = 'EAMS_Audit_Logs_' + currentSection + '_' + Date.now() + '.csv';
+      a.download = 'Muster_Audit_Logs_' + currentSection + '_' + Date.now() + '.csv';
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -921,13 +852,32 @@ function exportFilteredCSV() {
 // CLEAR LOGS (ADMIN ONLY MODAL FLOW)
 function openClearLogsModal() {
   var modal = document.getElementById('m-clear-logs');
-  if (modal) modal.classList.add('open');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('open');
+  }
 }
 
 function closeClearLogsModal() {
   var modal = document.getElementById('m-clear-logs');
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
 }
+
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  var clearModal = document.getElementById('m-clear-logs');
+  if (clearModal && clearModal.classList.contains('open')) {
+    closeClearLogsModal();
+    return;
+  }
+  var detailModal = document.getElementById('m-log-detail');
+  if (detailModal && detailModal.classList.contains('open')) {
+    closeDetailModal();
+  }
+});
 
 function confirmClearLogs() {
   var btn = document.getElementById('btn-confirm-clear-logs');
@@ -1019,11 +969,4 @@ function copySessionId(e, sessId) {
   }
 }
 
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+/* Global escapeHtml is provided by js/core/session.js (loaded before logs.page.js). */

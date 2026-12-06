@@ -9,15 +9,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 
   <title>Live Attendance – Muster</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
 
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <script src="js/core/escape.js"></script>
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/core/escape.js"></script>
 
-  <script src="js/core/icons.js"></script>
+  <script src="/js/core/icons.js"></script>
 
-  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
 
   <link rel="stylesheet" href="/css/attendance.css">
 
@@ -265,6 +266,12 @@
 
       </div>
 
+      <div id="pending-close-fallback-msg" style="display:none; margin-bottom:14px; font-size:12px; color:#94a3b8;">
+
+        Verification recorded. You may close this tab or retry below.
+
+      </div>
+
       <button class="btn-primary" data-action="retry" style="background:#334155; box-shadow:none;">
 
         <span>Retry Verification</span>
@@ -303,7 +310,7 @@
 
   <script src="/js/core/deviceKey.js"></script>
 
-  <script src="/js/core/guard.js"></script>
+  <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
 
   <script src="/js/pages/attendance-live.js"></script>
 

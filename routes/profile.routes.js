@@ -1,9 +1,14 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const bcrypt = require('@node-rs/bcrypt');
 const M = require('../models');
 const { authMiddleware, getRoleModel } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/profile.schema');
 const cfg = require('../config');
 const { logAction } = require('../utils/logAction');
 const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -13,7 +18,7 @@ const { sanitizeToString } = require('../utils/sanitizeQuery');
 
 const isDev = cfg.NODE_ENV === 'development' || process.env.NODE_ENV === 'development';
 
-router.get('/me', authMiddleware, async (req, res) => {
+router.get('/me', authMiddleware, validate(S['GET /me']), asyncHandler(async (req, res, next) => {
   try {
     const targetModel = getRoleModel(req.user.role);
     if (!targetModel) return res.status(400).json({ error: 'Invalid role' });
@@ -120,11 +125,11 @@ router.get('/me', authMiddleware, async (req, res) => {
     }
 
     res.json(base);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // ── PUT /api/profile/me — update own editable fields ──
-router.put('/me', authMiddleware, async (req, res) => {
+router.put('/me', authMiddleware, validate(S['PUT /me']), asyncHandler(async (req, res, next) => {
   try {
     if (req.user.role === 'student') {
       return res.status(403).json({ error: 'Students cannot edit profile information' });
@@ -144,8 +149,21 @@ router.put('/me', authMiddleware, async (req, res) => {
       'department', 'dept', 'deptId', 'departmentId',
     ];
 
-    const updates = { ...req.body };
-    ALWAYS_PROTECTED.forEach(k => delete updates[k]);
+    const updates = {
+      fullName: req.body.fullName,
+      name: req.body.name,
+      firstName: req.body.firstName,
+      lastName: req.body.lastName,
+      email: req.body.email,
+      employeeNo: req.body.employeeNo,
+      empId: req.body.empId,
+      department: req.body.department,
+      dept: req.body.dept,
+      designation: req.body.designation,
+      desig: req.body.desig,
+      defaultAttendanceStatus: req.body.defaultAttendanceStatus
+    };
+    void ALWAYS_PROTECTED;
 
     if (updates.fullName || updates.name) {
       user.fullName = updates.fullName || updates.name;
@@ -222,11 +240,11 @@ router.put('/me', authMiddleware, async (req, res) => {
     );
     const { password: _pw, ...safe } = user.toObject();
     res.json(safe);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // ── GET /api/profile/users — admin or Manage User right: list all users ──
-router.get('/users', authMiddleware, async (req, res) => {
+router.get('/users', authMiddleware, validate(S['GET /users']), asyncHandler(async (req, res, next) => {
   try {
     const canManage = isSudoAdmin(req.user) || hasPageRight(req.user, 'manage', 'view');
     if (!canManage) return res.status(403).json({ error: 'Manage User right required' });
@@ -251,17 +269,17 @@ router.get('/users', authMiddleware, async (req, res) => {
     }));
 
     res.json(enriched);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // ── PUT /api/profile/users/:id — redirect legacy callers to canonical /api/users/:id ──
-router.put('/users/:id', authMiddleware, (req, res) => {
+router.put('/users/:id', authMiddleware, validate(S['PUT /users/:id']), (req, res) => {
   res.redirect(307, `/api/users/${req.params.id}`);
 });
 
 
 // PUT /api/profile/strong-subjects
-router.put('/strong-subjects', authMiddleware, async (req, res) => {
+router.put('/strong-subjects', authMiddleware, validate(S['PUT /strong-subjects']), asyncHandler(async (req, res, next) => {
   try {
     if (req.user.role !== 'teacher') return res.status(403).json({ error: 'Only faculty can configure strong subjects' });
     const { subjectIds } = req.body;
@@ -272,11 +290,11 @@ router.put('/strong-subjects', authMiddleware, async (req, res) => {
       { returnDocument: 'after' }
     ).populate('strongSubjects', 'name code shortName courseCode shortForm credits').lean();
     res.json({ ok: true, message: 'Strong subjects updated', data: teacher ? teacher.strongSubjects : [] });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // PUT /api/profile/unavailable-slots
-router.put('/unavailable-slots', authMiddleware, async (req, res) => {
+router.put('/unavailable-slots', authMiddleware, validate(S['PUT /unavailable-slots']), asyncHandler(async (req, res, next) => {
   try {
     if (req.user.role !== 'teacher') return res.status(403).json({ error: 'Only faculty can configure unavailable slots' });
     const { slots } = req.body;
@@ -287,7 +305,7 @@ router.put('/unavailable-slots', authMiddleware, async (req, res) => {
       { returnDocument: 'after' }
     ).lean();
     res.json({ ok: true, message: 'Unavailable slots updated', data: teacher ? teacher.unavailableSlots : [] });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 module.exports = router;

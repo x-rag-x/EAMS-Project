@@ -1,24 +1,20 @@
 /**
  * public/js/modules/share.module.js
- * Universal Share Modal, Access Requests, Comments & Real-Time Presence:
- * - Multi-Role Collaborator Invitations (Viewer, Commenter, Editor Full/Fill-Only).
- * - Cryptographic 10-char shareable links with epoch rotation.
- * - Approval gate for editor links (WorkspaceAccessRequest).
- * - Active Collaborators management table.
- * - Threaded Slot Comments popover with C20 slotHash badge ("Slot contents changed").
- * - Live presence WebSocket client (/ws/timetable) with peer editing outlines.
+ * Unified EAMS Timetable Sharing, Links, Access Requests, Comments & Live Collaboration Presence
+ * (Phase 5 Tasks 5.2, 5.5 — light-green native UI, zero Tailwind/dark overlays, zero localStorage).
  */
 
-(function (window) {
+(function (window, document) {
   'use strict';
 
-  function escapeHtml(str) {
-    if (!str) return '';
+  function esc(str) {
+    if (str === null || str === undefined) return '';
     return String(str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function getAuthToken() {
@@ -34,783 +30,1054 @@
         if (t) return t;
       }
     } catch (_) {}
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const t = localStorage.getItem('eams_token') || localStorage.getItem('token');
-        if (t) return t;
-      }
-    } catch (_) {}
     if (typeof TOKEN !== 'undefined' && TOKEN) return TOKEN;
     return '';
   }
 
-  function getAuthHeaders(extra = {}) {
+  function toast(msg, kind = 'info') {
+    if (typeof showToast === 'function') return showToast(msg, kind);
+    if (window.toast && typeof window.toast[kind] === 'function') return window.toast[kind](msg);
+    if (window.toast && typeof window.toast.info === 'function') return window.toast.info(msg);
+    if (typeof notify === 'function') return notify(msg, kind);
+  }
+
+  async function apiReq(method, url, body = null) {
+    const headers = { Accept: 'application/json' };
     const token = getAuthToken();
-    const headers = Object.assign({}, extra);
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const opts = { method, headers };
+    if (body !== null && !['GET', 'HEAD'].includes(method.toUpperCase())) {
+      headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
     }
-    return headers;
+    const res = await fetch(url, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || data.message || `Request failed (${res.status})`);
+      err.status = res.status;
+      err.code = data.code;
+      err.data = data;
+      throw err;
+    }
+    return data;
+  }
+
+  function formatDateInput(offsetDays = 30) {
+    const d = new Date(Date.now() + offsetDays * 86400000);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function validateEndDateValue(val) {
+    if (!val) return { ok: false, error: 'Share expiry date is required (within 90 days).' };
+    const chosen = new Date(`${val}T23:59:59.999Z`);
+    if (Number.isNaN(chosen.getTime())) return { ok: false, error: 'Invalid expiry date format.' };
+    const now = new Date();
+    if (chosen <= now) return { ok: false, error: 'Expiry date must be in the future.' };
+    if (chosen.getTime() - now.getTime() > 90 * 86400000) {
+      return { ok: false, error: 'Maximum share duration is 90 days (Rule SHR-4).' };
+    }
+    return { ok: true, iso: chosen.toISOString() };
   }
 
   let activeModal = null;
+  let activeCommentsDrawer = null;
   let activePresenceSocket = null;
   let currentWorkspaceId = null;
   let currentDraftId = null;
-
-  // ── Universal Share Modal ──
-
-  async function openShareModal(options = {}) {
-    const wsId = options.workspaceId || currentWorkspaceId;
-    if (!wsId) {
-      if (window.toast) window.toast.error('No active workspace selected to share');
-      return;
-    }
-    currentWorkspaceId = wsId;
-    currentDraftId = options.draftId || currentDraftId;
-
-    closeShareModal();
-
-    const modal = document.createElement('div');
-    modal.id = 'tt-share-modal-backdrop';
-    modal.className = 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in';
-
-    modal.innerHTML = `
-      <div class="relative w-full max-w-2xl bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden text-slate-100 animate-scale-up">
-        <!-- Header -->
-        <div class="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/90">
-          <div>
-            <div class="text-xs font-semibold tracking-wider uppercase text-emerald-400">Collaborator Access & Sharing</div>
-            <h3 class="text-lg font-bold text-white flex items-center gap-2">
-              <span>Share Timetable Workspace</span>
-              <span id="tt-share-ws-tag" class="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300"></span>
-            </h3>
-          </div>
-          <button id="tt-share-close-btn" class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition" aria-label="Close modal">
-            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-          </button>
-        </div>
-
-        <!-- Tabs Navigation -->
-        <div class="flex border-b border-slate-800 bg-slate-950/60 px-6 pt-2">
-          <button id="tt-share-tab-invite" class="px-4 py-2 text-sm font-medium border-b-2 border-emerald-500 text-emerald-400 transition">Invite People</button>
-          <button id="tt-share-tab-link" class="px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">Shareable Link</button>
-          <button id="tt-share-tab-requests" class="px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition flex items-center gap-1.5">
-            <span>Access Requests</span>
-            <span id="tt-share-req-badge" class="hidden px-1.5 py-0.2 rounded-full text-xs font-bold bg-amber-500 text-slate-950">0</span>
-          </button>
-        </div>
-
-        <!-- Body / Tab Content -->
-        <div class="p-6 max-h-[60vh] overflow-y-auto space-y-6">
-          <!-- Tab 1: Invite People -->
-          <div id="tt-share-pane-invite" class="space-y-4">
-            <div>
-              <label class="block text-xs font-medium text-slate-400 mb-1.5">Select Faculty or Department</label>
-              <div class="relative">
-                <input type="text" id="tt-invite-search" placeholder="Type staff name or department..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition">
-                <div id="tt-invite-dropdown" class="hidden absolute top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto rounded-xl bg-slate-800 border border-slate-700 shadow-xl z-20"></div>
-              </div>
-              <input type="hidden" id="tt-invite-user-id" value="">
-              <input type="hidden" id="tt-invite-dept-id" value="">
-            </div>
-
-            <div class="grid grid-cols-2 gap-4">
-              <div>
-                <label class="block text-xs font-medium text-slate-400 mb-1.5">Access Role</label>
-                <select id="tt-invite-level" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500 transition">
-                  <option value="viewer">Viewer (Read-only, export)</option>
-                  <option value="commenter">Commenter (View & add comments)</option>
-                  <option value="editor-full">Editor - Full (Edit all slots)</option>
-                  <option value="editor-fill">Editor - Fill-Only (Scoped fill slots)</option>
-                </select>
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-slate-400 mb-1.5">Optional Expiration</label>
-                <input type="date" id="tt-invite-expiry" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500 transition">
-              </div>
-            </div>
-
-            <!-- Fill-Only Options (Conditional) -->
-            <div id="tt-invite-fill-opts" class="hidden p-3 rounded-xl bg-slate-800/70 border border-slate-700/60 space-y-2">
-              <div class="text-xs font-medium text-slate-300">Fill-Only Permissions:</div>
-              <div class="flex items-center gap-4 text-xs text-slate-300">
-                <label class="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" id="tt-fill-staff" checked class="rounded border-slate-700 text-emerald-500"> Can assign Staff
-                </label>
-                <label class="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" id="tt-fill-subject" checked class="rounded border-slate-700 text-emerald-500"> Can assign Subject
-                </label>
-                <label class="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" id="tt-fill-room" class="rounded border-slate-700 text-emerald-500"> Can assign Room
-                </label>
-              </div>
-            </div>
-
-            <div class="flex justify-end pt-2">
-              <button id="tt-send-invite-btn" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm transition flex items-center gap-2 shadow-lg shadow-emerald-900/30">
-                <span>Send Invitation</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Tab 2: Shareable Link -->
-          <div id="tt-share-pane-link" class="hidden space-y-5">
-            <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-800/70 border border-slate-700/70">
-              <div>
-                <div class="font-medium text-sm text-white">Enable Shareable Link</div>
-                <div class="text-xs text-slate-400">Anyone at EAMS with this link can access according to role</div>
-              </div>
-              <label class="relative inline-flex items-center cursor-pointer">
-                <input type="checkbox" id="tt-link-toggle" class="sr-only peer">
-                <div class="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
-              </label>
-            </div>
-
-            <div>
-              <label class="block text-xs font-medium text-slate-400 mb-1.5">Link Permission Level</label>
-              <select id="tt-link-level" class="w-full px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500 transition">
-                <option value="viewer">Viewer (Immediate Access)</option>
-                <option value="commenter">Commenter (Immediate Access)</option>
-                <option value="editor">Editor (Requires Owner Approval)</option>
-              </select>
-            </div>
-
-            <div>
-              <label class="block text-xs font-medium text-slate-400 mb-1.5">Shareable URL</label>
-              <div class="flex items-center gap-2">
-                <input type="text" id="tt-link-url" readonly class="w-full px-3.5 py-2 font-mono text-xs rounded-xl bg-slate-950 border border-slate-800 text-emerald-400 select-all focus:outline-none">
-                <button id="tt-copy-link-btn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium border border-slate-700 transition flex items-center gap-1.5 shrink-0">
-                  <span>Copy Link</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Danger Zone: Reset Link -->
-            <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between">
-              <div>
-                <div class="text-xs font-semibold text-rose-400">Reset Share Link</div>
-                <div class="text-xs text-slate-500">Incrementing epoch immediately invalidates all previously generated URLs.</div>
-              </div>
-              <button id="tt-reset-link-btn" class="px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-medium transition">
-                Reset Link
-              </button>
-            </div>
-          </div>
-
-          <!-- Tab 3: Access Requests -->
-          <div id="tt-share-pane-requests" class="hidden space-y-3">
-            <div id="tt-requests-list" class="space-y-2">
-              <div class="text-center py-6 text-slate-500 text-xs">Loading requests...</div>
-            </div>
-          </div>
-
-          <!-- Active Collaborators Table -->
-          <div class="pt-4 border-t border-slate-800">
-            <div class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">People with Access</div>
-            <div id="tt-collaborators-list" class="divide-y divide-slate-800/80 max-h-40 overflow-y-auto">
-              <div class="py-3 text-center text-xs text-slate-500">Loading collaborators...</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    document.body.appendChild(modal);
-    activeModal = modal;
-
-    // Attach event listeners
-    modal.querySelector('#tt-share-close-btn').addEventListener('click', closeShareModal);
-
-    // Tab switching
-    const tabInvite = modal.querySelector('#tt-share-tab-invite');
-    const tabLink = modal.querySelector('#tt-share-tab-link');
-    const tabReqs = modal.querySelector('#tt-share-tab-requests');
-    const paneInvite = modal.querySelector('#tt-share-pane-invite');
-    const paneLink = modal.querySelector('#tt-share-pane-link');
-    const paneReqs = modal.querySelector('#tt-share-pane-requests');
-
-    function switchTab(activeTab, activePane) {
-      [tabInvite, tabLink, tabReqs].forEach(t => {
-        t.classList.remove('border-emerald-500', 'text-emerald-400');
-        t.classList.add('border-transparent', 'text-slate-400');
-      });
-      [paneInvite, paneLink, paneReqs].forEach(p => p.classList.add('hidden'));
-
-      activeTab.classList.remove('border-transparent', 'text-slate-400');
-      activeTab.classList.add('border-emerald-500', 'text-emerald-400');
-      activePane.classList.remove('hidden');
-    }
-
-    tabInvite.addEventListener('click', () => switchTab(tabInvite, paneInvite));
-    tabLink.addEventListener('click', () => switchTab(tabLink, paneLink));
-    tabReqs.addEventListener('click', () => switchTab(tabReqs, paneReqs));
-
-    // Fill-only options toggle
-    const selectLevel = modal.querySelector('#tt-invite-level');
-    const fillOpts = modal.querySelector('#tt-invite-fill-opts');
-    selectLevel.addEventListener('change', () => {
-      if (selectLevel.value === 'editor-fill') {
-        fillOpts.classList.remove('hidden');
-      } else {
-        fillOpts.classList.add('hidden');
-      }
-    });
-
-    // Copy Link button
-    modal.querySelector('#tt-copy-link-btn').addEventListener('click', () => {
-      const urlInput = modal.querySelector('#tt-link-url');
-      urlInput.select();
-      navigator.clipboard.writeText(urlInput.value).then(() => {
-        if (window.toast) window.toast.success('Link copied to clipboard!');
-      });
-    });
-
-    // Fetch initial link & share state
-    await loadWorkspaceLink(wsId, modal);
-    await loadCollaborators(wsId, modal);
-    await loadAccessRequests(wsId, modal);
-
-    // Link settings handlers
-    const toggle = modal.querySelector('#tt-link-toggle');
-    const linkLevel = modal.querySelector('#tt-link-level');
-    async function updateLinkSettings() {
-      try {
-        const res = await fetch(`/api/timetable/workspaces/${wsId}/link`, {
-          method: 'PUT',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            enabled: toggle.checked,
-            level: linkLevel.value
-          })
-        });
-        const data = await res.json();
-        if (data.ok) {
-          modal.querySelector('#tt-link-url').value = `${window.location.origin}/timetable/by-code/${data.code}`;
-          if (window.toast) window.toast.success('Link settings updated');
-        }
-      } catch (err) {
-        if (window.toast) window.toast.error('Failed to update link: ' + err.message);
-      }
-    }
-    toggle.addEventListener('change', updateLinkSettings);
-    linkLevel.addEventListener('change', updateLinkSettings);
-
-    // Reset Link handler
-    modal.querySelector('#tt-reset-link-btn').addEventListener('click', async () => {
-      if (!confirm('Are you sure you want to reset this share link? All old links will immediately stop working.')) return;
-      try {
-        const res = await fetch(`/api/timetable/workspaces/${wsId}/link/reset`, {
-          method: 'POST',
-          headers: getAuthHeaders()
-        });
-        const data = await res.json();
-        if (data.ok) {
-          modal.querySelector('#tt-link-url').value = `${window.location.origin}/timetable/by-code/${data.code}`;
-          if (window.toast) window.toast.success('Link reset! Old links are now invalid.');
-        }
-      } catch (err) {
-        if (window.toast) window.toast.error('Failed to reset link: ' + err.message);
-      }
-    });
-
-    // Send Invite handler
-    modal.querySelector('#tt-send-invite-btn').addEventListener('click', async () => {
-      const userId = modal.querySelector('#tt-invite-user-id').value;
-      const deptId = modal.querySelector('#tt-invite-dept-id').value;
-      const levelVal = selectLevel.value;
-      const expiry = modal.querySelector('#tt-invite-expiry').value;
-
-      if (!userId && !deptId) {
-        if (window.toast) window.toast.error('Please select a staff member or department');
-        return;
-      }
-
-      const isFill = levelVal === 'editor-fill';
-      const level = levelVal.startsWith('editor') ? 'editor' : levelVal;
-      const editorMode = isFill ? 'fill' : 'full';
-
-      try {
-        const res = await fetch(`/api/timetable/workspaces/${wsId}/shares`, {
-          method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            userId: userId || null,
-            toDeptId: deptId || null,
-            level,
-            editorMode,
-            fill: isFill ? {
-              staff: modal.querySelector('#tt-fill-staff').checked,
-              subject: modal.querySelector('#tt-fill-subject').checked,
-              room: modal.querySelector('#tt-fill-room').checked
-            } : {},
-            expiresAt: expiry || null
-          })
-        });
-        const data = await res.json();
-        if (data.ok) {
-          if (window.toast) window.toast.success('Collaborator invited successfully!');
-          modal.querySelector('#tt-invite-search').value = '';
-          modal.querySelector('#tt-invite-user-id').value = '';
-          modal.querySelector('#tt-invite-dept-id').value = '';
-          await loadCollaborators(wsId, modal);
-        } else {
-          if (window.toast) window.toast.error(data.error || 'Failed to send invite');
-        }
-      } catch (err) {
-        if (window.toast) window.toast.error(err.message);
-      }
-    });
-
-    // Simple autocomplete for staff
-    setupStaffSearch(modal);
-  }
+  let currentClassId = null;
+  let currentClassName = '';
+  const activePeers = new Map();
+  let _searchTimer = null;
 
   function closeShareModal() {
     if (activeModal) {
       activeModal.remove();
       activeModal = null;
     }
+    document.getElementById('tt-share-modal-bg')?.remove();
   }
 
-  async function loadWorkspaceLink(wsId, modal) {
-    try {
-      const res = await fetch(`/api/timetable/workspaces/${wsId}/link`, {
-        headers: getAuthHeaders()
-      });
-      const data = await res.json();
-      if (data.ok && data.link) {
-        modal.querySelector('#tt-link-toggle').checked = Boolean(data.link.enabled);
-        modal.querySelector('#tt-link-level').value = data.link.level || 'viewer';
-        modal.querySelector('#tt-link-url').value = `${window.location.origin}/timetable/by-code/${data.link.code}`;
-      }
-    } catch (_) {}
-  }
-
-  async function loadCollaborators(wsId, modal) {
-    const listEl = modal.querySelector('#tt-collaborators-list');
-    try {
-      const res = await fetch(`/api/timetable/workspaces/${wsId}/shares`, {
-        headers: getAuthHeaders()
-      });
-      const data = await res.json();
-      const shares = data.shares || [];
-
-      if (!shares.length) {
-        listEl.innerHTML = '<div class="py-3 text-center text-xs text-slate-500">No external collaborators yet.</div>';
-        return;
-      }
-
-      listEl.innerHTML = shares.map(s => {
-        const name = s.userName || s.toDeptName || 'Collaborator';
-        const initials = name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
-        const roleLabel = s.editorMode === 'fill' ? 'Editor (Fill-Only)' : (s.level.charAt(0).toUpperCase() + s.level.slice(1));
-        return `
-          <div class="py-2.5 flex items-center justify-between text-xs">
-            <div class="flex items-center gap-2.5">
-              <div class="w-7 h-7 rounded-full bg-slate-800 text-emerald-400 border border-slate-700 flex items-center justify-center font-bold text-[10px]">
-                ${initials}
-              </div>
-              <div>
-                <div class="font-medium text-white">${escapeHtml(name)}</div>
-                <div class="text-[11px] text-slate-400">${escapeHtml(s.userDeptName || s.toDeptName || '')}</div>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 text-[11px]">${roleLabel}</span>
-              <button onclick="window.TimetableShare.revokeShare('${wsId}', '${s._id}')" class="p-1 rounded text-slate-500 hover:text-rose-400 transition" title="Remove access">
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-              </button>
-            </div>
-          </div>
-        `;
-      }).join('');
-    } catch (_) {
-      listEl.innerHTML = '<div class="py-3 text-center text-xs text-rose-400">Failed to load collaborators</div>';
+  function closeCommentsDrawer() {
+    if (activeCommentsDrawer) {
+      activeCommentsDrawer.remove();
+      activeCommentsDrawer = null;
     }
+    document.getElementById('tt-comments-modal-bg')?.remove();
   }
 
-  async function loadAccessRequests(wsId, modal) {
-    const listEl = modal.querySelector('#tt-requests-list');
-    const badgeEl = modal.querySelector('#tt-share-req-badge');
-    try {
-      const res = await fetch(`/api/timetable/workspaces/${wsId}/access-requests`, {
-        headers: getAuthHeaders()
-      });
-      const data = await res.json();
-      const reqs = (data.requests || []).filter(r => r.status === 'pending');
+  function normalizeLevelLabel(level, share) {
+    const l = String(level || 'view').toLowerCase();
+    if (share?.kind === 'auto-supporting') return 'Auto-Service (Edit own dept)';
+    if (l === 'edit' || l === 'editor') return share?.editorMode === 'fill' ? 'Fill-in' : 'Edit';
+    if (l === 'fill') return 'Fill-in';
+    if (l === 'comment' || l === 'commenter') return 'Comment';
+    return 'View-only';
+  }
 
-      if (reqs.length > 0) {
-        badgeEl.textContent = reqs.length;
-        badgeEl.classList.remove('hidden');
-      } else {
-        badgeEl.classList.add('hidden');
-      }
-
-      if (!reqs.length) {
-        listEl.innerHTML = '<div class="py-6 text-center text-xs text-slate-500">No pending access requests.</div>';
-        return;
-      }
-
-      listEl.innerHTML = reqs.map(r => `
-        <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center justify-between text-xs">
-          <div>
-            <div class="font-medium text-white">${escapeHtml(r.requesterName)}</div>
-            <div class="text-[11px] text-slate-400">Requested: ${escapeHtml(r.requestedLevel)} · via share link</div>
-          </div>
-          <div class="flex items-center gap-1.5">
-            <button onclick="window.TimetableShare.decideRequest('${wsId}', '${r._id}', 'approve')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs transition">Approve</button>
-            <button onclick="window.TimetableShare.decideRequest('${wsId}', '${r._id}', 'decline')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-slate-700 text-xs transition">Decline</button>
-          </div>
-        </div>
-      `).join('');
-    } catch (_) {
-      listEl.innerHTML = '<div class="py-3 text-center text-xs text-rose-400">Failed to load requests</div>';
+  function normalizeScopeLabel(s, classMap) {
+    if (s.scope === 'fill-in' || s.editorMode === 'fill' || s.level === 'fill') return 'Reserved slots (Fill-in)';
+    const ids = [...new Set([...(s.scopeClassIds || []), ...(s.classIds || []), ...(s.classId ? [s.classId] : [])].map(String))];
+    if (ids.length > 0) {
+      const names = ids.map(id => classMap.get(id)?.name || 'Class').join(', ');
+      return `${ids.length} class(es): ${names}`;
     }
+    return 'Whole workspace';
   }
 
-  function setupStaffSearch(modal) {
-    const searchInput = modal.querySelector('#tt-invite-search');
-    const drop = modal.querySelector('#tt-invite-dropdown');
-    let debounceTimer = null;
+  // ── 1. Unified Share Workspace Modal ──
 
-    searchInput.addEventListener('input', () => {
-      clearTimeout(debounceTimer);
-      const q = searchInput.value.trim();
-      if (!q || q.length < 2) {
-        drop.classList.add('hidden');
-        return;
+  async function openShareModal(options = {}) {
+    const wsId = options.workspaceId || options.workspace?._id || currentWorkspaceId || (window.state?.devWorkspaceId);
+    if (!wsId) {
+      toast('Open or create a Development workspace before sharing.', 'warn');
+      return;
+    }
+    currentWorkspaceId = String(wsId);
+    currentDraftId = options.draftId ? String(options.draftId) : currentDraftId;
+    closeShareModal();
+
+    const defaultDate = formatDateInput(30);
+    const minDate = formatDateInput(1);
+    const maxDate = formatDateInput(90);
+
+    let wsData = options.workspace || null;
+    let classes = Array.isArray(options.classes) ? options.classes : [];
+    let depts = [];
+    try {
+      const [wsRes, deptRes] = await Promise.all([
+        wsData ? Promise.resolve({ workspace: wsData, drafts: [] }) : apiReq('GET', `/api/timetable/workspaces/${wsId}`),
+        apiReq('GET', '/api/departments').catch(() => [])
+      ]);
+      wsData = wsRes.workspace || wsData || { _id: wsId, name: options.workspaceName || 'Workspace' };
+      if (!classes.length && Array.isArray(wsRes.drafts)) {
+        classes = wsRes.drafts.map(d => ({ _id: d.classId, name: d.className || 'Class' }));
       }
+      if (Array.isArray(deptRes)) depts = deptRes;
+      else if (Array.isArray(deptRes?.departments)) depts = deptRes.departments;
+      else if (Array.isArray(deptRes?.data)) depts = deptRes.data;
+    } catch (err) {
+      toast(err.message || 'Unable to load workspace sharing details.', 'error');
+      return;
+    }
 
-      debounceTimer = setTimeout(async () => {
-        try {
-          const res = await fetch(`/api/teachers?q=${encodeURIComponent(q)}`, {
-            headers: getAuthHeaders()
-          });
-          const data = await res.json();
-          const teachers = data.teachers || data.data || [];
-
-          if (!teachers.length) {
-            drop.innerHTML = '<div class="p-3 text-center text-xs text-slate-400">No staff found</div>';
-            drop.classList.remove('hidden');
-            return;
-          }
-
-          drop.innerHTML = teachers.slice(0, 8).map(t => `
-            <div class="px-3.5 py-2 hover:bg-slate-700/60 cursor-pointer text-xs flex items-center justify-between" data-id="${t._id}" data-name="${escapeHtml(t.name)}">
-              <span class="font-medium text-white">${escapeHtml(t.name)}</span>
-              <span class="text-slate-400 text-[11px]">${escapeHtml(t.department || t.deptName || '')}</span>
-            </div>
-          `).join('');
-
-          drop.querySelectorAll('[data-id]').forEach(item => {
-            item.addEventListener('click', () => {
-              searchInput.value = item.getAttribute('data-name');
-              modal.querySelector('#tt-invite-user-id').value = item.getAttribute('data-id');
-              drop.classList.add('hidden');
-            });
-          });
-
-          drop.classList.remove('hidden');
-        } catch (_) {}
-      }, 250);
+    if (!classes.length && window._masterData?.classes?.length && Array.isArray(wsData.classIds)) {
+      const cSet = new Set(wsData.classIds.map(String));
+      classes = window._masterData.classes.filter(c => cSet.has(String(c._id)));
+    }
+    const classMap = new Map(classes.map(c => [String(c._id), c]));
+    const ownerDeptId = String(wsData.deptId || '');
+    const availDepts = depts.filter(d => String(d._id) !== ownerDeptId).sort((a, b) => {
+      const aSup = (a.category === 'supporting' || a.category === 'service') ? 0 : 1;
+      const bSup = (b.category === 'supporting' || b.category === 'service') ? 0 : 1;
+      if (aSup !== bSup) return aSup - bSup;
+      return String(a.name || '').localeCompare(String(b.name || ''));
     });
-  }
 
-  // ── Threaded Slot Comments Popover ──
-
-  async function openSlotComments(classId, slotKey, draftId = null) {
-    const wsId = currentWorkspaceId;
-    if (!wsId) return;
-
-    let container = document.getElementById('tt-comments-popover');
-    if (container) container.remove();
-
-    container = document.createElement('div');
-    container.id = 'tt-comments-popover';
-    container.className = 'fixed right-6 bottom-6 w-96 max-h-[75vh] flex flex-col bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden z-50 text-slate-100 animate-slide-up';
-
-    container.innerHTML = `
-      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800 bg-slate-900/90">
-        <div class="flex items-center gap-2">
-          <span class="text-xs font-mono font-bold text-emerald-400 px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30">${escapeHtml(slotKey)}</span>
-          <span class="text-xs font-semibold text-white">Discussion</span>
-        </div>
-        <button id="tt-comment-close-btn" class="p-1 text-slate-400 hover:text-white rounded">✕</button>
-      </div>
-
-      <div id="tt-comment-threads" class="p-4 flex-1 overflow-y-auto space-y-3 divide-y divide-slate-800/60">
-        <div class="text-center py-6 text-xs text-slate-500">Loading comments...</div>
-      </div>
-
-      <div class="p-3 border-t border-slate-800 bg-slate-950/60">
-        <div class="relative">
-          <textarea id="tt-new-comment-body" rows="2" placeholder="Write a comment... (@mention staff)" class="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition resize-none"></textarea>
-          <div class="flex justify-end mt-2">
-            <button id="tt-post-comment-btn" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition shadow-md shadow-emerald-900/30">
-              Post Comment
-            </button>
+    const bg = document.createElement('div');
+    bg.id = 'tt-share-modal-bg';
+    bg.className = 'modal-bg open';
+    bg.innerHTML = `
+      <div class="modal modal-lg" style="max-width:680px;max-height:90vh;display:flex;flex-direction:column;">
+        <div class="modal-hd">
+          <div>
+            <span class="modal-eyebrow">COLLABORATION &amp; SHARING</span>
+            <h2 class="modal-title">Share "${esc(wsData.name || 'Timetable Workspace')}"</h2>
+            <div class="modal-sub">Invite collaborators with role, class scope, and mandatory expiry (&le; 90 days).</div>
           </div>
+          <button type="button" class="modal-close" id="tt-share-close-btn" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+        </div>
+        <div style="display:flex;gap:8px;padding:10px 22px;border-bottom:1px solid var(--br);background:#f8fbf8;flex-wrap:wrap;">
+          <button type="button" class="btn-pri tt-share-tab-btn" data-share-tab="invite" style="font-size:12px;padding:6px 12px;">Invite People / Dept</button>
+          <button type="button" class="btn-out tt-share-tab-btn" data-share-tab="active" style="font-size:12px;padding:6px 12px;">Collaborators <span id="tt-share-collab-count" class="pill" style="margin-left:4px;">0</span></button>
+          <button type="button" class="btn-out tt-share-tab-btn" data-share-tab="links" style="font-size:12px;padding:6px 12px;">Share Link &amp; Requests <span id="tt-share-req-badge" class="pill warn" style="display:none;margin-left:4px;">0</span></button>
+        </div>
+        <div class="modal-body" style="overflow-y:auto;padding:18px 22px;flex:1;">
+          <!-- TAB 1: INVITE -->
+          <div id="tt-share-panel-invite">
+            <div style="display:flex;gap:12px;margin-bottom:14px;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;">
+                <input type="radio" name="tt-share-target-type" value="person" checked> Specific Faculty / Person
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;">
+                <input type="radio" name="tt-share-target-type" value="dept"> Target Department Coordinator
+              </label>
+            </div>
+
+            <div id="tt-share-person-box" class="fg" style="position:relative;margin-bottom:14px;">
+              <label class="fl" for="tt-share-user-search">Find Faculty / User</label>
+              <input type="text" class="fc" id="tt-share-user-search" placeholder="Search by name, employee ID, or email…" autocomplete="off">
+              <input type="hidden" id="tt-share-selected-userid" value="">
+              <div id="tt-share-selected-chip" style="display:none;margin-top:6px;padding:6px 10px;border-radius:8px;background:var(--gLt,#e8f5e9);border:1px solid #a5d6a7;font-size:12px;color:var(--gD,#1b5e20);align-items:center;justify-content:space-between;"></div>
+              <div id="tt-share-search-results" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:30;background:#fff;border:1px solid var(--br);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.1);max-height:190px;overflow-y:auto;margin-top:4px;"></div>
+            </div>
+
+            <div id="tt-share-dept-box" class="fg" style="display:none;margin-bottom:14px;">
+              <label class="fl" for="tt-share-dept-select">Target Department</label>
+              <select class="fc" id="tt-share-dept-select">
+                <option value="">Select department…</option>
+                ${availDepts.map(d => `<option value="${esc(d._id)}">${esc(d.name || d.code)}${(d.category === 'supporting' || d.category === 'service') ? ' (Service)' : ''}</option>`).join('')}
+              </select>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+              <div class="fg" style="margin:0;">
+                <label class="fl" for="tt-share-level">Access Level</label>
+                <select class="fc" id="tt-share-level">
+                  <option value="view">View (Read-only)</option>
+                  <option value="comment" selected>Comment (View + Comment)</option>
+                  <option value="fill">Fill-in (Assign reserved slots only)</option>
+                  <option value="edit">Edit (Edit workspace slots)</option>
+                </select>
+              </div>
+              <div class="fg" style="margin:0;">
+                <label class="fl" for="tt-share-scope">Class Scope</label>
+                <select class="fc" id="tt-share-scope">
+                  <option value="workspace">Whole workspace</option>
+                  <option value="classes">Specific class(es)</option>
+                  <option value="fill-in">Reserved slots (Fill-in)</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="tt-share-classes-wrap" style="display:none;background:#f8fbf8;border:1px solid var(--br);border-radius:10px;padding:10px 12px;margin-bottom:14px;">
+              <div style="font-size:11.5px;font-weight:700;color:var(--td);margin-bottom:6px;">Select Shared Classes (leave unchecked or select specific):</div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;max-height:110px;overflow-y:auto;">
+                ${classes.length ? classes.map(c => `
+                  <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:4px 8px;background:#fff;border:1px solid var(--br);border-radius:8px;cursor:pointer;">
+                    <input type="checkbox" class="tt-share-class-cb" value="${esc(c._id)}"> ${esc(c.name)}
+                  </label>
+                `).join('') : '<span style="font-size:12px;color:var(--tmu);">No classes in workspace yet.</span>'}
+              </div>
+            </div>
+
+            <div id="tt-share-fill-perms" style="display:none;background:#f8fbf8;border:1px solid var(--br);border-radius:10px;padding:10px 12px;margin-bottom:14px;">
+              <div style="font-size:11.5px;font-weight:700;color:var(--td);margin-bottom:6px;">Fill-in Permissions:</div>
+              <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;">
+                <label style="display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" id="tt-fill-staff" checked> Assign Staff</label>
+                <label style="display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" id="tt-fill-subject" checked> Assign Subject</label>
+                <label style="display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" id="tt-fill-room"> Assign Room</label>
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:12px;margin-bottom:10px;">
+              <div class="fg" style="margin:0;">
+                <label class="fl" for="tt-share-end-date">End Date <span style="color:#dc2626;">*</span> (max 90 days)</label>
+                <input type="date" class="fc" id="tt-share-end-date" value="${esc(defaultDate)}" min="${esc(minDate)}" max="${esc(maxDate)}" required>
+              </div>
+              <div class="fg" style="margin:0;">
+                <label class="fl" for="tt-share-note">Invitation Note (optional)</label>
+                <input type="text" class="fc" id="tt-share-note" placeholder="e.g. Please review Maths slots for Sem IV">
+              </div>
+            </div>
+
+            <div id="tt-share-form-error" style="display:none;margin-top:8px;padding:8px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:12px;"></div>
+            <div style="display:flex;justify-content:flex-end;margin-top:12px;">
+              <button type="button" class="btn-pri" id="tt-share-submit-btn"><re-icon icon="send" size="14"></re-icon> Send Invite &amp; Grant Access</button>
+            </div>
+          </div>
+
+          <!-- TAB 2: ACTIVE COLLABORATORS -->
+          <div id="tt-share-panel-active" style="display:none;">
+            <div id="tt-share-collab-list" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="padding:24px;text-align:center;color:var(--tmu);font-size:12.5px;">Loading collaborators…</div>
+            </div>
+          </div>
+
+          <!-- TAB 3: SHARE LINK & ACCESS REQUESTS -->
+          <div id="tt-share-panel-links" style="display:none;">
+            <div style="background:#f8fbf8;border:1px solid var(--br);border-radius:10px;padding:12px 14px;margin-bottom:14px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;cursor:pointer;">
+                  <input type="checkbox" id="tt-link-enabled"> Enable Shareable URL
+                </label>
+                <select class="fc" id="tt-link-level" style="width:auto;padding:4px 10px;font-size:12px;">
+                  <option value="viewer">Anyone with link: View</option>
+                  <option value="commenter">Anyone with link: Comment</option>
+                  <option value="editor">Editor (Requires owner approval)</option>
+                </select>
+              </div>
+              <div style="display:flex;gap:8px;">
+                <input type="text" class="fc" id="tt-link-url" readonly value="Loading…" style="font-family:monospace;font-size:12px;">
+                <button type="button" class="btn-out" id="tt-link-copy-btn" style="white-space:nowrap;">Copy Link</button>
+                <button type="button" class="btn-out" id="tt-link-reset-btn" style="white-space:nowrap;color:#b45309;" title="Rotate link code so old links stop working">Reset Link</button>
+              </div>
+              <div id="tt-link-approval-note" style="display:none;margin-top:8px;font-size:11.5px;color:#b45309;">
+                Editor links always require coordinator approval and expiry date before editing is unlocked.
+              </div>
+            </div>
+
+            <div style="font-size:13px;font-weight:700;color:var(--td);margin-bottom:8px;">Pending Link Access Requests</div>
+            <div id="tt-share-requests-list" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="padding:16px;text-align:center;color:var(--tmu);font-size:12px;">Loading requests…</div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-ft">
+          <button type="button" class="btn-out" id="tt-share-done-btn">Done</button>
         </div>
       </div>
     `;
 
-    document.body.appendChild(container);
+    document.body.appendChild(bg);
+    activeModal = bg;
 
-    container.querySelector('#tt-comment-close-btn').addEventListener('click', () => container.remove());
+    const closeAll = () => closeShareModal();
+    bg.addEventListener('modal:before-close', e => { e.preventDefault(); closeAll(); });
+    bg.querySelector('#tt-share-close-btn').addEventListener('click', closeAll);
+    bg.querySelector('#tt-share-done-btn').addEventListener('click', closeAll);
+    bg.addEventListener('click', e => { if (e.target === bg) closeAll(); });
 
-    await loadSlotComments(wsId, classId, slotKey, draftId, container);
-
-    container.querySelector('#tt-post-comment-btn').addEventListener('click', async () => {
-      const body = container.querySelector('#tt-new-comment-body').value.trim();
-      if (!body) return;
-
-      try {
-        const res = await fetch(`/api/timetable/workspaces/${wsId}/comments`, {
-          method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            draftId,
-            anchor: {
-              type: 'slot',
-              classId,
-              slotKey
-            },
-            body
-          })
+    // Tabs
+    bg.querySelectorAll('.tt-share-tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.shareTab;
+        bg.querySelectorAll('.tt-share-tab-btn').forEach(b => {
+          b.className = b === btn ? 'btn-pri tt-share-tab-btn' : 'btn-out tt-share-tab-btn';
         });
-        const data = await res.json();
-        if (data.ok) {
-          container.querySelector('#tt-new-comment-body').value = '';
-          await loadSlotComments(wsId, classId, slotKey, draftId, container);
-        } else {
-          if (window.toast) window.toast.error(data.error || 'Failed to post comment');
-        }
-      } catch (err) {
-        if (window.toast) window.toast.error(err.message);
-      }
-    });
-  }
-
-  async function loadSlotComments(wsId, classId, slotKey, draftId, container) {
-    const listEl = container.querySelector('#tt-comment-threads');
-    try {
-      const url = `/api/timetable/workspaces/${wsId}/comments?classId=${classId}&slotKey=${slotKey}${draftId ? '&draftId=' + draftId : ''}`;
-      const res = await fetch(url, {
-        headers: getAuthHeaders()
+        ['invite', 'active', 'links'].forEach(p => {
+          bg.querySelector(`#tt-share-panel-${p}`).style.display = p === target ? 'block' : 'none';
+        });
       });
-      const data = await res.json();
-      const comments = data.comments || [];
+    });
 
-      if (!comments.length) {
-        listEl.innerHTML = '<div class="py-6 text-center text-xs text-slate-500">No comments on this slot yet. Start the conversation!</div>';
+    // Person vs Dept toggle
+    bg.querySelectorAll('input[name="tt-share-target-type"]').forEach(r => {
+      r.addEventListener('change', () => {
+        const isDept = r.value === 'dept' && r.checked;
+        bg.querySelector('#tt-share-person-box').style.display = isDept ? 'none' : '';
+        bg.querySelector('#tt-share-dept-box').style.display = isDept ? '' : 'none';
+      });
+    });
+
+    // Level & Scope UI sync
+    const lvlSel = bg.querySelector('#tt-share-level');
+    const scopeSel = bg.querySelector('#tt-share-scope');
+    const syncScopeBoxes = () => {
+      const lvl = lvlSel.value;
+      const sc = scopeSel.value;
+      if (lvl === 'fill' && sc !== 'fill-in') scopeSel.value = 'fill-in';
+      const showClasses = scopeSel.value === 'classes';
+      const showFill = lvl === 'fill' || scopeSel.value === 'fill-in';
+      bg.querySelector('#tt-share-classes-wrap').style.display = showClasses ? 'block' : 'none';
+      bg.querySelector('#tt-share-fill-perms').style.display = showFill ? 'block' : 'none';
+    };
+    lvlSel.addEventListener('change', syncScopeBoxes);
+    scopeSel.addEventListener('change', syncScopeBoxes);
+
+    // Search collaborator candidates
+    const searchInput = bg.querySelector('#tt-share-user-search');
+    const searchResBox = bg.querySelector('#tt-share-search-results');
+    const hiddenUid = bg.querySelector('#tt-share-selected-userid');
+    const selectedChip = bg.querySelector('#tt-share-selected-chip');
+
+    searchInput.addEventListener('input', () => {
+      clearTimeout(_searchTimer);
+      const q = searchInput.value.trim();
+      if (q.length < 2) {
+        searchResBox.style.display = 'none';
+        return;
+      }
+      _searchTimer = setTimeout(async () => {
+        try {
+          const resp = await apiReq('GET', `/api/timetable/workspaces/${wsId}/collaborator-candidates?q=${encodeURIComponent(q)}`)
+            .catch(() => apiReq('GET', `/api/teachers?q=${encodeURIComponent(q)}`));
+          const list = resp.candidates || resp.data || (Array.isArray(resp) ? resp : []);
+          if (!list.length) {
+            searchResBox.innerHTML = '<div style="padding:10px;font-size:12px;color:var(--tmu);text-align:center;">No matching faculty found</div>';
+          } else {
+            searchResBox.innerHTML = list.slice(0, 12).map(u => {
+              const uidVal = u.userId || u._id;
+              const nameVal = u.name || u.fullName || 'Faculty';
+              const subVal = `${u.deptName || u.department || ''} ${u.designation ? '· ' + u.designation : ''}`.trim();
+              return `
+                <button type="button" class="tt-share-cand-item" data-uid="${esc(uidVal)}" data-name="${esc(nameVal)}"
+                  style="display:flex;width:100%;text-align:left;padding:8px 12px;background:#fff;border:0;border-bottom:1px solid var(--br);cursor:pointer;flex-direction:column;gap:2px;">
+                  <span style="font-size:12.5px;font-weight:600;color:var(--td);">${esc(nameVal)}</span>
+                  <span style="font-size:11px;color:var(--tmu);">${esc(subVal || u.email || '')}</span>
+                </button>`;
+            }).join('');
+            searchResBox.querySelectorAll('.tt-share-cand-item').forEach(item => {
+              item.addEventListener('click', () => {
+                hiddenUid.value = item.dataset.uid;
+                searchInput.value = '';
+                searchResBox.style.display = 'none';
+                selectedChip.style.display = 'flex';
+                selectedChip.innerHTML = `<span>Selected: <b>${esc(item.dataset.name)}</b></span><button type="button" id="tt-clear-picked-user" style="border:0;background:transparent;color:#1b5e20;font-weight:700;cursor:pointer;">×</button>`;
+                selectedChip.querySelector('#tt-clear-picked-user').addEventListener('click', () => {
+                  hiddenUid.value = '';
+                  selectedChip.style.display = 'none';
+                });
+              });
+            });
+          }
+          searchResBox.style.display = 'block';
+        } catch (_) {
+          searchResBox.style.display = 'none';
+        }
+      }, 220);
+    });
+
+    // Submit share invitation
+    const errBox = bg.querySelector('#tt-share-form-error');
+    const showErr = (m) => { errBox.textContent = m; errBox.style.display = 'block'; };
+    const clearErr = () => { errBox.style.display = 'none'; errBox.textContent = ''; };
+
+    bg.querySelector('#tt-share-submit-btn').addEventListener('click', async () => {
+      clearErr();
+      const targetType = bg.querySelector('input[name="tt-share-target-type"]:checked')?.value || 'person';
+      const userId = hiddenUid.value.trim();
+      const toDeptId = bg.querySelector('#tt-share-dept-select').value;
+      const endDateStr = bg.querySelector('#tt-share-end-date').value;
+      const expValidation = validateEndDateValue(endDateStr);
+      if (!expValidation.ok) {
+        showErr(expValidation.error);
+        toast(expValidation.error, 'warn');
         return;
       }
 
-      listEl.innerHTML = comments.map(c => `
-        <div class="pt-3 first:pt-0 space-y-1.5 text-xs">
-          <div class="flex items-center justify-between">
-            <span class="font-semibold text-slate-200">${escapeHtml(c.authorName)}</span>
-            <span class="text-[10px] text-slate-500">${new Date(c.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-          </div>
+      if (targetType === 'person' && !userId) {
+        showErr('Select a faculty member to share with.');
+        return;
+      }
+      if (targetType === 'dept' && !toDeptId) {
+        showErr('Select a target department to share with.');
+        return;
+      }
 
-          <!-- C20 Slot Contents Changed Warning Badge -->
-          ${c.slotChanged ? `
-            <div class="px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[11px] flex items-center gap-1.5">
-              <span>⚠️</span>
-              <span>Slot contents changed since this comment was posted</span>
+      const chosenLevel = lvlSel.value;
+      const chosenScope = scopeSel.value;
+      const pickedClassIds = Array.from(bg.querySelectorAll('.tt-share-class-cb:checked')).map(c => c.value);
+      if (chosenScope === 'classes' && !pickedClassIds.length) {
+        showErr('Select at least one class or switch Class Scope to Whole workspace.');
+        return;
+      }
+
+      const payload = {
+        ...(targetType === 'person' ? { userId } : { toDeptId }),
+        level: chosenLevel === 'fill' ? 'edit' : chosenLevel,
+        editorMode: (chosenLevel === 'fill' || chosenScope === 'fill-in') ? 'fill' : 'full',
+        scope: chosenScope === 'workspace' ? 'whole' : chosenScope,
+        classIds: chosenScope === 'classes' ? pickedClassIds : [],
+        expiresAt: expValidation.iso,
+        note: bg.querySelector('#tt-share-note').value.trim(),
+        fill: {
+          assignStaff: bg.querySelector('#tt-fill-staff').checked,
+          assignSubject: bg.querySelector('#tt-fill-subject').checked,
+          assignRoom: bg.querySelector('#tt-fill-room').checked
+        }
+      };
+
+      try {
+        const submitBtn = bg.querySelector('#tt-share-submit-btn');
+        submitBtn.disabled = true;
+        await apiReq('POST', `/api/timetable/workspaces/${wsId}/shares`, payload);
+        toast('Share invitation granted and notified.', 'success');
+        hiddenUid.value = '';
+        selectedChip.style.display = 'none';
+        bg.querySelector('#tt-share-note').value = '';
+        await refreshSharesAndLinks();
+        bg.querySelector('.tt-share-tab-btn[data-share-tab="active"]')?.click();
+      } catch (err) {
+        showErr(err.message);
+        toast(err.message, 'error');
+      } finally {
+        bg.querySelector('#tt-share-submit-btn').disabled = false;
+      }
+    });
+
+    // Link controls
+    const syncLinkUI = async () => {
+      try {
+        const enabled = bg.querySelector('#tt-link-enabled').checked;
+        const level = bg.querySelector('#tt-link-level').value;
+        bg.querySelector('#tt-link-approval-note').style.display = level === 'editor' ? 'block' : 'none';
+        const data = await apiReq('PUT', `/api/timetable/workspaces/${wsId}/link`, { enabled, level });
+        if (data.code) {
+          bg.querySelector('#tt-link-url').value = `${window.location.origin}/timetable?shareCode=${data.code}`;
+        }
+        toast('Share link updated.', 'success');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+    bg.querySelector('#tt-link-enabled').addEventListener('change', syncLinkUI);
+    bg.querySelector('#tt-link-level').addEventListener('change', syncLinkUI);
+    bg.querySelector('#tt-link-copy-btn').addEventListener('click', () => {
+      const inp = bg.querySelector('#tt-link-url');
+      if (navigator.clipboard) navigator.clipboard.writeText(inp.value).catch(() => {});
+      else { inp.select(); document.execCommand('copy'); }
+      toast('Share URL copied to clipboard.', 'success');
+    });
+    bg.querySelector('#tt-link-reset-btn').addEventListener('click', async () => {
+      const ok = await showConfirm('Reset the share link? Previously copied share URLs will stop working.', 'Reset Share Link', null, null, { danger: true, confirmText: 'Reset Link' });
+      if (!ok) return;
+      try {
+        const data = await apiReq('POST', `/api/timetable/workspaces/${wsId}/link/reset`);
+        if (data.code) {
+          bg.querySelector('#tt-link-url').value = `${window.location.origin}/timetable?shareCode=${data.code}`;
+        }
+        toast('Share link rotated.', 'success');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+
+    async function refreshSharesAndLinks() {
+      const [sharesRes, linkRes, reqsRes] = await Promise.all([
+        apiReq('GET', `/api/timetable/workspaces/${wsId}/shares`).catch(() => ({ shares: [] })),
+        apiReq('GET', `/api/timetable/workspaces/${wsId}/link`).catch(() => ({ link: null })),
+        apiReq('GET', `/api/timetable/workspaces/${wsId}/access-requests`).catch(() => ({ requests: [] }))
+      ]);
+
+      const shares = Array.isArray(sharesRes.shares) ? sharesRes.shares : [];
+      const activeShares = shares.filter(s => s.status === 'active');
+      bg.querySelector('#tt-share-collab-count').textContent = String(activeShares.length);
+
+      const listEl = bg.querySelector('#tt-share-collab-list');
+      if (!shares.length) {
+        listEl.innerHTML = '<div style="padding:24px;text-align:center;color:var(--tmu);font-size:12.5px;">No collaborators shared yet.</div>';
+      } else {
+        listEl.innerHTML = shares.map(s => {
+          const isAuto = s.kind === 'auto-supporting';
+          const isActive = s.status === 'active';
+          const expText = isAuto ? 'Until push goes live / withdrawn' : (s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '90-day cap');
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--br);border-radius:10px;background:${isActive ? '#fff' : '#f8fafc'};">
+              <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-size:13px;font-weight:700;color:var(--td);">${esc(s.userName || s.toDeptName || 'Collaborator')}</span>
+                  ${isAuto ? '<span class="pill" style="background:#dcfce7;color:#166534;font-size:10.5px;">Auto-Service (SHR-7)</span>' : ''}
+                  ${!isActive ? `<span class="pill" style="background:#f1f5f9;color:#64748b;font-size:10.5px;">${esc(s.status)}</span>` : ''}
+                </div>
+                <div style="font-size:11.5px;color:var(--tmu);margin-top:2px;">
+                  ${esc(normalizeScopeLabel(s, classMap))} &middot; ${esc(normalizeLevelLabel(s.level, s))} &middot; Ends: ${esc(expText)}
+                </div>
+              </div>
+              ${isActive && !isAuto ? `
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <select class="fc tt-share-row-level" data-sid="${esc(s._id)}" style="width:auto;padding:4px 8px;font-size:11.5px;">
+                    <option value="view" ${s.level === 'view' || s.level === 'viewer' ? 'selected' : ''}>View</option>
+                    <option value="comment" ${s.level === 'comment' || s.level === 'commenter' ? 'selected' : ''}>Comment</option>
+                    <option value="fill" ${s.level === 'fill' || s.editorMode === 'fill' ? 'selected' : ''}>Fill-in</option>
+                    <option value="edit" ${(s.level === 'edit' || s.level === 'editor') && s.editorMode !== 'fill' ? 'selected' : ''}>Edit</option>
+                  </select>
+                  <button type="button" class="btn-out tt-share-revoke-btn" data-sid="${esc(s._id)}" style="font-size:11.5px;padding:4px 10px;color:#dc2626;border-color:rgba(220,38,38,0.3);">Revoke</button>
+                </div>
+              ` : ''}
+            </div>`;
+        }).join('');
+
+        listEl.querySelectorAll('.tt-share-row-level').forEach(sel => {
+          sel.addEventListener('change', async () => {
+            const val = sel.value;
+            try {
+              await apiReq('PATCH', `/api/timetable/workspaces/${wsId}/shares/${sel.dataset.sid}/level`, {
+                level: val === 'fill' ? 'edit' : val,
+                editorMode: val === 'fill' ? 'fill' : 'full'
+              });
+              toast('Share level updated.', 'success');
+              await refreshSharesAndLinks();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+        });
+
+        listEl.querySelectorAll('.tt-share-revoke-btn').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const ok = await showConfirm('Revoke access for this collaborator immediately?', 'Revoke Access', null, null, { danger: true, confirmText: 'Revoke' });
+            if (!ok) return;
+            try {
+              await apiReq('POST', `/api/timetable/workspaces/${wsId}/shares/${btn.dataset.sid}/revoke`);
+              toast('Share access revoked.', 'success');
+              await refreshSharesAndLinks();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+        });
+      }
+
+      if (linkRes.link) {
+        bg.querySelector('#tt-link-enabled').checked = Boolean(linkRes.link.enabled);
+        bg.querySelector('#tt-link-level').value = linkRes.link.level || 'viewer';
+        bg.querySelector('#tt-link-url').value = `${window.location.origin}/timetable?shareCode=${linkRes.link.code}`;
+        bg.querySelector('#tt-link-approval-note').style.display = linkRes.link.level === 'editor' ? 'block' : 'none';
+      }
+
+      const pendingReqs = (reqsRes.requests || []).filter(r => r.status === 'pending');
+      const badge = bg.querySelector('#tt-share-req-badge');
+      badge.textContent = String(pendingReqs.length);
+      badge.style.display = pendingReqs.length > 0 ? '' : 'none';
+
+      const reqsEl = bg.querySelector('#tt-share-requests-list');
+      if (!pendingReqs.length) {
+        reqsEl.innerHTML = '<div style="padding:14px;text-align:center;color:var(--tmu);font-size:12px;">No pending link access requests.</div>';
+      } else {
+        reqsEl.innerHTML = pendingReqs.map(r => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border:1px solid var(--br);border-radius:10px;background:#fff;">
+            <div>
+              <div style="font-size:12.5px;font-weight:700;color:var(--td);">${esc(r.requesterName)}</div>
+              <div style="font-size:11px;color:var(--tmu);">Requested ${esc(r.requestedLevel)} &middot; ${new Date(r.createdAt).toLocaleDateString()}</div>
             </div>
-          ` : ''}
-
-          <div class="text-slate-300 leading-relaxed">${c.body}</div>
-
-          <div class="flex items-center justify-between pt-1">
-            <span class="text-[10px] ${c.status === 'resolved' ? 'text-emerald-400' : 'text-slate-500'}">
-              ${c.status === 'resolved' ? '✓ Resolved' : 'Open'}
-            </span>
-            ${c.status !== 'resolved' ? `
-              <button onclick="window.TimetableShare.resolveComment('${wsId}', '${c._id}')" class="text-[11px] text-slate-400 hover:text-emerald-400 transition">
-                Resolve Thread
-              </button>
-            ` : ''}
+            <div style="display:flex;align-items:center;gap:6px;">
+              <input type="date" class="fc tt-req-expiry" data-rid="${esc(r._id)}" value="${esc(defaultDate)}" min="${esc(minDate)}" max="${esc(maxDate)}" style="width:130px;padding:3px 6px;font-size:11.5px;">
+              <button type="button" class="btn-pri tt-req-approve" data-rid="${esc(r._id)}" style="font-size:11.5px;padding:4px 10px;">Approve</button>
+              <button type="button" class="btn-out tt-req-decline" data-rid="${esc(r._id)}" style="font-size:11.5px;padding:4px 10px;">Decline</button>
+            </div>
           </div>
+        `).join('');
+
+        reqsEl.querySelectorAll('.tt-req-approve').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const rid = btn.dataset.rid;
+            const dStr = reqsEl.querySelector(`.tt-req-expiry[data-rid="${rid}"]`)?.value || defaultDate;
+            const expCheck = validateEndDateValue(dStr);
+            if (!expCheck.ok) return toast(expCheck.error, 'warn');
+            try {
+              await apiReq('POST', `/api/timetable/workspaces/${wsId}/access-requests/${rid}/decide`, {
+                decision: 'approve',
+                expiresAt: expCheck.iso
+              });
+              toast('Access request approved.', 'success');
+              await refreshSharesAndLinks();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+        });
+        reqsEl.querySelectorAll('.tt-req-decline').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const rid = btn.dataset.rid;
+            try {
+              await apiReq('POST', `/api/timetable/workspaces/${wsId}/access-requests/${rid}/decide`, { decision: 'decline' });
+              toast('Request declined.', 'info');
+              await refreshSharesAndLinks();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+        });
+      }
+    }
+
+    await refreshSharesAndLinks();
+  }
+
+  // ── 2. Threaded Slot Comments Drawer (Task 5.5 + C20) ──
+
+  async function openSlotComments(arg1, arg2, arg3, arg4, arg5) {
+    let opts = {};
+    if (arg1 && typeof arg1 === 'object') {
+      opts = arg1;
+    } else {
+      opts = { workspaceId: arg1, draftId: arg2, classId: arg3, slotKey: arg4, slotLabel: arg5 };
+    }
+
+    const wsId = opts.workspaceId || currentWorkspaceId || window.state?.devWorkspaceId;
+    if (!wsId) {
+      toast('Comments require a Development workspace.', 'info');
+      return;
+    }
+    const draftId = opts.draftId || currentDraftId || wsId;
+    const classId = opts.classId || currentClassId || '';
+    const slotKey = opts.slotKey || '';
+    const canComment = opts.canComment !== undefined
+      ? Boolean(opts.canComment)
+      : Boolean(window.state?.workspaceCapabilities ? window.state.workspaceCapabilities.canComment : true);
+
+    closeCommentsDrawer();
+
+    const bg = document.createElement('div');
+    bg.id = 'tt-comments-modal-bg';
+    bg.className = 'modal-bg open';
+    bg.innerHTML = `
+      <div class="modal" style="max-width:480px;max-height:85vh;display:flex;flex-direction:column;">
+        <div class="modal-hd">
+          <div>
+            <span class="modal-eyebrow">SLOT DISCUSSION</span>
+            <h2 class="modal-title">${esc(opts.slotLabel || slotKey || 'Workspace Comments')}</h2>
+            <div class="modal-sub">Threaded review comments &middot; Anchor: <span style="font-family:monospace;">${esc(slotKey || 'workspace')}</span></div>
+          </div>
+          <button type="button" class="modal-close" id="tt-comm-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
         </div>
-      `).join('');
-    } catch (_) {
-      listEl.innerHTML = '<div class="py-4 text-center text-xs text-rose-400">Failed to load comments</div>';
+        <div class="modal-body" id="tt-comm-list" style="overflow-y:auto;flex:1;padding:16px 20px;display:flex;flex-direction:column;gap:10px;">
+          <div style="text-align:center;color:var(--tmu);padding:20px;font-size:12.5px;">Loading comments…</div>
+        </div>
+        ${canComment ? `
+          <div style="padding:12px 20px;border-top:1px solid var(--br);background:#f8fbf8;">
+            <textarea id="tt-comm-input" rows="2" class="fc" placeholder="Write a comment on this slot…" style="width:100%;resize:vertical;font-family:inherit;"></textarea>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+              <button type="button" class="btn-pri" id="tt-comm-post-btn" style="font-size:12px;padding:6px 14px;">Post Comment</button>
+            </div>
+          </div>
+        ` : `
+          <div style="padding:10px 20px;border-top:1px solid var(--br);background:#f8fafc;font-size:12px;color:var(--tmu);">
+            View-only access: posting or resolving comments is disabled.
+          </div>
+        `}
+      </div>
+    `;
+
+    document.body.appendChild(bg);
+    activeCommentsDrawer = bg;
+
+    bg.addEventListener('modal:before-close', e => { e.preventDefault(); closeCommentsDrawer(); });
+    bg.querySelector('#tt-comm-close').addEventListener('click', closeCommentsDrawer);
+    bg.addEventListener('click', e => { if (e.target === bg) closeCommentsDrawer(); });
+
+    async function loadThread() {
+      const listEl = bg.querySelector('#tt-comm-list');
+      try {
+        const qs = new URLSearchParams();
+        if (classId) qs.set('classId', classId);
+        if (slotKey) qs.set('slotKey', slotKey);
+        const res = await apiReq('GET', `/api/timetable/workspaces/${wsId}/comments?${qs.toString()}`);
+        const comments = Array.isArray(res.comments) ? res.comments : [];
+        if (!comments.length) {
+          listEl.innerHTML = '<div style="text-align:center;color:var(--tmu);padding:24px;font-size:12.5px;">No comments yet on this slot.</div>';
+          return;
+        }
+        listEl.innerHTML = comments.map(c => `
+          <div style="padding:10px 12px;border:1px solid ${c.status === 'resolved' ? '#e2e8f0' : 'var(--br)'};border-radius:10px;background:${c.status === 'resolved' ? '#f8fafc' : '#fff'};opacity:${c.status === 'resolved' ? '0.78' : '1'};">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <span style="font-size:12.5px;font-weight:700;color:var(--gD,#1b5e20);">${esc(c.authorName || 'Collaborator')}</span>
+              <span style="font-size:10.5px;color:var(--tmu);">${new Date(c.createdAt).toLocaleString()}</span>
+            </div>
+            ${c.slotChanged ? '<div style="font-size:10.5px;font-weight:600;color:#b45309;background:#fef3c7;padding:2px 6px;border-radius:6px;display:inline-block;margin-bottom:4px;">Slot contents changed since comment</div>' : ''}
+            <div style="font-size:12.5px;color:var(--td);line-height:1.45;word-break:break-word;">${esc(c.body)}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+              <span style="font-size:10.5px;font-weight:700;color:${c.status === 'resolved' ? '#16a34a' : '#64748b'};text-transform:uppercase;">${esc(c.status)}</span>
+              ${canComment && c.status !== 'resolved' ? `<button type="button" class="btn-out tt-comm-resolve-btn" data-cid="${esc(c._id)}" style="font-size:11px;padding:3px 9px;">Resolve Thread</button>` : ''}
+            </div>
+          </div>
+        `).join('');
+
+        listEl.querySelectorAll('.tt-comm-resolve-btn').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            try {
+              await apiReq('PATCH', `/api/timetable/workspaces/${wsId}/comments/${btn.dataset.cid}/resolve`);
+              await loadThread();
+              toast('Thread resolved.', 'success');
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+        });
+      } catch (err) {
+        listEl.innerHTML = `<div style="text-align:center;color:#dc2626;padding:20px;font-size:12px;">${esc(err.message)}</div>`;
+      }
+    }
+
+    const postBtn = bg.querySelector('#tt-comm-post-btn');
+    if (postBtn) {
+      postBtn.addEventListener('click', async () => {
+        const inp = bg.querySelector('#tt-comm-input');
+        const body = inp.value.trim();
+        if (!body) return;
+        try {
+          postBtn.disabled = true;
+          await apiReq('POST', `/api/timetable/workspaces/${wsId}/comments`, {
+            draftId,
+            anchor: {
+              type: slotKey ? 'slot' : (classId ? 'class' : 'workspace'),
+              classId: classId || null,
+              slotKey: slotKey || ''
+            },
+            body
+          });
+          inp.value = '';
+          await loadThread();
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          postBtn.disabled = false;
+        }
+      });
+    }
+
+    await loadThread();
+  }
+
+  // ── 3. Cross-Workspace Staff Allocation & Shared-With-Me Helpers ──
+
+  async function openStaffAssignmentPanel(workspaceId, deptId = null) {
+    const wsId = workspaceId || currentWorkspaceId || window.state?.devWorkspaceId;
+    if (!wsId) return toast('No workspace selected.', 'warn');
+    document.getElementById('tt-staff-alloc-modal')?.remove();
+
+    const bg = document.createElement('div');
+    bg.id = 'tt-staff-alloc-modal';
+    bg.className = 'modal-bg open';
+    bg.innerHTML = `
+      <div class="modal modal-lg" style="max-width:740px;max-height:86vh;display:flex;flex-direction:column;">
+        <div class="modal-hd">
+          <div>
+            <span class="modal-eyebrow">CROSS-WORKSPACE LOAD</span>
+            <h2 class="modal-title">Department Staff Allocation Matrix</h2>
+          </div>
+          <button type="button" class="modal-close" id="tt-sa-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+        </div>
+        <div class="modal-body" id="tt-sa-body" style="overflow-y:auto;padding:18px 22px;">Loading staff matrix…</div>
+      </div>`;
+    document.body.appendChild(bg);
+    bg.addEventListener('modal:before-close', e => { e.preventDefault(); bg.remove(); });
+    bg.querySelector('#tt-sa-close').addEventListener('click', () => bg.remove());
+    bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
+
+    try {
+      const qs = deptId ? `?deptId=${encodeURIComponent(deptId)}` : '';
+      const res = await apiReq('GET', `/api/timetable/workspaces/${wsId}/staff-assignment${qs}`);
+      const teachers = res.teachers || [];
+      bg.querySelector('#tt-sa-body').innerHTML = teachers.length
+        ? `<div class="tw"><table class="tbl"><thead><tr><th>Faculty</th><th>Assigned Hours</th><th>Active Slots</th></tr></thead><tbody>${
+          teachers.map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${esc(t.assignedHours)} / ${esc(t.maxWeeklyHours)}</td><td style="font-size:11.5px;">${
+            (t.slots || []).slice(0, 6).map(s => `${esc(s.day.slice(0, 3))} P${esc(s.period)} (${esc(s.className)})`).join(', ') || 'None'
+          }</td></tr>`).join('')
+        }</tbody></table></div>`
+        : '<div style="padding:24px;text-align:center;color:var(--tmu);">No faculty data found.</div>';
+    } catch (err) {
+      bg.querySelector('#tt-sa-body').innerHTML = `<div style="color:#dc2626;">${esc(err.message)}</div>`;
     }
   }
 
-  // ── Real-Time Presence WebSocket Client (/ws/timetable) ──
-
-  function initPresence(draftId, userId, userName) {
-    if (!draftId) return;
-    if (activePresenceSocket) {
-      activePresenceSocket.close();
-    }
-
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws/timetable`;
+  async function openSharedWithMeModal() {
+    document.getElementById('tt-shared-with-me-modal')?.remove();
+    const bg = document.createElement('div');
+    bg.id = 'tt-shared-with-me-modal';
+    bg.className = 'modal-bg open';
+    bg.innerHTML = `
+      <div class="modal" style="max-width:560px;">
+        <div class="modal-hd">
+          <div>
+            <span class="modal-eyebrow">INCOMING INVITATIONS</span>
+            <h2 class="modal-title">Workspaces Shared With Me</h2>
+          </div>
+          <button type="button" class="modal-close" id="tt-swm-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+        </div>
+        <div class="modal-body" id="tt-swm-list" style="padding:18px 22px;">Loading shared workspaces…</div>
+      </div>`;
+    document.body.appendChild(bg);
+    bg.addEventListener('modal:before-close', e => { e.preventDefault(); bg.remove(); });
+    bg.querySelector('#tt-swm-close').addEventListener('click', () => bg.remove());
+    bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
 
     try {
-      const socket = new WebSocket(wsUrl);
+      const res = await apiReq('GET', '/api/timetable/workspaces/shared-with-me');
+      const shares = res.shares || [];
+      if (!shares.length) {
+        bg.querySelector('#tt-swm-list').innerHTML = '<div style="text-align:center;padding:24px;color:var(--tmu);">No workspaces are currently shared with you.</div>';
+        return;
+      }
+      bg.querySelector('#tt-swm-list').innerHTML = shares.map(s => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--br);border-radius:10px;margin-bottom:8px;">
+          <div>
+            <div style="font-weight:700;color:var(--td);">${esc(s.workspace?.name || 'Workspace')}</div>
+            <div style="font-size:11.5px;color:var(--tmu);">${esc(s.workspace?.deptName || '')} &middot; ${esc(normalizeLevelLabel(s.level, s))}</div>
+          </div>
+          <a class="btn-pri" href="/timetable?env=development&ws=${esc(s.workspace?._id)}" style="font-size:12px;padding:6px 12px;text-decoration:none;">Open</a>
+        </div>
+      `).join('');
+    } catch (err) {
+      bg.querySelector('#tt-swm-list').innerHTML = `<div style="color:#dc2626;">${esc(err.message)}</div>`;
+    }
+  }
+
+  // ── 4. Live Collaboration Presence WebSocket Client (/ws/timetable) ──
+
+  function renderPresenceBar() {
+    const bar = document.getElementById('tt-presence-bar');
+    if (!bar) return;
+    const peers = Array.from(activePeers.values());
+    if (!peers.length) {
+      bar.style.display = 'none';
+      bar.innerHTML = '';
+      return;
+    }
+    bar.style.display = 'inline-flex';
+    bar.innerHTML = `<span style="font-size:11px;font-weight:700;color:var(--gD,#1b5e20);margin-right:4px;white-space:nowrap;">Live:</span>` +
+      peers.map(p => `<span class="pill" style="background:var(--gLt,#e8f5e9);color:var(--gD,#1b5e20);border:1px solid #a5d6a7;font-size:11px;padding:2px 8px;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.userName)}${p.className ? ` · ${esc(p.className)}` : ''}</span>`).join('');
+  }
+
+  function initPresence(arg1, userId, userName, extra = {}) {
+    let opts = {};
+    if (arg1 && typeof arg1 === 'object') {
+      opts = arg1;
+    } else {
+      opts = { draftId: arg1, userId, userName, ...extra };
+    }
+    const workspaceId = opts.workspaceId || opts.draftId;
+    const draftId = opts.draftId || workspaceId;
+    if (!draftId) return;
+
+    currentWorkspaceId = String(workspaceId);
+    currentDraftId = String(draftId);
+    if (opts.classId) currentClassId = String(opts.classId);
+    if (opts.className) currentClassName = String(opts.className);
+
+    const token = getAuthToken();
+    if (!token) return;
+
+    if (activePresenceSocket) {
+      try { activePresenceSocket.close(); } catch (_) {}
+      activePresenceSocket = null;
+    }
+    activePeers.clear();
+    renderPresenceBar();
+
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    // Task 14.3 / F13: Never pass token in query string. Use Sec-WebSocket-Protocol subprotocol or cookies.
+    const wsUrl = `${proto}//${window.location.host}/ws/timetable`;
+    const protocols = token ? ['bearer.' + token] : undefined;
+
+    try {
+      const socket = protocols ? new WebSocket(wsUrl, protocols) : new WebSocket(wsUrl);
       activePresenceSocket = socket;
 
       socket.addEventListener('open', () => {
         socket.send(JSON.stringify({
           type: 'JOIN_DRAFT',
-          draftId,
-          userId,
-          userName
+          draftId: currentDraftId,
+          workspaceId: currentWorkspaceId,
+          classId: currentClassId || undefined,
+          className: currentClassName || undefined
         }));
       });
 
       socket.addEventListener('message', (event) => {
         try {
-          const msg = JSON.parse(event.data);
-          handlePresenceMessage(msg);
+          handlePresenceMessage(JSON.parse(event.data));
         } catch (_) {}
       });
 
       socket.addEventListener('close', () => {
-        activePresenceSocket = null;
+        if (activePresenceSocket === socket) activePresenceSocket = null;
+        activePeers.clear();
+        renderPresenceBar();
       });
     } catch (_) {}
   }
 
+  function setActiveClass(classId, className = '') {
+    currentClassId = classId ? String(classId) : null;
+    currentClassName = className ? String(className) : '';
+    if (activePresenceSocket && activePresenceSocket.readyState === WebSocket.OPEN) {
+      activePresenceSocket.send(JSON.stringify({
+        type: 'SET_ACTIVE_CLASS',
+        classId: currentClassId || '',
+        className: currentClassName
+      }));
+    }
+  }
+
   function handlePresenceMessage(msg) {
     switch (msg.type) {
-      case 'SLOT_HELD': {
-        const slotEl = document.querySelector(`[data-slot-key="${msg.slotKey}"]`);
-        if (slotEl) {
-          slotEl.classList.add('presence-held-slot');
-          let pill = slotEl.querySelector('.presence-pill');
-          if (!pill) {
-            pill = document.createElement('div');
-            pill.className = 'presence-pill absolute top-1 right-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500 text-slate-950 shadow-md animate-pulse';
-            slotEl.appendChild(pill);
+      case 'ROOM_JOINED': {
+        activePeers.clear();
+        const selfId = msg.self?.userId ? String(msg.self.userId) : '';
+        (msg.peers || []).forEach(p => {
+          if (p && p.userId && String(p.userId) !== selfId) {
+            activePeers.set(String(p.userId), p);
           }
-          pill.textContent = (msg.userName || 'Peer').slice(0, 6);
-        }
+        });
+        renderPresenceBar();
+        (msg.holds || []).forEach(h => applySlotHoldBadge(h));
         break;
       }
-
+      case 'PEER_JOINED':
+      case 'PEER_UPDATED': {
+        const peer = msg.peer || { userId: msg.userId, userName: msg.userName, classId: msg.classId, className: msg.className };
+        if (peer.userId) activePeers.set(String(peer.userId), peer);
+        renderPresenceBar();
+        break;
+      }
+      case 'PEER_LEFT': {
+        if (msg.userId) activePeers.delete(String(msg.userId));
+        renderPresenceBar();
+        break;
+      }
+      case 'SLOT_HELD': {
+        applySlotHoldBadge(msg);
+        break;
+      }
       case 'SLOT_RELEASED': {
-        const slotEl = document.querySelector(`[data-slot-key="${msg.slotKey}"]`);
-        if (slotEl) {
-          slotEl.classList.remove('presence-held-slot');
-          const pill = slotEl.querySelector('.presence-pill');
-          if (pill) pill.remove();
-        }
+        document.querySelectorAll(`[data-day="${CSS.escape(String(msg.slotKey || '').split('_')[0])}"][data-period="${CSS.escape(String(msg.slotKey || '').split('_')[1])}"], [data-slot-key="${CSS.escape(String(msg.slotKey || ''))}"]`).forEach(el => {
+          el.classList.remove('presence-held-slot');
+          el.querySelector('.presence-pill')?.remove();
+        });
         break;
       }
-
       case 'ACCESS_REVOKED': {
-        if (window.toast) window.toast.error('Your access to this workspace was revoked by the coordinator.');
-        setTimeout(() => {
-          window.location.href = '/timetable';
-        }, 1500);
+        toast('Your workspace share access was revoked or expired.', 'error');
+        if (activePresenceSocket) {
+          try { activePresenceSocket.close(); } catch (_) {}
+          activePresenceSocket = null;
+        }
+        activePeers.clear();
+        renderPresenceBar();
+        window.dispatchEvent(new CustomEvent('timetable:access-revoked', { detail: msg }));
         break;
       }
-
       case 'OP_BROADCAST': {
-        if (window.toast) window.toast.info('New timetable edits synced from peer');
-        // Dispatch custom event for timetable page to refresh or re-render
         window.dispatchEvent(new CustomEvent('timetable:peer-op', { detail: msg }));
         break;
       }
-
+      case 'COMMENT_ADDED':
+      case 'COMMENT_RESOLVED': {
+        window.dispatchEvent(new CustomEvent('timetable:comment-event', { detail: msg }));
+        break;
+      }
       default:
         break;
     }
   }
 
+  function applySlotHoldBadge(hold) {
+    if (!hold || !hold.slotKey) return;
+    const parts = String(hold.slotKey).split('_');
+    const selector = parts.length === 2
+      ? `[data-day="${CSS.escape(parts[0])}"][data-period="P${CSS.escape(parts[1].replace(/^P/i, ''))}"], [data-slot-key="${CSS.escape(hold.slotKey)}"]`
+      : `[data-slot-key="${CSS.escape(hold.slotKey)}"]`;
+    document.querySelectorAll(selector).forEach(el => {
+      el.classList.add('presence-held-slot');
+      let pill = el.querySelector('.presence-pill');
+      if (!pill) {
+        pill = document.createElement('span');
+        pill.className = 'presence-pill';
+        el.appendChild(pill);
+      }
+      pill.textContent = (hold.userName || 'Peer').slice(0, 8);
+    });
+  }
+
   function notifySlotFocus(draftId, classId, slotKey) {
     if (activePresenceSocket && activePresenceSocket.readyState === WebSocket.OPEN) {
-      activePresenceSocket.send(JSON.stringify({
-        type: 'USER_EDITING_SLOT',
-        draftId,
-        classId,
-        slotKey
-      }));
+      activePresenceSocket.send(JSON.stringify({ type: 'USER_EDITING_SLOT', draftId, classId, slotKey }));
     }
   }
 
   function notifySlotBlur(draftId, classId, slotKey) {
     if (activePresenceSocket && activePresenceSocket.readyState === WebSocket.OPEN) {
-      activePresenceSocket.send(JSON.stringify({
-        type: 'USER_LEFT_SLOT',
-        draftId,
-        classId,
-        slotKey
-      }));
+      activePresenceSocket.send(JSON.stringify({ type: 'USER_LEFT_SLOT', draftId, classId, slotKey }));
     }
   }
 
-  // Global methods
   window.TimetableShare = {
     open: openShareModal,
+    openShareModal,
     close: closeShareModal,
+    closeShareModal,
     openComments: openSlotComments,
+    openSlotComments,
+    openStaffAllocation: openStaffAssignmentPanel,
+    openStaffAssignmentPanel,
+    openSharedWithMeModal,
+    openSharedWithMeDrawer: openSharedWithMeModal,
     initPresence,
+    setActiveClass,
     notifySlotFocus,
     notifySlotBlur,
-
-    async revokeShare(wsId, shareId) {
-      if (!confirm('Are you sure you want to remove access for this collaborator?')) return;
-      try {
-        const res = await fetch(`/api/timetable/workspaces/${wsId}/shares/${shareId}/revoke`, {
-          method: 'POST',
-          headers: getAuthHeaders()
-        });
-        const data = await res.json();
-        if (data.ok) {
-          if (window.toast) window.toast.success('Access revoked');
-          if (activeModal) await loadCollaborators(wsId, activeModal);
-        }
-      } catch (err) {
-        if (window.toast) window.toast.error(err.message);
-      }
-    },
-
-    async decideRequest(wsId, reqId, decision) {
-      try {
-        const res = await fetch(`/api/timetable/workspaces/${wsId}/access-requests/${reqId}/decide`, {
-          method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ decision })
-        });
-        const data = await res.json();
-        if (data.ok) {
-          if (window.toast) window.toast.success(`Request ${decision}d`);
-          if (activeModal) {
-            await loadAccessRequests(wsId, activeModal);
-            await loadCollaborators(wsId, activeModal);
-          }
-        }
-      } catch (err) {
-        if (window.toast) window.toast.error(err.message);
-      }
-    },
-
-    async resolveComment(wsId, commentId) {
-      try {
-        const res = await fetch(`/api/timetable/workspaces/${wsId}/comments/${commentId}/resolve`, {
-          method: 'PATCH',
-          headers: getAuthHeaders()
-        });
-        const data = await res.json();
-        if (data.ok) {
-          const popover = document.getElementById('tt-comments-popover');
-          if (popover) {
-            const slotKey = popover.querySelector('.font-mono')?.textContent;
-            if (slotKey) await loadSlotComments(wsId, null, slotKey, null, popover);
-          }
-        }
-      } catch (err) {
-        if (window.toast) window.toast.error(err.message);
-      }
-    }
+    renderPresenceBar
   };
 
-})(window);
+})(window, document);

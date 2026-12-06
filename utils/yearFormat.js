@@ -126,9 +126,19 @@ function buildStudentTrackId(regNo, deptDocOrName, batchVal, acadYearVal, allDep
   return reg ? ('TRSTU' + reg.slice(-6)) : ('TRSTU' + Date.now().toString().slice(-6));
 }
 
+function buildTeacherTrackId(rawEmpNo) {
+  const clean = String(rawEmpNo || '').trim().toUpperCase();
+  if (!clean) return 'TR-EMP-' + Date.now();
+  const match = clean.match(/^(?:TR[-_]?)?EMP[-_]?([A-Z0-9]+)$/i);
+  if (match) return `TR-EMP-${match[1]}`;
+  if (clean.startsWith('TR-')) return clean;
+  return `TR-EMP-${clean.replace(/^TR[-_]?/, '')}`;
+}
+
 module.exports = {
   normalizeYearRange,
   isValidYearRange,
   toBatchTrackId,
-  buildStudentTrackId
+  buildStudentTrackId,
+  buildTeacherTrackId
 };

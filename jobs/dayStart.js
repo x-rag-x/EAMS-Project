@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const M = require('../models');
+const { getTimetable } = require('../services/timetableEffective');
 
 const DAY_MAP = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const FULL_DAY_MAP = {
@@ -59,7 +60,7 @@ function extractSlotsForDay(slotsData, dayName) {
 }
 
 /**
- * Bootstrap ClassSessions for a date from SectionTimetables, Overrides, and Calendar.
+ * Bootstrap ClassSessions for a date via getTimetable, Overrides, and Calendar.
  *
  * @param {string} [targetDate] - YYYY-MM-DD IST (defaults to today IST)
  * @returns {Promise<{ created: number, updated: number, skipped: number }>}
@@ -130,19 +131,38 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
     9: { start: '15:45', end: '16:30' }
   };
 
-  const secFilter = {};
-  if (options && options.classIds && Array.isArray(options.classIds) && options.classIds.length > 0) {
-    secFilter.classId = { $in: options.classIds.map(String) };
+  const classFilter = {};
+  if (options && Array.isArray(options.classIds)) {
+    classFilter._id = { $in: options.classIds };
   }
-  const sectionTimetables = M.SectionTimetable ? await M.SectionTimetable.find(secFilter).lean() : [];
+  if (options && Array.isArray(options.deptCodes) && !options.deptCodes.includes('ALL')) {
+    const upperDepts = options.deptCodes.map(d => String(d).trim().toUpperCase()).filter(Boolean);
+    const deptDocs = M.Department && typeof M.Department.find === 'function'
+      ? await M.Department.find({ code: { $in: upperDepts } }).select('_id').lean()
+      : [];
+    const deptIds = (deptDocs || []).map(d => d._id).filter(Boolean);
+    classFilter.$or = [
+      { departmentCode: { $in: upperDepts } },
+      { deptCode: { $in: upperDepts } },
+      ...(deptIds.length ? [{ deptId: { $in: deptIds } }] : [])
+    ];
+  }
+  const candidateClasses = M.Class && typeof M.Class.find === 'function' ? await M.Class.find(classFilter).lean() : [];
   let created = 0;
   let updated = 0;
   let skipped = 0;
 
-  for (const st of sectionTimetables) {
-    if (!st.classId) continue;
-    const classDoc = await M.Class.findById(st.classId).lean();
-    if (!classDoc) continue;
+  for (const classDoc of candidateClasses) {
+    const classId = classDoc._id;
+    const resolved = await getTimetable(classId, dateStr);
+    if (!resolved || !resolved.slots || Object.keys(resolved.slots).length === 0) continue;
+    const st = {
+      classId,
+      className: classDoc.name || resolved.className,
+      slots: resolved.slots,
+      headVersion: resolved.headVersion || 0,
+      headTrackId: resolved.headTrackId || null
+    };
 
     // Check class-level holiday from calendar
     const clsYear = classDoc ? (classDoc.year ? String(classDoc.year).trim().toUpperCase() : '') : '';
@@ -167,7 +187,7 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
       ? await M.Override.find({
           classId: st.classId,
           date: { $gte: startOfDay, $lte: endOfDay },
-          status: { $ne: 'released' }
+          status: { $nin: ['released', 'cancelled'] }
         }).lean()
       : [];
 
@@ -243,6 +263,8 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
         slotKey: `${dayName}_${pNum}`,
         slotHash: `${dayName}_${pNum}_${slot.subjectId || slot.subject || ''}_${teacherTrackId}_${room}`,
         timetableTrackId: (options && options.commitTrackId) || st.timetableTrackId || st.headTrackId || '',
+        timetableVersion: Number(st.headVersion || 1),
+        productionVersionId: st.headTrackId ? `${st.headTrackId}_v${st.headVersion || 1}` : `v${st.headVersion || 1}`,
         roomId: slot.roomId || null,
         timetableDrift: false
       };

@@ -4,34 +4,34 @@ const AlertSchema = new mongoose.Schema({
   alertKey: {
     type: String,
     required: true,
-    unique: true
+    unique: true, maxlength: 64, trim: true
   },
   ruleId: {
     type: String,
     enum: ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12'],
-    required: true
+    required: true, maxlength: 2000, trim: true
   },
   title: {
     type: String,
-    required: true
+    required: true, maxlength: 120, trim: true
   },
   message: {
     type: String,
-    required: true
+    required: true, maxlength: 500, trim: true
   },
   severity: {
     type: String,
     enum: ['critical', 'warning', 'info'],
-    default: 'warning'
+    default: 'warning', maxlength: 64, trim: true
   },
   deptCode: {
     type: String,
     default: null,
-    index: true
+    index: true, maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/
   },
   classId: {
     type: String,
-    default: null
+    default: null, maxlength: 64, trim: true
   },
   sessionId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -40,17 +40,17 @@ const AlertSchema = new mongoose.Schema({
   },
   audience: [{
     type: String,
-    enum: ['teacher', 'hod', 'principal', 'advisor', 'warden', 'ttc']
+    enum: ['teacher', 'hod', 'principal', 'advisor', 'warden', 'ttc'], maxlength: 500, trim: true
   }],
   status: {
     type: String,
     enum: ['active', 'acknowledged', 'snoozed', 'resolved'],
     default: 'active',
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   acknowledgedBy: {
-    trackId: String,
-    name:    String,
+    trackId: { type: String, maxlength: 64, trim: true },
+    name:    { type: String, maxlength: 120, trim: true },
     at:      Date
   },
   snoozedUntil: {

@@ -15,7 +15,7 @@ const TrustEventSchema = new mongoose.Schema({
     trim: true,
     default: function () {
       return 'TE-' + Math.random().toString(36).substring(2, 9).toUpperCase() + Date.now().toString(36).toUpperCase();
-    }
+    }, maxlength: 64
   },
   studentId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -27,7 +27,7 @@ const TrustEventSchema = new mongoose.Schema({
     type: String,
     required: true,
     trim: true,
-    index: true
+    index: true, maxlength: 64
   },
   type: {
     type: String,
@@ -44,7 +44,7 @@ const TrustEventSchema = new mongoose.Schema({
       'DISPUTE_ACCEPTED_CORRECTION',
       'LOCK',
       'UNLOCK'
-    ]
+    ], maxlength: 64, trim: true
   },
   delta: {
     type: Number,
@@ -66,19 +66,19 @@ const TrustEventSchema = new mongoose.Schema({
   refKey: {
     type: String,
     required: true,
-    trim: true
+    trim: true, maxlength: 64
   },
   refs: {
-    sessionTrackId:   { type: String, default: null, trim: true },
-    date:             { type: String, default: null, trim: true },
-    disputeId:        { type: String, default: null, trim: true },
-    caseId:           { type: String, default: null, trim: true },
-    reversesEventId:  { type: String, default: null, trim: true }
+    sessionTrackId:   { type: String, default: null, trim: true, maxlength: 64 },
+    date:             { type: String, default: null, trim: true, maxlength: 64 },
+    disputeId:        { type: String, default: null, trim: true, maxlength: 64 },
+    caseId:           { type: String, default: null, trim: true, maxlength: 64 },
+    reversesEventId:  { type: String, default: null, trim: true, maxlength: 64 }
   },
   reason: {
     type: String,
     default: '',
-    trim: true
+    trim: true, maxlength: 500
   },
   actor: {
     type: mongoose.Schema.Types.Mixed,

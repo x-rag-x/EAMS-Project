@@ -1,486 +1,541 @@
 /**
  * bulk.boot.js
- * Bootloader for Bulk Chat UI: auth initialization, URL routing, stream lifecycle, and event delegation.
+ * Controller for the Bulk imports page: loads capabilities, picks the role and first view,
+ * renders, routes (/bulk, /bulk/chat/<code>, /bulk/window, /bulk/mail, /bulk/new, /bulk/restore),
+ * delegates every click/input/key (no inline handlers), and keeps the open chat live over SSE.
  */
 (function (root) {
   'use strict';
-  root.Bulk = root.Bulk || {};
+  var B = root.Bulk;
+  var store = B.store;
+  var S = store.S;
+  var api = B.api;
+  var util = B.util;
+  var esc = util.esc;
 
-  var util = root.Bulk.util;
-  var config = root.Bulk.config;
-  var api = root.Bulk.api;
-  var store = root.Bulk.store;
+  // ── action registry (defined in bulk.store.js) ──
+  var actions = B.actions;
 
-  var currentStreamAbort = null;
+  // ── toast ──
+  var toastTimer = null;
+  B.toast = function (msg) {
+    var t = document.getElementById('toast');
+    if (!t || !msg) return;
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 4500);
+  };
 
-  function updateHeader(batch) {
-    var titleEl = document.getElementById('chat-header-title');
-    var trackEl = document.getElementById('chat-header-trackid');
-    var stepperEl = document.getElementById('chat-header-stepper');
-    var drawerBtn = document.getElementById('btn-header-drawer');
-
-    if (!batch) {
-      if (titleEl) titleEl.textContent = 'Bulk Operations';
-      if (trackEl) trackEl.style.display = 'none';
-      if (stepperEl) stepperEl.innerHTML = '';
-      if (drawerBtn) drawerBtn.style.display = 'none';
-      return;
-    }
-
-    var isVerifiable = (batch.type === 'student' || batch.type === 'teacher') &&
-      ['sudo_initial_approved', 'verifying', 'verified_all'].includes(batch.status);
-    if (drawerBtn) {
-      drawerBtn.style.display = isVerifiable ? 'inline-flex' : 'none';
-    }
-
-    var typeMeta = config.TYPES[batch.type] || { label: batch.type, icon: 'upload' };
-    if (titleEl) titleEl.textContent = batch.title || (typeMeta.label + ' Import');
-    if (trackEl) {
-      trackEl.style.display = 'inline-block';
-      trackEl.textContent = batch.batchTrackId || batch.trackId || ('ID: ' + String(batch._id).slice(-6));
-    }
-
-    if (stepperEl) {
-      var currentStep = config.getStepForStatus(batch.status, batch.type);
-      var isSimpleType = batch.type === 'dept' || batch.type === 'class' || batch.type === 'subject';
-      var steps = config.STEPS;
-
-      var html = '';
-      for (var s = 0; s < steps.length; s++) {
-        var st = steps[s];
-        // Skip verification step for dept/class/subject
-        if (isSimpleType && st.num === 3) continue;
-
-        var isActive = st.num === currentStep;
-        var isDone = st.num < currentStep;
-        var cls = isActive ? 'active' : (isDone ? 'completed' : '');
-
-        html += '<div class="step-item ' + cls + '">' +
-          '<div class="step-num">' + (isDone ? '✓' : st.num) + '</div>' +
-          '<span>' + util.esc(st.label) + '</span>' +
-        '</div>';
-
-        if (s < steps.length - 1 && !(isSimpleType && s === 2)) {
-          html += '<span class="step-sep">/</span>';
-        }
-      }
-      stepperEl.innerHTML = html;
-    }
-  }
-
-  var currentStreamAbort = null;
-  var isCreatingBatch = false;
-
-  function openChat(batchId, skipHistoryPush) {
-    if (currentStreamAbort) {
-      try { currentStreamAbort.abort(); } catch (e) {}
-      currentStreamAbort = null;
-    }
-
-    if (!batchId) {
-      store.setState({ activeId: null, batch: null, messages: [], progress: null, activeTab: 'chat' });
-      updateHeader(null);
-      if (!skipHistoryPush && window.history.pushState) {
-        window.history.pushState({}, '', window.location.pathname);
-      }
-      return;
-    }
-
-    var abortController = new AbortController();
-    currentStreamAbort = abortController;
-
-    store.setState({
-      activeId: batchId,
-      activeTab: 'chat',
-      batch: null,
-      messages: [],
-      progress: null,
-      drawerOpen: false
-    });
-
-    if (!skipHistoryPush && window.history.pushState) {
-      window.history.pushState({}, '', '?chat=' + encodeURIComponent(batchId));
-    }
-
-    // Load batch details and messages in parallel with cancellation signal
-    Promise.all([
-      api.getBatch(batchId, { signal: abortController.signal }),
-      api.getMessages(batchId, null, { signal: abortController.signal })
-    ]).then(function (results) {
-      if (abortController.signal.aborted) return;
-
-      var batchData = results[0] && results[0].data && results[0].data.batch ? results[0].data.batch : (results[0] ? results[0].batch : null);
-      var msgsData = results[1] && results[1].data && results[1].data.messages ? results[1].data.messages : (results[1] && results[1].messages ? results[1].messages : []);
-
-      if (!batchData) {
-        throw new Error('Batch data could not be loaded');
-      }
-
-      store.setState({
-        batch: batchData,
-        messages: msgsData,
-        progress: batchData.progress || null
-      });
-
-      updateHeader(batchData);
-
-      // Paginate remaining messages if batch has more messages than initial page
-      var maxSeq = msgsData.length > 0 ? (msgsData[msgsData.length - 1].seq || 0) : 0;
-      if (batchData.messageSeq && batchData.messageSeq > maxSeq) {
-        (function fetchNext(seq) {
-          api.getMessages(batchId, seq, { signal: abortController.signal }).then(function (nextRes) {
-            if (abortController.signal.aborted) return;
-            var more = nextRes && nextRes.messages ? nextRes.messages : (nextRes && nextRes.data && nextRes.data.messages ? nextRes.data.messages : []);
-            if (more && more.length) {
-              var current = (store.getState().messages || []).slice();
-              more.forEach(function (m) {
-                var exists = current.some(function (c) {
-                  return (c._id && m._id && c._id === m._id) || (c.seq !== undefined && m.seq !== undefined && c.seq === m.seq);
-                });
-                if (!exists) current.push(m);
-              });
-              store.setState({ messages: current });
-              var newMax = more[more.length - 1].seq || 0;
-              if (batchData.messageSeq > newMax && more.length >= 100) {
-                fetchNext(newMax);
-              }
-            }
-          }).catch(function () {});
-        })(maxSeq);
-      }
-
-      // Mark seen
-      if (batchData.messageSeq) {
-        api.markSeen(batchId, batchData.messageSeq).catch(function () {});
-      }
-
-      // Stream events for all non-terminal states (F-16)
-      var terminalStates = ['committed', 'rejected', 'cancelled'];
-      if (!terminalStates.includes(batchData.status)) {
-        api.stream(batchId, function (event) {
-          var st = store.getState();
-          if (event.type === 'progress') {
-            store.setState({ progress: event.data });
-          } else if (event.type === 'message') {
-            var newMsgs = (st.messages || []).slice();
-            var exists = newMsgs.some(function (m) {
-              return (m._id && event.data._id && m._id === event.data._id) ||
-                     (m.seq !== undefined && event.data.seq !== undefined && m.seq === event.data.seq);
-            });
-            if (!exists) {
-              newMsgs.push(event.data);
-              store.setState({ messages: newMsgs });
-            }
-            // If the message brings a newer sequence number, refresh batch
-            if (event.data && event.data.seq && (!st.batch || event.data.seq > (st.batch.messageSeq || 0))) {
-              api.getBatch(batchId).then(function (res) {
-                if (abortController.signal.aborted) return;
-                var freshBatch = res && res.data && res.data.batch ? res.data.batch : (res ? res.batch : null);
-                if (freshBatch) {
-                  store.setState({
-                    batch: freshBatch,
-                    progress: freshBatch.progress || null
-                  });
-                  updateHeader(freshBatch);
-                }
-              }).catch(function () {});
-            }
-          } else if (event.type === 'status') {
-            // F-15: Refetch the complete batch from server so counts, eligibleRows, and roadmap reflect state change
-            api.getBatch(batchId).then(function (res) {
-              if (abortController.signal.aborted) return;
-              var freshBatch = res && res.data && res.data.batch ? res.data.batch : (res ? res.batch : null);
-              if (freshBatch) {
-                store.setState({
-                  batch: freshBatch,
-                  progress: freshBatch.progress || null
-                });
-                updateHeader(freshBatch);
-              }
-            }).catch(function () {
-              if (st.batch) {
-                var patched = Object.assign({}, st.batch, { status: event.data.status, step: event.data.step });
-                store.setState({ batch: patched });
-                updateHeader(patched);
-              }
-            });
-          } else if (event.type === 'row') {
-            if (st.batch && st.batch.eligibleRows) {
-              var updatedRows = st.batch.eligibleRows.map(function (r) {
-                if (r.rowNumber === event.data.rowNumber) {
-                  return Object.assign({}, r, { isVerified: event.data.isVerified });
-                }
-                return r;
-              });
-              store.setState({ batch: Object.assign({}, st.batch, { eligibleRows: updatedRows }) });
-            }
-          } else if (event.type === 'snapshot') {
-            if (event.data) {
-              var curBatch = store.getState().batch;
-              var curMsgs = store.getState().messages || [];
-              var maxKnownSeq = curMsgs.length > 0 ? (curMsgs[curMsgs.length - 1].seq || 0) : 0;
-              if (event.data.lastSeq && event.data.lastSeq > maxKnownSeq) {
-                api.getMessages(batchId, maxKnownSeq, { signal: abortController.signal }).then(function (res) {
-                  if (abortController.signal.aborted) return;
-                  var newMsgs = res && res.messages ? res.messages : (res && res.data && res.data.messages ? res.data.messages : []);
-                  if (newMsgs && newMsgs.length) {
-                    var merged = (store.getState().messages || []).slice();
-                    newMsgs.forEach(function (m) {
-                      var exists = merged.some(function (c) {
-                        return (c._id && m._id && c._id === m._id) || (c.seq !== undefined && m.seq !== undefined && c.seq === m.seq);
-                      });
-                      if (!exists) merged.push(m);
-                    });
-                    store.setState({ messages: merged });
-                  }
-                }).catch(function () {});
-              }
-              if (event.data.status && curBatch && event.data.status !== curBatch.status) {
-                api.getBatch(batchId).then(function (res) {
-                  if (abortController.signal.aborted) return;
-                  var fresh = res && res.data && res.data.batch ? res.data.batch : (res ? res.batch : null);
-                  if (fresh) {
-                    store.setState({ batch: fresh, progress: fresh.progress || null });
-                    updateHeader(fresh);
-                  }
-                }).catch(function () {});
-              }
-            }
-          }
-        }, abortController.signal);
-      }
-    }).catch(function (err) {
-      if (abortController.signal.aborted) return;
-      if (typeof root.showToast === 'function') root.showToast('Failed to open chat: ' + err.message, 'warn');
-    });
-  }
-
-  function startNewImport(type) {
-    if (isCreatingBatch) return;
-    isCreatingBatch = true;
-
-    var btn = document.querySelector('[data-action="pick-type"][data-type="' + type + '"]');
-    if (btn) {
-      btn.classList.add('loading');
-      btn.style.opacity = '0.6';
-      btn.style.pointerEvents = 'none';
-    }
-
-    var typeMeta = config.TYPES[type] || { label: type };
-    var title = typeMeta.label + ' Import - ' + new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-    api.createBatch(type, title).then(function (res) {
-      var batch = res && res.data && res.data.batch ? res.data.batch : (res && res.batch ? res.batch : null);
-      if (batch && batch._id) {
-        root.Bulk.sidebar.refresh().then(function () {
-          openChat(batch._id);
-        });
-      }
-    }).catch(function (err) {
-      if (typeof root.showToast === 'function') root.showToast('Could not start import: ' + err.message, 'warn');
-    }).finally(function () {
-      isCreatingBatch = false;
-      if (btn) {
-        btn.classList.remove('loading');
-        btn.style.opacity = '';
-        btn.style.pointerEvents = '';
-      }
-    });
-  }
-
-  function archiveChat(batchId) {
-    var state = store.getState();
-    var chat = (state.chats || []).find(function (c) { return c._id === batchId; });
-    var currentlyArchived = chat && chat.isArchived;
-
-    api.archiveBatch(batchId, !currentlyArchived).then(function () {
-      if (typeof root.showToast === 'function') root.showToast(currentlyArchived ? 'Chat restored from archive' : 'Chat archived');
-      root.Bulk.sidebar.refresh().then(function () {
-        if (state.activeId === batchId) {
-          openChat(null);
-        }
-      });
-    }).catch(function (err) {
-      if (typeof root.showToast === 'function') root.showToast('Failed to archive: ' + err.message, 'warn');
-    });
-  }
-
-  function switchTab(tab) {
-    store.setState({ activeTab: tab });
-    var chatMain = document.getElementById('chat-main-container');
-    var restoreMain = document.getElementById('restore-main-container');
-    var wzRestoreTab = document.getElementById('wz-tab-restore');
-
-    if (tab === 'restore') {
-      if (chatMain) chatMain.style.display = 'none';
-      if (restoreMain) restoreMain.style.display = 'block';
-      if (wzRestoreTab) wzRestoreTab.classList.add('act');
+  // ── busy buttons: disabled + spinner while the request runs; server error shown inline ──
+  function showError(el, err) {
+    var msg = (err && err.message) || 'Something went wrong. Please try again.';
+    var box = el && el.closest ? el.closest('.card, .sect, .dlg, .pane, .dock, .home, .page-in, .catch') : null;
+    var line = box ? box.querySelector('.errline') : null;
+    if (line) {
+      line.textContent = msg;
+      line.hidden = false;
     } else {
-      if (chatMain) chatMain.style.display = 'flex';
-      if (restoreMain) restoreMain.style.display = 'none';
-      if (wzRestoreTab) wzRestoreTab.classList.remove('act');
+      B.toast(msg);
     }
   }
+  B.showError = showError;
 
-  function toggleBulkSidebar() {
-    var sb = document.querySelector('.chat-sidebar');
-    var overlay = document.getElementById('sb-overlay');
-    if (!sb) return;
-    var isOpen = sb.classList.toggle('mobile-open');
-    if (overlay) overlay.classList.toggle('visible', isOpen);
-  }
-
-  function goBack() {
-    var user = store.getState().user;
-    var isAdm = typeof root.isAdminUser === 'function' ? root.isAdminUser(user) : (user && (['admin', 'sudo'].includes(user.role) || Boolean(user.isAdmin)));
-    if (user && (user.role === 'teacher' || isAdm)) {
-      window.location.href = 'selector.html';
-    } else {
-      window.location.href = 'admin.html';
+  B.busy = function (el, fn) {
+    if (el && el.getAttribute && el.getAttribute('aria-busy') === 'true') return Promise.resolve();
+    var old = null;
+    if (el && el.setAttribute) {
+      el.setAttribute('aria-busy', 'true');
+      el.disabled = true;
+      old = el.innerHTML;
+      el.insertAdjacentHTML('afterbegin', '<span class="spin" aria-hidden="true"></span>');
+      var box = el.closest ? el.closest('.card, .sect, .dlg, .pane, .dock, .home, .page-in, .catch') : null;
+      var line = box ? box.querySelector('.errline') : null;
+      if (line) line.hidden = true;
     }
-  }
-
-  function loadLookups() {
-    return Promise.all([
-      api.request('GET', '/api/depts').catch(function () { return []; }),
-      api.request('GET', '/api/classes').catch(function () { return []; }),
-      api.request('GET', '/api/subjects').catch(function () { return []; }),
-      api.request('GET', '/api/year/batches').catch(function () { return []; }),
-      api.request('GET', '/api/year').catch(function () { return []; })
-    ]).then(function (res) {
-      var cache = {
-        depts: Array.isArray(res[0]) ? res[0] : (res[0].data || []),
-        classes: Array.isArray(res[1]) ? res[1] : (res[1].data || []),
-        subjects: Array.isArray(res[2]) ? res[2] : (res[2].data || []),
-        batches: Array.isArray(res[3]) ? res[3] : (res[3].data || []),
-        years: Array.isArray(res[4]) ? res[4] : (res[4].data || [])
-      };
-      store.setState({ cache: cache });
-    });
-  }
-
-  function initApp() {
-    var user = typeof root.getUser === 'function' ? root.getUser() : null;
-    if (!user) {
-      console.warn('No authenticated user session found.');
-      return;
-    }
-
-    // Check feature flag for bulkChatUi
-    fetch('/api/settings/public')
-      .then(function (r) { return r.json(); })
-      .then(function (pub) {
-        if (pub && pub.pages && pub.pages.bulkChatUi === false) {
-          window.location.replace('bulk-legacy.html' + window.location.search);
-        }
-      })
-      .catch(function () {});
-
-    var isSudo = typeof root.isSudoAdmin === 'function' ? root.isSudoAdmin(user) : (user && (user.role === 'sudo' || (user.role === 'admin' && user.adminFlag !== 'subadmin')));
-    var isAdm = typeof root.isAdminUser === 'function' ? root.isAdminUser(user) : (user && (['admin', 'sudo'].includes(user.role) || Boolean(user.isAdmin)));
-
-    store.setState({ user: user });
-
-    // Populate sidebar user block
-    var nameEl = document.getElementById('chat-sb-user-name');
-    var roleEl = document.getElementById('chat-sb-user-role');
-    var avEl = document.getElementById('chat-sb-avatar');
-    var restoreBtn = document.getElementById('btn-nav-restore');
-
-    if (nameEl) nameEl.textContent = user.name || user.username || 'User';
-    if (roleEl) roleEl.textContent = isSudo ? 'Sudo Administrator' : (isAdm ? 'Administrator' : 'Faculty Member');
-    if (avEl) avEl.textContent = (user.name || user.username || 'A').charAt(0).toUpperCase();
-    if (restoreBtn) restoreBtn.style.display = isSudo ? 'flex' : 'none';
-
-    // Sub modules initialization
-    root.Bulk.sidebar.init();
-    root.Bulk.transcript.init();
-    root.Bulk.drawer.init();
-    root.Bulk.initVerifyModal();
-
-    // Fetch capabilities & schema in parallel
-    Promise.all([
-      api.getCapabilities().catch(function () { return { types: {} }; }),
-      api.getSchema().catch(function () { return {}; }),
-      loadLookups()
-    ]).then(function (results) {
-      var caps = results[0] && results[0].data ? results[0].data : results[0];
-      var rawSchema = results[1] || {};
-      var schema = (rawSchema.data && rawSchema.data.schemas) ? rawSchema.data.schemas : (rawSchema.schemas || rawSchema.data || rawSchema);
-      store.setState({ caps: caps, schema: schema });
-
-      // Refresh sidebar list
-      return root.Bulk.sidebar.refresh();
+    return Promise.resolve().then(fn).catch(function (err) {
+      showError(el, err);
     }).then(function () {
-      // Route based on URL query
-      var params = new URLSearchParams(window.location.search);
-      var chatId = params.get('chat');
-      var tab = params.get('tab') || params.get('page');
-
-      if (tab === 'restore' && isSudo) {
-        switchTab('restore');
-      } else if (chatId) {
-        openChat(chatId, true);
-      } else {
-        openChat(null, true);
+      if (el && el.isConnected) {
+        el.removeAttribute('aria-busy');
+        el.disabled = false;
+        if (old !== null) el.innerHTML = old;
       }
     });
+  };
 
-    // Browser navigation back/forward support
-    window.addEventListener('popstate', function () {
-      var params = new URLSearchParams(window.location.search);
-      var chatId = params.get('chat');
-      var tab = params.get('tab');
-      if (tab === 'restore') {
-        switchTab('restore');
-      } else {
-        switchTab('chat');
-        openChat(chatId, true);
-      }
-    });
+  // ── rendering ──
+  function captureFocus() {
+    var a = document.activeElement;
+    if (!a || !a.id || !document.getElementById('bulk-app').contains(a)) return null;
+    var k = { id: a.id };
+    try { k.s = a.selectionStart; k.e = a.selectionEnd; } catch (_) {}
+    return k;
+  }
+  function restoreFocus(k) {
+    if (!k) return;
+    var el = document.getElementById(k.id);
+    if (!el || el === document.activeElement) return;
+    el.focus({ preventScroll: true });
+    try { if (k.s !== undefined && k.s !== null) el.setSelectionRange(k.s, k.e); } catch (_) {}
+  }
+  var SCROLLERS = ['.scroll', '.plist', '.list', '.ctree', '.page', '.ed', '.chl'];
+  function captureScrolls() {
+    var out = {};
+    SCROLLERS.forEach(function (sel) { var el = document.querySelector('#bulk-app ' + sel); if (el) out[sel] = el.scrollTop; });
+    return out;
+  }
+  function restoreScrolls(s) {
+    Object.keys(s).forEach(function (sel) { var el = document.querySelector('#bulk-app ' + sel); if (el) el.scrollTop = s[sel]; });
+  }
+  function applyWidths() {
+    document.querySelectorAll('#bulk-app [data-w]').forEach(function (el) { el.style.width = el.getAttribute('data-w'); });
+  }
 
-    // Global event delegation
-    document.addEventListener('click', function (e) {
-      var actionEl = e.target.closest('[data-action]');
-      if (!actionEl) return;
-      var action = actionEl.getAttribute('data-action');
+  function renderMain() {
+    var reopen = S.sbOff ? '<button class="ib reopen" type="button" aria-label="Show sidebar" data-act="sb-show">' + B.ic('sidebar') + '</button>' : '';
+    switch (S.view) {
+      case 'loading': return '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Loading Bulk imports…</div>';
+      case 'noaccess': return reopen + '<div class="noacc">' + B.ic('lock', 'l') + '<b>You don’t have access to Bulk imports.</b><span>Class advisors get access when the Sudo Admin turns it on for their department. Staff see an import once someone shares it with them.</span></div>';
+      case 'home': return reopen + B.home.render(S);
+      case 'new': return reopen + B.home.renderNew(S);
+      case 'conv': return reopen + B.transcript.render(S);
+      case 'window': return reopen + B.windowPage.render(S);
+      case 'mail': return reopen + B.mailq.render(S);
+      case 'restore': return reopen + B.restore.render(S);
+      default: return reopen;
+    }
+  }
 
-      if (action === 'new-import') {
-        openChat(null);
-      } else if (action === 'select-chat') {
-        var id = actionEl.getAttribute('data-chat-id');
-        if (id) openChat(id);
-      } else if (action === 'archive-chat') {
-        e.stopPropagation();
-        var archId = actionEl.getAttribute('data-chat-id');
-        if (archId) archiveChat(archId);
-      } else if (action === 'open-drawer') {
-        store.setState({ drawerOpen: true });
-      } else if (action === 'go-back') {
-        goBack();
-      } else if (action === 'open-tab-restore') {
-        switchTab('restore');
-      } else if (action === 'open-tab-chat') {
-        switchTab('chat');
+  function nodeKeyOf(n) {
+    return n && n.nodeType === 1 ? (n.getAttribute('data-key') || n.id || undefined) : undefined;
+  }
+
+  function morph(el, html) {
+    if (!el) return;
+    if (typeof root.morphdom !== 'function') { el.innerHTML = html; return; }
+    var next = el.cloneNode(false);
+    next.innerHTML = html;
+    root.morphdom(el, next, {
+      getNodeKey: nodeKeyOf,
+      onBeforeElUpdated: function (from, to) {
+        if (from.hasAttribute && from.hasAttribute('data-w') && to.hasAttribute && to.hasAttribute('data-w')) {
+          to.style.width = from.style.width;
+        }
+        if (from === document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(from.tagName) &&
+          from.disabled === to.disabled && nodeKeyOf(from) === nodeKeyOf(to)) {
+          return false;
+        }
+        return true;
       }
     });
   }
 
-  root.Bulk.openChat = openChat;
-  root.Bulk.startNewImport = startNewImport;
-  root.Bulk.archiveChat = archiveChat;
-  root.Bulk.switchTab = switchTab;
-  root.Bulk.toggleBulkSidebar = toggleBulkSidebar;
-  root.Bulk.goBack = goBack;
+  B.render = function () {
+    var app = document.getElementById('bulk-app');
+    if (!app) return;
+    var keep = captureFocus();
+    var scrolls = captureScrolls();
+    app.classList.toggle('sb-off', Boolean(S.sbOff));
+    morph(document.getElementById('sb-dyn'), S.view === 'loading' ? '' : B.sidebar.render(S));
+    morph(document.getElementById('bulk-main'), renderMain());
+    morph(document.getElementById('share-dialog'), (S.shareOpen && S.chat && S.chat.batch) ? B.share.render(S) : '');
+    morph(document.getElementById('rows-dialog'), (S.pane.open && S.chat && S.chat.batch) ? B.pane.render(S) : '');
+    applyWidths();
+    restoreScrolls(scrolls);
+    restoreFocus(keep);
+    if (B.afterRender) B.afterRender();
+  };
 
-  // Global functions for inline HTML compatibility
-  root.toggleBulkSidebar = toggleBulkSidebar;
-  root.goBack = goBack;
-
-  // Boot on DOM ready
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initApp);
-  } else {
-    initApp();
+  // ── data ──
+  function loadBatches() {
+    return api.getBatches({ limit: 100 }).then(function (res) {
+      S.batches = res.batches || [];
+      S.batchesLoaded = true;
+      store.render();
+    }).catch(function (err) {
+      S.batchesLoaded = true;
+      S.batchesError = err.message;
+      store.render();
+    });
   }
+  B.loadBatches = loadBatches;
+
+  function loadCaps() {
+    return api.getCapabilities().then(function (caps) {
+      S.caps = caps;
+      S.role = caps.role || null;
+      S.mailEnabled = caps.mailEnabled !== false;
+      S.window = caps.window || null;
+      return caps;
+    });
+  }
+  B.loadCaps = loadCaps;
+
+  // ── one chat ──
+  var stopStream = null;
+  var rowsTimer = null;
+
+  function activeRowCount(rows) {
+    return (rows || []).filter(function (r) { return !r.returned; }).length;
+  }
+
+  function loadRows() {
+    var c = S.chat;
+    if (!c) return Promise.resolve();
+    var id = c.id;
+    return api.getRows(id, { limit: 1000 }).then(function (res) {
+      if (!S.chat || S.chat.id !== id) return;
+      S.chat.rows = res.rows || [];
+      S.chat.counts = res.counts || null;
+      store.render();
+    }).catch(function () {});
+  }
+  B.loadRows = loadRows;
+
+  function loadChanges() {
+    var c = S.chat;
+    if (!c) return Promise.resolve();
+    var id = c.id;
+    return api.getChanges(id).then(function (res) {
+      if (!S.chat || S.chat.id !== id) return;
+      S.chat.changes = { newRows: res.newRows || [], edits: res.edits || [], skipped: res.skipped || [], returned: res.returned || [] };
+      store.render();
+    }).catch(function () {});
+  }
+
+  function needsRows(b) {
+    return ['pending_sudo_initial', 'sudo_initial_approved', 'verifying', 'verified_all', 'pending_final_approval', 'committing', 'committed'].indexOf(b.status) >= 0;
+  }
+  function needsChanges(b) {
+    return ['verified_all', 'pending_final_approval', 'committing', 'committed'].indexOf(b.status) >= 0;
+  }
+
+  function refreshBatch() {
+    var c = S.chat;
+    if (!c) return Promise.resolve();
+    var id = c.id;
+    return api.getBatch(id).then(function (res) {
+      if (!S.chat || S.chat.id !== id) return;
+      var before = S.chat.batch ? S.chat.batch.status : null;
+      S.chat.batch = res.batch;
+      store.render();
+      if (needsRows(res.batch)) loadRows();
+      if (needsChanges(res.batch) && (before !== res.batch.status || !S.chat.changes)) loadChanges();
+      if (before && before !== res.batch.status) loadBatches();
+    }).catch(function (err) {
+      if (S.chat && S.chat.id === id) { S.chat.error = err.message; store.render(); }
+    });
+  }
+  B.refreshBatch = refreshBatch;
+
+  function markSeen() {
+    var c = S.chat;
+    if (!c || !c.lastSeq) return;
+    api.seen(c.id, c.lastSeq).catch(function () {});
+    var item = S.batches.find(function (x) { return String(x._id) === String(c.id); });
+    if (item) item.hasUnread = false;
+  }
+
+  function appendMessages(list) {
+    var c = S.chat;
+    if (!c) return;
+    var seen = {};
+    c.messages.forEach(function (m) { seen[m.seq] = true; });
+    (list || []).forEach(function (m) {
+      if (m && !seen[m.seq]) { c.messages.push(m); seen[m.seq] = true; }
+    });
+    c.messages.sort(function (a, b) { return a.seq - b.seq; });
+    c.lastSeq = c.messages.length ? c.messages[c.messages.length - 1].seq : c.lastSeq;
+  }
+
+  function onStreamEvent(ev) {
+    var c = S.chat;
+    if (!c || !ev) return;
+    var d = ev.data || {};
+    if (ev.type === 'message' && d && d.seq) {
+      appendMessages([d]);
+      markSeen();
+      store.render();
+      if (d.kind === 'event' || d.kind === 'card') refreshBatch();
+    } else if (ev.type === 'status') {
+      refreshBatch();
+    } else if (ev.type === 'progress' && c.batch) {
+      c.batch.progress = Object.assign({}, c.batch.progress || {}, d);
+      store.render();
+    } else if (ev.type === 'row') {
+      clearTimeout(rowsTimer);
+      rowsTimer = setTimeout(function () { refreshBatch(); }, 400);
+    } else if (ev.type === 'share' && c.batch) {
+      c.batch.shares = d.shares || c.batch.shares;
+      c.batch.assignments = d.assignments || c.batch.assignments;
+      store.render();
+      loadRows();
+    } else if (ev.type === 'mail') {
+      refreshBatch();
+    } else if (ev.type === 'snapshot' && d.lastSeq && d.lastSeq > (c.lastSeq || 0)) {
+      api.getMessages(c.id, c.lastSeq).then(function (res) { appendMessages(res.messages); markSeen(); store.render(); }).catch(function () {});
+    }
+  }
+
+  function openChat(id, opts) {
+    opts = opts || {};
+    if (!id) return;
+    if (stopStream) { try { stopStream(); } catch (_) {} stopStream = null; }
+    store.resetChatUi();
+    S.view = 'conv';
+    S.activeChatId = String(id);
+    S.chat = { id: String(id), batch: null, messages: [], lastSeq: 0, rows: null, counts: null, changes: null, catchup: null, loading: true, error: null };
+    store.render();
+    if (!opts.noRoute) routeChat(id, opts.replace);
+
+    // Catch-up must be read before the chat is marked seen.
+    Promise.all([api.getBatch(id), api.getMessages(id, 0), api.catchup(id).catch(function () { return null; })]).then(function (r) {
+      if (!S.chat || S.chat.id !== String(id)) return;
+      S.chat.batch = r[0].batch;
+      S.chat.loading = false;
+      appendMessages(r[1].messages || []);
+      S.chat.lastSeq = Math.max(S.chat.lastSeq || 0, r[1].lastSeq || 0);
+      S.chat.catchup = r[2] && r[2].items && r[2].items.length ? r[2] : null;
+      store.render();
+      markSeen();
+      if (needsRows(S.chat.batch)) loadRows();
+      if (needsChanges(S.chat.batch)) loadChanges();
+      var ctrl = new AbortController();
+      api.stream(id, onStreamEvent, ctrl.signal);
+      stopStream = function () { ctrl.abort(); };
+      if (opts.pane) B.pane.open(opts.pane);
+    }).catch(function (err) {
+      if (!S.chat || S.chat.id !== String(id)) return;
+      S.chat.loading = false;
+      S.chat.error = err.message || 'This import could not be opened.';
+      store.render();
+    });
+  }
+  B.openChat = openChat;
+
+  function leaveChat() {
+    if (stopStream) { try { stopStream(); } catch (_) {} stopStream = null; }
+    S.chat = null;
+    S.activeChatId = null;
+    store.resetChatUi();
+  }
+
+  // ── views ──
+  function show(view, opts) {
+    opts = opts || {};
+    if (view !== 'conv') leaveChat();
+    S.view = view;
+    store.render();
+    if (view === 'home' && S.role === 'sudo') B.home.loadOverview();
+    if (view === 'window') B.windowPage.load();
+    if (view === 'mail') B.mailq.load();
+    if (view === 'restore') B.restore.load();
+    if (!opts.noRoute) routeTab(view);
+  }
+  B.show = show;
+
+  // ── addresses (URL plan): /bulk, /bulk/chat/<code>, /bulk/window, /bulk/mail, /bulk/new, /bulk/restore ──
+  var TAB_OF = { home: 'chat', window: 'window', mail: 'mail', new: 'new', restore: 'restore' };
+  function routeTab(view) {
+    var R = root.MusterRouter;
+    if (!R || !R.now()) return;
+    R.go({ tab: TAB_OF[view] || 'chat' }, { push: true });
+  }
+  function routeChat(batchId, replace) {
+    var R = root.MusterRouter;
+    if (!R || !R.now()) return;
+    var how = replace ? { replace: true } : { push: true };
+    root.apiCall('POST', '/links', { kind: 'chat', ref: String(batchId) }).then(function (res) {
+      var code = res && res.data && res.data.code;
+      if (code) R.go({ tab: 'chat', record: code }, how);
+    }).catch(function () { /* the chat stays open; only its address is missing */ });
+  }
+
+  function firstView() {
+    if (!S.role) return 'noaccess';
+    return 'home';
+  }
+
+  function showTabFromAddress(tab, sub, p) {
+    if (tab === 'restore') { show('restore', { noRoute: true }); return; }
+    if (tab === 'window' && S.role === 'sudo') { show('window', { noRoute: true }); return; }
+    if (tab === 'mail' && S.role === 'sudo') { show('mail', { noRoute: true }); return; }
+    if (tab === 'new' && (S.role === 'sudo' || S.role === 'admin')) { show('new', { noRoute: true }); return; }
+    if (p && p.record) {
+      root.apiCall('GET', '/links/' + encodeURIComponent(p.record)).then(function (res) {
+        var link = res && res.data;
+        if (link && link.kind === 'chat') openChat(link.ref, { noRoute: true });
+        else { B.toast('That import is not available.'); show(firstView(), { noRoute: true }); }
+      }).catch(function () { B.toast('That import is not available.'); show(firstView(), { noRoute: true }); });
+      return;
+    }
+    if (p && p.query && p.query.chat) { openChat(p.query.chat, { replace: true }); return; }
+    show(firstView(), { noRoute: true });
+  }
+
+  // ── delegated events ──
+  function dispatch(attr, ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest('[' + attr + ']') : null;
+    if (!el || !document.getElementById('bulk-app').contains(el)) return false;
+    var name = el.getAttribute(attr);
+    var fn = actions[name];
+    if (!fn) return false;
+    if (el.tagName === 'A' && attr === 'data-act') ev.preventDefault();
+    fn(el, ev);
+    return true;
+  }
+
+  function wireEvents() {
+    var app = document.getElementById('bulk-app');
+    app.addEventListener('click', function (ev) { dispatch('data-act', ev); });
+    app.addEventListener('input', function (ev) { dispatch('data-in', ev); });
+    app.addEventListener('change', function (ev) { dispatch('data-ch', ev); });
+    document.addEventListener('keydown', function (ev) {
+      var t = ev.target;
+      if (ev.key === 'Escape') {
+        if (S.shareOpen) { store.set({ shareOpen: false }); ev.preventDefault(); return; }
+        if (S.pane.open) { B.pane.close(); ev.preventDefault(); return; }
+      }
+      if (ev.key === 'Enter' && !ev.shiftKey && t) {
+        if (t.id === 'composer-input') { ev.preventDefault(); actions['send'](document.getElementById('composer-send'), ev); return; }
+        if (t.id === 'share-q') { ev.preventDefault(); return; }
+        // Row editor: Enter means "Approve & next"
+        if (t.closest && t.closest('.pane .ed') && t.tagName !== 'TEXTAREA' && t.tagName !== 'BUTTON' && t.tagName !== 'SELECT') {
+          ev.preventDefault();
+          var btn = document.getElementById('pane-approve');
+          if (btn && !btn.disabled) actions['pane-approve'](btn, ev);
+          return;
+        }
+        // role="button" rows
+        if (t.getAttribute && t.getAttribute('role') === 'button' && t.hasAttribute('data-act')) { ev.preventDefault(); dispatch('data-act', ev); }
+      }
+      if (ev.key === ' ' && t && t.getAttribute && t.getAttribute('role') === 'button' && t.hasAttribute('data-act')) { ev.preventDefault(); dispatch('data-act', ev); }
+    });
+    document.getElementById('share-dialog').addEventListener('click', function (ev) {
+      if (ev.target && ev.target.classList && ev.target.classList.contains('modal')) store.set({ shareOpen: false });
+    });
+    var rowsDlg = document.getElementById('rows-dialog');
+    if (rowsDlg) {
+      rowsDlg.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.classList && ev.target.classList.contains('modal')) B.pane.close();
+      });
+    }
+    // The dialog lives outside #bulk-app's main, but inside it in the DOM: events already bubble to app.
+    document.getElementById('bulk-file').addEventListener('change', function (ev) {
+      var f = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (f) store.setUi({ attached: f });
+    });
+
+    function hasDragFiles(ev) {
+      var dt = ev.dataTransfer;
+      return Boolean(dt && dt.types && Array.prototype.indexOf.call(dt.types, 'Files') >= 0);
+    }
+    function dropZoneOf(ev) {
+      var t = ev.target;
+      if (!t || !t.closest) return null;
+      var zone = t.closest('.dock') || t.closest('.comp');
+      if (!zone) return null;
+      var comp = zone.classList.contains('comp') ? zone : zone.querySelector('.comp');
+      return comp ? { zone: zone, comp: comp } : null;
+    }
+    function clearDropHighlight() {
+      app.querySelectorAll('.comp.drop').forEach(function (el) { el.classList.remove('drop'); });
+    }
+    app.addEventListener('dragenter', function (ev) {
+      if (!hasDragFiles(ev)) return;
+      var hit = dropZoneOf(ev);
+      if (!hit) return;
+      ev.preventDefault();
+      if (hit.comp.getAttribute('data-drop-attach') === '1') hit.comp.classList.add('drop');
+    });
+    app.addEventListener('dragover', function (ev) {
+      if (!hasDragFiles(ev)) return;
+      var hit = dropZoneOf(ev);
+      if (!hit) { clearDropHighlight(); return; }
+      ev.preventDefault();
+      if (hit.comp.getAttribute('data-drop-attach') === '1') {
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+        hit.comp.classList.add('drop');
+      } else {
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'none';
+        hit.comp.classList.remove('drop');
+      }
+    });
+    app.addEventListener('dragleave', function (ev) {
+      var hit = dropZoneOf(ev);
+      if (!hit) return;
+      if (!ev.relatedTarget || !hit.zone.contains(ev.relatedTarget)) {
+        hit.comp.classList.remove('drop');
+      }
+    });
+    app.addEventListener('drop', function (ev) {
+      if (!hasDragFiles(ev)) return;
+      var hit = dropZoneOf(ev);
+      clearDropHighlight();
+      if (!hit) return;
+      ev.preventDefault();
+      if (hit.comp.getAttribute('data-drop-attach') !== '1') {
+        B.toast('You cannot attach a file at this stage.');
+        return;
+      }
+      var files = ev.dataTransfer && ev.dataTransfer.files;
+      var f = files && files[0];
+      if (!f) return;
+      if (!/\.(xlsx|csv)$/i.test(f.name || '')) {
+        B.toast('Please drop an .xlsx or .csv spreadsheet.');
+        return;
+      }
+      store.setUi({ attached: f });
+    });
+    document.addEventListener('dragend', clearDropHighlight);
+  }
+
+  // ── shell actions ──
+  B.on('sb-hide', function () { store.set({ sbOff: true }); });
+  B.on('sb-show', function () { store.set({ sbOff: false }); });
+  B.on('go-home', function () { show('home'); });
+  B.on('go-new', function () { show(S.role === 'advisor' ? 'home' : 'new'); });
+  B.on('go-window', function () { show(S.role === 'sudo' ? 'window' : 'home'); });
+  B.on('go-mail', function () { show('mail'); });
+  B.on('go-restore', function () { show('restore'); });
+  B.on('open-chat', function (el) { openChat(el.getAttribute('data-id')); });
+  B.on('search', function (el) { S.q = el.value; store.render(); });
+  B.on('flt', function (el) { store.set({ flt: el.getAttribute('data-f') }); });
+
+  // ── boot ──
+  function boot() {
+    if (root.Guard && typeof root.Guard.isPageHidden === 'function' && root.Guard.isPageHidden('pageBulk')) {
+      return;
+    }
+    wireEvents();
+    S.me = (typeof root.getUser === 'function' && root.getUser()) || {};
+    loadCaps().then(function () {
+      if (!S.role) { show('noaccess', { noRoute: true }); return; }
+      return loadBatches().then(function () {
+        if (root.MusterRouter) {
+          root.MusterRouter.start({ portal: 'bulk', popups: {}, showTab: showTabFromAddress });
+        } else {
+          show(firstView(), { noRoute: true });
+        }
+      });
+    }).catch(function (err) {
+      S.view = 'noaccess';
+      store.render();
+      B.toast(err.message || 'Bulk imports could not be loaded.');
+    });
+    // Keep the chat list fresh (status, unread dots) without a reload.
+    setInterval(function () {
+      if (document.hidden || !S.role) return;
+      loadBatches();
+    }, 20000);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  B.firstView = firstView;
+  B.markSeen = markSeen;
+  B.activeRowCount = activeRowCount;
 })(window);

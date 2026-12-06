@@ -3,6 +3,11 @@ const M = require('../models');
 const { getTodayIST } = require('../middleware/scope');
 const { getSettings } = require('../utils/settingsCache');
 
+let lastRunAt = null;
+let lastExpiredCount = 0;
+let skippedForMaintenance = 0;
+let lastSkippedAt = null;
+
 /**
  * Expire unanswered substitution requests within 2 hours of the scheduled period
  * 
@@ -77,9 +82,20 @@ function startJob(intervalMs = 15 * 60 * 1000) {
       console.warn('[Substitution Expiry Initial Run Error]:', err.message);
     });
   }
-  subInterval = setInterval(() => {
+  subInterval = setInterval(async () => {
     if (mongoose.connection && mongoose.connection.readyState === 1) {
-      expireSubstitutions().catch(err => {
+      try {
+        const s = await getSettings(['maintenance']);
+        if (s?.maintenance?.active) {
+          skippedForMaintenance++;
+          lastSkippedAt = new Date();
+          return;
+        }
+      } catch (_) {}
+      expireSubstitutions().then((res) => {
+        lastRunAt = new Date();
+        lastExpiredCount = res?.expiredCount || 0;
+      }).catch(err => {
         console.warn('[Substitution Expiry Periodic Error]:', err.message);
       });
     }
@@ -94,8 +110,25 @@ function stopJob() {
   }
 }
 
+function getStatus() {
+  return {
+    running: Boolean(subInterval),
+    lastRunAt,
+    lastExpiredCount,
+    skippedForMaintenance,
+    lastSkippedAt
+  };
+}
+
+function resetSkipCounter() {
+  skippedForMaintenance = 0;
+  lastSkippedAt = null;
+}
+
 module.exports = {
   expireSubstitutions,
   startJob,
-  stopJob
+  stopJob,
+  getStatus,
+  resetSkipCounter
 };

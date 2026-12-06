@@ -1,33 +1,528 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const bcrypt = require('@node-rs/bcrypt');
 const M = require('../models');
 const { authMiddleware, getRoleModel, requirePage, requireRole } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/settings.schema');
 const { logAction } = require('../utils/logAction');
 const { sendError } = require('../utils/sendError');
 const cfg = require('../config');
-const { deleteAuthLimiter, publicSettingsLimiter } = require('../utils/rateLimiters');
+const { deleteAuthLimiter, publicSettingsLimiter, settingsVersionLimiter } = require('../utils/rateLimiters');
 
 const { DEFAULT_SETTINGS_MAP } = require('../config/defaultSettings');
-const { getSetting, getSettings, invalidateSettingsCache } = require('../utils/settingsCache');
-const { getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
+const { validateSettingDomain, VALID_SETTING_KEYS } = require('../config/settingsSchema');
+const { getSetting, getSettings, invalidateSettingsCache, getSettingsVersion } = require('../utils/settingsCache');
+const { resolveBroadcastMeta } = require('../utils/broadcastCategory');
+const { getStartOfInstitutionDaySync, getEndOfInstitutionDaySync, nowParts, invalidateTimezoneCache } = require('../utils/institutionTime');
+
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function deepMergePlain(base, incoming) {
+  const out = isPlainObject(base) ? { ...base } : {};
+  if (!isPlainObject(incoming)) return out;
+  for (const [k, v] of Object.entries(incoming)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (isPlainObject(v) && isPlainObject(out[k])) {
+      out[k] = deepMergePlain(out[k], v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function redactMailerForAudit(obj) {
+  if (!isPlainObject(obj)) return obj;
+  if (!obj.smtpPass) return obj;
+  return { ...obj, smtpPass: '[REDACTED]' };
+}
+
+function resolveBroadcastSnapshot(rawBroadcast) {
+  const b = { ...(DEFAULT_SETTINGS_MAP.broadcast?.value || {}), ...(rawBroadcast || {}) };
+  const isEmergency = Boolean(b.systemBannerEmergency === true);
+  if (b.systemBannerActive) {
+    const nowMs = Date.now();
+    if (!isEmergency && b.systemBannerEndsAt) {
+      const endsMs = new Date(b.systemBannerEndsAt).getTime();
+      if (Number.isFinite(endsMs) && nowMs > endsMs) {
+        b.systemBannerActive = false;
+      }
+    }
+    if (b.systemBannerActive && !isEmergency && b.systemBannerExpiresAt) {
+      const expMs = new Date(b.systemBannerExpiresAt).getTime();
+      if (Number.isFinite(expMs) && nowMs > expMs) {
+        b.systemBannerActive = false;
+      }
+    }
+    if (b.systemBannerActive && !isEmergency && b.systemBannerCategory !== 'circular' && Number(b.autoExpireHours) > 0 && b.updatedAt) {
+      const updatedMs = new Date(b.updatedAt).getTime();
+      if (Number.isFinite(updatedMs) && (nowMs - updatedMs) > Number(b.autoExpireHours) * 3600 * 1000) {
+        b.systemBannerActive = false;
+      }
+    }
+  }
+  return b;
+}
+
+function isModelReady(model, methodName = 'find') {
+  return Boolean(
+    model &&
+    typeof model[methodName] === 'function' &&
+    (mongoose.connection.readyState === 1 || Object.prototype.hasOwnProperty.call(model, methodName))
+  );
+}
+
+async function resolveCallerScope(user) {
+  if (!user) return null;
+  const role = String(user.role || '').toLowerCase();
+  let deptId = user.deptId ? String(user.deptId) : null;
+  let deptCode = user.deptCode ? String(user.deptCode).trim().toUpperCase() : '';
+  const isPrincipal = Boolean(user.isPrincipal || role === 'principal');
+  const isHod = Boolean(user.isHod || role === 'hod' || (Array.isArray(user.specials) && user.specials.some(s => s && (s.option === 'isHod' || s.option === 'isHOD') && s.value !== false)));
+  const isAdmin = Boolean(user.isSudoAdmin || user.isAdmin || role === 'admin' || role === 'sudo');
+  if (!deptId && !deptCode && isModelReady(role === 'student' ? M.Student : M.Teacher, 'findById')) {
+    try {
+      const Model = role === 'student' ? M.Student : M.Teacher;
+      const doc = await Model.findById(user._id).select('deptId deptCode department').lean();
+      if (doc) {
+        if (doc.deptId) deptId = String(doc.deptId);
+        deptCode = String(doc.deptCode || doc.department || '').trim().toUpperCase();
+      }
+    } catch (_) {}
+  }
+  return { role, deptId, deptCode, isPrincipal, isHod, isAdmin };
+}
+
+function broadcastItemMatchesCaller(doc, caller, publicOnly = false) {
+  const cat = String(doc.category || 'announcement').toLowerCase();
+  const isEmergency = Boolean(doc.emergency && cat === 'alert');
+  if (publicOnly) {
+    if (doc.targetDeptId || doc.targetDeptCode) return false;
+    return isEmergency || cat === 'circular' || cat === 'announcement' || doc.source === 'timetable_maintenance' || doc.source === 'system_maintenance';
+  }
+  if (!caller) return true;
+  if (caller.isPrincipal || caller.isAdmin || isEmergency) return true;
+
+  const roles = Array.isArray(doc.targetRoles) && doc.targetRoles.length ? doc.targetRoles : ['all'];
+  if (!doc.isForcedAll && !roles.includes('all')) {
+    const matchedRole =
+      roles.includes(caller.role) ||
+      (caller.isHod && roles.includes('hod')) ||
+      (caller.isPrincipal && roles.includes('principal')) ||
+      (caller.isAdmin && roles.includes('admin'));
+    if (!matchedRole) return false;
+  }
+
+  if (doc.targetDeptId || doc.targetDeptCode) {
+    const matchId = Boolean(doc.targetDeptId && caller.deptId && String(doc.targetDeptId) === caller.deptId);
+    const matchCode = Boolean(doc.targetDeptCode && caller.deptCode && String(doc.targetDeptCode).trim().toUpperCase() === caller.deptCode);
+    if (!matchId && !matchCode) return false;
+  }
+  return true;
+}
+
+function normalizeLiveBroadcastEntry(raw) {
+  const meta = resolveBroadcastMeta({
+    category: raw.category,
+    level: raw.level,
+    emergency: !!raw.emergency,
+    statusTier: raw.statusTier,
+    endsAt: raw.endsAt
+  });
+  return {
+    id: String(raw.id || raw._id || ''),
+    message: String(raw.message || '').trim(),
+    category: meta.category,
+    label: meta.label,
+    emergency: meta.emergency,
+    statusTier: meta.statusTier,
+    pushPriority: raw.pushPriority || meta.pushPriority,
+    level: raw.level || (meta.emergency ? 'urgent' : 'info'),
+    targetRoles: Array.isArray(raw.targetRoles) && raw.targetRoles.length ? raw.targetRoles : ['all'],
+    isForcedAll: Boolean(raw.isForcedAll || meta.emergency),
+    targetDeptId: raw.targetDeptId ? String(raw.targetDeptId) : null,
+    targetDeptCode: raw.targetDeptCode ? String(raw.targetDeptCode).trim().toUpperCase() : '',
+    endsAt: raw.endsAt || null,
+    expiresAt: raw.expiresAt || meta.expiresAt || null,
+    popupDurationSec: Number(raw.popupDurationSec) || 10,
+    surfaces: meta.surfaces,
+    source: raw.source || 'control',
+    tag: raw.tag || 'admin',
+    senderName: raw.senderName || raw.dispatchedBy?.name || 'Muster Administration',
+    updatedAt: raw.updatedAt || raw.dispatchedAt || new Date().toISOString()
+  };
+}
+
+async function buildLiveBroadcastFeed({ settingsBroadcast, caller = null, publicOnly = false, clock = null } = {}) {
+  const snap = resolveBroadcastSnapshot(settingsBroadcast);
+  const now = new Date();
+  const nowMs = now.getTime();
+  const collected = [];
+  const seenKeys = new Set();
+
+  function pushUnique(entry) {
+    if (!entry || !entry.message) return;
+    const dedupe = `${entry.category}:${entry.emergency ? '1' : '0'}:${entry.message}`;
+    if (seenKeys.has(dedupe)) return;
+    seenKeys.add(dedupe);
+    collected.push(entry);
+  }
+
+  // 1. Settings singleton banner
+  if (snap.systemBannerActive && snap.systemBannerMessage) {
+    const entry = normalizeLiveBroadcastEntry({
+      id: `settings:${snap.updatedAt || snap.systemBannerCategory || 'live'}`,
+      message: snap.systemBannerMessage,
+      category: snap.systemBannerCategory,
+      emergency: Boolean(snap.systemBannerEmergency),
+      statusTier: snap.systemBannerStatus || '',
+      level: snap.systemBannerLevel || 'info',
+      targetRoles: snap.targetRoles || ['all'],
+      isForcedAll: Boolean(snap.isForcedAll),
+      endsAt: snap.systemBannerEndsAt || null,
+      expiresAt: snap.systemBannerExpiresAt || null,
+      popupDurationSec: snap.defaultPopupDurationSec || 10,
+      source: 'control',
+      updatedAt: snap.updatedAt || now.toISOString()
+    });
+    if (broadcastItemMatchesCaller(entry, caller, publicOnly)) {
+      pushUnique(entry);
+    }
+  }
+
+  // 2. Active scoped BroadcastHistory items (Portal banners, Emergency, Reminder until endsAt)
+  if (isModelReady(M.BroadcastHistory, 'find')) {
+    try {
+      const lookback = new Date(nowMs - 14 * 24 * 3600 * 1000);
+      const docs = await M.BroadcastHistory.find({
+        active: { $ne: false },
+        $or: [{ emergency: true }, { dispatchedAt: { $gte: lookback } }]
+      }).sort({ emergency: -1, dispatchedAt: -1 }).limit(30).lean();
+
+      for (const doc of (docs || [])) {
+        if (!doc || !doc.message) continue;
+        if (!doc.emergency) {
+          if (doc.endsAt && nowMs > new Date(doc.endsAt).getTime()) continue;
+          if (doc.expiresAt && nowMs > new Date(doc.expiresAt).getTime()) continue;
+        }
+        const entry = normalizeLiveBroadcastEntry(doc);
+        if (broadcastItemMatchesCaller(entry, caller, publicOnly)) {
+          pushUnique(entry);
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 3. Timetable Coordinator auto-notices:
+  // (a) 30 min prior to scheduled maintenance & while active
+  if (isModelReady(M.MaintenanceWindow, 'find')) {
+    try {
+      const preHorizon = new Date(nowMs + 30 * 60 * 1000);
+      const wins = await M.MaintenanceWindow.find({
+        status: { $in: ['scheduled', 'active'] },
+        endTime: { $gt: now },
+        startTime: { $lte: preHorizon }
+      }).sort({ startTime: 1 }).limit(5).lean();
+
+      for (const win of (wins || [])) {
+        const startMs = new Date(win.startTime).getTime();
+        const isStarted = win.status === 'active' || startMs <= nowMs;
+        const startStr = new Date(win.startTime).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+        const endStr = new Date(win.endTime).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+        const classLabel = Array.isArray(win.classNames) && win.classNames.length
+          ? ` (${win.classNames.slice(0, 3).join(', ')})`
+          : '';
+        const msg = isStarted
+          ? `Timetable push maintenance is in progress until ${endStr}${classLabel}. Normal operations resume automatically afterward.`
+          : `Maintenance ahead, scheduled at ${startStr}${classLabel}. Please complete pending submissions beforehand.`;
+
+        const entry = normalizeLiveBroadcastEntry({
+          id: `tt-maint:${win.trackId || win._id}`,
+          message: msg,
+          category: isStarted ? 'alert' : 'announcement',
+          emergency: false,
+          statusTier: 'imp',
+          pushPriority: 'P2',
+          level: 'warning',
+          tag: 'coordinator',
+          source: 'timetable_maintenance',
+          targetRoles: ['all'],
+          endsAt: win.endTime,
+          expiresAt: win.endTime,
+          senderName: 'Timetable Coordinator',
+          updatedAt: win.startTime
+        });
+        if (broadcastItemMatchesCaller(entry, caller, publicOnly)) {
+          pushUnique(entry);
+        }
+      }
+    } catch (_) {}
+  }
+
+  // (b) Effective timetable date notice (shown on that effective date for 1 day on portals)
+  if (!publicOnly && isModelReady(M.TimetableCommit, 'find')) {
+    try {
+      const effectiveToday = clock?.dateStr || (await nowParts().catch(() => null))?.dateStr || '';
+      if (effectiveToday) {
+        const endOfDay = getEndOfInstitutionDaySync ? getEndOfInstitutionDaySync(now) : new Date(nowMs + 24 * 3600 * 1000);
+        const commits = await M.TimetableCommit.find({
+          status: { $in: ['committed', 'deployed', 'deployed_with_warnings'] },
+          effectiveDateKey: effectiveToday
+        }).select('trackId workspaceName classNames effectiveDateKey author approvals committedAt updatedAt').sort({ updatedAt: -1 }).limit(10).lean();
+
+        for (const c of (commits || [])) {
+          const classesStr = Array.isArray(c.classNames) && c.classNames.length
+            ? c.classNames.slice(0, 4).join(', ')
+            : (c.workspaceName || 'updated classes');
+          const primaryApproval = Array.isArray(c.approvals) && c.approvals[0] ? c.approvals[0] : null;
+          const entry = normalizeLiveBroadcastEntry({
+            id: `tt-effective:${c.trackId || c._id}:${effectiveToday}`,
+            message: `New timetable (${c.trackId}) for ${classesStr} takes effect today (${effectiveToday}). Review your updated schedule.`,
+            category: 'announcement',
+            emergency: false,
+            statusTier: 'new',
+            pushPriority: 'P1',
+            level: 'info',
+            tag: 'coordinator',
+            source: 'timetable_effective',
+            targetRoles: ['all'],
+            targetDeptId: primaryApproval?.deptId || null,
+            endsAt: endOfDay,
+            expiresAt: endOfDay,
+            senderName: c.author?.name || 'Timetable Coordinator',
+            updatedAt: c.committedAt || c.updatedAt || now
+          });
+          if (broadcastItemMatchesCaller(entry, caller, false)) {
+            pushUnique(entry);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 3b. Scheduled System Maintenance heads-up (in-app notice only within headsUpMinutes)
+  if (isModelReady(M.SystemMaintenanceWindow, 'find') || true) {
+    try {
+      const sysMaint = require('../services/systemMaintenance.service');
+      const rt = await sysMaint.getMaintenanceRuntimeState(now);
+      const fmtT = (dt) => new Date(dt).toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true
+      }).toUpperCase();
+
+      if (rt && rt.phase === 'heads-up' && rt.startsAt) {
+        const minsLeft = Math.max(1, Math.ceil((new Date(rt.startsAt).getTime() - nowMs) / 60000));
+        const startStr = fmtT(rt.startsAt);
+        const freezeStr = rt.freezeAt ? fmtT(rt.freezeAt) : startStr;
+        const signOutStr = rt.signOutAt ? fmtT(rt.signOutAt) : startStr;
+        const msg = `Maintenance starts at ${startStr}, in ${minsLeft} minute${minsLeft === 1 ? '' : 's'}. Attendance and other actions stop at ${freezeStr}. Sign-in closes at ${signOutStr}.`;
+        const entry = normalizeLiveBroadcastEntry({
+          id: `sys-maint:headsup:${rt.window?.trackId || 'now'}`,
+          message: msg,
+          category: 'alert',
+          emergency: true,
+          statusTier: 'urgent',
+          pushPriority: 'P1',
+          level: 'urgent',
+          tag: 'admin',
+          source: 'system_maintenance',
+          targetRoles: ['all'],
+          endsAt: rt.endsAt,
+          expiresAt: rt.startsAt,
+          senderName: 'System Maintenance',
+          updatedAt: rt.headsUpAt || rt.startsAt
+        });
+        if (broadcastItemMatchesCaller(entry, caller, publicOnly)) pushUnique(entry);
+      } else if (rt && (rt.phase === 'freeze' || rt.phase === 'closing') && rt.startsAt) {
+        const startStr = fmtT(rt.startsAt);
+        const signOutStr = rt.signOutAt ? fmtT(rt.signOutAt) : startStr;
+        const msg = `Attendance and other actions have stopped. You'll be signed out at ${signOutStr} and sign-in closes. Maintenance starts at ${startStr}. Admin sign-in is on hold.`;
+        const entry = normalizeLiveBroadcastEntry({
+          id: `sys-maint:${rt.phase}:${rt.window?.trackId || 'now'}`,
+          message: msg,
+          category: 'alert',
+          emergency: true,
+          statusTier: 'urgent',
+          pushPriority: 'P1',
+          level: 'urgent',
+          tag: 'admin',
+          source: 'system_maintenance',
+          targetRoles: ['all'],
+          endsAt: rt.endsAt,
+          expiresAt: rt.startsAt,
+          senderName: 'System Maintenance',
+          updatedAt: rt.freezeAt || rt.startsAt
+        });
+        if (broadcastItemMatchesCaller(entry, caller, publicOnly)) pushUnique(entry);
+      } else if (rt && rt.phase === 'back-online' && rt.postBackOnlineUntil) {
+        const entry = normalizeLiveBroadcastEntry({
+          id: `sys-maint:back:${new Date(rt.postBackOnlineUntil).getTime()}`,
+          message: 'Maintenance is complete. The system is back online — you can sign in now.',
+          category: 'alert',
+          emergency: true,
+          statusTier: 'urgent',
+          pushPriority: 'P2',
+          level: 'info',
+          tag: 'admin',
+          source: 'system_maintenance',
+          targetRoles: ['all'],
+          endsAt: rt.postBackOnlineUntil,
+          expiresAt: rt.postBackOnlineUntil,
+          senderName: 'System Maintenance',
+          updatedAt: now
+        });
+        if (broadcastItemMatchesCaller(entry, caller, publicOnly)) pushUnique(entry);
+      }
+    } catch (_) {}
+  }
+
+  const rankOf = (it) => {
+    if (it.emergency) return 100;
+    if (it.source === 'timetable_maintenance' || it.source === 'system_maintenance') return 85;
+    if (it.category === 'alert') return 75;
+    if (it.category === 'reminder') return 60;
+    if (it.source === 'timetable_effective') return 50;
+    if (it.category === 'announcement') return 40;
+    if (it.category === 'circular') return 20;
+    return 10;
+  };
+  collected.sort((a, b) => rankOf(b) - rankOf(a));
+
+  return { snapshot: snap, items: collected, primary: collected[0] || null };
+}
+
+function buildEffectiveModels(mods) {
+  const m = mods || {};
+  const masterLeave = m.modelLeave !== false;
+  const studentLeaveOwn = m.modelStudentLeave !== false;
+  const staffLeaveOwn = m.modelStaffLeave !== false;
+  const disabledReasons = {};
+  if (!masterLeave) {
+    disabledReasons.modelLeave = 'Master Leave / OD System (models.modelLeave)';
+    disabledReasons.modelStudentLeave = 'Master Leave / OD System (models.modelLeave)';
+    disabledReasons.modelStaffLeave = 'Master Leave / OD System (models.modelLeave)';
+  } else {
+    if (!studentLeaveOwn) disabledReasons.modelStudentLeave = 'Student Leave Portal (models.modelStudentLeave)';
+    if (!staffLeaveOwn) disabledReasons.modelStaffLeave = 'Staff Leave Portal (models.modelStaffLeave)';
+  }
+  if (m.modelExams === false) disabledReasons.modelExams = 'Exams Portal (models.modelExams)';
+  if (m.modelGrievances === false) disabledReasons.modelGrievances = 'Grievances Desk (models.modelGrievances)';
+  if (m.modelExportSheet === false) disabledReasons.modelExportSheet = 'Export Sheet (models.modelExportSheet)';
+  if (m.modelAddStudent === false) disabledReasons.modelAddStudent = 'Add Student (models.modelAddStudent)';
+  if (m.modelNotifications === false) disabledReasons.modelNotifications = 'Notifications (models.modelNotifications)';
+  if (m.modelBackup === false) disabledReasons.modelBackup = 'Backup (models.modelBackup)';
+  if (m.modelArchive === false) disabledReasons.modelArchive = 'Archive / Logs (models.modelArchive)';
+  if (m.modelUndo === false) disabledReasons.modelUndo = 'Undo System (models.modelUndo)';
+  if (m.modelSmartBoards === false) disabledReasons.modelSmartBoards = 'Smart Boards (models.modelSmartBoards)';
+
+  return {
+    modelLeave: masterLeave,
+    modelStudentLeave: masterLeave && studentLeaveOwn,
+    modelStaffLeave: masterLeave && staffLeaveOwn,
+    rawModelStudentLeave: studentLeaveOwn,
+    rawModelStaffLeave: staffLeaveOwn,
+    modelExams: m.modelExams !== false,
+    modelGrievances: m.modelGrievances !== false,
+    modelExportSheet: m.modelExportSheet !== false,
+    modelAddStudent: m.modelAddStudent !== false,
+    modelNotifications: m.modelNotifications !== false,
+    modelBackup: m.modelBackup !== false,
+    modelArchive: m.modelArchive !== false,
+    modelUndo: m.modelUndo !== false,
+    modelSmartBoards: m.modelSmartBoards !== false,
+    modelBlendSubjects: m.modelBlendSubjects === true,
+    timetable: m.timetable || (DEFAULT_SETTINGS_MAP.models?.value?.timetable || {}),
+    disabledReasons,
+  };
+}
+
+// GET /api/settings/version — Ultra-light version stamp for live multi-tab & WS fallback sync
+router.get('/version', authMiddleware, settingsVersionLimiter, validate(S['GET /version']), (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({ version: getSettingsVersion(), ts: Date.now() });
+});
 
 // GET /api/settings/public — Public endpoint for pre-auth status & portal availability
-router.get('/public', publicSettingsLimiter, async (req, res) => {
+router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (req, res) => {
   try {
-    const settingsMap = await getSettings(['pages', 'maintenance', 'institution', 'broadcast', 'security']);
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.set('Pragma', 'no-cache');
+    res.set('Expires', '0');
+    const settingsMap = await getSettings(['pages', 'maintenance', 'institution', 'broadcast', 'security', 'models']);
     const sec = settingsMap.security || DEFAULT_SETTINGS_MAP.security?.value || {};
     const inst = settingsMap.institution || DEFAULT_SETTINGS_MAP.institution?.value || {};
+    const mods = buildEffectiveModels(settingsMap.models || DEFAULT_SETTINGS_MAP.models?.value || {});
     const isDev = cfg.NODE_ENV === 'development' || process.env.NODE_ENV === 'development';
 
+    let timetableMaintenance = { active: false };
+    try {
+      const maintenanceWindowService = require('../services/maintenanceWindow.service');
+      const activeTtWin = await maintenanceWindowService.getCachedActiveMaintenanceWindow();
+      if (activeTtWin) {
+        timetableMaintenance = {
+          active: true,
+          message: 'Timetable push deployment is in progress. System will reopen shortly.',
+          startedAt: activeTtWin.startTime,
+          endTime: activeTtWin.endTime,
+          windowTrackId: activeTtWin.trackId
+        };
+      }
+    } catch (_) {}
+
+    const logoResolved = inst.institutionLogoUrl || inst.logoUrl || '';
+    const publicFeed = await buildLiveBroadcastFeed({
+      settingsBroadcast: settingsMap.broadcast,
+      caller: null,
+      publicOnly: true
+    });
+    const publicPrimary = publicFeed.primary;
+    // Public pre-auth /public must expose ONLY public-safe items (emergency, circular, announcement, or maintenance)
+    const mergedBroadcast = {
+      ...publicFeed.snapshot,
+      systemBannerActive: Boolean(publicPrimary),
+      systemBannerMessage: publicPrimary ? publicPrimary.message : '',
+      systemBannerCategory: publicPrimary ? publicPrimary.category : (publicFeed.snapshot.systemBannerCategory || 'announcement'),
+      systemBannerEmergency: publicPrimary ? publicPrimary.emergency : false,
+      systemBannerStatus: publicPrimary ? publicPrimary.statusTier : 'normal',
+      systemBannerEndsAt: publicPrimary ? publicPrimary.endsAt : null,
+      systemBannerExpiresAt: publicPrimary ? publicPrimary.expiresAt : null,
+      systemBannerLevel: publicPrimary ? publicPrimary.level : 'info',
+      targetRoles: publicPrimary ? publicPrimary.targetRoles : ['all'],
+      isForcedAll: publicPrimary ? publicPrimary.isForcedAll : false,
+      defaultPopupDurationSec: publicPrimary ? publicPrimary.popupDurationSec : (publicFeed.snapshot.defaultPopupDurationSec || 10),
+      updatedAt: publicPrimary ? publicPrimary.updatedAt : publicFeed.snapshot.updatedAt,
+      items: publicFeed.items
+    };
+
+    let maintenancePhase = null;
+    try {
+      maintenancePhase = await require('../services/systemMaintenance.service').getPublicMaintenanceStatus();
+    } catch (_) {}
+    const publicMaint = { ...(settingsMap.maintenance || DEFAULT_SETTINGS_MAP.maintenance.value) };
+    delete publicMaint.specialUsers;
+
     res.json({
+      settingsVersion: getSettingsVersion(),
       pages: settingsMap.pages || DEFAULT_SETTINGS_MAP.pages.value,
-      maintenance: settingsMap.maintenance || DEFAULT_SETTINGS_MAP.maintenance.value,
-      broadcast: settingsMap.broadcast || DEFAULT_SETTINGS_MAP.broadcast.value,
+      maintenance: publicMaint,
+      maintenancePhase,
+      timetableMaintenance,
+      broadcast: mergedBroadcast,
+      models: mods,
       institution: {
         institutionName: inst.institutionName || 'Muster',
         institutionShort: inst.institutionShort || '',
-        logoUrl: inst.logoUrl || '',
+        logoUrl: logoResolved,
+        institutionLogoUrl: logoResolved,
+        timezone: inst.timezone || 'Asia/Kolkata',
       },
       isDev: isDev,
       security: {
@@ -35,6 +530,7 @@ router.get('/public', publicSettingsLimiter, async (req, res) => {
         sessionTimeout: sec.sessionTimeout !== false,
         sessionTimeoutMins: sec.sessionTimeoutMins !== undefined ? Number(sec.sessionTimeoutMins) : 10,
         teacherInactivityMins: sec.teacherInactivityMins !== undefined ? Number(sec.teacherInactivityMins) : (sec.sessionTimeoutMins !== undefined ? Number(sec.sessionTimeoutMins) : 10),
+        sudoSessionTimeoutMins: sec.sudoSessionTimeoutMins !== undefined ? Number(sec.sudoSessionTimeoutMins) : 15,
         loginLocationRequired: isDev ? false : (sec.loginLocationRequired !== false),
         loginLocationAccuracyCheck: isDev ? false : (sec.loginLocationAccuracyCheck !== false),
         loginLocationMaxAccuracyM: sec.loginLocationMaxAccuracyM !== undefined ? Number(sec.loginLocationMaxAccuracyM) : 2000,
@@ -47,10 +543,32 @@ router.get('/public', publicSettingsLimiter, async (req, res) => {
   }
 });
 
-// GET /api/settings/teacher-portal — Authenticated endpoint returning effective teacher portal policies
-router.get('/teacher-portal', authMiddleware, requireRole('teacher', 'admin', 'hod', 'principal'), async (req, res) => {
+// GET /api/settings/live-broadcasts — Scoped active broadcasts + operational TT coordinator notices for signed-in users
+router.get('/live-broadcasts', authMiddleware, validate(S['GET /live-broadcasts']), async (req, res) => {
   try {
-    const settingsMap = await getSettings(['attendance', 'academic', 'models', 'controller', 'institution', 'teachers', 'security']);
+    const rawBcast = await getSetting('broadcast');
+    const caller = await resolveCallerScope(req.user);
+    const clock = await nowParts().catch(() => null);
+    const feed = await buildLiveBroadcastFeed({
+      settingsBroadcast: rawBcast,
+      caller,
+      publicOnly: false,
+      clock
+    });
+    return res.json({
+      ok: true,
+      primary: feed.primary,
+      items: feed.items
+    });
+  } catch (err) {
+    return sendError(res, err, 500, 'Failed to load live broadcasts');
+  }
+});
+
+// GET /api/settings/teacher-portal — Authenticated endpoint returning effective teacher portal policies
+router.get('/teacher-portal', authMiddleware, validate(S['GET /teacher-portal']), requireRole('teacher', 'admin', 'hod', 'principal'), async (req, res) => {
+  try {
+    const settingsMap = await getSettings(['attendance', 'academic', 'models', 'controller', 'institution', 'teachers', 'security', 'pages', 'broadcast']);
     const sec = settingsMap.security || DEFAULT_SETTINGS_MAP.security?.value || {};
     const att = settingsMap.attendance || DEFAULT_SETTINGS_MAP.attendance?.value || {};
     const acad = settingsMap.academic || DEFAULT_SETTINGS_MAP.academic?.value || {};
@@ -58,13 +576,24 @@ router.get('/teacher-portal', authMiddleware, requireRole('teacher', 'admin', 'h
     const ctrl = settingsMap.controller || DEFAULT_SETTINGS_MAP.controller?.value || {};
     const inst = settingsMap.institution || DEFAULT_SETTINGS_MAP.institution?.value || {};
     const tea = settingsMap.teachers || DEFAULT_SETTINGS_MAP.teachers?.value || {};
+    const pages = settingsMap.pages || DEFAULT_SETTINGS_MAP.pages?.value || {};
+    const bcast = settingsMap.broadcast || DEFAULT_SETTINGS_MAP.broadcast?.value || {};
 
     const minAttendance = Number(ctrl.defaulterPct ?? acad.minAttendance ?? 75);
     const lowAttendance = Array.isArray(ctrl.condonationBandPct) ? Number(ctrl.condonationBandPct[0]) : Number(acad.lowAttendanceThreshold ?? 65);
     const condonationBand = Array.isArray(ctrl.condonationBandPct) ? ctrl.condonationBandPct : [lowAttendance, minAttendance];
 
+    // Server clock in the institution timezone: the page uses it for 'now', 'overdue' and 'opens at' (never the browser clock)
+    const clock = await nowParts();
+    const clockMin = (parseInt(clock.hhmm.slice(0, 2), 10) || 0) * 60 + (parseInt(clock.hhmm.slice(3, 5), 10) || 0);
+
+    const effectiveModels = buildEffectiveModels(mods);
+    const settingsVer = getSettingsVersion();
+
     return res.json({
       ok: true,
+      settingsVersion: settingsVer,
+      server: { today: clock.dateStr, dayName: clock.day, hhmm: clock.hhmm, nowMin: clockMin, iso: clock.iso },
       security: {
         forcePasswordChange: sec.forcePasswordChange !== false
       },
@@ -96,21 +625,22 @@ router.get('/teacher-portal', authMiddleware, requireRole('teacher', 'admin', 'h
         low: lowAttendance,
         condonationBand: condonationBand
       },
+      pages: pages,
       academic: {
         minAttendance: minAttendance,
         lowAttendanceThreshold: lowAttendance
       },
       features: {
-        leave: (mods.modelStaffLeave !== undefined ? mods.modelStaffLeave : mods.modelLeave) !== false,
-        modelStaffLeave: (mods.modelStaffLeave !== undefined ? mods.modelStaffLeave : mods.modelLeave) !== false,
-        grievances: mods.modelGrievances !== false,
-        exportSheet: mods.modelExportSheet !== false
+        leave: effectiveModels.modelStaffLeave,
+        modelLeave: effectiveModels.modelLeave,
+        modelStaffLeave: effectiveModels.modelStaffLeave,
+        modelStudentLeave: effectiveModels.modelStudentLeave,
+        grievances: effectiveModels.modelGrievances,
+        exportSheet: effectiveModels.modelExportSheet,
+        notifications: effectiveModels.modelNotifications,
       },
-      models: {
-        modelLeave: mods.modelLeave !== false,
-        modelGrievances: mods.modelGrievances !== false,
-        modelExportSheet: mods.modelExportSheet !== false
-      },
+      models: effectiveModels,
+      disabledReasons: effectiveModels.disabledReasons,
       teachers: {
         annualLeaveQuota: Number(tea.annualLeaveQuota ?? 15),
         maxConsecutiveLeaveDays: Number(tea.maxConsecutiveLeaveDays ?? 3),
@@ -137,6 +667,10 @@ router.get('/teacher-portal', authMiddleware, requireRole('teacher', 'admin', 'h
       institution: {
         institutionName: inst.institutionName || 'Muster',
         institutionShort: inst.institutionShort || ''
+      },
+      broadcast: {
+        allowTeacherBroadcasts: bcast.allowTeacherBroadcasts === true,
+        defaultPopupDurationSec: Number(bcast.defaultPopupDurationSec ?? 10)
       }
     });
   } catch (err) {
@@ -146,7 +680,7 @@ router.get('/teacher-portal', authMiddleware, requireRole('teacher', 'admin', 'h
 
 
 // GET /api/settings/student-portal — Policy & limits driving the student portal
-router.get('/student-portal', authMiddleware, async (req, res) => {
+router.get('/student-portal', authMiddleware, validate(S['GET /student-portal']), async (req, res) => {
   try {
     const settingsMap = await getSettings([
       'attendance',
@@ -157,7 +691,9 @@ router.get('/student-portal', authMiddleware, async (req, res) => {
       'od',
       'device',
       'models',
-      'trust'
+      'trust',
+      'hostel',
+      'pages'
     ]);
     const sec = settingsMap.security || DEFAULT_SETTINGS_MAP.security?.value || {};
     const att = settingsMap.attendance || DEFAULT_SETTINGS_MAP.attendance?.value || {};
@@ -166,8 +702,10 @@ router.get('/student-portal', authMiddleware, async (req, res) => {
     const evi = settingsMap.evidence || DEFAULT_SETTINGS_MAP.evidence?.value || {};
     const od = settingsMap.od || DEFAULT_SETTINGS_MAP.od?.value || {};
     const dev = settingsMap.device || DEFAULT_SETTINGS_MAP.device?.value || {};
-    const mods = settingsMap.models || DEFAULT_SETTINGS_MAP.models?.value || {};
+    const mods = buildEffectiveModels(settingsMap.models || DEFAULT_SETTINGS_MAP.models?.value || {});
     const tr = settingsMap.trust || DEFAULT_SETTINGS_MAP.trust?.value || {};
+    const hst = settingsMap.hostel || DEFAULT_SETTINGS_MAP.hostel?.value || {};
+    const pg = settingsMap.pages || DEFAULT_SETTINGS_MAP.pages?.value || {};
 
     const minAttendance = Number(acad.minAttendance ?? 75);
     const lowAttendance = Number(acad.lowAttendanceThreshold ?? 65);
@@ -175,6 +713,7 @@ router.get('/student-portal', authMiddleware, async (req, res) => {
 
     return res.json({
       ok: true,
+      settingsVersion: getSettingsVersion(),
       security: {
         forcePasswordChange: sec.forcePasswordChange !== false
       },
@@ -210,12 +749,22 @@ router.get('/student-portal', authMiddleware, async (req, res) => {
         sessionDays: Number(dev.studentSessionDays ?? 15)
       },
       features: {
-        leave: (mods.modelStudentLeave !== undefined ? mods.modelStudentLeave : mods.modelLeave) !== false,
-        modelStudentLeave: (mods.modelStudentLeave !== undefined ? mods.modelStudentLeave : mods.modelLeave) !== false,
-        notifications: mods.modelNotifications !== false,
-        exportSheet: mods.modelExportSheet !== false
+        leave: mods.modelStudentLeave,
+        modelLeave: mods.modelLeave,
+        modelStudentLeave: mods.modelStudentLeave,
+        notifications: mods.modelNotifications,
+        exportSheet: mods.modelExportSheet
       },
+      models: mods,
+      disabledReasons: mods.disabledReasons,
+      hostel: {
+        selfCheckIn: hst.selfCheckIn !== false && (!hst.selfCheckIn || hst.selfCheckIn.enabled !== false),
+        outing: hst.outing !== false && (!hst.outing || hst.outing.enabled !== false),
+        homeLeave: hst.homeLeave !== false && (!hst.homeLeave || hst.homeLeave.enabled !== false),
+      },
+      pages: pg,
       trust: {
+        enabled: tr.enabled !== false,
         bands: tr.bands || { normal: 80, monitor: 60, verify: 40 },
         disputeWindowDays: Number(tr.disputeWindowDays ?? 7)
       }
@@ -226,7 +775,7 @@ router.get('/student-portal', authMiddleware, async (req, res) => {
 });
 
 // GET /api/settings/history — Change history audit log
-router.get('/history', authMiddleware, requirePage('settings', 'view'), async (req, res) => {
+router.get('/history', authMiddleware, validate(S['GET /history']), requirePage('settings', 'view'), async (req, res) => {
   try {
     const page = Math.max(1, parseInt(req.query.page || '1', 10) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || '50', 10) || 50));
@@ -271,29 +820,40 @@ router.get('/history', authMiddleware, requirePage('settings', 'view'), async (r
 });
 
 // GET /api/settings — Load all domain settings
-router.get('/', authMiddleware, requirePage('settings', 'view'), async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), requirePage('settings', 'view'), async (req, res) => {
   try {
     const rows = await M.Settings.find({ key: { $ne: 'special_delete_password' } }).lean();
     const grouped = {};
     const CARD_KEYS = [
-      'institution', 'pages', 'attendance', 'teachers', 'models', 'academic', 
+      'institution', 'pages', 'attendance', 'teachers', 'models', 'academic',
       'security', 'device', 'trust', 'broadcast', 'advanced', 'maintenance', 'settings',
-      'controller', 'studentLeave', 'od', 'approvals', 'substitution', 'facultyLeave', 'evidence', 'hostel',
-      'driveSync', 'mailer'
+      'controller', 'studentLeave', 'od', 'approvals', 'substitution', 'facultyLeave',
+      'evidence', 'hostel', 'grievances', 'college_ips', 'driveSync', 'mailer'
     ];
-    
+
     // Seed standard defaults first
     for (const key of CARD_KEYS) {
       if (DEFAULT_SETTINGS_MAP[key]) {
-        grouped[key] = { ...DEFAULT_SETTINGS_MAP[key].value };
+        const defVal = DEFAULT_SETTINGS_MAP[key].value;
+        grouped[key] = Array.isArray(defVal) ? [...defVal] : deepMergePlain({}, defVal);
       }
     }
 
     rows.forEach(s => {
       if (CARD_KEYS.includes(s.key)) {
-        grouped[s.key] = { ...(grouped[s.key] || {}), ...(s.value || {}) };
+        if (Array.isArray(s.value)) {
+          grouped[s.key] = [...s.value];
+        } else {
+          grouped[s.key] = deepMergePlain(grouped[s.key] || {}, s.value || {});
+        }
       }
     });
+
+    if (grouped.mailer && typeof grouped.mailer === 'object') {
+      const hasPass = Boolean(grouped.mailer.smtpPass);
+      grouped.mailer.smtpPassConfigured = hasPass;
+      if (hasPass) grouped.mailer.smtpPass = '********';
+    }
 
     // Auto-link Academic Settings with manage.html (Year collection)
     try {
@@ -354,24 +914,16 @@ router.get('/', authMiddleware, requirePage('settings', 'view'), async (req, res
 });
 
 // POST /api/settings/verify-delete-password
-router.post('/verify-delete-password', authMiddleware, requirePage('settings', 'edit'), deleteAuthLimiter, async (req, res) => {
+router.post('/verify-delete-password', authMiddleware, validate(S['POST /verify-delete-password']), requirePage('settings', 'edit'), deleteAuthLimiter, async (req, res) => {
   try {
     const { password } = req.body;
     if (!password) return res.status(400).json({ error: 'Password required' });
 
-    if (password === cfg.DELETE_DATA_PASSWORD) {
-      return res.json({ valid: true });
-    }
-
-    const useAdminPass = (await M.Settings.findOne({ key: 'models' }))?.value?.moduleDelUseAdminPass 
-                      ?? (await M.Settings.findOne({ key: 'settings' }))?.value?.moduleDelUseAdminPass;
-    if (useAdminPass) {
-      const model = getRoleModel(req.user.role) || M.Teacher;
-      const adminUser = await model.findOne({ $or: [{ trackId: req.user.trackId }, { username: req.user.username }, { _id: req.user.roleDocId || req.user._id }] }).select('+password');
-      if (adminUser && adminUser.password) {
-        const adminMatch = await bcrypt.compare(password, adminUser.password);
-        if (adminMatch) return res.json({ valid: true });
-      }
+    const { issueDeleteToken, verifyDeleteOrAdminPassword } = require('../utils/deleteAuth');
+    const isValid = await verifyDeleteOrAdminPassword(req.user, String(password), { requireSettingForAdminPass: true });
+    if (isValid) {
+      const deleteToken = issueDeleteToken(req.user);
+      return res.json({ valid: true, deleteToken });
     }
     await logAction(
       req.user.trackId || req.user._id,
@@ -392,7 +944,7 @@ router.post('/verify-delete-password', authMiddleware, requirePage('settings', '
 });
 
 // POST /api/settings/reset — Factory Reset All Settings
-router.post('/reset', authMiddleware, requirePage('settings', 'edit'), async (req, res) => {
+router.post('/reset', authMiddleware, validate(S['POST /reset']), requirePage('settings', 'edit'), async (req, res) => {
   try {
     const { password } = req.body;
     if (!password) return res.status(400).json({ error: 'Admin password required to reset settings' });
@@ -446,13 +998,32 @@ router.post('/reset', authMiddleware, requirePage('settings', 'edit'), async (re
   }
 });
 
+function requireSettingsOrMaintControl(action) {
+  const settingsGuard = requirePage('settings', action);
+  const controlGuard = requirePage('control', action, { tab: 'maintenance' });
+  return function (req, res, next) {
+    if (req.params?.key === 'maintenance') {
+      const hasSettings = Boolean(req.access?.pages?.settings);
+      const hasControl = Boolean(req.access?.pages?.control);
+      if (!hasSettings && hasControl) {
+        return controlGuard(req, res, next);
+      }
+    }
+    return settingsGuard(req, res, next);
+  };
+}
+
 // GET /api/settings/:key
-router.get('/:key', authMiddleware, async (req, res) => {
+router.get('/:key', authMiddleware, validate(S['GET /:key']), requireSettingsOrMaintControl('view'), async (req, res) => {
   try {
     if (req.params.key === 'special_delete_password') return res.status(403).json({ error: 'Forbidden' });
     const key = req.params.key;
     if (DEFAULT_SETTINGS_MAP[key]) {
       const val = await getSetting(key);
+      if (key === 'mailer' && isPlainObject(val)) {
+        const hasPass = Boolean(val.smtpPass);
+        return res.json({ ...val, smtpPassConfigured: hasPass, smtpPass: hasPass ? '********' : '' });
+      }
       return res.json(val);
     }
     const s = await M.Settings.findOne({ key }).lean();
@@ -464,58 +1035,90 @@ router.get('/:key', authMiddleware, async (req, res) => {
 });
 
 async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
-  if (!key || key === 'special_delete_password') {
-    throw new Error('Invalid setting key');
+  if (!key || key === 'special_delete_password' || !VALID_SETTING_KEYS.has(key)) {
+    const err = new Error('Unknown or restricted setting domain');
+    err.status = 400;
+    err.details = [{ path: 'key', code: 'invalid_key', message: 'Unknown or restricted setting domain' }];
+    throw err;
   }
 
-  let newValue = { ...(incomingValue || {}) };
-
-  // Handle shorthand aliases from control.html or legacy callers
-  if (key === 'institution') {
-    if (newValue.name && !newValue.institutionName) newValue.institutionName = newValue.name;
-    if (newValue.short && !newValue.institutionShort) newValue.institutionShort = newValue.short;
-    if (newValue.tagline && !newValue.institutionTagline) newValue.institutionTagline = newValue.tagline;
-    if (newValue.addr && !newValue.institutionAddress) newValue.institutionAddress = newValue.addr;
-    if (newValue.email && !newValue.institutionEmail) newValue.institutionEmail = newValue.email;
-    if (newValue.phone && !newValue.institutionPhone) newValue.institutionPhone = newValue.phone;
-    if (newValue.web && !newValue.institutionWebsite) newValue.institutionWebsite = newValue.web;
-  } else if (key === 'academic') {
-    if (newValue.year && !newValue.academicYear) newValue.academicYear = newValue.year;
-    if (newValue.sem && !newValue.currentSemesterType) newValue.currentSemesterType = newValue.sem;
-    if (newValue.minAtt !== undefined && newValue.minAttendance === undefined) newValue.minAttendance = Number(newValue.minAtt);
-    if (newValue.wdays !== undefined && newValue.workingDays === undefined) newValue.workingDays = Number(newValue.wdays);
-  } else if (key === 'security') {
-    if (newValue.forcePw !== undefined && newValue.forcePasswordChange === undefined) newValue.forcePasswordChange = newValue.forcePw;
-    if (newValue.strongPw !== undefined && newValue.requireStrongPassword === undefined) newValue.requireStrongPassword = newValue.strongPw;
-    if (newValue.timeout !== undefined && newValue.sessionTimeout === undefined) newValue.sessionTimeout = newValue.timeout;
-    if (newValue.timeoutMin !== undefined && newValue.sessionTimeoutMins === undefined) newValue.sessionTimeoutMins = Number(newValue.timeoutMin);
-    if (newValue.maxLogin !== undefined && newValue.maxLoginAttempts === undefined) newValue.maxLoginAttempts = Number(newValue.maxLogin);
+  const checked = validateSettingDomain(key, incomingValue);
+  if (!checked.ok) {
+    const err = new Error(checked.error || 'Validation failed');
+    err.status = 400;
+    err.details = checked.details;
+    throw err;
   }
+  const newValue = checked.value;
 
   const existing = await M.Settings.findOne({ key }).lean();
-  const prevValue = existing?.value || {};
-  const defaultVal = DEFAULT_SETTINGS_MAP[key]?.value || {};
+  const prevValue = existing?.value ?? (Array.isArray(newValue) ? [] : {});
+  const defaultVal = DEFAULT_SETTINGS_MAP[key]?.value;
 
-  // Shallow merge: default -> previous -> new values
-  const mergedValue = {
-    ...defaultVal,
-    ...prevValue,
-    ...newValue
-  };
+  // Merge incoming domain updates safely
+  const mergedValue = Array.isArray(newValue)
+    ? newValue
+    : deepMergePlain(
+        deepMergePlain({}, isPlainObject(defaultVal) ? defaultVal : {}),
+        deepMergePlain(isPlainObject(prevValue) ? prevValue : {}, newValue)
+      );
 
-  // Audit field diffs
+  // Enforce Sudo-only governance & extension/back-online metadata on maintenance settings
+  if (key === 'maintenance' && isPlainObject(mergedValue)) {
+    const { isSudoAdmin } = require('../utils/access');
+    const callerIsSudo = isSudoAdmin(user);
+    if (!callerIsSudo) {
+      const rolesChanged = incomingValue?.affectedRoles !== undefined &&
+        JSON.stringify(incomingValue.affectedRoles || []) !== JSON.stringify(prevValue?.affectedRoles || []);
+      const specialsChanged = incomingValue?.specialUsers !== undefined &&
+        JSON.stringify(incomingValue.specialUsers || []) !== JSON.stringify(prevValue?.specialUsers || []);
+      if (rolesChanged || specialsChanged) {
+        const err = new Error('Only Sudo Admin can change blocked roles or special access.');
+        err.status = 403;
+        throw err;
+      }
+    }
+
+    const wasActive = Boolean(prevValue && prevValue.active);
+    const willBeActive = Boolean(mergedValue.active);
+    const nowIso = new Date().toISOString();
+    if (!wasActive && willBeActive) {
+      mergedValue.startedAt = mergedValue.startedAt || nowIso;
+      mergedValue.originalEndTime = mergedValue.endTime || null;
+      mergedValue.extendedByMinutes = 0;
+      mergedValue.extendedAt = null;
+      mergedValue.postBackOnlineUntil = null;
+    } else if (wasActive && willBeActive && mergedValue.endTime && String(prevValue?.endTime || '') !== String(mergedValue.endTime || '')) {
+      const prevMs = prevValue?.endTime ? new Date(prevValue.endTime).getTime() : NaN;
+      const nextMs = new Date(mergedValue.endTime).getTime();
+      if (Number.isFinite(nextMs) && (!Number.isFinite(prevMs) || nextMs > prevMs)) {
+        const origEnd = prevValue.originalEndTime || prevValue.endTime || mergedValue.endTime;
+        const extMin = Math.max(0, Math.round((nextMs - new Date(origEnd).getTime()) / 60000));
+        mergedValue.originalEndTime = origEnd;
+        mergedValue.extendedByMinutes = extMin;
+        mergedValue.extendedAt = nowIso;
+      }
+    } else if (wasActive && !willBeActive) {
+      mergedValue.postBackOnlineUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      mergedValue.originalEndTime = null;
+      mergedValue.extendedByMinutes = 0;
+      mergedValue.extendedAt = null;
+      mergedValue.closingSummary = null;
+    }
+  }
+
+  // Audit field diffs (redact secrets like mailer.smtpPass)
+  const auditPrev = key === 'mailer' ? redactMailerForAudit(prevValue) : prevValue;
+  const auditMerged = key === 'mailer' ? redactMailerForAudit(mergedValue) : mergedValue;
   const historyEntries = [];
-  const allFields = Array.from(new Set([...Object.keys(prevValue), ...Object.keys(mergedValue)]));
-  for (const field of allFields) {
-    const pVal = prevValue[field];
-    const nVal = mergedValue[field];
-    if (JSON.stringify(pVal) !== JSON.stringify(nVal)) {
+  if (Array.isArray(mergedValue)) {
+    if (JSON.stringify(prevValue) !== JSON.stringify(mergedValue)) {
       historyEntries.push({
         card: existing?.card || DEFAULT_SETTINGS_MAP[key]?.card || key,
         key,
-        field,
-        previousValue: pVal !== undefined ? pVal : null,
-        newValue: nVal !== undefined ? nVal : null,
+        field: key,
+        previousValue: auditPrev,
+        newValue: auditMerged,
         updatedBy: {
           role: user?.role || 'admin',
           username: user?.username || 'admin',
@@ -525,6 +1128,30 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
         },
         timestamp: new Date()
       });
+    }
+  } else {
+    const prevObj = isPlainObject(auditPrev) ? auditPrev : {};
+    const allFields = Array.from(new Set([...Object.keys(prevObj), ...Object.keys(auditMerged)]));
+    for (const field of allFields) {
+      const pVal = prevObj[field];
+      const nVal = auditMerged[field];
+      if (JSON.stringify(pVal) !== JSON.stringify(nVal)) {
+        historyEntries.push({
+          card: existing?.card || DEFAULT_SETTINGS_MAP[key]?.card || key,
+          key,
+          field,
+          previousValue: pVal !== undefined ? pVal : null,
+          newValue: nVal !== undefined ? nVal : null,
+          updatedBy: {
+            role: user?.role || 'admin',
+            username: user?.username || 'admin',
+            name: user?.name || 'Admin',
+            trackId: user?.trackId || '',
+            ip: ip || '',
+          },
+          timestamp: new Date()
+        });
+      }
     }
   }
 
@@ -542,6 +1169,9 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
   );
 
   invalidateSettingsCache(key);
+  if (key === 'institution') {
+    invalidateTimezoneCache();
+  }
 
   // Sync regulationMinAttendance into Year model when academic settings update
   if (key === 'academic' && mergedValue.regulationMinAttendance && typeof mergedValue.regulationMinAttendance === 'object') {
@@ -567,28 +1197,57 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
     }
   }
 
-  // Special detailed logging for maintenance changes
+  // Special detailed logging for maintenance changes (audit: who, what, when; never save message text)
   if (key === 'maintenance') {
     const v = mergedValue;
-    const action = v.active ? 'Maintenance Mode Enabled' : 'Maintenance Mode Disabled';
+    const prevActive = Boolean(prevValue && prevValue.active);
+    const nextActive = Boolean(v.active);
+    let action = 'Maintenance Configuration Saved';
+    let severity = 'info';
+    let details = '';
     const affected = (v.affectedRoles || []).join(', ') || 'none';
     const endInfo = v.endTime ? ` | End: ${new Date(v.endTime).toLocaleString('en-IN')}` : '';
-    const details = `Roles blocked: ${affected}${endInfo} | Msg: "${(v.message || '').slice(0, 60)}"`;
+    if (!prevActive && nextActive) {
+      action = 'Maintenance Mode Enabled';
+      severity = 'warning';
+      details = `Roles blocked: ${affected}${endInfo}`;
+      try {
+        const sysMaint = require('../services/systemMaintenance.service');
+        sysMaint.closeMaintenanceSockets({
+          phase: 'active',
+          message: v.message,
+          endsAt: v.endTime,
+          specialUsers: v.specialUsers || []
+        });
+      } catch (_) {}
+    } else if (prevActive && !nextActive) {
+      action = 'Maintenance Mode Disabled';
+      severity = 'info';
+      details = 'All users can sign in';
+      try { require('../jobs/substitutionExpiry').resetSkipCounter(); } catch (_) {}
+    } else if (prevActive && nextActive && String(prevValue?.endTime || '') !== String(v.endTime || '')) {
+      action = 'Maintenance Mode Extended';
+      severity = 'warning';
+      details = `Roles blocked: ${affected}${endInfo}`;
+    } else {
+      details = `roles: ${affected}${endInfo}`;
+    }
+    try { require('../services/systemMaintenance.service').clearScheduledCache(); } catch (_) {}
     await logAction(
       user?._id,
       user?.name || 'Admin',
       user?.role || 'admin',
       action,
       details,
-      'settings',
-      v.active ? 'warning' : 'info',
+      'maintenance',
+      severity,
       ip,
       sessionId,
       {
         module: 'settings',
         subType: 'action',
         trackId: user?.trackId,
-        changes: { before: prevValue, after: mergedValue }
+        changes: { before: auditPrev, after: auditMerged }
       }
     );
   } else {
@@ -606,16 +1265,21 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
         module: 'settings',
         subType: 'field-edit',
         trackId: user?.trackId,
-        changes: { before: prevValue, after: mergedValue }
+        changes: { before: auditPrev, after: auditMerged }
       }
     );
   }
 
-  return s && s.value ? s.value : mergedValue;
+  const out = s && s.value ? s.value : mergedValue;
+  if (key === 'mailer' && isPlainObject(out)) {
+    const hasPass = Boolean(out.smtpPass);
+    return { ...out, smtpPassConfigured: hasPass, smtpPass: hasPass ? '********' : '' };
+  }
+  return out;
 }
 
 // PUT /api/settings — Batch or Keyed Setting Update
-router.put('/', authMiddleware, requirePage('settings', 'edit'), async (req, res) => {
+router.put('/', authMiddleware, validate(S['PUT /']), requirePage('settings', 'edit'), async (req, res) => {
   try {
     const targetKey = req.body.key || req.body.card;
     if (targetKey) {
@@ -624,40 +1288,52 @@ router.put('/', authMiddleware, requirePage('settings', 'edit'), async (req, res
       return res.json({ ok: true, message: `Setting ${targetKey} updated`, data: updated });
     }
 
-    const CARD_KEYS = [
-      'institution', 'pages', 'attendance', 'teachers', 'models', 'academic', 
-      'security', 'device', 'trust', 'broadcast', 'advanced', 'maintenance', 'settings',
-      'controller', 'studentLeave', 'od', 'approvals', 'substitution', 'facultyLeave', 'evidence', 'hostel',
-      'driveSync', 'mailer'
-    ];
     const sourceObj = req.body.settings || req.body.value || req.body;
-    const matchedKeys = Object.keys(sourceObj || {}).filter(k => CARD_KEYS.includes(k));
-
-    if (matchedKeys.length > 0) {
-      const results = {};
-      for (const k of matchedKeys) {
-        results[k] = await updateSettingDomain(k, sourceObj[k], req.user, req.ip, req.user.sessionId);
-      }
-      return res.json({ ok: true, message: `${matchedKeys.length} settings domain(s) updated`, data: results });
+    const rawKeys = Object.keys(sourceObj || {});
+    if (rawKeys.length === 0) {
+      return res.status(400).json({ error: 'No valid setting key or card provided in request' });
+    }
+    const invalidKeys = rawKeys.filter(k => !VALID_SETTING_KEYS.has(k));
+    if (invalidKeys.length > 0) {
+      return res.status(400).json({ error: `Unknown setting domain: ${invalidKeys[0]}` });
     }
 
-    return res.status(400).json({ error: 'No valid setting key or card provided in request' });
+    const results = {};
+    for (const k of rawKeys) {
+      results[k] = await updateSettingDomain(k, sourceObj[k], req.user, req.ip, req.user.sessionId);
+    }
+    return res.json({ ok: true, message: `${rawKeys.length} settings domain(s) updated`, data: results });
   } catch (err) {
+    if (err.status === 403) {
+      return res.status(403).json({ error: 'Only Sudo Admin can change blocked roles or special access.' });
+    }
+    if (err.status === 400) {
+      return res.status(400).json({ error: 'Invalid settings payload', details: err.details });
+    }
     sendError(res, err, 500);
   }
 });
 
 // PUT /api/settings/:key — Save & Audit Specific Setting Domain
-router.put('/:key', authMiddleware, requirePage('settings', 'edit'), async (req, res) => {
+router.put('/:key', authMiddleware, validate(S['PUT /:key']), requireSettingsOrMaintControl('edit'), async (req, res) => {
   try {
     if (req.params.key === 'special_delete_password') return res.status(403).json({ error: 'Forbidden' });
 
     const key = req.params.key;
+    if (!VALID_SETTING_KEYS.has(key)) {
+      return res.status(400).json({ error: 'Unknown setting domain' });
+    }
     const incoming = req.body.value !== undefined ? req.body.value : req.body;
     const updated = await updateSettingDomain(key, incoming, req.user, req.ip, req.user.sessionId);
 
     res.json(updated);
   } catch (err) {
+    if (err.status === 403) {
+      return res.status(403).json({ error: 'Only Sudo Admin can change blocked roles or special access.' });
+    }
+    if (err.status === 400) {
+      return res.status(400).json({ error: 'Invalid settings payload', details: err.details });
+    }
     sendError(res, err, 500);
   }
 });

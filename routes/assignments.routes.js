@@ -1,12 +1,17 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
 const { authMiddleware, requirePage } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/assignments.schema');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { syncClassSubjectSet } = require('../services/subjectSetService');
 
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res) => {
   const filter = {};
   if (req.query.subjectId) filter.subjectId = sanitizeToString(req.query.subjectId);
   if (req.query.teacherId) filter.teacherId = sanitizeToString(req.query.teacherId);
@@ -14,9 +19,9 @@ router.get('/', authMiddleware, async (req, res) => {
     filter.teacherId = req.user.roleId || req.user._id;
   if (req.query.classId) filter.classId = sanitizeToString(req.query.classId);
   res.json(await M.Assignment.find(filter).sort({ teacherName: 1 }));
-});
+}));
 
-router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'struct' }), async (req, res) => {
+router.post('/', authMiddleware, validate(S['POST /']), requirePage('admin', 'create', { tab: 'struct' }), asyncHandler(async (req, res, next) => {
   try {
     const teacherId = sanitizeToString(req.body.teacherId);
     const classId = sanitizeToString(req.body.classId);
@@ -51,32 +56,81 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'struct' 
     }
     await logAction(req.user._id, req.user.name, req.user.role, 'Assignment Created', `${safeData.subjectName || req.body.subjectName || ''} → ${safeData.className || req.body.className || ''}`, 'data', 'info', req.ip);
     res.status(201).json(asgn);
-  } catch (err) { res.status(400).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
-router.post('/bulk', authMiddleware, requirePage('admin', 'create', { tab: 'struct' }), async (req, res) => {
+const SAFE_ASSIGN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const SAFE_HALL_NO_RE = /^[A-Za-z0-9 _./-]{1,32}$/;
+
+function buildSafeAssignmentRow(a, fallbackClassId, fallbackSubjectId, fallbackTeacherId, actorInfo) {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return null;
+  const targetClassId = a.classId !== undefined ? a.classId : fallbackClassId;
+  const targetSubjectId = a.subjectId !== undefined ? a.subjectId : fallbackSubjectId;
+  const targetTeacherId = a.teacherId !== undefined ? a.teacherId : fallbackTeacherId;
+  if (
+    typeof targetClassId !== 'string' || !SAFE_ASSIGN_ID_RE.test(targetClassId) ||
+    typeof targetSubjectId !== 'string' || !SAFE_ASSIGN_ID_RE.test(targetSubjectId) ||
+    typeof targetTeacherId !== 'string' || !SAFE_ASSIGN_ID_RE.test(targetTeacherId)
+  ) {
+    return null;
+  }
+  const hallNo = typeof a.hallNo === 'string' ? a.hallNo.trim() : '';
+  if (!hallNo || !SAFE_HALL_NO_RE.test(hallNo)) {
+    return null;
+  }
+  const row = {
+    classId: targetClassId,
+    subjectId: targetSubjectId,
+    teacherId: targetTeacherId,
+    hallNo,
+    createdBy: actorInfo,
+    updatedBy: actorInfo
+  };
+  if (typeof a.className === 'string') row.className = a.className.trim().slice(0, 120);
+  if (typeof a.subjectName === 'string') row.subjectName = a.subjectName.trim().slice(0, 120);
+  if (typeof a.teacherName === 'string') row.teacherName = a.teacherName.trim().slice(0, 120);
+  if (typeof a.deptName === 'string') row.deptName = a.deptName.trim().slice(0, 120);
+  if (typeof a.deptCode === 'string') row.deptCode = a.deptCode.trim().slice(0, 64);
+  if (typeof a.remarks === 'string') row.remarks = a.remarks.trim().slice(0, 500);
+  if (typeof a.source === 'string' && (a.source === 'timetable' || a.source === 'manual')) row.source = a.source;
+  if (typeof a.timetableTrackId === 'string' && SAFE_ASSIGN_ID_RE.test(a.timetableTrackId)) row.timetableTrackId = a.timetableTrackId;
+  if (typeof a.roomId === 'string' && SAFE_ASSIGN_ID_RE.test(a.roomId)) row.roomId = a.roomId;
+  if (typeof a.periodsPerWeek === 'number' && Number.isFinite(a.periodsPerWeek) && a.periodsPerWeek >= 0 && a.periodsPerWeek <= 50) {
+    row.periodsPerWeek = a.periodsPerWeek;
+  }
+  if (typeof a.isLab === 'boolean') row.isLab = a.isLab;
+  return row;
+}
+
+router.post('/bulk', authMiddleware, validate(S['POST /bulk']), requirePage('admin', 'create', { tab: 'struct' }), asyncHandler(async (req, res, next) => {
   try {
     const { subjectId, classId, teacherId, assignments } = req.body;
 
-    // Validation: either subjectId, classId, or teacherId must be provided
+    // Validation: either subjectId, classId, or teacherId must be provided as safe string <= 64 chars
     if (!subjectId && !classId && !teacherId)
       return res.status(400).json({ error: 'Either subjectId, classId, or teacherId is required' });
-    if (!Array.isArray(assignments) || assignments.length === 0)
-      return res.status(400).json({ error: 'assignments[] must be a non-empty array' });
+    if (subjectId !== undefined && subjectId !== null && (typeof subjectId !== 'string' || !SAFE_ASSIGN_ID_RE.test(subjectId)))
+      return res.status(400).json({ error: 'Invalid subjectId' });
+    if (classId !== undefined && classId !== null && (typeof classId !== 'string' || !SAFE_ASSIGN_ID_RE.test(classId)))
+      return res.status(400).json({ error: 'Invalid classId' });
+    if (teacherId !== undefined && teacherId !== null && (typeof teacherId !== 'string' || !SAFE_ASSIGN_ID_RE.test(teacherId)))
+      return res.status(400).json({ error: 'Invalid teacherId' });
+    if (!Array.isArray(assignments) || assignments.length === 0 || assignments.length > 500)
+      return res.status(400).json({ error: 'assignments[] must be a non-empty array of at most 500 rows' });
 
-    // Validate each row has required fields
+    const actorInfo = { userId: req.user._id, name: req.user.name, trackId: req.user.trackId || '' };
+    const prepared = [];
     for (let i = 0; i < assignments.length; i++) {
-      const { classId: cId, subjectId: sId, teacherId: tId, hallNo } = assignments[i];
-      const targetClassId = cId || classId;
-      const targetSubjectId = sId || subjectId;
-      const targetTeacherId = tId || teacherId;
-      if (!targetClassId || !targetSubjectId || !targetTeacherId || !hallNo)
-        return res.status(400).json({ error: `Row ${i + 1}: classId, subjectId, teacherId and hallNo are required` });
+      const safeRow = buildSafeAssignmentRow(assignments[i], classId, subjectId, teacherId, actorInfo);
+      if (!safeRow) {
+        return res.status(400).json({ error: `Row ${i + 1}: valid classId, subjectId, teacherId and hallNo are required` });
+      }
+      prepared.push(safeRow);
     }
 
     if (subjectId) {
       // Duplicate section check (same subject + class)
-      const classIds = assignments.map(a => a.classId);
+      const classIds = prepared.map(a => a.classId);
       const uniqueIds = new Set(classIds);
       if (uniqueIds.size !== classIds.length)
         return res.status(409).json({ error: 'Duplicate section detected — each class must appear only once per subject' });
@@ -85,8 +139,6 @@ router.post('/bulk', authMiddleware, requirePage('admin', 'create', { tab: 'stru
       const deleted = await M.Assignment.deleteMany({ subjectId });
 
       // Insert all new rows in one shot
-      const actorInfo = { userId: req.user._id, name: req.user.name, trackId: req.user.trackId || '' };
-      const prepared = assignments.map(a => ({ ...a, createdBy: actorInfo, updatedBy: actorInfo }));
       const saved = await M.Assignment.insertMany(prepared);
       const affectedClassIds = [...new Set(saved.map(s => s.classId).filter(Boolean))];
       for (const cid of affectedClassIds) {
@@ -104,7 +156,7 @@ router.post('/bulk', authMiddleware, requirePage('admin', 'create', { tab: 'stru
       return res.status(201).json({ success: true, count: saved.length, data: saved });
     } else if (classId) {
       // Duplicate subject check (same class + subject)
-      const subjectIds = assignments.map(a => a.subjectId);
+      const subjectIds = prepared.map(a => a.subjectId);
       const uniqueIds = new Set(subjectIds);
       if (uniqueIds.size !== subjectIds.length)
         return res.status(409).json({ error: 'Duplicate subject detected — each subject must appear only once per class' });
@@ -113,8 +165,6 @@ router.post('/bulk', authMiddleware, requirePage('admin', 'create', { tab: 'stru
       const deleted = await M.Assignment.deleteMany({ classId });
 
       // Insert all new rows in one shot
-      const actorInfo = { userId: req.user._id, name: req.user.name, trackId: req.user.trackId || '' };
-      const prepared = assignments.map(a => ({ ...a, createdBy: actorInfo, updatedBy: actorInfo }));
       const saved = await M.Assignment.insertMany(prepared);
       const affectedClassIds = [...new Set(saved.map(s => s.classId).filter(Boolean))];
       for (const cid of affectedClassIds) {
@@ -132,7 +182,7 @@ router.post('/bulk', authMiddleware, requirePage('admin', 'create', { tab: 'stru
       return res.status(201).json({ success: true, count: saved.length, data: saved });
     } else if (teacherId) {
       // Duplicate check: each class section and subject must appear only once for this teacher
-      const comboKeys = assignments.map(a => `${a.classId}_${a.subjectId}`);
+      const comboKeys = prepared.map(a => `${a.classId}_${a.subjectId}`);
       const uniqueKeys = new Set(comboKeys);
       if (uniqueKeys.size !== comboKeys.length)
         return res.status(409).json({ error: 'Duplicate assignment detected — each class section and subject must appear only once' });
@@ -141,8 +191,6 @@ router.post('/bulk', authMiddleware, requirePage('admin', 'create', { tab: 'stru
       const deleted = await M.Assignment.deleteMany({ teacherId });
 
       // Insert all new rows in one shot
-      const actorInfo = { userId: req.user._id, name: req.user.name, trackId: req.user.trackId || '' };
-      const prepared = assignments.map(a => ({ ...a, createdBy: actorInfo, updatedBy: actorInfo }));
       const saved = await M.Assignment.insertMany(prepared);
       const affectedClassIds = [...new Set(saved.map(s => s.classId).filter(Boolean))];
       for (const cid of affectedClassIds) {
@@ -161,11 +209,11 @@ router.post('/bulk', authMiddleware, requirePage('admin', 'create', { tab: 'stru
     }
   } catch (err) {
     console.error('Bulk assignment error:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'struct' }), async (req, res) => {
+router.delete('/:id', authMiddleware, validate(S['DELETE /:id']), requirePage('admin', 'delete', { tab: 'struct' }), asyncHandler(async (req, res, next) => {
   try {
     const asgn = await M.Assignment.findById(req.params.id).lean();
     if (asgn) {
@@ -185,8 +233,8 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'str
     await logAction(req.user._id, req.user.name, req.user.role, 'Assignment Removed', asgn?.subjectName || req.params.id, 'data', 'warning', req.ip);
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

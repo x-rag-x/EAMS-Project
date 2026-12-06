@@ -1,46 +1,43 @@
 const express = require('express');
+const asyncHandler = require('../../utils/asyncHandler');
 const router = express.Router();
-const multer = require('multer');
+const { registerParamChecks } = require('../../middleware/paramChecks');
+registerParamChecks(router);
 const path = require('path');
 const M = require('../../models');
 const { authMiddleware, requirePage } = require('../../middleware/auth');
-const { loadBatch } = require('../../services/bulk/access');
+const { validate } = require('../../middleware/validate');
+const S = require('../../validation/bulk.schema');
+const { loadBatch, requireBulk } = require('../../services/bulk/access');
 const { transition } = require('../../services/bulk/stateMachine');
 const { postMessage } = require('../../services/bulk/messages');
 const { runStageJob, runRescanJob } = require('../../services/bulk/pipeline');
 const { runCommitJob } = require('../../services/bulk/commit');
 const storage = require('../../services/bulk/storage');
 
-const MAX_FILE_MB = 10;
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_FILE_MB * 1024 * 1024 }
-});
+const { uploadFor, inspectUploadedFile } = require('../../utils/uploadPolicy');
+
+const upload = uploadFor('xlsx', { maxMB: 10 });
 
 function validateFile(file) {
-  if (!file) throw new Error('No spreadsheet file uploaded');
-  const ext = path.extname(file.originalname).toLowerCase();
-  const allowed = ['.xlsx', '.csv'];
-  if (!allowed.includes(ext)) {
-    throw new Error(`Unsupported file type "${ext}". Please upload an .xlsx or .csv spreadsheet file.`);
+  const checked = inspectUploadedFile(file, 'xlsx', { allowCsv: true });
+  if (!checked.ok) {
+    const err = new Error(checked.error);
+    err.status = 400;
+    throw err;
   }
-
-  // Magic bytes check for .xlsx (must start with PK / 0x50 0x4B)
-  if (ext === '.xlsx') {
-    if (!file.buffer || file.buffer.length < 4 || file.buffer[0] !== 0x50 || file.buffer[1] !== 0x4b) {
-      throw new Error('Corrupted or invalid Excel file. File does not have a valid XLSX header signature.');
-    }
-  }
+  return checked;
 }
 
 // ── UPLOAD FILE & START BACKGROUND STAGE JOB ──
 router.post(
   '/batches/:id/upload',
   authMiddleware,
-  requirePage('bulk', 'create'),
+  validate(S['POST /batches/:id/upload']),
+  requireBulk('create'),
   loadBatch('ownerOrSudo'),
   upload.single('file'),
-  async (req, res) => {
+  asyncHandler(async (req, res, next) => {
     try {
       validateFile(req.file);
 
@@ -126,18 +123,18 @@ router.post(
           ip: req.ip,
           sessionId: req.user.sessionId
         }).catch(err => {
-          console.error('[Async runStageJob Uncaught]:', err);
+          console.error('[Async runStageJob Failed]:', err?.message || err);
         });
       });
     } catch (err) {
       console.error('[BulkUpload Error]:', err);
-      res.status(err.status || 400).json({ error: err.message });
+      return next(err);
     }
-  }
+  })
 );
 
 // ── RETRY FAILED JOB (STAGE OR COMMIT) ──
-router.post('/batches/:id/retry', authMiddleware, requirePage('bulk', 'create'), loadBatch('ownerOrSudo'), async (req, res) => {
+router.post('/batches/:id/retry', authMiddleware, validate(S['POST /batches/:id/retry']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
   try {
     const batch = req.batch;
     if (batch.status !== 'failed') {
@@ -168,16 +165,16 @@ router.post('/batches/:id/retry', authMiddleware, requirePage('bulk', 'create'),
         : runStageJob(batch._id, req.user, meta);
 
       jobPromise.catch(err => {
-        console.error(`[Async retry ${jobKind} job Uncaught]:`, err);
+        console.error(`[Async retry ${jobKind} job Failed]:`, err?.message || err);
       });
     });
   } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── RESCAN BATCH ──
-router.post('/batches/:id/rescan', authMiddleware, requirePage('bulk', 'create'), loadBatch('ownerOrSudo'), async (req, res) => {
+router.post('/batches/:id/rescan', authMiddleware, validate(S['POST /batches/:id/rescan']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
   try {
     const batch = req.batch;
     if (!['staged', 'skipped_resolved'].includes(batch.status)) {
@@ -208,12 +205,12 @@ router.post('/batches/:id/rescan', authMiddleware, requirePage('bulk', 'create')
       });
     });
   } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── RETRY DRIVE UPLOAD ONLY ──
-router.post('/batches/:id/retry-drive', authMiddleware, requirePage('bulk', 'create'), loadBatch('ownerOrSudo'), async (req, res) => {
+router.post('/batches/:id/retry-drive', authMiddleware, validate(S['POST /batches/:id/retry-drive']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
   try {
     const batch = req.batch;
     const { createBatchFolder, uploadBufferToDrive } = require('../../utils/googleDrive');
@@ -248,12 +245,12 @@ router.post('/batches/:id/retry-drive', authMiddleware, requirePage('bulk', 'cre
 
     res.json({ ok: true, drive: batch.drive });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── DEPRECATED / LEGACY BLOCKING STAGE WRAPPER (FOR OLD UI) ──
-router.post('/stage', authMiddleware, requirePage('bulk', 'create'), upload.single('file'), async (req, res) => {
+router.post('/stage', authMiddleware, requirePage('bulk', 'create'), upload.single('file'), validate(S['POST /stage']), asyncHandler(async (req, res, next) => {
   try {
     validateFile(req.file);
     const type = req.body.type || 'dept';
@@ -307,8 +304,8 @@ router.post('/stage', authMiddleware, requirePage('bulk', 'create'), upload.sing
     });
   } catch (err) {
     console.error('[Legacy /stage Error]:', err);
-    res.status(err.status || 500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

@@ -1,4 +1,5 @@
-const { sanitizeFullName, splitFirstLastName } = require('../../../utils/nameFormat');
+const { sanitizeFullName } = require('../../../utils/nameFormat');
+const f = require('../../../validation/fields');
 
 const columns = [
   {
@@ -11,6 +12,7 @@ const columns = [
     normalize: v => sanitizeFullName(v),
     validate: (v) => {
       if (!v) return 'Name missing';
+      if (!f.name.safeParse(v).success) return 'Name invalid or exceeds 100 characters';
       return null;
     }
   },
@@ -69,13 +71,14 @@ const columns = [
   {
     key: 'email',
     label: 'Email',
-    required: false,
+    required: true,
     aliases: ['email', 'mail', 'emailaddress'],
     example: 'sarah.c@college.edu',
     help: 'Official institutional contact email',
     normalize: v => String(v || '').trim().toLowerCase(),
     validate: (v) => {
-      if (v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) {
+      if (!v) return 'Email missing';
+      if (!f.email.safeParse(v).success) {
         return 'Invalid email format';
       }
       return null;
@@ -87,8 +90,14 @@ const columns = [
     required: false,
     aliases: ['gender', 'sex'],
     example: 'Female',
-    help: 'Male, Female, or unspecified',
-    normalize: v => String(v || 'unspecified').trim(),
+    help: 'Male, Female, Other, or unspecified',
+    normalize: v => {
+      const s = String(v || '').trim().toLowerCase();
+      if (s === 'male' || s === 'm') return 'Male';
+      if (s === 'female' || s === 'f') return 'Female';
+      if (s === 'other' || s === 'o') return 'Other';
+      return 'unspecified';
+    },
     validate: () => null
   },
   {

@@ -1,0 +1,213 @@
+/* Phase 7 Task 7.2 — Hall Occupancy Map & Clock-Time Timeline Styles (FEAT-15, FEAT-17, TIM-2) */
+
+.tt-timeline-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.tt-timeline-grid th,
+.tt-timeline-grid td {
+  border: 1px solid var(--br, rgba(27, 94, 32, 0.14));
+  padding: 4px 4px;
+  vertical-align: middle;
+}
+
+.tt-timeline-head-th {
+  background: var(--gP, #f4f7f4);
+  text-align: center;
+  min-width: 56px;
+}
+
+.tt-timeline-head-clock {
+  font-family: 'DM Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--td, #1f2937);
+  white-space: nowrap;
+}
+
+.tt-timeline-head-sets {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 3px;
+  font-size: 8.5px;
+  line-height: 1.2;
+}
+
+.tt-set-badge {
+  display: inline-block;
+  padding: 1px 3px;
+  border-radius: 3px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tt-set-badge.set1 {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.tt-set-badge.set2 {
+  background: #f5f3ff;
+  color: #6d28d9;
+}
+
+.tt-set-badge.is-break {
+  background: #f1f5f9;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.tt-hall-row-label {
+  min-width: 108px;
+  background: #ffffff;
+  font-weight: 600;
+}
+
+.tt-hall-row-meta {
+  font-size: 10px;
+  color: var(--tmu, #64748b);
+  font-weight: 400;
+  margin-top: 2px;
+}
+
+.tt-hall-cell-busy {
+  background: #fef2f2;
+  color: #991b1b;
+  border-left: 3px solid #dc2626 !important;
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.tt-hall-cell-busy.is-draft {
+  background: #fffbeb;
+  color: #92400e;
+  border-left-color: #d97706 !important;
+}
+
+.tt-hall-cell-clash {
+  background: #fee2e2;
+  color: #7f1d1d;
+  border-left: 3px solid #b91c1c !important;
+}
+
+.tt-hall-cell-break {
+  background: #f8fafc;
+  color: #94a3b8;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.tt-hall-cell-free {
+  background: #f0fdf4;
+  text-align: center;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.tt-hall-cell-free.is-target-window {
+  background: #dcfce7;
+  box-shadow: inset 0 0 0 2px #16a34a;
+}
+
+.tt-hall-free-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 36px;
+  background: transparent;
+  border: 1px dashed rgba(22, 163, 74, 0.35);
+  border-radius: 6px;
+  color: #15803d;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 3px 4px;
+}
+
+.tt-hall-free-btn:hover {
+  background: #bbf7d0;
+  border-color: #15803d;
+}
+
+.tt-hall-free-btn.is-readonly {
+  cursor: default;
+  border-style: dotted;
+  color: #166534;
+  opacity: 0.78;
+}
+
+.tt-hall-free-btn.is-readonly:hover {
+  background: transparent;
+}
+
+.tt-hall-map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.tt-hall-day-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tt-hall-day-tab {
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--br, rgba(27, 94, 32, 0.18));
+  background: #ffffff;
+  color: var(--td, #1f2937);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tt-hall-day-tab.active {
+  background: var(--gD, #1b5e20);
+  color: #ffffff;
+  border-color: var(--gD, #1b5e20);
+}
+
+.tt-selected-slot-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #ecfdf5;
+  border: 1px solid #86efac;
+  color: #14532d;
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+
+.tt-sub-candidate-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #ffffff;
+  border: 1px solid var(--br, rgba(27, 94, 32, 0.14));
+  border-radius: 10px;
+}
+
+.tt-sub-load-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  align-items: center;
+}

@@ -1,14 +1,20 @@
 const express = require('express');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const QRCode = require('qrcode');
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/qrAttendance.schema');
 const { isSudoAdmin } = require('../utils/access');
 const { qrAttendanceLimiter, qrAttendanceIpLimiter } = require('../utils/rateLimiters');
 const { checkLiveSessionGuard } = require('../middleware/portalGuard');
 const { getSetting } = require('../utils/settingsCache');
 const { logAction } = require('../utils/logAction');
 const { evaluateDeviceTrust } = require('../utils/deviceTrust');
+const { verifyAttendanceGeofence } = require('../utils/geofence');
+const { verifySessionOwner } = require('../utils/assignmentAuth');
 const {
   encryptQrPayload,
   decryptQrPayload,
@@ -41,8 +47,11 @@ function haversineDistance(lat1, lon1, lat2, lon2) {
  * GET /api/qr-attendance/generate-qr
  * Generate QR code image from text data
  */
-router.get('/generate-qr', qrAttendanceLimiter, async (req, res) => {
+router.get('/generate-qr', authMiddleware, validate(S['GET /generate-qr']), qrAttendanceLimiter, async (req, res) => {
   try {
+    if (!req.user || req.user.role === 'student') {
+      return res.status(403).json({ error: 'Authorized staff only' });
+    }
     const { data, size } = req.query;
 
     if (!data || typeof data !== 'string' || !data.trim()) {
@@ -81,7 +90,7 @@ router.get('/generate-qr', qrAttendanceLimiter, async (req, res) => {
  * GET /api/qr-attendance/qr-data/:sessionId
  * Teacher endpoint: Generates active encrypted QR code URL and rotation details
  */
-router.get('/qr-data/:sessionId', authMiddleware, async (req, res) => {
+router.get('/qr-data/:sessionId', authMiddleware, validate(S['GET /qr-data/:sessionId']), async (req, res) => {
   try {
     if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Teachers only' });
@@ -95,11 +104,11 @@ router.get('/qr-data/:sessionId', authMiddleware, async (req, res) => {
       idQueries.unshift({ _id: idParam });
     }
     const session = await M.LiveSession.findOne({
-      $and: [
+      $and: mongoose.trusted([
         { $or: idQueries },
         isSudoAdmin(req.user) ? {} : { $or: [{ teacherId: req.user._id }, { teacherTrackId }] }
-      ]
-    });
+      ])
+    }, null, { sanitizeFilter: true });
 
     if (!session) {
       return res.status(404).json({ error: 'Live session not found' });
@@ -109,14 +118,15 @@ router.get('/qr-data/:sessionId', authMiddleware, async (req, res) => {
       return res.json({ active: false, error: 'Session is no longer active' });
     }
 
-    const scanSession = await M.ScanLiveSession.findOne({ sessionTrackId: session.trackId }).lean();
+    const scanSession = await M.ScanLiveSession.findOne({ sessionTrackId: session.trackId }, null, { sanitizeFilter: true }).lean();
     const rotCount = scanSession?.rotationCount || 2;
     const rotTimeSec = session.qrIntervalSec || scanSession?.rotationTimeSec || DEFAULT_QR_INTERVAL_SEC;
 
     const startTime = scanSession?.startedAt ? new Date(scanSession.startedAt).getTime() : new Date(session.createdAt || Date.now()).getTime();
     const elapsedTotalSec = Math.max(0, Math.floor((Date.now() - startTime) / 1000));
-    const currentRotation = Math.min(rotCount, Math.floor(elapsedTotalSec / rotTimeSec) + 1);
-    const isExpired = elapsedTotalSec >= (rotCount * rotTimeSec);
+    const currentRotation = (scanSession && scanSession.extraPassUsed) ? rotCount + 1 : Math.min(rotCount, Math.floor(elapsedTotalSec / rotTimeSec) + 1);
+    const extraEndsAt = scanSession && scanSession.extraPassUsed && scanSession.extraPassEndsAt ? new Date(scanSession.extraPassEndsAt) : null;
+    const isExpired = extraEndsAt ? Date.now() >= extraEndsAt.getTime() : elapsedTotalSec >= (rotCount * rotTimeSec);
 
     if (isExpired) {
       await Promise.all([
@@ -159,8 +169,11 @@ router.get('/qr-data/:sessionId', authMiddleware, async (req, res) => {
       windowElapsedSec: windowInfo.windowElapsedSec,
       intervalSec: windowInfo.intervalSec,
       currentRotation: currentRotation,
-      totalRotations: rotCount,
+      totalRotations: (scanSession && scanSession.extraPassUsed) ? rotCount + 1 : rotCount,
       rotationCount: rotCount,
+      extraPass: extraEndsAt ? { used: true, seconds: scanSession.extraPassSeconds || 0, endsAt: extraEndsAt, remainingSec: Math.max(0, Math.round((extraEndsAt.getTime() - Date.now()) / 1000)) } : { used: false, seconds: 0, endsAt: null, remainingSec: 0 },
+      rotationsEndAt: new Date(startTime + rotCount * rotTimeSec * 1000),
+      serverNow: new Date(),
       completedCount,
       pendingCount,
       totalParticipants: completedCount + pendingCount
@@ -175,7 +188,7 @@ router.get('/qr-data/:sessionId', authMiddleware, async (req, res) => {
  * POST /api/qr-attendance/save-draft/:sessionId
  * Teacher endpoint: Persists current scan live participation state as a draft in database
  */
-router.post('/save-draft/:sessionId', authMiddleware, async (req, res) => {
+router.post('/save-draft/:sessionId', authMiddleware, validate(S['POST /save-draft/:sessionId']), async (req, res) => {
   try {
     if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Teachers only' });
@@ -186,8 +199,16 @@ router.post('/save-draft/:sessionId', authMiddleware, async (req, res) => {
     if (typeof idParam === 'string' && mongoose.Types.ObjectId.isValid(idParam) && idParam.length === 24) {
       query.$or.unshift({ _id: idParam });
     }
-    await M.ScanLiveSession.updateOne(query, { isDraftSaved: true });
-    res.json({ success: true, message: 'Draft saved' });
+    const scanSession = await M.ScanLiveSession.findOne(query);
+    if (!scanSession) {
+      return res.status(404).json({ error: 'Live scan session not found' });
+    }
+    if (!verifySessionOwner(scanSession, req.user)) {
+      return res.status(403).json({ error: 'You can only save drafts for your own live scan sessions' });
+    }
+    scanSession.isDraftSaved = true;
+    await scanSession.save();
+    res.json({ ok: true, success: true, message: 'Draft saved' });
   } catch (err) {
     console.error('[QR Save Draft Error]:', err);
     res.status(500).json({ error: 'Failed to save draft' });
@@ -198,7 +219,7 @@ router.post('/save-draft/:sessionId', authMiddleware, async (req, res) => {
  * POST /api/qr-attendance/log-loaded
  * Teacher endpoint: Creates an audit log entry when QR code is successfully rendered and ready for scanning
  */
-router.post('/log-loaded', authMiddleware, async (req, res) => {
+router.post('/log-loaded', authMiddleware, validate(S['POST /log-loaded']), async (req, res) => {
   try {
     if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Teachers only' });
@@ -237,7 +258,7 @@ router.post('/log-loaded', authMiddleware, async (req, res) => {
  * POST /api/qr-attendance/decrypt-params
  * Authenticated student endpoint: Decrypts URL params (sid, qid, t) and verifies active session
  */
-router.post('/decrypt-params', authMiddleware, async (req, res) => {
+router.post('/decrypt-params', authMiddleware, validate(S['POST /decrypt-params']), async (req, res) => {
   try {
     if (req.user.role !== 'student') {
       return res.status(403).json({ error: 'Students only' });
@@ -263,7 +284,7 @@ router.post('/decrypt-params', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Invalid or corrupted QR parameters' });
     }
 
-    const session = await M.LiveSession.findOne({ trackId: sessionTrackId });
+    const session = await M.LiveSession.findOne({ trackId: sessionTrackId }, null, { sanitizeFilter: true });
     if (!session) {
       return res.status(404).json({ error: 'Live session not found' });
     }
@@ -294,7 +315,7 @@ router.post('/decrypt-params', authMiddleware, async (req, res) => {
  * Student single attendance submission endpoint:
  * Creates draft (pending) record, executes server validations, updates to completed if valid.
  */
-router.post('/submit', authMiddleware, qrAttendanceIpLimiter, qrAttendanceLimiter, checkLiveSessionGuard, async (req, res) => {
+router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /submit']), qrAttendanceIpLimiter, qrAttendanceLimiter, async (req, res) => {
   try {
     if (req.user.role !== 'student') {
       return res.status(403).json({ error: 'Students only' });
@@ -372,13 +393,14 @@ router.post('/submit', authMiddleware, qrAttendanceIpLimiter, qrAttendanceLimite
     const regNo = student.registerNo || student.regNo || '';
     const studentName = student.fullName || student.name || student.username || '';
 
-    // Check for existing participation attempt (idempotency check)
-    let existingRecord = await M.LiveSessionsAtt.findOne({
+    // Check for existing completed participation attempt before any mutation (L8: check first, write later)
+    const existingCompleted = await M.LiveSessionsAtt.findOne({
       sessionTrackId,
-      studentId: student._id
-    });
+      studentId: student._id,
+      status: 'completed'
+    }).lean();
 
-    if (existingRecord && existingRecord.status === 'completed') {
+    if (existingCompleted) {
       return res.json({
         success: true,
         status: 'completed',
@@ -387,52 +409,7 @@ router.post('/submit', authMiddleware, qrAttendanceIpLimiter, qrAttendanceLimite
       });
     }
 
-    // Initialize/upsert draft record with pending status
-    const draftData = {
-      sessionTrackId,
-      studentId: student._id,
-      studentTrackId,
-      studentName,
-      regNo,
-      qrTrackId,
-      markedAt: new Date(),
-      loginTime: parsedLoginTime,
-      latitude: latitude !== undefined ? Number(latitude) : undefined,
-      longitude: longitude !== undefined ? Number(longitude) : undefined,
-      locationAccuracy: accuracy !== undefined ? Number(accuracy) : undefined,
-      ipAddress: req.ip,
-      deviceId: deviceId ? String(deviceId) : '',
-      deviceSessionId: req.user.sessionId || '',
-      userAgent: req.headers['user-agent'] || '',
-      status: 'pending'
-    };
-
-    if (!existingRecord) {
-      try {
-        existingRecord = await M.LiveSessionsAtt.create(draftData);
-      } catch (dupErr) {
-        // Handled if race condition hit unique index
-        existingRecord = await M.LiveSessionsAtt.findOne({ sessionTrackId, studentId: student._id });
-        if (existingRecord && existingRecord.status === 'completed') {
-          return res.json({
-            success: true,
-            status: 'completed',
-            alreadyMarked: true,
-            message: 'Attendance participation has already been recorded.'
-          });
-        }
-      }
-    } else {
-      Object.assign(existingRecord, draftData);
-      await existingRecord.save();
-    }
-
-    // Geolocation verification
-    let locationOk = false;
-    if (latitude !== undefined && longitude !== undefined && latitude !== null && longitude !== null && !isNaN(Number(latitude)) && !isNaN(Number(longitude))) {
-      locationOk = true;
-    }
-
+    const effectiveDeviceId = (deviceId || req.headers['x-device-id'] || deviceProof?.installId || '').trim();
     const verification = {
       authOk: true,
       sessionOk: false,
@@ -440,73 +417,65 @@ router.post('/submit', authMiddleware, qrAttendanceIpLimiter, qrAttendanceLimite
       expiryOk: false,
       deviceOk: false,
       duplicateOk: true,
-      locationOk: locationOk,
-      failReason: locationOk ? '' : 'Valid device geolocation (latitude and longitude) is required for QR attendance'
+      locationOk: false,
+      failReason: ''
     };
 
-    // Session check
-    const liveSession = await M.LiveSession.findOne({ trackId: sessionTrackId });
+    // Session & enrollment check
+    const liveSession = await M.LiveSession.findOne({ trackId: sessionTrackId }, null, { sanitizeFilter: true });
     if (!liveSession) {
       verification.failReason = 'Live session not found';
     } else if (!liveSession.active) {
       verification.failReason = 'Live session has ended';
     } else if (liveSession.expiresAt < new Date()) {
       verification.failReason = 'Live session expired';
-    } else {
-      // Check class match if session has classId
-      if (liveSession.classId) {
-        if (student.classId) {
-          if (String(liveSession.classId) === String(student.classId)) {
-            verification.sessionOk = true;
-          } else {
-            verification.failReason = 'Live session does not belong to your enrolled class';
+    } else if (liveSession.classId) {
+      if (student.classId) {
+        if (String(liveSession.classId) === String(student.classId)) {
+          verification.sessionOk = true;
+        } else {
+          verification.failReason = 'Live session does not belong to your enrolled class';
+        }
+      } else if (student.class) {
+        const studentClass = student.class.trim().toLowerCase();
+        let matched = false;
+        if (liveSession.className && studentClass === liveSession.className.trim().toLowerCase()) {
+          matched = true;
+        } else {
+          let classDoc = null;
+          try {
+            classDoc = await M.Class.findById(liveSession.classId).select('name').lean();
+          } catch (_) {
+            classDoc = null;
           }
-        } else if (student.class) {
-          const studentClass = student.class.trim().toLowerCase();
-          let matched = false;
-          if (liveSession.className && studentClass === liveSession.className.trim().toLowerCase()) {
+          if (classDoc?.name && studentClass === classDoc.name.trim().toLowerCase()) {
             matched = true;
-          } else {
-            const classDoc = await M.Class.findById(liveSession.classId).select('name').lean().catch(() => null);
-            if (classDoc?.name && studentClass === classDoc.name.trim().toLowerCase()) {
-              matched = true;
-            }
           }
-
-          if (matched) {
-            verification.sessionOk = true;
-          } else {
-            verification.failReason = 'Live session does not belong to your enrolled class';
-          }
+        }
+        if (matched) {
+          verification.sessionOk = true;
         } else {
           verification.failReason = 'Live session does not belong to your enrolled class';
         }
       } else {
-        verification.sessionOk = true;
+        verification.failReason = 'Live session does not belong to your enrolled class';
       }
+    } else {
+      verification.sessionOk = true;
     }
 
-    // Geolocation radius check against session coordinates if configured
-    if (verification.locationOk && liveSession) {
-      const attSettings = await getSetting('attendance').catch(() => ({}));
-      const enforceGeofence = attSettings.enforceAttendanceGeofence !== false;
-
-      if (enforceGeofence) {
-        const sessionLat = liveSession.latitude ?? liveSession.location?.latitude ?? liveSession.location?.lat;
-        const sessionLng = liveSession.longitude ?? liveSession.location?.longitude ?? liveSession.location?.lng;
-        const maxRadiusM = liveSession.maxRadiusMeters || Number(attSettings.attendanceMaxRadiusM) || 200;
-        const maxAccuracyM = Number(attSettings.attendanceMaxAccuracyM) || 100;
-
-        if (accuracy !== undefined && !isNaN(Number(accuracy)) && Number(accuracy) > maxAccuracyM) {
-          verification.locationOk = false;
-          verification.failReason = `Device GPS accuracy too low (${Math.round(Number(accuracy))}m, max allowed: ${maxAccuracyM}m)`;
-        } else if (sessionLat !== undefined && sessionLat !== null && sessionLng !== undefined && sessionLng !== null) {
-          const distance = haversineDistance(Number(latitude), Number(longitude), Number(sessionLat), Number(sessionLng));
-          if (distance > maxRadiusM) {
-            verification.locationOk = false;
-            verification.failReason = `Location too far from classroom (${Math.round(distance)}m away, max allowed: ${maxRadiusM}m)`;
-          }
-        }
+    // Geolocation, accuracy, campus geofence & classroom distance check (M12)
+    let geoCheck = { ok: false, status: 403, isClassroomRadiusOk: false, isCampusGeofenceOk: false, locationOk: false, reason: verification.failReason };
+    if (verification.sessionOk && liveSession) {
+      geoCheck = await verifyAttendanceGeofence({
+        latitude,
+        longitude,
+        accuracy,
+        session: liveSession
+      });
+      verification.locationOk = geoCheck.ok;
+      if (!geoCheck.ok && !verification.failReason) {
+        verification.failReason = geoCheck.reason;
       }
     }
 
@@ -519,82 +488,32 @@ router.post('/submit', authMiddleware, qrAttendanceIpLimiter, qrAttendanceLimite
         liveSession.qrIntervalSec || DEFAULT_QR_INTERVAL_SEC,
         DEFAULT_GRACE_PERIOD_SEC
       );
-
       verification.qrOk = qrVerification.valid;
       verification.expiryOk = qrVerification.valid;
-      if (!qrVerification.valid) {
+      if (!qrVerification.valid && !verification.failReason) {
         verification.failReason = qrVerification.reason || 'Invalid or expired QR code';
       }
     }
 
-    // Cross-device and One-device Restriction check
-    const effectiveDeviceId = (deviceId || deviceProof?.installId || '').trim();
-    if (verification.sessionOk && verification.qrOk) {
-      if (effectiveDeviceId) {
-        const proxyQuery = {
-          sessionTrackId,
-          studentId: { $ne: student._id },
-          status: 'completed',
-          $or: [
-            { deviceId: effectiveDeviceId }
-          ]
-        };
-        if (deviceProof?.installId) {
-          proxyQuery.$or.push({ 'security.deviceTrackId': deviceProof.installId });
-        }
-        const proxyCheck = await M.LiveSessionsAtt.findOne(proxyQuery);
-
-        if (proxyCheck) {
-          verification.deviceOk = false;
-          verification.failReason = 'This physical device was already used by another student for this session';
-          try {
-            const studentA = student;
-            const studentB = await M.Student.findOne({ trackId: proxyCheck.studentTrackId }).lean();
-            if (studentA && studentB) {
-              const existingCase = await M.DeviceShareCase.findOne({
-                'students.studentId': { $all: [studentA._id, studentB._id] },
-                status: 'OPEN'
-              });
-              if (!existingCase) {
-                await M.DeviceShareCase.create({
-                  students: [
-                    { studentId: studentA._id, studentTrackId: studentA.trackId, studentName: studentA.fullName || studentA.name, regNo: studentA.registerNo, deptId: studentA.deptId, classId: studentA.classId },
-                    { studentId: studentB._id, studentTrackId: studentB.trackId, studentName: studentB.fullName || studentB.name, regNo: studentB.registerNo, deptId: studentB.deptId, classId: studentB.classId }
-                  ],
-                  deptId: studentA.deptId || studentB.deptId,
-                  detectionSource: 'ATTENDANCE',
-                  signals: {
-                    installId: effectiveDeviceId,
-                    sessionTrackId: sessionTrackId,
-                    ip: req.ip,
-                    details: 'Multiple students marked attendance in same live session from same device'
-                  },
-                  status: 'OPEN'
-                });
-              }
-            }
-          } catch (caseErr) {
-            console.warn('[DeviceShareCase Attendance Warning]:', caseErr.message);
-          }
-        } else {
-          verification.deviceOk = true;
-        }
-      } else {
-        verification.deviceOk = false;
+    // Check required device identifier before evaluation
+    if (!effectiveDeviceId || effectiveDeviceId.length > 150) {
+      verification.deviceOk = false;
+      if (!verification.failReason) {
         verification.failReason = 'Device identification is required for QR attendance verification';
       }
     }
 
-    // Evaluate Device Trust & Risk Gate
+    // Evaluate Device Trust & Risk Gate before writing any attendance record (M12/L8)
     const trustEval = await evaluateDeviceTrust({
       student,
       deviceProof,
       payload: { sessionTrackId, qrTrackId },
       location: {
-        latitude: latitude !== undefined ? Number(latitude) : undefined,
-        longitude: longitude !== undefined ? Number(longitude) : undefined,
-        accuracy: accuracy !== undefined ? Number(accuracy) : undefined,
-        isClassroomRadiusOk: verification.locationOk,
+        latitude: latitude !== undefined && latitude !== null ? Number(latitude) : undefined,
+        longitude: longitude !== undefined && longitude !== null ? Number(longitude) : undefined,
+        accuracy: accuracy !== undefined && accuracy !== null ? Number(accuracy) : undefined,
+        isClassroomRadiusOk: geoCheck.isClassroomRadiusOk,
+        isCampusGeofenceOk: geoCheck.isCampusGeofenceOk,
         locationOk: verification.locationOk
       },
       ip: req.ip,
@@ -602,9 +521,6 @@ router.post('/submit', authMiddleware, qrAttendanceIpLimiter, qrAttendanceLimite
     });
 
     if (!trustEval.allowed) {
-      if (existingRecord && existingRecord.isNew) {
-        await M.LiveSessionsAtt.deleteOne({ _id: existingRecord._id }).catch(() => {});
-      }
       return res.status(403).json({
         error: trustEval.error,
         code: trustEval.code,
@@ -613,11 +529,70 @@ router.post('/submit', authMiddleware, qrAttendanceIpLimiter, qrAttendanceLimite
       });
     }
 
+    // Cross-device and One-device Restriction keyed on trustedDevice.deviceTrackId & installId (M12)
+    const trustedDeviceTrackId = trustEval.security?.deviceTrackId || '';
+    if (verification.sessionOk && verification.qrOk && effectiveDeviceId && effectiveDeviceId.length <= 150) {
+      const proxyOr = [
+        { deviceId: effectiveDeviceId },
+        { 'security.deviceTrackId': effectiveDeviceId }
+      ];
+      if (trustedDeviceTrackId) {
+        proxyOr.push({ 'security.deviceTrackId': trustedDeviceTrackId });
+        proxyOr.push({ deviceId: trustedDeviceTrackId });
+      }
+      if (deviceProof?.installId) {
+        proxyOr.push({ 'security.deviceTrackId': deviceProof.installId });
+        proxyOr.push({ deviceId: deviceProof.installId });
+      }
+      const proxyCheck = await M.LiveSessionsAtt.findOne({
+        sessionTrackId,
+        studentId: { $ne: student._id },
+        status: 'completed',
+        $or: proxyOr
+      });
+
+      if (proxyCheck) {
+        verification.deviceOk = false;
+        verification.failReason = 'This physical device was already used by another student for this session';
+        try {
+          const studentA = student;
+          const studentB = await M.Student.findOne({ trackId: proxyCheck.studentTrackId }).lean();
+          if (studentA && studentB) {
+            const existingCase = await M.DeviceShareCase.findOne({
+              'students.studentId': { $all: [studentA._id, studentB._id] },
+              status: 'OPEN'
+            });
+            if (!existingCase) {
+              await M.DeviceShareCase.create({
+                students: [
+                  { studentId: studentA._id, studentTrackId: studentA.trackId, studentName: studentA.fullName || studentA.name, regNo: studentA.registerNo, deptId: studentA.deptId, classId: studentA.classId },
+                  { studentId: studentB._id, studentTrackId: studentB.trackId, studentName: studentB.fullName || studentB.name, regNo: studentB.registerNo, deptId: studentB.deptId, classId: studentB.classId }
+                ],
+                deptId: studentA.deptId || studentB.deptId,
+                detectionSource: 'ATTENDANCE',
+                signals: {
+                  installId: effectiveDeviceId,
+                  deviceTrackId: trustedDeviceTrackId || undefined,
+                  sessionTrackId: sessionTrackId,
+                  ip: req.ip,
+                  details: 'Multiple students marked attendance in same live session from same device'
+                },
+                status: 'OPEN'
+              });
+            }
+          }
+        } catch (caseErr) {
+          console.warn('[DeviceShareCase Attendance Warning]:', caseErr.message);
+        }
+      } else {
+        verification.deviceOk = true;
+      }
+    }
+
     verification.deviceRegisteredOk = trustEval.deviceRegisteredOk;
     verification.trustOk = trustEval.trustOk;
     verification.riskOk = trustEval.riskOk;
 
-    // Determine final status
     const allQrPassed =
       verification.authOk &&
       verification.sessionOk &&
@@ -627,23 +602,74 @@ router.post('/submit', authMiddleware, qrAttendanceIpLimiter, qrAttendanceLimite
       verification.duplicateOk &&
       verification.locationOk;
 
-    existingRecord.qrWindowIndex = qrVerification.matchedWindowIndex;
-    existingRecord.qrWindowType = qrVerification.type || 'invalid';
-    existingRecord.qrDetails = {
-      scannedQrId: qrTrackId,
-      currentQrId: qrVerification.currentQrTrackId || '',
-      previousQrId: qrVerification.previousQrTrackId || '',
-      windowAgeSec: qrVerification.windowElapsedSec || 0,
-      inGracePeriod: !!qrVerification.inGracePeriod,
+    // L8: Refuse failed/invalid attempts before persisting any LiveSessionsAtt document
+    if (!allQrPassed) {
+      const failStatus = !liveSession
+        ? 404
+        : ((!effectiveDeviceId || effectiveDeviceId.length > 150 || geoCheck.status === 400) ? 400 : 403);
+      return res.status(failStatus).json({
+        error: verification.failReason || 'QR verification failed',
+        verification
+      });
+    }
+
+    const finalStatus = trustEval.requiresTeacherVerification ? 'pending' : 'completed';
+    const failReason = trustEval.requiresTeacherVerification
+      ? (trustEval.security.riskReasons.join('; ') || 'Requires teacher verification')
+      : '';
+    if (failReason) verification.failReason = failReason;
+
+    const recordPayload = {
+      sessionTrackId,
+      studentId: student._id,
+      studentTrackId,
+      studentName,
+      regNo,
+      qrTrackId,
+      markedAt: new Date(),
+      loginTime: parsedLoginTime,
+      latitude: latitude !== undefined && latitude !== null ? Number(latitude) : undefined,
+      longitude: longitude !== undefined && longitude !== null ? Number(longitude) : undefined,
+      locationAccuracy: accuracy !== undefined && accuracy !== null ? Number(accuracy) : undefined,
+      ipAddress: req.ip,
+      deviceId: effectiveDeviceId,
+      deviceSessionId: req.user.sessionId || '',
+      userAgent: req.headers['user-agent'] || '',
+      status: finalStatus,
+      qrWindowIndex: qrVerification.matchedWindowIndex,
+      qrWindowType: qrVerification.type || 'invalid',
+      qrDetails: {
+        scannedQrId: qrTrackId,
+        currentQrId: qrVerification.currentQrTrackId || '',
+        previousQrId: qrVerification.previousQrTrackId || '',
+        windowAgeSec: qrVerification.windowElapsedSec || 0,
+        inGracePeriod: !!qrVerification.inGracePeriod
+      },
+      verificationDetails: verification,
+      security: trustEval.security,
+      ...(finalStatus === 'completed' ? { verificationCompletedAt: new Date() } : {})
     };
-    existingRecord.verificationDetails = verification;
-    existingRecord.security = trustEval.security;
 
-    if (allQrPassed && !trustEval.requiresTeacherVerification) {
-      existingRecord.status = 'completed';
-      existingRecord.verificationCompletedAt = new Date();
-      await existingRecord.save();
+    try {
+      await M.LiveSessionsAtt.findOneAndUpdate(
+        { sessionTrackId, studentId: student._id },
+        { $set: recordPayload },
+        { upsert: true, new: true }
+      );
+    } catch (dupErr) {
+      const completedDoc = await M.LiveSessionsAtt.findOne({ sessionTrackId, studentId: student._id, status: 'completed' }).lean();
+      if (completedDoc) {
+        return res.json({
+          success: true,
+          status: 'completed',
+          alreadyMarked: true,
+          message: 'Attendance participation has already been recorded.'
+        });
+      }
+      throw dupErr;
+    }
 
+    if (finalStatus === 'completed') {
       // Mirror to LiveSession.markedStudents for backwards compatibility with teacher summary
       await M.LiveSession.updateOne(
         { trackId: sessionTrackId, "markedStudents.studentId": { $ne: student._id } },
@@ -700,76 +726,67 @@ router.post('/submit', authMiddleware, qrAttendanceIpLimiter, qrAttendanceLimite
           inGracePeriod: qrVerification.inGracePeriod
         }
       });
-    } else {
-      existingRecord.status = 'pending';
-      const failReason = !allQrPassed
-        ? verification.failReason
-        : (trustEval.security.riskReasons.join('; ') || 'Requires teacher verification');
-      existingRecord.verificationDetails.failReason = failReason;
-      await existingRecord.save();
+    }
 
-      // If all QR checks passed but device/trust requires teacher verification, mirror to sessions as pending
-      if (allQrPassed && trustEval.requiresTeacherVerification) {
-        await M.LiveSession.updateOne(
-          { trackId: sessionTrackId, "markedStudents.studentId": { $ne: student._id } },
-          {
-            $push: {
-              markedStudents: {
-                studentId: student._id,
-                regNo: regNo,
-                time: new Date(),
-                ip: req.ip,
-                deviceId: effectiveDeviceId,
-                source: 'qr',
-                status: 'pending',
-                security: trustEval.security
-              }
-            }
+    // All QR checks passed but device/trust requires teacher verification -> mirror pending
+    await M.LiveSession.updateOne(
+      { trackId: sessionTrackId, "markedStudents.studentId": { $ne: student._id } },
+      {
+        $push: {
+          markedStudents: {
+            studentId: student._id,
+            regNo: regNo,
+            time: new Date(),
+            ip: req.ip,
+            deviceId: effectiveDeviceId,
+            source: 'qr',
+            status: 'pending',
+            security: trustEval.security
           }
-        ).catch(() => {});
-
-        try {
-          await M.ScanLiveSession.updateOne(
-            { sessionTrackId: sessionTrackId, "records.studentId": { $ne: student._id } },
-            {
-              $push: {
-                records: {
-                  studentId: student._id,
-                  studentTrackId: studentTrackId,
-                  studentName: studentName,
-                  regNo: regNo,
-                  qrTrackId: qrTrackId,
-                  status: 'pending',
-                  markedAt: new Date(),
-                  ipAddress: req.ip,
-                  deviceId: effectiveDeviceId,
-                  security: trustEval.security
-                }
-              }
-            }
-          );
-        } catch (scanUpdErr) {
-          console.warn('ScanLiveSession pending update warning:', scanUpdErr.message);
         }
       }
+    ).catch(() => {});
 
-      return res.json({
-        success: true,
-        status: 'pending',
-        pendingVerification: true,
-        requiresTeacherVerification: trustEval.requiresTeacherVerification,
-        riskLevel: trustEval.security.riskLevelAtMark,
-        message: 'Attendance participation recorded and pending teacher verification.',
-        failReason: failReason,
-        security: trustEval.security,
-        verification: {
-          status: 'pending',
-          failReason: failReason,
-          windowType: qrVerification.type,
-          inGracePeriod: qrVerification.inGracePeriod
+    try {
+      await M.ScanLiveSession.updateOne(
+        { sessionTrackId: sessionTrackId, "records.studentId": { $ne: student._id } },
+        {
+          $push: {
+            records: {
+              studentId: student._id,
+              studentTrackId: studentTrackId,
+              studentName: studentName,
+              regNo: regNo,
+              qrTrackId: qrTrackId,
+              status: 'pending',
+              markedAt: new Date(),
+              ipAddress: req.ip,
+              deviceId: effectiveDeviceId,
+              security: trustEval.security
+            }
+          }
         }
-      });
+      );
+    } catch (scanUpdErr) {
+      console.warn('ScanLiveSession pending update warning:', scanUpdErr.message);
     }
+
+    return res.json({
+      success: true,
+      status: 'pending',
+      pendingVerification: true,
+      requiresTeacherVerification: trustEval.requiresTeacherVerification,
+      riskLevel: trustEval.security.riskLevelAtMark,
+      message: 'Attendance participation recorded and pending teacher verification.',
+      failReason: failReason,
+      security: trustEval.security,
+      verification: {
+        status: 'pending',
+        failReason: failReason,
+        windowType: qrVerification.type,
+        inGracePeriod: qrVerification.inGracePeriod
+      }
+    });
   } catch (err) {
     console.error('[QR Submit Error]:', err);
     res.status(500).json({ error: 'Internal server error processing attendance submission' });
@@ -780,7 +797,7 @@ router.post('/submit', authMiddleware, qrAttendanceIpLimiter, qrAttendanceLimite
  * GET /api/qr-attendance/participation/:sessionTrackId
  * Teacher endpoint: Loads completed and pending attendance participation records
  */
-router.get('/participation/:sessionTrackId', authMiddleware, async (req, res) => {
+router.get('/participation/:sessionTrackId', authMiddleware, validate(S['GET /participation/:sessionTrackId']), async (req, res) => {
   try {
     if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Teachers only' });

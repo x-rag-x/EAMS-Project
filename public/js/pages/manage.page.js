@@ -15,6 +15,11 @@ var calendarData = {};
 var eaStudentList= [];
 var _dmDayType   = 'working';
 var _dmWorking   = true;
+var _dmExamSession = 'forenoon';
+var _dmWorkCustom = false;
+var _dmNoteChip = '';
+var _dmEventsBound = false;
+var _manageTimingSets = null;
 var _hasLocalDraft = false;
 
 // Utils
@@ -22,11 +27,7 @@ function pad2(n){ return String(n).padStart(2,'0'); }
 function todayStr(){ return typeof todayIST === 'function' ? todayIST() : (window.todayIST ? window.todayIST() : ''); }
 
 function openUserProfile() {
-  var user = (typeof getUser === 'function' ? getUser() : null) || JSON.parse(sessionStorage.getItem('eams_user') || '{}');
-  if (user.role === 'teacher') window.location.href = 'teacher.html?tab=profile';
-  else if (user.role === 'student') window.location.href = 'student.html';
-  else if (['admin', 'sudo'].includes(user.role) || Boolean(user.isAdmin)) window.location.href = 'admin.html';
-  else window.location.href = 'teacher.html?tab=profile';
+  if (window.MusterSidebar) window.MusterSidebar.openProfile();
 }
 window.openUserProfile = openUserProfile;
 function fmtDate(s){ if(!s) return '—'; var d=new Date(s+'T00:00:00'); return d.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}); }
@@ -76,8 +77,8 @@ function applyManageReadOnlyRestrictions() {
     'button[onclick*="clearExamList"]',
     'button[onclick*="openYearModal"]',
     'button[onclick*="openRegulationModal"]',
-    'button[onclick*="openAdminModal"]',
     'button[onclick*="saveDayModal"]',
+    '#dm-save-btn',
     'button[onclick*="deleteExam"]',
     'button[onclick*="saveExam"]',
     'button[onclick*="deleteYear"]',
@@ -103,7 +104,7 @@ function applyManageReadOnlyRestrictions() {
 
   // Loader message sequence (3 s total)
   var LOADER_STEPS = [
-    { t:    0, msg: 'Initializing EAMS…' },
+    { t:    0, msg: 'Initializing Muster…' },
     { t: 700, msg: 'Connecting to Database…' },
     { t: 1200, msg: 'Fetching from Database…' },
     { t: 2200, msg: 'Almost ready…' },
@@ -168,55 +169,74 @@ function applyManageReadOnlyRestrictions() {
   if (roleEl) {
     roleEl.textContent = isSudo ? 'Sudo Administrator' : (isAdm ? 'Administrator' : (currentUser && currentUser.role === 'teacher' ? 'Faculty Member' : 'Admin'));
   }
-  var backBtn = document.querySelector('.sb-back-btn');
-  if (backBtn) {
-    if (currentUser && (currentUser.role === 'teacher' || isAdm)) {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Hub';
-    } else {
-      backBtn.innerHTML = '<re-icon icon="arrow-left"></re-icon> Back to Dashboard';
+
+  function applyManageSettings(pub) {
+    if (!pub) return;
+    window._pubSettings = pub;
+    if (pub.institution) {
+      var instShort = pub.institution.institutionShort || '';
+      document.title = instShort ? ('Muster – Manage | ' + instShort) : 'Muster – Manage';
+      var logoImg = document.getElementById('topbar-logo');
+      if (logoImg && pub.institution.institutionLogoUrl) logoImg.src = pub.institution.institutionLogoUrl;
+      var brandSub = document.getElementById('manage-brand-sub');
+      if (brandSub && pub.institution.institutionShort) {
+        brandSub.textContent = pub.institution.institutionShort + ' Muster';
+      }
+    }
+    var pState = pub.pages ? pub.pages.pageManage : 'enabled';
+    if (pState === 'hidden' || pState === false) {
+      window.location.replace((currentUser && isAdminUser(currentUser)) ? '/admin' : '/teacher');
+      return;
+    }
+    if (currentUser && !isAdminUser(currentUser)) {
+      if (pState === 'disabled') {
+        var selHidden = pub.pages && (pub.pages.pageSelector === 'hidden' || pub.pages.pageSelector === false);
+        showPopup({
+          title: 'Portal Disabled',
+          message: 'Data & Exam Management portal is currently disabled for maintenance.',
+          type: 'warn',
+          onConfirm: function () { window.location.href = selHidden ? '/teacher' : '/home'; }
+        });
+        return;
+      }
+    }
+    if (pub.models) {
+      var examOff = pub.models.modelExams === false;
+      var examNav = document.getElementById('nav-exams');
+      var examPg = document.getElementById('pg-exam');
+      if (window.MusterFeatureLock) {
+        window.MusterFeatureLock.setTabLocked(examNav, examOff, 'Exams Portal is turned off in Settings (models.modelExams)');
+        if (examPg) {
+          if (examOff) {
+            window.MusterFeatureLock.renderDisabledBanner(examPg, {
+              bannerId: 'manage-exams-lock',
+              title: 'Exams Module is Locked',
+              message: 'Creating, editing, or finalizing examinations is disabled because the administrator turned off this setting:',
+              disabledSettings: [{ key: 'models.modelExams', label: 'Exams Module (models.modelExams)' }]
+            });
+          } else {
+            window.MusterFeatureLock.clearDisabledBanner(examPg, 'manage-exams-lock');
+          }
+          window.MusterFeatureLock.lockFormControls(examPg, examOff);
+        }
+      }
+      var exportOff = pub.models.modelExportSheet === false;
+      document.querySelectorAll('.btn-export').forEach(function (b) {
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(b, exportOff, 'Export Sheet turned off in Settings (models.modelExportSheet)');
+        b.disabled = exportOff;
+      });
     }
   }
 
   // Dynamic Settings & Tri-State Guard
-  fetch('/api/settings/public')
+  fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
     .then(function (r) { return r.json(); })
-    .then(function (pub) {
-      if (pub.institution) {
-        var instShort = pub.institution.institutionShort || '';
-        document.title = instShort ? ('Muster – Manage | ' + instShort) : 'Muster – Manage';
-        var logoImg = document.getElementById('topbar-logo');
-        if (logoImg && pub.institution.institutionLogoUrl) logoImg.src = pub.institution.institutionLogoUrl;
-        var brandSub = document.getElementById('manage-brand-sub');
-        if (brandSub && pub.institution.institutionShort) {
-          brandSub.textContent = pub.institution.institutionShort + ' EAMS';
-        }
-      }
-      if (currentUser && !isAdminUser(currentUser)) {
-        var pState = pub.pages ? pub.pages.pageManage : 'enabled';
-        if (pState === 'hidden') {
-          window.location.href = 'teacher.html';
-          return;
-        } else if (pState === 'disabled') {
-          showPopup({
-            title: 'Portal Disabled',
-            message: 'Data & Exam Management portal is currently disabled for maintenance.',
-            type: 'warn',
-            onConfirm: function () { window.location.href = 'selector.html'; }
-          });
-          return;
-        }
-      }
-      if (pub.models) {
-        if (pub.models.modelExams === false) {
-          var examNav = document.getElementById('nav-exams');
-          if (examNav) examNav.style.display = 'none';
-        }
-        if (pub.models.modelExportSheet === false) {
-          document.querySelectorAll('.btn-export').forEach(function(b){ b.style.display = 'none'; });
-        }
-      }
-    })
+    .then(applyManageSettings)
     .catch(function (e) { console.warn('Public settings fetch error', e); });
+
+  window.addEventListener('muster:settings-updated', function (e) {
+    if (e && e.detail && e.detail.pub) applyManageSettings(e.detail.pub);
+  });
 
   document.getElementById('tdt-label').textContent = new Date().toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
   var now = new Date();
@@ -225,25 +245,25 @@ function applyManageReadOnlyRestrictions() {
   if(mSel) mSel.value = now.getMonth() + 1;
   if(yInp) yInp.value = now.getFullYear();
   loadDepts();
+  loadManageTimingSets();
+  initDayModalEvents();
+  initManageSkeletons();
   loadOverview();
   loadYears();
 
   fetchDone = true;
-  var urlParams = new URLSearchParams(window.location.search);
+  var urlParams = window.MusterRoute.legacyParams();
   var initialTab = urlParams.get('tab') || urlParams.get('page');
-  if (initialTab && ['overview', 'calendar', 'exam', 'years', 'settings'].indexOf(initialTab) !== -1) {
+  if (window.PageRoutes) {
+    window.PageRoutes.start(); // URL plan 7e: /manage/years, /manage/exam/attendance
+  } else if (initialTab && ['overview', 'calendar', 'exam', 'subjects', 'years'].indexOf(initialTab) !== -1) {
     nav(initialTab);
   }
   tryReveal();
 })();
 
 function goBack() {
-  var isAdm = typeof isAdminUser === 'function' ? isAdminUser(currentUser) : (currentUser && (['admin', 'sudo'].includes(currentUser.role) || Boolean(currentUser.isAdmin)));
-  if (currentUser && (currentUser.role === 'teacher' || isAdm)) {
-    window.location.href = "selector.html";
-  } else {
-    window.location.href = "admin.html";
-  }
+  if (window.MusterSidebar) window.MusterSidebar.goHome();
 }
 
 // Helpers
@@ -275,30 +295,17 @@ function goBack() {
 
 // Sidebar toggle
 function toggleSidebar() {
-  var isMobile = window.innerWidth <= 768;
-  if (isMobile) {
-    var sb = document.querySelector('.sb');
-    var ov = document.getElementById('sb-overlay');
-    var btn = document.getElementById('sbtoggle');
-    if (sb) sb.classList.toggle('sb-mobile-open');
-    if (ov) ov.classList.toggle('visible');
-    if (btn) btn.innerHTML = (sb && sb.classList.contains('sb-mobile-open')) ? '<re-icon icon="x"></re-icon>' : '<re-icon icon="menu"></re-icon>';
-  } else {
-    var sb = document.querySelector('.sb');
-    var mc = document.querySelector('.mc');
-    if (sb) sb.classList.toggle('sb-hidden');
-    if (mc) mc.classList.toggle('sb-expanded');
-  }
+  if (window.MusterSidebar) window.MusterSidebar.toggle();
 }
 
 // Navigation
 function nav(page) {
-  if (['overview', 'calendar', 'exam', 'years', 'settings', 'subjects'].indexOf(page) === -1) page = 'overview';
+  if (['overview', 'calendar', 'exam', 'subjects', 'years'].indexOf(page) === -1) page = 'overview';
 
   if (window.history && window.history.replaceState) {
-    var url = new URL(window.location);
+    var url = window.MusterRoute.legacyUrl();
     url.searchParams.set('tab', page);
-    window.history.replaceState(null, '', url);
+    window.MusterRouter.legacy(url); // URL plan 7e-7f: a tab change is a new history entry
   }
 
   document.querySelectorAll('.pg').forEach(function(p){ p.classList.remove('act'); });
@@ -307,11 +314,147 @@ function nav(page) {
   var btn = document.querySelector('[data-page="'+page+'"]'); if(btn) btn.classList.add('act');
   if(page==='overview')  loadOverview();
   if(page==='calendar')  loadCalendar();
-  if(page==='exam')      { loadExams(); populateExamSel(); populateDeptCheckboxes(); }
+  if(page==='exam')      { updateExamTabIndicator(false); setTimeout(function(){ updateExamTabIndicator(false); }, 30); loadExams(); populateExamSel(); populateDeptCheckboxes(); }
   if(page==='years')     loadYears();
-  if(page==='settings')  loadManageAdmins();
   if(page==='subjects')  loadSubjectsManager();
   applyManageReadOnlyRestrictions();
+}
+
+// SKELETON LOADERS
+function setManageSkeleton(id, html) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  el.setAttribute('aria-busy', 'true');
+  el.innerHTML = html;
+}
+
+function clearManageBusy(id) {
+  var el = document.getElementById(id);
+  if (el) el.removeAttribute('aria-busy');
+}
+
+function skelCalCellsHtml(count) {
+  var n = count || 35;
+  var out = '';
+  for (var i = 0; i < n; i++) {
+    var w1 = (i % 3 === 0) ? '22%' : '18%';
+    var w2 = (i % 2 === 0) ? '62%' : '48%';
+    var w3 = (i % 4 === 0) ? '52%' : '68%';
+    out += '<div class="m-skel-cal-cell" aria-hidden="true">'
+      + '<div class="m-skel m-skel-line" style="width:' + w1 + ';height:13px;"></div>'
+      + '<div class="m-skel m-skel-line" style="width:' + w2 + ';height:8px;"></div>'
+      + '<div class="m-skel m-skel-line" style="width:' + w3 + ';height:7px;"></div>'
+      + '</div>';
+  }
+  return out;
+}
+
+function skelUpcomingExamsHtml(count) {
+  var n = count || 4;
+  var out = '';
+  for (var i = 0; i < n; i++) {
+    var titleW = i % 2 === 0 ? '68%' : '56%';
+    out += '<div class="m-skel-upcoming" aria-hidden="true">'
+      + '<div class="m-skel m-skel-upcoming-ic"></div>'
+      + '<div style="flex:1;display:flex;flex-direction:column;gap:6px;">'
+      + '<div class="m-skel m-skel-line" style="width:' + titleW + ';height:12px;"></div>'
+      + '<div class="m-skel m-skel-line" style="width:82%;height:9px;"></div>'
+      + '</div>'
+      + '<div class="m-skel m-skel-pill" style="width:58px;"></div>'
+      + '</div>';
+  }
+  return out;
+}
+
+function skelTableRowsHtml(cols, rows) {
+  var r = rows || 5;
+  var c = cols || 6;
+  var widths = ['32px', '78%', '58%', '46%', '64%', '62%', '62%', '70%', '54%', '60px'];
+  var out = '';
+  for (var i = 0; i < r; i++) {
+    out += '<tr aria-hidden="true">';
+    for (var j = 0; j < c; j++) {
+      var w = widths[j % widths.length];
+      out += '<td><div class="m-skel m-skel-line" style="width:' + w + ';height:12px;"></div></td>';
+    }
+    out += '</tr>';
+  }
+  return out;
+}
+
+function skelDeptChipsHtml(count) {
+  var n = count || 6;
+  var widths = [88, 108, 96, 114, 82, 102];
+  var out = '';
+  for (var i = 0; i < n; i++) {
+    out += '<div class="m-skel m-skel-chip" style="width:' + widths[i % widths.length] + 'px;" aria-hidden="true"></div>';
+  }
+  return out;
+}
+
+function skelCurrentYearHtml() {
+  var cards = '';
+  for (var i = 0; i < 4; i++) {
+    cards += '<div class="m-skel-yr-card" aria-hidden="true">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;">'
+      + '<div class="m-skel m-skel-line" style="width:54%;height:13px;"></div>'
+      + '<div class="m-skel m-skel-pill" style="width:48px;height:18px;"></div>'
+      + '</div>'
+      + '<div class="m-skel m-skel-line" style="width:46%;height:10px;"></div>'
+      + '<div class="m-skel" style="width:100%;height:6px;border-radius:4px;"></div>'
+      + '<div class="m-skel" style="width:62px;height:24px;border-radius:10px;margin-top:2px;"></div>'
+      + '</div>';
+  }
+  return '<div class="m-skel-cur-year" aria-hidden="true">'
+    + '<div class="m-skel m-skel-line" style="width:160px;height:20px;margin-bottom:14px;"></div>'
+    + '<div class="m-skel-yr-grid">' + cards + '</div>'
+    + '</div>';
+}
+
+function skelSubjectsHtml() {
+  var rows = '<div class="m-skel-sm-row is-head" aria-hidden="true">'
+    + '<div class="m-skel m-skel-line" style="width:56px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:120px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:50px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:90px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:56px;height:10px;"></div>'
+    + '</div>';
+  for (var i = 0; i < 5; i++) {
+    rows += '<div class="m-skel-sm-row" aria-hidden="true">'
+      + '<div class="m-skel m-skel-pill" style="width:72px;height:20px;"></div>'
+      + '<div class="m-skel m-skel-line" style="width:' + (i % 2 === 0 ? '72%' : '60%') + ';height:12px;"></div>'
+      + '<div class="m-skel m-skel-line" style="width:44px;height:12px;"></div>'
+      + '<div class="m-skel m-skel-line" style="width:76%;height:11px;"></div>'
+      + '<div class="m-skel" style="width:62px;height:24px;border-radius:8px;"></div>'
+      + '</div>';
+  }
+  return '<div class="m-skel-sm-wrap" aria-hidden="true">'
+    + '<div class="m-skel-sm-card">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">'
+    + '<div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:220px;">'
+    + '<div style="display:flex;gap:10px;align-items:center;">'
+    + '<div class="m-skel m-skel-line" style="width:260px;height:16px;"></div>'
+    + '<div class="m-skel m-skel-pill" style="width:74px;height:22px;"></div>'
+    + '</div>'
+    + '<div class="m-skel m-skel-line" style="width:210px;height:11px;"></div>'
+    + '</div>'
+    + '<div style="display:flex;gap:8px;align-items:center;">'
+    + '<div class="m-skel" style="width:120px;height:30px;border-radius:8px;"></div>'
+    + '<div class="m-skel" style="width:140px;height:30px;border-radius:14px;"></div>'
+    + '</div></div></div>'
+    + '<div class="m-skel-sm-table">' + rows + '</div>'
+    + '</div>';
+}
+
+function initManageSkeletons() {
+  setManageSkeleton('ov-cal-grid', skelCalCellsHtml(35));
+  setManageSkeleton('ov-exams-list', skelUpcomingExamsHtml(4));
+  setManageSkeleton('cal-grid', skelCalCellsHtml(35));
+  setManageSkeleton('exams-tbody', skelTableRowsHtml(10, 6));
+  setManageSkeleton('ea-dept-wrap', skelDeptChipsHtml(6));
+  setManageSkeleton('current-year-display', skelCurrentYearHtml());
+  setManageSkeleton('regulations-tbody', skelTableRowsHtml(6, 3));
+  setManageSkeleton('years-tbody', skelTableRowsHtml(6, 4));
 }
 
 // OVERVIEW
@@ -319,6 +462,8 @@ function loadOverview() {
   var now = new Date(), m = now.getMonth()+1, y = now.getFullYear();
   document.getElementById('ov-month-label').textContent = ['','January','February','March','April','May','June','July','August','September','October','November','December'][m]+' '+y;
   var ovStatsBar = document.getElementById('ov-stats-bar');
+  setManageSkeleton('ov-cal-grid', skelCalCellsHtml(35));
+  setManageSkeleton('ov-exams-list', skelUpcomingExamsHtml(4));
   apiCall('GET','/calendar?month='+m+'&year='+y).then(function(days){
     var daysArr = Array.isArray(days) ? days : [];
     var map={}; daysArr.forEach(function(d){ var key=normalizeCalDateKey(d.dateKey || d.date || d); map[key]=d; });
@@ -352,12 +497,14 @@ function loadOverview() {
     renderUpcomingExams(Array.isArray(data)?data:[]);
   }).catch(function(){
     var cont = document.getElementById('ov-exams-list');
+    clearManageBusy('ov-exams-list');
     if (cont) cont.innerHTML = '<div style="text-align:center;padding:24px;color:var(--tdi);font-size:12px;">No upcoming exams.</div>';
   });
 }
 
 function renderUpcomingExams(exams) {
   var cont = document.getElementById('ov-exams-list');
+  clearManageBusy('ov-exams-list');
   if(!exams.length){ cont.innerHTML='<div style="text-align:center;padding:24px;color:var(--tdi);font-size:12px;">No upcoming exams.</div>'; return; }
   var typeIcons={'Internal 1':'<re-icon icon="book-open"></re-icon>','Internal 2':'<re-icon icon="book-open"></re-icon>','Practicals':'<re-icon icon="microscope"></re-icon>','Semester':'<re-icon icon="book-open"></re-icon>'};
   var typeColors={'Internal 1':'#eff6ff','Internal 2':'#fdf4ff','Practicals':'#fff7ed','Semester':'#fef2f2'};
@@ -382,32 +529,76 @@ function getSatOrdinal(day, month, year) {
   for(var d=1;d<=day;d++){ if(new Date(year,month-1,d).getDay()===6) count++; }
   return count;
 }
-function getEffType(doc, dow, day, month, year) {
-  if(doc) {
-    // Local auto-fill format: has top-level dayType/isWorkingDay
-    if(doc._local || doc.dayType) {
-      return { type: doc.dayType||'working', working: doc.isWorkingDay!==undefined?doc.isWorkingDay:(doc.dayType!=='leave'), timing: doc.timing||{start:'08:30',end:'16:30'} };
-    }
-    // DB format: read from details[] array
-    if(doc.details && doc.details.length > 0) {
-      var yf = (typeof document !== 'undefined' && document.getElementById('cal-year-filter')) ? document.getElementById('cal-year-filter').value : '';
+function getDefaultDayTypeForDate(dateStr) {
+  var parts = String(dateStr).split('-');
+  var y = parseInt(parts[0], 10);
+  var m = parseInt(parts[1], 10);
+  var day = parseInt(parts[2], 10);
+  var dow = new Date(y, m - 1, day).getDay();
+  if (dow === 0) return 'leave';
+  if (dow === 6) {
+    var sn = getSatOrdinal(day, m, y);
+    return (sn % 2 === 0 || sn === 5) ? 'working' : 'leave';
+  }
+  return 'working';
+}
+
+function getDefaultCalDetailForYear(dateStr, yearRoman) {
+  return {
+    year: dmNormRomanYear(yearRoman) || 'I',
+    dayType: getDefaultDayTypeForDate(dateStr),
+    comments: '',
+    timing: { start: '08:30', end: '16:30' }
+  };
+}
+
+function getEffType(doc, dow, day, month, year, yearFilter) {
+  var yf = yearFilter !== undefined
+    ? yearFilter
+    : ((typeof document !== 'undefined' && document.getElementById('cal-year-filter')) ? document.getElementById('cal-year-filter').value : '');
+  var normYf = yf ? dmNormRomanYear(yf) : '';
+
+  if (doc) {
+    if (doc.details && doc.details.length > 0) {
       var det = null;
-      if (yf) {
-        det = doc.details.find(function(d) { return d.year === yf; });
-      }
-      if (!det) {
-        det = doc.details.find(function(d) { return d.dayType === 'exam'; }) || doc.details.find(function(d) { return d.dayType === 'leave'; }) || doc.details[0];
+      if (normYf) {
+        det = doc.details.find(function(d) { return dmNormRomanYear(d.year) === normYf; })
+          || doc.details.find(function(d) { return !d.year; });
+        if (!det) {
+          if (dow === 0) return { type: 'leave', working: false, timing: { start: '08:30', end: '16:30' } };
+          if (dow === 6) {
+            var snDef = getSatOrdinal(day, month, year);
+            var wDef = (snDef % 2 === 0 || snDef === 5);
+            return { type: wDef ? 'working' : 'leave', working: wDef, timing: { start: '08:30', end: '16:30' } };
+          }
+          return { type: 'working', working: true, timing: { start: '08:30', end: '16:30' } };
+        }
+      } else {
+        det = doc.details.find(function(d) { return d.dayType === 'exam'; })
+          || doc.details.find(function(d) { return d.dayType === 'half-day'; })
+          || doc.details.find(function(d) { return d.dayType === 'leave' || d.dayType === 'holiday'; })
+          || doc.details[0];
       }
       var dtype = (det && det.dayType) ? det.dayType : 'working';
+      if (dtype === 'holiday') dtype = 'leave';
       var isWork = (dtype === 'working' || dtype === 'exam' || dtype === 'half-day');
-      var tim = (det && det.timing) ? det.timing : {start:'08:30',end:'16:30'};
+      var tim = (det && det.timing) ? det.timing : { start: '08:30', end: '16:30' };
       return { type: dtype, working: isWork, timing: tim };
     }
-    return { type:'working', working:true, timing:{start:'08:30',end:'16:30'} };
+    if (doc._local || doc.dayType) {
+      var topDt = doc.dayType || 'working';
+      if (topDt === 'holiday') topDt = 'leave';
+      return {
+        type: topDt,
+        working: doc.isWorkingDay !== undefined ? doc.isWorkingDay : (topDt !== 'leave'),
+        timing: doc.timing || { start: '08:30', end: '16:30' }
+      };
+    }
+    return { type: 'working', working: true, timing: { start: '08:30', end: '16:30' } };
   }
-  if(dow===0) return { type:'leave', working:false, timing:{start:'08:30',end:'16:30'} };
-  if(dow===6){ var sn=getSatOrdinal(day,month,year); var w=(sn%2===0 || sn===5); return { type:w?'working':'leave', working:w, timing:{start:'08:30',end:'16:30'} }; }
-  return { type:'working', working:true, timing:{start:'08:30',end:'16:30'} };
+  if (dow === 0) return { type: 'leave', working: false, timing: { start: '08:30', end: '16:30' } };
+  if (dow === 6) { var sn = getSatOrdinal(day, month, year); var w = (sn % 2 === 0 || sn === 5); return { type: w ? 'working' : 'leave', working: w, timing: { start: '08:30', end: '16:30' } }; }
+  return { type: 'working', working: true, timing: { start: '08:30', end: '16:30' } };
 }
 
 function renderCalGrid(map, month, year, gridId, readonly) {
@@ -415,6 +606,7 @@ function renderCalGrid(map, month, year, gridId, readonly) {
   var today=todayStr(), lastDay=new Date(year,month,0).getDate();
   var firstDow=new Date(year,month-1,1).getDay();
   var offset=(firstDow===0)?6:firstDow-1;
+  var yf = readonly ? '' : ((document.getElementById('cal-year-filter') || {}).value || '');
   var cells='';
   for(var i=0;i<offset;i++) cells+='<div class="cal-cell other-month"></div>';
   for(var day=1;day<=lastDay;day++){
@@ -430,21 +622,29 @@ function renderCalGrid(map, month, year, gridId, readonly) {
       typeLabel='—';
       typeLabelColor='var(--tmu)';
     } else {
-      var eff=getEffType(doc,dow,day,month,year);
+      var eff=getEffType(doc,dow,day,month,year,yf);
       cls='cal-cell '+eff.type+(isSun?' sunday':'')+(isSat?' saturday':'')+(ds===today?' today':'')+(readonly?' readonly':'');
       typeLabel=eff.type.charAt(0).toUpperCase()+eff.type.slice(1).replace('-',' ');
       typeLabelColor=eff.working?(eff.type==='exam'?'#b45309':'var(--gK)'):'#dc2626';
-      timingStr=(eff.working&&eff.timing&&eff.timing.start)?'<div style="font-size:7.5px;color:var(--tmu);">'+eff.timing.start+'–'+eff.timing.end+'</div>':'';
-      
-      var examYears = (doc.details || []).filter(function(d){ return d.dayType === 'exam'; }).map(function(d){ return d.year; });
-      if(examYears.length > 0){
-        yrBadges='<div class="cal-yr-badges">';
-        examYears.forEach(function(yr){ yrBadges+='<span class="cal-yr-badge" style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;">Yr '+yr+'</span>'; });
-        yrBadges+='</div>';
-      } else if(doc.affectedYears&&doc.affectedYears.length>0){
-        yrBadges='<div class="cal-yr-badges">';
-        doc.affectedYears.forEach(function(yr){ yrBadges+='<span class="cal-yr-badge">'+yr+'</span>'; });
-        yrBadges+='</div>';
+      timingStr=(eff.working&&eff.timing&&eff.timing.start)?'<div style="font-size:7.5px;color:var(--tmu);">'+escapeHtml(eff.timing.start)+'–'+escapeHtml(eff.timing.end)+'</div>':'';
+
+      if (!yf && doc.details && doc.details.length > 0) {
+        var examYears = doc.details.filter(function(d){ return d.dayType === 'exam'; }).map(function(d){ return dmNormRomanYear(d.year); }).filter(Boolean);
+        var halfYears = doc.details.filter(function(d){ return d.dayType === 'half-day'; }).map(function(d){ return dmNormRomanYear(d.year); }).filter(Boolean);
+        var leaveYears = doc.details.filter(function(d){ return d.dayType === 'leave' || d.dayType === 'holiday'; }).map(function(d){ return dmNormRomanYear(d.year); }).filter(Boolean);
+        if (examYears.length > 0 && examYears.length < 4) {
+          yrBadges='<div class="cal-yr-badges">';
+          examYears.forEach(function(yr){ yrBadges+='<span class="cal-yr-badge" style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;">Yr '+escapeHtml(yr)+'</span>'; });
+          yrBadges+='</div>';
+        } else if (halfYears.length > 0 && halfYears.length < 4) {
+          yrBadges='<div class="cal-yr-badges">';
+          halfYears.forEach(function(yr){ yrBadges+='<span class="cal-yr-badge" style="background:#f3e8ff;color:#6d28d9;border:1px solid #d8b4fe;">Yr '+escapeHtml(yr)+'</span>'; });
+          yrBadges+='</div>';
+        } else if (leaveYears.length > 0 && leaveYears.length < 4) {
+          yrBadges='<div class="cal-yr-badges">';
+          leaveYears.forEach(function(yr){ yrBadges+='<span class="cal-yr-badge" style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;">Yr '+escapeHtml(yr)+'</span>'; });
+          yrBadges+='</div>';
+        }
       }
     }
 
@@ -455,6 +655,7 @@ function renderCalGrid(map, month, year, gridId, readonly) {
       +timingStr+yrBadges+'</div>';
   }
   grid.innerHTML=cells;
+  clearManageBusy(gridId);
 }
 
 // COLLEGE DAYS
@@ -543,20 +744,7 @@ function loadCalendar(){
     var clrBtn = document.getElementById('clear-draft-btn');
     if (clrBtn) clrBtn.style.display = '';
 
-    var renderMap = {};
-    Object.keys(calendarData).forEach(function(k){ renderMap[k]=calendarData[k]; });
-    if(yf){
-      var fmap={};
-      Object.keys(renderMap).forEach(function(k){ var d=renderMap[k];
-        var hasYear = false;
-        if(d.details && d.details.length > 0) hasYear = d.details.some(function(det){ return det.year === yf; });
-  dbToast('Syncing from database…','saving');
-
-        if(!d.details || d.details.length===0 || hasYear) fmap[k]=d;
-      });
-      renderMap=fmap;
-    }
-    renderCalGrid(renderMap, m, y, 'cal-grid', false);
+    renderCalGrid(calendarData, m, y, 'cal-grid', false);
     updateCalStats(m, y);
     var badge = document.getElementById('cal-finalized-badge');
     if (badge) { badge.innerHTML = '<re-icon icon="file-text"></re-icon> Local Draft'; badge.style.color = '#b45309'; }
@@ -570,23 +758,12 @@ function loadCalendar(){
   var calStatsBar = document.getElementById('cal-stats-bar');
   if(calStatsBar) calStatsBar.style.display = 'none';
 
-  document.getElementById('cal-grid').innerHTML='<div style="grid-column:span 7;text-align:center;padding:20px;color:var(--tdi);font-size:16px;">Loading… This may take few seconds.</div>';
+  dbToast('Syncing from database…','saving');
+  setManageSkeleton('cal-grid', skelCalCellsHtml(35));
   apiCall('GET','/calendar?month='+m+'&year='+y).then(function(days){
     var map={}; (Array.isArray(days)?days:[]).forEach(function(d){ var key=normalizeCalDateKey(d.dateKey || d.date || d); map[key]=d; });
     calendarData=map;
     updateFinalizedBadge(days);
-    // Apply year filter
-    if(yf){
-      var fmap={};
-      Object.keys(map).forEach(function(k){ var d=map[k];
-        var hasYear = false;
-        if(d.details && d.details.length > 0){
-          hasYear = d.details.some(function(det){ return det.year === yf; });
-        }
-        if(!d.details || d.details.length===0 || hasYear) fmap[k]=d;
-      });
-      map=fmap;
-    }
     renderCalGrid(map,m,y,'cal-grid',false);
     updateCalStats(m,y);
     dbToast('Synced successfully','success');
@@ -612,15 +789,9 @@ function updateCalStats(m,y){
     var doc = (calendarData && calendarData[ds]) ? calendarData[ds] : null;
     if(!doc) continue; // Unconfigured / unmarked day
 
-    // If year filter is active, check if this day applies to selected year
-    if(yf && doc.details && doc.details.length > 0){
-      var hasYear = doc.details.some(function(det){ return det.year === yf; });
-      if(!hasYear) continue;
-    }
-
     markedCount++;
     var dow=new Date(y, m-1, day).getDay();
-    var eff=getEffType(doc,dow,day,m,y);
+    var eff=getEffType(doc,dow,day,m,y,yf);
     if(eff.type==='exam') stats.exam++;
     else if(!eff.working || eff.type==='leave') stats.leave++;
     else stats.working++;
@@ -664,19 +835,7 @@ function generateMonthDefaults(){
   saveCalDraftToSession(m, y);
 
   // Re-render
-  var yf=document.getElementById('cal-year-filter').value;
-  var renderMap={};
-  Object.keys(calendarData).forEach(function(k){ renderMap[k]=calendarData[k]; });
-  if(yf){
-    var fmap={};
-    Object.keys(renderMap).forEach(function(k){ var d=renderMap[k];
-      var hasYear = false;
-      if(d.details && d.details.length > 0) hasYear = d.details.some(function(det){ return det.year === yf; });
-      if(!d.details || d.details.length===0 || hasYear) fmap[k]=d;
-    });
-    renderMap=fmap;
-  }
-  renderCalGrid(renderMap,m,y,'cal-grid',false);
+  renderCalGrid(calendarData,m,y,'cal-grid',false);
   updateCalStats(m,y);
   var badge = document.getElementById('cal-finalized-badge');
   if (badge) { badge.innerHTML = '<re-icon icon="file-text"></re-icon> Local Draft'; badge.style.color = '#b45309'; }
@@ -746,7 +905,20 @@ function saveCalendarMonth(finalize){
     var doc=calendarData[ds];
     var details;
     if(doc && doc.details && doc.details.length>0){
-      details=doc.details;
+      details=['I','II','III','IV'].map(function(yr){
+        var found = doc.details.find(function(d){ return dmNormRomanYear(d.year) === yr; });
+        if (found) return found;
+        var globalDet = doc.details.find(function(d){ return !d.year; });
+        if (globalDet) {
+          return {
+            year: yr,
+            dayType: globalDet.dayType || getDefaultDayTypeForDate(ds),
+            comments: globalDet.comments || '',
+            timing: globalDet.timing || { start: '08:30', end: '16:30' }
+          };
+        }
+        return getDefaultCalDetailForYear(ds, yr);
+      });
     } else {
       var dow=new Date(y, m-1, day).getDay();
       var dayType;
@@ -769,94 +941,876 @@ function saveCalendarMonth(finalize){
     });
 }
 
-// DAY MODAL
-function openDayModal(dateStr){
-  var doc=calendarData[dateStr];
-  var parts = String(dateStr).split('-');
-  var d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-  var dows=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-  var mns=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  document.getElementById('dm-title').textContent=dows[d.getDay()]+', '+d.getDate()+' '+mns[d.getMonth()]+' '+d.getFullYear();
-  document.getElementById('dm-sub').textContent=dateStr;
-  document.getElementById('dm-date').value=dateStr;
+// DAY MODAL & TIMING SETS
+var DEFAULT_MANAGE_TIMING_SETS = [
+  {
+    code: 'SET_1',
+    name: 'Timing Set 1',
+    applicableYears: ['I', 'IV'],
+    lunchAfter: 5,
+    periods: [
+      { periodNumber: 1, start: '08:30', end: '09:15', isBreak: false, breakType: 'None' },
+      { periodNumber: 2, start: '09:15', end: '10:00', isBreak: false, breakType: 'None' },
+      { periodNumber: 0, start: '10:00', end: '10:15', isBreak: true, breakType: 'Interval' },
+      { periodNumber: 3, start: '10:15', end: '11:00', isBreak: false, breakType: 'None' },
+      { periodNumber: 4, start: '11:00', end: '11:45', isBreak: false, breakType: 'None' },
+      { periodNumber: 5, start: '11:45', end: '12:30', isBreak: false, breakType: 'None' },
+      { periodNumber: 0, start: '12:30', end: '13:15', isBreak: true, breakType: 'Lunch' },
+      { periodNumber: 6, start: '13:15', end: '14:00', isBreak: false, breakType: 'None' },
+      { periodNumber: 7, start: '14:00', end: '14:45', isBreak: false, breakType: 'None' },
+      { periodNumber: 0, start: '14:45', end: '15:00', isBreak: true, breakType: 'Tea' },
+      { periodNumber: 8, start: '15:00', end: '15:45', isBreak: false, breakType: 'None' },
+      { periodNumber: 9, start: '15:45', end: '16:30', isBreak: false, breakType: 'None' }
+    ]
+  },
+  {
+    code: 'SET_2',
+    name: 'Timing Set 2',
+    applicableYears: ['II', 'III'],
+    lunchAfter: 6,
+    periods: [
+      { periodNumber: 1, start: '08:30', end: '09:15', isBreak: false, breakType: 'None' },
+      { periodNumber: 2, start: '09:15', end: '10:00', isBreak: false, breakType: 'None' },
+      { periodNumber: 3, start: '10:00', end: '10:45', isBreak: false, breakType: 'None' },
+      { periodNumber: 0, start: '10:45', end: '11:00', isBreak: true, breakType: 'Interval' },
+      { periodNumber: 4, start: '11:00', end: '11:45', isBreak: false, breakType: 'None' },
+      { periodNumber: 5, start: '11:45', end: '12:30', isBreak: false, breakType: 'None' },
+      { periodNumber: 6, start: '12:30', end: '13:15', isBreak: false, breakType: 'None' },
+      { periodNumber: 0, start: '13:15', end: '14:00', isBreak: true, breakType: 'Lunch' },
+      { periodNumber: 7, start: '14:00', end: '14:45', isBreak: false, breakType: 'None' },
+      { periodNumber: 8, start: '14:45', end: '15:30', isBreak: false, breakType: 'None' },
+      { periodNumber: 0, start: '15:30', end: '15:45', isBreak: true, breakType: 'Tea' },
+      { periodNumber: 9, start: '15:45', end: '16:30', isBreak: false, breakType: 'None' }
+    ]
+  }
+];
 
-  // Extract data — handle both DB format (details[]) and local format (top-level dayType)
-  var dt='working', isWork=(d.getDay()!==0), timStart='08:30', timEnd='16:30', notes='', ayrs=[];
-  if(doc){
-    if(doc._local || doc.dayType){
-      // Local auto-fill format
-      dt=doc.dayType||'working';
-      isWork=doc.isWorkingDay!==undefined?doc.isWorkingDay:(dt!=='leave');
-      if(doc.timing){ timStart=doc.timing.start||'08:30'; timEnd=doc.timing.end||'16:30'; }
-      notes=(doc.details&&doc.details[0]&&doc.details[0].comments)||'';
-    } else if(doc.details && doc.details.length>0){
-      // DB format
-      var det=doc.details[0];
-      dt=det.dayType||'working';
-      isWork=(dt==='working'||dt==='exam'||dt==='half-day');
-      if(det.timing){ timStart=det.timing.start||'08:30'; timEnd=det.timing.end||'16:30'; }
-      notes=det.comments||'';
-      // Extract affected years from details
-      if(doc.details.length<4){
-        ayrs=doc.details.map(function(dd){ return dd.year; });
+var DM_NOTE_PRESETS = {
+  leave: ['Public holiday', 'Festival', 'Local holiday', 'Other'],
+  exam: ['Internal 1', 'Internal 2', 'Model exam', 'End semester']
+};
+
+var DM_NOTE_PLACEHOLDERS = {
+  working: 'Add a note for staff (optional)',
+  leave: 'Add the name or reason, e.g. Pongal',
+  exam: 'Exam name or paper, e.g. Internal 1 · DBMS',
+  'half-day': 'Why a half day? e.g. Annual Day rehearsal'
+};
+
+var DM_EXAM_SESSIONS = {
+  full: { start: '08:30', end: '16:30' },
+  forenoon: { start: '09:30', end: '12:30' },
+  afternoon: { start: '13:30', end: '16:30' }
+};
+
+function dmNormRomanYear(raw) {
+  var s = String(raw || '').trim().toUpperCase();
+  if (s === '1' || s === 'I') return 'I';
+  if (s === '2' || s === 'II') return 'II';
+  if (s === '3' || s === 'III') return 'III';
+  if (s === '4' || s === 'IV') return 'IV';
+  return s;
+}
+
+function dmTimeToMin(hm) {
+  var parts = String(hm || '').split(':');
+  if (parts.length < 2) return 0;
+  var h = parseInt(parts[0], 10);
+  var m = parseInt(parts[1], 10);
+  if (isNaN(h) || isNaN(m)) return 0;
+  return h * 60 + m;
+}
+
+function dmFormat12h(hm) {
+  var parts = String(hm || '08:30').split(':');
+  var h = parseInt(parts[0], 10) || 0;
+  var m = parseInt(parts[1], 10) || 0;
+  var ap = h >= 12 ? 'PM' : 'AM';
+  var h12 = h % 12;
+  if (h12 === 0) h12 = 12;
+  return pad2(h12) + ':' + pad2(m) + ' ' + ap;
+}
+
+function dmFormatDuration(startHm, endHm) {
+  var diff = dmTimeToMin(endHm) - dmTimeToMin(startHm);
+  if (diff <= 0) return 'Invalid';
+  var hrs = Math.floor(diff / 60);
+  var mins = diff % 60;
+  if (mins === 0) return hrs + ' h';
+  if (hrs === 0) return mins + ' m';
+  return hrs + ' h ' + mins + ' m';
+}
+
+function dmFormatYearsLabel(years, lowercaseAll) {
+  if (!years || years.length === 0 || years.length >= 4) {
+    return lowercaseAll ? 'all years' : 'All years';
+  }
+  if (years.length === 1) return 'Year ' + years[0];
+  return 'Years ' + years.join(', ');
+}
+
+function getManageTimingSets() {
+  var raw = (_manageTimingSets && _manageTimingSets.length) ? _manageTimingSets : DEFAULT_MANAGE_TIMING_SETS;
+  return raw.map(function(ts, idx) {
+    var years = [];
+    (ts.applicableYears || []).forEach(function(y) {
+      var r = dmNormRomanYear(y);
+      if (['I', 'II', 'III', 'IV'].indexOf(r) !== -1 && years.indexOf(r) === -1) years.push(r);
+    });
+    if (!years.length) years = idx === 0 ? ['I', 'IV'] : ['II', 'III'];
+    var rawName = String(ts.name || ('Timing Set ' + (idx + 1))).replace(/\s*\([^)]*\)\s*$/, '').trim();
+    var shortTag = (ts.code === 'SET_2' || /2/.test(rawName)) ? 'Set 2' : 'Set 1';
+    var periods = Array.isArray(ts.periods) ? ts.periods : [];
+    var nonBreak = periods.filter(function(p) { return !p.isBreak && (p.periodNumber || p.number) > 0; });
+    var lunch = periods.find(function(p) { return p.isBreak && String(p.breakType || '').toLowerCase() === 'lunch'; });
+    var firstStart = periods.length ? periods[0].start : '08:30';
+    var lastEnd = periods.length ? periods[periods.length - 1].end : '16:30';
+    return {
+      code: ts.code || ('SET_' + (idx + 1)),
+      name: rawName,
+      shortTag: shortTag,
+      applicableYears: years,
+      lunchAfter: Number(ts.lunchAfter) || (shortTag === 'Set 2' ? 6 : 5),
+      lunchStart: lunch ? lunch.start : (shortTag === 'Set 2' ? '13:15' : '12:30'),
+      start: firstStart,
+      end: lastEnd,
+      periods: periods,
+      periodCount: nonBreak.length || 9
+    };
+  });
+}
+
+function loadManageTimingSets() {
+  return apiCall('GET', '/timetable/timing-sets')
+    .then(function(sets) {
+      if (Array.isArray(sets) && sets.length) {
+        _manageTimingSets = sets;
+        updateYearSetBadges();
       }
+    })
+    .catch(function() {
+      _manageTimingSets = DEFAULT_MANAGE_TIMING_SETS;
+    });
+}
+
+function updateYearSetBadges() {
+  var sets = getManageTimingSets();
+  ['I', 'II', 'III', 'IV'].forEach(function(yr) {
+    var match = sets.find(function(s) { return s.applicableYears.indexOf(yr) !== -1; }) || sets[0];
+    var badge = document.querySelector('.dm-set-tag[data-year-set="' + yr + '"]');
+    if (badge && match) badge.textContent = match.shortTag;
+  });
+}
+
+function getSelectedDmYears() {
+  var allCb = document.getElementById('dm-year-all');
+  if (!allCb || allCb.checked) return ['I', 'II', 'III', 'IV'];
+  var out = [];
+  document.querySelectorAll('.dm-yr-cb').forEach(function(cb) {
+    if (cb.checked) out.push(cb.value);
+  });
+  return out.length ? out : ['I', 'II', 'III', 'IV'];
+}
+
+function groupYearsByTimingSet(selectedYears) {
+  var sets = getManageTimingSets();
+  var groups = [];
+  sets.forEach(function(s) {
+    var matched = selectedYears.filter(function(y) { return s.applicableYears.indexOf(y) !== -1; });
+    if (matched.length) {
+      groups.push({ set: s, years: matched });
     }
-  } else {
-    if(d.getDay()===0){ dt='leave'; isWork=false; }
+  });
+  if (!groups.length && sets.length) {
+    groups.push({ set: sets[0], years: selectedYears.slice() });
+  }
+  return groups;
+}
+
+function initDayModalEvents() {
+  if (_dmEventsBound) return;
+  _dmEventsBound = true;
+
+  var bg = document.getElementById('day-modal-bg');
+  if (bg) {
+    bg.addEventListener('click', function(e) {
+      if (e.target === bg) closeModal('day-modal-bg');
+    });
+  }
+  var closeBtn = document.getElementById('dm-close-btn');
+  if (closeBtn) closeBtn.addEventListener('click', function() { closeModal('day-modal-bg'); });
+  var cancelBtn = document.getElementById('dm-cancel-btn');
+  if (cancelBtn) cancelBtn.addEventListener('click', function() { closeModal('day-modal-bg'); });
+  var saveBtn = document.getElementById('dm-save-btn');
+  if (saveBtn) saveBtn.addEventListener('click', saveDayModal);
+
+  document.querySelectorAll('.dm-type-card[data-day-type]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      selDayType(btn.getAttribute('data-day-type'));
+    });
+  });
+
+  var allYrCb = document.getElementById('dm-year-all');
+  if (allYrCb) {
+    allYrCb.addEventListener('change', function() {
+      toggleAllYrs(allYrCb);
+    });
+  }
+  document.querySelectorAll('.dm-yr-cb').forEach(function(cb) {
+    cb.addEventListener('change', function() {
+      onDmYearCheckboxChange(cb);
+    });
+  });
+
+  var customBtn = document.getElementById('dm-custom-hours-btn');
+  if (customBtn) {
+    customBtn.addEventListener('click', function() {
+      _dmWorkCustom = !_dmWorkCustom;
+      if (_dmWorkCustom) {
+        var ws = document.getElementById('dm-work-start');
+        var we = document.getElementById('dm-work-end');
+        if (ws && !ws.value) ws.value = '08:30';
+        if (we && !we.value) we.value = '16:30';
+      }
+      renderDmTimingSection();
+    });
+  }
+  var resetBtn = document.getElementById('dm-reset-hours-btn');
+  if (resetBtn) {
+    resetBtn.addEventListener('click', function() {
+      _dmWorkCustom = false;
+      var ws = document.getElementById('dm-work-start');
+      var we = document.getElementById('dm-work-end');
+      if (ws) ws.value = '08:30';
+      if (we) we.value = '16:30';
+      renderDmTimingSection();
+    });
   }
 
-  _dmWorking=isWork;
-  updateDmToggle(_dmWorking);
-  selDayType(dt,true);
-  document.getElementById('dm-start').value=timStart;
-  document.getElementById('dm-end').value=timEnd;
-  document.getElementById('dm-notes').value=notes;
-  document.querySelectorAll('.dm-yr-cb').forEach(function(cb){ cb.checked=ayrs.includes(cb.value); cb.closest('label').classList.toggle('checked',cb.checked); });
-  var allYrCb=document.getElementById('dm-year-all');
-  allYrCb.checked=(ayrs.length===0); document.getElementById('dm-yr-all').classList.toggle('checked',ayrs.length===0);
+  ['dm-work-start', 'dm-work-end'].forEach(function(id) {
+    var inp = document.getElementById(id);
+    if (inp) inp.addEventListener('input', renderDmTimingSection);
+  });
+
+  document.querySelectorAll('#dm-exam-sessions .dm-pill-btn[data-session]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      setDmExamSession(btn.getAttribute('data-session'));
+    });
+  });
+
+  ['dm-start', 'dm-end'].forEach(function(id) {
+    var inp = document.getElementById(id);
+    if (inp) {
+      inp.addEventListener('input', function() {
+        syncExamSessionFromTimes();
+        renderDmTimingSection();
+      });
+    }
+  });
+}
+
+function openDayModal(dateStr) {
+  initDayModalEvents();
+  updateYearSetBadges();
+
+  var doc = calendarData[dateStr];
+  var parts = String(dateStr).split('-');
+  var d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+  var dows = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var mns = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  document.getElementById('dm-title').textContent = dows[d.getDay()] + ', ' + d.getDate() + ' ' + mns[d.getMonth()] + ' ' + d.getFullYear();
+  document.getElementById('dm-sub').textContent = dateStr;
+  document.getElementById('dm-date').value = dateStr;
+
+  var activeFilterYear = (document.getElementById('cal-year-filter') || {}).value || '';
+  var normFilterYear = activeFilterYear ? dmNormRomanYear(activeFilterYear) : '';
+
+  var dt = 'working';
+  var timStart = '08:30';
+  var timEnd = '16:30';
+  var notes = '';
+  var ayrs = [];
+
+  if (doc) {
+    if (doc.details && doc.details.length > 0) {
+      var det = null;
+      if (normFilterYear) {
+        det = doc.details.find(function(x) { return dmNormRomanYear(x.year) === normFilterYear; })
+          || getDefaultCalDetailForYear(dateStr, normFilterYear);
+        ayrs = [normFilterYear];
+      } else {
+        det = doc.details.find(function(x) { return x.dayType === 'exam'; })
+          || doc.details.find(function(x) { return x.dayType === 'half-day'; })
+          || doc.details.find(function(x) { return x.dayType === 'leave' || x.dayType === 'holiday'; })
+          || doc.details[0];
+
+        var targetType = (det && det.dayType === 'holiday') ? 'leave' : ((det && det.dayType) || 'working');
+        var matchingByType = doc.details.filter(function(dd) {
+          var t = dd.dayType === 'holiday' ? 'leave' : (dd.dayType || 'working');
+          return t === targetType;
+        }).map(function(dd) { return dmNormRomanYear(dd.year); }).filter(Boolean);
+
+        if (doc.details.length < 4) {
+          ayrs = matchingByType;
+        } else if (matchingByType.length > 0 && matchingByType.length < 4) {
+          ayrs = matchingByType;
+        } else {
+          var sig0 = ((doc.details[0].timing && doc.details[0].timing.start) || '08:30') + '|'
+            + ((doc.details[0].timing && doc.details[0].timing.end) || '16:30') + '|'
+            + (doc.details[0].comments || '');
+          var anyDiff = doc.details.some(function(dd) {
+            var sig = ((dd.timing && dd.timing.start) || '08:30') + '|'
+              + ((dd.timing && dd.timing.end) || '16:30') + '|'
+              + (dd.comments || '');
+            return sig !== sig0;
+          });
+          if (anyDiff && targetType === 'working') {
+            var customDet = doc.details.find(function(dd) {
+              var s = (dd.timing && dd.timing.start) || '08:30';
+              var e = (dd.timing && dd.timing.end) || '16:30';
+              return s !== '08:30' || e !== '16:30' || Boolean(dd.comments);
+            });
+            if (customDet) {
+              det = customDet;
+              var customSig = ((customDet.timing && customDet.timing.start) || '08:30') + '|'
+                + ((customDet.timing && customDet.timing.end) || '16:30') + '|'
+                + (customDet.comments || '');
+              ayrs = doc.details.filter(function(dd) {
+                var sig = ((dd.timing && dd.timing.start) || '08:30') + '|'
+                  + ((dd.timing && dd.timing.end) || '16:30') + '|'
+                  + (dd.comments || '');
+                return sig === customSig;
+              }).map(function(dd) { return dmNormRomanYear(dd.year); }).filter(Boolean);
+            }
+          }
+        }
+      }
+      dt = det.dayType || doc.dayType || 'working';
+      if (dt === 'holiday') dt = 'leave';
+      if (det.timing) {
+        timStart = det.timing.start || '08:30';
+        timEnd = det.timing.end || '16:30';
+      } else if (doc.timing) {
+        timStart = doc.timing.start || '08:30';
+        timEnd = doc.timing.end || '16:30';
+      }
+      notes = det.comments || '';
+    } else if (doc._local || doc.dayType) {
+      dt = doc.dayType || 'working';
+      if (dt === 'holiday') dt = 'leave';
+      if (doc.timing) {
+        timStart = doc.timing.start || '08:30';
+        timEnd = doc.timing.end || '16:30';
+      }
+      if (normFilterYear) ayrs = [normFilterYear];
+    }
+  } else {
+    if (d.getDay() === 0) dt = 'leave';
+    if (normFilterYear) ayrs = [normFilterYear];
+  }
+
+  _dmWorkCustom = (dt === 'working' && (timStart !== '08:30' || timEnd !== '16:30'));
+  var workStartEl = document.getElementById('dm-work-start');
+  var workEndEl = document.getElementById('dm-work-end');
+  if (workStartEl) workStartEl.value = timStart;
+  if (workEndEl) workEndEl.value = timEnd;
+
+  var examStartEl = document.getElementById('dm-start');
+  var examEndEl = document.getElementById('dm-end');
+  if (dt === 'exam') {
+    if (examStartEl) examStartEl.value = timStart;
+    if (examEndEl) examEndEl.value = timEnd;
+    syncExamSessionFromTimes();
+  } else {
+    _dmExamSession = 'forenoon';
+    if (examStartEl) examStartEl.value = DM_EXAM_SESSIONS.forenoon.start;
+    if (examEndEl) examEndEl.value = DM_EXAM_SESSIONS.forenoon.end;
+  }
+
+  var allYrCb = document.getElementById('dm-year-all');
+  var isAllYears = (ayrs.length === 0 || ayrs.length >= 4);
+  if (allYrCb) {
+    allYrCb.checked = isAllYears;
+    document.getElementById('dm-yr-all').classList.toggle('checked', isAllYears);
+  }
+  document.querySelectorAll('.dm-yr-cb').forEach(function(cb) {
+    cb.checked = !isAllYears && ayrs.indexOf(cb.value) !== -1;
+    cb.closest('label').classList.toggle('checked', cb.checked);
+  });
+
+  document.getElementById('dm-notes').value = notes;
+  _dmNoteChip = '';
+  var presets = DM_NOTE_PRESETS[dt] || [];
+  if (presets.length) {
+    var matchedChip = presets.find(function(p) {
+      return notes && (notes.toLowerCase() === p.toLowerCase() || notes.toLowerCase().indexOf(p.toLowerCase()) === 0);
+    });
+    _dmNoteChip = matchedChip || presets[0];
+  }
+
+  selDayType(dt, true);
   openModal('day-modal-bg');
 }
-function updateDmToggle(val){ var t=document.getElementById('dm-toggle'); t.classList.toggle('on',val); document.getElementById('dm-toggle-label').textContent=val?'Yes':'No'; }
-function toggleDmWorking(){ _dmWorking=!_dmWorking; updateDmToggle(_dmWorking); }
-function selDayType(type,silent){
-  _dmDayType=type;
-  ['working','leave','exam','half-day'].forEach(function(t){ var el=document.getElementById('dt-'+t); if(el) el.classList.remove('sel'); });
-  var el=document.getElementById('dt-'+type); if(el) el.classList.add('sel');
-  var warn=document.getElementById('dm-exam-warn'); if(warn) warn.style.display=(type==='exam')?'':'none';
+
+function updateDmToggle() {}
+function toggleDmWorking() {}
+
+function selDayType(type, silent) {
+  if (!type) type = 'working';
+  if (type === 'holiday') type = 'leave';
+  _dmDayType = type;
+  _dmWorking = (type !== 'leave');
+
+  ['working', 'leave', 'exam', 'half-day'].forEach(function(t) {
+    var el = document.getElementById('dt-' + t);
+    if (!el) return;
+    var active = (t === type);
+    el.classList.toggle('sel', active);
+    el.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+
+  if (!silent) {
+    var presets = DM_NOTE_PRESETS[type] || [];
+    _dmNoteChip = presets.length ? presets[0] : '';
+    if (type === 'exam' && _dmExamSession === 'forenoon') {
+      var sEl = document.getElementById('dm-start');
+      var eEl = document.getElementById('dm-end');
+      if (sEl) sEl.value = DM_EXAM_SESSIONS.forenoon.start;
+      if (eEl) eEl.value = DM_EXAM_SESSIONS.forenoon.end;
+    }
+  }
+
+  renderDmTimingSection();
+  renderDmNotesSection();
 }
-function toggleAllYrs(cb){
-  document.getElementById('dm-yr-all').classList.toggle('checked',cb.checked);
-  if(cb.checked) document.querySelectorAll('.dm-yr-cb').forEach(function(c){ c.checked=false; c.closest('label').classList.remove('checked'); });
+
+function toggleAllYrs(cb) {
+  if (cb.checked) {
+    document.getElementById('dm-yr-all').classList.add('checked');
+    document.querySelectorAll('.dm-yr-cb').forEach(function(c) {
+      c.checked = false;
+      c.closest('label').classList.remove('checked');
+    });
+  } else {
+    var anyChecked = Array.from(document.querySelectorAll('.dm-yr-cb')).some(function(c) { return c.checked; });
+    if (!anyChecked) {
+      cb.checked = true;
+      document.getElementById('dm-yr-all').classList.add('checked');
+    } else {
+      document.getElementById('dm-yr-all').classList.remove('checked');
+    }
+  }
+  renderDmTimingSection();
 }
-function saveDayModal(){
-  var dateStr=document.getElementById('dm-date').value,notes=document.getElementById('dm-notes').value.trim();
-  var timing={start:document.getElementById('dm-start').value,end:document.getElementById('dm-end').value};
-  var yrs=[]; if(!document.getElementById('dm-year-all').checked){ document.querySelectorAll('.dm-yr-cb').forEach(function(cb){ if(cb.checked) yrs.push(cb.value); }); }
-  if(yrs.length===0) yrs=['I','II','III','IV'];
-  var details=yrs.map(function(y){return {year:y,dayType:_dmDayType,comments:notes,timing:timing};});
-  var isWorking=(_dmDayType==='working'||_dmDayType==='exam'||_dmDayType==='half-day');
-  // Update local calendarData immediately (overwrites auto-gen)
-  calendarData[dateStr]={date:dateStr,dayType:_dmDayType,isWorkingDay:isWorking,details:details,timing:timing,_local:true};
-  
-  var m=parseInt(document.getElementById('cal-month-sel').value),y=parseInt(document.getElementById('cal-year-inp').value);
-  // Persist encrypted draft to sessionStorage
+
+function onDmYearCheckboxChange(cb) {
+  cb.closest('label').classList.toggle('checked', cb.checked);
+  var cbs = Array.from(document.querySelectorAll('.dm-yr-cb'));
+  var checkedCount = cbs.filter(function(c) { return c.checked; }).length;
+  var allCb = document.getElementById('dm-year-all');
+  var allLbl = document.getElementById('dm-yr-all');
+
+  if (checkedCount === 0 || checkedCount === cbs.length) {
+    if (allCb) allCb.checked = true;
+    if (allLbl) allLbl.classList.add('checked');
+    cbs.forEach(function(c) {
+      c.checked = false;
+      c.closest('label').classList.remove('checked');
+    });
+  } else {
+    if (allCb) allCb.checked = false;
+    if (allLbl) allLbl.classList.remove('checked');
+  }
+  renderDmTimingSection();
+}
+
+function setDmExamSession(sessionKey) {
+  _dmExamSession = sessionKey || 'custom';
+  if (DM_EXAM_SESSIONS[sessionKey]) {
+    var sEl = document.getElementById('dm-start');
+    var eEl = document.getElementById('dm-end');
+    if (sEl) sEl.value = DM_EXAM_SESSIONS[sessionKey].start;
+    if (eEl) eEl.value = DM_EXAM_SESSIONS[sessionKey].end;
+  } else if (sessionKey === 'custom') {
+    var startEl = document.getElementById('dm-start');
+    if (startEl) startEl.focus();
+  }
+  renderDmTimingSection();
+}
+
+function syncExamSessionFromTimes() {
+  var sVal = (document.getElementById('dm-start') || {}).value || '';
+  var eVal = (document.getElementById('dm-end') || {}).value || '';
+  var matched = 'custom';
+  Object.keys(DM_EXAM_SESSIONS).forEach(function(k) {
+    if (DM_EXAM_SESSIONS[k].start === sVal && DM_EXAM_SESSIONS[k].end === eVal) matched = k;
+  });
+  _dmExamSession = matched;
+}
+
+function renderDmTimingSection() {
+  var panels = {
+    working: document.getElementById('dm-timing-working'),
+    leave: document.getElementById('dm-timing-leave'),
+    exam: document.getElementById('dm-timing-exam'),
+    'half-day': document.getElementById('dm-timing-half-day')
+  };
+  Object.keys(panels).forEach(function(k) {
+    if (panels[k]) panels[k].style.display = (k === _dmDayType) ? '' : 'none';
+  });
+
+  var hintEl = document.getElementById('dm-timing-hint');
+  var selectedYears = getSelectedDmYears();
+  var groups = groupYearsByTimingSet(selectedYears);
+
+  if (_dmDayType === 'working') {
+    if (hintEl) hintEl.textContent = _dmWorkCustom ? 'Custom hours override' : "From each year's timing set";
+    var customRow = document.getElementById('dm-custom-hours-row');
+    var customBtn = document.getElementById('dm-custom-hours-btn');
+    if (customRow) customRow.style.display = _dmWorkCustom ? '' : 'none';
+    if (customBtn) customBtn.textContent = _dmWorkCustom ? 'Hide custom' : 'Custom hours';
+
+    var wStart = (document.getElementById('dm-work-start') || {}).value || '08:30';
+    var wEnd = (document.getElementById('dm-work-end') || {}).value || '16:30';
+    var rangeEl = document.getElementById('dm-working-range');
+    var metaEl = document.getElementById('dm-working-meta');
+    if (rangeEl) rangeEl.textContent = _dmWorkCustom ? (wStart + ' – ' + wEnd) : (groups[0].set.start + ' – ' + groups[0].set.end);
+    if (metaEl) {
+      if (_dmWorkCustom) {
+        metaEl.textContent = dmFormatDuration(wStart, wEnd) + ' · custom window';
+      } else {
+        metaEl.textContent = groups[0].set.periodCount + ' periods · 45 min each';
+      }
+    }
+  } else if (_dmDayType === 'leave') {
+    if (hintEl) hintEl.textContent = 'Nothing to set';
+    var leaveSub = document.getElementById('dm-leave-sub');
+    if (leaveSub) {
+      var allSelected = document.getElementById('dm-year-all') && document.getElementById('dm-year-all').checked;
+      leaveSub.textContent = allSelected
+        ? 'Timetable and attendance are off for the years below.'
+        : 'Timetable and attendance are off for ' + dmFormatYearsLabel(selectedYears, false) + '.';
+    }
+  } else if (_dmDayType === 'exam') {
+    if (hintEl) hintEl.textContent = 'Pick a session, or set your own';
+    document.querySelectorAll('#dm-exam-sessions .dm-pill-btn[data-session]').forEach(function(btn) {
+      btn.classList.toggle('act', btn.getAttribute('data-session') === _dmExamSession);
+    });
+    var exStart = (document.getElementById('dm-start') || {}).value || '09:30';
+    var exEnd = (document.getElementById('dm-end') || {}).value || '12:30';
+    var durEl = document.getElementById('dm-exam-dur');
+    if (durEl) durEl.textContent = dmFormatDuration(exStart, exEnd);
+  } else if (_dmDayType === 'half-day') {
+    if (hintEl) hintEl.textContent = 'Each year stops at its own lunch';
+    var hdStart = document.getElementById('dm-hd-start-val');
+    if (hdStart && groups[0]) hdStart.textContent = dmFormat12h(groups[0].set.start);
+  }
+
+  renderDmTimelines(groups);
+  updateDmFooter(groups, selectedYears);
+}
+
+function renderDmTimelines(groups) {
+  var container = document.getElementById('dm-timelines');
+  if (!container) return;
+  if (_dmDayType === 'leave') {
+    container.innerHTML = '';
+    container.style.display = 'none';
+    return;
+  }
+  container.style.display = '';
+
+  var wStartMin = dmTimeToMin((document.getElementById('dm-work-start') || {}).value || '08:30');
+  var wEndMin = dmTimeToMin((document.getElementById('dm-work-end') || {}).value || '16:30');
+  var exStartMin = dmTimeToMin((document.getElementById('dm-start') || {}).value || '09:30');
+  var exEndMin = dmTimeToMin((document.getElementById('dm-end') || {}).value || '12:30');
+
+  var html = '';
+  groups.forEach(function(grp, gIdx) {
+    var ts = grp.set;
+    var dayStartMin = dmTimeToMin(ts.start);
+    var dayEndMin = dmTimeToMin(ts.end);
+    var totalMin = Math.max(1, dayEndMin - dayStartMin);
+    var yearsText = dmFormatYearsLabel(grp.years, false);
+
+    var subText = ts.name;
+    var rightText = 'Lunch ' + ts.lunchStart;
+    var overlapNums = [];
+
+    if (_dmDayType === 'exam') {
+      subText = ts.name + ' · periods that overlap the exam';
+      ts.periods.forEach(function(p) {
+        if (p.isBreak || !(p.periodNumber || p.number)) return;
+        var pS = dmTimeToMin(p.start);
+        var pE = dmTimeToMin(p.end);
+        if (exEndMin > exStartMin && pE > exStartMin && pS < exEndMin) {
+          overlapNums.push(p.periodNumber || p.number);
+        }
+      });
+      rightText = overlapNums.length
+        ? (overlapNums.length === 1 ? 'P' + overlapNums[0] : 'P' + overlapNums[0] + '–P' + overlapNums[overlapNums.length - 1])
+        : 'No overlap';
+    } else if (_dmDayType === 'half-day') {
+      subText = ts.name + ' · P1–P' + ts.lunchAfter;
+      rightText = 'Ends ' + ts.lunchStart;
+    }
+
+    var trackInner = '';
+    ts.periods.forEach(function(p) {
+      var pS = dmTimeToMin(p.start);
+      var pE = dmTimeToMin(p.end);
+      var leftPct = ((pS - dayStartMin) / totalMin) * 100;
+      var widthPct = ((pE - pS) / totalMin) * 100;
+
+      if (p.isBreak) {
+        if (String(p.breakType || '').toLowerCase() === 'lunch') {
+          trackInner += '<div class="dm-tl-lunch" style="left:' + leftPct.toFixed(3) + '%;width:' + widthPct.toFixed(3) + '%;">Lunch</div>';
+        }
+        return;
+      }
+
+      var pNum = p.periodNumber || p.number;
+      var cls = 'dm-tl-pill';
+      if (_dmDayType === 'working' && _dmWorkCustom) {
+        if (!(wEndMin > wStartMin && pE > wStartMin && pS < wEndMin)) cls += ' is-inactive';
+      } else if (_dmDayType === 'exam') {
+        if (overlapNums.indexOf(pNum) !== -1) cls += ' is-exam-overlap';
+        else cls += ' is-inactive';
+      } else if (_dmDayType === 'half-day') {
+        if (pNum > ts.lunchAfter) cls += ' is-inactive';
+      }
+
+      trackInner += '<div class="' + cls + '" style="left:calc(' + leftPct.toFixed(3) + '% + 1px);width:calc(' + widthPct.toFixed(3) + '% - 2px);" title="P' + pNum + ' (' + escapeHtml(p.start) + '–' + escapeHtml(p.end) + ')">P' + pNum + '</div>';
+    });
+
+    if (_dmDayType === 'exam' && exEndMin > exStartMin) {
+      var clampedStart = Math.max(dayStartMin, Math.min(dayEndMin, exStartMin));
+      var clampedEnd = Math.max(dayStartMin, Math.min(dayEndMin, exEndMin));
+      if (clampedEnd > clampedStart) {
+        var wLeft = ((clampedStart - dayStartMin) / totalMin) * 100;
+        var wWidth = ((clampedEnd - clampedStart) / totalMin) * 100;
+        trackInner += '<div class="dm-tl-window" style="left:' + wLeft.toFixed(3) + '%;width:' + wWidth.toFixed(3) + '%;"></div>';
+      }
+    }
+
+    var axisHtml = '';
+    if (gIdx === groups.length - 1) {
+      var midMin = Math.round(dayStartMin + totalMin / 2);
+      var midStr = pad2(Math.floor(midMin / 60)) + ':' + pad2(midMin % 60);
+      axisHtml = '<div class="dm-tl-axis">'
+        + '<span class="ax-start">' + escapeHtml(ts.start) + '</span>'
+        + '<span class="ax-mid">' + escapeHtml(midStr) + '</span>'
+        + '<span class="ax-end">' + escapeHtml(ts.end) + '</span>'
+        + '</div>';
+    }
+
+    html += '<div class="dm-tl-block">'
+      + '<div class="dm-tl-head">'
+      + '<div class="dm-tl-left"><span class="dm-tl-years">' + escapeHtml(yearsText) + '</span><span class="dm-tl-sub">' + escapeHtml(subText) + '</span></div>'
+      + '<div class="dm-tl-right">' + escapeHtml(rightText) + '</div>'
+      + '</div>'
+      + '<div class="dm-tl-track">' + trackInner + '</div>'
+      + axisHtml
+      + '</div>';
+  });
+
+  container.innerHTML = html;
+}
+
+function renderDmNotesSection() {
+  var chipsWrap = document.getElementById('dm-note-chips');
+  var notesInput = document.getElementById('dm-notes');
+  if (notesInput) {
+    notesInput.placeholder = DM_NOTE_PLACEHOLDERS[_dmDayType] || DM_NOTE_PLACEHOLDERS.working;
+  }
+  if (!chipsWrap) return;
+
+  var presets = DM_NOTE_PRESETS[_dmDayType] || [];
+  if (!presets.length) {
+    chipsWrap.innerHTML = '';
+    chipsWrap.style.display = 'none';
+    return;
+  }
+
+  chipsWrap.style.display = 'flex';
+  chipsWrap.innerHTML = '';
+  presets.forEach(function(label) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dm-pill-btn' + (_dmNoteChip === label ? ' act' : '');
+    btn.textContent = label;
+    btn.addEventListener('click', function() {
+      _dmNoteChip = label;
+      chipsWrap.querySelectorAll('.dm-pill-btn').forEach(function(b) {
+        b.classList.toggle('act', b.textContent === label);
+      });
+      if (notesInput && label !== 'Other') notesInput.focus();
+    });
+    chipsWrap.appendChild(btn);
+  });
+}
+
+function updateDmFooter(groups, selectedYears) {
+  var summaryEl = document.getElementById('dm-footer-summary');
+  var warnEl = document.getElementById('dm-footer-warn');
+  var allCb = document.getElementById('dm-year-all');
+  var isAll = allCb ? allCb.checked : (selectedYears.length >= 4);
+  var yrsLabel = isAll ? 'all years' : dmFormatYearsLabel(selectedYears, false);
+
+  var summary = '';
+  if (_dmDayType === 'working') {
+    if (_dmWorkCustom) {
+      var ws = (document.getElementById('dm-work-start') || {}).value || '08:30';
+      var we = (document.getElementById('dm-work-end') || {}).value || '16:30';
+      summary = ws + ' – ' + we + ' · ' + yrsLabel;
+    } else {
+      var pCount = (groups[0] && groups[0].set.periodCount) || 9;
+      summary = pCount + ' periods · ' + yrsLabel;
+    }
+  } else if (_dmDayType === 'leave') {
+    summary = 'No classes · ' + yrsLabel;
+  } else if (_dmDayType === 'exam') {
+    var exS = (document.getElementById('dm-start') || {}).value || '09:30';
+    var exE = (document.getElementById('dm-end') || {}).value || '12:30';
+    summary = dmFormatDuration(exS, exE) + ' exam window · ' + yrsLabel;
+  } else if (_dmDayType === 'half-day') {
+    summary = groups.map(function(g) {
+      var verb = g.years.length > 1 ? 'end' : 'ends';
+      return dmFormatYearsLabel(g.years, false) + ' ' + verb + ' ' + g.set.lunchStart;
+    }).join(' · ');
+  }
+
+  if (summaryEl) summaryEl.textContent = summary;
+  if (warnEl) warnEl.style.display = (_dmDayType === 'leave' || _dmDayType === 'exam') ? 'flex' : 'none';
+}
+
+function saveDayModal() {
+  var dateStr = document.getElementById('dm-date').value;
+  var rawNotes = document.getElementById('dm-notes').value.trim();
+  var notes = rawNotes;
+  if (!notes && (_dmDayType === 'leave' || _dmDayType === 'exam') && _dmNoteChip && _dmNoteChip !== 'Other') {
+    notes = _dmNoteChip;
+  }
+
+  var yrs = getSelectedDmYears();
+  var sets = getManageTimingSets();
+  var editedByYear = {};
+
+  if (_dmDayType === 'working') {
+    var wStart = _dmWorkCustom ? ((document.getElementById('dm-work-start') || {}).value || '08:30') : '08:30';
+    var wEnd = _dmWorkCustom ? ((document.getElementById('dm-work-end') || {}).value || '16:30') : '16:30';
+    if (dmTimeToMin(wEnd) <= dmTimeToMin(wStart)) {
+      dbToast('End time must be after start time.', 'error');
+      return;
+    }
+    yrs.forEach(function(yr) {
+      editedByYear[yr] = { year: yr, dayType: 'working', comments: notes, timing: { start: wStart, end: wEnd } };
+    });
+  } else if (_dmDayType === 'leave') {
+    yrs.forEach(function(yr) {
+      editedByYear[yr] = { year: yr, dayType: 'leave', comments: notes, timing: { start: '08:30', end: '16:30' } };
+    });
+  } else if (_dmDayType === 'exam') {
+    var exStart = (document.getElementById('dm-start') || {}).value || '09:30';
+    var exEnd = (document.getElementById('dm-end') || {}).value || '12:30';
+    if (dmTimeToMin(exEnd) <= dmTimeToMin(exStart)) {
+      dbToast('Exam end time must be after start time.', 'error');
+      return;
+    }
+    yrs.forEach(function(yr) {
+      editedByYear[yr] = { year: yr, dayType: 'exam', comments: notes, timing: { start: exStart, end: exEnd } };
+    });
+  } else if (_dmDayType === 'half-day') {
+    yrs.forEach(function(yr) {
+      var ts = sets.find(function(s) { return s.applicableYears.indexOf(yr) !== -1; }) || sets[0];
+      editedByYear[yr] = {
+        year: yr,
+        dayType: 'half-day',
+        comments: notes,
+        timing: { start: ts ? ts.start : '08:30', end: ts ? ts.lunchStart : '12:30' }
+      };
+    });
+  }
+
+  // Always preserve each year's independent copy in details[] (I, II, III, IV)
+  var existingDoc = calendarData[dateStr];
+  var existingDetails = (existingDoc && Array.isArray(existingDoc.details)) ? existingDoc.details : [];
+  var details = ['I', 'II', 'III', 'IV'].map(function(yr) {
+    if (editedByYear[yr]) return editedByYear[yr];
+    var prev = existingDetails.find(function(d) { return dmNormRomanYear(d.year) === yr; });
+    if (prev) {
+      return {
+        year: yr,
+        dayType: prev.dayType || getDefaultDayTypeForDate(dateStr),
+        comments: prev.comments || '',
+        timing: prev.timing ? { start: prev.timing.start || '08:30', end: prev.timing.end || '16:30' } : { start: '08:30', end: '16:30' }
+      };
+    }
+    return getDefaultCalDetailForYear(dateStr, yr);
+  });
+
+  calendarData[dateStr] = {
+    date: dateStr,
+    details: details,
+    _local: true
+  };
+
+  var m = parseInt(document.getElementById('cal-month-sel').value, 10);
+  var y = parseInt(document.getElementById('cal-year-inp').value, 10);
   saveCalDraftToSession(m, y);
 
-  // Re-render calendar
-  renderCalGrid(calendarData,m,y,'cal-grid',false);
-  updateCalStats(m,y);
+  renderCalGrid(calendarData, m, y, 'cal-grid', false);
+  updateCalStats(m, y);
   var badge = document.getElementById('cal-finalized-badge');
   if (badge) { badge.innerHTML = '<re-icon icon="file-text"></re-icon> Local Draft'; badge.style.color = '#b45309'; }
   closeModal('day-modal-bg');
-  showToast('Day updated in session draft. Click Save Draft or Save & Finalize to push to DB.','success');
+  dbToast('Day updated in session draft. Click Save Draft or Save & Finalize to push to DB.', 'success');
 }
 
 // EXAMS
+var _examIndicatorInit = false;
+function updateExamTabIndicator(animate) {
+  var switcher = document.getElementById('exam-tabs-bar');
+  var ind = document.getElementById('exam-tab-ind');
+  if (!switcher || !ind) return;
+  var actBtn = switcher.querySelector('.exec-tab-btn.act') || switcher.querySelector('.tab-btn.act');
+  if (!actBtn || actBtn.offsetWidth === 0) return;
+
+  var x = actBtn.offsetLeft;
+  var w = actBtn.offsetWidth;
+
+  if (animate === false) {
+    ind.classList.add('no-anim');
+  } else {
+    ind.classList.remove('no-anim');
+  }
+
+  ind.style.transform = 'translateX(' + x + 'px)';
+  ind.style.setProperty('width', w + 'px', 'important');
+
+  if (animate === false) {
+    void ind.offsetWidth;
+    requestAnimationFrame(function () {
+      ind.classList.remove('no-anim');
+    });
+  }
+}
+window.addEventListener('resize', function () {
+  updateExamTabIndicator(false);
+});
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(function () {
+    updateExamTabIndicator(false);
+  });
+}
+
 function examSubTab(tab){
   document.getElementById('est-dates-panel').style.display=tab==='dates'?'':'none';
   document.getElementById('est-att-panel').style.display=tab==='attendance'?'':'none';
   document.getElementById('est-dates-btn').classList.toggle('act',tab==='dates');
   document.getElementById('est-att-btn').classList.toggle('act',tab==='attendance');
+  updateExamTabIndicator(_examIndicatorInit);
+  _examIndicatorInit = true;
   if(tab==='dates') loadExams();
   if(tab==='attendance'){ populateExamSel(); populateDeptCheckboxes(); }
 }
@@ -890,12 +1844,13 @@ function loadExams(){
   acyr=document.getElementById('ef-acyear') ? document.getElementById('ef-acyear').value.trim() : '';
   var q='/exams?'; if(type) q+='examType='+encodeURIComponent(type)+'&'; if(yr) q+='semester='+encodeURIComponent(yr)+'&';
   if(status) q+='status='+encodeURIComponent(status)+'&'; if(acyr) q+='academicYear='+encodeURIComponent(acyr)+'&';
-  document.getElementById('exams-tbody').innerHTML='<tr><td colspan="10" style="text-align:center;color:var(--tdi);padding:20px;">Loading…</td></tr>';
-  apiCall('GET',q).then(function(data){ examsData=Array.isArray(data)?data:[]; renderExamsTable(examsData); }).catch(function(){ document.getElementById('exams-tbody').innerHTML='<tr><td colspan="10" style="text-align:center;color:#dc2626;padding:20px;">Failed to load</td></tr>'; });
+  setManageSkeleton('exams-tbody', skelTableRowsHtml(10, 6));
+  apiCall('GET',q).then(function(data){ examsData=Array.isArray(data)?data:[]; renderExamsTable(examsData); }).catch(function(){ clearManageBusy('exams-tbody'); document.getElementById('exams-tbody').innerHTML='<tr><td colspan="10" style="text-align:center;color:#dc2626;padding:20px;">Failed to load</td></tr>'; });
 }
 var typePills={'Internal 1':'<span class="bge bgb">Int 1</span>','Internal 2':'<span class="bge bgp">Int 2</span>',Practicals:'<span class="bge bga">Labs</span>',Semester:'<span class="bge bgr">Sem</span>'};
 var statusPills={upcoming:'<span class="bge bgb">Upcoming</span>',ongoing:'<span class="bge bgg">Ongoing</span>',completed:'<span class="bge bggy">Done</span>',cancelled:'<span class="bge bgr">Cancelled</span>'};
 function renderExamsTable(exams){
+  clearManageBusy('exams-tbody');
   if(!exams.length){ document.getElementById('exams-tbody').innerHTML='<tr><td colspan="10" style="text-align:center;color:var(--tdi);padding:24px;">No exams. Click <strong>+ Add Exam</strong>.</td></tr>'; return; }
   var html='';
   exams.forEach(function(ex,i){
@@ -1142,11 +2097,12 @@ function populateDateDrop(ex){
 }
 function onExamDateChange(){ loadHallSummary(); }
 function populateDeptCheckboxes(){
-  if(!deptsData.length){ apiCall('GET','/depts').then(function(d){ deptsData=Array.isArray(d)?d:[]; buildDeptCbs(); }).catch(function(){}); return; }
+  if(!deptsData.length){ setManageSkeleton('ea-dept-wrap', skelDeptChipsHtml(6)); apiCall('GET','/depts').then(function(d){ deptsData=Array.isArray(d)?d:[]; buildDeptCbs(); }).catch(function(){ clearManageBusy('ea-dept-wrap'); }); return; }
   buildDeptCbs();
 }
 function buildDeptCbs(){
   var wrap=document.getElementById('ea-dept-wrap'); if(!wrap) return;
+  clearManageBusy('ea-dept-wrap');
   if(!deptsData.length){ wrap.innerHTML='<div style="color:var(--tdi);font-size:11.5px;">No departments found.</div>'; return; }
   wrap.innerHTML='';
   deptsData.forEach(function(dp){ var lbl=document.createElement('label'); lbl.className='dept-cb-wrap'; lbl.dataset.name=dp.name; var cb=document.createElement('input'); cb.type='checkbox'; cb.value=dp._id; cb.addEventListener('change',function(){ lbl.classList.toggle('checked',cb.checked); }); lbl.appendChild(cb); lbl.appendChild(document.createTextNode(' '+dp.name)); wrap.appendChild(lbl); });
@@ -1192,161 +2148,23 @@ function submitExamAttendance(){
 function loadHallSummary(){
   var examId=document.getElementById('ea-exam-sel').value, date=document.getElementById('ea-date-sel').value||todayStr();
   if(!examId) return;
-  apiCall('GET','/exam-attendance/halls-today?examTrackId='+examId+'&date='+date).then(function(halls){ renderHallSummary(Array.isArray(halls)?halls:[]); }).catch(function(){});
+  setManageSkeleton('hall-summary-tbody', skelTableRowsHtml(8, 3));
+  apiCall('GET','/exam-attendance/halls-today?examTrackId='+examId+'&date='+date).then(function(halls){ renderHallSummary(Array.isArray(halls)?halls:[]); }).catch(function(){ clearManageBusy('hall-summary-tbody'); });
 }
 function renderHallSummary(halls){
   var tbody=document.getElementById('hall-summary-tbody');
+  clearManageBusy('hall-summary-tbody');
   if(!halls.length){tbody.innerHTML='<tr><td colspan="8" style="text-align:center;color:var(--tdi);padding:16px;font-size:12px;">No submissions yet.</td></tr>';return;}
   var html='';
-  halls.forEach(function(h){ var t=h.markedAt?new Date(h.markedAt).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—'; html+='<tr><td class="b">'+h.hallNo+'</td><td class="b">'+h.teacherName+'</td><td>'+(h.examTitle||'—')+'</td><td>'+fmtDate(h.date)+'</td><td><strong style="color:var(--gK);">'+h.totalPresent+'</strong></td><td><strong style="color:#dc2626;">'+h.totalAbsent+'</strong></td><td>'+t+'</td><td><button class="btn-out btn-xs" onclick="viewHallAtt(\''+h._id+'\')"><re-icon icon="eye"></re-icon>️</button></td></tr>'; });
+  halls.forEach(function(h){ var t=h.markedAt?new Date(h.markedAt).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—'; html+='<tr><td class="b">'+escapeHtml(h.hallNo)+'</td><td class="b">'+escapeHtml(h.teacherName)+'</td><td>'+escapeHtml(h.examTitle||'—')+'</td><td>'+escapeHtml(fmtDate(h.date))+'</td><td><strong style="color:var(--gK);">'+escapeHtml(h.totalPresent)+'</strong></td><td><strong style="color:#dc2626;">'+escapeHtml(h.totalAbsent)+'</strong></td><td>'+escapeHtml(t)+'</td><td><button type="button" class="btn-out btn-xs" onclick="viewHallAtt(\''+escapeHtml(h._id)+'\')"><re-icon icon="eye"></re-icon></button></td></tr>'; });
   tbody.innerHTML=html;
 }
 function viewHallAtt(id){
-  apiCall('GET','/exam-attendance/'+id).then(function(r){ if(!r){showToast('Failed','warn');return;} document.getElementById('vam-title').textContent='Hall '+r.hallNo; document.getElementById('vam-sub').textContent=r.examTitle+' — '+fmtDate(r.date); document.getElementById('vam-meta').innerHTML='<span><re-icon icon="teacher"></re-icon> <strong>'+r.teacherName+'</strong></span><span><re-icon icon="building2"></re-icon> '+r.hallNo+'</span><span><re-icon icon="calendar"></re-icon> '+fmtDate(r.date)+'</span>'; var tb=document.getElementById('vam-tbody'); tb.innerHTML=''; r.records.forEach(function(rec,i){ tb.innerHTML+='<tr><td class="b">'+(i+1)+'</td><td class="b">'+rec.regNo+'</td><td>'+rec.name+'</td><td>'+rec.deptName+'</td><td>'+rec.year+'</td><td>'+(rec.status==='present'?'<span class="bge bgg">Present</span>':'<span class="bge bgr">Absent</span>')+'</td></tr>'; }); document.getElementById('vam-present-total').innerHTML = '<re-icon icon="check"></re-icon> Present: '+r.totalPresent; document.getElementById('vam-absent-total').innerHTML = '<re-icon icon="x"></re-icon> Absent: '+r.totalAbsent; openModal('view-att-bg'); }).catch(function(){showToast('Server error','warn');});
+  apiCall('GET','/exam-attendance/'+id).then(function(r){ if(!r){showToast('Failed','warn');return;} document.getElementById('vam-title').textContent='Hall '+r.hallNo; document.getElementById('vam-sub').textContent=r.examTitle+' — '+fmtDate(r.date); document.getElementById('vam-meta').innerHTML='<span><re-icon icon="teacher"></re-icon> <strong>'+escapeHtml(r.teacherName)+'</strong></span><span><re-icon icon="building2"></re-icon> '+escapeHtml(r.hallNo)+'</span><span><re-icon icon="calendar"></re-icon> '+escapeHtml(fmtDate(r.date))+'</span>'; var tb=document.getElementById('vam-tbody'); tb.innerHTML=(r.records||[]).map(function(rec,i){ return '<tr><td class="b">'+(i+1)+'</td><td class="b">'+escapeHtml(rec.regNo)+'</td><td>'+escapeHtml(rec.name)+'</td><td>'+escapeHtml(rec.deptName)+'</td><td>'+escapeHtml(rec.year)+'</td><td>'+(rec.status==='present'?'<span class="bge bgg">Present</span>':'<span class="bge bgr">Absent</span>')+'</td></tr>'; }).join(''); document.getElementById('vam-present-total').innerHTML = '<re-icon icon="check"></re-icon> Present: '+escapeHtml(r.totalPresent); document.getElementById('vam-absent-total').innerHTML = '<re-icon icon="x"></re-icon> Absent: '+escapeHtml(r.totalAbsent); openModal('view-att-bg'); }).catch(function(){showToast('Server error','warn');});
 }
 function quickViewAtt(examId,title){ examSubTab('attendance'); setTimeout(function(){ document.getElementById('ea-exam-sel').value=examId; onExamSelChange(); },100); }
 
-// MANAGE ADMINS (SETTINGS)
-var _teachersForAdminList = [];
-
-function loadTeachersForAdminModal(){
-  var sel = document.getElementById('am-teacher-select');
-  if(!sel) return;
-  sel.innerHTML = '<option value="">-- Loading Teachers… --</option>';
-  apiCall('GET', '/teachers').then(function(data){
-    _teachersForAdminList = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : []);
-    var optHtml = '<option value="">-- Choose Teacher to Grant Access --</option>';
-    _teachersForAdminList.forEach(function(t){
-      optHtml += '<option value="' + t._id + '" data-name="' + escapeHtml(t.name||t.fullName||'') + '" data-user="' + escapeHtml(t.username||'') + '" data-email="' + escapeHtml(t.email||'') + '" data-dept="' + escapeHtml(t.dept||t.department||'') + '">' + escapeHtml(t.name||t.fullName||'Teacher') + ' (' + escapeHtml(t.dept||t.department||'Faculty') + ') - @' + escapeHtml(t.username||'') + '</option>';
-    });
-    sel.innerHTML = optHtml;
-  }).catch(function(err){
-    console.error('[loadTeachers error]:', err);
-    sel.innerHTML = '<option value="">-- Could not load teachers --</option>';
-  });
-}
-
-function onAdminTeacherSelect(){
-  var sel = document.getElementById('am-teacher-select');
-  var opt = sel ? sel.options[sel.selectedIndex] : null;
-  var prevCard = document.getElementById('am-teacher-preview');
-  if(opt && opt.value){
-    document.getElementById('am-teacher-id').value = opt.value;
-    document.getElementById('am-prev-name').textContent = opt.getAttribute('data-name') || '';
-    document.getElementById('am-prev-user').textContent = '@' + (opt.getAttribute('data-user') || '');
-    document.getElementById('am-prev-dept').textContent = opt.getAttribute('data-dept') || 'Faculty';
-    document.getElementById('am-prev-email').textContent = opt.getAttribute('data-email') || '—';
-    if(prevCard) prevCard.style.display = 'block';
-  } else {
-    document.getElementById('am-teacher-id').value = '';
-    if(prevCard) prevCard.style.display = 'none';
-  }
-}
-
-function loadManageAdmins(){
-  var container = document.getElementById('manage-admins-list');
-  if (!container) return;
-  container.innerHTML='<div style="text-align:center;padding:20px;color:var(--tdi);font-size:12px;">Loading…</div>';
-  apiCall('GET','/manage-admins').then(function(data){
-    var admins=Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : []);
-    if(!admins.length){
-      container.innerHTML='<div style="text-align:center;padding:24px;color:var(--tdi);font-size:12px;">No manage portal admins added yet. Use the "+ Add Admin" button above to grant portal access to faculty members.</div>';
-      return;
-    }
-    var html='<div style="display:flex;flex-direction:column;gap:10px;">';
-    admins.forEach(function(a){
-      var permsHtml=(a.permissions||[]).map(function(p){ return '<span class="perm-chip">'+escapeHtml(p)+'</span>'; }).join('');
-      var roleBadge = a.isFullAdmin
-        ? '<span class="bge bgp" style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;"><re-icon icon="shield"></re-icon> Full Admin</span>'
-        : (a.type === 'teacher' ? '<span class="bge" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;"><re-icon icon="teacher"></re-icon> Faculty (' + escapeHtml(a.department || 'Staff') + ')</span>' : '<span class="bge bgp"><re-icon icon="user"></re-icon> Custom Admin</span>');
-      var statusPill=a.active!==false?'<span class="bge bgg">Active</span>':'<span class="bge bgr">Inactive</span>';
-      var safeName = escapeHtml(a.name || 'Admin');
-      var safeUsername = escapeHtml(a.username || '');
-      var safeEmail = a.email ? ' · ' + escapeHtml(a.email) : '';
-      var safeId = escapeHtml(a._id || a.grantId || a.teacherId);
-
-      var actionBtnHtml = a.isFullAdmin
-        ? '<span style="font-size:10px;color:var(--tmu);padding:3px 7px;border-radius:4px;background:var(--bg3);border:1px solid var(--brl);">Full Access</span>'
-        : '<button class="btn-out btn-xs" style="color:#dc2626;border-color:#fca5a5;" onclick="deleteManageAdminDirect(\''+safeId+'\',\''+safeName.replace(/'/g,"\\'")+'\')"><re-icon icon="trash2"></re-icon> Revoke</button>';
-
-      html+='<div class="admin-card">'
-        +'<div class="admin-av" style="' + (a.type==='teacher'?'background:linear-gradient(135deg,#3b82f6,#1d4ed8);':'') + '">'+(safeName[0]||'A').toUpperCase()+'</div>'
-        +'<div class="admin-info">'
-          +'<div class="admin-name" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'+safeName+' '+roleBadge+' '+statusPill+'</div>'
-          +'<div class="admin-user">@'+safeUsername+safeEmail+'</div>'
-          +'<div style="margin-top:4px;">'+permsHtml+'</div>'
-        +'</div>'
-        +'<div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end;">'
-          + actionBtnHtml
-          +'<div style="font-size:9.5px;color:var(--tdi);">'+(a.addedBy ? 'Added by ' + escapeHtml(a.addedBy) : '')+'</div>'
-        +'</div>'
-        +'</div>';
-    });
-    html+='</div>';
-    container.innerHTML=html;
-  }).catch(function(err){
-    console.error('[loadManageAdmins error]:', err);
-    container.innerHTML='<div style="text-align:center;padding:20px;color:#dc2626;font-size:12px;">Failed to load: ' + escapeHtml(err && err.message ? err.message : 'Server error') + '</div>';
-  });
-}
-
-function openAdminModal(){
-  document.getElementById('am-title').textContent='Grant Manage Access';
-  document.getElementById('am-teacher-id').value='';
-  var prevCard = document.getElementById('am-teacher-preview');
-  if(prevCard) prevCard.style.display = 'none';
-  document.querySelectorAll('#am-perms-wrap input').forEach(function(cb){ cb.checked=true; cb.closest('label').classList.add('checked'); });
-  loadTeachersForAdminModal();
-  openModal('admin-modal-bg');
-}
-
-function saveManageAdmin(){
-  var teacherId=document.getElementById('am-teacher-id').value;
-  if(!teacherId){
-    showToast('Please select a faculty member from the list','warn');
-    return;
-  }
-  var perms=[]; 
-  document.querySelectorAll('#am-perms-wrap input').forEach(function(cb){ if(cb.checked) perms.push(cb.value); });
-  if(!perms.length){
-    showToast('Please select at least one permission module','warn');
-    return;
-  }
-
-  dbToast('Granting access…','saving');
-  apiCall('POST','/manage-admins',{ teacherId: teacherId, permissions: perms })
-    .then(function(r){ 
-      dbToast('Manage access granted','success'); 
-      closeModal('admin-modal-bg'); 
-      loadManageAdmins(); 
-    })
-    .catch(function(err){
-      dbToast('Error: '+(err&&err.message?err.message:'Server error'),'error');
-    });
-}
-
-function deleteManageAdmin(){
-  var id=document.getElementById('am-id').value;
-  deleteManageAdminDirect(id, 'this admin');
-}
-
-async function deleteManageAdminDirect(id, name){
-  const ok = await showConfirm('Remove / revoke manage portal access for ' + name + '?', 'Revoke Manage Access', null, null, { danger: true, confirmText: 'Revoke Access' });
-  if (!ok) return;
-  dbToast('Removing…','saving');
-  apiCall('DELETE','/manage-admins/'+id).then(function(r){ 
-    dbToast('Access removed','success'); 
-    closeModal('admin-modal-bg'); 
-    loadManageAdmins(); 
-  }).catch(function(err){
-    dbToast('Error: '+(err&&err.message?err.message:'Server error'),'error');
-  });
-}
-
-// init perm checkboxes toggle behavior
-document.querySelectorAll('#am-perms-wrap .dept-cb-wrap').forEach(function(lbl){
-  var cb=lbl.querySelector('input'); if(cb) cb.addEventListener('change',function(){ lbl.classList.toggle('checked',cb.checked); });
-});
+// Manage Portal Admins controls were relocated to Executive Access (admin.html).
 
 // YEARS MANAGEMENT
 var yearsData = [];
@@ -1412,19 +2230,22 @@ function populateSemOptions(selectEl, yearLevel, presetSem) {
 var regulationsData = [];
 
 function loadRegulations() {
+  setManageSkeleton('regulations-tbody', skelTableRowsHtml(6, 3));
   apiCall('GET', '/year/regulations').then(function(data) {
     regulationsData = Array.isArray(data) ? data : [];
     renderRegulationsTable();
   }).catch(function(err) {
     console.error('Error loading regulations:', err);
+    clearManageBusy('regulations-tbody');
     var tbody = document.getElementById('regulations-tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#dc2626;padding:18px;">Failed to load regulations.</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#dc2626;padding:18px;">Failed to load regulations.</td></tr>';
   });
 }
 
 function renderRegulationsTable() {
   var tbody = document.getElementById('regulations-tbody');
   if (!tbody) return;
+  clearManageBusy('regulations-tbody');
   if (!regulationsData.length) {
     tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--tdi);padding:18px;">No curriculum regulations configured. Click <strong>+ Add Regulation</strong>.</td></tr>';
     return;
@@ -1490,6 +2311,8 @@ async function deleteRegulation(code) {
 
 // Load / Render
 function loadYears() {
+  setManageSkeleton('current-year-display', skelCurrentYearHtml());
+  setManageSkeleton('years-tbody', skelTableRowsHtml(6, 4));
   loadRegulations();
   apiCall('GET', '/year').then(function(data) {
     yearsData = Array.isArray(data) ? data : [];
@@ -1498,6 +2321,8 @@ function loadYears() {
     renderYearsTable();
   }).catch(function(err) {
     console.error('Error loading academic years:', err);
+    clearManageBusy('current-year-display');
+    clearManageBusy('years-tbody');
     var cont = document.getElementById('current-year-display');
     if (cont) cont.innerHTML = '<div style="text-align:center;color:#dc2626;padding:20px;font-size:12px;">Failed to load academic years.</div>';
     var tbody = document.getElementById('years-tbody');
@@ -1508,6 +2333,7 @@ function loadYears() {
 function renderCurrentYear() {
   var cont = document.getElementById('current-year-display');
   if (!cont) return;
+  clearManageBusy('current-year-display');
   var currentYear = yearsData.find(function(y) { return y.isCurrent; });
   if (!currentYear) {
     cont.innerHTML = '<div style="text-align:center;color:var(--tdi);padding:24px 16px;font-size:13px;">No active academic year set. Click <strong style="color:var(--gD);cursor:pointer;" onclick="openYearModal(null)">+ Add Academic Year</strong> to configure one.</div>';
@@ -1537,6 +2363,7 @@ function renderCurrentYear() {
 function renderYearsTable() {
   var tbody = document.getElementById('years-tbody');
   if (!tbody) return;
+  clearManageBusy('years-tbody');
   if (!yearsData.length) {
     tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--tdi);padding:24px;">No academic years configured. Click <strong>+ Add Academic Year</strong>.</td></tr>';
     return;
@@ -2131,6 +2958,7 @@ var _smData = {
 };
 
 async function loadSubjectsManager() {
+  setManageSkeleton('sm-active-set-container', skelSubjectsHtml());
   try {
     await Promise.all([
       loadSmMasterData(),
@@ -2141,6 +2969,7 @@ async function loadSubjectsManager() {
     await fetchActiveSemesterSet();
   } catch (err) {
     console.error('Error loading subjects manager:', err);
+    clearManageBusy('sm-active-set-container');
   }
 }
 
@@ -2269,11 +3098,12 @@ async function fetchActiveSemesterSet() {
   var semester = document.getElementById('sm-filter-sem')?.value;
 
   if (!deptId || !batch || !year || !semester) {
+    clearManageBusy('sm-active-set-container');
     container.innerHTML = '<div style="text-align:center;padding:48px;background:#fff;border-radius:12px;color:var(--tmu);">Select department, batch, and semester above.</div>';
     return;
   }
 
-  container.innerHTML = '<div style="text-align:center;padding:48px;background:#fff;border-radius:12px;color:var(--tmu);">Loading semester subject set…</div>';
+  setManageSkeleton('sm-active-set-container', skelSubjectsHtml());
 
   try {
     var tok = getToken();
@@ -2306,6 +3136,7 @@ async function fetchActiveSemesterSet() {
 
     renderActiveSetEditor(_smData.currentSet, _smData.capacity);
   } catch (err) {
+    clearManageBusy('sm-active-set-container');
     container.innerHTML = '<div style="text-align:center;padding:48px;color:#dc2626;">Error loading semester set: ' + escapeHtml(err.message) + '</div>';
   }
 }
@@ -2313,6 +3144,7 @@ async function fetchActiveSemesterSet() {
 function renderEmptySetState(deptId, batch, year, semester) {
   var container = document.getElementById('sm-active-set-container');
   if (!container) return;
+  clearManageBusy('sm-active-set-container');
   var deptObj = _smData.departments.find(function(d) { return String(d._id) === String(deptId); });
   var dName = deptObj ? (deptObj.name || deptObj.code) : 'Department';
 
@@ -2334,6 +3166,7 @@ function renderEmptySetState(deptId, batch, year, semester) {
 function renderActiveSetEditor(set, capacity) {
   var container = document.getElementById('sm-active-set-container');
   if (!container || !set) return;
+  clearManageBusy('sm-active-set-container');
 
   var statusCls = set.status === 'Locked' ? 'green' : (set.status === 'HOD_Approved' ? 'purple' : (set.status === 'Submitted' ? 'orange' : 'amber'));
   var isLocked = set.status === 'Locked';
@@ -2412,13 +3245,13 @@ function renderActiveSetEditor(set, capacity) {
     '      <tbody>' +
     (!subjects.length ?
       '<tr><td colspan="11" style="text-align:center;padding:28px;color:var(--tdi);">No subjects added to this set yet. Click "+ Add Subject" to add courses from the catalog.</td></tr>' :
-      subjects.map(function(s) {
+      subjects.flatMap(function(s) {
         var subDoc = s.subjectId || {};
         var sCode = subDoc.code || subDoc.courseCode || '—';
         var sName = subDoc.name || 'Subject';
         var sType = subDoc.type || 'Theory';
-        var isBlend = s.isBlend || subDoc.isBlend;
-        var blendText = isBlend ? '<span class="pill" style="font-size:10px;background:#f3e8ff;color:#7e22ce;">Blend: ' + (s.blendTheorySlots || 0) + 'T + ' + (s.blendLabSlots || 0) + 'L</span>' : (s.slotsTarget || 5);
+        var blendEnabled = isSmBlendFeatureEnabled();
+        var isBlend = blendEnabled && Boolean(s.isBlend || subDoc.isBlend);
         var catCls = s.category === 'hard' ? 'dan' : (s.category === 'important' ? 'warn' : 'pri');
         var teachDept = s.teachingDeptName || (s.teachingDeptId ? s.teachingDeptId.name : 'Home Dept');
 
@@ -2430,23 +3263,51 @@ function renderActiveSetEditor(set, capacity) {
           '<span class="pill pri" style="font-size:11px;">' + cg.classNames.join(', ') + '</span>' :
           '<span style="color:var(--tdi);font-size:11px;">Single</span>';
 
-        return '<tr>' +
-          '<td><code>' + escapeHtml(sCode) + '</code></td>' +
-          '<td><b>' + escapeHtml(sName) + '</b></td>' +
-          '<td><span class="pill ' + (sType === 'Lab' ? 'warn' : 'pri') + '" style="font-size:11px;">' + escapeHtml(sType) + '</span></td>' +
-          '<td>' + (subDoc.credits ?? 3) + '</td>' +
-          '<td><b>' + blendText + '</b></td>' +
-          '<td>' + (s.slotsMin || 5) + ' – ' + (s.slotsMax || 7) + '</td>' +
-          '<td><span class="pill ' + catCls + '" style="font-size:11px;text-transform:capitalize;">' + escapeHtml(s.category || 'easy') + '</span></td>' +
-          '<td>' + (s.blockLength || 1) + '</td>' +
-          '<td style="font-size:12px;color:var(--tmu);">' + escapeHtml(teachDept) + '</td>' +
-          '<td>' + combinedInfo + '</td>' +
-          '<td style="text-align:right;">' +
-          (!isLocked ?
-            '<button class="btn-out btn-xs" style="color:#dc2626;" onclick="removeSubjectFromSet(\'' + subDoc._id + '\')"><re-icon icon="trash2" size="11"></re-icon></button>' :
-            '<span style="font-size:11px;color:var(--tmu);">Locked</span>') +
-          '</td>' +
-          '</tr>';
+        var hasSeparateLabRow = isBlend && sType !== 'Lab' && subjects.some(function(o) {
+          var oDoc = o.subjectId || {};
+          if (String(oDoc._id || o.subjectId) === String(subDoc._id || s.subjectId)) return false;
+          var oCode = (oDoc.code || oDoc.courseCode || '').toUpperCase();
+          return (oDoc.type === 'Lab') && sCode !== '—' && oCode === sCode.toUpperCase();
+        });
+
+        var makeRow = function(rowName, rowType, rowSlots, rowMin, rowMax, rowBlk, showBlendPill, allowDelete) {
+          var slotCell = showBlendPill
+            ? (rowSlots + ' <span class="pill" style="font-size:10px;background:#f3e8ff;color:#7e22ce;margin-left:4px;">Blend</span>')
+            : rowSlots;
+          return '<tr>' +
+            '<td><code>' + escapeHtml(sCode) + '</code></td>' +
+            '<td><b>' + escapeHtml(rowName) + '</b></td>' +
+            '<td><span class="pill ' + (rowType === 'Lab' ? 'warn' : 'pri') + '" style="font-size:11px;">' + escapeHtml(rowType) + '</span></td>' +
+            '<td>' + (subDoc.credits ?? 3) + '</td>' +
+            '<td><b>' + slotCell + '</b></td>' +
+            '<td>' + rowMin + ' – ' + rowMax + '</td>' +
+            '<td><span class="pill ' + catCls + '" style="font-size:11px;text-transform:capitalize;">' + escapeHtml(s.category || 'easy') + '</span></td>' +
+            '<td>' + rowBlk + '</td>' +
+            '<td style="font-size:12px;color:var(--tmu);">' + escapeHtml(teachDept) + '</td>' +
+            '<td>' + combinedInfo + '</td>' +
+            '<td style="text-align:right;">' +
+            (allowDelete
+              ? (!isLocked ?
+                  '<button class="btn-out btn-xs" style="color:#dc2626;" onclick="removeSubjectFromSet(\'' + subDoc._id + '\')"><re-icon icon="trash2" size="11"></re-icon></button>' :
+                  '<span style="font-size:11px;color:var(--tmu);">Locked</span>')
+              : '<span style="font-size:10.5px;color:var(--tmu);">Lab Part</span>') +
+            '</td>' +
+            '</tr>';
+        };
+
+        if (isBlend && sType !== 'Lab' && !hasSeparateLabRow) {
+          var tSlots = Number(s.blendTheorySlots || subDoc.blendTheorySlots || 4);
+          var lSlots = Number(s.blendLabSlots || subDoc.blendLabSlots || 3);
+          var labLabel = sName.toLowerCase().includes('lab') ? sName : (sName + ' Lab');
+          return [
+            makeRow(sName, 'Theory', tSlots, tSlots, Math.max(tSlots, (s.slotsMax || 7) - lSlots), s.blockLength || 1, true, true),
+            makeRow(labLabel, 'Lab', lSlots, lSlots, lSlots, 3, true, false)
+          ];
+        }
+
+        return [
+          makeRow(sName, sType, s.slotsTarget || 5, s.slotsMin || 5, s.slotsMax || 7, s.blockLength || 1, isBlend, true)
+        ];
       }).join('')) +
     '      </tbody>' +
     '    </table>' +
@@ -2520,6 +3381,7 @@ async function submitCreateNewSet() {
     return;
   }
 
+  dbToast('Creating semester set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets', {
@@ -2533,7 +3395,7 @@ async function submitCreateNewSet() {
     var data = await res.json();
     if (data.error) throw new Error(data.error);
 
-    showToast('Semester subject set created successfully!', 'success');
+    dbToast('Semester subject set created', 'success');
     closeModal('modal-sm-new-set');
 
     // Update filter selectors and load active set
@@ -2551,13 +3413,23 @@ async function submitCreateNewSet() {
 
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
+}
+
+function isSmBlendFeatureEnabled() {
+  return Boolean(window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelBlendSubjects === true);
 }
 
 function openAddSubjectModal() {
   var sel = document.getElementById('sm-add-subj-select');
   var teachSel = document.getElementById('sm-add-teaching-dept');
+  var blendRow = document.getElementById('sm-add-blend-toggle-row');
+  if (blendRow) blendRow.style.display = isSmBlendFeatureEnabled() ? '' : 'none';
+  if (!isSmBlendFeatureEnabled()) {
+    if (document.getElementById('sm-add-blend-chk')) document.getElementById('sm-add-blend-chk').checked = false;
+    toggleSmAddBlend(false);
+  }
 
   if (sel) {
     sel.innerHTML = '<option value="">Select subject to add…</option>' +
@@ -2587,10 +3459,13 @@ function onCatalogSubjPicked(id) {
   if (document.getElementById('sm-add-block-len')) document.getElementById('sm-add-block-len').value = sub.blockLength || 1;
   if (document.getElementById('sm-add-category')) document.getElementById('sm-add-category').value = sub.category || 'easy';
 
-  var isBlend = !!sub.isBlend;
+  var blendEnabled = isSmBlendFeatureEnabled();
+  var blendRow = document.getElementById('sm-add-blend-toggle-row');
+  if (blendRow) blendRow.style.display = blendEnabled ? '' : 'none';
+  var isBlend = blendEnabled && !!sub.isBlend;
   if (document.getElementById('sm-add-blend-chk')) document.getElementById('sm-add-blend-chk').checked = isBlend;
   toggleSmAddBlend(isBlend);
-  if (document.getElementById('sm-add-blend-theory')) document.getElementById('sm-add-blend-theory').value = sub.blendTheorySlots || 6;
+  if (document.getElementById('sm-add-blend-theory')) document.getElementById('sm-add-blend-theory').value = sub.blendTheorySlots || 4;
   if (document.getElementById('sm-add-blend-lab')) document.getElementById('sm-add-blend-lab').value = sub.blendLabSlots || 3;
 }
 
@@ -2613,9 +3488,9 @@ async function submitAddSubjectToSet() {
   var slotsMax = Number(document.getElementById('sm-add-slots-max')?.value) || 7;
   var blockLength = Number(document.getElementById('sm-add-block-len')?.value) || 1;
   var category = document.getElementById('sm-add-category')?.value || 'easy';
-  var isBlend = document.getElementById('sm-add-blend-chk')?.checked === true;
-  var blendTheorySlots = Number(document.getElementById('sm-add-blend-theory')?.value) || 0;
-  var blendLabSlots = Number(document.getElementById('sm-add-blend-lab')?.value) || 0;
+  var isBlend = isSmBlendFeatureEnabled() && (document.getElementById('sm-add-blend-chk')?.checked === true);
+  var blendTheorySlots = isBlend ? (Number(document.getElementById('sm-add-blend-theory')?.value) || 0) : 0;
+  var blendLabSlots = isBlend ? (Number(document.getElementById('sm-add-blend-lab')?.value) || 0) : 0;
 
   var existing = (_smData.currentSet.subjects || []).filter(function(s) {
     return String(s.subjectId?._id || s.subjectId) !== String(subjId);
@@ -2635,6 +3510,7 @@ async function submitAddSubjectToSet() {
     blendLabSlots: blendLabSlots
   });
 
+  dbToast('Adding subject to set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
@@ -2645,22 +3521,24 @@ async function submitAddSubjectToSet() {
     var data = await res.json();
     if (data.error) throw new Error(data.error);
 
-    showToast('Subject added to set', 'success');
+    dbToast('Subject added to set', 'success');
     closeModal('modal-sm-add-subj');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
 async function removeSubjectFromSet(subjId) {
   if (!_smData.currentSet) return;
-  if (!confirm('Remove this subject from the semester set?')) return;
+  var ok = await showConfirm('Remove this subject from the semester set?', 'Remove Subject', null, null, { danger: true, confirmText: 'Remove' });
+  if (!ok) return;
 
   var updated = (_smData.currentSet.subjects || []).filter(function(s) {
     return String(s.subjectId?._id || s.subjectId) !== String(subjId);
   });
 
+  dbToast('Removing subject…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
@@ -2671,14 +3549,15 @@ async function removeSubjectFromSet(subjId) {
     var data = await res.json();
     if (data.error) throw new Error(data.error);
 
-    showToast('Subject removed', 'success');
+    dbToast('Subject removed', 'success');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
 async function submitSetForApproval(id) {
+  dbToast('Submitting for approval…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + id + '/submit', {
@@ -2687,14 +3566,15 @@ async function submitSetForApproval(id) {
     });
     var data = await res.json();
     if (data.error) throw new Error(data.error);
-    showToast('Semester set submitted for HOD approval', 'success');
+    dbToast('Semester set submitted for HOD approval', 'success');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
 async function approveSet(id) {
+  dbToast('Approving semester set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + id + '/approve', {
@@ -2703,15 +3583,17 @@ async function approveSet(id) {
     });
     var data = await res.json();
     if (data.error) throw new Error(data.error);
-    showToast('Semester set approved by HOD', 'success');
+    dbToast('Semester set approved by HOD', 'success');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
 async function lockSet(id) {
-  if (!confirm('Lock this semester set? Once locked, timetable auto-generation can safely execute against these approved requirements.')) return;
+  var ok = await showConfirm('Lock this semester set? Once locked, timetable auto-generation can safely execute against these approved requirements.', 'Lock Semester Set', null, null, { confirmText: 'Lock Set' });
+  if (!ok) return;
+  dbToast('Locking semester set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + id + '/lock', {
@@ -2720,10 +3602,10 @@ async function lockSet(id) {
     });
     var data = await res.json();
     if (data.error) throw new Error(data.error);
-    showToast('Semester set locked successfully!', 'success');
+    dbToast('Semester set locked', 'success');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
@@ -2737,6 +3619,7 @@ async function submitAmendSet() {
   var reason = document.getElementById('sm-amend-reason')?.value.trim();
   if (!reason) return showToast('Amendment reason is required', 'warn');
 
+  dbToast('Unlocking for amendment…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + _smData.currentSet._id + '/amend', {
@@ -2747,11 +3630,11 @@ async function submitAmendSet() {
     var data = await res.json();
     if (data.error) throw new Error(data.error);
 
-    showToast('Set unlocked for amendment', 'success');
+    dbToast('Set unlocked for amendment', 'success');
     closeModal('modal-sm-amend');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
@@ -2830,6 +3713,7 @@ async function submitCloneSet() {
     return showToast('Target batch, year, and semester are required', 'warn');
   }
 
+  dbToast('Cloning semester set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + sourceId + '/clone', {
@@ -2840,7 +3724,7 @@ async function submitCloneSet() {
     var data = await res.json();
     if (data.error) throw new Error(data.error);
 
-    showToast('Semester set cloned successfully!', 'success');
+    dbToast('Semester set cloned', 'success');
     closeModal('modal-sm-clone');
 
     // Switch filters to target
@@ -2856,12 +3740,14 @@ async function submitCloneSet() {
 
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 
 async function deleteSemesterSet(id) {
-  if (!confirm('Are you sure you want to delete this semester subject set?')) return;
+  var ok = await showConfirm('Are you sure you want to delete this semester subject set?', 'Delete Semester Set', null, null, { danger: true, confirmText: 'Delete' });
+  if (!ok) return;
+  dbToast('Deleting semester set…', 'saving');
   try {
     var tok = getToken();
     var res = await fetch('/api/semester-sets/' + id, {
@@ -2870,9 +3756,12 @@ async function deleteSemesterSet(id) {
     });
     var data = await res.json();
     if (data.error) throw new Error(data.error);
-    showToast('Semester set deleted', 'success');
+    dbToast('Semester set deleted', 'success');
     await fetchActiveSemesterSet();
   } catch (err) {
-    showToast('Error: ' + err.message, 'error');
+    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
+
+// ── Account menu (shared sidebar) ── Profile keeps this page's own routing.
+if (window.MusterSidebar) window.MusterSidebar.configure({ profile: openUserProfile });

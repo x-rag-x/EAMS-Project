@@ -1,10 +1,39 @@
 const express = require('express');
+const asyncHandler = require('../../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../../middleware/paramChecks');
+registerParamChecks(router);
 const crypto = require('crypto');
 const M = require('../../models');
-const { authMiddleware, requirePage } = require('../../middleware/auth');
-const { isSudoCaller, loadBatch, listFilter, toClient } = require('../../services/bulk/access');
+const { authMiddleware } = require('../../middleware/auth');
+const { validate } = require('../../middleware/validate');
+const S = require('../../validation/bulk.schema');
+const { isSudoCaller, loadBatch, listFilter, toClient, requireBulk } = require('../../services/bulk/access');
 const { postMessage } = require('../../services/bulk/messages');
+const { enabledAdvisorScope, chatRole, participantIds } = require('../../services/bulk/access');
+const { currentWindow, windowInfo, allowsClass, CLOSED_MESSAGE } = require('../../services/bulk/window');
+const { notifyTeachers } = require('../../services/bulk/notifications');
+const { logAction } = require('../../utils/logAction');
+
+/** Removes secrets from a row before it goes to the browser. */
+function cleanRow(r) {
+  const row = r && typeof r.toObject === 'function' ? r.toObject() : { ...(r || {}) };
+  row.data = { ...(row.data || {}) };
+  delete row.data.password;
+  delete row.pendingSecret;
+  delete row.fromReview;
+  return row;
+}
+
+/** Who holds each sheet row: the verifier it is assigned to, else the owner. */
+function holderOf(batch, rowNumber) {
+  const a = (batch.assignments || []).find(x => rowNumber >= x.fromRow && rowNumber <= x.toRow);
+  if (a) {
+    const sh = (batch.shares || []).find(x => String(x.userId) === String(a.userId));
+    return { userId: String(a.userId), name: sh ? sh.name : '' };
+  }
+  return { userId: batch.uploadedBy && batch.uploadedBy.userId ? String(batch.uploadedBy.userId) : '', name: (batch.uploadedBy && batch.uploadedBy.name) || '' };
+}
 
 /**
  * Generates an 8-character uppercase alphanumeric track ID (e.g. TR-BATCH-MVDFA9BM)
@@ -39,7 +68,7 @@ async function get24HourVerificationCount() {
 }
 
 // ── LIST BATCHES (SIDEBAR / HISTORY) ──
-router.get('/batches', authMiddleware, requirePage('bulk', 'view'), async (req, res) => {
+router.get('/batches', authMiddleware, validate(S['GET /batches']), requireBulk('view'), asyncHandler(async (req, res, next) => {
   try {
     const filter = listFilter(req.user);
     const { status, type, uploader, q, cursor, limit = 50, since, includeArchived, archived } = req.query;
@@ -116,7 +145,11 @@ router.get('/batches', authMiddleware, requirePage('bulk', 'view'), async (req, 
       'progress.percent': 1,
       'progress.jobKind': 1,
       'progress.phase': 1,
-      rejection: 1
+      rejection: 1,
+      shares: 1,
+      sentBack: 1,
+      'mail.sendAt': 1,
+      'mail.onFinalize': 1
     };
 
     const batches = await M.BulkImportBatch.find(query, leanProjection)
@@ -149,12 +182,12 @@ router.get('/batches', authMiddleware, requirePage('bulk', 'view'), async (req, 
     });
   } catch (err) {
     console.error('[BulkBatches List Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── CREATE DRAFT BATCH ──
-router.post('/batches', authMiddleware, requirePage('bulk', 'create'), async (req, res) => {
+router.post('/batches', authMiddleware, validate(S['POST /batches']), requireBulk('create'), asyncHandler(async (req, res, next) => {
   try {
     const { type, parentBatchId } = req.body;
     const validTypes = ['dept', 'teacher', 'class', 'subject', 'student'];
@@ -166,10 +199,75 @@ router.post('/batches', authMiddleware, requirePage('bulk', 'create'), async (re
     if (type === 'dept' && !isSudoCaller(req.user)) {
       return res.status(403).json({ error: 'Department creation requires global administrator privileges' });
     }
+    if (type === 'student') {
+      const { getSetting } = require('../../utils/settingsCache');
+      const mods = await getSetting('models');
+      if (mods && mods.modelAddStudent === false) {
+        return res.status(403).json({
+          error: 'Student creation / import is currently disabled by administrator.',
+          moduleDisabled: true,
+          disabledSettings: [{ key: 'models.modelAddStudent', label: 'Add Student Module (models.modelAddStudent)' }]
+        });
+      }
+    }
+
+    // Class advisors (and anyone without a full bulk grant) start student imports for their own classes only,
+    // and only while the import window is open. Shared staff can't start imports.
+    let scope = req.scope || null;
+    let title = '';
+    const classId = req.body.classId ? String(req.body.classId) : '';
+    const limited = req.bulkAccess === 'advisor' || req.bulkAccess === 'helper';
+    if (limited || classId) {
+      if (req.bulkAccess === 'helper') {
+        return res.status(403).json({ error: 'Only class advisors can start an import.' });
+      }
+      if (limited && type !== 'student') {
+        return res.status(403).json({ error: 'Class advisors can import students only.' });
+      }
+      if (!classId) {
+        return res.status(400).json({ error: 'Pick the class you are importing students into.' });
+      }
+      let cls = null;
+      if (isSudoCaller(req.user)) {
+        const c = await M.Class.findById(classId).select('name batch deptId deptName deptCode').lean();
+        if (c) cls = { classId: String(c._id), name: c.name, batch: c.batch, deptId: String(c.deptId), deptName: c.deptName, deptCode: c.deptCode, advisorKind: 'primary' };
+      } else {
+        const adv = await enabledAdvisorScope(req.user, req);
+        cls = adv ? adv.classes.find(c => c.classId === classId) : null;
+        if (!cls) {
+          return res.status(403).json({ error: 'You can only import students into classes you advise.' });
+        }
+        const info = windowInfo(await currentWindow());
+        if (!allowsClass(info, cls)) {
+          return res.status(423).json({ error: info.open ? 'The import window is not open for this class. Ask the Sudo Admin.' : CLOSED_MESSAGE });
+        }
+        const busy = await M.BulkImportBatch.findOne({
+          type: 'student',
+          'uploadedBy.scope.classId': cls.classId,
+          status: { $nin: ['cancelled', 'rejected', 'failed', 'committed'] }
+        }).select('_id batchTrackId').lean();
+        if (busy) {
+          return res.status(409).json({ error: 'This class already has an import in progress. Open its chat instead.', batchId: String(busy._id) });
+        }
+      }
+      if (!cls) return res.status(404).json({ error: 'Class not found' });
+      scope = {
+        locked: true,
+        classId: cls.classId,
+        className: cls.name,
+        batch: cls.batch,
+        deptId: cls.deptId,
+        deptName: cls.deptName,
+        deptCode: cls.deptCode,
+        advisorKind: cls.advisorKind
+      };
+      const startYear = String(cls.batch || '').slice(0, 4);
+      title = `${cls.name} students${startYear ? ` · ${startYear} batch` : ''}`;
+    }
 
     const batchTrackId = generateBatchTrackId();
     const typeLabel = type.charAt(0).toUpperCase() + type.slice(1);
-    const title = `${typeLabel} Import · ${batchTrackId.slice(-6)}`;
+    if (!title) title = (req.body.title && String(req.body.title).trim()) || `${typeLabel} Import · ${batchTrackId.slice(-6)}`;
 
     const batch = await M.BulkImportBatch.create({
       batchTrackId,
@@ -177,6 +275,7 @@ router.post('/batches', authMiddleware, requirePage('bulk', 'create'), async (re
       type,
       parentBatchId: parentBatchId || null,
       status: 'draft',
+      flow: isSudoCaller(req.user) ? 'direct' : 'approval',
       uploadedBy: {
         userId:   req.user._id,
         trackId:  req.user.trackId || '',
@@ -184,7 +283,7 @@ router.post('/batches', authMiddleware, requirePage('bulk', 'create'), async (re
         role:     req.user.role || '',
         deptId:   req.user.deptId || null,
         deptName: req.user.deptName || '',
-        scope:    req.scope || null
+        scope:    scope
       },
       deviceDetails: {
         ip:         req.ip || '127.0.0.1',
@@ -225,6 +324,13 @@ router.post('/batches', authMiddleware, requirePage('bulk', 'create'), async (re
       payload: { type }
     });
 
+    logAction({
+      trackId: `BULK-${batchTrackId}`,
+      action: 'BULK_BATCH_CREATE',
+      req,
+      details: { batchId: batch._id, type, classId: scope && scope.classId ? scope.classId : null }
+    }).catch(() => {});
+
     const refreshed = await M.BulkImportBatch.findById(batch._id);
     const clientBatch = toClient(refreshed, req.user);
     res.status(201).json({
@@ -234,12 +340,12 @@ router.post('/batches', authMiddleware, requirePage('bulk', 'create'), async (re
     });
   } catch (err) {
     console.error('[BulkBatches Create Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── GET ACTIVE RESUME BANNER (LEGACY COMPATIBILITY) ──
-router.get('/batches/active', authMiddleware, requirePage('bulk', 'view'), async (req, res) => {
+router.get('/batches/active', authMiddleware, validate(S['GET /batches/active']), requireBulk('view'), asyncHandler(async (req, res, next) => {
   try {
     const query = {
       'uploadedBy.userId': req.user._id,
@@ -258,12 +364,12 @@ router.get('/batches/active', authMiddleware, requirePage('bulk', 'view'), async
       limit24h
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── GET SINGLE BATCH DETAILS ──
-router.get('/batches/:id', authMiddleware, requirePage('bulk', 'view'), loadBatch('view'), async (req, res) => {
+router.get('/batches/:id', authMiddleware, validate(S['GET /batches/:id']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
   try {
     const limit24h = await get24HourVerificationCount();
     const previewLimit = req.query.previewLimit ? parseInt(req.query.previewLimit, 10) : (req.query.includeAllRows === 'false' ? 50 : null);
@@ -275,12 +381,12 @@ router.get('/batches/:id', authMiddleware, requirePage('bulk', 'view'), loadBatc
       limit24h
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── GET BATCH MESSAGES ──
-router.get('/batches/:id/messages', authMiddleware, requirePage('bulk', 'view'), loadBatch('view'), async (req, res) => {
+router.get('/batches/:id/messages', authMiddleware, validate(S['GET /batches/:id/messages']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
   try {
     const afterSeq = Number(req.query.afterSeq !== undefined ? req.query.afterSeq : req.query.since) || 0;
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
@@ -303,12 +409,12 @@ router.get('/batches/:id/messages', authMiddleware, requirePage('bulk', 'view'),
       lastSeq: req.batch.messageSeq || 0
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── RENAME BATCH TITLE ──
-router.patch('/batches/:id', authMiddleware, requirePage('bulk', 'create'), loadBatch('ownerOrSudo'), async (req, res) => {
+router.patch('/batches/:id', authMiddleware, validate(S['PATCH /batches/:id']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
   try {
     const title = String(req.body.title || '').trim().slice(0, 80);
     if (!title) return res.status(400).json({ error: 'Title cannot be empty' });
@@ -318,12 +424,12 @@ router.patch('/batches/:id', authMiddleware, requirePage('bulk', 'create'), load
 
     res.json({ ok: true, title });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── ARCHIVE / UNARCHIVE BATCH (PER-USER HIDE) ──
-router.post('/batches/:id/archive', authMiddleware, requirePage('bulk', 'view'), loadBatch('view'), async (req, res) => {
+router.post('/batches/:id/archive', authMiddleware, validate(S['POST /batches/:id/archive']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
   try {
     const shouldArchive = req.body.archived !== false;
     if (shouldArchive) {
@@ -339,12 +445,12 @@ router.post('/batches/:id/archive', authMiddleware, requirePage('bulk', 'view'),
     }
     res.json({ ok: true, archived: shouldArchive });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── POST COMMENT TO CHAT ──
-router.post('/batches/:id/comments', authMiddleware, requirePage('bulk', 'create'), loadBatch('ownerOrSudo'), async (req, res) => {
+router.post('/batches/:id/comments', authMiddleware, validate(S['POST /batches/:id/comments']), requireBulk('view'), loadBatch('participant'), asyncHandler(async (req, res, next) => {
   try {
     const text = String(req.body.text || '').trim();
     if (!text || text.length > 1000) {
@@ -354,9 +460,18 @@ router.post('/batches/:id/comments', authMiddleware, requirePage('bulk', 'create
     const msg = await postMessage(req.batch._id, {
       kind: 'text',
       author: 'user',
-      actor: req.user,
+      actor: { _id: req.user._id, name: req.user.name || req.user.username, role: chatRole(req.user, req.batch) },
       payload: { text }
     });
+
+    const others = participantIds(req.batch).filter(id => id !== String(req.user._id));
+    notifyTeachers(others, {
+      message: `${req.user.name || 'Someone'} in ${req.batch.title || 'a bulk import'}: ${text.slice(0, 200)}`,
+      from: req.user.name || 'Muster',
+      subject: `[Muster] New message in ${req.batch.title || 'a bulk import'}`,
+      actor: req.user,
+      batch: req.batch
+    }).catch(() => {});
 
     res.json({
       ok: true,
@@ -364,12 +479,12 @@ router.post('/batches/:id/comments', authMiddleware, requirePage('bulk', 'create
       message: msg
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── MARK MESSAGES SEEN (UNREAD TRACKING) ──
-router.post('/batches/:id/seen', authMiddleware, requirePage('bulk', 'view'), loadBatch('view'), async (req, res) => {
+router.post('/batches/:id/seen', authMiddleware, validate(S['POST /batches/:id/seen']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
   try {
     const seq = Number(req.body.seq) || req.batch.messageSeq || 0;
 
@@ -386,12 +501,12 @@ router.post('/batches/:id/seen', authMiddleware, requirePage('bulk', 'view'), lo
 
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── CLONE BATCH (AFTER REJECTION) ──
-router.post('/batches/:id/clone', authMiddleware, requirePage('bulk', 'create'), loadBatch('ownerOrSudo'), async (req, res) => {
+router.post('/batches/:id/clone', authMiddleware, validate(S['POST /batches/:id/clone']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
   try {
     const type = req.batch.type;
     const batchTrackId = generateBatchTrackId();
@@ -404,6 +519,7 @@ router.post('/batches/:id/clone', authMiddleware, requirePage('bulk', 'create'),
       type,
       parentBatchId: req.batch._id,
       status: 'draft',
+      flow: req.batch.flow || (isSudoCaller(req.user) ? 'direct' : 'approval'),
       uploadedBy: {
         userId:   req.user._id,
         trackId:  req.user.trackId || '',
@@ -458,12 +574,12 @@ router.post('/batches/:id/clone', authMiddleware, requirePage('bulk', 'create'),
       batch: clientBatch
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── GET PAGINATED ROWS ──
-router.get('/batches/:id/rows', authMiddleware, requirePage('bulk', 'view'), loadBatch('view'), async (req, res) => {
+router.get('/batches/:id/rows', authMiddleware, validate(S['GET /batches/:id/rows']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
   try {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(1000, Math.max(1, parseInt(req.query.limit, 10) || 50));
@@ -471,13 +587,9 @@ router.get('/batches/:id/rows', authMiddleware, requirePage('bulk', 'view'), loa
     const q = String(req.query.q || '').toLowerCase().trim();
 
     const allRows = (req.batch.eligibleRows || []).map(r => {
-      const rowObj = r && typeof r.toObject === 'function' ? r.toObject() : { ...r };
-      if (rowObj && rowObj.data && rowObj.data.password !== undefined) {
-        const copy = { ...rowObj, data: { ...rowObj.data } };
-        delete copy.data.password;
-        return copy;
-      }
-      return rowObj;
+      const row = cleanRow(r);
+      row.holder = holderOf(req.batch, row.rowNumber);
+      return row;
     });
 
     const verifiedCount = allRows.filter(r => r.isVerified).length;
@@ -527,24 +639,28 @@ router.get('/batches/:id/rows', authMiddleware, requirePage('bulk', 'view'), loa
     });
   } catch (err) {
     console.error('[BulkBatches Rows Error]:', err);
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // ── GET SINGLE ROW WITH PASSWORD (FOR VERIFY MODAL EDIT ONLY) ──
-router.get('/batches/:id/rows/:rowNumber', authMiddleware, requirePage('bulk', 'view'), loadBatch('ownerOrSudo'), async (req, res) => {
+router.get('/batches/:id/rows/:rowNumber', authMiddleware, validate(S['GET /batches/:id/rows/:rowNumber']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
   try {
     const rowNum = Number(req.params.rowNumber);
     const row = (req.batch.eligibleRows || []).find(r => r.rowNumber === rowNum);
     if (!row) {
       return res.status(404).json({ error: `Row ${rowNum} not found in eligible records` });
     }
-    res.json({ ok: true, row });
+    const clean = cleanRow(row);
+    clean.holder = holderOf(req.batch, clean.rowNumber);
+    res.json({ ok: true, data: { row: clean }, row: clean });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;
 module.exports.generateBatchTrackId = generateBatchTrackId;
 module.exports.get24HourVerificationCount = get24HourVerificationCount;
+module.exports.cleanRow = cleanRow;
+module.exports.holderOf = holderOf;

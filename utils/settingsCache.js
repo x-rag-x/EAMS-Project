@@ -3,6 +3,11 @@ const { DEFAULT_SETTINGS_MAP } = require('../config/defaultSettings');
 
 const cache = new Map();
 const CACHE_TTL_MS = 60 * 1000; // 60-second TTL
+let settingsVersion = Date.now();
+
+function getSettingsVersion() {
+  return settingsVersion;
+}
 
 /**
  * Retrieve domain setting with in-memory caching.
@@ -41,12 +46,13 @@ async function getSetting(key) {
  * @param {string[]} keys - Array of setting keys
  * @returns {Promise<Object>} Map of key -> setting value object
  */
-async function getSettings(keys = []) {
+async function getSettings(keys) {
+  const targetKeys = Array.isArray(keys) ? keys : Object.keys(DEFAULT_SETTINGS_MAP);
   const result = {};
   const missingKeys = [];
   const now = Date.now();
 
-  for (const key of keys) {
+  for (const key of targetKeys) {
     const cached = cache.get(key);
     if (cached && cached.expiresAt > now) {
       result[key] = cached.value;
@@ -99,6 +105,13 @@ function invalidateSettingsCache(key) {
   } else {
     cache.clear();
   }
+  settingsVersion = Math.max(settingsVersion + 1, Date.now());
+  try {
+    const { eventBus } = require('./eventBus');
+    if (eventBus && typeof eventBus.emit === 'function') {
+      eventBus.emit('settings.changed', { key: key || 'all', version: settingsVersion });
+    }
+  } catch (_) {}
 }
 
 async function getCachedSettings(keys) {
@@ -110,5 +123,6 @@ module.exports = {
   getSetting,
   getSettings,
   getCachedSettings,
-  invalidateSettingsCache
+  invalidateSettingsCache,
+  getSettingsVersion
 };

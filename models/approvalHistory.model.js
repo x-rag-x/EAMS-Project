@@ -4,24 +4,24 @@ const ApprovalHistorySchema = new mongoose.Schema({
   requestId: {
     type: String,
     required: true,
-    index: true
+    index: true, maxlength: 64, trim: true
   },
   requestType: {
     type: String,
     enum: ['student_leave', 'od', 'faculty_leave', 'hostel_leave', 'substitution'],
-    required: true
+    required: true, maxlength: 64, trim: true
   },
   actorId: {
     type: String,
-    required: true
+    required: true, maxlength: 64, trim: true
   },
   actorName: {
     type: String,
-    default: ''
+    default: '', maxlength: 120, trim: true
   },
   actorRole: {
     type: String,
-    required: true // 'student' | 'advisor' | 'mentor' | 'hod' | 'principal' | 'warden' | 'system'
+    required: true, maxlength: 64, trim: true // 'student' | 'advisor' | 'mentor' | 'hod' | 'principal' | 'warden' | 'system'
   },
   acting: {
     type: Boolean,
@@ -29,19 +29,19 @@ const ApprovalHistorySchema = new mongoose.Schema({
   },
   action: {
     type: String,
-    required: true // 'submit' | 'permit' | 'approve' | 'reject' | 'return' | 'cancel' | 'verify' | 'override' | 'escalate' | 'remind'
+    required: true, maxlength: 64, trim: true // 'submit' | 'permit' | 'approve' | 'reject' | 'return' | 'cancel' | 'verify' | 'override' | 'escalate' | 'remind'
   },
   comment: {
     type: String,
-    default: ''
+    default: '', maxlength: 2000, trim: true
   },
   previousState: {
     type: String,
-    default: null
+    default: null, maxlength: 64, trim: true
   },
   newState: {
     type: String,
-    default: null
+    default: null, maxlength: 64, trim: true
   },
   requestVersion: {
     type: Number,
@@ -53,7 +53,7 @@ const ApprovalHistorySchema = new mongoose.Schema({
   },
   ip: {
     type: String,
-    default: ''
+    default: '', maxlength: 64, trim: true
   }
 }, { timestamps: true });
 

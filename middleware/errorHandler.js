@@ -69,7 +69,8 @@ function errorHandler(err, req, res, next) {
   }
 
   // Suppress internal system stack traces / sensitive server messages for 500s in production
-  const errorMessage = (status < 500 || !isProd)
+  // err.expose = a readable message written for the user (e.g. a missing server key), safe to show
+  const errorMessage = (status < 500 || !isProd || err.expose === true)
     ? (err.message || 'Error processing request')
     : 'An unexpected internal server error occurred. Please contact administrator.';
 
@@ -78,6 +79,9 @@ function errorHandler(err, req, res, next) {
     requestId: reqId
   };
 
+  if (status < 500 && err.code) {
+    responseBody.code = err.code;
+  }
   if (err.details) {
     responseBody.details = err.details;
   } else if (!isProd && status >= 500 && err.stack) {

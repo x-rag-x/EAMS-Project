@@ -1,13 +1,24 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
-const { authMiddleware } = require('../middleware/auth');
-const { isSudo, isSudoAdmin, hasPageRight } = require('../utils/access');
-const { logAction } = require('../utils/logAction');
+const { sendNotice } = require('../services/notify/legacy');
+const { getEffective, getTimetable, getBatchTimetables, toIstDateKey } = require('../services/timetableEffective');
+const workspaceRoutes = require('./timetableWorkspace.routes');
+const { authMiddleware, requirePage } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/timetable.schema');
+const { isSudo, isSudoAdmin, isAdminUser, hasPageRight, hasInstitutionReach } = require('../utils/access');
+const { matchesUserDept } = require('../utils/leaveAuth');
+const { hashBoardApiKey, verifyBoardApiKey, stripBoardSecrets } = require('../utils/boardKey');
+const { logAction, getNextLogTrackId } = require('../utils/logAction');
 const { decryptLog } = require('../utils/logCrypto');
 const { sanitizeToString, sanitizeToObjectId } = require('../utils/sanitizeQuery');
-const escapeRegex = s => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const { buildSearch, escapeRegex } = require('../utils/search');
+const { getClientIp } = require('../utils/clientIp');
 const { normalizeYearRange } = require('../utils/yearFormat');
 const jwt = require('jsonwebtoken');
 const cfg = require('../config');
@@ -16,12 +27,17 @@ const { todayInInstitutionTz, todayIST, nowParts } = require('../utils/instituti
 const {
   generateBoardApiKey,
   issueWsTicket,
+  issueMonitorTicket,
   resolveRoomTimetableContext,
   sendCommandToBoard,
+  pushContextToRoomBoards,
+  notifyBoardUnlinked,
+  notifyBoardDeleted,
   broadcastToMonitors
 } = require('../services/board.socket');
 const { forcePushRoomContext } = require('../services/bellScheduler');
 const { boardHandshakeLimiter } = require('../utils/rateLimiters');
+const { computeTeacherLoad, getTeacherAllowedLoad } = require('../services/workload');
 const {
   getProductionSections,
   invalidateProductionCache,
@@ -31,12 +47,23 @@ const {
   getTeacherIdentity,
   buildWeeklyTemplate,
   resolveTeacherRange,
+  getTeacherActiveNotices,
+  getTeacherCommitChanges,
   dayFull
 } = require('../utils/teacherSchedule');
 const { getEligibleRooms, checkRoomEligibility } = require('../services/roomEligibility');
 const { computeRowsHash, syncClassSubjectSet, verifySubjectSetGate } = require('../services/subjectSetService');
 const { resolveHodTeacher } = require('../utils/timetableResolver');
 const TTBlocks = require('../utils/spanBlocks');
+const TTViews = require('../public/js/shared/ttViews.shared');
+const { findFreeTeachersByClock } = require('../services/freeTeachersClock');
+const { findFreeRoomSlotsByClock } = require('../services/freeRoomsClock');
+const ttAccess = require('../services/ttAccess');
+const commitApproval = require('../services/commitApproval');
+
+// ── User Timetable Scratchpad & Clipboard History (Notes, Stash & Win+V) ──
+// Mounted before parameterized /:id routes so PUT/GET /user-scratchpad is never swallowed.
+router.use('/user-scratchpad', require('./scratchpad.routes'));
 
 // ── Default institutional timing sets (seeded on first request) ──
 
@@ -151,42 +178,234 @@ function canAccessApprovals(u) {
   return isHodUser(u) || isTTCoordinatorUser(u);
 }
 
-function isVerificationRequester(doc, u) {
-  if (!doc || !u) return false;
-  const vr = doc.verificationRequest || {};
+function isTimetableWriteForbidden(req) {
+  const u = req?.user;
+  if (!u) return true;
+  return Boolean(
+    isSudo(req || u) ||
+    isSudoAdmin(u) ||
+    isAdminUser(u) ||
+    ttAccess.isRealSudoUser(u) ||
+    ttAccess.isPrincipalUser(u)
+  );
+}
 
-  const userObjId = String(u._id || u.teacherId || u.id || '');
-  const userTrackId = String(u.trackId || '').trim().toLowerCase();
-  const userName = String(u.name || u.fullName || '').trim().toLowerCase();
-  const userUsername = String(u.username || '').trim().toLowerCase();
-  const userEmail = String(u.email || '').trim().toLowerCase();
-
-  // Direct ID match (requestedByTeacherId or savedByTeacherId)
-  if (userObjId) {
-    if (vr.requestedByTeacherId && String(vr.requestedByTeacherId) === userObjId) return true;
-    if (doc.savedByTeacherId && String(doc.savedByTeacherId) === userObjId) return true;
+function requireTimetableContentWrite(req, res, next) {
+  if (isTimetableWriteForbidden(req)) {
+    return res.status(403).json({
+      error: 'Admins and Principal have read-only access to timetable content (Rule ROLE-2)'
+    });
   }
+  next();
+}
 
-  // Track ID match (requestedByTrackId or savedByTrackId)
-  if (userTrackId) {
-    if (vr.requestedByTrackId && String(vr.requestedByTrackId).trim().toLowerCase() === userTrackId) return true;
-    if (doc.savedByTrackId && String(doc.savedByTrackId).trim().toLowerCase() === userTrackId) return true;
+async function resolveClassAndCheckDept(req, res, classIdOrName) {
+  let classDoc = null;
+  if (classIdOrName && mongoose.isValidObjectId(classIdOrName)) {
+    classDoc = await M.Class.findById(sanitizeToObjectId(classIdOrName)).lean();
+  } else if (typeof classIdOrName === 'string' && classIdOrName.trim()) {
+    classDoc = await M.Class.findOne({ name: sanitizeToString(classIdOrName) }).lean();
+  } else {
+    res.status(400).json({ error: 'Valid classId or className is required.' });
+    return null;
   }
+  if (!classDoc) {
+    res.status(404).json({ error: 'Target class not found.' });
+    return null;
+  }
+  if (classDoc.deptId) {
+    const caller = await ttAccess.resolveCallerContext(req);
+    const callerDeptId = caller?.deptId ? String(caller.deptId) : (req.user?.deptId ? String(req.user.deptId) : '');
+    const classDeptId = String(classDoc.deptId);
+    const isCoord = await ttAccess.isCoordinatorForDept(classDeptId, req.user, caller);
+    const isDeptHod = isHodUser(req.user) && callerDeptId && callerDeptId === classDeptId;
+    if (!isCoord && !isDeptHod) {
+      res.status(403).json({ error: 'Access denied: class belongs to another department.' });
+      return null;
+    }
+  }
+  return classDoc;
+}
 
-  // Email match
-  if (userEmail && vr.requestedByEmail && String(vr.requestedByEmail).trim().toLowerCase() === userEmail) {
+async function assertDeptScopeForEntity(req, res, targetDeptId, targetDeptObj = null, entityLabel = 'resource') {
+  if (isInstPrivilegedReader(req)) return true;
+  const caller = await ttAccess.resolveCallerContext(req);
+  const effectiveDeptId = targetDeptId ? String(targetDeptId) : '';
+  if (effectiveDeptId) {
+    const isCoord = await ttAccess.isCoordinatorForDept(effectiveDeptId, req.user, caller);
+    const callerDeptId = caller?.deptId ? String(caller.deptId) : (req.user?.deptId ? String(req.user.deptId) : '');
+    const isDeptHod = isHodUser(req.user) && callerDeptId && callerDeptId === effectiveDeptId;
+    if (isCoord || isDeptHod) return true;
+  } else if (targetDeptObj && matchesUserDept(req.user, targetDeptObj)) {
     return true;
   }
+  res.status(403).json({
+    error: `Access denied: ${entityLabel} belongs to another department or requires institution-level permission.`
+  });
+  return false;
+}
 
-  // Fallback string match for legacy records
-  const reqByStr = String(vr.requestedBy || doc.savedBy || '').trim().toLowerCase();
-  if (reqByStr) {
-    if (userName && (reqByStr === userName || reqByStr.includes(userName) || userName.includes(reqByStr))) return true;
-    if (userUsername && reqByStr === userUsername) return true;
-    if (userTrackId && reqByStr === userTrackId) return true;
+async function assertBoardRoomDeptScope(req, res, boardOrRoomId, entityLabel = 'smart board') {
+  if (isInstPrivilegedReader(req)) return true;
+  const rId = boardOrRoomId && typeof boardOrRoomId === 'object' && boardOrRoomId.roomId !== undefined
+    ? boardOrRoomId.roomId
+    : boardOrRoomId;
+  if (!rId) return true;
+  const roomQuery = M.Room.findById(rId);
+  const room = roomQuery && typeof roomQuery.select === 'function'
+    ? await roomQuery.select('deptId deptName').lean()
+    : await roomQuery;
+  if (room && room.deptId) {
+    return assertDeptScopeForEntity(req, res, room.deptId, room, entityLabel);
+  }
+  return true;
+}
+
+async function isSelfSubstitution(user, { teacherId, trackId, name } = {}) {
+  if (!user) return false;
+  const userIds = [user._id, user.teacherId, user.roleId].filter(Boolean).map(String);
+  const userTracks = [user.trackId].filter(Boolean).map(s => String(s).trim().toLowerCase());
+  const userNames = [user.fullName, user.name, user.username].filter(Boolean).map(s => String(s).trim().toLowerCase());
+
+  if (teacherId && (userIds.includes(String(teacherId)) || userTracks.includes(String(teacherId).trim().toLowerCase()))) {
+    return true;
+  }
+  if (trackId && userTracks.includes(String(trackId).trim().toLowerCase())) {
+    return true;
+  }
+  if (name && userNames.includes(String(name).trim().toLowerCase())) {
+    return true;
+  }
+  if (teacherId && mongoose.isValidObjectId(teacherId) && ttAccess.isModelQueryable(M.Teacher, 'findById')) {
+    const subDoc = await M.Teacher.findById(teacherId).select('_id trackId fullName name username').lean();
+    if (subDoc) {
+      if (userIds.includes(String(subDoc._id))) return true;
+      if (subDoc.trackId && userTracks.includes(String(subDoc.trackId).trim().toLowerCase())) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Resolves all combined-class partners (current and former live holders) that
+ * syncCombinedSlotsAcrossClasses('production') would write or clear, and returns
+ * any partner class whose deptId is outside the caller's authorized departments.
+ */
+async function findCrossDeptCombinedPartners(sourceClassId, sourceClassName, normalizedSlots, isHod, caller, hodDeptIds, user) {
+  const allClasses = await M.Class.find().lean();
+  const classByName = new Map();
+  const classById = new Map();
+  (allClasses || []).forEach(c => {
+    if (c.name) classByName.set(c.name.trim().toLowerCase(), c);
+    classById.set(String(c._id), c);
+  });
+
+  const sourceCls = classById.get(String(sourceClassId)) || { name: sourceClassName, _id: sourceClassId };
+  const sourceName = sourceCls.name || sourceClassName;
+  const sourceBlocks = TTBlocks.blocksOf(normalizedSlots || []);
+
+  const targetIds = new Set();
+  TTBlocks.combinedPartners(sourceBlocks, sourceName, sourceClassId).forEach(n => {
+    const c = classByName.get(String(n).trim().toLowerCase());
+    if (c && String(c._id) !== String(sourceClassId)) targetIds.add(String(c._id));
+  });
+
+  const holderQuery = {
+    classId: { $ne: sourceClassId },
+    $or: [{ 'grid.primaryClassId': sourceClassId }, { 'grid.primaryClassName': sourceName }]
+  };
+  const pubTmpls = await M.SemesterTemplate.find({ ...holderQuery, status: 'published' }).select('classId').lean();
+  (pubTmpls || []).forEach(t => targetIds.add(String(t.classId)));
+
+  const secDocs = await M.SectionTimetable.find({ classId: { $ne: sourceClassId } }).select('classId slots').lean();
+  (secDocs || []).forEach(st => {
+    const holds = Object.values(st.slots || {}).some(x => x && (
+      (x.primaryClassId && String(x.primaryClassId) === String(sourceClassId)) ||
+      (x.primaryClassName && x.primaryClassName === sourceName)
+    ));
+    if (holds) targetIds.add(String(st.classId));
+  });
+
+  const blocked = [];
+  for (const targetClassId of targetIds) {
+    const targetCls = classById.get(targetClassId);
+    if (!targetCls || !targetCls.deptId) {
+      blocked.push(targetCls?.name || targetClassId);
+      continue;
+    }
+    const targetDeptId = String(targetCls.deptId);
+    let ok = false;
+    if (isHod) {
+      ok = hodDeptIds.has(targetDeptId);
+    } else {
+      ok = await ttAccess.isCoordinatorForDept(targetCls.deptId, user, caller);
+    }
+    if (!ok) {
+      blocked.push(targetCls.name || targetClassId);
+    }
+  }
+  return blocked;
+}
+
+/**
+ * Enforces Rule ROLE-2 (Admins and Principal read-only) and department scoping on
+ * pre-11.5 direct Production write endpoints (PUT /section/:classId*, POST /save-production).
+ */
+async function authorizeDirectProductionWrite(req, classId) {
+  if (isTimetableWriteForbidden(req)) {
+    const perm = {
+      code: 'ROLE-2',
+      status: 403,
+      reason: 'Admins and Principal are read-only on timetable writes (Rule ROLE-2)'
+    };
+    await ttAccess.logPermissionRefusal(req, 'direct-production-write', perm, { classId });
+    return { allowed: false, status: 403, error: perm.reason, cls: null };
   }
 
-  return false;
+  const caller = await ttAccess.resolveCallerContext(req);
+  const isHod = ttAccess.isHodUserRole(req.user, caller);
+  if (!isHod) {
+    const modelsSetting = await M.Settings.findOne({ key: 'models' }).lean();
+    const requireApproval = modelsSetting?.value?.requireHodApproval !== false;
+    if (requireApproval) {
+      return {
+        allowed: false,
+        status: 403,
+        error: 'Direct live publishing is disabled. Timetable changes must be submitted for HOD approval.',
+        cls: null
+      };
+    }
+  }
+
+  const cls = await M.Class.findById(classId).lean();
+  if (!cls) {
+    return { allowed: false, status: 404, error: 'Class not found', cls: null };
+  }
+  const targetDeptId = cls.deptId ? String(cls.deptId) : '';
+  if (!targetDeptId) {
+    return { allowed: false, status: 403, error: 'Class department is missing; direct write denied', cls: null };
+  }
+
+  let deptAllowed = false;
+  let hodDeptIds = new Set();
+  if (isHod) {
+    hodDeptIds = await commitApproval.resolveCallerHodDeptIds(req.user, caller);
+    deptAllowed = hodDeptIds.has(targetDeptId);
+  } else {
+    deptAllowed = await ttAccess.isCoordinatorForDept(cls.deptId, req.user, caller);
+  }
+
+  if (!deptAllowed) {
+    const perm = {
+      code: 'SCOPE-DEPT',
+      status: 403,
+      reason: 'You may only modify or publish timetables for your own department'
+    };
+    await ttAccess.logPermissionRefusal(req, 'direct-production-write', perm, { classId: cls._id });
+    return { allowed: false, status: 403, error: perm.reason, cls: null };
+  }
+
+  return { allowed: true, cls, caller, isHod, hodDeptIds };
 }
 
 function requireManager(req, res, next) {
@@ -230,52 +449,6 @@ async function getActiveAcademicYears() {
     ? yr.replace(/-(\d{4})$/, (_, y) => '-' + y.slice(-2))
     : yr;
   return [yr, altYr].filter(Boolean);
-}
-
-async function getActiveDevTemplate(classId, academicYears = []) {
-  const query = {
-    classId,
-    status: { $in: ['draft', 'pending_approval'] }
-  };
-  if (academicYears.length > 0) {
-    query.$or = [
-      { academicYear: { $in: academicYears } },
-      { academicYear: { $exists: false } },
-      { academicYear: null },
-      { academicYear: '' }
-    ];
-  }
-  return M.SemesterTemplate.findOne(query).sort({ updatedAt: -1 }).lean();
-}
-
-let _lastLoggedEmptyDevYear = null;
-
-async function getAllActiveDevTemplates(academicYears = []) {
-  const query = {
-    status: { $in: ['draft', 'pending_approval'] }
-  };
-  if (academicYears.length > 0) {
-    query.$or = [
-      { academicYear: { $in: academicYears } },
-      { academicYear: { $exists: false } },
-      { academicYear: null },
-      { academicYear: '' }
-    ];
-  }
-  const templates = await M.SemesterTemplate.find(query).sort({ updatedAt: -1 }).lean();
-  if (templates.length === 0 && academicYears.length > 0) {
-    const yrKey = academicYears.join(',');
-    if (_lastLoggedEmptyDevYear !== yrKey) {
-      _lastLoggedEmptyDevYear = yrKey;
-      console.warn('[Timetable:Dev] Academic year filter matched 0 dev templates for', academicYears, '(using production section timetables)');
-    }
-  }
-  const map = new Map();
-  for (const t of templates) {
-    const key = String(t.classId);
-    if (!map.has(key)) map.set(key, t);
-  }
-  return map;
 }
 
 function gridToSlotsObj(grid = [], className = '') {
@@ -355,348 +528,143 @@ function readOverrideSlot(slot = {}) {
   };
 }
 
-async function getSlotSource(env = 'production', classIdFilter = null, deptIdFilter = null) {
-  if (env === 'production') {
-    const q = {};
-    if (classIdFilter) q.classId = classIdFilter;
-    if (deptIdFilter) q.deptId = deptIdFilter;
-    const docs = await M.SectionTimetable.find(q).lean();
-    return docs.map(d => ({ ...d, _source: 'production' }));
-  }
+async function attachClassTimingSets(rows = []) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const isStubbed = M.Class && typeof M.Class.find === 'function' && M.Class.find !== mongoose.Model.find;
+  if (mongoose.connection?.readyState !== 1 && !isStubbed) return rows;
+  try {
+    const classQuery = M.Class.find({});
+    const classDocs = typeof classQuery.select === 'function'
+      ? await classQuery.select('_id timingSetCode year name').lean()
+      : (typeof classQuery.lean === 'function' ? await classQuery.lean() : await classQuery);
 
-  // Development: Hybrid Merge
-  const academicYears = await getActiveAcademicYears();
-  const devMap = classIdFilter
-    ? await (async () => {
-        const t = await getActiveDevTemplate(classIdFilter, academicYears);
-        const m = new Map();
-        if (t) m.set(String(t.classId), t);
-        return m;
-      })()
-    : await getAllActiveDevTemplates(academicYears);
-
-  const prodQ = {};
-  if (classIdFilter) prodQ.classId = classIdFilter;
-  if (deptIdFilter) prodQ.deptId = deptIdFilter;
-  const prodTimetables = await M.SectionTimetable.find(prodQ).lean();
-
-  const prodMap = new Map();
-  for (const pt of prodTimetables) prodMap.set(String(pt.classId), pt);
-
-  const allClassIds = new Set([...prodMap.keys(), ...devMap.keys()]);
-
-  // Identify dev-only classes that need className or deptId resolved
-  const devOnlyCids = [];
-  for (const cid of allClassIds) {
-    if (devMap.has(cid) && !prodMap.has(cid)) {
-      devOnlyCids.push(cid);
+    const byId = new Map();
+    for (const c of (classDocs || [])) {
+      if (c && c._id) byId.set(String(c._id), c);
     }
-  }
 
-  let classLookup = new Map();
-  if (devOnlyCids.length > 0) {
-    const classes = await M.Class.find({ _id: { $in: devOnlyCids } }).lean();
-    for (const c of classes) classLookup.set(String(c._id), c);
-  }
-
-  const results = [];
-  for (const cid of allClassIds) {
-    const devTemplate = devMap.get(cid);
-    const prodDoc = prodMap.get(cid);
-
-    if (devTemplate) {
-      const cls = classLookup.get(cid);
-      const className = devTemplate.className || prodDoc?.className || cls?.name || '';
-      const deptId = prodDoc?.deptId || cls?.deptId || null;
-      const deptName = prodDoc?.deptName || cls?.deptName || '';
-
-      if (deptIdFilter && String(deptId) !== String(deptIdFilter)) continue;
-
-      results.push({
-        classId: devTemplate.classId || (prodDoc ? prodDoc.classId : cid),
-        className,
-        deptId,
-        deptName,
-        slots: gridToSlotsObj(devTemplate.grid || [], className),
-        _source: 'development',
-        _templateId: devTemplate._id,
-        _templateStatus: devTemplate.status,
-        _templateUpdatedAt: devTemplate.updatedAt,
-      });
-    } else if (prodDoc) {
-      if (deptIdFilter && String(prodDoc.deptId) !== String(deptIdFilter)) continue;
-      results.push({
-        ...prodDoc,
-        _source: 'production',
-      });
+    const shouldQuerySubjects = mongoose.connection?.readyState === 1 || (M.Subject && M.Subject.find !== mongoose.Model.find);
+    let subDocs = [];
+    if (shouldQuerySubjects && M.Subject && typeof M.Subject.find === 'function') {
+      const subQuery = M.Subject.find({});
+      subDocs = typeof subQuery.select === 'function'
+        ? await subQuery.select('_id name code shortForm courseCode').lean()
+        : (typeof subQuery.lean === 'function' ? await subQuery.lean() : await subQuery);
     }
-  }
-
-  return results;
-}
-
-
-// ── Greedy constraint-based auto-generation engine (Item 5 & Item 12) ──
-
-function greedyGenerate(input = {}) {
-  const constraints = input.constraints || {};
-  const maxClassesPerDayPerTeacher = Number(constraints.maxClassesPerDayPerTeacher || input.maxClassesPerDayPerTeacher || 3);
-  const noLabsPeriod1 = constraints.noLabsPeriod1 !== false && input.noLabsPeriod1 !== false;
-  const avoidBackToBackLabs = constraints.avoidBackToBackLabs !== false && input.avoidBackToBackLabs !== false;
-  const evenLoadDistribution = constraints.evenLoadDistribution !== false && input.evenLoadDistribution !== false;
-  const teacherPreferences = constraints.teacherPreferences || input.teacherPreferences || {};
-
-  let days = Array.isArray(input.workingDays) && input.workingDays.length
-    ? [...input.workingDays]
-    : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
-
-  // Add working Saturday if flagged by calendar or input
-  if ((input.includeSaturday || input.calendarInfo?.hasWorkingSaturdays) && !days.includes('Saturday')) {
-    days.push('Saturday');
-  }
-
-  const periods = Array.isArray(input.periods) && input.periods.length ? input.periods : [1, 2, 3, 4, 5, 6, 7, 8, 9];
-  const breakPeriods = new Set(Array.isArray(input.breakPeriods) && input.breakPeriods.length ? input.breakPeriods : [3, 6]);
-  const occupied = new Set();
-  const teacherDayLoad = new Map(); // key: `${day}:${teacher}` -> count
-  const subjectDayLoad = new Map(); // key: `${day}:${subject}` -> count
-  const labScheduledDays = new Map(); // key: day -> Array of occupied lab periods
-  const grid = [];
-  const conflicts = [];
-
-  // Pre-seed occupied set from existingSlots if merging
-  if (Array.isArray(input.existingSlots) && input.existingSlots.length) {
-    input.existingSlots.forEach(s => {
-      const span = Number(s.duration || s.span || 1);
-      const pStart = typeof s.period === 'number' ? s.period : parseInt(String(s.period || '').replace(/\D/g, ''), 10) || 1;
-      const day = s.day;
-      const teacherKey = s.teacherId || s.teacher;
-      const roomKey = s.room;
-      const subject = s.subject;
-      for (let i = 0; i < span; i++) {
-        const p = pStart + i;
-        const key = `${day}:${p}`;
-        if (teacherKey) occupied.add(`${key}:teacher:${teacherKey}`);
-        if (roomKey) occupied.add(`${key}:room:${roomKey}`);
-        if (s.section) occupied.add(`${key}:section:${s.section}`);
+    const subById = new Map();
+    for (const s of (subDocs || [])) {
+      if (s && s._id) {
+        const label = [s.courseCode || s.code, s.shortForm || s.name].filter(Boolean).join(' ') || s.name || s.code || 'Subject';
+        subById.set(String(s._id), label);
       }
-      if (s.teacher) teacherDayLoad.set(`${day}:${s.teacher}`, (teacherDayLoad.get(`${day}:${s.teacher}`) || 0) + span);
-      if (subject) subjectDayLoad.set(`${day}:${subject}`, (subjectDayLoad.get(`${day}:${subject}`) || 0) + span);
-      if (s.isLab || s.type === 'Lab') {
-        const existingLabs = labScheduledDays.get(day) || [];
-        for (let i = 0; i < span; i++) existingLabs.push(pStart + i);
-        labScheduledDays.set(day, existingLabs);
+    }
+    return rows.map(r => {
+      let rCopy = r;
+      if (!r || !r.timingSetCode) {
+        const cls = byId.get(String(r.classId || ''));
+        rCopy = {
+          ...r,
+          timingSetCode: cls ? TTViews.resolveClassTimingSet(cls, classDocs) : 'SET_1'
+        };
       }
+      if (rCopy && rCopy.slots && typeof rCopy.slots === 'object' && subById.size) {
+        const cleanedSlots = Array.isArray(rCopy.slots) ? [...rCopy.slots] : { ...rCopy.slots };
+        const keys = Object.keys(cleanedSlots);
+        for (const k of keys) {
+          const sl = cleanedSlots[k];
+          if (!sl) continue;
+          const subVal = String(sl.subject || sl.subjectName || '');
+          if (/^[0-9a-fA-F]{24}$/.test(subVal)) {
+            const resolvedName = subById.get(subVal);
+            if (resolvedName) {
+              cleanedSlots[k] = { ...sl, subject: resolvedName, subjectName: resolvedName };
+            }
+          }
+        }
+        rCopy = { ...rCopy, slots: cleanedSlots };
+      }
+      return rCopy;
     });
+  } catch (_) {
+    return rows;
+  }
+}
+
+async function getSlotSource(env = 'production', classIdFilter = null, deptIdFilter = null, req = null, date = null) {
+  // Development: the caller's workspace draft where a class has one, Production for the rest
+  // (plan task 1.2, ENV-1, ENV-8). The SemesterTemplate store is never read. With no request, or no
+  // workspace in the caller's department, Development sees a copy of Production.
+  const isSecStubbed = M.SectionTimetable && typeof M.SectionTimetable.find === 'function' && M.SectionTimetable.find !== mongoose.Model.find;
+  if (mongoose.connection?.readyState !== 1 && !isSecStubbed) {
+    const err = new Error('Database connection unavailable while loading timetable source');
+    err.statusCode = 503;
+    throw err;
   }
 
-  // Helper: check teacher preferences
-  const isTeacherAvailable = (teacherId, teacherName, day, period) => {
-    const pref = teacherPreferences[teacherId] || teacherPreferences[teacherName] || teacherPreferences[(teacherName || '').toLowerCase()];
-    if (!pref) return true;
-    const unavailableSlots = pref.unavailableSlots || pref.unavailablePeriods || [];
-    const slotKey = `${day}:${period}`;
-    if (unavailableSlots.includes(slotKey)) return false;
-    if (Array.isArray(pref.unavailable)) {
-      if (pref.unavailable.some(u => String(u.day || '').toLowerCase() === String(day || '').toLowerCase() && Number(u.period) === Number(period))) {
-        return false;
-      }
-    }
-    return true;
-  };
-
-  (input.assignments || []).forEach(job => {
-    const isLab = Boolean(job.isLab);
-    const span = isLab ? Math.max(2, Math.min(4, Number(job.span || input.defaultLabDuration || 3))) : 1;
-    const count = Math.max(1, Number(job.periodsPerWeek || job.hours || 1));
-    const teacherId = String(job.staffId || '');
-    const teacherName = job.staffName || 'TBA';
-    const subjectName = job.subjectShortName || job.name || 'assignment';
-    const sectionName = job.section || input.section || '';
-
-    for (let n = 0; n < count; n += 1) {
-      let chosen;
-
-      // Sort candidate days by load to achieve even distribution
-      let candidateDays = [...days];
-      if (evenLoadDistribution) {
-        candidateDays.sort((a, b) => {
-          const loadA = subjectDayLoad.get(`${a}:${subjectName}`) || 0;
-          const loadB = subjectDayLoad.get(`${b}:${subjectName}`) || 0;
-          return loadA - loadB;
-        });
-      }
-
-      for (const day of candidateDays) {
-        // Teacher daily maximum constraint check
-        const tPref = teacherPreferences[teacherId] || teacherPreferences[teacherName] || {};
-        const dailyMax = Number(tPref.maxPerDay || maxClassesPerDayPerTeacher);
-        const currentTeacherLoad = teacherDayLoad.get(`${day}:${teacherName}`) || 0;
-        if (currentTeacherLoad + span > dailyMax) {
-          continue;
-        }
-
-        // Avoid back-to-back labs for students constraint
-        if (isLab && avoidBackToBackLabs) {
-          const existingLabPeriods = labScheduledDays.get(day) || [];
-          if (existingLabPeriods.length > 0) {
-            // Already has a lab scheduled on this day, prefer another day first
-            if (candidateDays.some(d => !(labScheduledDays.get(d) || []).length)) {
-              continue;
-            }
-          }
-        }
-
-        for (const period of periods) {
-          // Lab constraints
-          if (isLab) {
-            if (noLabsPeriod1 && period === 1) continue;
-            if (period + span - 1 > periods[periods.length - 1]) continue;
-            // Check breaks during continuous span
-            let spansBreak = false;
-            for (let s = 0; s < span; s++) {
-              if (breakPeriods.has(period + s)) {
-                spansBreak = true;
-                break;
-              }
-            }
-            if (spansBreak) continue;
-          } else if (breakPeriods.has(period)) {
-            continue;
-          }
-
-          // Check availability across the required span
-          let slotFeasible = true;
-          for (let s = 0; s < span; s++) {
-            const checkP = period + s;
-            const key = `${day}:${checkP}`;
-            const teacherKey = `${key}:teacher:${teacherId || teacherName}`;
-            const roomKey = `${key}:room:${job.room || 'TBA'}`;
-            const sectionKey = sectionName ? `${key}:section:${sectionName}` : null;
-
-            if (occupied.has(teacherKey) || occupied.has(roomKey) || (sectionKey && occupied.has(sectionKey)) || !isTeacherAvailable(teacherId, teacherName, day, checkP)) {
-              slotFeasible = false;
-              break;
-            }
-          }
-
-          if (slotFeasible) {
-            chosen = { day, period };
-            break;
-          }
-        }
-        if (chosen) break;
-      }
-
-      if (!chosen) {
-        conflicts.push({
-          kind: 'hard',
-          subject: subjectName,
-          teacher: teacherName,
-          title: `No valid slot for ${subjectName} (${teacherName})`,
-          detail: `Availability exhausted or constraint limit reached (${maxClassesPerDayPerTeacher} max/day for ${teacherName}).`,
-          fix: 'Adjust teacher daily max constraint, clear unavailable slots, or reassign faculty/room.'
-        });
-        continue;
-      }
-
-      // Mark occupied for full span
-      for (let s = 0; s < span; s++) {
-        const p = chosen.period + s;
-        const key = `${chosen.day}:${p}`;
-        occupied.add(`${key}:teacher:${teacherId || teacherName}`);
-        occupied.add(`${key}:room:${job.room || 'TBA'}`);
-        if (sectionName) occupied.add(`${key}:section:${sectionName}`);
-      }
-
-      // Update counters
-      teacherDayLoad.set(`${chosen.day}:${teacherName}`, (teacherDayLoad.get(`${chosen.day}:${teacherName}`) || 0) + span);
-      subjectDayLoad.set(`${chosen.day}:${subjectName}`, (subjectDayLoad.get(`${chosen.day}:${subjectName}`) || 0) + span);
-
-      if (isLab) {
-        const existingLabs = labScheduledDays.get(chosen.day) || [];
-        for (let s = 0; s < span; s++) existingLabs.push(chosen.period + s);
-        labScheduledDays.set(chosen.day, existingLabs);
-      }
-
-      grid.push({
-        ...chosen,
-        assignmentId: job._id,
-        subject: subjectName,
-        teacher: teacherName,
-        teacherId: job.staffId,
-        room: job.room || '',
-        roomId: job.roomId || null,
-        section: sectionName,
-        isLab,
-        span,
-        groupId: 'autogen-run',
-        generatedBy: 'auto-gen'
+  if (env === 'development' && req) {
+    const wsId = await workspaceRoutes.resolveDefaultDevWorkspaceId(req);
+    if (wsId) {
+      const effective = await getEffective({
+        env: 'development',
+        workspaceId: wsId,
+        deptId: deptIdFilter || null,
+        classIds: classIdFilter ? [classIdFilter] : undefined
       });
+      const mapped = (effective || []).map(e => ({
+        classId: e.classId,
+        className: e.className,
+        deptId: e.deptId,
+        deptName: e.deptName,
+        timingSetCode: e.timingSetCode || null,
+        slots: e.slots,
+        headTrackId: e.headTrackId,
+        headSeq: e.headSeq,
+        _source: e._source === 'workspace' ? 'development' : 'production'
+      }));
+      // ENV-8: when reading campus-wide in Development, include other departments' Production classes too.
+      if (!classIdFilter && !deptIdFilter) {
+        const coveredIds = new Set(mapped.map(x => String(x.classId || '')).filter(Boolean));
+        const allProd = await M.SectionTimetable.find({}).lean();
+        for (const d of (allProd || [])) {
+          if (!d || coveredIds.has(String(d.classId))) continue;
+          const resolved = (date && d.classId) ? await getTimetable(d.classId, date) : null;
+          mapped.push({
+            ...d,
+            slots: resolved?.slots || d.slots,
+            _source: resolved?.source || 'production'
+          });
+        }
+      }
+      return attachClassTimingSets(mapped);
     }
-  });
-
-  return {
-    grid,
-    conflicts,
-    status: 'draft',
-    algorithm: 'greedy-constraint-v2',
-    appliedConstraints: {
-      maxClassesPerDayPerTeacher,
-      noLabsPeriod1,
-      avoidBackToBackLabs,
-      evenLoadDistribution,
-      workingDays: days
-    }
-  };
+  }
+  const q = {};
+  if (classIdFilter) q.classId = classIdFilter;
+  if (deptIdFilter) q.deptId = deptIdFilter;
+  const docs = await M.SectionTimetable.find(q).lean();
+  if (date) {
+    const classIds = (docs || []).map(d => d.classId).filter(Boolean);
+    const resolvedMap = await getBatchTimetables(classIds, date);
+    const resolvedList = (docs || []).map(d => {
+      const resolved = resolvedMap instanceof Map
+        ? resolvedMap.get(String(d.classId))
+        : (resolvedMap ? resolvedMap[String(d.classId)] : null);
+      return {
+        ...d,
+        slots: resolved?.slots || d.slots,
+        commitTrackId: resolved?.commitTrackId || null,
+        _source: resolved?.source || 'production'
+      };
+    });
+    return attachClassTimingSets(resolvedList);
+  }
+  return attachClassTimingSets(docs.map(d => ({ ...d, _source: 'production' })));
 }
 
+// Legacy greedyGenerate removed in AutoGen v2 redesign.
 
-// ── Transactional publish helper ──
-
-async function snapshotAndPublish(template, req, summary) {
-  // Create version snapshot for audit trail
-  await M.TimetableVersion.create({
-    type: 'production',
-    classId: template.classId,
-    className: template.className || 'General',
-    status: 'published',
-    semesterTemplateId: template._id,
-    snapshot: template.toObject(),
-    publishedBy: req.user.name,
-    publishedAt: new Date(),
-    changeSummary: summary || 'Published from Development',
-    label: `v${template.version}`
-  });
-
-  // Archive all other published templates for same class
-  await M.SemesterTemplate.updateMany(
-    { classId: template.classId, _id: { $ne: template._id }, status: 'published' },
-    { $set: { status: 'archived' } }
-  );
-
-  // Update template status
-  template.status = 'published';
-  template.version += 1;
-  template.publishedAt = new Date();
-  template.publishedBy = req.user.name;
-
-  // Also update the production SectionTimetable record
-  const cls = await M.Class.findById(template.classId).lean();
-  const slotsObj = gridToSlotsObj(template.grid || [], cls?.name || '');
-  await M.SectionTimetable.findOneAndUpdate(
-    { classId: template.classId },
-    {
-      slots: slotsObj,
-      updatedBy: req.user.name,
-      ...(cls ? { className: cls.name, deptId: cls.deptId, deptName: cls.deptName } : {})
-    },
-    { upsert: true }
-  );
-
-  invalidateProductionCache();
-  return template.save();
-}
+// ── Transactional publish helper (Retired in Phase 11 Task 11.5 per ENV-2, ENV-5) ──
+// Direct writes to SectionTimetable and TimetableVersion are retired; all changes must go through the deploy pipeline or force-edit.
 
 
 // ── Server-side conflict detection ──
@@ -887,14 +855,10 @@ async function detectConflicts(slots, classId, ignoreId, env = 'development') {
 //  PUBLIC SMART BOARD HARDWARE & KIOSK ENDPOINTS
 // ══════════════════════════════════════════════════════
 
-// POST /boards/monitor-ticket — Get a short-lived ticket for /ws/monitor (Admin only)
-router.post('/boards/monitor-ticket', authMiddleware, requireManager, async (req, res) => {
+// POST /boards/monitor-ticket — Get a short-lived ticket for /ws/monitor (Admin only; M2)
+router.post('/boards/monitor-ticket', authMiddleware, validate(S['POST /boards/monitor-ticket']), requireManager, async (req, res) => {
   try {
-    const ticket = jwt.sign(
-      { type: 'monitor', iat: Date.now() },
-      cfg.JWT_SECRET,
-      { expiresIn: '60s' }
-    );
+    const ticket = issueMonitorTicket(req.user);
     res.json({ ok: true, ticket });
   } catch (err) {
     res.status(500).json({ error: 'Failed to generate monitor ticket' });
@@ -902,7 +866,7 @@ router.post('/boards/monitor-ticket', authMiddleware, requireManager, async (req
 });
 
 // POST /boards/ws-ticket — Generate single-use ticket for WebSocket authentication (valid for 30s)
-router.post('/boards/ws-ticket', boardHandshakeLimiter, async (req, res) => {
+router.post('/boards/ws-ticket', validate(S['POST /boards/ws-ticket']), boardHandshakeLimiter, async (req, res) => {
   try {
     const { deviceId, boardApiKey, key } = req.body;
     const rawKey = (boardApiKey || key || '').trim();
@@ -910,12 +874,11 @@ router.post('/boards/ws-ticket', boardHandshakeLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Device ID and Board API Key are required.' });
     }
     const cleanDeviceId = deviceId.trim().toUpperCase();
-    const board = await M.SmartBoard.findOne({ deviceId: cleanDeviceId, boardApiKey: rawKey });
-    if (!board) {
-      let ip = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '127.0.0.1';
-      if (typeof ip === 'string' && ip.includes(',')) ip = ip.split(',')[0].trim();
-      if (typeof ip === 'string' && ip.startsWith('::ffff:')) ip = ip.replace('::ffff:', '');
-      if (ip === '::1') ip = '127.0.0.1';
+    const bQuery = M.SmartBoard.findOne({ deviceId: cleanDeviceId });
+    if (bQuery && typeof bQuery.select === 'function') bQuery.select('+boardApiKey +boardApiKeyHash');
+    const board = await bQuery;
+    if (!board || !verifyBoardApiKey(board, rawKey)) {
+      const ip = getClientIp(req);
       try {
         await logAction(
           'SYSTEM', 'Smart Board Gateway', 'system',
@@ -942,21 +905,24 @@ router.post('/boards/ws-ticket', boardHandshakeLimiter, async (req, res) => {
 });
 
 // POST /boards/auth/handshake — Public authentication handshake for Smart Board devices/kiosks
-router.post('/boards/auth/handshake', boardHandshakeLimiter, async (req, res) => {
+router.post('/boards/auth/handshake', validate(S['POST /boards/auth/handshake']), boardHandshakeLimiter, async (req, res) => {
   try {
     const { deviceId, boardApiKey, clientInfo, telemetry } = req.body;
     if (!deviceId || !boardApiKey) {
       return res.status(400).json({ error: 'Device ID and Board API Key are required for handshake.' });
     }
     const cleanDeviceId = deviceId.trim().toUpperCase();
-    const board = await M.SmartBoard.findOne({ deviceId: cleanDeviceId, boardApiKey: boardApiKey.trim() })
-      .populate('buildingId')
-      .populate('roomId');
+    let hQuery = M.SmartBoard.findOne({ deviceId: cleanDeviceId });
+    if (hQuery && typeof hQuery.select === 'function') hQuery = hQuery.select('+boardApiKey +boardApiKeyHash');
+    if (hQuery && typeof hQuery.populate === 'function') {
+      hQuery = hQuery.populate('buildingId').populate('roomId');
+    }
+    let board = await hQuery;
+    if (board && !verifyBoardApiKey(board, boardApiKey)) {
+      board = null;
+    }
 
-    let ip = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '127.0.0.1';
-    if (typeof ip === 'string' && ip.includes(',')) ip = ip.split(',')[0].trim();
-    if (typeof ip === 'string' && ip.startsWith('::ffff:')) ip = ip.replace('::ffff:', '');
-    if (ip === '::1') ip = '127.0.0.1';
+    const ip = getClientIp(req);
     const ipType = ip.includes(':') ? 'IPv6' : 'IPv4';
 
     if (!board) {
@@ -1053,7 +1019,7 @@ router.post('/boards/auth/handshake', boardHandshakeLimiter, async (req, res) =>
 });
 
 // GET /boards/:id/context — Real-time room and timetable slot context (requires board token)
-router.get('/boards/:id/context', async (req, res) => {
+router.get('/boards/:id/context', validate(S['GET /boards/:id/context']), async (req, res) => {
   try {
     // Require Authorization header with board token
     const authHeader = req.headers.authorization;
@@ -1097,9 +1063,27 @@ router.get('/boards/:id/context', async (req, res) => {
     // Only allow time spoofing in development
     const customTime = process.env.NODE_ENV === 'development' ? req.query.time : null;
 
-    // Resolve context using roomId from database (or token fallback)
-    const roomIdToResolve = currentBoard.roomId || decoded.roomId;
-    const context = await resolveRoomTimetableContext(roomIdToResolve, customTime);
+    if (!currentBoard.roomId) {
+      return res.json({
+        ok: true,
+        unlinked: true,
+        context: {
+          state: 'unassigned',
+          room: null,
+          linkedClass: null,
+          timingSet: null,
+          schedule: [],
+          period: null,
+          slot: null,
+          next: null,
+          session: null,
+          serverTime: new Date().toISOString()
+        }
+      });
+    }
+
+    // Resolve context using authoritative roomId from database
+    const context = await resolveRoomTimetableContext(currentBoard.roomId, customTime);
 
     // Remove coordinates from board payload (security)
     if (context?.room?.coordinates) {
@@ -1113,14 +1097,60 @@ router.get('/boards/:id/context', async (req, res) => {
 });
 
 // GET /boards/pairing-code — Get 6-digit pairing code for an unlinked board (Checklist S10 & A6)
-router.get('/boards/pairing-code', boardHandshakeLimiter, async (req, res) => {
+// GET /boards/pairing-code — Require staff auth, board JWT, or matching x-board-key (L7)
+router.get('/boards/pairing-code', validate(S['GET /boards/pairing-code']), boardHandshakeLimiter, asyncHandler(async (req, res, next) => {
   try {
     const deviceId = (req.query.device || req.query.deviceId || '').trim().toUpperCase();
     if (!deviceId) {
       return res.status(400).json({ error: 'Device ID is required.' });
     }
 
-    let board = await M.SmartBoard.findOne({ deviceId });
+    const authHeader = req.headers.authorization || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const headerBoardKey = String(req.headers['x-board-key'] || '').trim();
+
+    if (!bearerToken && !headerBoardKey && !req.user) {
+      return res.status(401).json({ error: 'Authentication required to fetch board pairing status.' });
+    }
+
+    let isAuthorizedCaller = false;
+    if (req.user && req.user.role !== 'student') {
+      isAuthorizedCaller = true;
+    }
+
+    if (!isAuthorizedCaller && bearerToken) {
+      // 1) Try board token
+      try {
+        const bDec = jwt.verify(bearerToken, cfg.BOARD_JWT_SECRET, { algorithms: ['HS256'] });
+        if (bDec && bDec.aud === 'board' && String(bDec.deviceId || '').toUpperCase() === deviceId) {
+          isAuthorizedCaller = true;
+        }
+      } catch (_) {}
+
+      // 2) Try authenticated staff user JWT
+      if (!isAuthorizedCaller) {
+        try {
+          const uDec = jwt.verify(bearerToken, cfg.JWT_SECRET, { algorithms: ['HS256'] });
+          if (uDec && uDec.sessionId && uDec.role !== 'student') {
+            const sess = M.LoginSession ? await M.LoginSession.findOne({ sessionId: uDec.sessionId, isActive: { $ne: false } }).select('_id').lean() : { _id: true };
+            if (sess) isAuthorizedCaller = true;
+          }
+        } catch (_) {}
+      }
+    }
+
+    const pQuery = M.SmartBoard.findOne({ deviceId });
+    if (pQuery && typeof pQuery.select === 'function') pQuery.select('+boardApiKey +boardApiKeyHash');
+    let board = await pQuery;
+
+    if (!isAuthorizedCaller && headerBoardKey && board && verifyBoardApiKey(board, headerBoardKey)) {
+      isAuthorizedCaller = true;
+    }
+
+    if (!isAuthorizedCaller) {
+      return res.status(401).json({ error: 'Unauthorized: Valid board key, board token, or staff session required.' });
+    }
+
     if (!board) {
       return res.status(404).json({ error: 'Smart board not registered. Please register the board from the management portal first.' });
     }
@@ -1167,9 +1197,12 @@ router.get('/boards/pairing-code', boardHandshakeLimiter, async (req, res) => {
       expiresAt
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to generate pairing code: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // ══════════════════════════════════════════════════════
 //  ALL ROUTES BELOW REQUIRE USER AUTHENTICATION
@@ -1180,62 +1213,127 @@ router.use(authMiddleware);
 
 // ── Master data endpoint (departments, classes, subjects, teachers, rooms) ──
 
-router.get('/master-data', requireManager, async (req, res) => {
+// In-memory cache for static master-data catalog (60s TTL, auto-invalidated on mutations)
+let _ttMasterDataCache = null;
+let _ttMasterDataCacheTime = 0;
+const TT_MASTER_DATA_TTL_MS = 60 * 1000;
+
+function invalidateTimetableMasterCache() {
+  _ttMasterDataCache = null;
+  _ttMasterDataCacheTime = 0;
+}
+
+router.get('/master-data', authMiddleware, validate(S['GET /master-data']), asyncHandler(async (req, res, next) => {
   try {
-    const [departments, classes, subjects, teachers, rooms, studentCounts, currentYear] = await Promise.all([
-      M.Department.find().sort({ name: 1 }).lean(),
-      M.Class.find().sort({ name: 1 }).lean(),
-      M.Subject.find().sort({ name: 1 }).lean(),
-      M.Teacher.find().select('-password').sort({ fullName: 1 }).lean(),
-      M.Room.find({ status: { $ne: 'Inactive' } }).populate('buildingId').sort({ hallNo: 1, name: 1 }).lean(),
-      M.Student.aggregate([
-        { $match: { classId: { $ne: null } } },
-        { $group: { _id: '$classId', count: { $sum: 1 } } }
-      ]),
-      M.Year.findOne({ isCurrent: true }).lean()
-    ]);
-    const countMap = new Map(studentCounts.map(c => [String(c._id), c.count]));
-    const classesWithCount = classes.map(c => ({
-      ...c,
-      studentCount: countMap.get(String(c._id)) || 0
-    }));
-    const enrichedRooms = rooms.map(r => ({
-      ...r,
-      name: r.hallNo ? (r.name && r.name !== r.hallNo ? `${r.hallNo} - ${r.name}` : r.hallNo) : r.name
-    }));
-    let regulations = currentYear?.regulations || [];
-    if (!regulations.length) {
-      const anyYearWithRegs = await M.Year.findOne({ 'regulations.0': { $exists: true } }).lean();
-      regulations = anyYearWithRegs?.regulations || [
-        { code: '2021', name: 'Regulation 2021', year: '2021', isDefault: false },
-        { code: '2025', name: 'Regulation 2025', year: '2025', isDefault: true }
-      ];
+    if (!req.user) {
+      return res.status(401).json({ error: 'Authentication required (Rule VIEW-1)' });
     }
-    res.json({ departments, classes: classesWithCount, subjects, teachers, rooms: enrichedRooms, regulations });
+    if (req.user.role === 'student' || req.user.kind === 'student') {
+      return res.status(403).json({ error: 'Students do not have timetable access (Rule VIEW-2)' });
+    }
+
+    const nowMs = Date.now();
+    let baseData = _ttMasterDataCache;
+    const isCacheFresh = baseData && (nowMs - _ttMasterDataCacheTime < TT_MASTER_DATA_TTL_MS);
+
+    if (!isCacheFresh) {
+      const [departments, classes, subjects, teachers, rooms, currentYear, timingSets, layoutPresets] = await Promise.all([
+        M.Department.find().sort({ name: 1 }).lean(),
+        M.Class.find({ status: { $ne: 'archived' } }).sort({ name: 1 }).lean(),
+        M.Subject.find().sort({ name: 1 }).lean(),
+        M.Teacher.find()
+          .select('_id name fullName username department deptId deptCode designation employeeNo email status trackId')
+          .sort({ fullName: 1 })
+          .lean(),
+        M.Room.find({ status: { $ne: 'Inactive' } })
+          .populate('buildingId', 'name code')
+          .sort({ hallNo: 1, name: 1 })
+          .lean(),
+        M.Year.findOne({ isCurrent: true }).lean(),
+        M.TimingSet.find().sort({ code: 1 }).lean(),
+        M.LayoutPreset.find({ active: { $ne: false } }).sort({ isDefault: -1, name: 1 }).lean()
+      ]);
+
+      const classesWithCount = classes.map(c => ({
+        ...c,
+        studentCount: c.strength || 60
+      }));
+
+      const enrichedRooms = rooms.map(r => ({
+        ...r,
+        name: r.hallNo ? (r.name && r.name !== r.hallNo ? `${r.hallNo} - ${r.name}` : r.hallNo) : r.name
+      }));
+
+      let regulations = currentYear?.regulations || [];
+      if (!regulations.length) {
+        const anyYearWithRegs = await M.Year.findOne({ 'regulations.0': { $exists: true } }).lean();
+        regulations = anyYearWithRegs?.regulations || [
+          { code: '2021', name: 'Regulation 2021', year: '2021', isDefault: false },
+          { code: '2025', name: 'Regulation 2025', year: '2025', isDefault: true }
+        ];
+      }
+
+      baseData = {
+        departments,
+        classesWithCount,
+        subjects,
+        teachers,
+        rooms: enrichedRooms,
+        regulations,
+        timingSets: timingSets || [],
+        layoutPresets: layoutPresets || []
+      };
+
+      _ttMasterDataCache = baseData;
+      _ttMasterDataCacheTime = nowMs;
+    }
+
+    // Role-based / department-based class filtering per user request
+    const filteredClasses = await ttAccess.filterProductionClassesForUser({
+      user: req.user,
+      classes: baseData.classesWithCount
+    });
+
+    res.json({
+      departments: baseData.departments,
+      classes: filteredClasses,
+      subjects: baseData.subjects,
+      teachers: baseData.teachers,
+      rooms: baseData.rooms,
+      regulations: baseData.regulations,
+      timingSets: baseData.timingSets,
+      layoutPresets: baseData.layoutPresets
+    });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to load master data: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ── Core timetable CRUD ──
 
-router.get('/', async (req, res) => {
+router.get('/', validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const filter = {};
     if (req.query.teacherId) filter.teacherId = sanitizeToString(req.query.teacherId);
     else if (req.user.role === 'teacher' && !canManage(req)) filter.teacherId = req.user._id;
     res.json(await M.Timetable.find(filter).sort({ day: 1, start: 1 }));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 const ALLOWED_TIMETABLE_FIELDS = [
   'classId', 'className', 'subjectId', 'subjectName', 'activityId', 'activityLabel', 'day', 'start', 'end'
 ];
 
-router.post('/', requireManager, async (req, res) => {
+router.post('/', validate(S['POST /']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     const safeData = {};
     for (const f of ALLOWED_TIMETABLE_FIELDS) {
@@ -1259,11 +1357,141 @@ router.post('/', requireManager, async (req, res) => {
     );
     res.status(201).json(slot);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.put('/:id', requireManager, async (req, res) => {
+async function getCallerDeptClassIds(req) {
+  const deptFilterOr = [];
+  if (req.user?.deptId) deptFilterOr.push({ deptId: req.user.deptId });
+  if (req.user?.deptCode) {
+    const uc = String(req.user.deptCode).trim().toUpperCase();
+    deptFilterOr.push({ departmentCode: uc }, { deptCode: uc });
+  }
+  if (!deptFilterOr.length) return [];
+  const classes = await M.Class.find({ $or: deptFilterOr }).select('_id').lean();
+  return (classes || []).map(c => c._id);
+}
+
+function isInstPrivilegedReader(req) {
+  return Boolean(
+    req.user &&
+    (isSudoAdmin(req.user) || isSudo(req) || req.user.isPrincipal === true || req.user.role === 'principal' || hasInstitutionReach(req.user))
+  );
+}
+
+// ── Saturday Planner Endpoints (placed before /:id wildcard route; F3) ──
+
+function authorizeSaturdayPlannerEdit(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Authentication required' });
+  if (isSudo(req) || isSudoAdmin(req.user) || req.user.isPrincipal === true || req.user.role === 'principal') {
+    return next();
+  }
+  return requirePage('manage', 'edit', { tab: 'calendar' })(req, res, next);
+}
+
+router.get('/saturday-planner', authMiddleware, validate(S['GET /saturday-planner']), asyncHandler(async (req, res, next) => {
+  try {
+    const settings = await getSettings(['academic']);
+    const academic = settings?.academic || {};
+    const mode = academic.saturdaySubMode || academic.saturdayMode || 'rotation';
+    const dates = academic.saturdayPlanner || {};
+
+    let workingSaturdays = [];
+    if (M.CalendarDay && typeof M.CalendarDay.find === 'function') {
+      try {
+        const calDocs = await M.CalendarDay.find({}).sort({ date: 1 }).lean();
+        workingSaturdays = (calDocs || []).filter(d => {
+          const dObj = new Date(d.date);
+          if (dObj.getUTCDay() !== 6) return false;
+          const isOff = d.details?.some(det => ['leave', 'holiday', 'vacation'].includes(det.dayType));
+          return !isOff;
+        }).map(d => new Date(d.date).toISOString().slice(0, 10));
+      } catch (_) {}
+    }
+
+    const { resolveSaturdayWeekday } = require('../utils/timetableResolver');
+    const schedule = [];
+    for (const dateStr of workingSaturdays) {
+      const followedWeekday = await resolveSaturdayWeekday(dateStr, null, {
+        mode,
+        dateWeekdayMap: dates,
+        workingSaturdays
+      });
+      schedule.push({
+        date: dateStr,
+        followedWeekday,
+        isOverridden: Boolean(dates[dateStr])
+      });
+    }
+
+    res.json({
+      ok: true,
+      data: {
+        mode,
+        schedule,
+        overrides: dates
+      }
+    });
+  } catch (err) {
+    if (typeof next === 'function') return next(err);
+    return res.status(500).json({ error: 'Failed to retrieve Saturday planner' });
+  }
+}));
+
+router.put('/saturday-planner', authMiddleware, authorizeSaturdayPlannerEdit, validate(S['PUT /saturday-planner']), asyncHandler(async (req, res, next) => {
+  try {
+    const { invalidateSettingsCache } = require('../utils/settingsCache');
+    const settings = await getSettings(['academic']);
+    const currentAcademic = settings?.academic || {};
+
+    const updatedPlanner = { ...(currentAcademic.saturdayPlanner || {}), ...(req.body.dates || {}) };
+    const updatedSubMode = req.body.mode || currentAcademic.saturdaySubMode || 'rotation';
+
+    if (M.Settings) {
+      await M.Settings.findOneAndUpdate(
+        { key: 'academic' },
+        {
+          $set: {
+            'value.saturdayPlanner': updatedPlanner,
+            'value.saturdaySubMode': updatedSubMode,
+            updatedAt: new Date()
+          }
+        },
+        { upsert: true }
+      );
+      invalidateSettingsCache('academic');
+    }
+
+    await logAction({
+      user: req.user,
+      userId: req.user?._id,
+      trackId: req.user?.trackId,
+      action: 'saturday_planner_updated',
+      req,
+      category: 'academic',
+      details: `Updated Saturday planner (${Object.keys(req.body.dates || {}).length} date(s), mode: ${updatedSubMode})`,
+      metadata: { mode: updatedSubMode, datesUpdated: Object.keys(req.body.dates || {}).length }
+    }).catch(() => {});
+
+    res.json({
+      ok: true,
+      message: 'Saturday planner successfully updated',
+      data: {
+        mode: updatedSubMode,
+        overrides: updatedPlanner
+      }
+    });
+  } catch (err) {
+    if (typeof next === 'function') return next(err);
+    return res.status(500).json({ error: 'Failed to update Saturday planner' });
+  }
+}));
+
+router.put('/:id', validate(S['PUT /:id']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     const safeData = {};
     for (const f of ALLOWED_TIMETABLE_FIELDS) {
@@ -1281,11 +1509,14 @@ router.put('/:id', requireManager, async (req, res) => {
     );
     res.json(slot);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.delete('/:id', requireManager, async (req, res) => {
+router.delete('/:id', validate(S['DELETE /:id']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     const before = await M.Timetable.findById(req.params.id).lean();
     if (!before) return res.status(404).json({ error: 'Timetable slot not found' });
@@ -1306,25 +1537,31 @@ router.delete('/:id', requireManager, async (req, res) => {
     );
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ── Slot source aggregator (unified multi-class source for env-aware views) ──
 
-router.get('/slot-source', requireDevAccess, async (req, res) => {
+router.get('/slot-source', validate(S['GET /slot-source']), requireDevAccess, asyncHandler(async (req, res, next) => {
   try {
     const env = sanitizeToString(req.query.env || 'production').toLowerCase();
     const deptId = req.query.deptId ? sanitizeToObjectId(req.query.deptId) : null;
     const classId = req.query.classId ? sanitizeToObjectId(req.query.classId) : null;
 
-    const slots = await getSlotSource(env, classId, deptId);
+    const slots = await getSlotSource(env, classId, deptId, req);
     res.json({ ok: true, env, count: slots.length, data: slots });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // ── External combined slots resolver ──
 
@@ -1346,19 +1583,25 @@ async function mergeExternalCombinedSlots(classId, className, baseSlotsObj, env 
       });
     };
 
-    const otherTemplates = await M.SemesterTemplate.find({
-      classId: { $ne: classId },
-      status: { $in: targetStatuses },
-      'grid.combinedWith': { $exists: true, $ne: [] }
-    }).populate('classId', 'name').lean();
+    const isTplQueryable = (mongoose.connection && mongoose.connection.readyState === 1) || (M.SemesterTemplate && M.SemesterTemplate.find !== mongoose.Model.find);
+    const otherTemplates = isTplQueryable && typeof M.SemesterTemplate?.find === 'function'
+      ? await M.SemesterTemplate.find({
+          classId: { $ne: classId },
+          status: { $in: targetStatuses },
+          'grid.combinedWith': { $exists: true, $ne: [] }
+        }).populate('classId', 'name').lean()
+      : [];
 
     otherTemplates.forEach(t => {
       addFrom(t.classId?._id || t.classId, t.classId?.name || t.className || 'Primary Class', t.grid || []);
     });
 
-    const otherSectionTTs = await M.SectionTimetable.find({
-      classId: { $ne: classId }
-    }).populate('classId', 'name').lean();
+    const isSecQueryable = (mongoose.connection && mongoose.connection.readyState === 1) || (M.SectionTimetable && M.SectionTimetable.find !== mongoose.Model.find);
+    const otherSectionTTs = isSecQueryable && typeof M.SectionTimetable?.find === 'function'
+      ? await M.SectionTimetable.find({
+          classId: { $ne: classId }
+        }).populate('classId', 'name').lean()
+      : [];
 
     otherSectionTTs.forEach(st => {
       addFrom(st.classId?._id || st.classId, st.className || st.classId?.name || 'Primary Class', st.slots || {});
@@ -1371,55 +1614,38 @@ async function mergeExternalCombinedSlots(classId, className, baseSlotsObj, env 
 
 // ── Section timetable (production & development view) ──
 
-router.get('/section/:classId', requireDevAccess, async (req, res) => {
+router.get('/section/:classId', authMiddleware, validate(S['GET /section/:classId']), requireDevAccess, asyncHandler(async (req, res, next) => {
   try {
     const classId = sanitizeToObjectId(req.params.classId);
     if (!classId) return res.status(400).json({ error: 'Invalid classId' });
     const env = sanitizeToString(req.query.env || 'production').toLowerCase();
 
-    if (env === 'development') {
-      const academicYears = await getActiveAcademicYears();
-      const devTemplate = await getActiveDevTemplate(classId, academicYears);
-
-      if (devTemplate) {
-        const cls = await M.Class.findById(classId).lean();
-        const className = devTemplate.className || cls?.name || '';
-        const baseSlots = gridToSlotsObj(devTemplate.grid || [], className);
-        const mergedSlots = await mergeExternalCombinedSlots(classId, className, baseSlots, 'development');
-        return res.json({
-          ok: true,
-          classId,
-          className,
-          deptId: cls?.deptId || null,
-          deptName: cls?.deptName || '',
-          slots: mergedSlots,
-          _source: 'development',
-          _templateId: devTemplate._id,
-          _templateStatus: devTemplate.status,
-          _templateUpdatedAt: devTemplate.updatedAt,
+    // Development reads are answered by the workspace route first (see timetableWorkspace.routes.js);
+    // anything that reaches here is answered from Production, never from a template (task 1.2).
+    // Production mode authorization (Rules: VIEW-1, VIEW-2, VIEW-3, VIEW-5, VIEW-6)
+    if (env !== 'development') {
+      const cls = await M.Class.findById(classId).lean();
+      const accessCheck = await ttAccess.canViewProductionClass({
+        user: req.user,
+        classId,
+        classDoc: cls
+      });
+      if (!accessCheck.allowed) {
+        return res.status(accessCheck.status || 403).json({
+          error: accessCheck.reason || 'Access denied',
+          code: accessCheck.code
         });
       }
-
-      // No dev template — return production fallback with _source: 'production'
-      const prod = await M.SectionTimetable.findOne({ classId }).lean();
-      const cls = await M.Class.findById(classId).lean();
-      const className = prod?.className || cls?.name || '';
-      const mergedSlots = await mergeExternalCombinedSlots(classId, className, prod?.slots || {}, 'development');
+      const section = await M.SectionTimetable.findOne({ classId }).lean();
+      const className = section?.className || cls?.name || '';
+      const mergedSlots = await mergeExternalCombinedSlots(classId, className, section?.slots || {}, 'production');
       return res.json({
-        ok: true,
-        classId,
+        ...(section || { classId }),
         className,
-        deptId: prod?.deptId || cls?.deptId || null,
-        deptName: prod?.deptName || cls?.deptName || '',
-        slots: mergedSlots,
-        _source: 'production',
-        _templateId: null,
-        _templateStatus: null,
-        _templateUpdatedAt: null,
+        slots: mergedSlots
       });
     }
 
-    // Production mode
     const section = await M.SectionTimetable.findOne({ classId }).lean();
     const cls = await M.Class.findById(classId).lean();
     const className = section?.className || cls?.name || '';
@@ -1430,393 +1656,279 @@ router.get('/section/:classId', requireDevAccess, async (req, res) => {
       slots: mergedSlots
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.put('/section/:classId/slot', requireManager, async (req, res) => {
+// GET /section/:classId/substitution-overlay - Substitution overlay marking week slots that need a substitute or have one (FEAT-19)
+router.get('/section/:classId/substitution-overlay', authMiddleware, validate(S['GET /section/:classId/substitution-overlay']), requireDevAccess, asyncHandler(async (req, res, next) => {
   try {
-    if (process.env.TIMETABLE_PRODUCTION_READ_ONLY === 'true') {
-      return res.status(403).json({ error: 'Production is view-only. Updates must be submitted via Workspace Commits.' });
+    const classIdParam = req.params.classId;
+    const classQueries = [{ classTrackId: String(classIdParam) }];
+    if (mongoose.isValidObjectId(classIdParam)) {
+      classQueries.unshift({ _id: new mongoose.Types.ObjectId(classIdParam) });
     }
-    // Gate check: exempt Admins and HODs (since they are approvers)
-    const isExempt = isSudoAdmin(req.user) || req.user.isHod === true;
-    if (!isExempt) {
-      const modelsSetting = await M.Settings.findOne({ key: 'models' }).lean();
-      const requireApproval = modelsSetting?.value?.requireHodApproval !== false;
-      if (requireApproval) {
-        return res.status(403).json({
-          error: 'Direct live publishing is disabled. Timetable changes must be submitted for HOD approval.'
-        });
+    const cls = await M.Class.findOne({ $or: classQueries }).lean();
+    if (!cls) return res.status(404).json({ error: 'Class not found' });
+    const targetClassId = cls._id;
+
+    // Production mode authorization (Rules: VIEW-1, VIEW-2, VIEW-3, VIEW-5, VIEW-6)
+    const accessCheck = await ttAccess.canViewProductionClass({
+      user: req.user,
+      classId: targetClassId,
+      classDoc: cls
+    });
+    if (!accessCheck.allowed) {
+      return res.status(accessCheck.status || 403).json({
+        error: accessCheck.reason || 'Access denied',
+        code: accessCheck.code
+      });
+    }
+
+    const todayDateStr = await todayInInstitutionTz();
+    let fromStr = sanitizeToString(req.query.from);
+    let toStr = sanitizeToString(req.query.to);
+
+    // Default to current week (Monday to Saturday) if omitted
+    if (!fromStr || !toStr || !/^\d{4}-\d{2}-\d{2}$/.test(fromStr) || !/^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
+      const d = new Date(todayDateStr + 'T00:00:00.000Z');
+      const day = d.getUTCDay(); // 0 is Sun
+      const diffToMon = day === 0 ? -6 : 1 - day;
+      const mon = new Date(d);
+      mon.setUTCDate(d.getUTCDate() + diffToMon);
+      const sat = new Date(mon);
+      sat.setUTCDate(mon.getUTCDate() + 5);
+
+      fromStr = mon.toISOString().slice(0, 10);
+      toStr = sat.toISOString().slice(0, 10);
+    }
+
+    const startOfDay = new Date(fromStr + 'T00:00:00.000Z');
+    const endOfDay = new Date(toStr + 'T23:59:59.999Z');
+
+    // Fetch approved teacher leaves, substitutions, overrides in the date range
+    const [leaves, subRequests, overrides] = await Promise.all([
+      M.TeacherLeaveRequest.find({
+        status: 'Approved',
+        $or: [
+          { dates: { $gte: fromStr, $lte: toStr } },
+          { fromDate: { $lte: toStr }, toDate: { $gte: fromStr } }
+        ]
+      }).lean(),
+      M.SubstitutionRequest.find({
+        date: { $gte: startOfDay, $lte: endOfDay },
+        status: { $in: ['approved', 'pending'] }
+      }).lean(),
+      M.Override.find({
+        type: 'substitute',
+        status: { $nin: ['cancelled', 'released'] },
+        date: { $gte: startOfDay, $lte: endOfDay }
+      }).lean()
+    ]);
+
+    // Fast map of leaves: teacherId -> list of covered dates, and teacherName -> covered dates
+    const leavesByTeacher = new Map();
+    const leaveSubsMap = new Map(); // key: `${date}_${classId}_${periodNumber}` -> sub
+
+    (leaves || []).forEach(l => {
+      const datesCovered = new Set();
+      if (Array.isArray(l.dates)) l.dates.forEach(d => datesCovered.add(d));
+      if (l.fromDate && l.toDate) {
+        let cur = new Date(l.fromDate + 'T00:00:00.000Z');
+        const end = new Date(l.toDate + 'T00:00:00.000Z');
+        while (cur <= end) {
+          datesCovered.add(cur.toISOString().slice(0, 10));
+          cur.setUTCDate(cur.getUTCDate() + 1);
+        }
       }
-    }
 
-    const classId = sanitizeToObjectId(req.params.classId);
-    if (!classId) return res.status(400).json({ error: 'Invalid classId' });
-    const { slotKey, payload } = req.body;
-    if (!slotKey) return res.status(400).json({ error: 'slotKey is required' });
+      if (l.teacherId) leavesByTeacher.set(String(l.teacherId), { dates: datesCovered, leave: l });
+      if (l.teacherName) leavesByTeacher.set(l.teacherName.toLowerCase().trim(), { dates: datesCovered, leave: l });
 
-    const cls = await M.Class.findById(classId).lean();
-    const update = payload
-      ? { $set: { [`slots.${slotKey}`]: payload }, updatedBy: req.user.name }
-      : { $unset: { [`slots.${slotKey}`]: '' }, updatedBy: req.user.name };
-    if (cls) update.$setOnInsert = { className: cls.name, deptId: cls.deptId, deptName: cls.deptName };
-
-    const result = await M.SectionTimetable.findOneAndUpdate({ classId }, update, { upsert: true, returnDocument: 'after' });
-    invalidateProductionCache();
-
-    // Snapshot in Version History for audit transparency
-    const lastProd = await M.TimetableVersion.findOne({ classId, type: 'production' }).sort({ version: -1 }).lean();
-    const nextVer = (lastProd?.version || 0) + 1;
-    const slotsArr = Object.values(result?.slots || {});
-    await M.TimetableVersion.create({
-      classId,
-      className: cls?.name || 'General',
-      type: 'production',
-      version: nextVer,
-      versionName: `Production v${nextVer}`,
-      label: `Production v${nextVer} (Slot Update)`,
-      changeSummary: `Direct slot update (${slotKey}) via API`,
-      snapshot: { classId, className: cls?.name || 'General', slots: slotsArr },
-      status: 'published',
-      publishedBy: req.user.name,
-      publishedAt: new Date()
+      (l.substitutions || []).forEach(sub => {
+        if (sub.status === 'cancelled' || sub.status === 'released') return;
+        const key = `${sub.date}_${sub.classId || targetClassId}_${sub.periodNumber}`;
+        leaveSubsMap.set(key, {
+          substituteTeacher: sub.substituteTeacherName,
+          substituteTeacherId: sub.substituteTeacherId,
+          originalTeacher: l.teacherName,
+          originalTeacherId: l.teacherId,
+          status: sub.status || 'approved',
+          reason: l.reason
+        });
+      });
     });
 
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Section Slot Updated', `${slotKey} for ${cls?.name || classId}`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'field-edit' }
-    );
-    res.json(result);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-router.put('/section/:classId', requireManager, async (req, res) => {
-  try {
-    if (process.env.TIMETABLE_PRODUCTION_READ_ONLY === 'true') {
-      return res.status(403).json({ error: 'Production is view-only. Updates must be submitted via Workspace Commits.' });
-    }
-    // Gate check: exempt Admins and HODs (since they are approvers)
-    const isExempt = isSudoAdmin(req.user) || req.user.isHod === true;
-    if (!isExempt) {
-      const modelsSetting = await M.Settings.findOne({ key: 'models' }).lean();
-      const requireApproval = modelsSetting?.value?.requireHodApproval !== false;
-      if (requireApproval) {
-        return res.status(403).json({
-          error: 'Direct live publishing is disabled. Timetable changes must be submitted for HOD approval.'
+    // Sub requests map
+    const subRequestMap = new Map();
+    (subRequests || []).forEach(sr => {
+      const dStr = sr.date ? new Date(sr.date).toISOString().slice(0, 10) : '';
+      (sr.assignedSubstitutes || []).forEach(as => {
+        const key = `${dStr}_${as.classId || sr.classId || targetClassId}_${as.period || sr.period}`;
+        subRequestMap.set(key, {
+          substituteTeacher: as.substituteName || as.teacherName,
+          substituteTeacherId: as.teacherId,
+          status: sr.status || 'approved'
         });
-      }
-    }
-
-    const classId = sanitizeToObjectId(req.params.classId);
-    if (!classId) return res.status(400).json({ error: 'Invalid classId' });
-    if (!req.body || typeof req.body.slots !== 'object') {
-      return res.status(400).json({ error: 'slots object is required' });
-    }
-    const cls = await M.Class.findById(classId).lean();
-    const update = { slots: req.body.slots, updatedBy: req.user.name };
-    if (cls) update.$setOnInsert = { className: cls.name, deptId: cls.deptId, deptName: cls.deptName };
-
-    const result = await M.SectionTimetable.findOneAndUpdate({ classId }, update, { upsert: true, returnDocument: 'after' });
-    invalidateProductionCache();
-
-    // Snapshot in Version History for audit transparency
-    const lastProd = await M.TimetableVersion.findOne({ classId, type: 'production' }).sort({ version: -1 }).lean();
-    const nextVer = (lastProd?.version || 0) + 1;
-    const slotsArr = Object.values(result?.slots || {});
-    await M.TimetableVersion.create({
-      classId,
-      className: cls?.name || 'General',
-      type: 'production',
-      version: nextVer,
-      versionName: `Production v${nextVer}`,
-      label: `Production v${nextVer} (Bulk Update)`,
-      changeSummary: `Direct section bulk update via API (${slotsArr.length} slots)`,
-      snapshot: { classId, className: cls?.name || 'General', slots: slotsArr },
-      status: 'published',
-      publishedBy: req.user.name,
-      publishedAt: new Date()
+      });
     });
 
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Section Timetable Updated', `Bulk update for ${cls?.name || classId}`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'field-edit' }
-    );
-    res.json(result);
+    // Override map
+    const overrideSubMap = new Map();
+    (overrides || []).forEach(ov => {
+      const dStr = ov.date ? new Date(ov.date).toISOString().slice(0, 10) : '';
+      const key = `${dStr}_${ov.classId}_${ov.period}`;
+      const newSlot = readOverrideSlot(ov.newSlot);
+      overrideSubMap.set(key, {
+        substituteTeacher: newSlot.teacher,
+        substituteTeacherId: newSlot.teacherId,
+        status: 'approved',
+        reason: ov.reason
+      });
+    });
+
+    // Generate dates in range
+    const datesList = [];
+    let curDate = new Date(fromStr + 'T00:00:00.000Z');
+    const endDate = new Date(toStr + 'T00:00:00.000Z');
+    while (curDate <= endDate) {
+      datesList.push(curDate.toISOString().slice(0, 10));
+      curDate.setUTCDate(curDate.getUTCDate() + 1);
+    }
+
+    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const overlaySlots = [];
+
+    // For each date, resolve timetable through the date-aware resolver (PUB-15, PUB-16)
+    for (const dStr of datesList) {
+      const dObj = new Date(dStr + 'T00:00:00.000Z');
+      const dayName = dayNames[dObj.getUTCDay()];
+      if (dayName === 'Sunday') continue;
+
+      const resolved = await getTimetable(targetClassId, dStr);
+      const rawSlots = resolved?.slots || {};
+
+      Object.values(rawSlots).forEach(slot => {
+        if (!slot) return;
+        const slotDay = String(slot.day || '');
+        if (slotDay !== dayName && slotDay !== dayName.slice(0, 3)) return;
+
+        const pNum = Number(slot.period);
+        if (!pNum) return;
+
+        const slotKey = `${dStr}_${targetClassId}_${pNum}`;
+        const activeSub = leaveSubsMap.get(slotKey) || subRequestMap.get(slotKey) || overrideSubMap.get(slotKey);
+
+        const scheduledTeacher = slot.teacher || slot.teacherName || '';
+        const scheduledTeacherId = slot.teacherId ? String(slot.teacherId) : null;
+
+        // Check if teacher is on leave for this date
+        let teacherOnLeave = false;
+        let leaveReason = '';
+        if (scheduledTeacherId && leavesByTeacher.has(scheduledTeacherId)) {
+          const lInfo = leavesByTeacher.get(scheduledTeacherId);
+          if (lInfo.dates.has(dStr)) {
+            teacherOnLeave = true;
+            leaveReason = lInfo.leave?.reason || '';
+          }
+        }
+        if (!teacherOnLeave && scheduledTeacher && leavesByTeacher.has(scheduledTeacher.toLowerCase().trim())) {
+          const lInfo = leavesByTeacher.get(scheduledTeacher.toLowerCase().trim());
+          if (lInfo.dates.has(dStr)) {
+            teacherOnLeave = true;
+            leaveReason = lInfo.leave?.reason || '';
+          }
+        }
+
+        let status = 'normal';
+        let substituteTeacher = null;
+        let substituteTeacherId = null;
+
+        if (activeSub) {
+          status = 'has_substitute';
+          substituteTeacher = activeSub.substituteTeacher;
+          substituteTeacherId = activeSub.substituteTeacherId;
+        } else if (teacherOnLeave) {
+          status = 'needs_substitute';
+        }
+
+        overlaySlots.push({
+          date: dStr,
+          day: dayName,
+          periodNumber: pNum,
+          span: slot.span || 1,
+          subject: slot.subject || slot.subjectName || '',
+          room: slot.room || '',
+          scheduledTeacher,
+          scheduledTeacherId,
+          substituteTeacher,
+          substituteTeacherId,
+          originalTeacher: scheduledTeacher,
+          status,
+          leaveReason: status === 'needs_substitute' ? leaveReason : ''
+        });
+      });
+    }
+
+    return res.json({
+      ok: true,
+      data: {
+        classId: targetClassId,
+        className: cls.name,
+        from: fromStr,
+        to: toStr,
+        slots: overlaySlots
+      }
+    });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
+
+router.put('/section/:classId/slot', validate(S['PUT /section/:classId/slot']), requireManager, asyncHandler(async (req, res) => {
+  // Retired in Phase 11 Task 11.5 per Rules ENV-2, ENV-5
+  return res.status(410).json({
+    error: 'Direct production slot writes via /section/:classId/slot are retired; all changes must go through Development and the Deploy pipeline or force-edit (Rules ENV-2, ENV-5)'
+  });
+}));
+
+router.put('/section/:classId', validate(S['PUT /section/:classId']), requireManager, asyncHandler(async (req, res) => {
+  // Retired in Phase 11 Task 11.5 per Rules ENV-2, ENV-5
+  return res.status(410).json({
+    error: 'Direct production writes via /section/:classId are retired; all changes must go through Development and the Deploy pipeline or force-edit (Rules ENV-2, ENV-5)'
+  });
+}));
 
 
 // ── Conflict detection & auto-generation ──
 
-router.post('/check-conflicts', requireManager, requireDevAccess, async (req, res) => {
+router.post('/check-conflicts', validate(S['POST /check-conflicts']), requireManager, requireDevAccess, asyncHandler(async (req, res, next) => {
   try {
     const { slots, ignoreId, classId, env } = req.body;
     const resolvedEnv = sanitizeToString(env || req.query.env || 'development').toLowerCase();
     const conflicts = await detectConflicts(slots || [], classId, ignoreId, resolvedEnv);
     res.json({ conflicts, valid: conflicts.length === 0 });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // ══════════════════════════════════════════════════════
 //  AUTOGEN VERIFICATION GATE & TEACHER AVAILABILITY
 // ══════════════════════════════════════════════════════
 
-// POST /auto-gen/check — Inspect class curriculum subject set and validation warnings before gate confirmation
-router.post('/auto-gen/check', requireManager, async (req, res) => {
-  try {
-    const { classId, draftId } = req.body;
-    if (!classId) return res.status(400).json({ error: 'classId is required' });
-
-    let classDoc = null;
-    if (mongoose.isValidObjectId(classId)) {
-      classDoc = await M.Class.findById(classId).lean();
-    }
-    if (!classDoc) {
-      classDoc = await M.Class.findOne({ name: classId }).lean();
-    }
-    if (!classDoc) return res.status(404).json({ error: 'Class not found' });
-
-    const targetClassId = classDoc._id;
-    let set = await M.ClassSubjectSet.findOne({ classId: targetClassId }).lean();
-    let items = set ? (set.items || []) : [];
-
-    if (!set || !items.length) {
-      // Fallback: build from existing Assignment records
-      const asgns = await M.Assignment.find({ classId: String(targetClassId) }).lean();
-      if (asgns.length) {
-        items = asgns.map(a => ({
-          subjectId: a.subjectId && mongoose.isValidObjectId(a.subjectId) ? a.subjectId : null,
-          subjectCode: a.subjectCode || a.subjectName || 'Subject',
-          subjectName: a.subjectName || 'Subject',
-          teacherId: a.teacherId && mongoose.isValidObjectId(a.teacherId) ? a.teacherId : null,
-          teacherName: a.teacherName || '',
-          roomId: a.roomId || null,
-          hallNo: a.hallNo || '',
-          periodsPerWeek: Number(a.periodsPerWeek || 4),
-          isLab: Boolean(a.isLab || (a.subjectName || '').toLowerCase().includes('lab'))
-        }));
-      }
-    }
-
-    const rowsHash = set?.rowsHash || computeRowsHash(items);
-
-    // Curriculum validation checks & warnings
-    const warnings = [];
-    let totalPeriods = 0;
-    items.forEach(it => {
-      const sName = it.subjectName || it.subjectCode || 'Subject';
-      totalPeriods += Number(it.periodsPerWeek || 4);
-      if (it.isLab && (!it.roomId && !it.hallNo)) {
-        warnings.push(`Warning: Lab subject '${sName}' has no lab room assigned.`);
-      }
-      if (!it.teacherId && !it.teacherName) {
-        warnings.push(`Warning: Subject '${sName}' has no teacher allocated.`);
-      }
-    });
-
-    const maxWeeklySlots = 35; // Standard 5 days * 7 periods
-    if (totalPeriods > maxWeeklySlots) {
-      warnings.push(`Warning: Total periods per week (${totalPeriods}) exceeds teaching slots available (${maxWeeklySlots}).`);
-    }
-
-    // Check if already confirmed for this draft & hash
-    let confirmed = false;
-    if (draftId) {
-      const existingConf = await M.SubjectSetConfirmation.findOne({
-        draftId,
-        classId: targetClassId,
-        rowsHash,
-        expiresAt: { $gt: new Date() }
-      }).lean();
-      confirmed = Boolean(existingConf);
-    }
-
-    res.json({
-      ok: true,
-      data: {
-        classId: targetClassId,
-        className: classDoc.name,
-        rowsHash,
-        confirmed,
-        createdBy: set?.createdBy || { name: 'Curriculum Coordinator', trackId: '' },
-        updatedAt: set?.updatedAt || classDoc.updatedAt,
-        version: set?.version || 1,
-        items,
-        totalPeriods,
-        warnings
-      }
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /auto-gen/confirm — Record SubjectSetConfirmation gate clearance token
-router.post('/auto-gen/confirm', requireManager, async (req, res) => {
-  try {
-    const { draftId, classId, rowsHash } = req.body;
-    if (!draftId || !classId || !rowsHash) {
-      return res.status(400).json({ error: 'draftId, classId, and rowsHash are required' });
-    }
-
-    let classDoc = null;
-    if (mongoose.isValidObjectId(classId)) {
-      classDoc = await M.Class.findById(classId).lean();
-    }
-    const targetClassId = classDoc ? classDoc._id : classId;
-
-    let set = await M.ClassSubjectSet.findOne({ classId: targetClassId }).lean();
-    let expectedHash = set?.rowsHash;
-    if (!expectedHash) {
-      const asgns = await M.Assignment.find({ classId: String(targetClassId) }).lean();
-      expectedHash = computeRowsHash(asgns);
-    }
-
-    if (expectedHash && expectedHash !== rowsHash) {
-      return res.status(409).json({
-        error: 'HASH_MISMATCH',
-        message: 'Curriculum allocations were modified. Please review and confirm the new Subject Set.',
-        expectedHash,
-        providedHash: rowsHash
-      });
-    }
-
-    const confirmation = await M.SubjectSetConfirmation.findOneAndUpdate(
-      { draftId, classId: targetClassId, rowsHash },
-      {
-        draftId,
-        classId: targetClassId,
-        rowsHash,
-        confirmedBy: req.user._id,
-        confirmedByName: req.user.name || '',
-        confirmedAt: new Date(),
-        expiresAt: new Date(Date.now() + 30 * 86400000)
-      },
-      { upsert: true, returnDocument: 'after' }
-    );
-
-    await logAction(
-      req.user.trackId || req.user._id, req.user.name, req.user.role,
-      'Subject Set Confirmed',
-      `Hash ${rowsHash.slice(0, 8)} confirmed for class ${classDoc?.name || targetClassId}`,
-      'data', 'info', req.ip
-    );
-
-    res.json({
-      ok: true,
-      message: 'Subject Set confirmed for AutoGen',
-      data: confirmation
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /auto-gen/request-changes — Route structured grievance/notification to Subject Set author or HoD
-router.post('/auto-gen/request-changes', requireManager, async (req, res) => {
-  try {
-    const { draftId, classId, requestedChanges, note } = req.body;
-    if (!classId) return res.status(400).json({ error: 'classId is required' });
-
-    let classDoc = null;
-    if (mongoose.isValidObjectId(classId)) {
-      classDoc = await M.Class.findById(classId).lean();
-    }
-    if (!classDoc) {
-      classDoc = await M.Class.findOne({ name: classId }).lean();
-    }
-    if (!classDoc) return res.status(404).json({ error: 'Class not found' });
-
-    const targetClassId = classDoc._id;
-    const set = await M.ClassSubjectSet.findOne({ classId: targetClassId }).lean();
-
-    // Target recipient resolution chain
-    let targetTeacherId = set?.createdBy?.userId || null;
-    let targetName = set?.createdBy?.name || '';
-
-    // Fallback to Department HoD if creator missing
-    if (!targetTeacherId && classDoc.deptId) {
-      const hod = await resolveHodTeacher(classDoc.deptId);
-      if (hod) {
-        targetTeacherId = hod._id;
-        targetName = hod.name || hod.fullName || 'Department HoD';
-      }
-    }
-
-    const settings = await M.Settings.findOne().lean();
-    const modelGrievances = settings?.modelGrievances !== false;
-
-    let trackId = `TR-GR-${Date.now().toString().slice(-4)}`;
-    let grievance = null;
-
-    const detailText = `Curriculum Change Request for ${classDoc.name} submitted by ${req.user.name}:\n` +
-      (Array.isArray(requestedChanges) && requestedChanges.length
-        ? requestedChanges.map(c => `• ${c.subject || 'Subject'}: ${c.changeType || 'Change'} - ${c.detail || ''}`).join('\n')
-        : 'Please review and adjust the Subject Set allocations.') +
-      (note ? `\n\nCoordinator Note: ${note}` : '');
-
-    if (modelGrievances && M.Grievance) {
-      grievance = await M.Grievance.create({
-        teacherId: targetTeacherId,
-        teacherName: targetName,
-        teacherDept: classDoc.deptName || '',
-        kind: 'timetable_subject_set',
-        subject: `Curriculum Change Request — ${classDoc.name}`,
-        category: 'Academic',
-        priority: 'High',
-        detail: detailText,
-        status: 'Pending'
-      });
-      trackId = grievance.trackId || trackId;
-    }
-
-    if (M.Notification) {
-      await M.Notification.create({
-        type: 'timetable-subjectset-request',
-        from: req.user.name,
-        fromRole: req.user.role,
-        toTeacherId: targetTeacherId,
-        toTeacherName: targetName,
-        classId: classDoc._id,
-        className: classDoc.name,
-        grievanceId: grievance?._id || null,
-        message: `Curriculum revision requested for ${classDoc.name}: ${note || 'Please review allocations'}`,
-        priority: 'High',
-        status: 'Delivered'
-      }).catch(e => console.warn('[Notification Error]:', e.message));
-    }
-
-    await logAction(
-      req.user.trackId || req.user._id, req.user.name, req.user.role,
-      'Subject Set Change Requested',
-      `Sent to ${targetName || 'Curriculum Owner'} (${trackId})`,
-      'data', 'warning', req.ip
-    );
-
-    res.json({
-      ok: true,
-      message: `Change request successfully submitted to ${targetName || 'Curriculum Owner'}`,
-      trackId,
-      grievanceId: grievance?._id || null
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
+// Legacy /auto-gen/check, /confirm, /request-changes moved/retired in AutoGen v2 redesign.
 // GET /teachers/:id/availability — Fetch faculty availability schedule & constraints
-router.get('/teachers/:id/availability', async (req, res) => {
+router.get('/teachers/:id/availability', validate(S['GET /teachers/:id/availability']), asyncHandler(async (req, res, next) => {
   try {
     const record = await M.TeacherAvailability.findOne({ teacherId: req.params.id }).lean();
     res.json({
@@ -1830,13 +1942,30 @@ router.get('/teachers/:id/availability', async (req, res) => {
       }
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // PUT /teachers/:id/availability — Update faculty availability schedule & constraints
-router.put('/teachers/:id/availability', requireManager, async (req, res) => {
+router.put('/teachers/:id/availability', validate(S['PUT /teachers/:id/availability']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
+    const tQuery = [{ trackId: req.params.id }];
+    if (mongoose.Types.ObjectId.isValid(req.params.id)) tQuery.unshift({ _id: req.params.id });
+    const targetTeacher = await M.Teacher.findOne({ $or: tQuery }).select('_id trackId deptId deptCode department').lean();
+    if (!targetTeacher) {
+      return res.status(404).json({ error: 'Teacher not found' });
+    }
+    const isSelf = Boolean(
+      (req.user._id && String(targetTeacher._id) === String(req.user._id)) ||
+      (req.user.trackId && targetTeacher.trackId === req.user.trackId)
+    );
+    if (!isSelf && !(await assertDeptScopeForEntity(req, res, targetTeacher.deptId, targetTeacher, 'teacher availability'))) {
+      return;
+    }
+
     const { unavailable, preferred, maxPerDay, maxConsecutive } = req.body;
     const updated = await M.TeacherAvailability.findOneAndUpdate(
       { teacherId: req.params.id },
@@ -1857,178 +1986,17 @@ router.put('/teachers/:id/availability', requireManager, async (req, res) => {
       data: updated
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /auto-gen — Gated Auto-Generation Engine (Algorithmic Hardening & No Dummy Fallbacks)
-router.post('/auto-gen', requireManager, async (req, res) => {
-  try {
-    // Resolve Target Class
-    let classObj = null;
-    if (req.body.classId && mongoose.isValidObjectId(req.body.classId)) {
-      classObj = await M.Class.findById(req.body.classId).lean();
-    } else if (req.body.section) {
-      const sectionName = sanitizeToString(req.body.section);
-      if (sectionName) {
-        classObj = await M.Class.findOne({ name: sectionName }).lean();
-      }
-    }
-    const targetClassId = classObj ? classObj._id : req.body.classId;
-
-    // Enforce Verification Gate clearance if classId / draftId provided
-    if (targetClassId && req.body.draftId) {
-      let setDoc = await M.ClassSubjectSet.findOne({ classId: targetClassId }).lean();
-      let expectedHash = setDoc?.rowsHash;
-      if (!expectedHash) {
-        const asgns = await M.Assignment.find({ classId: String(targetClassId) }).lean();
-        if (asgns.length) {
-          expectedHash = computeRowsHash(asgns);
-        }
-      }
-
-      if (expectedHash) {
-        const gateCheck = await verifySubjectSetGate(req.body.draftId, targetClassId, expectedHash);
-        if (!gateCheck.confirmed) {
-          return res.status(409).json({
-            error: 'SUBJECT_SET_NOT_CONFIRMED',
-            message: 'The Subject Set must be confirmed before running AutoGen.',
-            requiresConfirmation: true,
-            classId: targetClassId,
-            draftId: req.body.draftId,
-            rowsHash: expectedHash
-          });
-        }
-      }
-    }
-
-    // Check Academic Calendar
-    const calendarDays = await M.CalendarDay.find({
-      date: { $gte: new Date(Date.now() - 30 * 86400000), $lte: new Date(Date.now() + 120 * 86400000) }
-    }).lean();
-
-    const workingSaturdays = calendarDays.filter(cd => cd.day === 'Saturday' && cd.details?.some(d => d.dayType === 'working'));
-    const holidays = calendarDays.filter(cd => cd.details?.some(d => ['holiday', 'vacation', 'exam'].includes(d.dayType)));
-
-    let assignments = Array.isArray(req.body.assignments) && req.body.assignments.length ? req.body.assignments : [];
-
-    // Fetch assignments from SubjectSet or Assignment
-    if (!assignments.length && targetClassId) {
-      const setDoc = await M.ClassSubjectSet.findOne({ classId: targetClassId }).lean();
-      if (setDoc && Array.isArray(setDoc.items) && setDoc.items.length) {
-        assignments = setDoc.items.map(it => ({
-          _id: it.subjectId,
-          subjectId: it.subjectId,
-          subjectShortName: it.subjectCode || it.subjectName,
-          name: it.subjectName,
-          staffId: it.teacherId,
-          staffName: it.teacherName,
-          roomId: it.roomId,
-          room: it.hallNo,
-          periodsPerWeek: it.periodsPerWeek || 4,
-          isLab: Boolean(it.isLab),
-          section: classObj ? classObj.name : req.body.section
-        }));
-      } else {
-        const legacy = await M.Assignment.find({
-          $or: [
-            { classId: String(targetClassId) },
-            ...(classObj ? [{ className: classObj.name }] : [])
-          ]
-        }).lean();
-        if (legacy.length) {
-          assignments = legacy.map(a => ({
-            _id: a._id,
-            subjectId: a.subjectId,
-            subjectShortName: a.subjectCode || a.subjectName || 'Subject',
-            name: a.subjectName || 'Subject',
-            staffId: a.teacherId,
-            staffName: a.teacherName,
-            roomId: a.roomId,
-            room: a.hallNo,
-            periodsPerWeek: a.periodsPerWeek || 4,
-            isLab: Boolean(a.isLab || (a.subjectName || '').toLowerCase().includes('lab')),
-            section: classObj ? classObj.name : req.body.section
-          }));
-        }
-      }
-    }
-
-    // Strict Resource Verification (No Hallucinations / No Placeholders)
-    if (!assignments.length) {
-      return res.status(400).json({
-        error: 'INCOMPLETE_ASSIGNMENTS',
-        message: 'No assignments found for this class. Please configure the Subject Set first.',
-        details: ['No assignments configured']
-      });
-    }
-
-    const missingResources = [];
-    assignments.forEach((a, idx) => {
-      const label = a.subjectShortName || a.name || `Assignment #${idx + 1}`;
-      if (!a.staffId && (!a.staffName || ['faculty', 'faculty member', 'tba'].includes(String(a.staffName).toLowerCase()))) {
-        missingResources.push(`${label}: Missing faculty assignment`);
-      }
-      if (!a.roomId && (!a.room || ['classroom', 'tba'].includes(String(a.room).toLowerCase()))) {
-        missingResources.push(`${label}: Missing registered room`);
-      }
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
     });
-
-    if (missingResources.length > 0) {
-      return res.status(400).json({
-        error: 'INCOMPLETE_ASSIGNMENTS',
-        message: 'Cannot run AutoGen with unassigned faculty or rooms.',
-        details: missingResources
-      });
-    }
-
-    // Integrate TeacherAvailability Constraints
-    const staffIds = assignments.map(a => a.staffId).filter(Boolean);
-    const availDocs = staffIds.length ? await M.TeacherAvailability.find({ teacherId: { $in: staffIds } }).lean() : [];
-    const teacherPrefs = { ...(req.body.constraints?.teacherPreferences || req.body.teacherPreferences || {}) };
-    availDocs.forEach(ta => {
-      const tIdStr = String(ta.teacherId);
-      teacherPrefs[tIdStr] = {
-        ...(teacherPrefs[tIdStr] || {}),
-        unavailable: ta.unavailable || [],
-        preferred: ta.preferred || [],
-        maxPerDay: ta.maxPerDay,
-        maxConsecutive: ta.maxConsecutive
-      };
-    });
-
-    const input = {
-      ...req.body,
-      assignments,
-      constraints: {
-        ...(req.body.constraints || {}),
-        teacherPreferences: teacherPrefs
-      },
-      calendarInfo: {
-        hasWorkingSaturdays: workingSaturdays.length > 0,
-        holidayDates: holidays.map(h => h.date)
-      }
-    };
-
-    const result = greedyGenerate(input);
-
-    await logAction(
-      req.user.trackId || req.user._id, req.user.name, req.user.role,
-      'Timetable Auto-Generated',
-      `${result.grid.length} slots placed, ${result.conflicts.length} conflicts`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'action' }
-    );
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
   }
-});
+}));
 
-
+// Legacy /auto-gen replaced by /api/autogen/* v2 pipeline.
 // ── Timing sets ──
 
-router.get('/timing-sets', async (req, res) => {
+router.get('/timing-sets', validate(S['GET /timing-sets']), asyncHandler(async (req, res, next) => {
   try {
     let sets = await M.TimingSet.find().sort({ code: 1 }).lean();
     if (!sets || !sets.length) {
@@ -2046,9 +2014,12 @@ router.get('/timing-sets', async (req, res) => {
     }
     res.json(sets);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ══════════════════════════════════════════════════════
@@ -2056,7 +2027,7 @@ router.get('/timing-sets', async (req, res) => {
 // ══════════════════════════════════════════════════════
 
 // GET /buildings — List all buildings with aggregated room, lab, and board metrics
-router.get('/buildings', async (req, res) => {
+router.get('/buildings', validate(S['GET /buildings']), asyncHandler(async (req, res, next) => {
   try {
     const [buildings, roomStats, boardStats] = await Promise.all([
       M.Building.find().sort({ name: 1 }).lean(),
@@ -2105,12 +2076,15 @@ router.get('/buildings', async (req, res) => {
 
     res.json(enriched);
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch buildings: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // GET /buildings/:id — Get single building with floor-wise rooms and boards
-router.get('/buildings/:id', async (req, res) => {
+router.get('/buildings/:id', validate(S['GET /buildings/:id']), asyncHandler(async (req, res, next) => {
   try {
     const building = await M.Building.findById(req.params.id).lean();
     if (!building) return res.status(404).json({ error: 'Building not found' });
@@ -2142,12 +2116,15 @@ router.get('/buildings/:id', async (req, res) => {
       }
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch building details: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // POST /buildings — Create building with unique code validation and audit logging
-router.post('/buildings', requireManager, async (req, res) => {
+router.post('/buildings', validate(S['POST /buildings']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const { name, subName, code, type, campus, floors, ip, status, latitude, longitude } = req.body;
     if (!name || name.trim().length < 2) {
@@ -2209,12 +2186,15 @@ router.post('/buildings', requireManager, async (req, res) => {
 
     res.status(201).json({ ok: true, data: building, ...building.toObject() });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // PUT /buildings/:id — Update building with before/after audit and code integrity check
-router.put('/buildings/:id', requireManager, async (req, res) => {
+router.put('/buildings/:id', validate(S['PUT /buildings/:id']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const building = await M.Building.findById(req.params.id);
     if (!building) return res.status(404).json({ error: 'Building not found' });
@@ -2302,12 +2282,15 @@ router.put('/buildings/:id', requireManager, async (req, res) => {
 
     res.json({ ok: true, data: building, ...building.toObject() });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // PATCH /buildings/:id/status — Quick toggle status
-router.patch('/buildings/:id/status', requireManager, async (req, res) => {
+router.patch('/buildings/:id/status', validate(S['PATCH /buildings/:id/status']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const { status } = req.body;
     if (!['Active', 'Inactive'].includes(status)) {
@@ -2351,12 +2334,15 @@ router.patch('/buildings/:id/status', requireManager, async (req, res) => {
 
     res.json({ ok: true, data: building, ...building.toObject() });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // DELETE /buildings/:id — Delete building with room check
-router.delete('/buildings/:id', requireManager, async (req, res) => {
+router.delete('/buildings/:id', validate(S['DELETE /buildings/:id']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const building = await M.Building.findById(req.params.id);
     if (!building) return res.status(404).json({ error: 'Building not found' });
@@ -2386,12 +2372,15 @@ router.delete('/buildings/:id', requireManager, async (req, res) => {
 
     res.json({ ok: true, deleted: true });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to delete building: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // DELETE /buildings/:id/floors/:floorNum — Delete a floor and all its rooms
-router.delete('/buildings/:id/floors/:floorNum', requireManager, async (req, res) => {
+router.delete('/buildings/:id/floors/:floorNum', validate(S['DELETE /buildings/:id/floors/:floorNum']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const building = await M.Building.findById(req.params.id);
     if (!building) return res.status(404).json({ error: 'Building not found' });
@@ -2441,9 +2430,12 @@ router.delete('/buildings/:id/floors/:floorNum', requireManager, async (req, res
       building
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to delete floor: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // ══════════════════════════════════════════════════════
 //  CAMPUS FACILITIES: ROOMS & CAPACITY
@@ -2480,26 +2472,32 @@ async function resolveOccupiedRooms() {
 }
 
 // GET /rooms/eligible & GET /lookups/rooms — Registered Rooms & Eligibility Engine
-router.get('/rooms/eligible', async (req, res) => {
+router.get('/rooms/eligible', validate(S['GET /rooms/eligible']), asyncHandler(async (req, res, next) => {
   try {
     const rooms = await getEligibleRooms(req.query);
     res.json({ ok: true, count: rooms.length, data: rooms });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.get('/lookups/rooms', async (req, res) => {
+router.get('/lookups/rooms', validate(S['GET /lookups/rooms']), asyncHandler(async (req, res, next) => {
   try {
     const rooms = await getEligibleRooms(req.query);
     res.json({ ok: true, count: rooms.length, data: rooms });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // GET /rooms — List rooms with filters, populated building/dept, board info, and derived occupied status
-router.get('/rooms', async (req, res) => {
+router.get('/rooms', validate(S['GET /rooms']), asyncHandler(async (req, res, next) => {
   try {
     const filter = {};
     if (req.query.buildingId) filter.buildingId = sanitizeToObjectId(req.query.buildingId);
@@ -2509,19 +2507,24 @@ router.get('/rooms', async (req, res) => {
     if (req.query.status && req.query.status !== 'all') filter.status = sanitizeToString(req.query.status);
     if (req.query.deptId) filter.deptId = sanitizeToObjectId(req.query.deptId);
 
-    if (req.query.search) {
-      const q = escapeRegex(sanitizeToString(req.query.search).trim());
-      filter.$or = [
-        { hallNo: { $regex: q, $options: 'i' } },
-        { name: { $regex: q, $options: 'i' } },
-        { buildingName: { $regex: q, $options: 'i' } },
-        { deptName: { $regex: q, $options: 'i' } }
-      ];
+    if (req.query.search !== undefined && req.query.search !== '') {
+      const s = sanitizeToString(req.query.search);
+      if (s === undefined) {
+        return res.status(400).json({ error: 'Search term must be a string' });
+      }
+      let clauses;
+      try {
+        clauses = buildSearch(['hallNo', 'name', 'buildingName', 'deptName'], s);
+      } catch (searchErr) {
+        return next(searchErr);
+      }
+      if (clauses) {
+        filter.$or = clauses;
+      }
     }
 
-      const isMgr = canManage(req);
       const boardQuery = M.SmartBoard.find({ roomId: { $ne: null } });
-      if (!isMgr) boardQuery.select('-boardApiKey');
+      if (boardQuery && typeof boardQuery.select === 'function') boardQuery.select('-boardApiKey -boardApiKeyHash');
       const [rooms, boards, { occupiedRoomIds, occupiedRoomNames }] = await Promise.all([
         M.Room.find(filter).populate('buildingId').populate('deptId').sort({ buildingName: 1, floor: 1, hallNo: 1 }).lean(),
         boardQuery.lean(),
@@ -2530,6 +2533,7 @@ router.get('/rooms', async (req, res) => {
 
     const boardMap = new Map();
     boards.forEach(b => {
+      stripBoardSecrets(b);
       if (b.roomId) boardMap.set(String(b.roomId), b);
     });
 
@@ -2550,12 +2554,15 @@ router.get('/rooms', async (req, res) => {
 
     res.json(enriched);
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch rooms: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // GET /rooms/:id — Get single room with capacity history, status history, boards, and timetable slots
-router.get('/rooms/:id', async (req, res) => {
+router.get('/rooms/:id', validate(S['GET /rooms/:id']), asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id)
       .populate('buildingId')
@@ -2563,9 +2570,8 @@ router.get('/rooms/:id', async (req, res) => {
       .lean();
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    const isMgr = canManage(req);
     const boardQuery = M.SmartBoard.find({ roomId: room._id });
-    if (!isMgr) boardQuery.select('-boardApiKey');
+    if (boardQuery && typeof boardQuery.select === 'function') boardQuery.select('-boardApiKey -boardApiKeyHash');
     const [boards, templates] = await Promise.all([
       boardQuery.lean(),
       M.SemesterTemplate.find({
@@ -2577,6 +2583,7 @@ router.get('/rooms/:id', async (req, res) => {
         ]
       }).populate('classId', 'name deptName code').lean()
     ]);
+    (boards || []).forEach(b => stripBoardSecrets(b));
 
     const timetableSlots = [];
     templates.forEach(tpl => {
@@ -2607,12 +2614,15 @@ router.get('/rooms/:id', async (req, res) => {
       }
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch room details: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // POST /rooms — Create new classroom, special hall, or laboratory with telemetry
-router.post('/rooms', requireManager, async (req, res) => {
+router.post('/rooms', validate(S['POST /rooms']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const {
       hallNo, name, category, type, capacity, buildingId, floor,
@@ -2659,6 +2669,14 @@ router.post('/rooms', requireManager, async (req, res) => {
     }
 
     let deptName = '';
+    if (!isInstPrivilegedReader(req)) {
+      if (!deptId) {
+        return res.status(403).json({ error: 'Department selection is required for department-scoped room creation' });
+      }
+      if (!(await assertDeptScopeForEntity(req, res, deptId, null, 'room'))) {
+        return;
+      }
+    }
     if (deptId) {
       const dept = await M.Department.findById(deptId).lean();
       if (dept) deptName = dept.name;
@@ -2740,15 +2758,22 @@ router.post('/rooms', requireManager, async (req, res) => {
 
     res.status(201).json({ ok: true, data: room, ...room.toObject() });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // PUT /rooms/:id — Update room, track capacity changes & location in audit
-router.put('/rooms/:id', requireManager, async (req, res) => {
+router.put('/rooms/:id', validate(S['PUT /rooms/:id']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id);
     if (!room) return res.status(404).json({ error: 'Room not found' });
+
+    if (!(await assertDeptScopeForEntity(req, res, room.deptId, room, 'room'))) {
+      return;
+    }
 
     const before = room.toObject();
     const {
@@ -2757,6 +2782,12 @@ router.put('/rooms/:id', requireManager, async (req, res) => {
       workstationsCount, labStatus, latitude, longitude, locationAccuracy, geofenceRadius,
       capacityChangeReason
     } = req.body;
+
+    if (deptId !== undefined && String(deptId || '') !== String(room.deptId || '') && !isInstPrivilegedReader(req)) {
+      if (!deptId || !(await assertDeptScopeForEntity(req, res, deptId, null, 'target department room'))) {
+        return;
+      }
+    }
 
     if (category) room.category = category;
     if (ipAddress !== undefined) room.ipAddress = ipAddress.trim();
@@ -2916,15 +2947,21 @@ router.put('/rooms/:id', requireManager, async (req, res) => {
 
     res.json({ ok: true, data: room, ...room.toObject() });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // DELETE /rooms/:id — Delete room if not used in published timetables
-router.delete('/rooms/:id', requireManager, async (req, res) => {
+router.delete('/rooms/:id', validate(S['DELETE /rooms/:id']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id);
     if (!room) return res.status(404).json({ error: 'Room not found' });
+    if (!(await assertDeptScopeForEntity(req, res, room.deptId, room, 'room'))) {
+      return;
+    }
 
     const publishedTemplates = await M.SemesterTemplate.find({
       status: 'published',
@@ -2984,12 +3021,15 @@ router.delete('/rooms/:id', requireManager, async (req, res) => {
 
     res.json({ ok: true, deleted: true });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to delete room: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // POST /rooms/:id/bookings — Pre-book a hall with collision check & audit logging
-router.post('/rooms/:id/bookings', requireManager, async (req, res) => {
+router.post('/rooms/:id/bookings', validate(S['POST /rooms/:id/bookings']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id);
     if (!room) return res.status(404).json({ error: 'Room / Hall not found' });
@@ -3057,12 +3097,15 @@ router.post('/rooms/:id/bookings', requireManager, async (req, res) => {
 
     res.status(201).json({ ok: true, data: newBooking });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // DELETE /rooms/:id/bookings/:bookingId — Cancel hall booking with audit log
-router.delete('/rooms/:id/bookings/:bookingId', requireManager, async (req, res) => {
+router.delete('/rooms/:id/bookings/:bookingId', validate(S['DELETE /rooms/:id/bookings/:bookingId']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id);
     if (!room) return res.status(404).json({ error: 'Room / Hall not found' });
@@ -3088,12 +3131,15 @@ router.delete('/rooms/:id/bookings/:bookingId', requireManager, async (req, res)
 
     res.json({ ok: true, cancelled: true });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // GET /rooms/:id/capacity-history — Capacity revision timeline
-router.get('/rooms/:id/capacity-history', async (req, res) => {
+router.get('/rooms/:id/capacity-history', validate(S['GET /rooms/:id/capacity-history']), asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id).select('hallNo name capacity capacityHistory').lean();
     if (!room) return res.status(404).json({ error: 'Room not found' });
@@ -3104,12 +3150,15 @@ router.get('/rooms/:id/capacity-history', async (req, res) => {
 
     res.json({ ok: true, data: history });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // GET /rooms/:id/timetable-slots — All timetable slots assigned to room
-router.get('/rooms/:id/timetable-slots', async (req, res) => {
+router.get('/rooms/:id/timetable-slots', validate(S['GET /rooms/:id/timetable-slots']), asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id).lean();
     if (!room) return res.status(404).json({ error: 'Room not found' });
@@ -3146,9 +3195,12 @@ router.get('/rooms/:id/timetable-slots', async (req, res) => {
 
     res.json({ ok: true, data: slots });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ══════════════════════════════════════════════════════
@@ -3156,7 +3208,7 @@ router.get('/rooms/:id/timetable-slots', async (req, res) => {
 // ══════════════════════════════════════════════════════
 
 // GET /rooms/:id/affected-slots — Preview slots affected by status change
-router.get('/rooms/:id/affected-slots', async (req, res) => {
+router.get('/rooms/:id/affected-slots', validate(S['GET /rooms/:id/affected-slots']), asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id).lean();
     if (!room) return res.status(404).json({ error: 'Room not found' });
@@ -3193,12 +3245,15 @@ router.get('/rooms/:id/affected-slots', async (req, res) => {
 
     res.json({ ok: true, count: affectedSlots.length, affectedSlots });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // PATCH /rooms/:id/status — Transition room status (e.g. Maintenance), record history & affected slots
-router.patch('/rooms/:id/status', requireManager, async (req, res) => {
+router.patch('/rooms/:id/status', validate(S['PATCH /rooms/:id/status']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const { status, reason, alternativeRoomId } = req.body;
     const allowed = ['Available', 'Reserved', 'Maintenance', 'Temporarily Unavailable', 'Inactive'];
@@ -3317,12 +3372,15 @@ router.patch('/rooms/:id/status', requireManager, async (req, res) => {
       alternativeRoom: altRoom ? { _id: altRoom._id, hallNo: altRoom.hallNo } : null
     });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // POST /rooms/:id/alternative — Explicit alternative room assignment
-router.post('/rooms/:id/alternative', requireManager, async (req, res) => {
+router.post('/rooms/:id/alternative', validate(S['POST /rooms/:id/alternative']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const { alternativeRoomId, reason, date } = req.body;
     if (!alternativeRoomId) {
@@ -3404,19 +3462,25 @@ router.post('/rooms/:id/alternative', requireManager, async (req, res) => {
       alternativeRoom: { _id: altRoom._id, hallNo: altRoom.hallNo, capacity: altRoom.capacity }
     });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ══════════════════════════════════════════════════════
 //  CAMPUS FACILITIES: SMART BOARD REGISTRY
 // ══════════════════════════════════════════════════════
 
-// GET /boards — List registered smart boards with building and room populate
-router.get('/boards', async (req, res) => {
+// GET /boards — List registered smart boards (never expose API keys; strip IP/pairing for non-managers; B4/B5/L4)
+router.get('/boards', validate(S['GET /boards']), asyncHandler(async (req, res, next) => {
   try {
-    const isSudoUser = req.user && (isSudoAdmin(req.user) || (typeof isSudo === 'function' && isSudo(req)));
+    if (!req.user || req.user.role === 'student') {
+      return res.status(403).json({ error: 'Access denied: Students cannot list smart boards' });
+    }
+    const canViewInfra = canManage(req) || isInstPrivilegedReader(req) || Boolean(req.user.isHod || req.user.role === 'hod');
     const boards = await M.SmartBoard.find()
       .populate('buildingId')
       .populate({ path: 'roomId', populate: { path: 'buildingId' } })
@@ -3424,39 +3488,56 @@ router.get('/boards', async (req, res) => {
 
     const result = [];
     for (const b of boards) {
-      const bObj = b.toObject();
-      if (!isSudoUser) {
-        delete bObj.boardApiKey;
+      const bObj = stripBoardSecrets(b.toObject());
+      if (!canViewInfra) {
+        delete bObj.pairingCode;
+        delete bObj.pairingCodeExpiresAt;
+        delete bObj.currentIp;
+        delete bObj.ipHistory;
+        delete bObj.telemetry;
       }
       result.push(bObj);
     }
     res.json(result);
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch smart boards: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-// GET /boards/:id — Single board with complete assignment history
-router.get('/boards/:id', async (req, res) => {
+// GET /boards/:id — Single board with assignment history (never expose API keys; B5/L4)
+router.get('/boards/:id', validate(S['GET /boards/:id']), asyncHandler(async (req, res, next) => {
   try {
-    const isSudoUser = req.user && (isSudoAdmin(req.user) || (typeof isSudo === 'function' && isSudo(req)));
+    if (!req.user || req.user.role === 'student') {
+      return res.status(403).json({ error: 'Access denied: Students cannot view smart board details' });
+    }
+    const canViewInfra = canManage(req) || isInstPrivilegedReader(req) || Boolean(req.user.isHod || req.user.role === 'hod');
     const board = await M.SmartBoard.findById(req.params.id)
       .populate('buildingId')
       .populate('roomId');
     if (!board) return res.status(404).json({ error: 'Smart board not found' });
 
-    const bObj = board.toObject();
-    if (!isSudoUser) {
-      delete bObj.boardApiKey;
+    const bObj = stripBoardSecrets(board.toObject());
+    if (!canViewInfra) {
+      delete bObj.pairingCode;
+      delete bObj.pairingCodeExpiresAt;
+      delete bObj.currentIp;
+      delete bObj.ipHistory;
+      delete bObj.telemetry;
     }
     res.json({ ok: true, data: bObj, ...bObj });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch board details: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // POST /boards — Register a new smart board with room assignment
-router.post('/boards', authMiddleware, requireManager, boardHandshakeLimiter, async (req, res) => {
+router.post('/boards', authMiddleware, requireManager, validate(S['POST /boards']), boardHandshakeLimiter, asyncHandler(async (req, res, next) => {
   try {
     const { boardName, deviceId, buildingId, roomId, status, firmwareVersion } = req.body;
     if (!boardName || boardName.trim().length < 2) {
@@ -3471,6 +3552,9 @@ router.post('/boards', authMiddleware, requireManager, boardHandshakeLimiter, as
     if (roomId) {
       targetRoom = await M.Room.findById(roomId);
       if (!targetRoom) return res.status(400).json({ error: 'Assigned room not found.' });
+      if (targetRoom.deptId && !(await assertDeptScopeForEntity(req, res, targetRoom.deptId, targetRoom, 'room'))) {
+        return;
+      }
 
       // Check if room already has an active board
       const activeInRoom = await M.SmartBoard.findOne({
@@ -3532,13 +3616,15 @@ router.post('/boards', authMiddleware, requireManager, boardHandshakeLimiter, as
       roomId: targetRoom ? targetRoom._id : undefined,
       status: status || 'Active',
       firmwareVersion: firmwareVersion?.trim() || '',
-      boardApiKey: generatedApiKey,
+      boardApiKey: '',
+      boardApiKeyHash: hashBoardApiKey(generatedApiKey),
       connectionStatus: 'Disconnected',
       registeredAt: new Date(),
       registeredBy: req.user.name,
       assignmentHistory
     });
 
+    const sanitizedAfter = stripBoardSecrets(board.toObject());
     await logAction(
       req.user.trackId || req.user._id, req.user.name, req.user.role,
       'Board Registered', `${board.boardName} (${board.deviceId})`,
@@ -3548,7 +3634,7 @@ router.post('/boards', authMiddleware, requireManager, boardHandshakeLimiter, as
         subType: 'board-create',
         entityId: board._id,
         entityType: 'SmartBoard',
-        after: board.toObject()
+        after: sanitizedAfter
       }
     );
 
@@ -3567,14 +3653,18 @@ router.post('/boards', authMiddleware, requireManager, boardHandshakeLimiter, as
       );
     }
 
-    res.status(201).json({ ok: true, data: board, ...board.toObject() });
+    const createResp = { ...sanitizedAfter, boardApiKey: generatedApiKey };
+    res.status(201).json({ ok: true, data: createResp, ...createResp });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // POST /boards/:id/token/regenerate — Rotate device secret key (Admin only)
-router.post('/boards/:id/token/regenerate', authMiddleware, requireManager, async (req, res) => {
+router.post('/boards/:id/token/regenerate', authMiddleware, validate(S['POST /boards/:id/token/regenerate']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     if (!isSudoAdmin(req.user) && !(typeof isSudo === 'function' && isSudo(req))) {
       return res.status(403).json({ error: 'Access denied: Only Sudo Admin may rotate Smart Board management keys' });
@@ -3582,7 +3672,8 @@ router.post('/boards/:id/token/regenerate', authMiddleware, requireManager, asyn
     const board = await M.SmartBoard.findById(req.params.id);
     if (!board) return res.status(404).json({ error: 'Smart board not found' });
     const newKey = generateBoardApiKey();
-    board.boardApiKey = newKey;
+    board.boardApiKey = '';
+    board.boardApiKeyHash = hashBoardApiKey(newKey);
     await board.save();
 
     try {
@@ -3600,12 +3691,15 @@ router.post('/boards/:id/token/regenerate', authMiddleware, requireManager, asyn
 
     res.json({ ok: true, boardApiKey: newKey });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to regenerate board key: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // PATCH & PUT /boards/:id/password — Update smart board login password / device key (Admin only)
-async function updateBoardPasswordHandler(req, res) {
+const updateBoardPasswordHandler = asyncHandler(async (req, res, next) => {
   try {
     if (!isSudoAdmin(req.user) && !(typeof isSudo === 'function' && isSudo(req))) {
       return res.status(403).json({ error: 'Access denied: Only Sudo Admin may update Smart Board passwords' });
@@ -3618,7 +3712,8 @@ async function updateBoardPasswordHandler(req, res) {
       return res.status(400).json({ error: 'Password must be at least 4 characters long.' });
     }
 
-    board.boardApiKey = newPassword;
+    board.boardApiKey = '';
+    board.boardApiKeyHash = hashBoardApiKey(newPassword);
     await board.save();
 
     await logAction(
@@ -3637,26 +3732,30 @@ async function updateBoardPasswordHandler(req, res) {
     res.json({
       ok: true,
       message: `Password updated successfully for board ${board.deviceId}.`,
-      boardApiKey: newPassword,
       data: {
         _id: board._id,
-        deviceId: board.deviceId,
-        boardApiKey: newPassword
+        deviceId: board.deviceId
       }
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to update board password: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-}
+});
 
-router.patch('/boards/:id/password', requireManager, updateBoardPasswordHandler);
-router.put('/boards/:id/password', requireManager, updateBoardPasswordHandler);
+router.patch('/boards/:id/password', validate(S['PATCH /boards/:id/password']), requireManager, updateBoardPasswordHandler);
+router.put('/boards/:id/password', validate(S['PUT /boards/:id/password']), requireManager, updateBoardPasswordHandler);
 
 // GET /boards/:id/telemetry — Device network telemetry and IP history (Admin only)
-router.get('/boards/:id/telemetry', requireManager, async (req, res) => {
+router.get('/boards/:id/telemetry', validate(S['GET /boards/:id/telemetry']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const board = await M.SmartBoard.findById(req.params.id).lean();
     if (!board) return res.status(404).json({ error: 'Smart board not found' });
+    if (!(await assertBoardRoomDeptScope(req, res, board, 'smart board'))) {
+      return;
+    }
     res.json({
       ok: true,
       deviceId: board.deviceId,
@@ -3672,15 +3771,21 @@ router.get('/boards/:id/telemetry', requireManager, async (req, res) => {
       telemetry: board.telemetry || {}
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch telemetry: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // POST /boards/:id/command — Remote control command dispatch (Admin only)
-router.post('/boards/:id/command', requireManager, async (req, res) => {
+router.post('/boards/:id/command', validate(S['POST /boards/:id/command']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const board = await M.SmartBoard.findById(req.params.id);
     if (!board) return res.status(404).json({ error: 'Smart board not found' });
+    if (!(await assertBoardRoomDeptScope(req, res, board, 'smart board'))) {
+      return;
+    }
     const { command, payload } = req.body;
     if (!command) return res.status(400).json({ error: 'Command is required' });
 
@@ -3694,12 +3799,15 @@ router.post('/boards/:id/command', requireManager, async (req, res) => {
 
     res.json(result);
   } catch (err) {
-    res.status(500).json({ error: 'Failed to dispatch command: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // POST /boards/pair — Pair an unlinked board to a room using 6-digit pairing code
-router.post('/boards/pair', requireManager, async (req, res) => {
+router.post('/boards/pair', validate(S['POST /boards/pair']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const { code, roomId, reason } = req.body;
     if (!code || !String(code).trim()) {
@@ -3722,6 +3830,9 @@ router.post('/boards/pair', requireManager, async (req, res) => {
     const room = await M.Room.findById(roomId);
     if (!room) {
       return res.status(404).json({ error: 'Target room not found.' });
+    }
+    if (room.deptId && !(await assertDeptScopeForEntity(req, res, room.deptId, room, 'room'))) {
+      return;
     }
 
     // Check if room already has active board
@@ -3780,23 +3891,86 @@ router.post('/boards/pair', requireManager, async (req, res) => {
       board
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to pair smart board: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
+
+/**
+ * Helper to unlink/unassign a smart board from its room cleanly,
+ * close its assignmentHistory interval, notify connected sockets, and log audit trail.
+ */
+async function unlinkBoardFromRoom(board, actorUser, reason, req, opts = {}) {
+  const oldRoomId = board.roomId || null;
+  const oldBuildingId = board.buildingId || null;
+  const oldRoom = oldRoomId
+    ? await M.Room.findById(oldRoomId).select('hallNo name').lean()
+    : null;
+
+  if (Array.isArray(board.assignmentHistory) && board.assignmentHistory.length > 0) {
+    const last = board.assignmentHistory[board.assignmentHistory.length - 1];
+    if (last && !last.removedAt) {
+      last.removedAt = new Date();
+    }
+  }
+
+  board.roomId = null;
+  board.buildingId = opts.preserveBuildingId || null;
+  board.pairingCode = '';
+  board.pairingCodeExpiresAt = null;
+
+  notifyBoardUnlinked(board.deviceId, oldRoomId);
+  if (oldRoomId) {
+    pushContextToRoomBoards(oldRoomId).catch(() => {});
+  }
+
+  const cleanReason = sanitizeToString(reason, '').trim().slice(0, 300);
+  await logAction(
+    actorUser.trackId || actorUser._id, actorUser.name, actorUser.role,
+    'Board Unassigned',
+    `${board.boardName} (${board.deviceId}) unassigned from ${oldRoom?.hallNo || 'room'}`,
+    'data', 'warn', req.ip, actorUser.sessionId,
+    {
+      module: 'facilities',
+      subType: 'board-unassign',
+      entityId: board._id,
+      entityType: 'SmartBoard',
+      before: { roomId: oldRoomId, buildingId: oldBuildingId },
+      after: { roomId: null, buildingId: board.buildingId },
+      reason: cleanReason
+    }
+  );
+
+  return { oldRoomId, oldRoom };
+}
 
 // PUT /boards/:id — Update board details, reassign room with assignment history
-router.put('/boards/:id', requireManager, async (req, res) => {
+router.put('/boards/:id', validate(S['PUT /boards/:id']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const board = await M.SmartBoard.findById(req.params.id);
     if (!board) return res.status(404).json({ error: 'Smart board not found' });
+    if (!(await assertBoardRoomDeptScope(req, res, board, 'smart board'))) {
+      return;
+    }
 
-    const before = board.toObject();
-    const { boardName, deviceId, buildingId, roomId, status, firmwareVersion, boardApiKey, password, reason } = req.body;
+    const before = stripBoardSecrets(board.toObject());
+    const { boardName, deviceId, buildingId, roomId, status, firmwareVersion, reason } = req.body;
+    const hasRoomIdField = Object.prototype.hasOwnProperty.call(req.body || {}, 'roomId');
+
+    if (hasRoomIdField && roomId) {
+      const targetRoomDoc = await M.Room.findById(roomId);
+      if (!targetRoomDoc) return res.status(400).json({ error: 'New assigned room not found.' });
+      if (targetRoomDoc.deptId && !(await assertDeptScopeForEntity(req, res, targetRoomDoc.deptId, targetRoomDoc, 'target room'))) {
+        return;
+      }
+    }
 
     if (boardName) board.boardName = boardName.trim();
     if (status) board.status = status;
     if (firmwareVersion !== undefined) board.firmwareVersion = firmwareVersion.trim();
-    if (boardApiKey || password) board.boardApiKey = (boardApiKey || password).trim();
+    // Password/API key updates are restricted to dedicated Sudo-only routes (/boards/:id/password or /token/regenerate)
 
     if (deviceId) {
       const cleanDeviceId = deviceId.trim().toUpperCase();
@@ -3812,11 +3986,11 @@ router.put('/boards/:id', requireManager, async (req, res) => {
       }
     }
 
-    // Room reassignment logic
+    // Room reassignment logic (only when roomId was explicitly included)
     const oldRoomIdStr = board.roomId ? String(board.roomId) : '';
     const newRoomIdStr = roomId ? String(roomId) : '';
 
-    if (oldRoomIdStr !== newRoomIdStr) {
+    if (hasRoomIdField && oldRoomIdStr !== newRoomIdStr) {
       // Close previous active assignment
       if (board.assignmentHistory && board.assignmentHistory.length > 0) {
         const last = board.assignmentHistory[board.assignmentHistory.length - 1];
@@ -3852,7 +4026,6 @@ router.put('/boards/:id', requireManager, async (req, res) => {
         });
 
         try {
-          const { pushContextToRoomBoards } = require('../services/board.socket');
           pushContextToRoomBoards(newRoom._id).catch(() => {});
           if (oldRoomIdStr && oldRoomIdStr !== String(newRoom._id)) {
             pushContextToRoomBoards(oldRoomIdStr).catch(() => {});
@@ -3875,29 +4048,15 @@ router.put('/boards/:id', requireManager, async (req, res) => {
         );
       } else {
         // Unassigning board from room
-        board.roomId = undefined;
-        if (buildingId) board.buildingId = buildingId;
-
-        await logAction(
-          req.user.trackId || req.user._id, req.user.name, req.user.role,
-          'Board Unassigned', `${board.boardName} unassigned from room`,
-          'data', 'warn', req.ip, req.user.sessionId,
-          {
-            module: 'facilities',
-            subType: 'board-unassign',
-            entityId: board._id,
-            entityType: 'SmartBoard',
-            before: { roomId: before.roomId },
-            after: { roomId: null },
-            reason: reason || ''
-          }
-        );
+        await unlinkBoardFromRoom(board, req.user, reason, req, { preserveBuildingId: buildingId || null });
       }
-    } else if (buildingId && !newRoomIdStr) {
+    } else if (buildingId && !newRoomIdStr && !oldRoomIdStr) {
       board.buildingId = buildingId;
     }
 
     await board.save();
+
+    const afterSnap = stripBoardSecrets(board.toObject());
 
     await logAction(
       req.user.trackId || req.user._id, req.user.name, req.user.role,
@@ -3909,18 +4068,60 @@ router.put('/boards/:id', requireManager, async (req, res) => {
         entityId: board._id,
         entityType: 'SmartBoard',
         before,
-        after: board.toObject()
+        after: afterSnap
       }
     );
 
-    res.json({ ok: true, data: board, ...board.toObject() });
+    const respObj = stripBoardSecrets(board.toObject());
+    res.json({ ok: true, data: respObj, ...respObj });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
+
+// POST /boards/:id/unlink — Unlink/remove a smart board from its assigned room
+router.post('/boards/:id/unlink', validate(S['POST /boards/:id/unlink']), requireManager, asyncHandler(async (req, res, next) => {
+  try {
+    const boardId = sanitizeToObjectId(req.params.id);
+    if (!boardId) {
+      return res.status(400).json({ error: 'Invalid smart board ID.' });
+    }
+
+    const board = await M.SmartBoard.findById(boardId);
+    if (!board) return res.status(404).json({ error: 'Smart board not found' });
+    if (!(await assertBoardRoomDeptScope(req, res, board, 'smart board'))) {
+      return;
+    }
+
+    if (!board.roomId) {
+      return res.status(400).json({ error: 'Smart board is not currently linked to any room.' });
+    }
+
+    const cleanReason = sanitizeToString(req.body?.reason, '').trim().slice(0, 300);
+    const { oldRoom } = await unlinkBoardFromRoom(board, req.user, cleanReason, req);
+    await board.save();
+
+    const respObj = stripBoardSecrets(board.toObject());
+
+    res.json({
+      ok: true,
+      message: `Smart board "${board.boardName}" (${board.deviceId}) removed from ${oldRoom?.hallNo || 'room'}.`,
+      data: respObj,
+      ...respObj
+    });
+  } catch (err) {
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
+  }
+}));
 
 // PATCH /boards/:id/status — Toggle board status
-router.patch('/boards/:id/status', requireManager, async (req, res) => {
+router.patch('/boards/:id/status', validate(S['PATCH /boards/:id/status']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const { status } = req.body;
     const allowed = ['Active', 'Inactive', 'Maintenance', 'Disabled'];
@@ -3930,6 +4131,9 @@ router.patch('/boards/:id/status', requireManager, async (req, res) => {
 
     const board = await M.SmartBoard.findById(req.params.id);
     if (!board) return res.status(404).json({ error: 'Smart board not found' });
+    if (!(await assertBoardRoomDeptScope(req, res, board, 'smart board'))) {
+      return;
+    }
 
     const oldStatus = board.status;
     board.status = status;
@@ -3949,19 +4153,41 @@ router.patch('/boards/:id/status', requireManager, async (req, res) => {
       }
     );
 
-    res.json({ ok: true, data: board, ...board.toObject() });
+    const statusResp = stripBoardSecrets(board.toObject());
+    res.json({ ok: true, data: statusResp, ...statusResp });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-// DELETE /boards/:id — Deregister smart board
-router.delete('/boards/:id', requireManager, async (req, res) => {
+// DELETE /boards/:id — Deregister smart board permanently
+router.delete('/boards/:id', validate(S['DELETE /boards/:id']), requireManager, asyncHandler(async (req, res, next) => {
   try {
-    const board = await M.SmartBoard.findById(req.params.id);
+    const boardId = sanitizeToObjectId(req.params.id);
+    if (!boardId) {
+      return res.status(400).json({ error: 'Invalid smart board ID.' });
+    }
+
+    const board = await M.SmartBoard.findById(boardId);
     if (!board) return res.status(404).json({ error: 'Smart board not found' });
+    if (!(await assertBoardRoomDeptScope(req, res, board, 'smart board'))) {
+      return;
+    }
+
+    const oldRoomId = board.roomId || null;
+    const cleanReason = sanitizeToString(req.body?.reason || req.query?.reason, '').trim().slice(0, 300);
+    const beforeSnap = board.toObject();
+    delete beforeSnap.boardApiKey;
 
     await M.SmartBoard.findByIdAndDelete(board._id);
+
+    notifyBoardDeleted(board.deviceId, oldRoomId);
+    if (oldRoomId) {
+      pushContextToRoomBoards(oldRoomId).catch(() => {});
+    }
 
     await logAction(
       req.user.trackId || req.user._id, req.user.name, req.user.role,
@@ -3972,15 +4198,24 @@ router.delete('/boards/:id', requireManager, async (req, res) => {
         subType: 'board-delete',
         entityId: board._id,
         entityType: 'SmartBoard',
-        before: board.toObject()
+        before: beforeSnap,
+        reason: cleanReason
       }
     );
 
-    res.json({ ok: true, deleted: true });
+    res.json({
+      ok: true,
+      message: `Smart board "${board.boardName}" (${board.deviceId}) deregistered permanently.`,
+      deleted: true,
+      data: { _id: board._id, deviceId: board.deviceId, deleted: true }
+    });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to deregister board: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ══════════════════════════════════════════════════════
@@ -3988,7 +4223,7 @@ router.delete('/boards/:id', requireManager, async (req, res) => {
 // ══════════════════════════════════════════════════════
 
 // GET /facility-logs — Query decrypted facility-specific audit events
-router.get('/facility-logs', async (req, res) => {
+router.get('/facility-logs', validate(S['GET /facility-logs']), asyncHandler(async (req, res, next) => {
   try {
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
     const filter = { module: 'facilities' };
@@ -4046,9 +4281,12 @@ router.get('/facility-logs', async (req, res) => {
 
     res.json({ ok: true, data: enriched, total });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch facility audit logs: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ── Layout presets (saved scheduling configurations) ──
@@ -4121,99 +4359,54 @@ async function seedDefaultPresetsIfNeeded() {
   }
 }
 
-router.get('/layout-presets', async (req, res) => {
+router.get('/layout-presets', validate(S['GET /layout-presets']), asyncHandler(async (req, res, next) => {
   try {
     await seedDefaultPresetsIfNeeded();
     res.json(await M.LayoutPreset.find().sort({ name: 1 }).lean());
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.post('/layout-presets/seed', requireManager, async (req, res) => {
+router.post('/layout-presets/seed', validate(S['POST /layout-presets/seed']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     await M.LayoutPreset.deleteMany({});
     const inserted = await M.LayoutPreset.insertMany(DEFAULT_PRESETS);
     res.json({ ok: true, seededCount: inserted.length, presets: inserted });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.post('/layout-presets', requireManager, async (req, res) => {
+router.post('/layout-presets', validate(S['POST /layout-presets']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
-    const data = { ...req.body };
-    if (!data.createdBy && req.user && req.user.name) data.createdBy = req.user.name;
+    const allowedPreset = ['name', 'description', 'timingSet', 'defaultLabDuration', 'workingDays', 'periods', 'days', 'timings', 'isDefault', 'active'];
+    const data = {};
+    for (const k of allowedPreset) {
+      if (req.body && req.body[k] !== undefined) data[k] = req.body[k];
+    }
+    if (req.user && req.user.name) data.createdBy = req.user.name;
     res.status(201).json(await M.LayoutPreset.create(data));
   } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-router.post('/layout-presets/:id/apply', requireManager, async (req, res) => {
-  try {
-    const { classId, strategy = 'overwrite' } = req.body;
-    if (!classId) return res.status(400).json({ error: 'Target classId is required' });
-
-    const preset = await M.LayoutPreset.findById(req.params.id);
-    if (!preset) return res.status(404).json({ error: 'Preset template not found' });
-
-    const templateGrid = preset.grid || [];
-    if (!templateGrid.length) {
-      return res.status(400).json({ error: 'This preset does not contain a structural grid. Select a full timetable template.' });
-    }
-
-    const targetClass = await M.Class.findById(classId).lean();
-    if (!targetClass) return res.status(404).json({ error: 'Target class not found' });
-
-    let finalGrid = [];
-    let draft = await M.SemesterTemplate.findOne({ classId, status: 'draft' });
-
-    if (strategy === 'merge' && draft && Array.isArray(draft.grid) && draft.grid.length) {
-      const templateKeys = new Set(templateGrid.map(s => `${s.day}_${s.period}`));
-      const nonOverlappingExisting = draft.grid.filter(s => !templateKeys.has(`${s.day}_${s.period}`));
-      finalGrid = [...nonOverlappingExisting, ...templateGrid];
-    } else {
-      finalGrid = templateGrid;
-    }
-
-    const conflicts = await detectConflicts(finalGrid, classId, draft ? draft._id : null);
-
-    if (draft) {
-      draft.grid = finalGrid;
-      await draft.save();
-    } else {
-      draft = await M.SemesterTemplate.create({
-        classId,
-        grid: finalGrid,
-        status: 'draft',
-        version: 1
-      });
-    }
-
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Template Applied to Class',
-      `Applied template "${preset.name}" (${finalGrid.length} slots) to class "${targetClass.name}" [strategy: ${strategy}]`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'action' }
-    );
-
-    res.json({
-      ok: true,
-      message: `Template "${preset.name}" successfully applied to ${targetClass.name}.`,
-      data: {
-        draftTemplateId: draft._id,
-        appliedSlotsCount: finalGrid.length,
-        conflicts
-      }
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
     });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
   }
+}));
+
+router.post('/layout-presets/:id/apply', validate(S['POST /layout-presets/:id/apply']), requireManager, requireTimetableContentWrite, async (req, res) => {
+  // Retired in plan task 1.6 (ENV-1, ENV-5, ENV-11).
+  res.status(410).json({ error: "Applying a layout preset to a draft is not available yet: drafts live in workspaces. It returns with the workspace editor." });
 });
 
-router.put('/layout-presets/:id', requireManager, async (req, res) => {
+router.put('/layout-presets/:id', validate(S['PUT /layout-presets/:id']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     const allowed = ['name', 'description', 'periods', 'days', 'timings', 'isDefault', 'active'];
     const safeData = {};
@@ -4224,98 +4417,63 @@ router.put('/layout-presets/:id', requireManager, async (req, res) => {
     if (!preset) return res.status(404).json({ error: 'Preset not found' });
     res.json(preset);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.delete('/layout-presets/:id', requireManager, async (req, res) => {
+router.delete('/layout-presets/:id', validate(S['DELETE /layout-presets/:id']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     await M.LayoutPreset.findByIdAndDelete(req.params.id);
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ── Semester templates (main draft / published document) ──
 
-router.get('/semester-templates', async (req, res) => {
+router.get('/semester-templates', validate(S['GET /semester-templates']), asyncHandler(async (req, res, next) => {
   try {
     const filter = {};
     if (req.query.classId) filter.classId = sanitizeToObjectId(req.query.classId);
     if (req.query.status) filter.status = sanitizeToString(req.query.status);
     res.json(await M.SemesterTemplate.find(filter).sort({ updatedAt: -1 }).lean());
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
+}));
+
+router.post('/semester-templates', validate(S['POST /semester-templates']), requireManager, requireTimetableContentWrite, async (req, res) => {
+  // Retired in plan task 1.6 (ENV-1, ENV-5, ENV-11).
+  res.status(410).json({ error: "Drafts are saved in the workspace now, not as semester templates. Use the Development matrix." });
 });
 
-router.post('/semester-templates', requireManager, async (req, res) => {
-  try {
-    if (!canAccessDev(req)) {
-      return res.status(403).json({ error: 'Development environment access is restricted' });
-    }
-    const template = await M.SemesterTemplate.create({ ...req.body, status: 'draft' });
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Semester Template Created', `Draft template for class ${req.body.classId}`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'entry-create' }
-    );
-    res.status(201).json(template);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-router.get('/semester-templates/:id', async (req, res) => {
+router.get('/semester-templates/:id', validate(S['GET /semester-templates/:id']), asyncHandler(async (req, res, next) => {
   try {
     const doc = await M.SemesterTemplate.findById(req.params.id).lean();
     if (!doc) return res.status(404).json({ error: 'Template not found' });
     res.json(doc);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.put('/semester-templates/:id', requireManager, async (req, res) => {
-  try {
-    if (!canAccessDev(req)) {
-      return res.status(403).json({ error: 'Development environment access is restricted' });
-    }
-
-    const restricted = ['status', 'classId', 'version', 'publishedAt', 'publishedBy'];
-    if (restricted.some(f => req.body && req.body[f] !== undefined)) {
-      return res.status(400).json({ error: 'Status and system fields cannot be modified directly via template update' });
-    }
-
-    const current = await M.SemesterTemplate.findById(req.params.id);
-    if (!current) return res.status(404).json({ error: 'Template not found' });
-    if (current.status === 'published') {
-      return res.status(403).json({ error: 'Published templates are immutable; create a new draft first' });
-    }
-
-    const updatePayload = {};
-    const allowed = ['name', 'description', 'notes', 'timingSetId', 'grid'];
-    for (const key of allowed) {
-      if (req.body && req.body[key] !== undefined) {
-        updatePayload[key] = req.body[key];
-      }
-    }
-
-    if (Array.isArray(updatePayload.grid)) {
-      updatePayload.grid = normalizeGridSlots(updatePayload.grid);
-    }
-
-    const updated = await M.SemesterTemplate.findByIdAndUpdate(req.params.id, { $set: updatePayload }, { returnDocument: 'after' });
-    if (updatePayload.grid && Array.isArray(updatePayload.grid)) {
-      await syncCombinedSlotsAcrossClasses(current.classId, current.className || '', updatePayload.grid, 'development', req.user);
-    }
-    res.json(updated);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
+router.put('/semester-templates/:id', validate(S['PUT /semester-templates/:id']), requireManager, requireTimetableContentWrite, async (req, res) => {
+  // Retired in plan task 1.6 (ENV-1, ENV-5, ENV-11).
+  res.status(410).json({ error: "Drafts are saved in the workspace now, not as semester templates. Use the Development matrix." });
 });
 
 // ── Timetable Publish Workflow Helpers (Item 8) ──
@@ -4515,153 +4673,22 @@ async function computePublishDiff(draftTemplate) {
   };
 }
 
-router.get('/semester-templates/:id/publish-preview', requireManager, async (req, res) => {
-  try {
-    const template = await M.SemesterTemplate.findById(req.params.id);
-    if (!template) return res.status(404).json({ error: 'Template not found' });
+const RETIRED_PUBLISH_MSG = 'Direct template publishing is retired. Use the workspace commit approval flow (/api/timetable/workspaces/:id/submit -> /api/timetable/commits/:trackId/approve -> /api/timetable/commits/:trackId/commit).';
 
-    const preview = await computePublishDiff(template);
-    const conflicts = await detectConflicts(template.grid || [], template.classId, template._id);
-
-    res.json({
-      ok: true,
-      data: {
-        ...preview,
-        conflicts
-      }
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.get('/semester-templates/:id/publish-preview', authMiddleware, validate(S['GET /semester-templates/:id/publish-preview']), async (req, res) => {
+  // Retired in plan task 9.4.
+  res.status(410).json({ error: RETIRED_PUBLISH_MSG });
 });
 
-router.post('/semester-templates/:id/publish', requireManager, async (req, res) => {
-  try {
-    const template = await M.SemesterTemplate.findById(req.params.id);
-    if (!template) return res.status(404).json({ error: 'Template not found' });
-
-    // Gate check: non-exempt users cannot publish unapproved drafts if requireHodApproval is enabled
-    const isExempt = isSudoAdmin(req.user) || req.user.isHod === true;
-    if (!isExempt) {
-      const modelsSetting = await M.Settings.findOne({ key: 'models' }).lean();
-      const requireApproval = modelsSetting?.value?.requireHodApproval !== false;
-      if (requireApproval) {
-        const hasApprovedVersion = await M.TimetableVersion.exists({
-          classId: template.classId,
-          verificationStatus: 'approved'
-        });
-        if (template.status !== 'approved' && !hasApprovedVersion) {
-          return res.status(403).json({
-            error: 'Direct live publishing is disabled. Timetable changes must be approved by HOD before publishing.'
-          });
-        }
-      }
-    }
-
-    // Server-side conflict detection before publish
-    const conflicts = await detectConflicts(template.grid || [], template.classId, template._id);
-    if (conflicts.length) {
-      return res.status(409).json({
-        error: `Cannot publish: ${conflicts.length} conflict(s) detected`,
-        conflicts
-      });
-    }
-
-    // Compute diff and affected records before snapshot & state update
-    const diffInfo = await computePublishDiff(template);
-
-    const summary = req.body.changeSummary || `Published v${(template.version || 1) + 1} (${diffInfo.stats.addedCount} added, ${diffInfo.stats.modifiedCount} modified, ${diffInfo.stats.removedCount} removed)`;
-    const published = await snapshotAndPublish(template, req, summary);
-
-    // Notification Fan-Out (if notifyUsers is not explicitly false)
-    const notifyUsers = req.body.notifyUsers !== false;
-    let notifResult = { teachersNotified: 0, studentsNotified: 0 };
-
-    if (notifyUsers) {
-      const cls = await M.Class.findById(template.classId).select('name').lean();
-      const className = cls ? cls.name : 'your class';
-
-      // Teacher Fan-Out
-      const teacherNotifs = [];
-      for (const t of diffInfo.affectedTeachers) {
-        let msg = `Official timetable updated for ${className} (v${published.version}): `;
-        const parts = [];
-        if (t.added > 0) parts.push(`${t.added} new slot${t.added > 1 ? 's' : ''}`);
-        if (t.modified > 0) parts.push(`${t.modified} modified slot${t.modified > 1 ? 's' : ''}`);
-        if (t.removed > 0) parts.push(`${t.removed} removed slot${t.removed > 1 ? 's' : ''}`);
-        msg += parts.join(', ') || 'Schedule revised';
-
-        teacherNotifs.push({
-          type: 'info',
-          from: req.user.name || 'Timetable Coordinator',
-          fromRole: req.user.role || 'Admin',
-          toTeacherId: t.teacherId || null,
-          toTeacherTrackId: t.trackId || '',
-          toTeacherName: t.name,
-          message: msg,
-          priority: 'Normal',
-          status: 'Pending',
-          time: new Date()
-        });
-      }
-
-      if (teacherNotifs.length) {
-        await M.Notification.insertMany(teacherNotifs, { ordered: false }).catch(err => {
-          console.warn('Teacher timetable notification error:', err.message);
-        });
-        notifResult.teachersNotified = teacherNotifs.length;
-      }
-
-      // Student Fan-Out
-      const students = await M.Student.find({ classId: template.classId })
-        .select('_id trackId fullName registerNo')
-        .lean();
-
-      if (students.length) {
-        const studentNotifs = students.map(s => ({
-          type: 'info',
-          from: req.user.name || 'Timetable Coordinator',
-          fromRole: req.user.role || 'Admin',
-          toStudentId: s._id,
-          toStudentTrackId: s.trackId || s.registerNo || '',
-          toStudentName: s.fullName,
-          message: `Official timetable v${published.version} published for ${className}. Check your updated weekly schedule.`,
-          priority: 'Normal',
-          status: 'Pending',
-          time: new Date()
-        }));
-
-        await M.Notification.insertMany(studentNotifs, { ordered: false }).catch(err => {
-          console.warn('Student timetable notification error:', err.message);
-        });
-        notifResult.studentsNotified = studentNotifs.length;
-      }
-    }
-
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Timetable Published',
-      `Template v${published.version} published for class ${published.classId} (${diffInfo.stats.addedCount} added, ${diffInfo.stats.modifiedCount} modified, ${diffInfo.stats.removedCount} removed). Notified ${notifResult.teachersNotified} teachers and ${notifResult.studentsNotified} students.`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'action' }
-    );
-
-    res.json({
-      ok: true,
-      data: published,
-      diff: diffInfo.diff,
-      stats: diffInfo.stats,
-      notifications: notifResult
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.post('/semester-templates/:id/publish', authMiddleware, validate(S['POST /semester-templates/:id/publish']), async (req, res) => {
+  // Retired in plan task 9.4.
+  res.status(410).json({ error: RETIRED_PUBLISH_MSG });
 });
 
 
 // ── Week instances ──
 
-router.post('/week-instances', requireManager, async (req, res) => {
+router.post('/week-instances', validate(S['POST /week-instances']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     const allowedWeekFields = ['semesterTemplateId', 'weekStartDate', 'status', 'modifiedSlots'];
     const safeData = {};
@@ -4670,17 +4697,34 @@ router.post('/week-instances', requireManager, async (req, res) => {
     }
     res.status(201).json(await M.WeekInstance.create(safeData));
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ── Overrides (date-specific slot changes) ──
 
-router.get('/overrides', async (req, res) => {
+router.get('/overrides', validate(S['GET /overrides']), asyncHandler(async (req, res, next) => {
   try {
+    if (!req.user || req.user.role === 'student') {
+      return res.status(403).json({ error: 'Access denied: Students cannot view timetable overrides' });
+    }
     const filter = {};
     if (req.query.classId) filter.classId = sanitizeToObjectId(req.query.classId);
+    if (!isInstPrivilegedReader(req)) {
+      const deptClassIds = await getCallerDeptClassIds(req);
+      if (filter.classId) {
+        const match = deptClassIds.some(id => String(id) === String(filter.classId));
+        if (!match && (req.user.deptId || req.user.deptCode)) {
+          return res.status(403).json({ error: 'Access denied: Class is outside your department scope' });
+        }
+      } else if (req.user.deptId || req.user.deptCode) {
+        filter.classId = { $in: deptClassIds };
+      }
+    }
     if (req.query.date) {
       const dateStr = sanitizeToString(req.query.date);
       if (dateStr) {
@@ -4694,11 +4738,14 @@ router.get('/overrides', async (req, res) => {
     }
     res.json(await M.Override.find(filter).sort({ date: 1 }).lean());
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.post('/overrides', requireManager, async (req, res) => {
+router.post('/overrides', validate(S['POST /overrides']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     const allowedOverrideFields = [
       'date', 'classId', 'period', 'periodNumber', 'type',
@@ -4709,6 +4756,21 @@ router.post('/overrides', requireManager, async (req, res) => {
     for (const f of allowedOverrideFields) {
       if (req.body[f] !== undefined) safeData[f] = req.body[f];
     }
+    const classDoc = await resolveClassAndCheckDept(req, res, safeData.classId);
+    if (!classDoc) return;
+    safeData.classId = classDoc._id;
+
+    if (safeData.type === 'substitute') {
+      const subTarget = {
+        teacherId: safeData.newSlot?.teacherId || safeData.substituteTeacher?.teacherId || safeData.substituteTeacher?.id,
+        trackId: safeData.newSlot?.teacherTrackId || safeData.substituteTeacher?.trackId,
+        name: safeData.newSlot?.teacherName || safeData.newSlot?.teacher || safeData.substituteTeacher?.name
+      };
+      if (await isSelfSubstitution(req.user, subTarget)) {
+        return res.status(403).json({ error: 'Access denied: cannot assign yourself as substitute.' });
+      }
+    }
+
     const override = await M.Override.create(safeData);
     await logAction(
       req.user.trackId, req.user.name, req.user.role,
@@ -4722,14 +4784,17 @@ router.post('/overrides', requireManager, async (req, res) => {
     if (roomId) await forcePushRoomContext(roomId);
     res.status(201).json(override);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ── Version history ──
 
-router.get('/versions', async (req, res) => {
+router.get('/versions', validate(S['GET /versions']), asyncHandler(async (req, res, next) => {
   try {
     const { classId, semesterTemplateId, type } = req.query;
     const filter = {};
@@ -4760,21 +4825,27 @@ router.get('/versions', async (req, res) => {
 
     res.json(enriched);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.get('/versions/:semesterTemplateId', async (req, res) => {
+router.get('/versions/:semesterTemplateId', validate(S['GET /versions/:semesterTemplateId']), asyncHandler(async (req, res, next) => {
   try {
     res.json(await M.TimetableVersion.find({
       semesterTemplateId: req.params.semesterTemplateId
     }).sort({ publishedAt: -1 }).lean());
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.post('/versions/:id/restore', requireManager, async (req, res) => {
+router.post('/versions/:id/restore', validate(S['POST /versions/:id/restore']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     let v = await M.TimetableVersion.findById(req.params.id).lean();
     let snapshot;
@@ -4820,9 +4891,12 @@ router.post('/versions/:id/restore', requireManager, async (req, res) => {
     );
     res.status(201).json({ ok: true, restoredTo: 'Development', template: restored });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // ── Development & Production Versioning & HoD Verification ──
 
@@ -4991,35 +5065,9 @@ async function syncCombinedSlotsAcrossClasses(sourceClassId, sourceClassName, no
       const incoming = TTBlocks.combinedBlocksFor(sourceBlocks, sourceName, sourceClassId, targetCls.name);
 
       if (env === 'production') {
-        const targetSec = await M.SectionTimetable.findOne({ classId: tCId }).lean();
-        const applied = TTBlocks.applyCombined(targetSec?.slots || {}, incoming, sourceName, sourceClassId);
-
-        await M.SectionTimetable.findOneAndUpdate(
-          { classId: tCId },
-          {
-            slots: TTBlocks.toSlotsObj(applied.blocks),
-            className: targetCls.name,
-            updatedBy: user?.name || 'System Sync',
-            ...(targetCls.deptId ? { deptId: targetCls.deptId, deptName: targetCls.deptName } : {})
-          },
-          { upsert: true }
-        );
-
-        const targetTmpl = await M.SemesterTemplate.findOne({ classId: tCId, status: 'published' });
-        if (targetTmpl) {
-          targetTmpl.grid = TTBlocks.toCells(TTBlocks.applyCombined(targetTmpl.grid || [], incoming, sourceName, sourceClassId).blocks);
-          await targetTmpl.save();
-        } else if (incoming.length) {
-          await M.SemesterTemplate.create({
-            classId: tCId,
-            status: 'published',
-            version: 1,
-            versionName: 'Live Combined Schedule',
-            grid: TTBlocks.toCells(incoming),
-            publishedAt: new Date(),
-            publishedBy: user?.name || 'System Sync'
-          });
-        }
+        // Direct production combined writes are retired (ENV-2, ENV-5).
+        // Combined synchronization for Production is handled exclusively by Stage 3 of the Deploy Pipeline.
+        continue;
       } else {
         const draftTmpl = await M.SemesterTemplate.findOne({ classId: tCId, status: 'draft' });
         if (draftTmpl) {
@@ -5041,810 +5089,68 @@ async function syncCombinedSlotsAcrossClasses(sourceClassId, sourceClassName, no
   }
 }
 
-router.post('/save-development', requireManager, async (req, res) => {
-  try {
-    if (!canAccessDev(req)) {
-      return res.status(403).json({ error: 'Development environment access is restricted' });
-    }
-    const { classId, slots, versionName, notes } = req.body;
-    if (!classId) return res.status(400).json({ error: 'classId is required' });
-    const cId = sanitizeToObjectId(classId);
-    const cls = await M.Class.findById(cId).lean();
-    const className = cls?.name || req.body.className || 'General';
-
-    const normalizedSlots = normalizeGridSlots(slots);
-
-    const lastDev = await M.TimetableVersion.findOne({
-      classId: cId,
-      type: 'development'
-    }).sort({ version: -1 }).lean();
-    const nextVer = (lastDev?.version || 0) + 1;
-    const finalName = versionName?.trim() || `Draft v${nextVer}`;
-
-    const versionDoc = await M.TimetableVersion.create({
-      classId: cId,
-      className,
-      type: 'development',
-      version: nextVer,
-      versionName: finalName,
-      label: `Draft v${nextVer}`,
-      changeSummary: notes || `Development draft saved (${normalizedSlots.length} slots)`,
-      snapshot: { classId: cId, className, grid: normalizedSlots, slots: normalizedSlots },
-      status: 'draft',
-      savedBy: req.user.name,
-      publishedBy: req.user.name,
-      publishedAt: new Date()
-    });
-
-    let draftTemplate = await M.SemesterTemplate.findOne({ classId: cId, status: 'draft' });
-    if (draftTemplate) {
-      draftTemplate.grid = normalizedSlots;
-      draftTemplate.version = nextVer;
-      draftTemplate.versionName = finalName;
-      await draftTemplate.save();
-    } else {
-      draftTemplate = await M.SemesterTemplate.create({
-        classId: cId,
-        status: 'draft',
-        version: nextVer,
-        versionName: finalName,
-        grid: normalizedSlots
-      });
-    }
-
-    // Auto-sync combined slots into participating classes' drafts
-    await syncCombinedSlotsAcrossClasses(cId, className, normalizedSlots, 'development', req.user);
-
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Development Timetable Saved',
-      `Saved ${finalName} for ${className}`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'save-development', versionId: versionDoc._id }
-    );
-
-    res.json({ ok: true, data: versionDoc, templateId: draftTemplate._id, message: `Development draft saved as ${finalName}` });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.post('/save-development', validate(S['POST /save-development']), requireManager, async (req, res) => {
+  // Retired in plan task 1.6 (ENV-1, ENV-5, ENV-11).
+  res.status(410).json({ error: "Drafts are saved in the workspace now, not as semester templates. Use the Development matrix." });
 });
 
-router.post('/save-production', requireManager, async (req, res) => {
-  try {
-    if (process.env.TIMETABLE_PRODUCTION_READ_ONLY === 'true') {
-      return res.status(403).json({ error: 'Production is view-only. Updates must be submitted via Workspace Commits.' });
-    }
-    if (!canAccessDev(req)) {
-      return res.status(403).json({ error: 'Production save is restricted' });
-    }
-    // Gate check: exempt Admins and HODs (since they are approvers)
-    const isExempt = isSudoAdmin(req.user) || req.user.isHod === true;
-    if (!isExempt) {
-      const modelsSetting = await M.Settings.findOne({ key: 'models' }).lean();
-      // If setting is unset/undefined in DB, default to true (gate ON)
-      const requireApproval = modelsSetting?.value?.requireHodApproval !== false;
-      if (requireApproval) {
-        return res.status(403).json({
-          error: 'Direct live publishing is disabled. Timetable changes must be submitted for HOD approval.'
-        });
-      }
-    }
+router.post('/save-production', validate(S['POST /save-production']), requireManager, asyncHandler(async (req, res) => {
+  // Retired in Phase 11 Task 11.5 per Rules ENV-2, ENV-5
+  return res.status(410).json({
+    error: 'Direct production saves via /save-production are retired; changes must go through Development and the Deploy pipeline or force-edit (Rules ENV-2, ENV-5)'
+  });
+}));
 
-    const { classId, slots, versionName, notes } = req.body;
-    if (!classId) return res.status(400).json({ error: 'classId is required' });
-    const cId = sanitizeToObjectId(classId);
-    const cls = await M.Class.findById(cId).lean();
-    const className = cls?.name || req.body.className || 'General';
+const RETIRED_VERIFICATION_MSG = 'Legacy timetable verification requests are retired. Use the workspace commit approval flow (/api/timetable/workspaces/:id/submit -> /api/timetable/commits/:trackId/approve -> /api/timetable/commits/:trackId/commit).';
 
-    const normalizedSlots = normalizeGridSlots(slots);
-
-    const lastProd = await M.TimetableVersion.findOne({
-      classId: cId,
-      type: 'production'
-    }).sort({ version: -1 }).lean();
-    const nextVer = (lastProd?.version || 0) + 1;
-    const finalName = versionName?.trim() || `Production v${nextVer}`;
-
-    const versionDoc = await M.TimetableVersion.create({
-      classId: cId,
-      className,
-      type: 'production',
-      version: nextVer,
-      versionName: finalName,
-      label: `Production v${nextVer}`,
-      changeSummary: notes || `Production version saved (${normalizedSlots.length} slots)`,
-      snapshot: { classId: cId, className, grid: normalizedSlots, slots: normalizedSlots },
-      status: 'published',
-      publishedBy: req.user.name,
-      publishedAt: new Date()
-    });
-
-    const slotsObj = gridToSlotsObj(normalizedSlots, className);
-    await M.SectionTimetable.findOneAndUpdate(
-      { classId: cId },
-      {
-        slots: slotsObj,
-        updatedBy: req.user.name,
-        className,
-        ...(cls ? { deptId: cls.deptId, deptName: cls.deptName } : {})
-      },
-      { upsert: true }
-    );
-
-    // Create new published template FIRST before archiving old ones
-    const newTemplate = await M.SemesterTemplate.create({
-      classId: cId,
-      status: 'published',
-      version: nextVer,
-      versionName: finalName,
-      grid: normalizedSlots,
-      publishedAt: new Date(),
-      publishedBy: req.user.name
-    });
-    await M.SemesterTemplate.updateMany(
-      { classId: cId, status: 'published', _id: { $ne: newTemplate._id } },
-      { $set: { status: 'archived' } }
-    );
-
-    // Auto-sync class assignments from approved production timetable slots (Change 7)
-    await syncClassAssignmentsFromSlots(cId, normalizedSlots, req.user);
-    // Auto-sync combined slots to participating classes' live schedules
-    await syncCombinedSlotsAcrossClasses(cId, className, normalizedSlots, 'production', req.user);
-    invalidateProductionCache();
-
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Production Timetable Saved',
-      `Saved ${finalName} for ${className}`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'save-production', versionId: versionDoc._id }
-    );
-
-    res.json({ ok: true, data: versionDoc, message: `Production timetable saved as ${finalName}` });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.post('/verification-requests', authMiddleware, validate(S['POST /verification-requests']), async (req, res) => {
+  // Retired in plan task 9.4.
+  res.status(410).json({ error: RETIRED_VERIFICATION_MSG });
 });
 
-router.post('/verification-requests', requireManager, async (req, res) => {
-  try {
-    if (!canAccessDev(req)) {
-      return res.status(403).json({ error: 'Development environment access is restricted' });
-    }
-    const { classId, slots, versionName, notes } = req.body;
-    if (!classId) return res.status(400).json({ error: 'classId is required' });
-    const cId = sanitizeToObjectId(classId);
-    const cls = await M.Class.findById(cId).lean();
-    const className = cls?.name || 'Class';
-    const deptId = cls?.deptId;
-    const dept = deptId ? await M.Department.findById(deptId).lean() : null;
-
-    // Resolve specific HoD teacher for this class's department
-    let hodTeacher = null;
-    if (dept && dept.hodId) {
-      hodTeacher = await M.Teacher.findById(dept.hodId).lean();
-    }
-    if (!hodTeacher && dept) {
-      hodTeacher = await M.Teacher.findOne({
-        $or: [
-          { deptId: dept._id, isHod: true },
-          { deptCode: dept.code, isHod: true },
-          { 'specials.option': 'isHod', 'specials.key': dept.name },
-          { 'specials.option': 'isHod', 'specials.key': dept.code }
-        ]
-      }).lean();
-    }
-    if (!hodTeacher && cls?.deptCode) {
-      hodTeacher = await M.Teacher.findOne({
-        deptCode: cls.deptCode,
-        $or: [{ isHod: true }, { 'specials.option': 'isHod' }]
-      }).lean();
-    }
-
-    const normalizedSlots = normalizeGridSlots(slots);
-
-    const lastProd = await M.TimetableVersion.findOne({ classId: cId, type: 'production' }).sort({ version: -1 }).lean();
-    const nextVer = (lastProd?.version || 0) + 1;
-    const finalName = versionName?.trim() || `Production v${nextVer} (Pending Verification)`;
-
-    const versionDoc = await M.TimetableVersion.create({
-      classId: cId,
-      className,
-      type: 'production',
-      version: nextVer,
-      versionName: finalName,
-      label: `Production v${nextVer}`,
-      changeSummary: notes || `Submitted for HoD verification (${normalizedSlots.length} slots)`,
-      snapshot: { classId: cId, className, slots: normalizedSlots },
-      status: 'pending_approval',
-      savedBy: req.user.name,
-      savedByTeacherId: req.user._id,
-      savedByTrackId: req.user.trackId || '',
-      verificationStatus: 'pending',
-      verificationRequest: {
-        requestedBy: req.user.name,
-        requestedByTeacherId: req.user._id,
-        requestedByTrackId: req.user.trackId || '',
-        requestedByEmail: req.user.email || '',
-        requestedByRole: req.user.role || '',
-        requestedAt: new Date(),
-        notes: notes || 'Draft ready for departmental verification',
-        hodId: hodTeacher?._id || dept?.hodId || null,
-        hodName: hodTeacher?.fullName || hodTeacher?.name || dept?.hodName || 'HOD'
-      }
-    });
-
-    await M.SemesterTemplate.updateMany(
-      { classId: cId, status: 'draft' },
-      { $set: { status: 'pending_approval' } }
-    );
-
-    // Auto-sync combined slots into participating classes' drafts
-    await syncCombinedSlotsAcrossClasses(cId, className, normalizedSlots, 'development', req.user);
-
-    if (hodTeacher) {
-      await M.Notification.create({
-        type: 'timetable-verification',
-        from: req.user.name,
-        fromRole: req.user.role,
-        toTeacherId: hodTeacher._id,
-        toTeacherTrackId: hodTeacher.trackId || '',
-        toTeacherName: hodTeacher.fullName || hodTeacher.name || dept?.hodName || 'HOD',
-        timetableVersionId: versionDoc._id,
-        classId: cId,
-        className: className,
-        message: `Timetable verification request submitted for ${className} (${finalName}) by ${req.user.name}. Please review and approve.`,
-        priority: 'High',
-        status: 'Pending',
-        time: new Date()
-      }).catch(e => console.warn('HoD notification error:', e.message));
-    }
-
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Timetable Verification Requested',
-      `Submitted ${className} to HoD for approval`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'verification-request', versionId: versionDoc._id }
-    );
-
-    res.json({ ok: true, data: versionDoc, message: 'Verification request submitted to HoD for approval.' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.get('/verification-requests', authMiddleware, validate(S['GET /verification-requests']), async (req, res) => {
+  // Retired in plan task 9.4.
+  res.status(410).json({ error: RETIRED_VERIFICATION_MSG });
 });
 
-router.get('/verification-requests', async (req, res) => {
-  try {
-    if (!canAccessApprovals(req.user)) {
-      return res.status(403).json({
-        error: 'Access denied: Timetable verification requests and approvals are restricted to Timetable Coordinators and Department HoDs only.'
-      });
-    }
-
-    const filter = {
-      verificationStatus: { $in: ['pending', 'approved', 'rejected', 'withdrawn'] }
-    };
-    if (req.query.classId) filter.classId = sanitizeToObjectId(req.query.classId);
-    if (req.query.status) filter.verificationStatus = sanitizeToString(req.query.status);
-
-    if (req.query.deptId) {
-      const deptIdParam = req.query.deptId;
-      const deptObjId = sanitizeToObjectId(deptIdParam);
-      const deptStr = sanitizeToString(deptIdParam).trim();
-
-      const deptOr = [];
-      if (deptObjId) deptOr.push({ _id: deptObjId });
-      if (deptStr) {
-        deptOr.push({ code: new RegExp(`^${escapeRegex(deptStr)}$`, 'i') });
-        deptOr.push({ name: new RegExp(`^${escapeRegex(deptStr)}$`, 'i') });
-        deptOr.push({ trackId: deptStr });
-      }
-
-      const deptDoc = deptOr.length ? await M.Department.findOne({ $or: deptOr }).lean() : null;
-      const resolvedDeptId = deptDoc?._id || deptObjId;
-
-      const classOr = [];
-      if (resolvedDeptId) classOr.push({ deptId: resolvedDeptId });
-      if (deptStr) {
-        classOr.push({ deptCode: new RegExp(`^${escapeRegex(deptStr)}$`, 'i') });
-        classOr.push({ deptName: new RegExp(`^${escapeRegex(deptStr)}$`, 'i') });
-      }
-
-      const deptClasses = classOr.length ? await M.Class.find({ $or: classOr }).select('_id').lean() : [];
-      const cIds = deptClasses.map(c => c._id);
-      filter.classId = { $in: cIds };
-    } else if (req.user) {
-      // Auto-scope for logged-in HoD or departmental staff (TT coordinator)
-      const userDeptId = req.user.deptId;
-      const userDeptCode = req.user.deptCode;
-      const userDeptName = req.user.department;
-
-      const classOr = [];
-      if (userDeptId && mongoose.isValidObjectId(userDeptId)) classOr.push({ deptId: sanitizeToObjectId(String(userDeptId)) });
-      if (userDeptCode) classOr.push({ deptCode: new RegExp(`^${escapeRegex(userDeptCode)}$`, 'i') });
-      if (userDeptName) classOr.push({ deptName: new RegExp(`^${escapeRegex(userDeptName)}$`, 'i') });
-
-      const deptClasses = classOr.length ? await M.Class.find({ $or: classOr }).select('_id').lean() : [];
-      const cIds = deptClasses.map(c => c._id);
-
-      const orBranches = [];
-      if (req.user._id) orBranches.push({ 'verificationRequest.hodId': req.user._id });
-      if (req.user._id) orBranches.push({ 'verificationRequest.requestedByTeacherId': req.user._id });
-      if (req.user.trackId) orBranches.push({ 'verificationRequest.requestedByTrackId': req.user.trackId });
-      if (cIds.length) orBranches.push({ classId: { $in: cIds } });
-
-      if (orBranches.length) {
-        filter.$or = orBranches;
-      }
-    }
-
-    const requests = await M.TimetableVersion.find(filter).sort({ 'verificationRequest.requestedAt': -1, updatedAt: -1 }).lean();
-    res.json({ ok: true, data: requests });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.get('/verification-requests/:id/details', authMiddleware, validate(S['GET /verification-requests/:id/details']), async (req, res) => {
+  // Retired in plan task 9.4.
+  res.status(410).json({ error: RETIRED_VERIFICATION_MSG });
 });
 
-router.get('/verification-requests/:id/details', async (req, res) => {
-  try {
-    if (!canAccessApprovals(req.user)) {
-      return res.status(403).json({
-        error: 'Access denied: Timetable verification requests and approvals are restricted to Timetable Coordinators and Department HoDs only.'
-      });
-    }
-
-    const doc = await M.TimetableVersion.findById(req.params.id).lean();
-    if (!doc) return res.status(404).json({ error: 'Verification request not found' });
-
-    const submittedSlots = normalizeGridSlots(doc.snapshot?.slots || []);
-
-    const sec = await M.SectionTimetable.findOne({ classId: doc.classId }).lean();
-    let liveSlots = [];
-    if (sec && sec.slots && typeof sec.slots === 'object') {
-      liveSlots = normalizeGridSlots(Object.values(sec.slots).filter(Boolean));
-    }
-
-    const prodMap = new Map();
-    liveSlots.forEach(s => {
-      if (!s || !s.day) return;
-      const pNum = typeof s.period === 'number' ? s.period : (parseInt(String(s.period || '1').replace(/\D/g, ''), 10) || 1);
-      prodMap.set(`${s.day}_${pNum}`, { ...s, period: pNum });
-    });
-
-    const submitMap = new Map();
-    submittedSlots.forEach(s => {
-      if (!s || !s.day) return;
-      const pNum = typeof s.period === 'number' ? s.period : (parseInt(String(s.period || '1').replace(/\D/g, ''), 10) || 1);
-      submitMap.set(`${s.day}_${pNum}`, { ...s, period: pNum });
-    });
-
-    const added = [];
-    const removed = [];
-    const modified = [];
-    let unchangedCount = 0;
-
-    submitMap.forEach((sSlot, key) => {
-      if (!prodMap.has(key)) {
-        added.push(sSlot);
-      } else {
-        const pSlot = prodMap.get(key);
-        const sCombStr = (Array.isArray(sSlot.combinedWith) ? sSlot.combinedWith : []).slice().sort().join(',');
-        const pCombStr = (Array.isArray(pSlot.combinedWith) ? pSlot.combinedWith : []).slice().sort().join(',');
-        const isDiff = (
-          (sSlot.subject || '').trim() !== (pSlot.subject || '').trim() ||
-          (sSlot.teacher || '').trim() !== (pSlot.teacher || '').trim() ||
-          (sSlot.room || '').trim() !== (pSlot.room || '').trim() ||
-          Boolean(sSlot.isLab) !== Boolean(pSlot.isLab) ||
-          Number(sSlot.span || 1) !== Number(pSlot.span || 1) ||
-          sSlot.type !== pSlot.type ||
-          sCombStr !== pCombStr
-        );
-        if (isDiff) {
-          modified.push({
-            day: sSlot.day,
-            period: sSlot.period,
-            previous: pSlot,
-            current: sSlot
-          });
-        } else {
-          unchangedCount++;
-        }
-      }
-    });
-
-    prodMap.forEach((pSlot, key) => {
-      if (!submitMap.has(key)) {
-        removed.push(pSlot);
-      }
-    });
-
-    let conflicts = [];
-    try {
-      if (typeof detectConflicts === 'function') {
-        conflicts = await detectConflicts(submittedSlots, doc.classId, doc._id);
-      }
-    } catch (_) {}
-
-    res.json({
-      ok: true,
-      data: {
-        request: doc,
-        submittedSlots,
-        liveSlots,
-        diff: {
-          added,
-          removed,
-          modified,
-          unchangedCount
-        },
-        stats: {
-          totalSlots: submittedSlots.length,
-          addedCount: added.length,
-          removedCount: removed.length,
-          modifiedCount: modified.length,
-          unchangedCount
-        },
-        conflicts
-      }
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.post('/verification-requests/:id/review', authMiddleware, validate(S['POST /verification-requests/:id/review']), async (req, res) => {
+  // Retired in plan task 9.4.
+  res.status(410).json({ error: RETIRED_VERIFICATION_MSG });
 });
 
-router.post('/verification-requests/:id/review', requireManager, async (req, res) => {
-  try {
-    if (!isHodUser(req.user)) {
-      return res.status(403).json({
-        error: 'Access denied: Only Department HoDs can review and approve timetable verification requests.'
-      });
-    }
-
-    const { action, comment } = req.body;
-    if (!['approve', 'reject'].includes(action)) {
-      return res.status(400).json({ error: 'Action must be approve or reject' });
-    }
-    const doc = await M.TimetableVersion.findById(req.params.id);
-    if (!doc) return res.status(404).json({ error: 'Verification request not found' });
-
-    doc.verificationStatus = action === 'approve' ? 'approved' : 'rejected';
-    doc.status = action === 'approve' ? 'approved' : 'rejected';
-    doc.verificationRequest = {
-      ...doc.verificationRequest,
-      approvedBy: req.user.name,
-      approvedAt: new Date(),
-      comment: comment || ''
-    };
-    await doc.save();
-
-    if (action === 'approve') {
-      await M.SemesterTemplate.updateMany(
-        { classId: doc.classId, status: { $in: ['draft', 'pending_approval'] } },
-        { $set: { status: 'approved' } }
-      );
-    } else {
-      await M.SemesterTemplate.updateMany(
-        { classId: doc.classId, status: 'pending_approval' },
-        { $set: { status: 'draft' } }
-      );
-    }
-    await M.Notification.updateMany(
-      {
-        $or: [
-          { timetableVersionId: doc._id },
-          { message: new RegExp(escapeRegex(doc.className), 'i'), type: 'timetable-verification' }
-        ],
-        status: 'Pending'
-      },
-      {
-        $set: {
-          status: 'Solved',
-          read: true,
-          solvedAt: new Date(),
-          readAt: new Date()
-        }
-      }
-    ).catch(e => console.warn('Notification update error:', e.message));
-
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      `Timetable Verification ${action === 'approve' ? 'Approved' : 'Rejected'}`,
-      `${doc.className} ${doc.versionName}: ${comment || ''}`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'verification-review', versionId: doc._id }
-    );
-
-    res.json({ ok: true, data: doc, message: `Timetable ${action === 'approve' ? 'approved' : 'rejected'} successfully.` });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.post('/verification-requests/:id/publish-all', authMiddleware, validate(S['POST /verification-requests/:id/publish-all']), async (req, res) => {
+  // Retired in plan task 9.4.
+  res.status(410).json({ error: RETIRED_VERIFICATION_MSG });
 });
 
-router.post('/verification-requests/:id/publish-all', requireManager, async (req, res) => {
-  try {
-    const doc = await M.TimetableVersion.findById(req.params.id);
-    if (!doc) return res.status(404).json({ error: 'Record not found' });
-    if (doc.verificationStatus !== 'approved') {
-      return res.status(400).json({ error: 'Cannot publish: timetable has not been approved by HoD.' });
-    }
-
-    const rawSlots = doc.snapshot?.slots || [];
-    const normalizedSlots = normalizeGridSlots(rawSlots);
-    const classId = doc.classId;
-    const className = doc.className;
-
-    const slotsObj = gridToSlotsObj(normalizedSlots, className);
-
-    await M.SectionTimetable.findOneAndUpdate(
-      { classId },
-      {
-        slots: slotsObj,
-        updatedBy: req.user.name,
-        className
-      },
-      { upsert: true }
-    );
-
-    const newTemplate = await M.SemesterTemplate.create({
-      classId,
-      status: 'published',
-      version: doc.version || 1,
-      versionName: doc.versionName || `Production v${doc.version || 1}`,
-      grid: normalizedSlots,
-      publishedAt: new Date(),
-      publishedBy: req.user?.name || 'Coordinator'
-    });
-
-    await M.SemesterTemplate.updateMany(
-      { classId, status: 'published', _id: { $ne: newTemplate._id } },
-      { $set: { status: 'archived' } }
-    );
-
-    doc.status = 'published';
-    doc.publishedAt = new Date();
-    doc.publishedBy = req.user?.name || 'Coordinator';
-    await doc.save();
-
-    // Auto-sync class assignments from approved production timetable slots (Change 7)
-    await syncClassAssignmentsFromSlots(classId, normalizedSlots, req.user);
-    // Auto-sync combined slots into participating classes' production schedules
-    await syncCombinedSlotsAcrossClasses(classId, className, normalizedSlots, 'production', req.user);
-
-    const cls = await M.Class.findById(classId).lean();
-    if (cls) {
-      const students = await M.User.find({ classId, role: 'student' }).select('_id').lean();
-      const notifs = students.map(s => ({
-        type: 'info',
-        from: req.user.name || 'Timetable Coordinator',
-        fromRole: 'Admin',
-        toStudentId: s._id,
-        message: `Official approved timetable for ${className} (${doc.versionName}) is now live.`,
-        priority: 'Normal',
-        status: 'Pending',
-        time: new Date()
-      }));
-      if (notifs.length) {
-        await M.Notification.insertMany(notifs, { ordered: false }).catch(() => {});
-      }
-    }
-
-    invalidateProductionCache();
-
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Timetable Published to All',
-      `Official publish of ${doc.versionName} for ${className}`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'publish-all', versionId: doc._id }
-    );
-
-    res.json({ ok: true, data: doc, message: `Official timetable ${doc.versionName} published to all successfully!` });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.post('/verification-requests/:id/withdraw', authMiddleware, validate(S['POST /verification-requests/:id/withdraw']), async (req, res) => {
+  // Retired in plan task 9.4.
+  res.status(410).json({ error: RETIRED_VERIFICATION_MSG });
 });
 
-router.post('/verification-requests/:id/withdraw', requireManager, async (req, res) => {
-  try {
-    const doc = await M.TimetableVersion.findById(req.params.id);
-    if (!doc) return res.status(404).json({ error: 'Verification request not found' });
-    if (doc.verificationStatus !== 'pending') {
-      return res.status(400).json({ error: `Cannot withdraw request: current status is "${doc.verificationStatus}". Only pending submissions can be withdrawn.` });
-    }
-
-    if (!isVerificationRequester(doc, req.user)) {
-      return res.status(403).json({
-        error: 'Access denied: Only the staff member who requested these timetable changes can withdraw this request.'
-      });
-    }
-
-    const { reason } = req.body || {};
-    doc.verificationStatus = 'withdrawn';
-    doc.status = 'withdrawn';
-    if (!doc.verificationRequest) doc.verificationRequest = {};
-    doc.verificationRequest.withdrawnBy = req.user.name;
-    doc.verificationRequest.withdrawnByTeacherId = req.user._id;
-    doc.verificationRequest.withdrawnByTrackId = req.user.trackId || '';
-    doc.verificationRequest.withdrawnAt = new Date();
-    doc.verificationRequest.withdrawnReason = reason || 'Withdrawn by requester';
-    doc.markModified('verificationRequest');
-    await doc.save();
-
-    // Check if there are other pending requests for this class
-    const otherPending = await M.TimetableVersion.exists({
-      classId: doc.classId,
-      verificationStatus: 'pending',
-      _id: { $ne: doc._id }
-    });
-
-    // If no other pending requests exist for this class, revert SemesterTemplate back to 'draft'
-    if (!otherPending) {
-      await M.SemesterTemplate.updateMany(
-        { classId: doc.classId, status: 'pending_approval' },
-        { $set: { status: 'draft' } }
-      );
-    }
-
-    // Cancel pending HoD notifications for this verification request
-    try {
-      if (doc.verificationRequest?.hodId) {
-        await M.Notification.updateMany(
-          {
-            toTeacherId: doc.verificationRequest.hodId,
-            message: { $regex: escapeRegex(doc.className || '') },
-            status: 'Pending'
-          },
-          { $set: { status: 'Cancelled' } }
-        );
-      }
-    } catch (_) {}
-
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Timetable Verification Withdrawn',
-      `Withdrew verification request for ${doc.className} (${doc.versionName})`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'verification-withdraw', versionId: doc._id }
-    );
-
-    res.json({ ok: true, data: doc, message: 'Verification request withdrawn successfully. Timetable draft unlocked.' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.patch('/verification-requests/:id', authMiddleware, validate(S['PATCH /verification-requests/:id']), async (req, res) => {
+  // Retired in plan task 9.4.
+  res.status(410).json({ error: RETIRED_VERIFICATION_MSG });
 });
 
-router.patch('/verification-requests/:id', requireManager, async (req, res) => {
-  try {
-    const doc = await M.TimetableVersion.findById(req.params.id);
-    if (!doc) return res.status(404).json({ error: 'Verification request not found' });
-    if (doc.verificationStatus !== 'pending') {
-      return res.status(400).json({ error: 'Only pending verification requests can be edited.' });
-    }
-
-    if (!isVerificationRequester(doc, req.user)) {
-      return res.status(403).json({
-        error: 'Access denied: Only the staff member who requested these timetable changes can edit this request.'
-      });
-    }
-
-    const { versionName, notes } = req.body || {};
-    if (versionName && typeof versionName === 'string' && versionName.trim()) {
-      doc.versionName = versionName.trim();
-      doc.label = versionName.trim();
-    }
-    if (notes !== undefined) {
-      doc.changeSummary = notes;
-      if (!doc.verificationRequest) doc.verificationRequest = {};
-      doc.verificationRequest.notes = notes;
-    }
-
-    await doc.save();
-
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Timetable Verification Updated',
-      `Updated verification request for ${doc.className} (${doc.versionName})`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'verification-update', versionId: doc._id }
-    );
-
-    res.json({ ok: true, data: doc, message: 'Verification request details updated successfully.' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.post('/verification-requests/:id/reopen-edit', authMiddleware, validate(S['POST /verification-requests/:id/reopen-edit']), async (req, res) => {
+  // Retired in plan task 9.4.
+  res.status(410).json({ error: RETIRED_VERIFICATION_MSG });
 });
 
-router.post('/verification-requests/:id/reopen-edit', requireManager, async (req, res) => {
-  try {
-    const doc = await M.TimetableVersion.findById(req.params.id);
-    if (!doc) return res.status(404).json({ error: 'Verification request not found' });
-
-    if (!isVerificationRequester(doc, req.user)) {
-      return res.status(403).json({
-        error: 'Access denied: Only the staff member who requested these timetable changes can reopen and edit this request.'
-      });
-    }
-
-    // If currently pending, withdraw it so HoD queue is cleared
-    if (doc.verificationStatus === 'pending') {
-      doc.verificationStatus = 'withdrawn';
-      doc.status = 'withdrawn';
-      if (!doc.verificationRequest) doc.verificationRequest = {};
-      doc.verificationRequest.withdrawnBy = req.user.name;
-      doc.verificationRequest.withdrawnByTeacherId = req.user._id;
-      doc.verificationRequest.withdrawnByTrackId = req.user.trackId || '';
-      doc.verificationRequest.withdrawnAt = new Date();
-      doc.verificationRequest.withdrawnReason = 'Reopened into Draft Editor';
-      doc.markModified('verificationRequest');
-      await doc.save();
-    }
-
-    const rawSlots = doc.snapshot?.slots || doc.snapshot?.grid || [];
-    const normalizedSlots = normalizeGridSlots(rawSlots);
-
-    // Archive existing drafts for this class to ensure single clean active draft
-    await M.SemesterTemplate.updateMany(
-      { classId: doc.classId, status: { $in: ['draft', 'pending_approval'] } },
-      { $set: { status: 'archived' } }
-    );
-
-    const newDraft = await M.SemesterTemplate.create({
-      classId: doc.classId,
-      status: 'draft',
-      version: (doc.version || 1) + 1,
-      versionName: doc.versionName ? `${doc.versionName} (Draft)` : `Draft v${(doc.version || 1) + 1}`,
-      grid: normalizedSlots,
-      publishedBy: req.user?.name || 'Coordinator'
-    });
-
-    // Sync combined slots across participating classes
-    try {
-      await syncCombinedSlotsAcrossClasses(doc.classId, doc.className, normalizedSlots, 'development', req.user);
-    } catch (e) {
-      console.warn('[reopen-edit] Failed to sync combined slots:', e.message);
-    }
-
-    // Cancel pending HoD notifications for this verification request
-    try {
-      if (doc.verificationRequest?.hodId) {
-        await M.Notification.updateMany(
-          {
-            toTeacherId: doc.verificationRequest.hodId,
-            message: { $regex: escapeRegex(doc.className || '') },
-            status: 'Pending'
-          },
-          { $set: { status: 'Cancelled' } }
-        );
-      }
-    } catch (_) {}
-
-    await logAction(
-      req.user.trackId, req.user.name, req.user.role,
-      'Timetable Verification Reopened for Edit',
-      `Reopened ${doc.className} (${doc.versionName}) into Draft Editor`,
-      'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'verification-reopen', versionId: doc._id }
-    );
-
-    res.json({
-      ok: true,
-      data: { template: newDraft, version: doc },
-      message: 'Timetable loaded into Draft Editor successfully.'
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.get('/faculty-schedule', requireDevAccess, async (req, res) => {
+router.get('/faculty-schedule', validate(S['GET /faculty-schedule']), requireDevAccess, asyncHandler(async (req, res, next) => {
   try {
     const { teacherName } = req.query;
     if (!teacherName) return res.status(400).json({ error: 'teacherName is required' });
     const env = sanitizeToString(req.query.env || 'production').toLowerCase();
 
     const regex = new RegExp(`^${escapeRegex(teacherName)}$`, 'i');
-    const sectionTimetables = await getSlotSource(env, null, null);
+    const sectionTimetables = await getSlotSource(env, null, null, req);
     const facultySlots = [];
 
     sectionTimetables.forEach(st => {
@@ -5856,6 +5162,7 @@ router.get('/faculty-schedule', requireDevAccess, async (req, res) => {
             ...slot,
             section: clsName,
             classId: st.classId,
+            timingSetCode: slot.timingSetCode || st.timingSetCode || 'SET_1',
             _source: st._source || env
           });
         }
@@ -5866,47 +5173,134 @@ router.get('/faculty-schedule', requireDevAccess, async (req, res) => {
 
     res.json({ ok: true, teacherName, env, slots: facultySlots });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // ── Teacher Schedule & Timetable Endpoints ──
 
-router.get('/my-timetable', async (req, res) => {
+router.get('/class-notice', authMiddleware, validate(S['GET /class-notice']), asyncHandler(async (req, res, next) => {
+  try {
+    const classId = req.query.classId ? sanitizeToObjectId(req.query.classId) : null;
+    if (!classId) return res.json({ ok: true, notice: null, notices: [] });
+    const dateKey = req.query.date ? sanitizeToString(req.query.date) : null;
+    const resolved = await getTimetable(classId, dateKey);
+    const notice = resolved?.notice || null;
+    res.json({ ok: true, notice, notices: notice ? [notice] : [] });
+  } catch (err) {
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
+  }
+}));
+
+router.get('/my-timetable', authMiddleware, validate(S['GET /my-timetable']), asyncHandler(async (req, res, next) => {
   try {
     if (!['teacher', 'admin'].includes(req.user?.role)) {
       return res.status(403).json({ error: 'Access denied. Teacher or admin role required.' });
     }
-    const trackIdOverride = isSudoAdmin(req.user) && req.query.teacherTrackId
-      ? sanitizeToString(req.query.teacherTrackId)
-      : null;
-    const idn = await getTeacherIdentity(req.user, trackIdOverride);
+    const isSudo = isSudoAdmin(req.user);
+    const targetTrackId = req.query.teacherTrackId ? sanitizeToString(req.query.teacherTrackId) : null;
+    const targetTeacherId = req.query.teacherId ? sanitizeToString(req.query.teacherId) : null;
+
+    const callerIdn = await getTeacherIdentity(req.user, null);
+    if (!callerIdn && !isSudo) {
+      return res.status(404).json({ error: 'Teacher record not found for the specified identity.' });
+    }
+
+    // A teacher sees only their own week and load (VIEW-4). Asking for another teacher's week returns 403.
+    if (!isSudo && callerIdn) {
+      if (targetTrackId && targetTrackId !== callerIdn.trackId) {
+        return res.status(403).json({ error: 'Access denied. You may only view your own schedule.' });
+      }
+      if (targetTeacherId && String(targetTeacherId) !== String(callerIdn._id)) {
+        return res.status(403).json({ error: 'Access denied. You may only view your own schedule.' });
+      }
+    }
+
+    const trackIdOverride = isSudo && targetTrackId ? targetTrackId : null;
+    const idn = trackIdOverride ? await getTeacherIdentity(req.user, trackIdOverride) : callerIdn;
     if (!idn) {
       return res.status(404).json({ error: 'Teacher record not found for the specified identity.' });
     }
-    const template = await buildWeeklyTemplate(idn);
+
+    const [template, myChanges] = await Promise.all([
+      buildWeeklyTemplate(idn),
+      getTeacherCommitChanges(idn).catch(() => ({ hasChanges: false, commitTrackIds: [], effectiveDateKeys: [], beforeWeek: [], afterWeek: [], changes: [] }))
+    ]);
+
+    // Calculate workload, prep load and total load against limits (TCH-2)
+    let loadData = null;
+    try {
+      const loadCalc = computeTeacherLoad(idn._id || idn.trackId, template.slots || [], {});
+      let limits = null;
+      try {
+        if (M.Teacher && typeof M.Teacher.findById === 'function') {
+          const teacherDoc = await M.Teacher.findById(idn._id).lean();
+          if (teacherDoc) {
+            limits = await getTeacherAllowedLoad(teacherDoc);
+          }
+        }
+      } catch (_) {
+        limits = null;
+      }
+      loadData = {
+        workload: loadCalc.workload,
+        prepLoad: loadCalc.prepLoad,
+        totalLoad: loadCalc.totalLoad,
+        limits
+      };
+    } catch (_) {}
+
     res.json({
       ok: true,
       data: {
         teacher: { name: idn.fullName, trackId: idn.trackId, _id: idn._id },
         timingSets: template.timingSets,
-        slots: template.slots
+        slots: template.slots,
+        notices: template.notices || [],
+        load: loadData,
+        changes: myChanges
       }
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.get('/my-schedule', async (req, res) => {
+router.get('/my-schedule', authMiddleware, validate(S['GET /my-schedule']), asyncHandler(async (req, res, next) => {
   try {
     if (!['teacher', 'admin'].includes(req.user?.role)) {
       return res.status(403).json({ error: 'Access denied. Teacher or admin role required.' });
     }
-    const trackIdOverride = isSudoAdmin(req.user) && req.query.teacherTrackId
-      ? sanitizeToString(req.query.teacherTrackId)
-      : null;
-    const idn = await getTeacherIdentity(req.user, trackIdOverride);
+    const isSudo = isSudoAdmin(req.user);
+    const targetTrackId = req.query.teacherTrackId ? sanitizeToString(req.query.teacherTrackId) : null;
+    const targetTeacherId = req.query.teacherId ? sanitizeToString(req.query.teacherId) : null;
+
+    const callerIdn = await getTeacherIdentity(req.user, null);
+    if (!callerIdn && !isSudo) {
+      return res.status(404).json({ error: 'Teacher record not found for the specified identity.' });
+    }
+
+    // A teacher sees only their own week and load (VIEW-4). Asking for another teacher's week returns 403.
+    if (!isSudo && callerIdn) {
+      if (targetTrackId && targetTrackId !== callerIdn.trackId) {
+        return res.status(403).json({ error: 'Access denied. You may only view your own schedule.' });
+      }
+      if (targetTeacherId && String(targetTeacherId) !== String(callerIdn._id)) {
+        return res.status(403).json({ error: 'Access denied. You may only view your own schedule.' });
+      }
+    }
+
+    const trackIdOverride = isSudo && targetTrackId ? targetTrackId : null;
+    const idn = trackIdOverride ? await getTeacherIdentity(req.user, trackIdOverride) : callerIdn;
     if (!idn) {
       return res.status(404).json({ error: 'Teacher record not found for the specified identity.' });
     }
@@ -5919,116 +5313,94 @@ router.get('/my-schedule', async (req, res) => {
       return res.status(400).json({ error: 'Invalid date format. Expected YYYY-MM-DD.' });
     }
 
-    const days = await resolveTeacherRange(idn, fromStr, toStr);
+    const [days, notices, myChanges] = await Promise.all([
+      resolveTeacherRange(idn, fromStr, toStr),
+      getTeacherActiveNotices(idn).catch(() => []),
+      getTeacherCommitChanges(idn).catch(() => ({ hasChanges: false, commitTrackIds: [], effectiveDateKeys: [], beforeWeek: [], afterWeek: [], changes: [] }))
+    ]);
     res.json({
       ok: true,
       data: {
         teacher: { name: idn.fullName, trackId: idn.trackId },
         from: fromStr,
         to: toStr,
-        days
+        days,
+        notices,
+        changes: myChanges
       }
     });
   } catch (err) {
     if (err.message && (err.message.includes('Invalid date') || err.message.includes('limit of 14 days'))) {
-      return res.status(400).json({ error: err.message });
+      return next(err);
     }
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.get('/free-room-slots', requireDevAccess, async (req, res) => {
+// (Saturday Planner routes mounted above /:id wildcard route; F3)
+
+router.get('/free-room-slots', validate(S['GET /free-room-slots']), requireDevAccess, asyncHandler(async (req, res, next) => {
   try {
-    const { roomName } = req.query;
-    const env = sanitizeToString(req.query.env || 'production').toLowerCase();
-    const sectionTimetables = await getSlotSource(env, null, req.query.deptId || null);
-    const occupiedMap = new Map();
+    const { roomName, timingSetCode, span } = req.query;
+    const env = sanitizeToString(req.query.env || 'production').toLowerCase() === 'development'
+      ? 'development'
+      : 'production';
+    const deptId = req.query.deptId ? sanitizeToObjectId(req.query.deptId) : null;
 
-    sectionTimetables.forEach(st => {
-      const clsName = st.className || 'General';
-      const slots = st.slots || {};
-      Object.values(slots).forEach(slot => {
-        if (slot && slot.room) {
-          const rKey = slot.room.trim().toLowerCase();
-          const dur = Number(slot.span || slot.duration || 1);
-          const pNum = typeof slot.period === 'number'
-            ? slot.period
-            : (parseInt(String(slot.period || '1').replace(/\D/g, ''), 10) || 1);
-          for (let i = 0; i < dur; i++) {
-            const pCode = `P${pNum + i}`;
-            const key = `${rKey}:${slot.day}:${pCode}`;
-            occupiedMap.set(key, { ...slot, section: clsName, _source: st._source || env });
-          }
-        }
-      });
+    const result = await findFreeRoomSlotsByClock({
+      env,
+      deptId,
+      roomName,
+      timingSetCode,
+      span
+    }, {
+      loadSlotSource: (effectiveEnv) => getSlotSource(effectiveEnv, null, deptId, req)
     });
 
-    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const periods = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'];
-
-    if (roomName) {
-      const rKey = roomName.trim().toLowerCase();
-      const freeSlots = [];
-      const occupiedSlots = [];
-
-      days.forEach(day => {
-        periods.forEach(p => {
-          const key = `${rKey}:${day}:${p}`;
-          const occ = occupiedMap.get(key);
-          if (occ) {
-            occupiedSlots.push({ day, period: p, ...occ });
-          } else {
-            freeSlots.push({ day, period: p, room: roomName });
-          }
-        });
-      });
-
-      return res.json({ ok: true, roomName, env, freeSlots, occupiedSlots });
-    }
-
-    const allRooms = await M.Room.find({ status: { $ne: 'Inactive' } }).select('hallNo name category type capacity buildingName').lean();
-    const roomSummary = allRooms.map(r => {
-      const rKey = (r.hallNo || r.name).trim().toLowerCase();
-      let occupiedCount = 0;
-      days.forEach(day => {
-        periods.forEach(p => {
-          if (occupiedMap.has(`${rKey}:${day}:${p}`)) occupiedCount++;
-        });
-      });
-      const totalAvailablePeriods = days.length * periods.length;
-      const freeCount = totalAvailablePeriods - occupiedCount;
-      return {
-        room: r.hallNo || r.name,
-        name: r.name,
-        capacity: r.capacity,
-        type: r.type,
-        building: r.buildingName,
-        occupiedPeriods: occupiedCount,
-        freePeriods: freeCount,
-        utilizationPct: Math.round((occupiedCount / totalAvailablePeriods) * 100)
-      };
-    });
-
-    res.json({ ok: true, rooms: roomSummary });
+    res.json(result);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ── Substitution requests ──
 
-router.get('/substitutions', async (req, res) => {
+router.get('/substitutions', validate(S['GET /substitutions']), asyncHandler(async (req, res, next) => {
   try {
-    res.json(await M.SubstitutionRequest.find().sort({ createdAt: -1 }).lean());
+    if (!req.user || req.user.role === 'student') {
+      return res.status(403).json({ error: 'Access denied: Students cannot view faculty substitution requests' });
+    }
+    const includeCancelled = String(req.query.includeCancelled || '').toLowerCase() === 'true';
+    const filter = includeCancelled ? {} : { status: { $ne: 'cancelled' } };
+    if (!isInstPrivilegedReader(req) && (req.user.deptId || req.user.deptCode)) {
+      const deptClassIds = await getCallerDeptClassIds(req);
+      filter.$or = [
+        ...(req.user.deptId ? [{ deptId: req.user.deptId }] : []),
+        ...(deptClassIds.length ? [{ classId: { $in: deptClassIds } }] : []),
+        ...(req.user._id ? [{ teacherId: req.user._id }, { proposedTeacherId: req.user._id }] : [])
+      ];
+    }
+    res.json(await M.SubstitutionRequest.find(filter).sort({ createdAt: -1 }).lean());
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.post('/substitutions', authMiddleware, async (req, res) => {
+router.post('/substitutions', authMiddleware, validate(S['POST /substitutions']), asyncHandler(async (req, res, next) => {
   try {
-    if (req.user.role !== 'teacher' && req.user.role !== 'admin' && !canManage(req)) {
+    if (isTimetableWriteForbidden(req)) {
+      return res.status(403).json({
+        error: 'Admins and Principal have read-only access to timetable content (Rule ROLE-2)'
+      });
+    }
+    if (req.user.role !== 'teacher' && !canManage(req)) {
       return res.status(403).json({ error: 'Access denied: Faculty or Timetable Coordinator role required' });
     }
     const allowedFields = ['classId', 'className', 'subjectId', 'subjectName', 'date', 'period', 'periodNumber', 'slot', 'reason', 'proposedTeacherId', 'proposedTeacherName', 'day', 'deptId'];
@@ -6044,15 +5416,34 @@ router.post('/substitutions', authMiddleware, async (req, res) => {
     });
     res.status(201).json(sub);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.put('/substitutions/:id/:decision', requireManager, async (req, res) => {
+router.put('/substitutions/:id/:decision', validate(S['PUT /substitutions/:id/:decision']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     if (!['approve', 'reject'].includes(req.params.decision)) {
       return res.status(400).json({ error: 'Invalid decision — must be approve or reject' });
     }
+    const existingSub = await M.SubstitutionRequest.findById(req.params.id).lean();
+    if (!existingSub) return res.status(404).json({ error: 'Substitution request not found' });
+
+    let subDeptId = existingSub.deptId || null;
+    let subDeptObj = existingSub;
+    if (!subDeptId && existingSub.classId) {
+      const cls = await M.Class.findById(existingSub.classId).select('deptId deptCode deptName').lean();
+      if (cls) {
+        subDeptId = cls.deptId || null;
+        subDeptObj = cls;
+      }
+    }
+    if (!(await assertDeptScopeForEntity(req, res, subDeptId, subDeptObj, 'substitution request'))) {
+      return;
+    }
+
     const sub = await M.SubstitutionRequest.findByIdAndUpdate(
       req.params.id,
       {
@@ -6062,29 +5453,33 @@ router.put('/substitutions/:id/:decision', requireManager, async (req, res) => {
       { returnDocument: 'after' }
     );
     if (!sub) return res.status(404).json({ error: 'Substitution request not found' });
+    const nextLogTrackId = await getNextLogTrackId();
     await logAction(
-      req.user.trackId, req.user.name, req.user.role,
+      req.user.trackId || req.user._id, req.user.name, req.user.role,
       `Substitution ${req.params.decision === 'approve' ? 'Approved' : 'Rejected'}`,
       `Request ${req.params.id} by ${sub.teacherName}`,
       'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'action' }
+      { module: 'timetable', subType: 'action', trackId: nextLogTrackId }
     );
     res.json(sub);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ── Exports ──
 
-router.get('/exports/:type', requireManager, requireDevAccess, async (req, res) => {
+router.get('/exports/:type', validate(S['GET /exports/:type']), requireManager, requireDevAccess, asyncHandler(async (req, res, next) => {
   try {
     const { type } = req.params;
     const { classId } = req.query;
     const env = sanitizeToString(req.query.env || 'production').toLowerCase();
     const deptId = req.query.deptId ? sanitizeToObjectId(req.query.deptId) : null;
-    const slotSources = await getSlotSource(env, classId ? sanitizeToObjectId(classId) : null, deptId);
+    const slotSources = await getSlotSource(env, classId ? sanitizeToObjectId(classId) : null, deptId, req);
     let rows = [];
 
     if (type === 'workload') {
@@ -6134,12 +5529,26 @@ router.get('/exports/:type', requireManager, requireDevAccess, async (req, res) 
       });
     }
 
+    let effectiveDate = null;
+    let effectiveDateKey = todayIST();
+    try {
+      const latestCommit = await M.TimetableCommit.findOne({
+        status: { $in: ['deployed', 'deployed_with_warnings', 'committed'] }
+      }).sort({ committedAt: -1, createdAt: -1 }).lean();
+      if (latestCommit?.effectiveDateKey) {
+        effectiveDateKey = latestCommit.effectiveDateKey;
+        effectiveDate = latestCommit.effectiveDate;
+      }
+    } catch (_) {}
+
     res.json({
       ok: true,
       data: {
         type,
         env,
         watermark: env === 'development' ? 'DRAFT — UNFINALIZED' : 'LIVE — PRODUCTION',
+        effectiveDate,
+        effectiveDateKey,
         sourcesSummary: {
           totalClasses: slotSources.length,
           developmentDrafts: slotSources.filter(s => s._source === 'development').length,
@@ -6151,255 +5560,80 @@ router.get('/exports/:type', requireManager, requireDevAccess, async (req, res) 
       }
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ══════════════════════════════════════════════════════
 //  TEACHER FREE-SLOT FINDER (Item 11 & Calendar Item 12)
 // ══════════════════════════════════════════════════════
 
-router.get('/free-teachers', async (req, res) => {
+router.get('/free-teachers', validate(S['GET /free-teachers']), asyncHandler(async (req, res, next) => {
   try {
+    if (req.user?.role === 'student') {
+      return res.status(403).json({ error: 'Students do not have access to faculty substitution tools (VIEW-2).' });
+    }
+
     const dateStr = sanitizeToString(req.query.date) || await todayInInstitutionTz();
-    const dateObj = new Date(dateStr + 'T00:00:00.000Z');
-    const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const dayName = isNaN(dateObj.getTime()) ? (await nowParts()).day : daysOfWeek[dateObj.getUTCDay()];
-    const targetPeriod = req.query.periodNumber
-      ? parseInt(req.query.periodNumber, 10)
-      : (req.query.period ? parseInt(req.query.period, 10) : null);
+    const env = sanitizeToString(req.query.env || 'production').toLowerCase() === 'development'
+      ? 'development'
+      : 'production';
 
-    // Holiday & Calendar check
-    const startOfDay = new Date(dateStr + 'T00:00:00.000Z');
-    const endOfDay = new Date(dateStr + 'T23:59:59.999Z');
-    const calendarDay = await M.CalendarDay.findOne({
-      date: { $gte: startOfDay, $lte: endOfDay }
-    }).lean();
+    const deptId = (req.query.deptId && req.query.deptId !== 'all')
+      ? sanitizeToObjectId(req.query.deptId)
+      : null;
 
-    let isHoliday = false;
-    let holidayReason = '';
-    if (calendarDay?.details?.length) {
-      const holDetail = calendarDay.details.find(d => ['holiday', 'vacation', 'exam', 'event'].includes(d.dayType));
-      if (holDetail) {
-        isHoliday = true;
-        holidayReason = holDetail.comments || `Academic Calendar: ${holDetail.dayType.toUpperCase()}`;
-      }
-    }
-    if (dayName === 'Sunday') {
-      isHoliday = true;
-      holidayReason = holidayReason || 'Sunday (Non-working day)';
-    }
-
-    // Query Teachers
-    const teacherFilter = { status: { $ne: 'Inactive' } };
-    if (req.query.deptId && req.query.deptId !== 'all') {
-      teacherFilter.deptId = sanitizeToObjectId(req.query.deptId);
-    }
-    if (req.query.search) {
-      const s = sanitizeToString(req.query.search);
-      teacherFilter.$or = [
-        { fullName: { $regex: s, $options: 'i' } },
-        { trackId: { $regex: s, $options: 'i' } },
-        { employeeNo: { $regex: s, $options: 'i' } }
-      ];
-    }
-
-    // Exclude the faculty who is searching for substitution (caller) and any explicitly excluded teacher IDs
-    const excludeIds = [
+    // Preserve self-exclusion contract (test-free-slot-finder-fixes.js) while letting
+    // coordinators include themselves if excludeSelf=false is explicitly requested.
+    const includeSelf = String(req.query.excludeSelf || '').toLowerCase() === 'false';
+    const excludeTokens = [
       req.query.excludeTeacherTrackId,
       req.query.excludeTeacherId,
-      req.user?.trackId,
-      req.user?._id ? String(req.user._id) : null,
-      req.user?.employeeNo
+      req.query.excludeTeacherName,
+      includeSelf ? null : req.user?.trackId,
+      includeSelf ? null : (req.user?._id ? String(req.user._id) : null),
+      includeSelf ? null : req.user?.employeeNo
     ].filter(Boolean);
 
-    if (excludeIds.length > 0) {
-      const excludeObjIds = excludeIds.filter(id => mongoose.isValidObjectId(id)).map(id => new mongoose.Types.ObjectId(id));
-      if (excludeObjIds.length > 0) {
-        teacherFilter._id = { ...(teacherFilter._id || {}), $nin: excludeObjIds };
-      }
-      teacherFilter.trackId = { ...(teacherFilter.trackId || {}), $nin: excludeIds };
-      if (req.user?.employeeNo) {
-        teacherFilter.employeeNo = { ...(teacherFilter.employeeNo || {}), $ne: req.user.employeeNo };
-      }
-    }
-
-    const teachers = await M.Teacher.find(teacherFilter).select('_id trackId fullName deptId employeeNo').sort({ fullName: 1 }).lean();
-
-    // Query approved leaves covering dateStr
-    const leaves = await M.TeacherLeaveRequest.find({
-      status: 'Approved',
-      $or: [
-        { dates: dateStr },
-        { fromDate: { $lte: dateStr }, toDate: { $gte: dateStr } }
-      ]
-    }).lean();
-
-    const leaveMap = new Map();
-    leaves.forEach(l => {
-      if (l.teacherTrackId) leaveMap.set(l.teacherTrackId, l);
-      if (l.teacherId) leaveMap.set(String(l.teacherId), l);
-    });
-
-    // Query published timetable teaching slots for dayName from BOTH SemesterTemplate and SectionTimetable
-    const [publishedTemplates, sectionTimetables, legacySlots] = await Promise.all([
-      M.SemesterTemplate.find({ status: 'published' }).lean(),
-      M.SectionTimetable.find().lean(),
-      M.Timetable.find({ day: dayName, isDraft: false }).lean()
-    ]);
-    const teachingSlots = new Set();
-
-    publishedTemplates.forEach(tpl => {
-      (tpl.grid || []).forEach(slot => {
-        if (!slot || slot.day !== dayName) return;
-        const span = Number(slot.span || 1);
-        const startP = typeof slot.period === 'number' ? slot.period : parseInt(String(slot.period).replace(/\D/g, ''), 10) || 1;
-        const teacherName = slot.teacher || slot.teacherName;
-        const teacherId = slot.teacherId ? String(slot.teacherId) : null;
-        const teacherTrackId = slot.teacherTrackId;
-
-        for (let p = startP; p < startP + span; p++) {
-          if (teacherName) teachingSlots.add(`name:${teacherName.toLowerCase()}:${p}`);
-          if (teacherId) teachingSlots.add(`id:${teacherId}:${p}`);
-          if (teacherTrackId) teachingSlots.add(`track:${teacherTrackId}:${p}`);
-        }
-      });
-    });
-
-    sectionTimetables.forEach(st => {
-      const slots = Object.values(st.slots || {});
-      slots.forEach(slot => {
-        if (!slot || slot.day !== dayName) return;
-        const span = Number(slot.span || 1);
-        const startP = typeof slot.period === 'number' ? slot.period : parseInt(String(slot.period).replace(/\D/g, ''), 10) || 1;
-        const teacherName = slot.teacher || slot.teacherName;
-        const teacherId = slot.teacherId ? String(slot.teacherId) : null;
-        const teacherTrackId = slot.teacherTrackId;
-
-        for (let p = startP; p < startP + span; p++) {
-          if (teacherName) teachingSlots.add(`name:${teacherName.toLowerCase()}:${p}`);
-          if (teacherId) teachingSlots.add(`id:${teacherId}:${p}`);
-          if (teacherTrackId) teachingSlots.add(`track:${teacherTrackId}:${p}`);
-        }
-      });
-    });
-
-    // Also check legacy Timetable if any
-    legacySlots.forEach(s => {
-      const p = s.periodNumber || s.startPeriod || 1;
-      if (s.staffName) teachingSlots.add(`name:${s.staffName.toLowerCase()}:${p}`);
-      if (s.staffTrackId) teachingSlots.add(`track:${s.staffTrackId}:${p}`);
-    });
-
-    // Query Day Overrides for dateObj
-    const dayOverrides = await M.Override.find({
-      date: { $gte: startOfDay, $lte: endOfDay }
-    }).lean();
-
-    // Build per-teacher results
-    const resultTeachers = teachers.map(t => {
-      const periodStatus = {};
-      const teacherNameLower = (t.fullName || '').toLowerCase();
-
-      for (let p = 1; p <= 9; p++) {
-        if (isHoliday) {
-          periodStatus[p] = 'holiday';
-          continue;
-        }
-
-        // Leave check
-        const tLeave = leaveMap.get(t.trackId) || leaveMap.get(String(t._id));
-        if (tLeave) {
-          let onLeave = true;
-          if (tLeave.slot === 'FN' && p > 4) onLeave = false;
-          if (tLeave.slot === 'AN' && p <= 4) onLeave = false;
-          if (onLeave) {
-            periodStatus[p] = 'leave';
-            continue;
-          }
-        }
-
-        // Override check: substitute assigned to this teacher (support both teacher & teacherName)
-        const subIn = dayOverrides.find(ov =>
-          ov.period === p &&
-          ov.type === 'substitute' &&
-          (
-            (ov.newSlot?.teacherTrackId && ov.newSlot.teacherTrackId === t.trackId) ||
-            ((ov.newSlot?.teacherName || ov.newSlot?.teacher || '').toLowerCase() === teacherNameLower)
-          )
-        );
-        if (subIn) {
-          periodStatus[p] = 'teaching';
-          continue;
-        }
-
-        // Override check: cancelled or substituted away from this teacher
-        const outOv = dayOverrides.find(ov =>
-          ov.period === p &&
-          (ov.type === 'cancelled' || ov.type === 'substitute') &&
-          (
-            (ov.originalSlot?.teacherTrackId && ov.originalSlot.teacherTrackId === t.trackId) ||
-            ((ov.originalSlot?.teacherName || ov.originalSlot?.teacher || '').toLowerCase() === teacherNameLower)
-          )
-        );
-        if (outOv) {
-          periodStatus[p] = 'free';
-          continue;
-        }
-
-        // Regular scheduled teaching check
-        const isTeaching = teachingSlots.has(`track:${t.trackId}:${p}`) ||
-                           teachingSlots.has(`id:${String(t._id)}:${p}`) ||
-                           teachingSlots.has(`name:${teacherNameLower}:${p}`);
-
-        periodStatus[p] = isTeaching ? 'teaching' : 'free';
-      }
-
-      const isFreeForTarget = targetPeriod
-        ? (periodStatus[targetPeriod] === 'free')
-        : Object.values(periodStatus).some(s => s === 'free');
-
-      const targetPeriodStatus = targetPeriod
-        ? periodStatus[targetPeriod]
-        : (isFreeForTarget ? 'free' : 'busy');
-
-      return {
-        _id: t._id,
-        trackId: t.trackId,
-        fullName: t.fullName,
-        deptId: t.deptId,
-        employeeNo: t.employeeNo,
-        periodStatus,
-        isFreeForTarget,
-        targetPeriodStatus
-      };
-    });
-
-    const availableCount = resultTeachers.filter(t => t.isFreeForTarget).length;
-
-    res.json({
-      ok: true,
+    const result = await findFreeTeachersByClock({
       date: dateStr,
-      day: dayName,
-      targetPeriod,
-      isHoliday,
-      holidayReason,
-      availableCount,
-      teachers: resultTeachers
+      day: req.query.day ? sanitizeToString(req.query.day) : '',
+      periodNumber: req.query.periodNumber ? sanitizeToString(req.query.periodNumber) : '',
+      period: req.query.period ? sanitizeToString(req.query.period) : '',
+      span: req.query.span || req.query.duration || '1',
+      timingSetCode: req.query.timingSetCode ? sanitizeToString(req.query.timingSetCode) : '',
+      classId: req.query.classId ? sanitizeToObjectId(req.query.classId) : null,
+      env,
+      deptId,
+      search: req.query.search ? sanitizeToString(req.query.search) : '',
+      excludeTokens
+    }, {
+      loadSlotSource: (effectiveEnv) => getSlotSource(effectiveEnv, null, null, req, dateStr)
     });
+
+    res.json(result);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ══════════════════════════════════════════════════════
 //  LEAVE & SUBSTITUTION INTEGRATION (Item 6)
 // ══════════════════════════════════════════════════════
 
-router.get('/substitutions-and-leaves', async (req, res) => {
+router.get('/substitutions-and-leaves', validate(S['GET /substitutions-and-leaves']), asyncHandler(async (req, res, next) => {
   try {
+    if (!req.user || req.user.role === 'student') {
+      return res.status(403).json({ error: 'Access denied: Students cannot view faculty leaves and substitutions' });
+    }
     const { classId, className, date } = req.query;
     const dateStr = date || await todayInInstitutionTz();
     const [tYear, tMonth, tDay] = dateStr.split('-').map(Number);
@@ -6415,28 +5649,51 @@ router.get('/substitutions-and-leaves', async (req, res) => {
       if (cls) targetClassId = cls._id;
     }
 
-    // Fetch overrides with type: 'substitute'
+    const isInst = isInstPrivilegedReader(req);
+    let deptClassIds = null;
+    if (!isInst && (req.user.deptId || req.user.deptCode)) {
+      deptClassIds = await getCallerDeptClassIds(req);
+      if (targetClassId && !deptClassIds.some(id => String(id) === String(targetClassId))) {
+        return res.status(403).json({ error: 'Access denied: Class is outside your department scope' });
+      }
+    }
+
+    // Fetch overrides with type: 'substitute' (exclude cancelled/released overrides, PUB-16)
     const overrideFilter = {
       type: 'substitute',
+      status: { $nin: ['cancelled', 'released'] },
       date: { $gte: startOfDay, $lte: endOfDay }
     };
-    if (targetClassId) overrideFilter.classId = targetClassId;
+    if (targetClassId) {
+      overrideFilter.classId = targetClassId;
+    } else if (deptClassIds) {
+      overrideFilter.classId = { $in: deptClassIds };
+    }
 
     const overrides = await M.Override.find(overrideFilter).populate('classId', 'name').lean();
 
-    // Fetch approved teacher leaves covering targetDate
-    const leaves = await M.TeacherLeaveRequest.find({
+    // Fetch approved teacher leaves covering targetDate (scoped to caller dept if non-institution staff)
+    const leaveQuery = {
       status: 'Approved',
       $or: [
         { dates: dateStr },
         { fromDate: { $lte: dateStr }, toDate: { $gte: dateStr } }
       ]
-    }).lean();
+    };
+    if (!isInst) {
+      if (req.user.deptCode) {
+        leaveQuery.deptCode = new RegExp('^' + escapeRegex(String(req.user.deptCode).trim()) + '$', 'i');
+      } else if (req.user.deptId) {
+        leaveQuery.deptId = req.user.deptId;
+      }
+    }
+    const leaves = await M.TeacherLeaveRequest.find(leaveQuery).lean();
 
     // Extract substitutions from leave requests
     const leaveSubstitutions = [];
     leaves.forEach(l => {
       (l.substitutions || []).forEach(sub => {
+        if (sub.status === 'cancelled' || sub.status === 'released') return;
         if (sub.date === dateStr) {
           if (!targetClassId || String(sub.classId) === String(targetClassId) || (className && sub.className === className)) {
             leaveSubstitutions.push({
@@ -6489,7 +5746,7 @@ router.get('/substitutions-and-leaves', async (req, res) => {
       }
     });
 
-    // Active leaves list
+    // Active leaves list (never expose personal/medical leave reason here; B4)
     const activeLeaves = leaves.map(l => ({
       teacherId: l.teacherId,
       teacherTrackId: l.teacherTrackId,
@@ -6497,8 +5754,7 @@ router.get('/substitutions-and-leaves', async (req, res) => {
       leaveType: l.leaveType,
       slot: l.slot,
       fromDate: l.fromDate,
-      toDate: l.toDate,
-      reason: l.reason
+      toDate: l.toDate
     }));
 
     res.json({
@@ -6508,23 +5764,26 @@ router.get('/substitutions-and-leaves', async (req, res) => {
       activeLeaves
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.post('/assign-substitute', requireManager, async (req, res) => {
+router.post('/assign-substitute', validate(S['POST /assign-substitute']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     const { classId, className, date, day, period, originalTeacher, substituteTeacher, substituteTeacherId, subject, room, reason } = req.body;
     if (!substituteTeacher || !period) {
       return res.status(400).json({ error: 'Substitute teacher name and period are required.' });
     }
 
-    let targetClassId = null;
-    if (classId && mongoose.isValidObjectId(classId)) {
-      targetClassId = sanitizeToObjectId(classId);
-    } else if (className) {
-      const cls = await M.Class.findOne({ name: className }).lean();
-      if (cls) targetClassId = cls._id;
+    const classDoc = await resolveClassAndCheckDept(req, res, classId || className);
+    if (!classDoc) return;
+    const targetClassId = classDoc._id;
+
+    if (await isSelfSubstitution(req.user, { teacherId: substituteTeacherId, name: substituteTeacher })) {
+      return res.status(403).json({ error: 'Access denied: cannot assign yourself as substitute.' });
     }
 
     const targetDate = date ? new Date(date) : new Date();
@@ -6532,20 +5791,35 @@ router.post('/assign-substitute', requireManager, async (req, res) => {
     const endOfDay = new Date(Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth(), targetDate.getUTCDate(), 23, 59, 59, 999));
 
     const periodNum = typeof period === 'number' ? period : parseInt(String(period).replace(/\D/g, ''), 10) || 1;
+    const dateKeyStr = toIstDateKey(targetDate);
+    let resolvedSlot = null;
+    try {
+      const resolvedTt = await getTimetable(targetClassId, dateKeyStr);
+      const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const targetDay = day || dayNames[new Date(`${dateKeyStr}T00:00:00.000Z`).getUTCDay()];
+      resolvedSlot = Object.values(resolvedTt?.slots || {}).find(s =>
+        s && Number(s.period) === periodNum && (!targetDay || String(s.day || '').toLowerCase() === String(targetDay).toLowerCase())
+      ) || null;
+    } catch (_) {}
+
+    const effectiveOrigSubject = subject || resolvedSlot?.subject || resolvedSlot?.subjectName || '';
+    const effectiveOrigTeacher = originalTeacher || resolvedSlot?.teacher || resolvedSlot?.teacherName || '';
+    const effectiveRoom = room || resolvedSlot?.room || resolvedSlot?.hallNo || '';
 
     let override = await M.Override.findOne({
       date: { $gte: startOfDay, $lte: endOfDay },
       period: periodNum,
-      ...(targetClassId ? { classId: targetClassId } : {})
+      classId: targetClassId
     });
 
     if (override) {
       override.type = 'substitute';
+      override.status = 'confirmed';
       override.newSlot = buildOverrideSlot({
-        subject: subject || override.originalSlot?.subject || override.originalSlot?.subjectName,
+        subject: effectiveOrigSubject || override.originalSlot?.subject || override.originalSlot?.subjectName,
         teacher: substituteTeacher,
         teacherId: substituteTeacherId || null,
-        room: room || override.originalSlot?.room || override.originalSlot?.hallNo
+        room: effectiveRoom || override.originalSlot?.room || override.originalSlot?.hallNo
       });
       override.reason = reason || 'Coordinator Substitution';
       override.approvedBy = req.user.name;
@@ -6557,15 +5831,21 @@ router.post('/assign-substitute', requireManager, async (req, res) => {
         period: periodNum,
         type: 'substitute',
         originalSlot: buildOverrideSlot({
-          subject,
-          teacher: originalTeacher,
-          room
+          subject: effectiveOrigSubject,
+          teacher: effectiveOrigTeacher,
+          teacherId: resolvedSlot?.teacherId || null,
+          teacherTrackId: resolvedSlot?.teacherTrackId || '',
+          room: effectiveRoom
         }),
+        originalTeacher: {
+          trackId: resolvedSlot?.teacherTrackId || '',
+          name: effectiveOrigTeacher
+        },
         newSlot: buildOverrideSlot({
-          subject,
+          subject: effectiveOrigSubject,
           teacher: substituteTeacher,
           teacherId: substituteTeacherId || null,
-          room
+          room: effectiveRoom
         }),
         reason: reason || 'Coordinator Substitution',
         approvedBy: req.user.name
@@ -6589,21 +5869,39 @@ router.post('/assign-substitute', requireManager, async (req, res) => {
     const roomId = override.newSlot?.roomId || override.originalSlot?.roomId;
     if (roomId) await forcePushRoomContext(roomId);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
-router.delete('/assign-substitute/:id', requireManager, async (req, res) => {
+router.delete('/assign-substitute/:id', validate(S['DELETE /assign-substitute/:id']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
-    const override = await M.Override.findByIdAndDelete(req.params.id);
+    const override = await M.Override.findById(req.params.id);
     if (!override) return res.status(404).json({ error: 'Substitution override not found.' });
 
+    if (override.classId) {
+      const classDoc = await resolveClassAndCheckDept(req, res, override.classId);
+      if (!classDoc) return;
+    }
+
+    // B1: Coordinators cannot delete overrides written by Principal leave approvals
+    if (override.source?.type && ['FACULTY_LEAVE', 'EMERGENCY'].includes(override.source.type)) {
+      return res.status(403).json({ error: 'Cannot cancel a substitution override created by Principal leave approval.' });
+    }
+
+    override.status = 'cancelled';
+    override.cancelledBy = req.user.trackId || req.user.name || 'Coordinator';
+    override.cancelledAt = new Date();
+    await override.save();
+
     await logAction(
-      req.user.trackId, req.user.name, req.user.role,
+      req.user.trackId || req.user._id, req.user.name, req.user.role,
       'Timetable Substitution Reverted',
-      `Substitution override ${req.params.id} reverted.`,
+      `Substitution override ${req.params.id} soft-cancelled.`,
       'data', 'info', req.ip, req.user.sessionId,
-      { module: 'timetable', subType: 'substitution' }
+      { module: 'timetable', subType: 'substitution', overrideId: override._id }
     );
 
     // Push context update to affected room's board(s)
@@ -6612,16 +5910,19 @@ router.delete('/assign-substitute/:id', requireManager, async (req, res) => {
 
     res.json({ ok: true, message: 'Substitution reverted successfully.' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ══════════════════════════════════════════════════════
 //  ACADEMIC CALENDAR INTEGRATION (Item 12)
 // ══════════════════════════════════════════════════════
 
-router.get('/academic-calendar-stats', async (req, res) => {
+router.get('/academic-calendar-stats', validate(S['GET /academic-calendar-stats']), asyncHandler(async (req, res, next) => {
   try {
     const { classId, startDate, endDate } = req.query;
 
@@ -6720,16 +6021,19 @@ router.get('/academic-calendar-stats', async (req, res) => {
       }
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ══════════════════════════════════════════════════════
 //  DAILY SCHEDULE RESOLUTION (Item 13)
 // ══════════════════════════════════════════════════════
 
-router.get('/resolve/:classId/:date', async (req, res) => {
+router.get('/resolve/:classId/:date', validate(S['GET /resolve/:classId/:date']), asyncHandler(async (req, res, next) => {
   try {
     const rawClassId = sanitizeToString(req.params.classId);
     let classId = sanitizeToObjectId(rawClassId);
@@ -6796,31 +6100,27 @@ router.get('/resolve/:classId/:date', async (req, res) => {
       holidayReason = holidayReason || 'Sunday';
     }
 
-    // Published SemesterTemplate (with fallback to SectionTimetable)
-    const template = await M.SemesterTemplate.findOne({ classId, status: 'published' }).lean();
-    let baseSlots = (template?.grid || []).filter(s => s.day === dayName);
-
-    if (!baseSlots.length) {
-      const secDoc = await M.SectionTimetable.findOne({ classId }).lean();
-      if (secDoc && secDoc.slots) {
-        Object.entries(secDoc.slots).forEach(([k, raw]) => {
-          if (!raw) return;
-          const sDay = raw.day ? dayFull(raw.day) : '';
-          if (sDay === dayName) {
-            const pNum = typeof raw.period === 'number' ? raw.period : (parseInt(String(raw.period || k).replace(/\D/g, ''), 10) || 1);
-            baseSlots.push({
-              period: pNum,
-              span: raw.span || raw.duration || 1,
-              subject: raw.subject || raw.subjectName || '',
-              teacher: raw.teacher || raw.teacherName || '',
-              teacherTrackId: raw.teacherTrackId || '',
-              room: raw.room || raw.hallNo || '',
-              isLab: Boolean(raw.isLab || raw.type === 'Lab')
-            });
-          }
-        });
-        baseSlots.sort((a, b) => a.period - b.period);
-      }
+    // Resolve slots via getTimetable (respects version, preview, overrides)
+    let baseSlots = [];
+    const secDoc = await getTimetable(classId, dateStr);
+    if (secDoc && secDoc.slots) {
+      Object.entries(secDoc.slots).forEach(([k, raw]) => {
+        if (!raw) return;
+        const sDay = raw.day ? dayFull(raw.day) : '';
+        if (sDay === dayName) {
+          const pNum = typeof raw.period === 'number' ? raw.period : (parseInt(String(raw.period || k).replace(/\D/g, ''), 10) || 1);
+          baseSlots.push({
+            period: pNum,
+            span: raw.span || raw.duration || 1,
+            subject: raw.subject || raw.subjectName || '',
+            teacher: raw.teacher || raw.teacherName || '',
+            teacherTrackId: raw.teacherTrackId || '',
+            room: raw.room || raw.hallNo || '',
+            isLab: Boolean(raw.isLab || raw.type === 'Lab')
+          });
+        }
+      });
+      baseSlots.sort((a, b) => a.period - b.period);
     }
 
     // Overrides for this date
@@ -6884,11 +6184,20 @@ router.get('/resolve/:classId/:date', async (req, res) => {
     });
 
     // Save or update DayInstance document
+    let semTemplateId = secDoc?.semesterTemplateId || null;
+    if (!semTemplateId && M.SemesterTemplate && typeof M.SemesterTemplate.findOne === 'function') {
+      try {
+        const st = await M.SemesterTemplate.findOne({ classId, status: { $in: ['published', 'approved'] } }).sort({ version: -1, createdAt: -1 }).select('_id').lean();
+        if (st?._id) semTemplateId = st._id;
+      } catch (_) {}
+    }
+
     const dayData = {
       classId,
       date: dateStr,
       day: dayName,
-      semesterTemplateId: template?._id || null,
+      semesterTemplateId: semTemplateId,
+      timetableTrackId: secDoc?.commitTrackId || secDoc?.headTrackId || null,
       isHoliday,
       holidayReason,
       slots: resolvedSlots,
@@ -6904,22 +6213,34 @@ router.get('/resolve/:classId/:date', async (req, res) => {
 
     res.json({ ok: true, data: dayDoc, cached: false });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 
 // ══════════════════════════════════════════════════════
 //  CLASS ATTENDANCE ANALYTICS DASHBOARD (Item 3)
 // ══════════════════════════════════════════════════════
 
-router.get('/class-attendance-analytics', async (req, res) => {
+router.get('/class-attendance-analytics', validate(S['GET /class-attendance-analytics']), asyncHandler(async (req, res, next) => {
   try {
+    if (!req.user || req.user.role === 'student') {
+      return res.status(403).json({ error: 'Access denied: Students cannot view class attendance analytics' });
+    }
     const rangeDays = Math.max(1, Math.min(180, parseInt(req.query.days || '30', 10)));
     const todayStr = await todayInInstitutionTz();
     const [tY, tM, tD] = todayStr.split('-').map(Number);
     const toDate = new Date(Date.UTC(tY, tM - 1, tD, 23, 59, 59, 999));
     const fromDate = new Date(Date.UTC(tY, tM - 1, tD - rangeDays, 0, 0, 0, 0));
+
+    const isInst = isInstPrivilegedReader(req);
+    let deptClassIds = null;
+    if (!isInst && (req.user.deptId || req.user.deptCode)) {
+      deptClassIds = await getCallerDeptClassIds(req);
+    }
 
     // Resolve Class
     let targetClass = null;
@@ -6930,11 +6251,26 @@ router.get('/class-attendance-analytics', async (req, res) => {
       }
       targetClass = await M.Class.findOne({ $or: cQuery }).lean();
     }
-    if (!targetClass) {
-      targetClass = await M.Class.findOne().lean();
+    if (!targetClass && !req.query.classId) {
+      targetClass = deptClassIds
+        ? await M.Class.findOne({ _id: { $in: deptClassIds } }).lean()
+        : await M.Class.findOne().lean();
     }
     if (!targetClass) {
       return res.json({ ok: true, data: null, message: 'No classes found' });
+    }
+    if (!isInst && deptClassIds && !deptClassIds.some(id => String(id) === String(targetClass._id))) {
+      const isAdvisor = req.user.trackId && targetClass.advisorTeacherTrackId && String(req.user.trackId) === String(targetClass.advisorTeacherTrackId);
+      const isAssigned = !isAdvisor && M.Assignment && await M.Assignment.exists({
+        classId: targetClass._id,
+        $or: [
+          ...(req.user.trackId ? [{ teacherTrackId: req.user.trackId }] : []),
+          { teacherId: req.user.roleId || req.user._id }
+        ]
+      });
+      if (!isAdvisor && !isAssigned) {
+        return res.status(403).json({ error: 'Access denied: Class is outside your department or teaching scope' });
+      }
     }
 
     const classIdMatches = [String(targetClass._id), targetClass.classTrackId, targetClass.name].filter(Boolean);
@@ -7180,16 +6516,19 @@ router.get('/class-attendance-analytics', async (req, res) => {
       }
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to generate class attendance analytics: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // =========================================================================
 // 🚀 TIMETABLE DASHBOARD & COMMAND CENTER COCKPIT ENDPOINTS
 // =========================================================================
 
 // GET /dashboard-cockpit - Aggregated data for all 8 operational dashboard panels
-router.get('/dashboard-cockpit', authMiddleware, requireDevAccess, async (req, res) => {
+router.get('/dashboard-cockpit', authMiddleware, validate(S['GET /dashboard-cockpit']), requireDevAccess, asyncHandler(async (req, res, next) => {
   try {
     const targetDateStr = sanitizeToString(req.query.date || await todayInInstitutionTz());
     const targetDeptId = req.query.deptId && req.query.deptId !== 'all' ? sanitizeToObjectId(req.query.deptId) : null;
@@ -7272,7 +6611,7 @@ router.get('/dashboard-cockpit', authMiddleware, requireDevAccess, async (req, r
 
     const [classes, slotSources, teachers, rooms, smartBoards] = await Promise.all([
       M.Class.find(classFilter).lean(),
-      getSlotSource(env, null, targetDeptId),
+      getSlotSource(env, null, targetDeptId, req, targetDateStr),
       M.User.find({ role: { $in: ['teacher', 'faculty'] } }).lean(),
       M.Room.find({ status: { $ne: 'Inactive' } }).lean(),
       M.SmartBoard.find().lean()
@@ -7328,6 +6667,24 @@ router.get('/dashboard-cockpit', authMiddleware, requireDevAccess, async (req, r
 
     // Build fast lookup for overrides & substitutions: Map<classId_period, override/sub>
     const subMap = new Map();
+    (teacherLeaves || []).forEach(l => {
+      (l.substitutions || []).forEach(sub => {
+        if (sub.status === 'cancelled' || sub.status === 'released') return;
+        if (sub.date === targetDateStr) {
+          const key = `${sub.classId}_${sub.periodNumber}`;
+          subMap.set(key, {
+            classId: sub.classId,
+            period: sub.periodNumber,
+            teacherName: sub.substituteTeacherName,
+            substituteName: sub.substituteTeacherName,
+            teacherId: sub.substituteTeacherId,
+            originalTeacher: l.teacherName,
+            originalTeacherId: l.teacherId,
+            status: sub.status || 'approved'
+          });
+        }
+      });
+    });
     substitutions.forEach(s => {
       (s.assignedSubstitutes || []).forEach(as => {
         const key = `${as.classId || s.classId}_${as.period || s.period}`;
@@ -7466,13 +6823,18 @@ router.get('/dashboard-cockpit', authMiddleware, requireDevAccess, async (req, r
           status = 'upcoming';
         }
 
+        const origTeacher = slot.teacher || slot.teacherName || '';
+        const effectiveTeacher = isSubstituted && substituteTeacher ? substituteTeacher : origTeacher;
+
         const isRoot = rootPeriod === p.periodNumber;
         periodSlots[pCode] = {
           period: p.periodNumber,
           code: pCode,
           subject: slot.subject || slot.subjectName || '',
-          teacher: slot.teacher || slot.teacherName || '',
-          substituteTeacher,
+          teacher: effectiveTeacher,
+          originalTeacher: origTeacher,
+          substituteTeacher: isSubstituted ? substituteTeacher : '',
+          isSubstituted: Boolean(isSubstituted),
           room: slot.room || '',
           roomId: slot.roomId || null,
           isLab: Boolean(slot.isLab || (slot.span && slot.span > 1)),
@@ -7679,6 +7041,12 @@ router.get('/dashboard-cockpit', authMiddleware, requireDevAccess, async (req, r
         }) : null;
 
         if (activeSlot) {
+          const subKey = `${activeSlot.classId}_${activePeriodNum}`;
+          const activeSub = subMap.get(subKey);
+          const activeOv = overrideMap.get(subKey);
+          const subTeacher = activeSub ? (activeSub.substituteName || activeSub.teacherName) : (activeOv?.newSlot?.teacher || '');
+          const effectiveSlotTeacher = subTeacher || activeSlot.teacher;
+
           occupiedNowRooms.push({
             roomId: String(r._id),
             hallNo: r.hallNo,
@@ -7687,7 +7055,8 @@ router.get('/dashboard-cockpit', authMiddleware, requireDevAccess, async (req, r
             buildingName: r.buildingName || '',
             className: activeSlot.className,
             subject: activeSlot.subject,
-            teacher: activeSlot.teacher,
+            teacher: effectiveSlotTeacher,
+            originalTeacher: activeSlot.teacher,
             boardStatus
           });
         } else {
@@ -7786,12 +7155,12 @@ router.get('/dashboard-cockpit', authMiddleware, requireDevAccess, async (req, r
 
   } catch (err) {
     console.error('[dashboard-cockpit error]:', err);
-    res.status(500).json({ error: 'Failed to load dashboard cockpit: ' + err.message });
+    return next(err);
   }
-});
+}));
 
 // POST /dashboard/nudge-attendance - Nudge faculty to submit attendance for concluded period
-router.post('/dashboard/nudge-attendance', authMiddleware, requireManager, async (req, res) => {
+router.post('/dashboard/nudge-attendance', authMiddleware, validate(S['POST /dashboard/nudge-attendance']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const isTtcOnly = req.user && (req.user.isTimeTableCoordinator === true || req.user.role === 'ttc') && !['admin', 'sudo'].includes(req.user.role) && !req.user.isHod && req.user.role !== 'controller';
     if (isTtcOnly) {
@@ -7805,7 +7174,7 @@ router.post('/dashboard/nudge-attendance', authMiddleware, requireManager, async
 
     const message = `Attendance Alert: Attendance submission is pending for ${className || 'Class'} (${period || 'Period'} - ${subject || 'Course'}). Please finalize attendance immediately.`;
 
-    const notif = await M.Notification.create({
+    const notif = await sendNotice('att.missing', {
       type: 'attendance-alert',
       priority: 'Urgent',
       from: req.user?.name || 'Academic Coordinator',
@@ -7815,30 +7184,32 @@ router.post('/dashboard/nudge-attendance', authMiddleware, requireManager, async
       message,
       read: false,
       time: new Date()
-    });
+    }, { reason: 'chosen' });
 
     await logAction(
-      req.user?.name || 'Coordinator',
-      req.user?.role || 'admin',
-      req.user?.trackId || '',
+      req.user?.trackId || req.user?._id || '',
+      req.user?.name || req.user?.fullName || 'Coordinator',
+      req.user?.role || 'teacher',
       'ATTENDANCE_NUDGE_SENT',
       `Sent urgent attendance alert to ${teacherName || teacherTrackId} for ${className} ${period}`,
       'attendance',
       'warning',
       req.ip || '127.0.0.1',
-      req.sessionID || '',
-      null,
-      'timetable'
+      req.user?.sessionId || '',
+      { module: 'timetable', subType: 'nudge' }
     );
 
     res.json({ ok: true, message: `Nudge alert sent to ${teacherName || 'instructor'}.`, data: notif });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to send attendance nudge: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // POST /dashboard/quick-assign-substitute - 1-Click quick assign substitute faculty
-router.post('/dashboard/quick-assign-substitute', authMiddleware, requireManager, async (req, res) => {
+router.post('/dashboard/quick-assign-substitute', authMiddleware, validate(S['POST /dashboard/quick-assign-substitute']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     const {
       date,
@@ -7858,6 +7229,13 @@ router.post('/dashboard/quick-assign-substitute', authMiddleware, requireManager
       return res.status(400).json({ error: 'Class, period number, and substitute teacher are required.' });
     }
 
+    const classDoc = await resolveClassAndCheckDept(req, res, classId);
+    if (!classDoc) return;
+
+    if (await isSelfSubstitution(req.user, { teacherId: substituteTeacherId, name: substituteTeacherName })) {
+      return res.status(403).json({ error: 'Access denied: cannot assign yourself as substitute.' });
+    }
+
     const targetDate = date ? new Date(date + 'T00:00:00.000Z') : new Date();
 
     const subReq = await M.SubstitutionRequest.create({
@@ -7868,15 +7246,15 @@ router.post('/dashboard/quick-assign-substitute', authMiddleware, requireManager
       approvedBy: req.user?.name || 'Coordinator',
       reason: reason || '1-Click Dashboard Substitution',
       affectedSlots: [{
-        classId,
-        className,
+        classId: classDoc._id,
+        className: className || classDoc.name,
         period: Number(periodNumber),
         subject,
         room
       }],
       assignedSubstitutes: [{
-        classId,
-        className,
+        classId: classDoc._id,
+        className: className || classDoc.name,
         period: Number(periodNumber),
         substituteId: substituteTeacherId,
         substituteName: substituteTeacherName
@@ -7886,38 +7264,40 @@ router.post('/dashboard/quick-assign-substitute', authMiddleware, requireManager
     // Create day-level override
     await M.Override.create({
       date: targetDate,
-      classId,
+      classId: classDoc._id,
       period: Number(periodNumber),
       type: 'substitute',
       originalSlot: { teacher: originalTeacherName, subject, room },
-      newSlot: { teacher: substituteTeacherName, subject, room },
+      newSlot: { teacher: substituteTeacherName, teacherId: substituteTeacherId, subject, room },
       reason: reason || '1-Click Dashboard Substitution',
       approvedBy: req.user?.name || 'Coordinator',
       requestId: String(subReq._id)
     });
 
     await logAction(
-      req.user?.name || 'Coordinator',
-      req.user?.role || 'admin',
-      req.user?.trackId || '',
+      req.user?.trackId || req.user?._id || '',
+      req.user?.name || req.user?.fullName || 'Coordinator',
+      req.user?.role || 'teacher',
       'SUBSTITUTION_ASSIGNED',
-      `Assigned substitute ${substituteTeacherName} for ${originalTeacherName} in ${className} (P${periodNumber})`,
+      `Assigned substitute ${substituteTeacherName} for ${originalTeacherName} in ${className || classDoc.name} (P${periodNumber})`,
       'timetable',
       'info',
       req.ip || '127.0.0.1',
-      req.sessionID || '',
-      null,
-      'timetable'
+      req.user?.sessionId || '',
+      { module: 'timetable', subType: 'substitution' }
     );
 
     res.json({ ok: true, message: `Substitute ${substituteTeacherName} assigned successfully.`, data: subReq });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to assign substitute: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
 // POST /dashboard/emergency-reassign-room - 1-Click emergency room reallocation
-router.post('/dashboard/emergency-reassign-room', authMiddleware, requireManager, async (req, res) => {
+router.post('/dashboard/emergency-reassign-room', authMiddleware, validate(S['POST /dashboard/emergency-reassign-room']), requireManager, requireTimetableContentWrite, asyncHandler(async (req, res, next) => {
   try {
     const { date, periodNumber, classId, className, fromRoom, toRoom, reason } = req.body;
 
@@ -7925,11 +7305,14 @@ router.post('/dashboard/emergency-reassign-room', authMiddleware, requireManager
       return res.status(400).json({ error: 'Class and destination room are required.' });
     }
 
+    const classDoc = await resolveClassAndCheckDept(req, res, classId);
+    if (!classDoc) return;
+
     const targetDate = date ? new Date(date + 'T00:00:00.000Z') : new Date();
 
     const override = await M.Override.create({
       date: targetDate,
-      classId,
+      classId: classDoc._id,
       period: Number(periodNumber || 1),
       type: 'room_change',
       originalSlot: { room: fromRoom },
@@ -7939,85 +7322,189 @@ router.post('/dashboard/emergency-reassign-room', authMiddleware, requireManager
     });
 
     await logAction(
-      req.user?.name || 'Coordinator',
-      req.user?.role || 'admin',
-      req.user?.trackId || '',
+      req.user?.trackId || req.user?._id || '',
+      req.user?.name || req.user?.fullName || 'Coordinator',
+      req.user?.role || 'teacher',
       'ROOM_EMERGENCY_REASSIGNED',
-      `Emergency room change for ${className || 'Class'} from ${fromRoom || 'N/A'} to ${toRoom}`,
+      `Emergency room change for ${className || classDoc.name || 'Class'} from ${fromRoom || 'N/A'} to ${toRoom}`,
       'rooms',
       'warning',
       req.ip || '127.0.0.1',
-      req.sessionID || '',
-      null,
-      'timetable'
+      req.user?.sessionId || '',
+      { module: 'timetable', subType: 'room-change' }
     );
 
     res.json({ ok: true, message: `Room successfully reassigned to ${toRoom}.`, data: override });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to reassign room: ' + err.message });
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Auto-generation failed.'
+    });
   }
-});
+}));
 
+// ── Production Share Endpoints (Rules: VIEW-6, SHR-4) ──
 
-// ── User Timetable Scratchpad & Clipboard History (Notes, Stash & Win+V) ──
-router.get('/user-scratchpad', authMiddleware, async (req, res) => {
+router.post('/production-shares', authMiddleware, validate(S['POST /production-shares']), asyncHandler(async (req, res, next) => {
   try {
-    const userId = req.user?._id || req.user?.id;
-    if (!userId) {
-      return res.status(401).json({ error: 'Unauthorized user.' });
+    const { classId, userId, toDeptId, expiresAt, endDate, note } = req.body;
+    if (!userId && !toDeptId) {
+      return res.status(400).json({ error: 'Target user (userId) or department (toDeptId) is required' });
     }
-    let scratchpad = await M.UserTimetableScratchpad.findOne({ userId });
-    if (!scratchpad) {
-      scratchpad = await M.UserTimetableScratchpad.create({
-        userId,
-        notes: [
-          {
-            id: 'note_default_' + Date.now(),
-            title: 'General Notes',
-            content: '',
-            createdAt: new Date(),
-            updatedAt: new Date()
-          }
-        ],
-        savedSlots: [],
-        clipboardHistory: [],
-        activeNoteId: '',
-        lastSync: new Date()
+
+    const classDoc = await M.Class.findById(classId).lean();
+    if (!classDoc) {
+      return res.status(404).json({ error: 'Class not found' });
+    }
+
+    const classDeptId = classDoc.deptId ? String(classDoc.deptId) : null;
+    const caller = await ttAccess.resolveCallerContext(req);
+
+    // Only the coordinator or HOD of the class's department can share (Rule VIEW-6)
+    const isCoord = classDeptId ? await ttAccess.isCoordinatorForDept(classDeptId, req.user, caller) : false;
+    const isHod = ttAccess.isHodUserRole(req.user, caller) && String(caller.deptId || req.user.deptId) === classDeptId;
+    const isSudo = isSudoAdmin(req.user);
+
+    if (!isCoord && !isHod && !isSudo) {
+      return res.status(403).json({
+        error: "Access denied. Only the coordinator or HOD of the class's department can share its Production timetable (Rule VIEW-6)"
       });
     }
-    res.json({ ok: true, data: scratchpad });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch user scratchpad: ' + err.message });
-  }
-});
 
-router.put('/user-scratchpad', authMiddleware, async (req, res) => {
-  try {
-    const userId = req.user?._id || req.user?.id;
-    if (!userId) {
-      return res.status(401).json({ error: 'Unauthorized user.' });
+    // Expiry date validation (Rule SHR-4: up to 90 days)
+    const rawExp = expiresAt || endDate;
+    if (!rawExp) {
+      return res.status(400).json({ error: 'Share expiry date (expiresAt) is required (Rule SHR-4)' });
     }
-    const { notes, savedSlots, clipboardHistory, activeNoteId } = req.body || {};
-    const safeClipboard = Array.isArray(clipboardHistory) ? clipboardHistory.slice(0, 50) : [];
-    const safeSavedSlots = Array.isArray(savedSlots) ? savedSlots.slice(0, 100) : [];
-    const safeNotes = Array.isArray(notes) ? notes.slice(0, 30) : [];
-    const updated = await M.UserTimetableScratchpad.findOneAndUpdate(
-      { userId },
-      {
-        $set: {
-          notes: safeNotes,
-          savedSlots: safeSavedSlots,
-          clipboardHistory: safeClipboard,
-          activeNoteId: activeNoteId || '',
-          lastSync: new Date()
-        }
-      },
-      { returnDocument: 'after', upsert: true }
-    );
-    res.json({ ok: true, message: 'Scratchpad synced successfully.', data: updated });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to update user scratchpad: ' + err.message });
-  }
-});
+    const expDate = new Date(rawExp);
+    if (isNaN(expDate.getTime())) {
+      return res.status(400).json({ error: 'Invalid share expiry date format (Rule SHR-4)' });
+    }
+    const now = new Date();
+    if (expDate <= now) {
+      return res.status(400).json({ error: 'Share expiry date must be in the future (Rule SHR-4)' });
+    }
+    if (expDate.getTime() - now.getTime() > ttAccess.NINETY_DAYS_MS) {
+      return res.status(400).json({ error: 'Share expiry date cannot exceed 90 days from today (Rule SHR-4)' });
+    }
 
+    let targetUserName = '';
+    if (userId && M.User && typeof M.User.findById === 'function') {
+      const uDoc = await M.User.findById(userId).lean();
+      if (uDoc) targetUserName = uDoc.name || uDoc.username || '';
+    }
+
+    const share = await M.WorkspaceShare.create({
+      scope: 'production',
+      classId: classDoc._id,
+      scopeClassIds: [classDoc._id],
+      userId: userId || null,
+      userName: targetUserName,
+      toDeptId: toDeptId || null,
+      level: 'view',
+      editorMode: 'full',
+      kind: 'manual',
+      source: 'direct',
+      status: 'active',
+      expiresAt: expDate,
+      endsAt: expDate,
+      sharedBy: { id: req.user._id, name: req.user.name || req.user.fullName || '' },
+      note: note ? sanitizeToString(note) : ''
+    });
+
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || 'User',
+      req.user.role || 'teacher',
+      'Timetable Production Shared',
+      `Shared ${classDoc.name} in Production (read-only until ${expDate.toISOString().slice(0, 10)})`,
+      'timetable',
+      'info',
+      req.ip || '127.0.0.1',
+      req.sessionID || '',
+      { classId: classDoc._id, className: classDoc.name, shareId: share._id, expiresAt: expDate }
+    );
+
+    res.status(201).json({ ok: true, data: share });
+  } catch (err) {
+    if (typeof next === 'function') return next(err);
+    return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
+      error: 'Failed to create production share.'
+    });
+  }
+}));
+
+router.get('/production-shares', authMiddleware, validate(S['GET /production-shares']), asyncHandler(async (req, res, next) => {
+  try {
+    if (!req.user || req.user.role === 'student') {
+      return res.status(403).json({ error: 'Access denied: Students cannot view timetable shares' });
+    }
+    const filter = { scope: 'production', status: 'active' };
+    if (req.query.classId) {
+      filter.classId = sanitizeToObjectId(req.query.classId);
+    }
+    if (!isInstPrivilegedReader(req) && (req.user.deptId || req.user.deptCode)) {
+      const deptClassIds = await getCallerDeptClassIds(req);
+      if (filter.classId) {
+        if (!deptClassIds.some(id => String(id) === String(filter.classId))) {
+          return res.status(403).json({ error: 'Access denied: Class is outside your department scope' });
+        }
+      } else {
+        filter.$or = [
+          { classId: { $in: deptClassIds } },
+          ...(req.user._id ? [{ createdBy: req.user._id }] : [])
+        ];
+      }
+    }
+    const shares = await M.WorkspaceShare.find(filter).sort({ createdAt: -1 }).lean();
+    res.json({ ok: true, data: shares });
+  } catch (err) {
+    if (typeof next === 'function') return next(err);
+    return res.status(500).json({ error: 'Failed to retrieve production shares.' });
+  }
+}));
+
+router.delete('/production-shares/:id', authMiddleware, validate(S['DELETE /production-shares/:id']), asyncHandler(async (req, res, next) => {
+  try {
+    const shareId = sanitizeToObjectId(req.params.id);
+    const share = await M.WorkspaceShare.findById(shareId);
+    if (!share) return res.status(404).json({ error: 'Share not found' });
+
+    const classDoc = await M.Class.findById(share.classId).lean();
+    const classDeptId = classDoc?.deptId ? String(classDoc.deptId) : null;
+    const caller = await ttAccess.resolveCallerContext(req);
+
+    const isCoord = classDeptId ? await ttAccess.isCoordinatorForDept(classDeptId, req.user, caller) : false;
+    const isHod = ttAccess.isHodUserRole(req.user, caller) && String(caller.deptId || req.user.deptId) === classDeptId;
+    const isSudo = isSudoAdmin(req.user);
+
+    if (!isCoord && !isHod && !isSudo) {
+      return res.status(403).json({ error: 'Access denied. Only the department coordinator or HOD can revoke this share.' });
+    }
+
+    share.status = 'revoked';
+    share.revokedAt = new Date();
+    await share.save();
+
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name || 'User',
+      req.user.role || 'teacher',
+      'Timetable Production Share Revoked',
+      `Revoked Production share for ${classDoc?.name || share.classId}`,
+      'timetable',
+      'info',
+      req.ip || '127.0.0.1',
+      req.sessionID || '',
+      { shareId: share._id, classId: share.classId }
+    );
+
+    res.json({ ok: true, message: 'Production share revoked successfully.' });
+  } catch (err) {
+    if (typeof next === 'function') return next(err);
+    return res.status(500).json({ error: 'Failed to revoke production share.' });
+  }
+}));
+
+router.getSlotSource = getSlotSource;
 module.exports = router;

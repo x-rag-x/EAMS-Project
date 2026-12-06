@@ -388,8 +388,11 @@
         })
       });
 
+      var refreshData = await refreshRes.json().catch(function () { return null; });
+      if (refreshRes.status === 403 && refreshData && (refreshData.requiresPasswordChange || refreshData.code === 'PASSWORD_CHANGE_REQUIRED')) {
+        return refreshData;
+      }
       if (!refreshRes.ok) return null;
-      var refreshData = await refreshRes.json();
       if (refreshData && refreshData.ok && refreshData.token) {
         sessionStorage.setItem('eams_token', refreshData.token);
         sessionStorage.setItem('eams_sessionId', refreshData.sessionId || '');

@@ -5,9 +5,11 @@
  * Priority: Calendar Holiday → Override (room_change/substitute/cancelled) → Week Instance → Published Template
  */
 
+const mongoose = require('mongoose');
 const M = require('../models');
 const TTBlocks = require('./spanBlocks');
 const { nowParts, getUtcDayBounds, todayInInstitutionTz } = require('./institutionTime');
+const { getTimetable } = require('../services/timetableEffective');
 
 const DAY_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const TO_ROMAN = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV' };
@@ -254,10 +256,10 @@ async function getPublishedTemplateSlot(roomId, hallNo, dayName, periodNumber) {
     }
   }
 
-  // Fallback to SectionTimetable
-  if (linkedClass && M.SectionTimetable && typeof M.SectionTimetable.findOne === 'function') {
+  // Fallback to date-aware getTimetable
+  if (linkedClass && linkedClass._id) {
     try {
-      const secTt = await M.SectionTimetable.findOne({ classId: linkedClass._id }).lean();
+      const secTt = await getTimetable(linkedClass._id);
       if (secTt && secTt.slots) {
         // Whole blocks: a continuation cell carrying the block's span used to "cover" periods past the block.
         const secSlots = TTBlocks.blocksOf(secTt.slots).filter(s => s && s.day === dayName);
@@ -319,10 +321,12 @@ async function getCalendarDay(dateStr) {
 }
 
 /**
- * Check if a class has a holiday on a given date
+ * Check if a class has a holiday or half-day on a given date (Rule TIM-6).
+ * Half-day: a class runs up to its lunch, P1-P5 in Set 1 (lunch at 12:30) and P1-P6 in Set 2 (lunch at 13:15).
+ * The typed end time goes (TIM-6).
  */
-function checkClassHoliday(calDay, classDoc) {
-  if (!calDay?.details?.length || !classDoc) return { isHoliday: false, reason: null, isHalfDay: false, halfDayEnd: null };
+function checkClassHoliday(calDay, classDoc, timingSet = null) {
+  if (!calDay?.details?.length || !classDoc) return { isHoliday: false, reason: null, isHalfDay: false, halfDayEnd: null, maxPeriod: null };
 
   const clsYear = normalizeYear(classDoc.year);
 
@@ -332,22 +336,108 @@ function checkClassHoliday(calDay, classDoc) {
     return !d.year || normalizeYear(d.year) === clsYear;
   });
   if (classHol) {
-    return { isHoliday: true, reason: classHol.comments || `Academic Calendar: ${classHol.dayType.toUpperCase()}`, isHalfDay: false, halfDayEnd: null };
+    return { isHoliday: true, reason: classHol.comments || `Academic Calendar: ${classHol.dayType.toUpperCase()}`, isHalfDay: false, halfDayEnd: null, maxPeriod: null };
   }
 
-  // Class-specific half-day
+  // Class-specific or Global half-day (TIM-6)
   const halfDay = calDay.details.find(d => d.dayType === 'half-day' && (!d.year || normalizeYear(d.year) === clsYear));
-  if (halfDay && halfDay.timing?.end) {
-    return { isHoliday: false, reason: null, isHalfDay: true, halfDayEnd: halfDay.timing.end };
+  if (halfDay) {
+    const isSet2 = timingSet?.code === 'SET_2' || ['2', '3', 'II', 'III'].includes(clsYear);
+    const maxPeriod = isSet2 ? 6 : 5;
+    const lunchCutoff = isSet2 ? '13:15' : '12:30';
+    return {
+      isHoliday: false,
+      reason: halfDay.comments || 'Half-day schedule: afternoon classes cancelled',
+      isHalfDay: true,
+      maxPeriod,
+      halfDayEnd: lunchCutoff
+    };
   }
 
   // Global holiday
   const globalHol = calDay.details.find(d => !d.year && ['leave', 'holiday', 'vacation', 'exam', 'event'].includes(d.dayType));
   if (globalHol) {
-    return { isHoliday: true, reason: globalHol.comments || `Academic Calendar: ${globalHol.dayType.toUpperCase()}`, isHalfDay: false, halfDayEnd: null };
+    return { isHoliday: true, reason: globalHol.comments || `Academic Calendar: ${globalHol.dayType.toUpperCase()}`, isHalfDay: false, halfDayEnd: null, maxPeriod: null };
   }
 
-  return { isHoliday: false, reason: null, isHalfDay: false, halfDayEnd: null };
+  return { isHoliday: false, reason: null, isHalfDay: false, halfDayEnd: null, maxPeriod: null };
+}
+
+/**
+ * Resolves the followed weekday for a Mode 1 working Saturday (Rules SAT-1, SAT-2, SAT-7).
+ * Mode 1 picks the weekday in one of four ways:
+ * 1. Rotation: rotating Mon to Fri across working Saturdays (default)
+ * 2. Fixed day
+ * 3. Make-up (the weekday lost to holiday)
+ * 4. Chosen per date by the admin
+ * Adding or cancelling a working Saturday mid-term shifts the rotation (SAT-7).
+ */
+async function resolveSaturdayWeekday(dateStr, calDay = null, options = {}) {
+  // 1. Direct explicit day on CalendarDay detail
+  if (calDay?.details?.length) {
+    const satDetail = calDay.details.find(d => d.dayType === 'working_saturday' || d.followsWeekday || d.dayName);
+    if (satDetail?.followsWeekday) return satDetail.followsWeekday;
+  }
+
+  // 2. Direct override from options or settings
+  if (options.dateWeekdayMap && options.dateWeekdayMap[dateStr]) {
+    return options.dateWeekdayMap[dateStr];
+  }
+
+  let satSettings = options.settings || null;
+  if (!satSettings) {
+    try {
+      const { getSettings } = require('./settingsCache');
+      const s = await getSettings(['academic']);
+      satSettings = s.academic;
+    } catch (_) {}
+  }
+
+  if (satSettings?.saturdayPlanner && satSettings.saturdayPlanner[dateStr]) {
+    return satSettings.saturdayPlanner[dateStr];
+  }
+
+  const mode = options.mode || satSettings?.saturdaySubMode || 'rotation';
+  if (mode === 'fixed') {
+    return options.fixedWeekday || satSettings?.fixedSaturdayWeekday || 'Monday';
+  }
+
+  // 3. Rotation (SAT-2, SAT-7): count working Saturdays in the semester/year up to this date
+  const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+  let workingSatIndex = 0;
+
+  if (Array.isArray(options.workingSaturdays) && options.workingSaturdays.length > 0) {
+    const sorted = options.workingSaturdays.slice().sort();
+    const idx = sorted.indexOf(dateStr);
+    workingSatIndex = idx !== -1 ? idx : sorted.length - 1;
+  } else if (M.CalendarDay && typeof M.CalendarDay.find === 'function') {
+    try {
+      const yearStr = dateStr.slice(0, 4);
+      const isMocked = Object.prototype.hasOwnProperty.call(M.CalendarDay, 'find') || (mongoose.Model && M.CalendarDay.find !== mongoose.Model.find);
+      if (mongoose.connection?.readyState === 1 || isMocked) {
+        const allDays = await M.CalendarDay.find({
+          date: { $gte: new Date(`${yearStr}-01-01T00:00:00.000Z`), $lte: new Date(`${dateStr}T23:59:59.999Z`) }
+        }).sort({ date: 1 }).lean();
+
+        const workingSats = (allDays || []).filter(d => {
+          const dObj = new Date(d.date);
+          if (dObj.getUTCDay() !== 6) return false;
+          const isOff = d.details?.some(det => ['leave', 'holiday', 'vacation'].includes(det.dayType));
+          return !isOff;
+        });
+
+        if (workingSats.length > 0) {
+          const idx = workingSats.findIndex(d => {
+            const s = new Date(d.date).toISOString().slice(0, 10);
+            return s === dateStr;
+          });
+          workingSatIndex = idx !== -1 ? idx : workingSats.length - 1;
+        }
+      }
+    } catch (_) {}
+  }
+
+  return weekdays[workingSatIndex % 5];
 }
 
 /**
@@ -441,7 +531,7 @@ function buildResolvedSlot(baseSlot, timingSet, classDoc, overrideApplied = fals
 /**
  * Main resolver: Get resolved schedule for a room on a specific date
  * Returns array of periods with resolved slots (or null for free periods)
- * Priority: Calendar Holiday → Override (room_change/substitute/cancelled) → Week Instance → Published Template → SectionTimetable
+ * Priority: Calendar Holiday → Override (room_change/substitute/cancelled) → Week Instance → Published Template → getTimetable
  */
 async function resolveRoomDaySchedule(roomId, dateStr = null) {
   const targetDateStr = dateStr || await todayInInstitutionTz();
@@ -489,11 +579,11 @@ async function resolveRoomDaySchedule(roomId, dateStr = null) {
     weekTemplate = await M.SemesterTemplate.findById(weekInstance.semesterTemplateId).populate('classId').lean();
   }
 
-  // SectionTimetable for linked class (production timetable Head)
+  // Date-aware getTimetable for linked class (production timetable Head + visible committed push)
   let secTt = null;
-  if (linkedClass && M.SectionTimetable && typeof M.SectionTimetable.findOne === 'function') {
+  if (linkedClass && linkedClass._id) {
     try {
-      secTt = await M.SectionTimetable.findOne({ classId: linkedClass._id }).lean();
+      secTt = await getTimetable(linkedClass._id, dateStr);
     } catch (e) {
       secTt = null;
     }
@@ -598,7 +688,7 @@ async function resolveRoomDaySchedule(roomId, dateStr = null) {
       }
     }
 
-    // Try SectionTimetable Head (production timetable for linked class)
+    // Try getTimetable Head (production timetable for linked class)
     if (!baseSlot && secTt?.slots) {
       const secSlots = TTBlocks.blocksOf(secTt.slots).filter(s => s && s.day === dayNameFromDate);
       const slot = secSlots.find(s => slotCoversPeriod(s, periodNum) && slotMatchesRoom(s, roomId, hallNo, linkedClass, secTt.classId));
@@ -623,15 +713,18 @@ async function resolveRoomDaySchedule(roomId, dateStr = null) {
       }
     }
 
-    // Fallback to published SemesterTemplates mirror
-    if (!baseSlot) {
-      for (const template of templates) {
-        const tClassId = template.classId?._id || template.classId;
-        const slot = (template.grid || []).find(g =>
-          g.day === dayNameFromDate && slotCoversPeriod(g, periodNum) && slotMatchesRoom(g, roomId, hallNo, linkedClass, tClassId)
+    // Published SemesterTemplate fallback only if getTimetable returned nothing (e.g. unmigrated class)
+    // Never fall back if secTt has a real SectionTimetable document, so deleted sessions are never resurrected
+    if (!baseSlot && (!secTt || !secTt.hasSectionTimetable)) {
+      for (const t of templates) {
+        const slot = t.grid?.find(g =>
+          g.day === dayNameFromDate && slotCoversPeriod(g, periodNum) && slotMatchesRoom(g, roomId, hallNo, linkedClass, t.classId?._id || t.classId)
         );
         if (slot) {
-          classDoc = template.classId || linkedClass;
+          classDoc = t.classId || linkedClass;
+          if (classDoc && typeof classDoc === 'object') {
+            timingSet = await getTimingSetForClass(classDoc) || applicableTimingSet;
+          }
           baseSlot = {
             classId: classDoc?._id || linkedClass?._id,
             className: classDoc?.name || slot.section || linkedClass?.name || '',
@@ -697,8 +790,8 @@ async function resolveRoomDaySchedule(roomId, dateStr = null) {
       continue;
     }
 
-    // Check holiday for this class
-    const holidayCheck = checkClassHoliday(calDay, classDoc);
+    // Check holiday for this class (TIM-6)
+    const holidayCheck = checkClassHoliday(calDay, classDoc, timingSet);
     if (holidayCheck.isHoliday) {
       periods.push({
         period: periodNum,
@@ -721,8 +814,12 @@ async function resolveRoomDaySchedule(roomId, dateStr = null) {
       finalSlot = applyOverride(baseSlot, matchingOverride, timingSet);
     }
 
-    if (holidayCheck.isHalfDay && finalSlot.start >= holidayCheck.halfDayEnd) {
-      finalSlot = { ...finalSlot, status: 'cancelled', note: 'Half-day schedule: afternoon classes cancelled' };
+    if (holidayCheck.isHalfDay) {
+      const isPastLunch = (holidayCheck.maxPeriod && finalSlot.periodNumber > holidayCheck.maxPeriod) ||
+                          (holidayCheck.halfDayEnd && finalSlot.start >= holidayCheck.halfDayEnd);
+      if (isPastLunch) {
+        finalSlot = { ...finalSlot, status: 'cancelled', note: 'Half-day schedule: afternoon classes cancelled' };
+      }
     }
 
     const resolvedSlot = buildResolvedSlot(finalSlot, applicableTimingSet, classDoc || linkedClass, !!matchingOverride);
@@ -891,7 +988,7 @@ async function resolveRoomCurrentContext(roomId, customTime = null) {
  * Priority:
  * DayInstance (resolved authoritative per-date daily schedule)
  * Published SemesterTemplate (with fallback to approved or draft)
- * SectionTimetable (production section timetable slots)
+ * getTimetable (production section timetable slots)
  * Timetable (core timetable slots)
  * Applies Overrides (cancellations, substitute teachers, room changes).
  */
@@ -903,8 +1000,8 @@ async function resolveClassDaySchedule(classId, dateStr = null, dateBounds = nul
   const [qY, qM, qD] = targetDateStr.split('-').map(Number);
   const dateUtc = new Date(Date.UTC(qY, qM - 1, qD, 12, 0, 0));
   const dayOfWeekIndex = dateUtc.getUTCDay();
-  const dayName = dayNames[dayOfWeekIndex];
-  const dayAbbr = dayAbbrs[dayOfWeekIndex];
+  let dayName = dayNames[dayOfWeekIndex];
+  let dayAbbr = dayAbbrs[dayOfWeekIndex];
 
   // Resolve Class document
   let cls = classDoc;
@@ -914,10 +1011,25 @@ async function resolveClassDaySchedule(classId, dateStr = null, dateBounds = nul
 
   // Check Holiday
   const calDay = await getCalendarDay(targetDateStr);
-  const holidayCheck = cls ? checkClassHoliday(calDay, cls) : { isHoliday: dayOfWeekIndex === 0, reason: dayOfWeekIndex === 0 ? 'Sunday' : null };
 
   // Timing Set
   const timingSet = await getTimingSetForClass(cls);
+
+  // Mode 1 Saturday: follows a weekday (SAT-1, SAT-2, SAT-7)
+  if (dayOfWeekIndex === 6) {
+    const isHoliday = calDay?.details?.some(d => ['leave', 'holiday', 'vacation'].includes(d.dayType));
+    if (!isHoliday) {
+      const followedWeekday = await resolveSaturdayWeekday(targetDateStr, calDay);
+      if (followedWeekday) {
+        dayName = followedWeekday;
+        dayAbbr = followedWeekday.slice(0, 3);
+      }
+    }
+  }
+
+  const holidayCheck = cls
+    ? checkClassHoliday(calDay, cls, timingSet)
+    : { isHoliday: dayOfWeekIndex === 0, reason: dayOfWeekIndex === 0 ? 'Sunday' : null };
 
   const resolvedSlots = new Map();
 
@@ -959,60 +1071,9 @@ async function resolveClassDaySchedule(classId, dateStr = null, dateBounds = nul
       });
     }
 
-    // Published SemesterTemplate
+    // Date-aware getTimetable (Primary source: versioned Production / preview commit)
     if (resolvedSlots.size === 0) {
-      let template = await M.SemesterTemplate.findOne({
-        classId: cId,
-        status: 'published'
-      }).lean();
-
-      if (!template) {
-        template = await M.SemesterTemplate.findOne({
-          classId: cId,
-          status: { $in: ['approved', 'draft'] }
-        }).sort({ status: 1, updatedAt: -1 }).lean();
-      }
-
-      if (template && Array.isArray(template.grid) && template.grid.length > 0) {
-        const dayGrid = template.grid.filter(s => {
-          const sDay = s.day ? String(s.day).trim().toLowerCase() : '';
-          return sDay === dayName.toLowerCase() || sDay === dayAbbr.toLowerCase();
-        });
-
-        dayGrid.forEach(s => {
-          const p = Number(s.period || s.periodNumber || 1);
-          const span = Math.max(1, Number(s.span || s.duration || 1));
-          for (let offset = 0; offset < span; offset++) {
-            const currentP = p + offset;
-            resolvedSlots.set(currentP, {
-              period: currentP,
-              span,
-              spanRootPeriod: p,
-              spanIndex: offset,
-              isSpanContinuation: offset > 0,
-              subject: s.subject || s.subjectName || '',
-              subjectCode: s.subjectCode || '',
-              subjectId: s.subjectId || null,
-              teacher: s.teacher || s.teacherName || '',
-              teacherId: s.teacherId || null,
-              teacherTrackId: s.teacherTrackId || '',
-              room: s.room || s.hallNo || '',
-              roomId: s.roomId || null,
-              isLab: Boolean(s.isLab || s.type === 'Lab'),
-              type: s.type || (s.isLab ? 'Lab' : 'Theory'),
-              combinedWith: Array.isArray(s.combinedWith) ? s.combinedWith : [],
-              activityLabel: s.activityLabel || '',
-              note: s.note || '',
-              source: 'SemesterTemplate'
-            });
-          }
-        });
-      }
-    }
-
-    // SectionTimetable
-    if (resolvedSlots.size === 0) {
-      const secDoc = await M.SectionTimetable.findOne({ classId: cId }).lean();
+      const secDoc = await getTimetable(cId, targetDateStr);
       if (secDoc && secDoc.slots && typeof secDoc.slots === 'object') {
         Object.entries(TTBlocks.toSlotsObj(secDoc.slots)).forEach(([k, raw]) => {
           if (!raw) return;
@@ -1045,7 +1106,63 @@ async function resolveClassDaySchedule(classId, dateStr = null, dateBounds = nul
               combinedWith: Array.isArray(raw.combinedWith) ? raw.combinedWith : [],
               activityLabel: raw.activityLabel || '',
               note: raw.note || '',
-              source: 'SectionTimetable'
+              source: secDoc.source || 'SectionTimetable'
+            });
+          }
+        });
+      }
+    }
+
+    // Published SemesterTemplate fallback only if getTimetable returned nothing (e.g. unmigrated class)
+    // Never fall back if a SectionTimetable exists for this class, so deleted sessions are never resurrected
+    let hasLiveSection = false;
+    if (M.SectionTimetable && typeof M.SectionTimetable.exists === 'function') {
+      try {
+        hasLiveSection = Boolean(await M.SectionTimetable.exists({ classId: cId }));
+      } catch (_) {}
+    }
+    if (resolvedSlots.size === 0 && !hasLiveSection) {
+      const qTpl = M.SemesterTemplate.findOne({
+        classId: cId,
+        status: 'published'
+      });
+      const template = await (
+        typeof qTpl?.sort === 'function'
+          ? qTpl.sort({ version: -1, createdAt: -1 }).lean()
+          : (typeof qTpl?.lean === 'function' ? qTpl.lean() : qTpl)
+      );
+
+      if (template && Array.isArray(template.grid) && template.grid.length > 0) {
+        const dayGrid = template.grid.filter(s => {
+          const sDay = s.day ? String(s.day).trim().toLowerCase() : '';
+          return sDay === dayName.toLowerCase() || sDay === dayAbbr.toLowerCase();
+        });
+
+        dayGrid.forEach(s => {
+          const p = Number(s.period || s.periodNumber || 1);
+          const span = Math.max(1, Number(s.span || s.duration || 1));
+          for (let offset = 0; offset < span; offset++) {
+            const currentP = p + offset;
+            resolvedSlots.set(currentP, {
+              period: currentP,
+              span,
+              spanRootPeriod: p,
+              spanIndex: offset,
+              isSpanContinuation: offset > 0,
+              subject: s.subject || s.subjectName || '',
+              subjectCode: s.subjectCode || '',
+              subjectId: s.subjectId || null,
+              teacher: s.teacher || s.teacherName || '',
+              teacherId: s.teacherId || null,
+              teacherTrackId: s.teacherTrackId || '',
+              room: s.room || s.hallNo || '',
+              roomId: s.roomId || null,
+              isLab: Boolean(s.isLab || s.type === 'Lab'),
+              type: s.type || (s.isLab ? 'Lab' : 'Theory'),
+              combinedWith: Array.isArray(s.combinedWith) ? s.combinedWith : [],
+              activityLabel: s.activityLabel || '',
+              note: s.note || '',
+              source: 'SemesterTemplate'
             });
           }
         });
@@ -1129,6 +1246,18 @@ async function resolveClassDaySchedule(classId, dateStr = null, dateBounds = nul
     }
   }
 
+  // Handle half-day schedule: cancel afternoon slots past lunch (TIM-6)
+  if (holidayCheck.isHalfDay) {
+    resolvedSlots.forEach((slot, p) => {
+      const pNum = Number(slot.periodNumber || slot.period || p);
+      if (holidayCheck.maxPeriod && pNum > holidayCheck.maxPeriod) {
+        slot.isCancelled = true;
+        slot.status = 'cancelled';
+        slot.note = 'Half-day schedule: afternoon classes cancelled';
+      }
+    });
+  }
+
   // Calculate max period
   let maxPeriod = 0;
   resolvedSlots.forEach((slot, p) => {
@@ -1154,6 +1283,9 @@ async function resolveClassDaySchedule(classId, dateStr = null, dateBounds = nul
     dayAbbr,
     isHoliday: holidayCheck.isHoliday,
     holidayReason: holidayCheck.reason || '',
+    isHalfDay: holidayCheck.isHalfDay || false,
+    halfDayEnd: holidayCheck.halfDayEnd || null,
+    halfDayMaxPeriod: holidayCheck.maxPeriod || null,
     timingSet,
     slots: resolvedSlots,
     maxPeriod
@@ -1215,5 +1347,6 @@ module.exports = {
   normalizeYear,
   dayFull,
   resolveClassDaySchedule,
+  resolveSaturdayWeekday,
   resolveHodTeacher
 };

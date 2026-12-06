@@ -136,12 +136,23 @@
             const teacherName = (slot.teacher || slot.teacherName || slot.staff || '').trim();
             if (teacherName) teachersSet.add(teacherName);
 
+            let subLabel = (slot.subject || slot.subjectName || slot.code || '').trim();
+            if (/^[0-9a-fA-F]{24}$/.test(subLabel)) {
+              const allSubs = (window._masterData && window._masterData.subjects) || window.allSubjects || [];
+              const matchSub = allSubs.find(s => String(s._id) === subLabel);
+              if (matchSub) {
+                subLabel = [matchSub.code || matchSub.courseCode, matchSub.shortForm || matchSub.name].filter(Boolean).join(' ') || matchSub.name || 'Subject';
+              } else {
+                subLabel = 'Subject';
+              }
+            }
+
             list.push({
               id: slot._id || slot.id || ('slot_' + Math.random().toString(36).slice(2)),
               day: slot.day || key.split('_')[0] || 'Monday',
               period: pCode,
               duration: Number(slot.span || slot.duration || 1),
-              subject: slot.subject || slot.subjectName || slot.code || '',
+              subject: subLabel,
               teacher: teacherName,
               room: slot.room || '',
               section: clsName,
@@ -991,7 +1002,7 @@
       const link = document.createElement('a');
       const dateStr = (typeof todayIST === 'function') ? todayIST() : (window.todayIST ? window.todayIST() : '');
       link.setAttribute('href', encodedUri);
-      link.setAttribute('download', `EAMS_Faculty_Workload_${dateStr}.csv`);
+      link.setAttribute('download', `Muster_Faculty_Workload_${dateStr}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);

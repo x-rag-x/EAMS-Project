@@ -4,14 +4,18 @@ const { bus } = require('./progress');
 const TRANSITIONS = {
   draft:                  ['uploading', 'cancelled'],
   uploading:              ['processing', 'failed', 'cancelled', 'draft'],
-  processing:             ['staged', 'failed'],
-  staged:                 ['skipped_resolved', 'processing', 'cancelled', 'failed'],
-  skipped_resolved:       ['pending_sudo_initial', 'sudo_initial_approved', 'processing', 'cancelled', 'staged'],
-  pending_sudo_initial:   ['sudo_initial_approved', 'rejected'],
+  // processing -> draft: the uploader pressed Stop while the file was being checked
+  processing:             ['staged', 'failed', 'draft'],
+  staged:                 ['skipped_resolved', 'processing', 'cancelled', 'failed', 'draft'],
+  skipped_resolved:       ['pending_sudo_initial', 'sudo_initial_approved', 'processing', 'cancelled', 'staged', 'draft', 'verified_all'],
+  // -> staged: Sudo Admin sends it back with a reason; -> skipped_resolved: the owner withdraws.
+  // 'rejected' is kept for old batches only; the new UI never produces it.
+  pending_sudo_initial:   ['sudo_initial_approved', 'staged', 'skipped_resolved', 'verified_all', 'rejected'],
   sudo_initial_approved:  ['verifying', 'verified_all'],
   verifying:              ['verifying', 'verified_all'],
   verified_all:           ['pending_final_approval', 'committing'],
-  pending_final_approval: ['committing', 'rejected'],
+  // -> verifying: Sudo Admin sends everything back with a reason
+  pending_final_approval: ['committing', 'verifying', 'rejected'],
   committing:             ['committed', 'failed'],
   failed:                 ['processing', 'committing', 'cancelled', 'draft'],
   rejected:               [],

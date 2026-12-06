@@ -1,6 +1,11 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/sessions.schema');
 const { authMiddleware, requireRole } = require('../middleware/auth');
 const { onStartClass } = require('../utils/sessionHooks');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
@@ -8,13 +13,15 @@ const { getTodayIST } = require('../middleware/scope');
 const { deriveSessionState } = require('../utils/sessionState');
 const { getSettings } = require('../utils/settingsCache');
 const { logAction } = require('../utils/logAction');
+const { isSudo, isSudoAdmin, isPrincipalUser, hasInstitutionReach, isHodUser } = require('../utils/access');
+const { matchesUserDept } = require('../utils/leaveAuth');
 
 router.use(authMiddleware);
 
 /**
  * POST /api/sessions/start — Teacher taps ▶ Start Class with campus geofence check
  */
-router.post('/start', requireRole('teacher', 'admin'), async (req, res) => {
+router.post('/start', requireRole('teacher', 'admin'), validate(S['POST /start']), asyncHandler(async (req, res, next) => {
   try {
     const sessionId = sanitizeToString(req.body.sessionId);
     const lat = req.body.lat !== undefined ? Number(req.body.lat) : null;
@@ -43,14 +50,14 @@ router.post('/start', requireRole('teacher', 'admin'), async (req, res) => {
     });
   } catch (err) {
     console.error('[Session Start Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to start class session' });
+    return next(err);
   }
-});
+}));
 
 /**
  * GET /api/sessions/today — Retrieve today's teaching sessions for the logged-in teacher
  */
-router.get('/today', requireRole('teacher', 'admin'), async (req, res) => {
+router.get('/today', requireRole('teacher', 'admin'), validate(S['GET /today']), asyncHandler(async (req, res, next) => {
   try {
     const today = getTodayIST();
     const teacherTrackId = req.user.trackId || String(req.user._id);
@@ -90,14 +97,14 @@ router.get('/today', requireRole('teacher', 'admin'), async (req, res) => {
     });
   } catch (err) {
     console.error('[Get Today Sessions Error]:', err);
-    return res.status(500).json({ error: 'Failed to retrieve today sessions' });
+    return next(err);
   }
-});
+}));
 
 /**
  * POST /api/sessions/report-problem — Teacher reports problem for overdue session to HOD
  */
-router.post('/report-problem', requireRole('teacher', 'admin'), async (req, res) => {
+router.post('/report-problem', requireRole('teacher', 'admin'), validate(S['POST /report-problem']), asyncHandler(async (req, res, next) => {
   try {
     const sessionId = sanitizeToString(req.body.sessionId);
     const reason = sanitizeToString(req.body.reason) || 'Class not held';
@@ -167,23 +174,85 @@ router.post('/report-problem', requireRole('teacher', 'admin'), async (req, res)
     });
   } catch (err) {
     console.error('[Session Report Problem Error]:', err);
-    return res.status(500).json({ error: 'Failed to submit problem report' });
+    return next(err);
   }
-});
+}));
 
 /**
- * GET /api/sessions/:id — Retrieve specific class session
+ * GET /api/sessions/:id — Retrieve specific class session (L9: scoped to session participants, class students, or managers)
  */
-router.get('/:id', async (req, res) => {
+router.get('/:id', validate(S['GET /:id']), asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id).lean();
     if (!session) {
       return res.status(404).json({ error: 'Class session not found' });
     }
+
+    const isInst = isSudo(req) || isSudoAdmin(req.user) || isPrincipalUser(req.user) || hasInstitutionReach(req.user);
+    if (!isInst) {
+      if (req.user.role === 'student') {
+        let studentClassId = req.user.classId;
+        if (!studentClassId) {
+          const stu = await M.Student.findOne({
+            $or: [
+              ...(req.user.trackId ? [{ trackId: req.user.trackId }] : []),
+              ...(req.user._id ? [{ _id: req.user._id }] : [])
+            ]
+          }).select('classId').lean();
+          studentClassId = stu?.classId;
+        }
+        if (!studentClassId || !session.classId || String(session.classId) !== String(studentClassId)) {
+          return res.status(403).json({ error: 'Access denied to this class session' });
+        }
+      } else {
+        const teacherTrackId = req.user.trackId || String(req.user._id);
+        const isSessionTeacher = Boolean(
+          session.actualTeacher?.trackId === teacherTrackId ||
+          session.scheduledTeacher?.trackId === teacherTrackId
+        );
+        const isDeptManager = Boolean(
+          (isHodUser(req.user) || req.user.isHod || req.user.role === 'hod' || req.user.isAdmin || req.user.role === 'admin') &&
+          matchesUserDept(req.user, session)
+        );
+        let isAssignedOrAdvisor = false;
+        if (!isSessionTeacher && !isDeptManager && session.classId) {
+          let cls = null;
+          try {
+            cls = await M.Class.findOne({
+              $or: [{ _id: session.classId }, { trackId: session.classId }]
+            }).select('_id classTrackId trackId advisorTeacherTrackId secondaryAdvisorTeacherTrackId').lean();
+          } catch (_) {
+            cls = null;
+          }
+          if (cls && (cls.advisorTeacherTrackId === teacherTrackId || cls.secondaryAdvisorTeacherTrackId === teacherTrackId)) {
+            isAssignedOrAdvisor = true;
+          } else {
+            const teacherIds = [req.user.trackId, String(req.user._id)].filter(Boolean);
+            const classIds = [session.classId, cls?._id ? String(cls._id) : null, cls?.classTrackId, cls?.trackId].filter(Boolean);
+            let assignment = null;
+            try {
+              assignment = await M.Assignment.findOne({
+                $and: [
+                  { $or: [{ teacherId: { $in: teacherIds } }, { teacherTrackId: { $in: teacherIds } }] },
+                  { $or: [{ classId: { $in: classIds } }, { classTrackId: { $in: classIds } }] }
+                ]
+              }).select('_id').lean();
+            } catch (_) {
+              assignment = null;
+            }
+            if (assignment) isAssignedOrAdvisor = true;
+          }
+        }
+        if (!isSessionTeacher && !isDeptManager && !isAssignedOrAdvisor) {
+          return res.status(403).json({ error: 'Access denied to this class session' });
+        }
+      }
+    }
+
     return res.json({ ok: true, session });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

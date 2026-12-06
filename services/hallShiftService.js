@@ -118,7 +118,7 @@ async function detectHallShifts(examOrId) {
 /**
  * Accepts a hall shift proposal and updates the class timetable slot room.
  */
-async function acceptHallShift(shiftId, acceptedBy, chosenHallId = null) {
+async function acceptHallShift(shiftId, acceptedBy, chosenHallId = null, ctx = {}) {
   const isDbConnected = (mongoose.connection && mongoose.connection.readyState === 1);
   if (!isDbConnected) {
     return { ok: true, message: 'Shift accepted (offline mode)' };
@@ -155,12 +155,27 @@ async function acceptHallShift(shiftId, acceptedBy, chosenHallId = null) {
   shift.acceptedAt = new Date();
   await shift.save();
 
-  await logAction({
-    action: 'ACCEPT_HALL_SHIFT',
-    category: 'TIMETABLE',
-    details: { shiftId: shift._id, trackId: shift.trackId, newHall: targetHallName, date: shift.date },
-    user: { name: acceptedBy || 'TTC' }
-  });
+  const { getNextLogTrackId } = require('../utils/logAction');
+  const nextLogTrackId = await getNextLogTrackId().catch(() => null);
+  const actorUser = ctx.user || {};
+  await logAction(
+    actorUser.trackId || actorUser._id || acceptedBy || 'TTC',
+    actorUser.name || actorUser.fullName || acceptedBy || 'TTC',
+    actorUser.role || 'teacher',
+    'Hall Shift Accepted',
+    `Accepted hall shift ${shift.trackId || shift._id} -> ${targetHallName} (${shift.date})`,
+    'timetable',
+    'info',
+    ctx.ip || '',
+    actorUser.sessionId || '',
+    {
+      module: 'timetable',
+      shiftId: shift._id,
+      trackId: nextLogTrackId || shift.trackId,
+      newHall: targetHallName,
+      date: shift.date
+    }
+  );
 
   return {
     ok: true,

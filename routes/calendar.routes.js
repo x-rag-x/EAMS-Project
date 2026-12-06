@@ -1,7 +1,12 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
 const { authMiddleware, requirePage } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const { calendarSchema: S } = require('../validation/calendar.schema');
 const { logAction } = require('../utils/logAction');
 const { dateToDow, satOrdinal } = require('../utils/dateUtils');
 const { todayInInstitutionTzSync, todayIST } = require('../utils/institutionTime');
@@ -19,7 +24,7 @@ function parseDateStr(dateInput) {
 }
 
 // GET /api/calendar  — all days in a month
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const [defYear, defMonth] = todayInInstitutionTzSync().split('-').map(Number);
     const month = parseInt(req.query.month) || defMonth;
@@ -42,11 +47,11 @@ router.get('/', authMiddleware, async (req, res) => {
       };
     });
     res.json(days);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // GET /api/calendar/check/:date  — single day status + exam info
-router.get('/check/:date', authMiddleware, async (req, res) => {
+router.get('/check/:date', authMiddleware, validate(S['GET /check/:date']), asyncHandler(async (req, res, next) => {
   try {
     const dateStr = parseDateStr(req.params.date);
     const dateObj = new Date(dateStr + 'T00:00:00.000Z');
@@ -62,11 +67,11 @@ router.get('/check/:date', authMiddleware, async (req, res) => {
     };
     const dayObj = day ? (day.toObject ? day.toObject() : day) : defaults;
     res.json({ ...dayObj, dateKey: dateStr, hasExam: exams.length > 0, exams });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // POST /api/calendar  — upsert a single day (admin only)
-router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'calendar' }), async (req, res) => {
+router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'calendar' }), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     const { date, details, isFinalized } = req.body;
     if (!date) return res.status(400).json({ error: 'date required' });
@@ -105,11 +110,11 @@ router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'calendar'
     );
     await logAction(req.user._id, req.user.name, req.user.role, 'Calendar Day Updated', `${dateStr}`, 'manage', 'info', req.ip);
     res.json(doc);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // PUT /api/calendar/:date  — same as POST
-router.put('/:date', authMiddleware, requirePage('manage', 'edit', { tab: 'calendar' }), async (req, res) => {
+router.put('/:date', authMiddleware, requirePage('manage', 'edit', { tab: 'calendar' }), validate(S['PUT /:date']), asyncHandler(async (req, res, next) => {
   try {
     const dateStr = parseDateStr(req.params.date);
     const { details, isFinalized } = req.body;
@@ -134,11 +139,11 @@ router.put('/:date', authMiddleware, requirePage('manage', 'edit', { tab: 'calen
       { returnDocument: 'after', upsert: true }
     );
     res.json(doc);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // POST /api/calendar/month/save  — save all days for a month in bulk (admin only)
-router.post('/month/save', authMiddleware, requirePage('manage', 'edit', { tab: 'calendar' }), async (req, res) => {
+router.post('/month/save', authMiddleware, requirePage('manage', 'edit', { tab: 'calendar' }), validate(S['POST /month/save']), asyncHandler(async (req, res, next) => {
   try {
     const month = parseInt(req.body.month);
     const year = parseInt(req.body.year);
@@ -217,12 +222,12 @@ router.post('/month/save', authMiddleware, requirePage('manage', 'edit', { tab: 
     );
     res.json({ ok: true, count: ops.length, isFinalized, dates: savedDates });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
 // DELETE /api/calendar/month/clear  — delete all saved days for a specific month and year (admin only)
-router.delete('/month/clear', authMiddleware, requirePage('manage', 'delete', { tab: 'calendar' }), async (req, res) => {
+router.delete('/month/clear', authMiddleware, requirePage('manage', 'delete', { tab: 'calendar' }), validate(S['DELETE /month/clear']), asyncHandler(async (req, res, next) => {
   try {
     const month = parseInt(req.query.month) || (req.body && parseInt(req.body.month));
     const year = parseInt(req.query.year) || (req.body && parseInt(req.body.year));
@@ -243,11 +248,11 @@ router.delete('/month/clear', authMiddleware, requirePage('manage', 'delete', { 
       { module: 'manage', subType: 'action', trackId: req.user.trackId }
     );
     res.json({ ok: true, deletedCount: result.deletedCount });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // DELETE /api/calendar/:date  — remove override, revert to auto-default
-router.delete('/:date', authMiddleware, requirePage('manage', 'delete', { tab: 'calendar' }), async (req, res) => {
+router.delete('/:date', authMiddleware, requirePage('manage', 'delete', { tab: 'calendar' }), validate(S['DELETE /:date']), asyncHandler(async (req, res, next) => {
   try {
     const dateStr = parseDateStr(req.params.date);
     const dateObj = new Date(dateStr + 'T00:00:00.000Z');
@@ -272,11 +277,11 @@ router.delete('/:date', authMiddleware, requirePage('manage', 'delete', { tab: '
       $or: [{ date: dateObj }, { date: localDateObj }]
     });
     res.json({ ok: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // GET /api/calendar/day-details/:date  — single day with exam info for specific student
-router.get('/day-details/:date', authMiddleware, async (req, res) => {
+router.get('/day-details/:date', authMiddleware, validate(S['GET /day-details/:date']), asyncHandler(async (req, res, next) => {
   try {
     const dateStr = parseDateStr(req.params.date);
     const { trackId } = req.query;
@@ -296,11 +301,11 @@ router.get('/day-details/:date', authMiddleware, async (req, res) => {
     }
     const dayObj = day.toObject ? day.toObject() : day;
     res.json({ ...dayObj, dateKey: dateStr, details: filteredDetails, exams: exams || [] });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 // POST /api/calendar/bulk-generate  — auto-fill month with default rules
-router.post('/bulk-generate', authMiddleware, requirePage('manage', 'create', { tab: 'calendar' }), async (req, res) => {
+router.post('/bulk-generate', authMiddleware, requirePage('manage', 'create', { tab: 'calendar' }), validate(S['POST /bulk-generate']), asyncHandler(async (req, res, next) => {
   try {
     const month = parseInt(req.body.month) || new Date().getMonth() + 1;
     const year = parseInt(req.body.year) || new Date().getFullYear();
@@ -362,7 +367,7 @@ router.post('/bulk-generate', authMiddleware, requirePage('manage', 'create', { 
       { module: 'manage', subType: 'action', trackId: req.user.trackId }
     );
     res.json({ generated, skipped, month, year });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 module.exports = router;

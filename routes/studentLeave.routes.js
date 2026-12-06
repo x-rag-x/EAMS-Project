@@ -1,11 +1,17 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/studentLeave.schema');
 const { sanitizeToString, escapeRegex } = require('../utils/sanitizeQuery');
+const repShareRules = require('../services/repShare');
 const { getSettings } = require('../utils/settingsCache');
-const { getNextRequestId } = require('../utils/requestIds');
+const { getNextAcademicRequestId } = require('../utils/requestIds');
 const { resolveStageApprover, recordApprovalHistory } = require('../utils/approvalWorkflow');
 const { reconcileOnLeaveApproved, reconcileOnLeaveCancelled, reconcilePeriodOverride } = require('../utils/reconcileAttendance');
 const { handleLeaveApprovalReversal } = require('../services/trustDailyService');
@@ -14,33 +20,41 @@ const { buildLeaveTracker } = require('../utils/requestTracker');
 const { checkModuleGuard } = require('../middleware/portalGuard');
 const { leaveApplyLimiter } = require('../utils/rateLimiters');
 const { isValidDriveUrl, isValidDriveFileId } = require('../utils/urlValidation');
+const { isSudo } = require('../utils/access');
+const { logAction } = require('../utils/logAction');
+const { getDatesInRange } = require('../utils/dateRange');
 
 router.use(authMiddleware);
+router.use(checkModuleGuard('modelStudentLeave', 'Student Leave'));
 
-// Helper to calculate days between two YYYY-MM-DD dates inclusive
-function getDatesInRange(startStr, endStr) {
-  const dates = [];
-  const curr = new Date(startStr + 'T00:00:00.000Z');
-  const end = new Date(endStr + 'T00:00:00.000Z');
-  if (isNaN(curr.getTime()) || isNaN(end.getTime()) || curr > end) {
-    return [startStr];
+function normalizeStudentLeaveCoverage(rawCoverage, datesLen) {
+  const cov = String(rawCoverage || 'full_day').trim().toLowerCase();
+  if (cov === 'fn') {
+    return { normCoverage: 'fn', slot: 'FN', daysCount: 0.5 * datesLen };
   }
-  while (curr <= end) {
-    dates.push(curr.toISOString().split('T')[0]);
-    curr.setUTCDate(curr.getUTCDate() + 1);
+  if (cov === 'an') {
+    return { normCoverage: 'an', slot: 'AN', daysCount: 0.5 * datesLen };
   }
-  return dates;
+  if (cov === 'half' || cov === 'half day') {
+    return { normCoverage: 'fn', slot: 'FN', daysCount: 0.5 * datesLen };
+  }
+  if (cov === 'periods' || cov === 'period wise') {
+    return { normCoverage: 'periods', slot: 'Custom Periods', daysCount: datesLen };
+  }
+  return { normCoverage: 'full_day', slot: 'Full Day', daysCount: datesLen };
 }
 
 // ── GET /api/student-leave/me — List logged-in student's own requests ──
-router.get('/me', async (req, res) => {
+router.get('/me', validate(S['GET /me']), async (req, res) => {
   try {
     const studentTrackId = req.user.trackId;
     if (!studentTrackId) {
       return res.status(400).json({ error: 'Missing student track ID' });
     }
 
-    const requests = await M.StudentLeaveRequest.find({ studentTrackId })
+    // "Mark self-absent" records are stored as leave documents for the staff attendance flow; they are not
+    // leave requests, so they stay out of this list and out of the tile numbers.
+    const requests = await M.StudentLeaveRequest.find({ studentTrackId, leaveType: { $ne: 'Self-Declared Absence' } })
       .sort({ createdAt: -1 })
       .lean();
 
@@ -50,7 +64,13 @@ router.get('/me', async (req, res) => {
       tracker: buildLeaveTracker(request)
     }));
 
-    return res.json({ ok: true, requests: requestsWithTracker });
+    const stats = {
+      approvedDays: requests.filter(r => r.status === 'Approved').reduce((n, r) => n + (Number(r.daysCount) || 0), 0),
+      pending: requests.filter(r => r.status === 'Pending').length
+    };
+
+    const cfg = ((await getSettings(['academic'])).academic) || {};
+    return res.json({ ok: true, requests: requestsWithTracker, stats, config: { periodsPerDay: Number(cfg.periodsPerDay) || 9 } });
   } catch (err) {
     console.error('[Student Leave Me Error]:', err);
     return res.status(500).json({ error: 'Failed to retrieve leave requests' });
@@ -219,7 +239,7 @@ async function executeReturnLeave(request, req, remarks) {
 }
 
 // ── GET /api/student-leave/history — Approval queue and history for Staff/Advisors ──
-router.get('/history', async (req, res) => {
+router.get('/history', validate(S['GET /history']), async (req, res) => {
   try {
     const userRole = req.user.role;
     const userTrackId = req.user.trackId;
@@ -349,7 +369,7 @@ router.get('/history', async (req, res) => {
 });
 
 // ── GET /api/student-leave/advisor/pending — Pending requests for Advisor ──
-router.get('/advisor/pending', async (req, res) => {
+router.get('/advisor/pending', validate(S['GET /advisor/pending']), async (req, res) => {
   try {
     const userTrackId = req.user.trackId;
     const todayIST = getTodayIST();
@@ -396,7 +416,37 @@ router.get('/advisor/pending', async (req, res) => {
 });
 
 // ── GET /api/student-leave/:id — Request details ──
-router.get('/:id', async (req, res) => {
+// A class rep's list of classmates they may name as substitute class rep. Everyone else gets { isRep: false }.
+// Optional ?dates=YYYY-MM-DD,YYYY-MM-DD hides classmates who are on leave or OD on any of those dates.
+router.get('/substitute-options', validate(S['GET /substitute-options']), async (req, res) => {
+  try {
+    if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
+    const student = await M.Student.findOne({
+      $or: [{ _id: mongoose.isValidObjectId(req.user._id) ? req.user._id : undefined }, { trackId: req.user.trackId }].filter(Boolean)
+    }).lean();
+    if (!student) return res.status(404).json({ error: 'Student record not found' });
+    const cls = student.classId ? await M.Class.findById(student.classId).lean() : null;
+    if (!(await repShareRules.isClassRep(M, student, cls))) return res.json({ isRep: false, classmates: [] });
+
+    const dates = String(req.query.dates || '').split(',').map((d) => sanitizeToString(d)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 60);
+    const mates = await M.Student.find({ classId: student.classId, status: { $ne: 'inactive' }, _id: { $ne: student._id } })
+      .select('_id trackId registerNo fullName').sort({ registerNo: 1 }).lean();
+    let busy = new Set();
+    if (dates.length) {
+      const [lv, od] = await Promise.all([
+        M.StudentLeaveRequest.find({ classId: student.classId, dates: { $in: dates }, status: { $in: ['Pending', 'Approved'] } }).select('studentTrackId').lean(),
+        M.ODRequest.find({ classId: student.classId, dates: { $in: dates }, status: { $in: ['pending', 'approved', 'awaiting_outcome', 'evidence_overdue', 'completed'] } }).select('studentTrackId').lean()
+      ]);
+      busy = new Set([...lv, ...od].map((r) => r.studentTrackId));
+    }
+    return res.json({ isRep: true, classmates: mates.filter((s) => !busy.has(s.trackId)).map((s) => ({ _id: s._id, name: s.fullName, regNo: s.registerNo })) });
+  } catch (err) {
+    console.error('substitute-options error:', err);
+    return res.status(500).json({ error: 'Could not load classmates' });
+  }
+});
+
+router.get('/:id', validate(S['GET /:id']), async (req, res) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -441,7 +491,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // ── POST /api/student-leave — Student submits leave request ──
-router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), leaveApplyLimiter, async (req, res) => {
+router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), validate(S['POST /']), leaveApplyLimiter, asyncHandler(async (req, res, next) => {
   try {
     if (req.user.role !== 'student') {
       return res.status(403).json({ error: 'Only students may apply through this endpoint' });
@@ -478,20 +528,25 @@ router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), leaveAp
     if (!fromDate || !toDate || !reason) {
       return res.status(400).json({ error: 'From date, to date, and reason are required' });
     }
+    if (reason.length > 300) {
+      return res.status(400).json({ error: 'The reason can be at most 300 characters.' });
+    }
 
-    const dates = getDatesInRange(fromDate, toDate);
+    let dates;
+    try {
+      dates = getDatesInRange(fromDate, toDate, { maxDays: 60, label: 'Leave' });
+    } catch (rangeErr) {
+      return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
+    }
     const todayIST = getTodayIST();
     const settings = await getSettings(['studentLeave']);
     const leaveConfig = settings.studentLeave || {};
-    const maxDays = Number(leaveConfig.maxDaysByStudent) || 3;
-    const backdateDays = Number(leaveConfig.backdateDays) || 3;
-    const certDueDays = Number(leaveConfig.certificateDueDays) || 3;
+    const maxDays = leaveConfig.maxDaysByStudent !== undefined ? Number(leaveConfig.maxDaysByStudent) : 3;
+    const backdateDays = leaveConfig.backdateDays !== undefined ? Number(leaveConfig.backdateDays) : 3;
+    const certDueDays = leaveConfig.certificateDueDays !== undefined ? Number(leaveConfig.certificateDueDays) : 3;
 
-    // Rule 1: Max 3 days for student application
-    let daysCount = dates.length;
-    if (coverage === 'fn' || coverage === 'an') {
-      daysCount = 0.5 * dates.length;
-    }
+    // Rule 1: Max 3 days for student application (supports half/fn/an = 0.5x)
+    const { normCoverage, slot: resolvedSlot, daysCount } = normalizeStudentLeaveCoverage(coverage, dates.length);
     if (daysCount > maxDays) {
       return res.status(400).json({
         error: `Students may apply for a maximum of ${maxDays} consecutive days. For longer leaves, please contact your Class Advisor to file on your behalf.`
@@ -602,11 +657,12 @@ router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), leaveAp
       dateStr: todayIST
     });
 
-    const requestId = await getNextRequestId('LV');
+    const requestId = await getNextAcademicRequestId('LEAVE');
 
     // Certificate handling
     let certObj = { status: 'not_required', dueAt: null };
-    if (category === 'Medical') {
+    // A supporting document is kept whatever the category (the form offers it for every leave); only Medical can defer it.
+    if (certLink || certDriveId || category === 'Medical') {
       if (certLink || certDriveId) {
         certObj = {
           driveFileId: certDriveId || null,
@@ -622,10 +678,18 @@ router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), leaveAp
       }
     }
 
+    // Optional substitute class rep (only a class rep may name one; checked on the server)
+    const subCheck = await repShareRules.validateSubstitute(M, { applicant: student, substituteRepId: req.body.substituteRepId, dates });
+    if (!subCheck.ok) return res.status(subCheck.status).json({ error: subCheck.error });
+    const substituteFields = subCheck.substitute
+      ? { substituteRepId: subCheck.substitute._id, substituteRepTrackId: subCheck.substitute.trackId, substituteRepName: subCheck.substitute.name }
+      : {};
+
     const resolvedStudentName = student.fullName || student.name || req.user.fullName || req.user.name || 'Student';
     const resolvedRegNo = student.registerNo || student.admissionNo || '—';
 
     const newRequest = await M.StudentLeaveRequest.create({
+      ...substituteFields,
       requestId,
       studentId: student._id,
       studentTrackId: student.trackId,
@@ -640,8 +704,8 @@ router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), leaveAp
       advisorName: advisorName,
       category: 'Leave',
       leaveCategory: category,
-      slot: coverage === 'full_day' ? 'Full Day' : coverage === 'fn' ? 'FN' : coverage === 'an' ? 'AN' : 'Custom Periods',
-      coverage,
+      slot: resolvedSlot,
+      coverage: normCoverage,
       periods,
       fromDate,
       toDate,
@@ -674,12 +738,12 @@ router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), leaveAp
     });
   } catch (err) {
     console.error('[Student Leave Submit Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to submit leave request' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/student-leave/:id/cancel — Student cancels leave ──
-router.post('/:id/cancel', async (req, res) => {
+router.post('/:id/cancel', validate(S['POST /:id/cancel']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -729,12 +793,12 @@ router.post('/:id/cancel', async (req, res) => {
     return res.json({ ok: true, message: `Leave request ${request.requestId} cancelled` });
   } catch (err) {
     console.error('[Student Leave Cancel Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to cancel leave request' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/student-leave/:id/permit — Advisor permits leave ──
-router.post('/:id/permit', async (req, res) => {
+router.post('/:id/permit', validate(S['POST /:id/permit']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -763,12 +827,12 @@ router.post('/:id/permit', async (req, res) => {
     });
   } catch (err) {
     console.error('[Advisor Permit Leave Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to permit leave request' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/student-leave/:id/reject — Advisor rejects leave ──
-router.post('/:id/reject', async (req, res) => {
+router.post('/:id/reject', validate(S['POST /:id/reject']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -796,12 +860,12 @@ router.post('/:id/reject', async (req, res) => {
     return res.json({ ok: true, message: `Leave request ${updated.requestId} rejected`, request: updated });
   } catch (err) {
     console.error('[Advisor Reject Leave Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to reject leave' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/student-leave/:id/return — Advisor returns for correction ──
-router.post('/:id/return', async (req, res) => {
+router.post('/:id/return', validate(S['POST /:id/return']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -829,12 +893,12 @@ router.post('/:id/return', async (req, res) => {
     return res.json({ ok: true, message: `Leave request ${updated.requestId} returned for correction`, request: updated });
   } catch (err) {
     console.error('[Advisor Return Leave Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to return leave' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/student-leave/:id/status — Unified status update for Approvals Inbox ──
-router.post('/:id/status', async (req, res) => {
+router.post('/:id/status', validate(S['POST /:id/status']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -875,14 +939,18 @@ router.post('/:id/status', async (req, res) => {
     }
   } catch (err) {
     console.error('[Student Leave Status Update Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to update leave request status' });
+    return next(err);
   }
-});
+}));
 
 
 // ── POST /api/student-leave/advisor/file-for-student — Advisor files leave (e.g. >3 days) ──
-router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', 'Student Leave'), leaveApplyLimiter, async (req, res) => {
+router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', 'Student Leave'), validate(S['POST /advisor/file-for-student']), leaveApplyLimiter, asyncHandler(async (req, res, next) => {
   try {
+    if (req.user.role !== 'teacher' && !isSudo(req)) {
+      return res.status(403).json({ error: 'Staff only' });
+    }
+
     const studentInput = sanitizeToString(req.body.studentTrackId || req.body.registerNo || req.body.regNo);
     const category = sanitizeToString(req.body.category) || 'Personal';
     const fromDate = sanitizeToString(req.body.fromDate);
@@ -909,12 +977,6 @@ router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', '
       return res.status(404).json({ error: `Student '${studentInput}' not found by Register No or Track ID` });
     }
 
-    const dates = getDatesInRange(fromDate, toDate);
-    const requestId = await getNextRequestId('LV');
-
-    let daysCount = dates.length;
-    if (coverage === 'fn' || coverage === 'an') daysCount = 0.5 * dates.length;
-
     // Resolve class
     let cls = null;
     if (student.classId) {
@@ -924,6 +986,67 @@ router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', '
     if (!cls && student.class) {
       cls = await M.Class.findOne({ $or: [{ name: student.class }, { trackId: student.class }, { classTrackId: student.class }] }).lean();
     }
+
+    // Verify caller is the class advisor (primary/secondary/acting), department HOD, or Sudo Admin
+    const me = req.user.trackId;
+    const meId = String(req.user._id || '');
+    let isAdvisor = Boolean(cls && (
+      (me && (cls.advisorTeacherTrackId === me || cls.secondaryAdvisorTeacherTrackId === me)) ||
+      (meId && (String(cls.advisorTeacherId || '') === meId || String(cls.secondaryAdvisorTeacherId || '') === meId))
+    ));
+    if (!isAdvisor && cls && me) {
+      try {
+        const resolved = await resolveStageApprover({
+          stage: 'advisor',
+          targetKey: String(cls._id),
+          nominalApproverTrackId: cls.advisorTeacherTrackId
+        });
+        if (resolved && resolved.approverTrackId && resolved.approverTrackId === me) {
+          isAdvisor = true;
+        }
+      } catch (_) {}
+    }
+    const targetDeptId = student.deptId || cls?.deptId;
+    const isHod = Boolean(
+      (req.user.isHod || req.user.role === 'hod') &&
+      targetDeptId &&
+      req.user.deptId &&
+      String(targetDeptId) === String(req.user.deptId)
+    );
+    if (!isAdvisor && !isHod && !isSudo(req)) {
+      return res.status(403).json({ error: 'You are not authorized to file leave for this student' });
+    }
+
+    let dates;
+    try {
+      dates = getDatesInRange(fromDate, toDate, { maxDays: 90, label: 'Advisor Leave' });
+    } catch (rangeErr) {
+      return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
+    }
+
+    const existingLeave = await M.StudentLeaveRequest.findOne({
+      studentTrackId: student.trackId,
+      dates: { $in: dates },
+      status: { $in: ['Pending', 'Approved'] }
+    }).lean();
+    if (existingLeave) {
+      return res.status(400).json({
+        error: `Overlap conflict: Student already has a leave request (${existingLeave.requestId || existingLeave._id}) covering these dates.`
+      });
+    }
+    const existingOD = await M.ODRequest.findOne({
+      studentTrackId: student.trackId,
+      dates: { $in: dates },
+      status: { $in: ['pending', 'approved'] }
+    }).lean();
+    if (existingOD) {
+      return res.status(400).json({
+        error: `Overlap conflict: Student already has an OD request (${existingOD.requestId}) covering these dates.`
+      });
+    }
+
+    const requestId = await getNextAcademicRequestId('LEAVE');
+    const { normCoverage, slot: resolvedSlot, daysCount } = normalizeStudentLeaveCoverage(coverage, dates.length);
 
     const resolvedStudentName = student.fullName || student.name || (student.firstName ? `${student.firstName} ${student.lastName || ''}`.trim() : '') || 'Student';
     const resolvedStudentRegNo = student.registerNo || student.admissionNo || student.trackId || trimmedInput;
@@ -945,8 +1068,8 @@ router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', '
       advisorName: req.user.fullName || req.user.name || '',
       category: 'Leave',
       leaveCategory: category,
-      slot: coverage === 'full_day' ? 'Full Day' : coverage === 'fn' ? 'FN' : coverage === 'an' ? 'AN' : 'Custom Periods',
-      coverage,
+      slot: resolvedSlot,
+      coverage: normCoverage,
       periods,
       fromDate,
       toDate,
@@ -981,11 +1104,24 @@ router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', '
       requestType: 'student_leave',
       actorId: req.user.trackId,
       actorName: req.user.fullName || req.user.name || '',
-      actorRole: 'advisor',
+      actorRole: isHod ? 'hod' : (isSudo(req) ? 'admin' : 'advisor'),
       action: 'filed_by_advisor',
       comment: reason,
       newState: 'Approved'
     });
+
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.fullName || req.user.name || req.user.username,
+      req.user.role,
+      'Advisor Filed Student Leave',
+      `Filed auto-approved leave ${requestId} for ${resolvedStudentName} (${resolvedStudentRegNo}) from ${fromDate} to ${toDate}`,
+      'attendance',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'student-leave', subType: 'advisor-file-for-student', requestId, studentTrackId: student.trackId }
+    );
 
     return res.json({
       ok: true,
@@ -994,12 +1130,12 @@ router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', '
     });
   } catch (err) {
     console.error('[Advisor File Leave Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to file leave for student' });
+    return next(err);
   }
-});
+}));
 
 // ── POST /api/student-leave/:id/override-period — Advisor overrides leave-locked period ──
-router.post('/:id/override-period', async (req, res) => {
+router.post('/:id/override-period', validate(S['POST /:id/override-period']), asyncHandler(async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id)
       ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
@@ -1061,8 +1197,8 @@ router.post('/:id/override-period', async (req, res) => {
     return res.json({ ok: true, message: `Period ${periodNumber} on ${dateStr} overridden to ${newStatus}` });
   } catch (err) {
     console.error('[Override Period Error]:', err);
-    return res.status(500).json({ error: err.message || 'Failed to override period' });
+    return next(err);
   }
-});
+}));
 
 module.exports = router;

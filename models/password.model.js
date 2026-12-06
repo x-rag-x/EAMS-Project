@@ -9,23 +9,23 @@ const PasswordSchema = new mongoose.Schema({
   trackId: {
     type: String,
     required: true,
-    unique: true,
+    unique: true, maxlength: 64, trim: true,
   },
   username: {
     type: String,
     required: true,
     unique: true,
     lowercase: true,
-    trim: true,
+    trim: true, maxlength: 120,
   },
   hash: {
     type: String,
-    required: true,
+    required: true, maxlength: 256,
   },
   status: {
     type: String,
     enum: ['active', 'expired', 'reset-required'],
-    default: 'active',
+    default: 'active', maxlength: 64, trim: true,
   },
   mustChangePassword: {
     type: Boolean,
@@ -35,14 +35,14 @@ const PasswordSchema = new mongoose.Schema({
     type: Date,
     default: Date.now,
   },
-  passwordHistory: [{
-    hash: { type: String, required: true },
+  passwordHistory: { type: [{
+    hash: { type: String, required: true, maxlength: 256 },
     changedAt: { type: Date, default: Date.now },
-  }],
+  }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'passwordHistory exceeds max length 2000' } },
   migratedFrom: {
     type: String,
     enum: ['admin', 'teacher', 'student', null],
-    default: null,
+    default: null, maxlength: 64, trim: true,
   },
   migratedAt: {
     type: Date,

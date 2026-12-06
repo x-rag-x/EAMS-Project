@@ -343,6 +343,9 @@ document.addEventListener('DOMContentLoaded', function () {
     // Reject absolute URLs, scheme-relative URLs, backslashes, and script URIs
     if (/^(?:[a-z]+:|\/\/|\\)/i.test(trimmed)) return null;
     if (/^(?:javascript|data|vbscript):/i.test(trimmed)) return null;
+    // New-form address (/hod/attendance/daily?pop=...): rebuilt from its parsed parts, so it can only be a
+    // same-site portal path (URL plan Task 3). Anything else starting with '/' is refused.
+    if (trimmed.charAt(0) === '/') return window.MusterRoute ? window.MusterRoute.safeReturn(trimmed) : null;
 
     var allowedPages = [
       'attendance.html',
@@ -372,7 +375,18 @@ document.addEventListener('DOMContentLoaded', function () {
   const type = params.get('type') || 'info';
   const time = parseInt(params.get('time') || '0', 10);
   const method = params.get('method');
+  const action = params.get('action');
   const returnUrl = sanitizeReturnUrl(params.get('returnUrl') || params.get('redirect') || params.get('next'));
+
+  try {
+    if (sessionStorage.getItem('eams_pw_changed_flash') === '1') {
+      sessionStorage.removeItem('eams_pw_changed_flash');
+      msgToast('Password changed successfully! Please sign in again with your new password.', 'success');
+      if (pInp) pInp.value = '';
+      if (uInp && !uInp.value) uInp.focus();
+      else if (pInp) pInp.focus();
+    }
+  } catch (_) {}
 
   if (method === 'att') {
     const sid = params.get('sid') || '';
@@ -385,7 +399,7 @@ document.addEventListener('DOMContentLoaded', function () {
     sessionStorage.setItem('eams_return_url', attReturnUrl);
 
     // Update URL with &t=<encryptedTime>
-    history.replaceState({}, '', 'index.html?method=att&sid=' + encodeURIComponent(sid) + '&qid=' + encodeURIComponent(qid) + '&t=' + encodeURIComponent(t));
+    history.replaceState({}, '', '/signin?method=att&sid=' + encodeURIComponent(sid) + '&qid=' + encodeURIComponent(qid) + '&t=' + encodeURIComponent(t));
 
     // Fast-path: if student is already authenticated, redirect straight to attendance
     const existingToken = sessionStorage.getItem('eams_token');
@@ -401,7 +415,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (verify) {
       sessionStorage.setItem('eams_verify_return', 'true');
     }
-    history.replaceState({}, '', 'index.html?returnUrl=' + encodeURIComponent(returnUrl) + (verify ? '&verify=true' : ''));
+    history.replaceState({}, '', '/signin?returnUrl=' + encodeURIComponent(returnUrl) + (verify ? '&verify=true' : ''));
 
     // Check if user is already logged in
     var existingToken = sessionStorage.getItem('token') || sessionStorage.getItem('eams_token');
@@ -417,7 +431,7 @@ document.addEventListener('DOMContentLoaded', function () {
         } else {
           sessionStorage.removeItem('eams_return_url');
           sessionStorage.removeItem('eams_verify_return');
-          history.replaceState({}, '', 'index.html');
+          history.replaceState({}, '', '/signin');
           var errBox = document.getElementById('lerr');
           if (errBox) {
             errBox.textContent = 'User is not authorized to access this page. Coordinator or Admin credentials required.';
@@ -431,26 +445,44 @@ document.addEventListener('DOMContentLoaded', function () {
         return;
       }
     }
+  } else if (action === 'change-password') {
+    var pendingPwToken = null;
+    var pendingPwUser = null;
+    try {
+      pendingPwToken = sessionStorage.getItem('eams_pw_change_token');
+      pendingPwUser = JSON.parse(sessionStorage.getItem('eams_pw_change_user') || 'null');
+    } catch (_) {}
+    if (pendingPwToken) {
+      openLoginPasswordChangeModal(pendingPwToken, pendingPwUser);
+    } else {
+      history.replaceState({}, '', '/signin');
+      msgToast('Please sign in with your current credentials to update your password.', 'info');
+    }
   } else {
-    history.replaceState({}, '', 'index.html');
+    history.replaceState({}, '', '/signin');
   }
 
 
   var currentToken = sessionStorage.getItem('eams_token');
   var logoutReason = params.get('logout');
-  if (!currentToken && !logoutReason && typeof window.DeviceKey === 'object' && typeof window.DeviceKey.trySessionRefresh === 'function') {
+  var hasPendingPwChange = action === 'change-password' && Boolean(sessionStorage.getItem('eams_pw_change_token'));
+  if (!currentToken && !logoutReason && !hasPendingPwChange && typeof window.DeviceKey === 'object' && typeof window.DeviceKey.trySessionRefresh === 'function') {
     window.DeviceKey.trySessionRefresh().then(function (res) {
+      if (res && (res.requiresPasswordChange || res.code === 'PASSWORD_CHANGE_REQUIRED')) {
+        openLoginPasswordChangeModal(res.pwChangeToken, res.user, res.error);
+        return;
+      }
       if (res && res.token && res.user && res.user.role === 'student') {
         if (method === 'att') {
           var sid = params.get('sid') || '';
           var qid = params.get('qid') || '';
           var t = params.get('t') || btoa(String(Date.now()));
-          window.location.href = 'attendance.html?sid=' + encodeURIComponent(sid) + '&qid=' + encodeURIComponent(qid) + '&t=' + encodeURIComponent(t);
-        } else if (returnUrl && returnUrl.indexOf('admin') === -1 && returnUrl.indexOf('teacher') === -1) {
+          window.location.href = '/attendance.html?sid=' + encodeURIComponent(sid) + '&qid=' + encodeURIComponent(qid) + '&t=' + encodeURIComponent(t);
+        } else if (returnUrl && !/^\/?(admin|teacher)(\.html|\/|\?|$)/.test(returnUrl)) {
           sessionStorage.removeItem('eams_return_url');
           window.location.href = returnUrl;
         } else {
-          window.location.href = 'student.html';
+          window.location.href = '/student';
         }
       }
     }).catch(function () {});
@@ -517,24 +549,101 @@ function hideMsgToast() {
       if (!d) return;
 
       // Maintenance Check
-      if (d.maintenance && d.maintenance.active) {
+      var mPhase = d.maintenancePhase || null;
+      if (mPhase && (mPhase.phase === 'closing' || mPhase.phase === 'active' || mPhase.phase === 'running-late')) {
+        try {
+          var existingTok = sessionStorage.getItem('eams_token');
+          var existingUser = JSON.parse(sessionStorage.getItem('eams_user') || 'null');
+          var existingAccess = JSON.parse(sessionStorage.getItem('eams_access') || 'null');
+          if (existingTok && existingUser) {
+            var isEx = Boolean(
+              existingUser.isSudoAdmin || existingUser.role === 'sudo' ||
+              (existingAccess && existingAccess.flags && (existingAccess.flags.isSudo || existingAccess.flags.isSpecialMaintenance))
+            );
+            if (!isEx) {
+              doRedirect('/maintenance');
+              return;
+            }
+          }
+        } catch (_) {}
+      }
+
+      // Active Broadcast Banner (public login shows ONLY emergency, circular, announcement, or maintenance)
+      var bcast = d.broadcast;
+      var bItems = (bcast && Array.isArray(bcast.items)) ? bcast.items : [];
+      var chosenLogin = bItems.find(function (it) {
+        if (!it || !it.message) return false;
+        var isEmg = Boolean(it.emergency && it.category === 'alert');
+        return isEmg || it.category === 'circular' || it.category === 'announcement' || it.source === 'timetable_maintenance' || it.source === 'system_maintenance';
+      });
+      if (d.maintenance && d.maintenance.active && (!chosenLogin || chosenLogin.source !== 'system_maintenance')) {
         var notice = document.getElementById('maint-notice');
         if (notice) notice.style.display = 'block';
       }
+      if (!chosenLogin && bcast && bcast.systemBannerActive && bcast.systemBannerMessage) {
+        var bTargets = Array.isArray(bcast.targetRoles) && bcast.targetRoles.length ? bcast.targetRoles : ['all'];
+        var fbCat = String(bcast.systemBannerCategory || 'announcement').toLowerCase();
+        var fbEmg = Boolean(bcast.systemBannerEmergency && fbCat === 'alert');
+        if ((fbEmg || fbCat === 'circular' || fbCat === 'announcement') && (bcast.isForcedAll || bTargets.includes('all') || bTargets.includes('student') || bTargets.includes('teacher'))) {
+          chosenLogin = {
+            category: fbCat,
+            emergency: fbEmg,
+            statusTier: bcast.systemBannerStatus || '',
+            level: bcast.systemBannerLevel || 'info',
+            message: bcast.systemBannerMessage
+          };
+        }
+      }
+      if (chosenLogin) {
+        var bMeta = (typeof MusterBroadcast !== 'undefined')
+          ? MusterBroadcast.getMeta(chosenLogin.category, chosenLogin.level, chosenLogin.emergency)
+          : { key: chosenLogin.category || 'announcement', badge: 'ANNOUNCEMENT', icon: 'bullhorn', defaultStatus: 'normal' };
+        var effStatus = chosenLogin.statusTier || bMeta.defaultStatus || 'normal';
 
-      // Active Broadcast Banner
-      if (d.broadcast && d.broadcast.systemBannerActive && d.broadcast.systemBannerMessage) {
         var bannerBox = document.getElementById('login-broadcast-banner');
         if (!bannerBox) {
           bannerBox = document.createElement('div');
           bannerBox.id = 'login-broadcast-banner';
-          bannerBox.style.cssText = 'background:#fef3c7;border:1px solid #fde68a;border-radius:10px;padding:10px 14px;font-size:12px;color:#92400e;margin-bottom:14px;display:flex;align-items:center;gap:8px;font-weight:500;';
+          bannerBox.className = 'muster-bc-banner';
           var formBox = document.querySelector('.lc') || document.body;
           if (formBox && formBox.firstChild) {
             formBox.insertBefore(bannerBox, formBox.firstChild);
           }
         }
-        bannerBox.innerHTML = '<span><re-icon icon="bullhorn"></re-icon></span> <span>' + escapeHtml(d.broadcast.systemBannerMessage) + '</span>';
+        bannerBox.className = 'muster-bc-banner';
+        bannerBox.setAttribute('role', chosenLogin.emergency ? 'alert' : 'status');
+        bannerBox.setAttribute('aria-live', 'polite');
+        bannerBox.dataset.bcType = bMeta.key || 'announcement';
+        bannerBox.dataset.bcEmergency = chosenLogin.emergency ? 'true' : 'false';
+        bannerBox.dataset.bcStatus = effStatus;
+        while (bannerBox.firstChild) bannerBox.removeChild(bannerBox.firstChild);
+
+        var iconWrap = document.createElement('span');
+        iconWrap.className = 'mgb-icon';
+        var reIco = document.createElement('re-icon');
+        reIco.setAttribute('icon', bMeta.icon || 'bullhorn');
+        reIco.setAttribute('size', '15');
+        iconWrap.appendChild(reIco);
+
+        var badgeEl = document.createElement('span');
+        badgeEl.className = 'muster-bc-pill';
+        badgeEl.textContent = bMeta.badge || 'ANNOUNCEMENT';
+
+        var stEl = document.createElement('span');
+        stEl.className = 'muster-bc-status';
+        stEl.dataset.bcStatus = effStatus;
+        stEl.textContent = effStatus.toUpperCase();
+
+        var msgEl = document.createElement('span');
+        msgEl.className = 'mgb-msg';
+        msgEl.textContent = chosenLogin.message;
+
+        bannerBox.appendChild(iconWrap);
+        bannerBox.appendChild(badgeEl);
+        if (chosenLogin.source !== 'system_maintenance') {
+          bannerBox.appendChild(stEl);
+        }
+        bannerBox.appendChild(msgEl);
       }
 
       if (d.institution) {
@@ -543,7 +652,7 @@ function hideMsgToast() {
         }
         // The API falls back to "EAMS" when no institution name is configured;
         // keep the product name "Muster" in that case and show real names as-is.
-        if (d.institution.institutionName && d.institution.institutionName !== 'EAMS') {
+        if (d.institution.institutionName && d.institution.institutionName !== 'EAMS' && d.institution.institutionName !== 'Muster') {
           var lb = document.getElementById('login-inst-name') || document.querySelector('.lb');
           if (lb) lb.textContent = d.institution.institutionName;
         }
@@ -569,11 +678,47 @@ function escapeHtml(str) {
   return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+function openLoginPasswordChangeModal(pwChangeToken, userObj, message) {
+  try {
+    if (pwChangeToken) sessionStorage.setItem('eams_pw_change_token', pwChangeToken);
+    if (userObj) sessionStorage.setItem('eams_pw_change_user', JSON.stringify(userObj));
+    sessionStorage.removeItem('eams_token');
+    sessionStorage.removeItem('eams_user');
+    sessionStorage.removeItem('eams_access');
+    sessionStorage.removeItem('eams_mustChangePw');
+  } catch (_) {}
+
+  try {
+    history.replaceState({}, '', 'index.html?action=change-password');
+  } catch (_) {}
+
+  var opts = {
+    pwChangeToken: pwChangeToken,
+    user: userObj,
+    message: message || '',
+    isLoginPage: true
+  };
+
+  if (typeof window.showForcePwModal === 'function') {
+    window.showForcePwModal(opts);
+    return;
+  }
+  var s = document.createElement('script');
+  s.src = '/js/core/forceChangePw.js';
+  s.onload = function () {
+    if (typeof window.showForcePwModal === 'function') {
+      window.showForcePwModal(opts);
+    }
+  };
+  (document.head || document.documentElement).appendChild(s);
+}
+
 // ── Unified Single-Call Sign In ──
 var signingIn = false;
 
 async function doSignIn() {
   if (signingIn) return;
+  if (window.__MUSTER_DEVTOOLS_LOCKED || window.__MUSTER_EXTENSION_RESTRICTED) return;
   window._eamsLoginTiming.mark('submit');
 
   var uInp = document.getElementById('lu');
@@ -644,7 +789,9 @@ async function doSignIn() {
       locationPayload = {
         latitude: locState.p.coords.latitude,
         longitude: locState.p.coords.longitude,
-        accuracy: locState.p.coords.accuracy,
+        accuracy: (typeof locState.p.coords.accuracy === 'number' && Number.isFinite(locState.p.coords.accuracy))
+          ? Math.max(0, locState.p.coords.accuracy)
+          : null,
         ageMs: Math.max(0, Date.now() - (locState.at || Date.now()))
       };
     } else if (locState.s === 'error') {
@@ -665,6 +812,18 @@ async function doSignIn() {
     locationError: locationErrorPayload
   };
 
+  if (window.DeviceKey && typeof window.DeviceKey.createDeviceProof === 'function') {
+    try {
+      var proof = await window.DeviceKey.createDeviceProof({
+        username: String(usernameInput || '').trim().toLowerCase(),
+        installId: clientDevice.installId
+      });
+      if (proof && proof.signature && proof.ts) {
+        payload.deviceProof = proof;
+      }
+    } catch (_) {}
+  }
+
   try {
     var response = await fetch('/api/auth/login', {
       method: 'POST',
@@ -681,7 +840,14 @@ async function doSignIn() {
 
     if (response.status === 503 || data.maintenance) {
       sessionStorage.setItem('maint_data', JSON.stringify(data));
-      doRedirect('maintenance.html');
+      doRedirect('/maintenance');
+      return;
+    }
+
+    if (data && (data.requiresPasswordChange || data.code === 'PASSWORD_CHANGE_REQUIRED')) {
+      resetSignInUI();
+      if (pInp) pInp.value = '';
+      openLoginPasswordChangeModal(data.pwChangeToken, data.user, data.error);
       return;
     }
 
@@ -695,6 +861,16 @@ async function doSignIn() {
       }
       msgToast('Account locked for 1 hour: Location access was not granted.', 'error');
       if (pInp) pInp.value = '';
+      return;
+    }
+
+    if (response.status === 403 && data.code === 'SYSTEM_DEVTOOLS_BLOCKED') {
+      resetSignInUI();
+      try {
+        var untilMs = data.blockedUntil ? Date.parse(data.blockedUntil) : (Date.now() + 2 * 60 * 60 * 1000);
+        if (Number.isFinite(untilMs)) localStorage.setItem('muster_devtools_lock_until', String(untilMs));
+      } catch (_) {}
+      window.location.replace('/signin?lock=devtools');
       return;
     }
 
@@ -729,8 +905,12 @@ async function doSignIn() {
 
     if (!response.ok || data.error) {
       resetSignInUI();
+      var errorMsg = data.error || 'Invalid credentials. Please try again.';
+      if (data.fields && Array.isArray(data.fields) && data.fields.length > 0) {
+        errorMsg = data.fields.map(function (f) { return (f.path ? f.path + ': ' : '') + f.message; }).join('; ');
+      }
       if (errorBox) {
-        errorBox.textContent = data.error || 'Invalid credentials. Please try again.';
+        errorBox.textContent = errorMsg;
         errorBox.style.display = 'block';
       }
       if (pInp) pInp.value = '';
@@ -967,7 +1147,7 @@ function handleLoginResponse(data) {
     sessionStorage.setItem('eams_device_track_id', data.deviceTrackId);
   }
   var isDevMode = !!(window._eamsIsDev || (window._pubSettings && (window._pubSettings.isDev || (window._pubSettings.security && window._pubSettings.security.isDev))));
-  sessionStorage.setItem('eams_mustChangePw', (!isDevMode && data.mustChangePassword) ? '1' : '0');
+  sessionStorage.setItem('eams_mustChangePw', data.mustChangePassword ? '1' : '0');
   sessionStorage.setItem('eams_login_time', Date.now().toString());
 
   if (!isDevMode && data.bootstrapPending) {
@@ -989,7 +1169,7 @@ function handleLoginResponse(data) {
       sessionStorage.setItem('eams_board_token', data.token);
       sessionStorage.setItem('eams_token', data.token);
     }
-    doRedirect('board.html');
+    doRedirect('/board');
     return;
   }
 
@@ -1003,7 +1183,7 @@ function handleLoginResponse(data) {
     sessionStorage.removeItem('eams_verify_return');
     // admin.html and teacher.html don't keep next (open default landing page)
     var cleanReturn = returnUrl.split('?')[0].replace(/^\//, '');
-    if (cleanReturn === 'admin.html' || cleanReturn === 'teacher.html') {
+    if (cleanReturn === 'admin.html' || cleanReturn === 'teacher.html' || cleanReturn === 'admin' || cleanReturn === 'teacher') {
       // Discard and proceed to server redirectTo below
     } else {
       if (verifyReturn && returnUrl.indexOf('timetable') !== -1) {
@@ -1018,7 +1198,7 @@ function handleLoginResponse(data) {
           sessionStorage.removeItem('eams_sessionId');
           sessionStorage.removeItem('eams_return_url');
           sessionStorage.removeItem('eams_verify_return');
-          history.replaceState({}, '', 'index.html');
+          history.replaceState({}, '', '/signin');
           resetSignInUI();
           var errBox = document.getElementById('lerr');
           if (errBox) {
@@ -1045,7 +1225,7 @@ function handleLoginResponse(data) {
   }
 
   if (data.role === 'student' || (data.user && data.user.role === 'student')) {
-    doRedirect('student.html');
+    doRedirect('/student');
     return;
   }
 
@@ -1057,9 +1237,9 @@ function handleLoginResponse(data) {
   );
 
   if (isAdminTeacher) {
-    doRedirect('selector.html');
+    doRedirect('/home');
   } else {
-    doRedirect('teacher.html');
+    doRedirect('/teacher');
   }
 }
 
@@ -1177,26 +1357,6 @@ function togglePw(inputId, btn) {
   }
 })();
 
-document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-document.addEventListener('keydown', function (e) {
-  if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['I', 'J', 'C', 'K'].includes(e.key)) || (e.ctrlKey && e.key === 'U')) {
-    e.preventDefault();
-    return false;
-  }
-});
-
-(function devDetect() {
-  if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') return;
-  var warned = false;
-  setInterval(function () {
-    var d = window.outerWidth - window.innerWidth > 200 || window.outerHeight - window.innerHeight > 200;
-    if (d && !warned) {
-      warned = true;
-      document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:Poppins,sans-serif;font-size:18px;color:#dc2626;flex-direction:column;gap:12px;"><span style="font-size:48px;">&#128274;</span><b>Developer tools are not allowed on this platform.</b></div>';
-    }
-  }, 1500);
-})();
-
 // ══════════════════════════════════════════════════════════════════════════════
 //  INITIAL SETUP BOOTSTRAP WIZARD
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1300,8 +1460,6 @@ function submitBootstrapStep2() {
   var name = (document.getElementById('bw-dept-name')?.value || '').trim();
   var code = (document.getElementById('bw-dept-code')?.value || '').trim().toUpperCase();
   var number = (document.getElementById('bw-dept-num')?.value || '').trim();
-  var courseType = document.getElementById('bw-dept-course')?.value || 'UG';
-  var branch = document.getElementById('bw-dept-branch')?.value || 'B.E';
 
   if (!name) return showBootstrapError('Please enter department name.');
   if (!code) return showBootstrapError('Please enter department code.');
@@ -1313,7 +1471,7 @@ function submitBootstrapStep2() {
   fetch('/api/bootstrap/department', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ name: name, code: code, number: number, courseType: courseType, branch: branch })
+    body: JSON.stringify({ name: name, code: code, number: number })
   })
   .then(function(r) { return r.json(); })
   .then(function(res) {
@@ -1443,7 +1601,9 @@ async function doDevSignIn(username) {
     var devLocation = (locState && locState.s === 'ready' && locState.p) ? {
       latitude: locState.p.coords.latitude,
       longitude: locState.p.coords.longitude,
-      accuracy: locState.p.coords.accuracy,
+      accuracy: (typeof locState.p.coords.accuracy === 'number' && Number.isFinite(locState.p.coords.accuracy))
+        ? Math.max(0, locState.p.coords.accuracy)
+        : null,
       ageMs: Math.max(0, Date.now() - (locState.at || Date.now()))
     } : null;
     var res = await fetch('/api/auth/dev-login', {
@@ -1461,7 +1621,11 @@ async function doDevSignIn(username) {
 
     var data = await res.json();
     if (!res.ok || data.error) {
-      throw new Error(data.error || 'Dev sign-in failed');
+      var devErrorMsg = data.error || 'Dev sign-in failed';
+      if (data.fields && Array.isArray(data.fields) && data.fields.length > 0) {
+        devErrorMsg = data.fields.map(function (f) { return (f.path ? f.path + ': ' : '') + f.message; }).join('; ');
+      }
+      throw new Error(devErrorMsg);
     }
 
     if (activeItem) activeItem.classList.remove('loading');

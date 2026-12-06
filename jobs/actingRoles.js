@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const M = require('../models');
+const { sendNotice } = require('../services/notify/legacy');
 const { getTodayIST } = require('../middleware/scope');
 
 /**
@@ -27,7 +28,7 @@ async function syncActingRoles(customToday = null) {
     activated++;
 
     // Notify holder of active role
-    await M.Notification.create({
+    await sendNotice('acc.acting_role', {
       type: 'acting-role-active',
       from: 'Muster System',
       fromRole: 'system',
@@ -35,7 +36,7 @@ async function syncActingRoles(customToday = null) {
       message: `Your Acting ${role.role.toUpperCase()} assignment for ${role.key} is now ACTIVE (${role.from} to ${role.to}).`,
       priority: 'Normal',
       time: new Date()
-    }).catch(() => {});
+    }, { reason: 'own_access' }).catch(err => console.warn('[notify] failed', 'acting-role-active', err.name));
   }
 
   // 2. End active roles whose end date has passed

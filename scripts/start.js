@@ -80,6 +80,19 @@ function ask(question, defaultVal = '') {
 
 
 async function getDBName() {
+  const dbFlagIdx = process.argv.indexOf('--db');
+  if (dbFlagIdx !== -1 && process.argv[dbFlagIdx + 1]) {
+    COLLECTION = process.argv[dbFlagIdx + 1].trim();
+    ok(`Selected database via --db CLI argument: ${COLLECTION}`);
+    return;
+  }
+
+  let tempRlCreated = false;
+  if (!rl) {
+    initRL();
+    tempRlCreated = true;
+  }
+
   info('Connecting to MongoDB to list databases…');
   let tempConn;
   try {
@@ -92,7 +105,7 @@ async function getDBName() {
 
     if (!dbs.length) {
       warn('No user databases found on this cluster.');
-      COLLECTION = await ask('Enter DB_NAME manually', 'eams_db');
+      COLLECTION = await ask('Enter database name manually', 'eams_db');
       return;
     }
 
@@ -109,7 +122,7 @@ async function getDBName() {
     const idx    = parseInt(choice, 10);
 
     if (idx === 0 || isNaN(idx)) {
-      COLLECTION = await ask('Enter DB_NAME', 'eams_db');
+      COLLECTION = await ask('Enter database name', 'eams_db');
     } else if (idx >= 1 && idx <= dbs.length) {
       COLLECTION = dbs[idx - 1].name;
     } else {
@@ -118,9 +131,13 @@ async function getDBName() {
     }
   } catch (e) {
     warn(`Could not list databases: ${e.message}`);
-    COLLECTION = await ask('Enter DB_NAME manually', 'eams_db');
+    COLLECTION = await ask('Enter database name manually', 'eams_db');
   } finally {
     try { if (tempConn) await tempConn.close(); } catch {}
+    if (tempRlCreated && rl) {
+      try { rl.close(); } catch {}
+      rl = null;
+    }
   }
 
   ok(`Selected database: ${COLLECTION}`);
@@ -543,28 +560,42 @@ const DEMO = {
     'Pandian','Subramanian','Chandran','Venkatesh','Natarajan','Balasubramanian','Arumugam',
     'Rajagopal','Shanmugam','Ganesan','Prabhu','Srinivasan','Periyasamy','Senthilkumar','Velmurugan',
   ],
-  // Predefined departments (pool of 8 — user picks how many to seed)
+  // Predefined departments (pool of 12 — user picks how many to seed, includes programme & service)
   depts: [
-    { name:'Computer Science and Engineering',        code:'CSE',  twoLetterCode:'cs', number:'114', courseType:'UG', branch:'B.E',    icon:'💻' },
-    { name:'Electronics and Communication Engg',      code:'ECE',  twoLetterCode:'ec', number:'107', courseType:'UG', branch:'B.E',    icon:'📡' },
-    { name:'Mechanical Engineering',                  code:'MECH', twoLetterCode:'me', number:'101', courseType:'UG', branch:'B.E',    icon:'⚙️' },
-    { name:'Electrical and Electronics Engineering',  code:'EEE',  twoLetterCode:'ee', number:'109', courseType:'UG', branch:'B.E',    icon:'⚡' },
-    { name:'Civil Engineering',                       code:'CIVIL',twoLetterCode:'ci', number:'112', courseType:'UG', branch:'B.E',    icon:'🏗️' },
-    { name:'Information Technology',                  code:'IT',   twoLetterCode:'it', number:'706', courseType:'UG', branch:'B.TECH', icon:'🖥️' },
-    { name:'Artificial Intelligence and ML',          code:'AIML', twoLetterCode:'ai', number:'411', courseType:'UG', branch:'B.TECH', icon:'🤖' },
-    { name:'Computer Science and Design',             code:'CSD',  twoLetterCode:'cd', number:'412', courseType:'UG', branch:'B.TECH', icon:'🎨' },
+    { name:'Computer Science and Engineering',        code:'CSE',  twoLetterCode:'cs', number:'114', category:'programme', courseType:'UG', branch:'B.E',    icon:'💻' },
+    { name:'Electronics and Communication Engg',      code:'ECE',  twoLetterCode:'ec', number:'107', category:'programme', courseType:'UG', branch:'B.E',    icon:'📡' },
+    { name:'Mechanical Engineering',                  code:'MECH', twoLetterCode:'me', number:'101', category:'programme', courseType:'UG', branch:'B.E',    icon:'⚙️' },
+    { name:'Electrical and Electronics Engineering',  code:'EEE',  twoLetterCode:'ee', number:'109', category:'programme', courseType:'UG', branch:'B.E',    icon:'⚡' },
+    { name:'Civil Engineering',                       code:'CIVIL',twoLetterCode:'ci', number:'112', category:'programme', courseType:'UG', branch:'B.E',    icon:'🏗️' },
+    { name:'Information Technology',                  code:'IT',   twoLetterCode:'it', number:'706', category:'programme', courseType:'UG', branch:'B.TECH', icon:'🖥️' },
+    { name:'Artificial Intelligence and ML',          code:'AIML', twoLetterCode:'ai', number:'411', category:'programme', courseType:'UG', branch:'B.TECH', icon:'🤖' },
+    { name:'Computer Science and Design',             code:'CSD',  twoLetterCode:'cd', number:'412', category:'programme', courseType:'UG', branch:'B.TECH', icon:'🎨' },
+    { name:'Mathematics',                             code:'MATH', twoLetterCode:'ma', number:'001', category:'supporting', courseType:'UG', branch:'None', icon:'📐' },
+    { name:'Physics',                                 code:'PHY',  twoLetterCode:'ph', number:'002', category:'supporting', courseType:'UG', branch:'None', icon:'🔬' },
+    { name:'Chemistry',                               code:'CHE',  twoLetterCode:'ch', number:'003', category:'supporting', courseType:'UG', branch:'None', icon:'🧪' },
+    { name:'English',                                 code:'ENG',  twoLetterCode:'en', number:'004', category:'supporting', courseType:'UG', branch:'None', icon:'📖' },
   ],
   // Subjects pool per department (code must be unique system-wide)
   subjectsByDept: {
     CSE:  [
-      { name:'Data Structures and Algorithms',  code:'25CSS301', shortName:'DSA', regulation:'2025', credits:4, type:'Theory' },
-      { name:'Operating Systems',               code:'CS6401', shortName:'OS', regulation:'2025', credits:4, type:'Theory' },
-      { name:'Database Management Systems',     code:'CS6302', shortName:'DBMS', regulation:'2025', credits:4, type:'Theory' },
-      { name:'Computer Networks',               code:'CS6501', shortName:'CN', regulation:'2021', credits:4, type:'Theory' },
-      { name:'Software Engineering',            code:'CS6403', shortName:'SE', regulation:'2025', credits:3, type:'Theory' },
-      { name:'Object Oriented Programming',     code:'CS6202', shortName:'OOP', regulation:'2025', credits:4, type:'Theory' },
-      { name:'DBMS Lab',                        code:'CS6312', shortName:'DBMS Lab', regulation:'2025', credits:2, type:'Lab'    },
-      { name:'Networks Lab',                    code:'CS6511', shortName:'Networks Lab', regulation:'2025', credits:2, type:'Lab'    },
+      { name:'Data Structures and Algorithms',  code:'25CSS301', shortName:'DSA', regulation:'2025', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
+      { name:'Operating Systems',               code:'CS6401', shortName:'OS', regulation:'2025', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
+      { name:'Database Management Systems',     code:'CS6302', shortName:'DBMS', regulation:'2025', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
+      { name:'Computer Networks',               code:'CS6501', shortName:'CN', regulation:'2021', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
+      { name:'Software Engineering',            code:'CS6403', shortName:'SE', regulation:'2025', credits:3, type:'Theory', slotsMin:3, slotsTarget:3, slotsMax:4 },
+      { name:'Object Oriented Programming',     code:'CS6202', shortName:'OOP', regulation:'2025', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
+      { name:'DBMS Lab',                        code:'CS6312', shortName:'DBMS Lab', regulation:'2025', credits:2, type:'Lab', slotsMin:3, slotsTarget:3, slotsMax:3 },
+      { name:'Networks Lab',                    code:'CS6511', shortName:'Networks Lab', regulation:'2025', credits:2, type:'Lab', slotsMin:3, slotsTarget:3, slotsMax:3 },
+      { name:'Internet of Things',              code:'CS6701', shortName:'IOT', regulation:'2025', credits:4, type:'Theory', isBlend: true, blendTheorySlots: 3, blendLabSlots: 3, slotsMin:6, slotsTarget:6, slotsMax:6 },
+    ],
+    MATH: [
+      { name:'Engineering Mathematics I',       code:'MA6101', shortName:'Maths I', regulation:'2025', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
+      { name:'Discrete Mathematics',            code:'MA6351', shortName:'Discrete Maths', regulation:'2025', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
+      { name:'Probability and Queuing',         code:'MA6453', shortName:'PQT', regulation:'2025', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
+    ],
+    PHY: [
+      { name:'Engineering Physics',             code:'PH6151', shortName:'Physics', regulation:'2025', credits:3, type:'Theory', slotsMin:3, slotsTarget:3, slotsMax:4 },
+      { name:'Physics Laboratory',              code:'PH6161', shortName:'Physics Lab', regulation:'2025', credits:2, type:'Lab', slotsMin:3, slotsTarget:3, slotsMax:3 },
     ],
     ECE:  [
       { name:'Signals and Systems',             code:'EC6303', credits:4, type:'Theory' },
@@ -690,11 +721,126 @@ async function _demoDepts(count) {
       warn(`  Dept ${d.code} already exists — skipping.`);
       skipped++; continue;
     }
-    await M.Department.create({ ...d, threeLetterCode: d.code.toUpperCase(), hodId: null, hodName: '' });
-    ok(`  Dept "${d.name}" (${d.code}) created.`);
+    await M.Department.create({ ...d, category: d.category || 'programme', threeLetterCode: d.code.toUpperCase(), hodId: null, hodName: '' });
+    ok(`  Dept "${d.name}" (${d.code}) [${d.category === 'supporting' ? 'service' : (d.category || 'programme')}] created.`);
     created++;
   }
   await logSetup('Demo Departments Created (CLI)', `${created} created, ${skipped} skipped`);
+  return { created, skipped };
+}
+
+// ── Demo Timing Sets (v2.7.0 Timetable Engine TIM-1) ─────────────────────
+async function _demoTimingSets() {
+  if (!M.TimingSet) return { created: 0, skipped: 0 };
+  let created = 0, skipped = 0;
+  const timingSets = [
+    {
+      code: 'SET_1',
+      name: 'Timing Set 1 (Years I & IV)',
+      applicableYears: ['I', 'IV', '1', '4'],
+      periods: [
+        { periodNumber: 1, number: 1, start: '08:30', end: '09:15', label: 'Period 1', type: 'period' },
+        { periodNumber: 2, number: 2, start: '09:15', end: '10:00', label: 'Period 2', type: 'period' },
+        { periodNumber: 3, number: 3, start: '10:15', end: '11:00', label: 'Period 3', type: 'period' },
+        { periodNumber: 4, number: 4, start: '11:00', end: '11:45', label: 'Period 4', type: 'period' },
+        { periodNumber: 5, number: 5, start: '11:45', end: '12:30', label: 'Period 5', type: 'period' },
+        { periodNumber: 6, number: 6, start: '13:15', end: '14:00', label: 'Period 6', type: 'period' },
+        { periodNumber: 7, number: 7, start: '14:00', end: '14:45', label: 'Period 7', type: 'period' },
+        { periodNumber: 8, number: 8, start: '15:00', end: '15:45', label: 'Period 8', type: 'period' },
+        { periodNumber: 9, number: 9, start: '15:45', end: '16:30', label: 'Period 9', type: 'period' }
+      ],
+      morningBreakAfter: 2,
+      lunchAfter: 5,
+      isDefault: true
+    },
+    {
+      code: 'SET_2',
+      name: 'Timing Set 2 (Years II & III)',
+      applicableYears: ['II', 'III', '2', '3'],
+      periods: [
+        { periodNumber: 1, number: 1, start: '08:30', end: '09:15', label: 'Period 1', type: 'period' },
+        { periodNumber: 2, number: 2, start: '09:15', end: '10:00', label: 'Period 2', type: 'period' },
+        { periodNumber: 3, number: 3, start: '10:00', end: '10:45', label: 'Period 3', type: 'period' },
+        { periodNumber: 4, number: 4, start: '11:00', end: '11:45', label: 'Period 4', type: 'period' },
+        { periodNumber: 5, number: 5, start: '11:45', end: '12:30', label: 'Period 5', type: 'period' },
+        { periodNumber: 6, number: 6, start: '12:30', end: '13:15', label: 'Period 6', type: 'period' },
+        { periodNumber: 7, number: 7, start: '14:00', end: '14:45', label: 'Period 7', type: 'period' },
+        { periodNumber: 8, number: 8, start: '14:45', end: '15:30', label: 'Period 8', type: 'period' },
+        { periodNumber: 9, number: 9, start: '15:45', end: '16:30', label: 'Period 9', type: 'period' }
+      ],
+      morningBreakAfter: 3,
+      lunchAfter: 6,
+      isDefault: false
+    }
+  ];
+
+  for (const ts of timingSets) {
+    const exists = await M.TimingSet.findOne({ code: ts.code });
+    if (exists) { skipped++; continue; }
+    await M.TimingSet.create(ts);
+    ok(`  TimingSet "${ts.name}" (${ts.code}) created.`);
+    created++;
+  }
+  return { created, skipped };
+}
+
+// ── Demo Rooms & Facilities (v2.7.0 HALL-1..HALL-6) ───────────────────────
+async function _demoRooms() {
+  if (!M.Room) return { created: 0, skipped: 0 };
+  let created = 0, skipped = 0;
+  let bld = null;
+  if (M.Building) {
+    bld = await M.Building.findOne({ code: 'MB' });
+    if (!bld) {
+      bld = await M.Building.create({
+        name: 'Main Block',
+        code: 'MB',
+        type: 'Academic',
+        campus: 'Main Campus',
+        floors: 4,
+        status: 'Active'
+      });
+      ok(`  Building "Main Block" (MB) created.`);
+    }
+  }
+
+  const roomDefs = [
+    { hallNo: 'LH-101', name: 'Lecture Hall 101', category: 'Hall', type: 'Theory', capacity: 65, buildingId: bld?._id, buildingName: bld?.name || 'Main Block', floor: 1, status: 'Available' },
+    { hallNo: 'LH-102', name: 'Lecture Hall 102', category: 'Hall', type: 'Theory', capacity: 65, buildingId: bld?._id, buildingName: bld?.name || 'Main Block', floor: 1, status: 'Available' },
+    { hallNo: 'LAB-201', name: 'Computer Lab 201', category: 'Lab', type: 'Lab', capacity: 70, buildingId: bld?._id, buildingName: bld?.name || 'Main Block', floor: 2, status: 'Available' },
+    { hallNo: 'LAB-202', name: 'Small Lab 202', category: 'Lab', type: 'Lab', capacity: 30, buildingId: bld?._id, buildingName: bld?.name || 'Main Block', floor: 2, status: 'Available' },
+    { hallNo: 'SEM-301', name: 'Seminar Hall 301', category: 'Hall', type: 'Theory', capacity: 200, buildingId: bld?._id, buildingName: bld?.name || 'Main Block', floor: 3, status: 'Maintenance' }
+  ];
+
+  for (const r of roomDefs) {
+    const exists = await M.Room.findOne({ hallNo: r.hallNo });
+    if (exists) { skipped++; continue; }
+    await M.Room.create(r);
+    ok(`  Room "${r.name}" (${r.hallNo} · cap: ${r.capacity}) created.`);
+    created++;
+  }
+  return { created, skipped };
+}
+
+// ── Demo Workload Policies (v2.7.0 STF-11) ────────────────────────────────
+async function _demoWorkloadPolicies() {
+  if (!M.WorkloadPolicy) return { created: 0, skipped: 0 };
+  let created = 0, skipped = 0;
+  const depts = await M.Department.find().lean();
+  for (const dept of depts) {
+    const exists = await M.WorkloadPolicy.findOne({ deptId: dept._id });
+    if (exists) { skipped++; continue; }
+    await M.WorkloadPolicy.create({
+      deptId: dept._id,
+      deptName: dept.name,
+      designationRules: [
+        { designation: 'Professor', minPerWeek: 8, maxPerWeek: 16, maxPerDay: 5, maxInRow: 3, floorLoad: 8, rank: 3 },
+        { designation: 'Associate Professor', minPerWeek: 12, maxPerWeek: 20, maxPerDay: 6, maxInRow: 3, floorLoad: 10, rank: 2 },
+        { designation: 'Assistant Professor', minPerWeek: 16, maxPerWeek: 24, maxPerDay: 6, maxInRow: 3, floorLoad: 12, rank: 1 }
+      ]
+    });
+    created++;
+  }
   return { created, skipped };
 }
 
@@ -709,6 +855,12 @@ async function _demoClasses(perDept, batch, yearRaw) {
   let created = 0, skipped = 0;
   let hallIdx = 0;
 
+  let timingSetCodeForYear = null;
+  try {
+    const tsMod = require('../utils/timingSet');
+    timingSetCodeForYear = tsMod.timingSetCodeForYear;
+  } catch (_) {}
+
   for (const dept of depts) {
     for (let i = 0; i < perDept; i++) {
       const section   = DEMO.sections[i] || String.fromCharCode(65 + i);
@@ -718,12 +870,15 @@ async function _demoClasses(perDept, batch, yearRaw) {
       if (await M.Class.findOne({ name: className })) {
         skipped++; continue;
       }
+      const timingSetCode = (timingSetCodeForYear ? timingSetCodeForYear(year) : null) ||
+        ((yearRaw.includes('I') && !yearRaw.includes('II') && !yearRaw.includes('III')) || yearRaw.includes('IV') ? 'SET_1' : 'SET_2');
+
       await M.Class.create({
         classTrackId: genClassTrackId(),
         name: className, deptId: dept._id, deptName: dept.name, deptCode: dept.code,
-        year, sem, section, hallNo, batch,
+        year, sem, section, hallNo, batch, timingSetCode
       });
-      ok(`  Class "${className}" created.`);
+      ok(`  Class "${className}" (${timingSetCode}) created.`);
       created++;
     }
   }
@@ -746,12 +901,15 @@ async function _demoSubjects(perDept) {
     if (!subset.length) {
       for (let i = 1; i <= perDept; i++) {
         const code        = `${dept.code}60${i}1`;
-        const subjectCode = `${code}-${dept.code}`;
+        const shortForm   = `${dept.code}${i}`;
+        const subjectCode = `${code}-${shortForm}`;
         if (await M.Subject.findOne({ subjectCode })) { skipped++; continue; }
         await M.Subject.create({
           subjectTrackId: genSubjectTrackId(),
-          name: `${dept.code} Subject ${i}`, code, subjectCode,
+          name: `${dept.code} Subject ${i}`, code, courseCode: code,
+          shortForm, shortName: shortForm, subjectCode,
           credits: 3, type: 'Theory',
+          slotsMin: 3, slotsTarget: 4, slotsMax: 5,
           deptId: dept._id, deptName: dept.name, deptCode: dept.code,
         });
         ok(`  Subject "${dept.code} Subject ${i}" created.`);
@@ -761,17 +919,25 @@ async function _demoSubjects(perDept) {
     }
 
     for (const subj of subset) {
-      const subjectCode = `${subj.code}-${dept.code}`;
+      const shortForm   = (subj.shortForm || subj.shortName || subj.code || 'SUBJ').toUpperCase();
+      const courseCode  = (subj.code || subj.courseCode || '').toUpperCase();
+      const subjectCode = `${courseCode}-${shortForm}`;
       if (await M.Subject.findOne({ subjectCode })) { skipped++; continue; }
       await M.Subject.create({
         subjectTrackId: genSubjectTrackId(),
-        name: subj.name, code: subj.code, subjectCode,
-        shortName: subj.shortName || '',
+        name: subj.name, code: courseCode, courseCode,
+        shortForm, shortName: shortForm, subjectCode,
         regulation: subj.regulation || '2025',
         credits: subj.credits, type: subj.type,
+        slotsMin: subj.slotsMin || (subj.type === 'Lab' ? 3 : 3),
+        slotsTarget: subj.slotsTarget || (subj.type === 'Lab' ? 3 : (subj.credits || 4)),
+        slotsMax: subj.slotsMax || (subj.type === 'Lab' ? 3 : ((subj.credits || 4) + 1)),
+        isBlend: Boolean(subj.isBlend),
+        blendTheorySlots: subj.blendTheorySlots || 0,
+        blendLabSlots: subj.blendLabSlots || 0,
         deptId: dept._id, deptName: dept.name, deptCode: dept.code,
       });
-      ok(`  Subject "${subj.name}" (${subjectCode}) created.`);
+      ok(`  Subject "${subj.name}" (${subjectCode}${subj.isBlend ? ' · BLEND' : ''}) created.`);
       created++;
     }
   }
@@ -820,14 +986,107 @@ async function _demoTeachers(count) {
       fullName, firstName, lastName, employeeNo: empNo,
       department, deptId, deptCode, designation, email, username, password: hash,
       trackId, specials: [], isAdmin: false, active: true,
-      status: 'active', mustChangePassword: true,
+      status: 'active', mustChangePassword: false,
     });
     await M.User.create({
       username: username, trackId: trackId, role: 'teacher', status: 'active'
-    })
+    });
     ok(`  Teacher "${fullName}" (@${username}) | empNo: ${empNo} | pass: ${password}`);
     created++;
   }
+
+  // ── Ensure Department Timetable Coordinators & HODs (ROLE-1, ROLE-2) ──────
+  if (M.RoleAssignment) {
+    for (const dept of depts) {
+      const deptTeachers = await M.Teacher.find({ deptId: dept._id }).lean();
+      if (!deptTeachers.length) continue;
+
+      // 1. Coordinator
+      const coordTeacher = deptTeachers[0];
+      const hasCoord = await M.RoleAssignment.findOne({ deptId: dept._id, role: 'ttCoordinator', active: true });
+      if (!hasCoord) {
+        await M.RoleAssignment.create({
+          role: 'ttCoordinator',
+          scopeType: 'department',
+          scopeId: dept._id,
+          deptId: dept._id,
+          teacherId: coordTeacher._id,
+          teacherTrackId: coordTeacher.trackId,
+          teacherName: coordTeacher.fullName,
+          active: true,
+          from: new Date()
+        });
+        ok(`  [ROLE-1] Timetable Coordinator for ${dept.code} → ${coordTeacher.fullName} (@${coordTeacher.username})`);
+      }
+
+      // 2. HOD
+      const hodTeacher = deptTeachers[1] || coordTeacher;
+      const hasHodRole = await M.RoleAssignment.findOne({ deptId: dept._id, role: 'hod', active: true });
+      if (!hasHodRole) {
+        await M.RoleAssignment.create({
+          role: 'hod',
+          scopeType: 'department',
+          scopeId: dept._id,
+          deptId: dept._id,
+          teacherId: hodTeacher._id,
+          teacherTrackId: hodTeacher.trackId,
+          teacherName: hodTeacher.fullName,
+          active: true,
+          from: new Date()
+        });
+      }
+      await M.Department.findByIdAndUpdate(dept._id, {
+        hodId: hodTeacher._id,
+        hodName: hodTeacher.fullName
+      });
+      await M.Teacher.findByIdAndUpdate(hodTeacher._id, {
+        $addToSet: { specials: { option: 'isHod', value: true } }
+      });
+      ok(`  [HOD] Head of Department for ${dept.code} → ${hodTeacher.fullName} (@${hodTeacher.username})`);
+    }
+  }
+
+  // ── Ensure Subramanian E exists as dedicated coordinator for testing ────
+  const cseDept = await M.Department.findOne({ code: 'CSE' });
+  if (cseDept && !await M.Teacher.findOne({ username: 'subramanian.e' })) {
+    const hash = await bcrypt.hash('teacher123', cfg.BCRYPT_ROUNDS);
+    const subEmpNo = `EMP${String(empCounter++).padStart(3, '0')}`;
+    const subTrackId = buildTeacherTrackId(subEmpNo);
+    const subDoc = await M.Teacher.create({
+      fullName: 'Subramanian E', firstName: 'Subramanian', lastName: 'E',
+      employeeNo: subEmpNo, department: cseDept.name, deptId: cseDept._id,
+      deptCode: 'CSE', designation: 'Associate Professor',
+      email: 'subramanian.e@srishakthi.ac.in', username: 'subramanian.e',
+      password: hash, trackId: subTrackId,
+      specials: [{ option: 'isTimeTableCoordinator', value: true }],
+      pageRights: [{ page: 'timetable', module: '*', accessRole: 'staff', scope: 'department', deptId: cseDept._id, actions: ['view', 'create', 'edit', 'delete', 'export', 'manage'], enabled: true }],
+      isAdmin: false,
+      active: true, status: 'active', mustChangePassword: false
+    });
+    await M.User.create({
+      username: 'subramanian.e', trackId: subTrackId, role: 'teacher', status: 'active'
+    });
+    if (M.RoleAssignment) {
+      await M.RoleAssignment.updateMany(
+        { deptId: cseDept._id, role: 'ttCoordinator', active: true },
+        { $set: { active: false, to: new Date() } }
+      );
+      await M.RoleAssignment.create({
+        role: 'ttCoordinator',
+        scopeType: 'department',
+        scopeId: cseDept._id,
+        deptId: cseDept._id,
+        teacherId: subDoc._id,
+        teacherTrackId: subTrackId,
+        teacherName: subDoc.fullName,
+        active: true,
+        from: new Date()
+      });
+    }
+    ok(`  [Dedicated] TT Coordinator "Subramanian E" (@subramanian.e) created for CSE`);
+    created++;
+  }
+
   await logSetup('Demo Teachers Created (CLI)', `${created} created, ${skipped} skipped`);
   return { created, skipped };
 }
@@ -841,7 +1100,7 @@ async function _demoAdmins(count) {
     const hash = await bcrypt.hash('admin123', cfg.BCRYPT_ROUNDS);
     await M.Teacher.create({
       fullName: 'System Administrator', firstName: 'System', lastName: 'Admin',
-      username: 'admin', password: hash, employeeNo: 'ADM001',
+      username: 'admin', password: hash, employeeNo: 'TR-EMP-001',
       department: 'Central Administration', trackId: 'TR-ADMIN001',
       designation: 'System Administrator',
       specials: [{ option: 'isAdmin', value: true }],
@@ -1340,47 +1599,62 @@ async function demoAllMenu() {
   if (!go) { info('Cancelled.'); return; }
 
   // ── Step 1: Academic Years ──
-  head('📚  Step 1/9 — Academic Years');
+  head('📚  Step 1/12 — Academic Years');
   const yr2 = await _demoAcademicYears();
   ok(`Academic years: ${yr2.created} created, ${yr2.skipped} skipped.`);
 
   // ── Step 2: Departments ──
-  head('🏛️  Step 2/9 — Departments');
+  head('🏛️  Step 2/12 — Departments');
   const dr = await _demoDepts(deptCount);
   ok(`Departments: ${dr.created} created, ${dr.skipped} skipped.`);
 
-  // ── Step 3: Classes ──
-  head('🏫  Step 3/9 — Classes');
+  // ── Step 3: Timing Sets (v2.7.0 TIM-1) ──
+  head('⏰  Step 3/12 — Timing Sets');
+  const ts = await _demoTimingSets();
+  ok(`Timing sets: ${ts.created} created, ${ts.skipped} skipped.`);
+
+  // ── Step 4: Rooms & Facilities (v2.7.0 HALL-1..6) ──
+  head('🏢  Step 4/12 — Rooms & Facilities');
+  const rm = await _demoRooms();
+  ok(`Rooms: ${rm.created} created, ${rm.skipped} skipped.`);
+
+  // ── Step 5: Workload Policies (v2.7.0 STF-11) ──
+  head('⚖️  Step 5/12 — Workload Policies');
+  const wp = await _demoWorkloadPolicies();
+  ok(`Workload policies: ${wp.created} created, ${wp.skipped} skipped.`);
+
+  // ── Step 6: Classes ──
+  head('🏫  Step 6/12 — Classes');
   const cr = await _demoClasses(perDept, batch, yearRaw);
   ok(`Classes: ${cr.created} created, ${cr.skipped} skipped.`);
 
-  // ── Step 4: Subjects ──
-  head('📚  Step 4/9 — Subjects');
+  // ── Step 7: Subjects ──
+  head('📚  Step 7/12 — Subjects');
   const sr = await _demoSubjects(subjPerDept);
   ok(`Subjects: ${sr.created} created, ${sr.skipped} skipped.`);
 
-  // ── Step 5: Teachers ──
-  head('🎓  Step 5/9 — Teachers');
+  // ── Step 8: Teachers ──
+  head('🎓  Step 8/12 — Teachers & Coordinators');
   const tr = await _demoTeachers(tchCount);
   ok(`Teachers: ${tr.created} created, ${tr.skipped} skipped.`);
 
-  // ── Step 6: Admins ──
-  head('🏛️  Step 6/9 — Admins');
+  // ── Step 9: Admins ──
+  head('🏛️  Step 9/12 — Admins');
   const ar = await _demoAdmins(admCount);
   ok(`Admins: ${ar.created} created, ${ar.skipped} skipped.`);
 
-  // ── Step 7: Students ──
-  head('🧑‍🎓  Step 7/9 — Students');
+  // ── Step 10: Students ──
+  head('🧑‍🎓  Step 10/12 — Students');
   const stu = await _demoStudents(studPerCls);
   ok(`Students: ${stu.created} created, ${stu.skipped} skipped.`);
 
-  // ── Step 8: Assignments ──
-  head('📋  Step 8/9 — Assignments');
+  // ── Step 11: Assignments ──
+  head('📋  Step 11/12 — Assignments');
   const ass = await _demoAssignments();
   ok(`Assignments: ${ass.created} created, ${ass.skipped} skipped.`);
 
-  // ── Step 9: Exams ──
-  head('📝  Step 9/9 — Exams');
+  // ── Step 12: Exams ──
+  head('📝  Step 12/12 — Exams');
   const ex = await _demoExams();
   ok(`Exams: ${ex.created} created, ${ex.skipped} skipped.`);
 
@@ -1648,11 +1922,15 @@ async function manageCollectionsMenu() {
 
 async function startServer() {
   head('🚀  STARTING SERVER');
-  info('Launching server.js — this CLI will hand off to it now.');
+  info(`Launching server.js (DB: ${COLLECTION}) — this CLI will hand off to it now.`);
   try { if (rl) rl.close(); } catch {}
   try { await mongoose.disconnect(); } catch {}
   const { spawn } = require('child_process');
-  const child = spawn('node', ['server.js'], { stdio: 'inherit', shell: true });
+  const child = spawn('node', ['server.js'], {
+    stdio: 'inherit',
+    shell: true,
+    env: { ...process.env, DB_NAME: COLLECTION }
+  });
   child.on('error', (e) => { console.log(`${C.red}  ❌  Failed to start: ${e.message}${C.reset}`); process.exit(1); });
   child.on('close', (code) => process.exit(code ?? 0));
 }
@@ -2012,9 +2290,61 @@ ${C.reset}`);
 //  ENTRY POINT
 // ══════════════════════════════════════════════════════════════════════
 
+// ── Autonomous Non-Interactive Demo Seeder ─────────────────────────────
+async function runFullAutoSeed() {
+  head('🎭  AUTO SEED — ALL DATA & TIMETABLE FIXTURES (v2.7.0)');
+  info(`Target database: ${COLLECTION}`);
+
+  const yr = await _demoAcademicYears();
+  ok(`Step 1/12: Academic years: ${yr.created} created, ${yr.skipped} skipped.`);
+
+  const dr = await _demoDepts(DEMO.depts.length);
+  ok(`Step 2/12: Departments: ${dr.created} created, ${dr.skipped} skipped.`);
+
+  const ts = await _demoTimingSets();
+  ok(`Step 3/12: Timing sets: ${ts.created} created, ${ts.skipped} skipped.`);
+
+  const rm = await _demoRooms();
+  ok(`Step 4/12: Rooms & Facilities: ${rm.created} created, ${rm.skipped} skipped.`);
+
+  const wp = await _demoWorkloadPolicies();
+  ok(`Step 5/12: Workload policies: ${wp.created} created, ${wp.skipped} skipped.`);
+
+  const cr = await _demoClasses(2, '2026-30', 'I');
+  ok(`Step 6/12: Classes: ${cr.created} created, ${cr.skipped} skipped.`);
+
+  const sr = await _demoSubjects(8);
+  ok(`Step 7/12: Subjects: ${sr.created} created, ${sr.skipped} skipped.`);
+
+  const tr = await _demoTeachers(16);
+  ok(`Step 8/12: Teachers & Coordinators: ${tr.created} created, ${tr.skipped} skipped.`);
+
+  const ar = await _demoAdmins(2);
+  ok(`Step 9/12: Admins: ${ar.created} created, ${ar.skipped} skipped.`);
+
+  const stu = await _demoStudents(5);
+  ok(`Step 10/12: Students: ${stu.created} created, ${stu.skipped} skipped.`);
+
+  const ass = await _demoAssignments();
+  ok(`Step 11/12: Assignments: ${ass.created} created, ${ass.skipped} skipped.`);
+
+  const ex = await _demoExams();
+  ok(`Step 12/12: Exams: ${ex.created} created, ${ex.skipped} skipped.`);
+
+  ok('Auto-seed completed successfully!');
+}
+
 async function main() {
-  console.clear();
-  initRL();
+  const isAutoSeed = process.argv.includes('--seed-demo') ||
+    process.argv.includes('--seed-timetable') ||
+    process.argv.includes('--auto-seed') ||
+    process.argv.includes('--auto');
+
+  if (!isAutoSeed) {
+    console.clear();
+    initRL();
+  }
+
   await getDBName();
   info(`Connecting to MongoDB → ${COLLECTION} …`);
   try {
@@ -2026,6 +2356,12 @@ async function main() {
   } catch (e) {
     err(`MongoDB error: ${e.message}`);
     process.exit(1);
+  }
+
+  if (isAutoSeed) {
+    await runFullAutoSeed();
+    await cleanExit(0);
+    return;
   }
 
   await mainMenu();

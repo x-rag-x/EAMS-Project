@@ -14,8 +14,10 @@ const deptRoutes = require('./departments.routes');
 const examAttendanceRoutes = require('./examAttendance.routes');
 const examRoutes = require('./exams.routes');
 const grievanceRoutes = require('./grievances.routes');
+const archiveRoutes = require('./archive.routes');
 const liveSessionRoutes = require('./liveSession.routes');
 const notifRoutes = require('./notifications.routes');
+const inboxRoutes = require('./inbox.routes');
 const profileRoutes = require('./profile.routes');
 const settingsRoutes = require('./settings.routes');
 const studentPortalRoutes = require('./studentPortal.routes');
@@ -25,7 +27,6 @@ const systemRoutes = require('./system.routes');
 const teacherRoutes = require('./teachers.routes');
 const timetableRoutes = require('./timetable.routes');
 const timetableWorkspaceRoutes = require('./timetableWorkspace.routes');
-const timetableImportRoutes = require('./timetableImport.routes');
 const undoRoutes = require('./undo.routes');
 const userRoutes = require('./users.routes');
 const rolesRoutes = require('./roles.routes');
@@ -50,13 +51,18 @@ const accessRequestRoutes = require('./accessRequest.routes');
 const manageAdminRoutes = require('./manageAdmins.routes');
 const deviceRoutes = require('./device.routes');
 const trustRoutes = require('./trust.routes');
-const responsibilityRoutes = require('./responsibility.routes');
 const workloadPolicyRoutes = require('./workloadPolicy.routes');
 const semesterSubjectSetRoutes = require('./semesterSubjectSet.routes');
 const autoGenRoutes = require('./autoGen.routes');
 const hallShiftRoutes = require('./hallShift.routes');
+const linksRoutes = require('./links.routes');
+const securityRoutes = require('./security.routes');
 
 // Mount routes
+// Nothing is written to a class while its batch is being archived (A-S9).
+const { classArchiveGuard } = require('../middleware/classArchiveGuard');
+router.use(['/attendance', '/attendance-records', '/exam-attendance', '/leave', '/od', '/live-session', '/quick-pass', '/qr-attendance', '/rep-share', '/timetable'], classArchiveGuard);
+
 router.use('/admin',            adminRoutes);
 router.use('/assignments',      assignmentRoutes);
 router.use('/attendance',       attendanceRoutes);
@@ -74,6 +80,7 @@ router.use('/devices',          deviceRoutes);
 router.use('/exam-attendance',  examAttendanceRoutes);
 router.use('/exams',            examRoutes);
 router.use('/grievances',       grievanceRoutes);
+router.use('/archive',          archiveRoutes);
 router.use('/files',            filesRoutes);
 router.use('/leave',            leaveRoutes);
 router.use('/student-leave',    studentLeaveRoutes);
@@ -88,6 +95,7 @@ router.use('/rep-share',        repShareRoutes);
 router.use('/sessions',         sessionsRoutes);
 router.use('/export',           exportRoutes);
 router.use('/notifications',    notifRoutes);
+router.use('/inbox',            inboxRoutes);
 router.use('/profile',          profileRoutes);
 router.use('/settings',         settingsRoutes);
 router.use('/student',          studentPortalRoutes);
@@ -96,7 +104,6 @@ router.use('/subjects',         subjectRoutes);
 router.use('/system',           systemRoutes);
 router.use('/teachers',         teacherRoutes);
 router.use('/teacher',          teacherRoutes);
-router.use('/timetable/import',  timetableImportRoutes);
 router.use('/timetable',        timetableWorkspaceRoutes);
 router.use('/timetable',        timetableRoutes);
 router.use('/recycle-bin',      undoRoutes);
@@ -108,11 +115,12 @@ router.use('/access-requests',  accessRequestRoutes);
 router.use('/manage-admins',    manageAdminRoutes);
 router.use('/trust',            trustRoutes);
 router.use('/year',             yearRoutes);
-router.use('/responsibilities', responsibilityRoutes);
 router.use('/workload-policy',  workloadPolicyRoutes);
 router.use('/semester-sets',    semesterSubjectSetRoutes);
 router.use('/autogen',          autoGenRoutes);
 router.use('/hall-shifts',      hallShiftRoutes);
+router.use('/links',            linksRoutes);
+router.use('/security',         securityRoutes);
 
 // Fallback for undefined /api routes (preserves EAMS JSON contract)
 router.use((req, res) => {

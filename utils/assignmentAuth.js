@@ -186,118 +186,127 @@ async function verifyTeacherAssignment(user, classIdInput, subjectIdInput, conte
       ]
     }).lean();
 
-    if (!assignment) {
-      // Check substitute teacher authorization via Day Override
-      if (context && (context.date || context.periodNumber || context.period)) {
-        const rawDate = context.date;
-        const pNum = Number(context.periodNumber || context.period || 1);
-        let startOfUtc = null;
-        let endOfUtc = null;
-        let dateStr = '';
+    async function findScheduleOrOverrideMatch() {
+      if (!context || (!context.date && !context.periodNumber && !context.period)) {
+        return null;
+      }
+      const rawDate = context.date;
+      const pNum = Number(context.periodNumber || context.period || 1);
+      let startOfUtc = null;
+      let endOfUtc = null;
+      let dateStr = '';
 
-        if (rawDate) {
-          dateStr = typeof rawDate === 'string'
-            ? rawDate.split('T')[0]
-            : (rawDate instanceof Date ? todayIST(rawDate) : '');
-          if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-            startOfUtc = new Date(dateStr + 'T00:00:00.000Z');
-            endOfUtc = new Date(dateStr + 'T23:59:59.999Z');
-          }
+      if (rawDate) {
+        dateStr = typeof rawDate === 'string'
+          ? rawDate.split('T')[0]
+          : (rawDate instanceof Date ? todayIST(rawDate) : '');
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+          startOfUtc = new Date(dateStr + 'T00:00:00.000Z');
+          endOfUtc = new Date(dateStr + 'T23:59:59.999Z');
         }
+      }
 
-        if (startOfUtc && endOfUtc && !isNaN(pNum)) {
-          const objIdCandidates = uniqueClassCandidates.filter(c => isValidObjId(c)).map(c => new mongoose.Types.ObjectId(c));
-          if (objIdCandidates.length > 0) {
-            const targetPQuery = (Array.isArray(context.periodNumbers) && context.periodNumbers.length)
-              ? { $in: context.periodNumbers }
-              : pNum;
-            const ovQuery = {
-              type: 'substitute',
-              date: { $gte: startOfUtc, $lte: endOfUtc },
-              period: targetPQuery,
-              classId: { $in: objIdCandidates }
-            };
+      if (!startOfUtc || !endOfUtc || isNaN(pNum)) {
+        return null;
+      }
 
-            const matchingOverrides = await M.Override.find(ovQuery).lean();
-            if (matchingOverrides.length > 0) {
-              const idn = await getTeacherIdentity(user);
-              for (const ov of matchingOverrides) {
-                const slotInfo = readOverrideSlot(ov.newSlot);
-                const isMatch = (idn && refMatches(slotInfo, idn)) ||
-                  uniqueTeacherCandidates.some(tc =>
-                    (slotInfo.teacherTrackId && String(slotInfo.teacherTrackId).trim() === String(tc).trim()) ||
-                    (slotInfo.teacherId && String(slotInfo.teacherId).trim() === String(tc).trim()) ||
-                    (slotInfo.teacher && normName(slotInfo.teacher) === normName(tc))
-                  );
+      const objIdCandidates = uniqueClassCandidates.filter(c => isValidObjId(c)).map(c => new mongoose.Types.ObjectId(c));
+      if (objIdCandidates.length > 0) {
+        const targetPQuery = (Array.isArray(context.periodNumbers) && context.periodNumbers.length)
+          ? { $in: context.periodNumbers }
+          : pNum;
+        // B1: Ignore cancelled or released overrides when granting substitution access
+        const ovQuery = {
+          type: 'substitute',
+          status: { $nin: ['cancelled', 'released'] },
+          date: { $gte: startOfUtc, $lte: endOfUtc },
+          period: targetPQuery,
+          classId: { $in: objIdCandidates }
+        };
 
-                if (isMatch) {
-                  return {
-                    allowed: true,
-                    via: 'substitution',
-                    overrideId: ov._id,
-                    assignment: null
-                  };
-                }
-              }
-            }
-          }
-
-          // Check if teacher is the scheduled faculty for this slot in the timetable
+        const matchingOverrides = await M.Override.find(ovQuery).lean();
+        if (matchingOverrides.length > 0) {
           const idn = await getTeacherIdentity(user);
-          if (idn) {
-            const days = await resolveTeacherRange(idn, dateStr, dateStr);
-            const daySlots = (days && days[0] && Array.isArray(days[0].slots))
-              ? days[0].slots.filter(s => s.status === 'scheduled')
-              : [];
-
-            const slotMatch = daySlots.find(s => {
-              const matchPeriod = s.periodNumber === pNum || (Array.isArray(s.periods) && s.periods.includes(pNum));
-              if (!matchPeriod) return false;
-              const matchClass = uniqueClassCandidates.some(c =>
-                String(s.classId) === String(c) || (s.className && s.className.toLowerCase() === String(c).toLowerCase())
+          for (const ov of matchingOverrides) {
+            const slotInfo = readOverrideSlot(ov.newSlot);
+            const isMatch = (idn && refMatches(slotInfo, idn)) ||
+              uniqueTeacherCandidates.some(tc =>
+                (slotInfo.teacherTrackId && String(slotInfo.teacherTrackId).trim() === String(tc).trim()) ||
+                (slotInfo.teacherId && String(slotInfo.teacherId).trim() === String(tc).trim()) ||
+                (slotInfo.teacher && normName(slotInfo.teacher) === normName(tc))
               );
-              if (!matchClass) return false;
-              if (uniqueSubjectCandidates.length > 0) {
-                const matchSub = uniqueSubjectCandidates.some(subId =>
-                  String(s.subjectId) === String(subId) ||
-                  (s.subject && s.subject.toLowerCase() === String(subId).toLowerCase()) ||
-                  (s.subjectName && s.subjectName.toLowerCase() === String(subId).toLowerCase())
-                );
-                if (!matchSub) return false;
-              }
-              return true;
-            });
 
-            if (slotMatch) {
+            if (isMatch) {
               return {
                 allowed: true,
-                via: 'timetable',
-                assignment: null,
-                slot: slotMatch
+                via: 'substitution',
+                overrideId: ov._id,
+                assignment: assignment || null
               };
             }
           }
         }
       }
 
-      if (attendanceLinkEnabled) {
-        return {
-          allowed: false,
-          reason: 'You are not assigned to this class and subject, and have no scheduled session authority.'
-        };
-      }
+      const idn = await getTeacherIdentity(user);
+      if (idn) {
+        const days = await resolveTeacherRange(idn, dateStr, dateStr);
+        const daySlots = (days && days[0] && Array.isArray(days[0].slots))
+          ? days[0].slots.filter(sl => sl.status === 'scheduled')
+          : [];
 
-      // Verify timetableMatch / forceTimetableSlots policy for unassigned combinations
+        const slotMatch = daySlots.find(sl => {
+          const matchPeriod = sl.periodNumber === pNum || (Array.isArray(sl.periods) && sl.periods.includes(pNum));
+          if (!matchPeriod) return false;
+          const matchClass = uniqueClassCandidates.some(c =>
+            String(sl.classId) === String(c) || (sl.className && sl.className.toLowerCase() === String(c).toLowerCase())
+          );
+          if (!matchClass) return false;
+          if (uniqueSubjectCandidates.length > 0) {
+            const matchSub = uniqueSubjectCandidates.some(subId =>
+              String(sl.subjectId) === String(subId) ||
+              (sl.subject && sl.subject.toLowerCase() === String(subId).toLowerCase()) ||
+              (sl.subjectName && sl.subjectName.toLowerCase() === String(subId).toLowerCase())
+            );
+            if (!matchSub) return false;
+          }
+          return true;
+        });
+
+        if (slotMatch) {
+          return {
+            allowed: true,
+            via: slotMatch.role === 'substitute' ? 'substitution' : 'timetable',
+            assignment: assignment || null,
+            slot: slotMatch
+          };
+        }
+      }
+      return null;
+    }
+
+    // F6: Run timetable & substitution override checks for BOTH assigned and unassigned teachers
+    const scheduleOrOverrideMatch = await findScheduleOrOverrideMatch();
+    if (scheduleOrOverrideMatch) {
+      return scheduleOrOverrideMatch;
+    }
+
+    if (attendanceLinkEnabled) {
+      return {
+        allowed: false,
+        reason: assignment
+          ? 'You are assigned to this class and subject, but have no scheduled timetable period or active substitution for this slot.'
+          : 'You are not assigned to this class and subject, and have no scheduled session authority.'
+      };
+    }
+
+    if (!assignment) {
       const attSettings = await getSetting('attendance');
       const isStrict = !!(attSettings && attSettings.forceTimetableSlots);
       const matchPolicy = isStrict ? 'block' : (attSettings?.timetableMatch || 'warn');
 
       if (matchPolicy === 'allow') {
-        return {
-          allowed: true,
-          via: 'open_mode',
-          assignment: null
-        };
+        return { allowed: true, via: 'open_mode', assignment: null };
       }
       if (matchPolicy === 'warn') {
         return {
@@ -313,77 +322,30 @@ async function verifyTeacherAssignment(user, classIdInput, subjectIdInput, conte
       };
     }
 
-    if (attendanceLinkEnabled) {
-      return {
-        allowed: false,
-        reason: 'You are not assigned to this class and subject, and have no scheduled session authority.'
-      };
-    }
-
-    // Verify timetable schedule matching policy (allow, warn, block)
     const attSettings = await getSetting('attendance');
     const isStrict = !!(attSettings && attSettings.forceTimetableSlots);
     const matchPolicy = isStrict ? 'block' : (attSettings?.timetableMatch || 'warn');
 
-    if (matchPolicy !== 'allow' && !isSudoAdmin(user)) {
+    if (matchPolicy !== 'allow' && !isSudoAdmin(user) && context && (context.date || context.periodNumber || context.period)) {
       const rawDate = context.date;
       const dateStr = typeof rawDate === 'string'
         ? rawDate.split('T')[0]
         : (rawDate instanceof Date ? todayIST(rawDate) : '');
       const pNum = Number(context.periodNumber || context.period || 1);
-
       if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr) && !isNaN(pNum)) {
-        const idn = await getTeacherIdentity(user);
-        if (!idn) {
-          if (matchPolicy === 'block') {
-            return { allowed: false, reason: 'Teacher identity not found for timetable verification.' };
-          }
-        } else {
-          const days = await resolveTeacherRange(idn, dateStr, dateStr);
-          const daySlots = (days && days[0] && Array.isArray(days[0].slots))
-            ? days[0].slots.filter(s => s.status === 'scheduled')
-            : [];
-
-          const slotMatch = daySlots.find(s => {
-            const matchPeriod = s.periodNumber === pNum || (Array.isArray(s.periods) && s.periods.includes(pNum));
-            if (!matchPeriod) return false;
-            const matchClass = uniqueClassCandidates.some(c =>
-              String(s.classId) === String(c) || (s.className && s.className.toLowerCase() === String(c).toLowerCase())
-            );
-            if (!matchClass) return false;
-            if (uniqueSubjectCandidates.length > 0) {
-              const matchSub = uniqueSubjectCandidates.some(subId =>
-                String(s.subjectId) === String(subId) ||
-                (s.subject && s.subject.toLowerCase() === String(subId).toLowerCase()) ||
-                (s.subjectName && s.subjectName.toLowerCase() === String(subId).toLowerCase())
-              );
-              if (!matchSub) return false;
-            }
-            return true;
-          });
-
-          if (!slotMatch) {
-            if (matchPolicy === 'block') {
-              return {
-                allowed: false,
-                reason: 'Timetable Match Policy (Block): Attendance marking is restricted to scheduled timetable slots and approved substitutions only.'
-              };
-            } else if (matchPolicy === 'warn') {
-              return {
-                allowed: true,
-                assignment,
-                via: 'unscheduled_warn',
-                warning: 'Unscheduled period: This period is not on your scheduled timetable for today.'
-              };
-            }
-          } else {
-            return {
-              allowed: true,
-              assignment,
-              via: slotMatch.role === 'substitute' ? 'substitution' : 'timetable',
-              slot: slotMatch
-            };
-          }
+        if (matchPolicy === 'block') {
+          return {
+            allowed: false,
+            reason: 'Timetable Match Policy (Block): Attendance marking is restricted to scheduled timetable slots and approved substitutions only.'
+          };
+        }
+        if (matchPolicy === 'warn') {
+          return {
+            allowed: true,
+            assignment,
+            via: 'unscheduled_warn',
+            warning: 'Unscheduled period: This period is not on your scheduled timetable for today.'
+          };
         }
       }
     }

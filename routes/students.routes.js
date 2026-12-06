@@ -1,26 +1,51 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const mongoose = require('mongoose');
 const bcrypt = require('@node-rs/bcrypt');
-const multer = require('multer');
-const ExcelJS = require('exceljs');
 const M = require('../models');
 const cfg = require('../config');
 const { authMiddleware, requirePage, scopeFilter, assertInScope, isSudo, requireRole } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/students.schema');
 const { checkModuleGuard } = require('../middleware/portalGuard');
 const { sendError } = require('../utils/sendError');
 const { isAdminUser, isSudoAdmin, hasInstitutionReach } = require('../utils/access');
 const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
+const { targetInScope, adminFilter } = require('../services/students/scope');
+const { percentagesByTrackId, trackIdsInBand } = require('../services/students/attendance');
+const account = require('../services/students/account');
+const { overview } = require('../services/students/overview');
+const { studentAccessLimiter, studentResetLimiter } = require('../utils/rateLimiters');
 const { normalizeYearRange, isValidYearRange, toBatchTrackId, buildStudentTrackId } = require('../utils/yearFormat');
 const { sanitizeFullName, splitFirstLastName } = require('../utils/nameFormat');
 const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const upload = multer({ storage: multer.memoryStorage() });
+const toGender = value => {
+  const v = String(value || '').toLowerCase();
+  return v === 'female' ? 'Female' : v === 'other' ? 'Other' : 'Male';
+};
+
+/** `status` and `att` list filters; both narrow by track id. */
+async function signInAndAttendanceClauses(query) {
+  const clauses = [];
+  if (query.status && query.status !== 'all') {
+    const restricted = await M.User.find({ role: 'student', status: { $ne: 'active' } }).select('trackId').lean();
+    const ids = restricted.map(u => u.trackId).filter(Boolean);
+    clauses.push({ trackId: query.status === 'restricted' ? { $in: ids } : { $nin: ids } });
+  }
+  if (query.att && query.att !== 'all') clauses.push({ trackId: { $in: await trackIdsInBand(query.att) } });
+  return clauses;
+}
+
+const canView = requirePage('admin', 'view', { tab: 'students' });
 
 // GET /api/students -> Fetch students (paginated, sortable)
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
   try {
     const filter = {};
     let isRegularStaff = false;
@@ -235,8 +260,10 @@ router.get('/', authMiddleware, async (req, res) => {
     }
     if (req.query.gender) {
       const gVal = sanitizeToString(req.query.gender).toLowerCase().trim();
-      filter.gender = gVal === 'female' ? 'Female' : 'Male';
+      if (gVal !== 'all') filter.gender = toGender(gVal);
     }
+    const extra = await signInAndAttendanceClauses(req.query);
+    if (extra.length) filter.$and = [...(filter.$and || []), ...extra];
 
     // ── Respective Search Query for Name or Register Number ──
     const rawSearch = sanitizeToString(req.query.q || req.query.search || '').trim();
@@ -301,6 +328,7 @@ router.get('/', authMiddleware, async (req, res) => {
       ? await M.User.find({ trackId: { $in: trackIds } }).select('trackId status').lean()
       : [];
     var shadowMap = new Map(shadowUsers.map(function (u) { return [u.trackId, u]; }));
+    var percentages = await percentagesByTrackId(trackIds.filter(Boolean));
 
     var students = list.map(function (s) {
       var shadow = shadowMap.get(s.trackId);
@@ -332,7 +360,7 @@ router.get('/', authMiddleware, async (req, res) => {
         residency: s.residency || 'dayscholar',
         admissionType: s.admissionType || 'Regular',
         isRep: Boolean(s.isRep),
-        attendancePercentage: typeof s.attendancePercentage === 'number' ? s.attendancePercentage : 100,
+        attendancePercentage: percentages.has(s.trackId) ? percentages.get(s.trackId) : null,
         active: shadow ? shadow.status === 'active' : true,
         status: shadow ? shadow.status : 'active'
       };
@@ -344,17 +372,79 @@ router.get('/', authMiddleware, async (req, res) => {
   }
 });
 
-router.get('/count', authMiddleware, requireRole('admin'), async (req, res) => {
+router.get('/count', authMiddleware, canView, validate(S['GET /count']), async (req, res) => {
   try {
-    res.json({ count: await M.Student.countDocuments() });
+    res.json({ count: await M.Student.countDocuments(await adminFilter(req)) });
   } catch (err) {
     return sendError(res, err, 500, 'Failed to retrieve student count');
   }
 });
 
-// GET /api/students/exam-search -> Search students for exam hall assignment
-router.get('/exam-search', authMiddleware, async (req, res) => {
+/** The KPI tiles. Counts only what the caller may see; the filters narrow it further. */
+router.get('/summary', authMiddleware, canView, validate(S['GET /summary']), asyncHandler(async (req, res) => {
+  const clauses = [await adminFilter(req)];
+  const { deptId, batch, courseType, classId } = req.query;
+  if (deptId && deptId !== 'all') clauses.push({ deptId });
+  if (classId && classId !== 'all') clauses.push({ classId });
+  if (courseType) clauses.push({ courseType });
+  if (batch) {
+    const norm = normalizeYearRange(batch);
+    clauses.push({ $or: [{ batch: { $in: [norm, batch] } }, { batchTrackId: { $in: [norm, batch, toBatchTrackId(norm)].filter(Boolean) } }] });
+  }
+  const rows = await M.Student.find({ $and: clauses }).select('trackId residency admissionType createdAt deptId classId').lean();
+  const trackIds = rows.map(r => r.trackId).filter(Boolean);
+  const [percentages, shadows] = await Promise.all([
+    percentagesByTrackId(trackIds),
+    M.User.find({ role: 'student', status: { $ne: 'active' }, trackId: { $in: trackIds } }).select('trackId').lean()
+  ]);
+  const WEEK = 7 * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const spark = Array.from({ length: 8 }, (_, i) => {
+    const until = now - (7 - i) * WEEK;
+    return rows.filter(r => !r.createdAt || new Date(r.createdAt).getTime() <= until).length;
+  });
+  res.json({
+    ok: true,
+    data: {
+      total: rows.length,
+      newThisWeek: rows.filter(r => r.createdAt && now - new Date(r.createdAt).getTime() < WEEK).length,
+      hostellers: rows.filter(r => r.residency === 'hostel').length,
+      lateral: rows.filter(r => r.admissionType === 'Lateral Entry').length,
+      below75: [...percentages.values()].filter(p => p < 75).length,
+      restricted: shadows.length,
+      departments: new Set(rows.map(r => String(r.deptId || '')).filter(Boolean)).size,
+      classes: new Set(rows.map(r => String(r.classId || '')).filter(Boolean)).size,
+      spark
+    }
+  });
+}));
+
+/** One student inside the caller's scope; anything else reads as not there. */
+async function loadInScope(req, id = req.params.id, select = '') {
+  const query = M.Student.findOne({ $and: [{ _id: id }, await adminFilter(req)] });
+  return select ? query.select(select) : query;
+}
+
+router.get('/:id/overview', authMiddleware, canView, validate(S['GET /:id/overview']), asyncHandler(async (req, res) => {
+  const found = await loadInScope(req);
+  const stu = found && (found.toObject ? found.toObject() : found);
+  if (!stu) return res.status(404).json({ error: 'Student not found', code: 'NOT_FOUND' });
+  res.json({ ok: true, data: await overview(stu) });
+}));
+
+// GET /api/students/exam-search -> Search students for exam hall assignment (staff + scoped + capped; M14)
+router.get('/exam-search', authMiddleware, validate(S['GET /exam-search']), async (req, res) => {
   try {
+    if (!req.user || req.user.role === 'student') {
+      return res.status(403).json({ error: 'Access denied: Students cannot search exam hall rosters' });
+    }
+    const isInstStaff = isSudo(req) || isSudoAdmin(req.user) || hasInstitutionReach(req.user) ||
+      req.user.isPrincipal || req.user.role === 'principal' || req.user.role === 'admin' ||
+      req.user.isExamController || req.user.role === 'teacher';
+    if (!isInstStaff) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
     const { q, depts, year } = req.query;
     if (!q || q.trim().length < 3) {
       return res.json([]);
@@ -367,8 +457,26 @@ router.get('/exam-search', authMiddleware, async (req, res) => {
       ]
     };
 
-    // Filter by departments if provided
-    if (depts) {
+    const hasInstSearch = isSudo(req) || isSudoAdmin(req.user) || hasInstitutionReach(req.user) ||
+      req.user.isPrincipal || req.user.role === 'principal' ||
+      Boolean(req.access?.pages?.exams && req.access.pages.exams.scope === 'institution');
+
+    if (!hasInstSearch) {
+      if (depts) {
+        const deptList = depts.split(',').map(d => d.trim()).filter(Boolean);
+        if (deptList.some(d => !assertInScope(req, d))) {
+          return res.status(403).json({ error: 'Access denied: Requested department is outside your scope' });
+        }
+        filter.department = { $in: deptList.map(d => new RegExp('^' + escapeRegex(d) + '$', 'i')) };
+      } else if (req.user.deptId) {
+        filter.deptId = req.user.deptId;
+      } else if (req.user.department || req.user.deptName) {
+        filter.department = new RegExp('^' + escapeRegex(String(req.user.department || req.user.deptName)) + '$', 'i');
+      } else {
+        return res.json([]);
+      }
+    } else if (depts) {
+      // Filter by departments if provided
       const deptList = depts.split(',').map(d => d.trim()).filter(Boolean);
       if (deptList.length > 0) {
         filter.department = { $in: deptList.map(d => new RegExp(escapeRegex(d), 'i')) };
@@ -376,7 +484,7 @@ router.get('/exam-search', authMiddleware, async (req, res) => {
     }
 
     // Fetch students and populate classId to filter by year
-    let students = await M.Student.find(filter).populate('classId').lean();
+    let students = await M.Student.find(filter).select('-password -passwordHistory').populate('classId').limit(50).lean();
 
     // Filter by year if provided
     if (year) {
@@ -410,7 +518,7 @@ router.get('/exam-search', authMiddleware, async (req, res) => {
 });
 
 // GET /api/students/:id -> Fetch single student by ID, trackId, or registerNo
-router.get('/:id', authMiddleware, async (req, res) => {
+router.get('/:id', authMiddleware, validate(S['GET /:id']), async (req, res) => {
   try {
     const rawId = sanitizeToString(req.params.id);
     let student = null;
@@ -550,26 +658,8 @@ router.get('/:id', authMiddleware, async (req, res) => {
       }
     } catch (_) {}
 
-    if (!monthlyAttendance.length) {
-      const basePct = student.attendancePercentage != null ? student.attendancePercentage : 92;
-      const termMonths = ['Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov'];
-      const variance = [-2, 3, -1, 2, -3, 1];
-      monthlyAttendance = termMonths.map((m, idx) => {
-        const p = Math.min(100, Math.max(45, basePct + (variance[idx] || 0)));
-        const total = 40;
-        const present = Math.round((p / 100) * total);
-        return {
-          month: m,
-          present,
-          absent: total - present,
-          total,
-          pct: p
-        };
-      });
-    }
-
     // ── Additional Student Subsystems: Attendance Registry, Academic Participation, Leaves, Trust & Devices ──
-    let attendanceRegistry = { subjects: [], totalPresent: 0, totalAbsent: 0, totalClasses: 0, overall: 100 };
+    let attendanceRegistry = { subjects: [], totalPresent: 0, totalAbsent: 0, totalClasses: 0, overall: null };
     let academicParticipation = [];
     let studentLeaves = [];
     let trustAndDevices = { trustScore: 100, trustBand: 'Tier 1 (High Trust)', isLocked: false, lockedUntil: null, devices: [], ledger: [] };
@@ -581,9 +671,9 @@ router.get('/:id', authMiddleware, async (req, res) => {
       if (rawClassId) attQueries.push({ classId: rawClassId });
 
       const [classAttDocs, allSubs] = await Promise.all([
-        M.ClassAttendance.find({ $or: attQueries }).lean().maxTimeMS(3000).catch(() => []),
-        M.Subject.find().lean().maxTimeMS(3000).catch(() => [])
-      ]);
+        M.ClassAttendance.find({ $or: attQueries }).lean().maxTimeMS(3000),
+        M.Subject.find().lean().maxTimeMS(3000)
+      ]).catch(() => [[], []]);
 
       const subLookup = new Map();
       allSubs.forEach(sub => {
@@ -619,43 +709,18 @@ router.get('/:id', authMiddleware, async (req, res) => {
       }
 
       let subList = Object.values(subjectMap).map(s => {
-        const pct = s.total > 0 ? Math.round((s.present / s.total) * 100) : 100;
+        const pct = s.total > 0 ? Math.round((s.present / s.total) * 100) : null;
         return {
           ...s,
           percentage: pct,
-          standing: pct >= 75 ? 'Good' : (pct >= 65 ? 'Warning' : 'Critical')
+          standing: pct === null ? 'No classes' : pct >= 75 ? 'Good' : (pct >= 65 ? 'Warning' : 'Critical')
         };
       });
-
-      if (!subList.length && allSubs.length) {
-        const classSubs = allSubs.filter(s => {
-          if (!rawClassId) return true;
-          return s.classId ? String(s.classId) === String(rawClassId) : true;
-        }).slice(0, 6);
-
-        const basePct = student.attendancePercentage != null ? student.attendancePercentage : 92;
-        const offsets = [2, -3, 4, -2, 1, -1];
-        subList = (classSubs.length ? classSubs : allSubs.slice(0, 5)).map((s, idx) => {
-          const pct = Math.min(100, Math.max(50, basePct + (offsets[idx] || 0)));
-          const total = 42;
-          const present = Math.round((pct / 100) * total);
-          return {
-            subjectCode: s.subjectCode || s.code || ('CS' + (301 + idx)),
-            subjectName: s.name || `Core Subject ${idx + 1}`,
-            teacherName: s.teacherName || 'Department Faculty',
-            present,
-            absent: total - present,
-            total,
-            percentage: pct,
-            standing: pct >= 75 ? 'Good' : (pct >= 65 ? 'Warning' : 'Critical')
-          };
-        });
-      }
 
       const totalP = subList.reduce((acc, s) => acc + s.present, 0);
       const totalA = subList.reduce((acc, s) => acc + s.absent, 0);
       const totalC = subList.reduce((acc, s) => acc + s.total, 0);
-      const ovPct = totalC > 0 ? Math.round((totalP / totalC) * 100) : (student.attendancePercentage != null ? student.attendancePercentage : 100);
+      const ovPct = totalC > 0 ? Math.round((totalP / totalC) * 100) : null;
 
       attendanceRegistry = {
         subjects: subList,
@@ -672,7 +737,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
           { studentTrackId: student.trackId },
           { studentRegNo: student.registerNo }
         ]
-      }).sort({ createdAt: -1 }).limit(20).lean().maxTimeMS(3000).catch(() => []);
+      }).sort({ createdAt: -1 }).limit(20).lean().maxTimeMS(3000);
 
       academicParticipation = (odDocs || []).map(od => ({
         id: String(od._id),
@@ -696,8 +761,8 @@ router.get('/:id', authMiddleware, async (req, res) => {
             { studentTrackId: student.trackId },
             { studentRegNo: student.registerNo }
           ]
-        }).sort({ createdAt: -1 }).limit(20).lean().maxTimeMS(3000).catch(() => []),
-        M.HostelLeave.find({ studentTrackId: student.trackId }).sort({ createdAt: -1 }).limit(10).lean().maxTimeMS(3000).catch(() => [])
+        }).sort({ createdAt: -1 }).limit(20).lean().maxTimeMS(3000),
+        M.HostelLeave.find({ studentTrackId: student.trackId }).sort({ createdAt: -1 }).limit(10).lean().maxTimeMS(3000)
       ]);
 
       studentLeaves = [
@@ -735,13 +800,13 @@ router.get('/:id', authMiddleware, async (req, res) => {
             { trackId: student.trackId },
             { studentTrackId: student.trackId }
           ]
-        }).sort({ createdAt: -1 }).lean().maxTimeMS(3000).catch(() => []),
+        }).sort({ createdAt: -1 }).lean().maxTimeMS(3000),
         M.TrustEvent.find({
           $or: [
             { studentId: student._id },
             { studentTrackId: student.trackId }
           ]
-        }).sort({ createdAt: -1 }).limit(15).lean().maxTimeMS(3000).catch(() => [])
+        }).sort({ createdAt: -1 }).limit(15).lean().maxTimeMS(3000)
       ]);
 
       const tScore = (student.trust && typeof student.trust.score === 'number') ? student.trust.score : 100;
@@ -807,7 +872,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
       residency: student.residency || 'dayscholar',
       admissionType: student.admissionType || 'Regular',
       isRep: Boolean(student.isRep),
-      attendancePercentage: student.attendancePercentage != null ? student.attendancePercentage : 100,
+      attendancePercentage: (await percentagesByTrackId([student.trackId].filter(Boolean))).get(student.trackId) ?? null,
       monthlyAttendance,
       attendanceRegistry,
       academicParticipation,
@@ -828,7 +893,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-router.post('/', authMiddleware, checkModuleGuard('modelAddStudent', 'Manual Student Adder'), requirePage('admin', 'create', { tab: 'students' }), async (req, res) => {
+router.post('/', authMiddleware, checkModuleGuard('modelAddStudent', 'Manual Student Adder'), requirePage('admin', 'create', { tab: 'students' }), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     if (req.scope && req.scope.type === 'department' && req.scope.deptId) {
       if (req.body.deptId && String(req.body.deptId) !== String(req.scope.deptId)) {
@@ -865,8 +930,8 @@ router.post('/', authMiddleware, checkModuleGuard('modelAddStudent', 'Manual Stu
     if (existsRegNo) return res.status(400).json({ error: 'Student with this Register No already exists' });
     if (existsUser) return res.status(400).json({ error: `Username "${cleanUsername}" is already taken` });
 
-    const defaultPassword = password || cfg.STUDENT_PASSWORD;
-    const hash = await bcrypt.hash(defaultPassword, cfg.BCRYPT_ROUNDS);
+    const oneTimePassword = password ? null : account.generatePassword();
+    const hash = await bcrypt.hash(password || oneTimePassword, cfg.BCRYPT_ROUNDS);
 
     let resolvedBatch = normalizeYearRange(batch);
     let resolvedAcademicYear = normalizeYearRange(academicYear);
@@ -908,7 +973,7 @@ router.post('/', authMiddleware, checkModuleGuard('modelAddStudent', 'Manual Stu
         admissionYear: resolvedAcademicYear || '',
         batch: resolvedBatch,
         batchTrackId: resolvedBatchTrackId,
-        gender: (gender && String(gender).toLowerCase() === 'female') ? 'Female' : 'Male',
+        gender: toGender(gender),
         residency: (residency && String(residency).toLowerCase().includes('hostel')) ? 'hostel' : 'dayscholar',
         admissionType: (admissionType && String(admissionType).toLowerCase().includes('lateral')) ? 'Lateral Entry' : 'Regular',
         email: email || '',
@@ -932,7 +997,7 @@ router.post('/', authMiddleware, checkModuleGuard('modelAddStudent', 'Manual Stu
     const studentObj = stu.toObject();
     delete studentObj.password;
 
-    await countService.modifyCount('students', 1).catch(() => {});
+    await Promise.resolve(countService.modifyCount && countService.modifyCount('students', 1)).catch(() => {});
 
     await logAction(
       req.user.trackId || req.user._id,
@@ -952,23 +1017,27 @@ router.post('/', authMiddleware, checkModuleGuard('modelAddStudent', 'Manual Stu
         changes: { before: null, after: studentObj }
       }
     );
-    res.status(201).json({ ...stu.toObject(), name: stu.fullName, regNo: stu.registerNo, firstName: stu.firstName, lastName: stu.lastName, gender: stu.gender || 'Male', residency: stu.residency || 'dayscholar', admissionType: stu.admissionType || 'Regular' });
-  } catch (err) { res.status(400).json({ error: err.message }); }
-});
+    res.status(201).json({ ...studentObj, name: stu.fullName, regNo: stu.registerNo, firstName: stu.firstName, lastName: stu.lastName, gender: stu.gender || 'Male', residency: stu.residency || 'dayscholar', admissionType: stu.admissionType || 'Regular', ...(oneTimePassword ? { oneTimePassword } : {}) });
+  } catch (err) { return next(err); }
+}));
 
-router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'students' }), async (req, res) => {
+router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'students' }), validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
   try {
     const stu = await M.Student.findById(req.params.id);
     if (!stu) return res.status(404).json({ error: 'Student not found' });
     if (!assertInScope(req, stu.deptId)) {
       return res.status(403).json({ error: 'Access denied: student is outside your department scope' });
     }
+    if (!(await targetInScope(req, req.body))) {
+      return res.status(403).json({ error: 'Access denied: the target department or class is outside your scope' });
+    }
 
     const before = stu.toObject();
     delete before.password;
+    delete before.passwordHistory;
 
-    const oldUsername = stu.username;
-    const { name, regNo, rollNo, className, classId, courseType, branch, deptName, deptId, academicYear, batch, batchTrackId, email, username, isRep, password, active, status, firstName, lastName, residency, gender, admissionType } = req.body;
+    // password, username and track id are not edited here (ST-S2): they have their own actions.
+    const { name, regNo, rollNo, className, classId, courseType, branch, deptName, deptId, academicYear, batch, batchTrackId, email, isRep, firstName, lastName, residency, gender, admissionType } = req.body;
 
     if (name) {
       stu.fullName = sanitizeFullName(name);
@@ -999,16 +1068,9 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'students
       stu.batchTrackId = toBatchTrackId(stu.batch);
     }
     if (email !== undefined) stu.email = email;
-    if (username) {
-      const cleanUsername = username.toLowerCase().trim();
-      if (cleanUsername.startsWith('sb-') || cleanUsername.startsWith('tr-')) {
-        return res.status(400).json({ error: "Username prefixes 'SB-' and 'TR-' are reserved for smart board device IDs" });
-      }
-      stu.username = cleanUsername;
-    }
     if (isRep !== undefined) stu.isRep = isRep;
     if (gender !== undefined) {
-      stu.gender = (String(gender).toLowerCase() === 'female') ? 'Female' : 'Male';
+      stu.gender = toGender(gender);
     }
     if (residency !== undefined) {
       stu.residency = (String(residency).toLowerCase().includes('hostel')) ? 'hostel' : 'dayscholar';
@@ -1017,32 +1079,11 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'students
       stu.admissionType = (String(admissionType).toLowerCase().includes('lateral')) ? 'Lateral Entry' : 'Regular';
     }
 
-    if (password) {
-      stu.password = await bcrypt.hash(password, cfg.BCRYPT_ROUNDS);
-    }
-
     await stu.save();
-
-    // Sync shadow user
-    let shadowUser = await M.User.findOne({
-      $or: [
-        { username: oldUsername, role: 'student' },
-        { trackId: stu.trackId },
-        { registerNo: stu.registerNo }
-      ]
-    });
-    if (shadowUser) {
-      if (username) shadowUser.username = username.toLowerCase().trim();
-      if (status) {
-        shadowUser.status = status;
-      } else if (active !== undefined) {
-        shadowUser.status = active ? 'active' : 'restricted';
-      }
-      await shadowUser.save();
-    }
 
     const after = stu.toObject();
     delete after.password;
+    delete after.passwordHistory;
 
     await logAction(
       req.user.trackId || req.user._id,
@@ -1062,180 +1103,86 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'students
         changes: { before, after }
       }
     );
-    res.json({ ...stu.toObject(), name: stu.fullName, regNo: stu.registerNo, firstName: stu.firstName, lastName: stu.lastName });
-  } catch (err) { res.status(400).json({ error: err.message }); }
-});
+    res.json({ ...after, name: stu.fullName, regNo: stu.registerNo, firstName: stu.firstName, lastName: stu.lastName });
+  } catch (err) { return next(err); }
+}));
 
-router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'students' }), async (req, res) => {
+// Sign-in access has its own routes (ST-S3): scoped, logged, and restricting ends the sessions.
+const notFound = res => res.status(404).json({ error: 'Student not found', code: 'NOT_FOUND' });
+
+function setSignInAccess(status) {
+  return asyncHandler(async (req, res) => {
+    const stu = await M.Student.findById(req.params.id);
+    if (!stu || !assertInScope(req, stu.deptId)) return notFound(res);
+    const reason = String((req.body && req.body.reason) || '').trim();
+    if (!(await account.setSignInStatus(req, stu, status, reason))) {
+      return res.status(404).json({ error: 'Student sign-in not found', code: 'NOT_FOUND' });
+    }
+    res.json({ ok: true, data: { status } });
+  });
+}
+
+const signInGuard = [authMiddleware, studentAccessLimiter, requirePage('admin', 'edit', { tab: 'students' })];
+router.post('/:id/restrict', ...signInGuard, validate(S['POST /:id/restrict']), setSignInAccess('restricted'));
+router.post('/:id/allow', ...signInGuard, validate(S['POST /:id/allow']), setSignInAccess('active'));
+
+const resetGuard = [authMiddleware, studentResetLimiter, requirePage('admin', 'edit', { tab: 'students' })];
+
+/** A random one-time password, shown once to the admin and never stored in plain text (ST-S4). */
+router.post('/:id/reset-password', ...resetGuard, validate(S['POST /:id/reset-password']), asyncHandler(async (req, res) => {
+  const stu = await M.Student.findById(req.params.id).select('+password +passwordHistory');
+  if (!stu || !assertInScope(req, stu.deptId)) return notFound(res);
+  const password = await account.resetPassword(req, stu);
+  const emailed = req.body.email ? await account.mailPassword(stu, password) : false;
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, data: { password, emailed } });
+}));
+
+/** "Email it" on the password the admin is looking at: only sent if it really is the current one. */
+router.post('/:id/email-password', ...resetGuard, validate(S['POST /:id/email-password']), asyncHandler(async (req, res) => {
+  const stu = await M.Student.findById(req.params.id).select('+password');
+  if (!stu || !assertInScope(req, stu.deptId)) return notFound(res);
+  if (!stu.password || !(await bcrypt.compare(req.body.password, stu.password))) {
+    return res.status(400).json({ error: 'That is no longer the current password', code: 'STALE_PASSWORD' });
+  }
+  if (!(await account.mailPassword(stu, req.body.password))) {
+    return res.status(503).json({ error: 'The email could not be sent', code: 'MAIL_FAILED' });
+  }
+  res.json({ ok: true, data: { emailed: true } });
+}));
+
+/** Restrict, allow or delete several. Every id is checked against the caller's scope on its own. */
+router.post('/bulk', ...signInGuard, validate(S['POST /bulk']), asyncHandler(async (req, res) => {
+  const { op, confirm } = req.body;
+  const ids = [...new Set(req.body.ids)];
+  if (op === 'delete') {
+    if (!isSudo(req)) return res.status(403).json({ error: 'Only a Sudo Admin can delete several students at once', code: 'FORBIDDEN' });
+    if (req.body.ids.length > 50) return res.status(400).json({ error: 'Delete at most 50 students at a time', code: 'TOO_MANY' });
+    if (confirm !== String(ids.length)) return res.status(400).json({ error: 'Type the number of students to confirm', code: 'CONFIRM' });
+  }
+  let changed = 0;
+  for (const id of ids) {
+    const stu = await M.Student.findById(id);
+    if (!stu || !assertInScope(req, stu.deptId)) continue;
+    if (op === 'delete') {
+      await account.deleteStudent(req, stu);
+      changed++;
+    } else if (await account.setSignInStatus(req, stu, op === 'restrict' ? 'restricted' : 'active', String(req.body.reason || '').trim())) {
+      changed++;
+    }
+  }
+  res.json({ ok: true, data: { changed, skipped: ids.length - changed } });
+}));
+
+router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'students' }), validate(S['DELETE /:id']), async (req, res) => {
   try {
     const stu = await M.Student.findById(req.params.id);
     if (!stu) return res.status(404).json({ error: 'Student not found' });
     if (!assertInScope(req, stu.deptId)) {
       return res.status(403).json({ error: 'Access denied: student is outside your department scope' });
     }
-
-    const snapshot = stu.toObject();
-    delete snapshot.password;
-
-    await M.UndoLog.create({
-      collectionName: 'students', label: `Student: ${stu.fullName} (${stu.registerNo})`,
-      snapshot, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
-    });
-    
-    await M.Student.findByIdAndDelete(req.params.id);
-    await countService.modifyCount('students', -1).catch(() => {});
-    
-    // Delete shadow user
-    await M.User.deleteOne({ username: stu.username, role: 'student' });
-
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.name,
-      req.user.role,
-      'Student Deleted',
-      stu.fullName,
-      'data',
-      'warning',
-      req.ip,
-      req.user.sessionId,
-      {
-        module: 'admin',
-        subType: 'entry-delete',
-        trackId: req.user.trackId,
-        actingWithAdminRights: req.user.actingWithAdminRights,
-        changes: { before: snapshot, after: null }
-      }
-    );
+    await account.deleteStudent(req, stu);
     res.json({ deleted: true });
-  } catch (err) { return sendError(res, err, 500, 'Failed to process student request'); }
-});
-
-// Bulk Upload Students
-router.post('/bulk-upload', authMiddleware, requirePage('bulk', 'create'), upload.single('file'), async (req, res) => {
-  try {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-
-    // Parse the uploaded buffer with ExcelJS (replaces the removed xlsx package)
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(req.file.buffer);
-    const worksheet = workbook.worksheets[0];
-    if (!worksheet) return res.status(400).json({ error: 'Spreadsheet contains no sheets' });
-
-    // Build a header-name → column-index map from row 1
-    const headerRow = worksheet.getRow(1);
-    const headers = {}; // colIndex (1-based) -> header string
-    headerRow.eachCell({ includeEmpty: false }, (cell, colNum) => {
-      headers[colNum] = String(cell.value ?? '').trim();
-    });
-
-    // Convert data rows (2 onwards) to plain objects keyed by header name
-    const rows = [];
-    worksheet.eachRow({ includeEmpty: false }, (row, rowNum) => {
-      if (rowNum === 1) return; // skip header
-      const obj = {};
-      row.eachCell({ includeEmpty: true }, (cell, colNum) => {
-        const header = headers[colNum];
-        if (header) obj[header] = cell.value ?? '';
-      });
-      rows.push(obj);
-    });
-    const VALID_COURSE_TYPES = ['UG', 'PG', 'M.E', 'M.TECH', 'B.E', 'B.TECH'];
-    let added = 0, skipped = 0, errors = [];
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      const cv = (keys) => { 
-        for (const k of keys) { 
-          const found = Object.keys(row).find(r => r.toLowerCase().replace(/\s/g, '').includes(k.toLowerCase())); 
-          if (found) return String(row[found]).trim(); 
-        } return ''; 
-      };
-
-      const name = cv(['fullname', 'name', 'studentname']), regNo = cv(['registerno', 'regno', 'rollno']), 
-      gender = cv(['gender', 'sex']), batch = cv(['batch', 'batchname']),
-      acadYear = cv(['academicyear', 'ay']), courseType = cv(['coursetype', 'course']).toUpperCase(), 
-      branch = cv(['branch']), deptName = cv(['department', 'dept']), className = cv(['class', 'classname']), 
-      email = cv(['email', 'mail']), username = cv(['username', 'user']), 
-      password = cv(['password', 'pass']),
-      rawAdm = cv(['admissiontype', 'entrytype', 'admission', 'entry', 'regularorlateral', 'lateralentry']);
-      const admissionType = (rawAdm && rawAdm.toLowerCase().includes('lateral')) ? 'Lateral Entry' : 'Regular';
-      
-      const normalizedGender = gender ? (gender.charAt(0).toUpperCase() + gender.slice(1).toLowerCase()) : '';
-      const rowErrors = [];
-      if (!name) rowErrors.push('FullName missing');
-      if (!regNo) rowErrors.push('RegisterNo missing');
-      if (!gender) rowErrors.push('Gender missing');
-      else if (!['Male', 'Female'].includes(normalizedGender)) rowErrors.push('Gender must be Male or Female');
-      if (!batch) rowErrors.push('Batch missing');
-      if (!deptName) rowErrors.push('Department missing');
-      if (!acadYear) rowErrors.push('AcademicYear missing');
-      if (!courseType) rowErrors.push('CourseType missing');
-      if (!branch) rowErrors.push('Branch missing');
-      if (!className) rowErrors.push('Class missing');
-      if (!email) rowErrors.push('Email missing');
-      if (!username) rowErrors.push('Username missing');
-      if (username && (username.toLowerCase().trim().startsWith('sb-') || username.toLowerCase().trim().startsWith('tr-'))) rowErrors.push("Username prefixes 'SB-' and 'TR-' are reserved for smart board device IDs");
-      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) rowErrors.push('Invalid email');
-      if (VALID_COURSE_TYPES.indexOf(courseType) === -1) rowErrors.push(`CourseType "${courseType}" unknown`);
-      if (await M.Student.findOne({ registerNo: regNo })) rowErrors.push(`RegisterNo ${regNo} already exists`);
-      if (username && await M.User.findOne({ username: username.toLowerCase() })) rowErrors.push(`Username "${username}" taken`);
-      if (rowErrors.length) { skipped++; errors.push({ row: i + 2, name: name || '(blank)', issues: rowErrors }); continue; }
-      const dept = await M.Department.findOne({ $or: [{ name: new RegExp(escapeRegex(deptName), 'i') }, { code: new RegExp(escapeRegex(deptName), 'i') }] });
-      if (!dept) { skipped++; errors.push({ row: i + 2, name, issues: [`Department "${deptName}" not found`] }); continue; }
-      if (!assertInScope(req, dept._id, 'bulk')) {
-        skipped++;
-        errors.push({ row: i + 2, name, issues: ['Cross-department upload forbidden: department outside scope'] });
-        continue;
-      }
-      const cls = await M.Class.findOne({ name: className }).lean();
-
-      const generatedTrackId = buildStudentTrackId(regNo, dept, batch, acadYear);
-      const defaultPassword = password || cfg.STUDENT_PASSWORD;
-      const hash = await bcrypt.hash(defaultPassword, cfg.BCRYPT_ROUNDS);
-      const generatedUsername = username || regNo.toLowerCase();
-
-      let createdStudent;
-      try {
-        createdStudent = await M.Student.create({
-          fullName: name, registerNo: regNo, gender: normalizedGender, batch, class: className || cls?.name || '', classId: cls?._id,
-          courseType, branch, department: dept.name, deptId: dept._id, admissionYear: acadYear,
-          admissionType,
-          email, username: generatedUsername, password: hash, trackId: generatedTrackId, isRep: false,
-          mustChangePassword: true
-        });
-        await M.User.create({ username: generatedUsername, role: 'student', trackId: generatedTrackId, status: 'active' });
-      } catch (rowErr) {
-        // A bad row (e.g. duplicate key slipping past the pre-checks above,
-        // or a validation error) must not abort every row after it — undo
-        // the student doc if the shadow user failed so we don't leave an
-        // orphaned account with no login, then record it and move on.
-        if (createdStudent) await M.Student.findByIdAndDelete(createdStudent._id).catch(() => {});
-        skipped++;
-        errors.push({ row: i + 2, name, issues: [rowErr.message] });
-        continue;
-      }
-      added++;
-    }
-    if (added > 0) {
-      await countService.modifyCount('students', added).catch(() => {});
-    }
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.name,
-      req.user.role, 
-      'Bulk Student Upload',
-      `${added} added, ${skipped} skipped`,
-      'data',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      {
-        module: 'admin',
-        subType: 'bulk-action',
-        trackId: req.user.trackId,
-        actingWithAdminRights: req.user.actingWithAdminRights
-      }
-    );
-    res.json({ added, skipped, total: rows.length, errors: errors.slice(0, 20), message: `Import complete: ${added} added, ${skipped} skipped` });
   } catch (err) { return sendError(res, err, 500, 'Failed to process student request'); }
 });
 

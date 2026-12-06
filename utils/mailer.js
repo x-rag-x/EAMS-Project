@@ -1,20 +1,69 @@
 const nodemailer = require('nodemailer');
+const { getSettings } = require('./settingsCache');
 
 /**
- * Configure Nodemailer transport using environment variables or fallback
+ * Resolve runtime mailer configuration from cached institutional Settings with env fallback.
  */
-function getTransporter() {
-  const host = process.env.SMTP_HOST;
-  const port = parseInt(process.env.SMTP_PORT, 10) || 587;
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
+async function getMailerConfig() {
+  let mail = {};
+  let inst = {};
+  try {
+    const s = await getSettings(['mailer', 'institution']);
+    mail = (s && s.mailer) || {};
+    inst = (s && s.institution) || {};
+  } catch (_) {}
+
+  const smtpPortEnv = parseInt(process.env.SMTP_PORT, 10) || 587;
+  const smtpPort = (mail.smtpPort !== undefined && mail.smtpPort !== null && mail.smtpPort !== '')
+    ? (Number(mail.smtpPort) || 587)
+    : smtpPortEnv;
+  const rawPass = mail.smtpPass;
+  const hasStoredPass = rawPass && rawPass !== '********' && rawPass !== '__MASKED__' && rawPass !== '[REDACTED]';
+
+  return {
+    enabled: mail.enabled !== false,
+    provider: String(mail.provider || 'gmail_api').trim().toLowerCase() || 'gmail_api',
+    fromName: String(mail.fromName || mail.senderName || inst.institutionName || 'Muster Institutional Core').trim(),
+    fromEmail: String(mail.fromEmail || mail.senderEmail || '').trim(),
+    smtpHost: String(mail.smtpHost || process.env.SMTP_HOST || '').trim(),
+    smtpPort,
+    smtpSecure: mail.smtpSecure !== undefined ? Boolean(mail.smtpSecure) : (smtpPort === 465),
+    smtpUser: String(mail.smtpUser || process.env.SMTP_USER || '').trim(),
+    smtpPass: hasStoredPass ? String(rawPass) : String(process.env.SMTP_PASS || ''),
+    notifyOnAbsence: mail.notifyOnAbsence !== undefined ? Boolean(mail.notifyOnAbsence) : (mail.notifyDefaulterAlerts !== false),
+    notifyOnLeaveStatus: mail.notifyOnLeaveStatus !== undefined ? Boolean(mail.notifyOnLeaveStatus) : (mail.notifyLeaveStatus !== false),
+    notifyOnSudoLogin: mail.notifyOnSudoLogin !== undefined ? Boolean(mail.notifyOnSudoLogin) : (mail.notifySecurityAlerts !== false),
+    notifySudoOnBackup: mail.notifySudoOnBackup !== false,
+    notifyWelcomeCredentials: mail.notifyWelcomeCredentials !== false
+  };
+}
+
+async function isMailEventEnabled(eventKey) {
+  const cfg = await getMailerConfig();
+  if (!cfg.enabled || cfg.provider === 'none') return false;
+  if (eventKey && cfg[eventKey] === false) return false;
+  return true;
+}
+
+/**
+ * Configure Nodemailer transport using resolved settings or environment variables.
+ */
+function getTransporter(mailCfg = null) {
+  const host = (mailCfg && mailCfg.smtpHost) || process.env.SMTP_HOST;
+  const port = (mailCfg && mailCfg.smtpPort) || parseInt(process.env.SMTP_PORT, 10) || 587;
+  const secure = (mailCfg && mailCfg.smtpSecure !== undefined) ? Boolean(mailCfg.smtpSecure) : (port === 465);
+  const user = (mailCfg && mailCfg.smtpUser) || process.env.SMTP_USER;
+  const pass = (mailCfg && mailCfg.smtpPass) || process.env.SMTP_PASS;
 
   if (host && user && pass) {
     return nodemailer.createTransport({
       host,
       port,
-      secure: port === 465,
-      auth: { user, pass }
+      secure,
+      auth: { user, pass },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000
     });
   }
 
@@ -41,10 +90,16 @@ async function sendWelcomeCredentialsMail({
   password,
   role = 'student',
   institutionName = 'Muster Institution',
-  portalUrl = ''
+  portalUrl = '',
+  force = false
 }) {
   if (!to || !to.includes('@')) {
     return { sent: false, simulated: true, error: 'No valid recipient email provided' };
+  }
+
+  const mailCfg = await getMailerConfig();
+  if (!force && (!mailCfg.enabled || mailCfg.provider === 'none' || !mailCfg.notifyWelcomeCredentials)) {
+    return { sent: false, simulated: true, disabled: true, provider: 'disabled', error: 'Welcome email dispatch is disabled in settings' };
   }
 
   const roleLabel = role === 'teacher' ? 'Faculty Member' : 'Student';
@@ -159,52 +214,57 @@ Your Login Credentials:
 Please change your password upon first login.
   `.trim();
 
-  // Google Mail API (OAuth2) - Primary Institutional Transport
-  try {
-    const { getGmailAccessToken } = require('./googleMailer');
-    const accessToken = await getGmailAccessToken();
-    if (accessToken) {
-      const senderEmail = process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com';
-      const fromAddr = `Muster Institutional Core <${senderEmail}>`;
-      const rawMessage = [
-        `From: ${fromAddr}`,
-        `To: ${to}`,
-        `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
-        'MIME-Version: 1.0',
-        'Content-Type: text/html; charset=UTF-8',
-        'Content-Transfer-Encoding: 7bit',
-        '',
-        htmlContent
-      ].join('\r\n');
+  const mailFromName = mailCfg.fromName || 'Muster Institutional Core';
+  const mailFromEmail = mailCfg.fromEmail || process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com';
 
-      const base64UrlMessage = Buffer.from(rawMessage).toString('base64url');
+  async function tryGmailApi() {
+    try {
+      const { getGmailAccessToken } = require('./googleMailer');
+      const accessToken = await getGmailAccessToken();
+      if (accessToken) {
+        const fromAddr = `${mailFromName} <${mailFromEmail}>`;
+        const rawMessage = [
+          `From: ${fromAddr}`,
+          `To: ${to}`,
+          `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
+          'MIME-Version: 1.0',
+          'Content-Type: text/html; charset=UTF-8',
+          'Content-Transfer-Encoding: 7bit',
+          '',
+          htmlContent
+        ].join('\r\n');
 
-      const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ raw: base64UrlMessage })
-      });
+        const base64UrlMessage = Buffer.from(rawMessage).toString('base64url');
 
-      const result = await response.json();
-      if (result.id) {
-        console.log(`[Mailer:GmailAPI] Credentials email delivered to ${to} for user @${username} (Msg ID: ${result.id})`);
-        return { sent: true, simulated: false, provider: 'gmail-api', messageId: result.id };
+        const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ raw: base64UrlMessage }),
+          signal: AbortSignal.timeout(15000)
+        });
+
+        const result = await response.json();
+        if (result.id) {
+          console.log(`[Mailer:GmailAPI] Credentials email delivered to ${to} for user @${username} (Msg ID: ${result.id})`);
+          return { sent: true, simulated: false, provider: 'gmail-api', messageId: result.id };
+        }
+        console.warn('[Mailer:GmailAPI] Gmail API dispatch warning, response:', result);
       }
-      console.warn('[Mailer:GmailAPI] Gmail API dispatch warning, response:', result);
+    } catch (gmailErr) {
+      console.warn('[Mailer:GmailAPI] Error dispatching via Gmail API:', gmailErr.message);
     }
-  } catch (gmailErr) {
-    console.warn('[Mailer:GmailAPI] Error dispatching via Gmail API:', gmailErr.message);
+    return null;
   }
 
-  // Nodemailer SMTP Transport
-  const transporter = getTransporter();
-
-  if (transporter) {
+  async function trySmtp() {
+    const transporter = getTransporter(mailCfg);
+    if (!transporter) return null;
     try {
-      const fromAddr = process.env.SMTP_FROM || `Muster Notifications <noreply@${process.env.SMTP_HOST || 'muster.edu'}>`;
+      const smtpFallbackEmail = mailCfg.fromEmail || process.env.SMTP_FROM || `noreply@${mailCfg.smtpHost || 'muster.edu'}`;
+      const fromAddr = smtpFallbackEmail.includes('<') ? smtpFallbackEmail : `${mailFromName} <${smtpFallbackEmail}>`;
       const info = await transporter.sendMail({
         from: fromAddr,
         to,
@@ -217,6 +277,16 @@ Please change your password upon first login.
       console.warn('[Mailer] SMTP delivery error, falling back to simulated dispatch:', err.message);
       return { sent: true, simulated: true, error: err.message };
     }
+  }
+
+  if (mailCfg.provider === 'smtp') {
+    const smtpRes = await trySmtp();
+    if (smtpRes) return smtpRes;
+  } else {
+    const gmailRes = await tryGmailApi();
+    if (gmailRes) return gmailRes;
+    const smtpRes = await trySmtp();
+    if (smtpRes) return smtpRes;
   }
 
   // Simulated delivery when no email transport configured
@@ -231,66 +301,80 @@ Please change your password upon first login.
  * @param {string} params.subject - Subject line
  * @param {string} [params.text] - Plain text content
  * @param {string} [params.html] - HTML content
+ * @param {string} [params.eventKey] - Optional settings.mailer boolean switch name
+ * @param {boolean} [params.force] - Bypass mail disabled switches (for locked security notices)
  * @returns {Promise<{ sent: boolean, simulated: boolean, messageId?: string, error?: string }>}
  */
 async function sendGenericMail({
   to,
   subject,
   text = '',
-  html = ''
+  html = '',
+  eventKey = '',
+  force = false
 }) {
   if (!to || !to.includes('@')) {
     return { sent: false, simulated: true, error: 'No valid recipient email provided' };
   }
 
-  const htmlContent = html || `<div style="font-family:sans-serif;line-height:1.6;color:#333;">${(text || '').replace(/\n/g, '<br>')}</div>`;
-  const textContent = text || (html ? html.replace(/<[^>]+>/g, '') : '');
-
-  // Google Mail API (OAuth2) - Primary Institutional Transport
-  try {
-    const { getGmailAccessToken } = require('./googleMailer');
-    const accessToken = await getGmailAccessToken();
-    if (accessToken) {
-      const senderEmail = process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com';
-      const fromAddr = `Muster Institutional Core <${senderEmail}>`;
-      const rawMessage = [
-        `From: ${fromAddr}`,
-        `To: ${to}`,
-        `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
-        'MIME-Version: 1.0',
-        'Content-Type: text/html; charset=UTF-8',
-        'Content-Transfer-Encoding: 7bit',
-        '',
-        htmlContent
-      ].join('\r\n');
-
-      const base64UrlMessage = Buffer.from(rawMessage).toString('base64url');
-
-      const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ raw: base64UrlMessage })
-      });
-
-      const result = await response.json();
-      if (result.id) {
-        console.log(`[Mailer:GmailAPI] Email dispatched to ${to} (Msg ID: ${result.id})`);
-        return { sent: true, simulated: false, provider: 'gmail-api', messageId: result.id };
-      }
-      console.warn('[Mailer:GmailAPI] Gmail API dispatch warning, response:', result);
-    }
-  } catch (gmailErr) {
-    console.warn('[Mailer:GmailAPI] Error dispatching via Gmail API:', gmailErr.message);
+  const mailCfg = await getMailerConfig();
+  if (!force && (!mailCfg.enabled || mailCfg.provider === 'none' || (eventKey && mailCfg[eventKey] === false))) {
+    return { sent: false, simulated: true, disabled: true, provider: 'disabled', error: 'Mail dispatch disabled in settings' };
   }
 
-  // Nodemailer SMTP Transport
-  const transporter = getTransporter();
-  if (transporter) {
+  const htmlContent = html || `<div style="font-family:sans-serif;line-height:1.6;color:#333;">${(text || '').replace(/\n/g, '<br>')}</div>`;
+  const textContent = text || (html ? html.replace(/<[^>]+>/g, '') : '');
+  const mailFromName = mailCfg.fromName || 'Muster Institutional Core';
+  const mailFromEmail = mailCfg.fromEmail || process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com';
+
+  async function tryGmailApi() {
     try {
-      const fromAddr = process.env.SMTP_FROM || `Muster Notifications <noreply@${process.env.SMTP_HOST || 'muster.edu'}>`;
+      const { getGmailAccessToken } = require('./googleMailer');
+      const accessToken = await getGmailAccessToken();
+      if (accessToken) {
+        const fromAddr = `${mailFromName} <${mailFromEmail}>`;
+        const rawMessage = [
+          `From: ${fromAddr}`,
+          `To: ${to}`,
+          `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
+          'MIME-Version: 1.0',
+          'Content-Type: text/html; charset=UTF-8',
+          'Content-Transfer-Encoding: 7bit',
+          '',
+          htmlContent
+        ].join('\r\n');
+
+        const base64UrlMessage = Buffer.from(rawMessage).toString('base64url');
+
+        const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ raw: base64UrlMessage }),
+          signal: AbortSignal.timeout(15000)
+        });
+
+        const result = await response.json();
+        if (result.id) {
+          console.log(`[Mailer:GmailAPI] Email dispatched to ${to} (Msg ID: ${result.id})`);
+          return { sent: true, simulated: false, provider: 'gmail-api', messageId: result.id };
+        }
+        console.warn('[Mailer:GmailAPI] Gmail API dispatch warning, response:', result);
+      }
+    } catch (gmailErr) {
+      console.warn('[Mailer:GmailAPI] Error dispatching via Gmail API:', gmailErr.message);
+    }
+    return null;
+  }
+
+  async function trySmtp() {
+    const transporter = getTransporter(mailCfg);
+    if (!transporter) return null;
+    try {
+      const smtpFallbackEmail = mailCfg.fromEmail || process.env.SMTP_FROM || `noreply@${mailCfg.smtpHost || 'muster.edu'}`;
+      const fromAddr = smtpFallbackEmail.includes('<') ? smtpFallbackEmail : `${mailFromName} <${smtpFallbackEmail}>`;
       const info = await transporter.sendMail({
         from: fromAddr,
         to,
@@ -305,6 +389,16 @@ async function sendGenericMail({
     }
   }
 
+  if (mailCfg.provider === 'smtp') {
+    const smtpRes = await trySmtp();
+    if (smtpRes) return smtpRes;
+  } else {
+    const gmailRes = await tryGmailApi();
+    if (gmailRes) return gmailRes;
+    const smtpRes = await trySmtp();
+    if (smtpRes) return smtpRes;
+  }
+
   // Simulated delivery when no email transport configured
   console.log(`[Mailer:Simulated] Email simulated to ${to}: ${subject}`);
   return { sent: true, simulated: true, provider: 'simulated' };
@@ -312,5 +406,7 @@ async function sendGenericMail({
 
 module.exports = {
   sendWelcomeCredentialsMail,
-  sendGenericMail
+  sendGenericMail,
+  getMailerConfig,
+  isMailEventEnabled
 };

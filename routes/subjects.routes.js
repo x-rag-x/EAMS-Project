@@ -1,11 +1,17 @@
 const express = require('express');
+const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
+const { registerParamChecks } = require('../middleware/paramChecks');
+registerParamChecks(router);
 const M = require('../models');
 const { authMiddleware, requirePage, scopeFilter, assertInScope } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const S = require('../validation/subjects.schema');
 const { isSudo } = require('../utils/access');
 const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
+const { getSetting } = require('../utils/settingsCache');
 function normalizeSubjectFields(body) {
   if (body.slotsMin !== undefined) {
     const v = Number(body.slotsMin);
@@ -52,6 +58,10 @@ function normalizeSubjectFields(body) {
   if (body.theoryComponentId !== undefined) {
     body.theoryComponentId = body.theoryComponentId || null;
   }
+  // The theory and lab teacher of a blend (PER-11, STF-1): a valid id or empty, and only for a blend
+  const asTeacherId = v => (/^[0-9a-f]{24}$/i.test(String(v || '')) ? String(v) : null);
+  if (body.theoryTeacherId !== undefined) body.theoryTeacherId = body.isBlend ? asTeacherId(body.theoryTeacherId) : null;
+  if (body.labTeacherId !== undefined) body.labTeacherId = body.isBlend ? asTeacherId(body.labTeacherId) : null;
 }
 
 const allowedSubjectFields = [
@@ -61,7 +71,8 @@ const allowedSubjectFields = [
   'isElective', 'isLab', 'remarks',
   'slotsMin', 'slotsTarget', 'slotsMax', 'blockLength',
   'isBlend', 'blendTheorySlots', 'blendLabSlots', 'category',
-  'component', 'labComponentId', 'theoryComponentId'
+  'component', 'labComponentId', 'theoryComponentId',
+  'theoryTeacherId', 'labTeacherId'
 ];
 
 async function syncBlendCounterparts(subj, reqBody = {}) {
@@ -91,6 +102,7 @@ async function syncBlendCounterparts(subj, reqBody = {}) {
           subjectCode: { $regex: new RegExp(`^${labSubjectCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
         });
         if (!existingLabCode) {
+          const labSlots = Math.max(3, Math.ceil((Number(subj.blendLabSlots) || 3) / 3) * 3);
           labDoc = await M.Subject.create({
             name: labName,
             courseCode: subj.courseCode,
@@ -105,13 +117,13 @@ async function syncBlendCounterparts(subj, reqBody = {}) {
             type: 'Lab',
             component: 'lab',
             credits: Number(reqBody.labCredits) || 1,
-            blockLength: Math.max(2, Number(reqBody.labBlockLength) || 2),
-            slotsMin: Math.max(1, Number(subj.blendLabSlots) || 2),
-            slotsTarget: Math.max(1, Number(subj.blendLabSlots) || 2),
-            slotsMax: Math.max(2, Number(subj.blendLabSlots) || 3),
+            blockLength: 3,
+            slotsMin: labSlots,
+            slotsTarget: labSlots,
+            slotsMax: labSlots,
             isBlend: true,
             blendTheorySlots: subj.blendTheorySlots || 0,
-            blendLabSlots: subj.blendLabSlots || 0,
+            blendLabSlots: labSlots,
             category: subj.category || 'easy',
             theoryComponentId: subj._id
           });
@@ -125,13 +137,19 @@ async function syncBlendCounterparts(subj, reqBody = {}) {
         if (String(subj.labComponentId) !== String(labDoc._id)) {
           await M.Subject.findByIdAndUpdate(subj._id, { labComponentId: labDoc._id, isBlend: true });
         }
-        if (String(labDoc.theoryComponentId) !== String(subj._id) || !labDoc.isBlend || labDoc.blendTheorySlots !== subj.blendTheorySlots || labDoc.blendLabSlots !== subj.blendLabSlots) {
+        const labSlots = Math.max(3, Math.ceil((Number(subj.blendLabSlots) || 3) / 3) * 3);
+        if (String(labDoc.theoryComponentId) !== String(subj._id) || !labDoc.isBlend || labDoc.blendTheorySlots !== subj.blendTheorySlots || labDoc.blendLabSlots !== labSlots) {
           await M.Subject.findByIdAndUpdate(labDoc._id, {
+            type: 'Lab',
+            component: 'lab',
+            blockLength: 3,
             theoryComponentId: subj._id,
             isBlend: true,
             blendTheorySlots: subj.blendTheorySlots || 0,
-            blendLabSlots: subj.blendLabSlots || 0,
-            ...(subj.blendLabSlots ? { slotsTarget: subj.blendLabSlots } : {})
+            blendLabSlots: labSlots,
+            slotsMin: labSlots,
+            slotsTarget: labSlots,
+            slotsMax: labSlots
           });
         }
       }
@@ -150,10 +168,12 @@ async function syncBlendCounterparts(subj, reqBody = {}) {
       }
       if (theoryDoc) {
         if (String(subj.theoryComponentId) !== String(theoryDoc._id)) {
-          await M.Subject.findByIdAndUpdate(subj._id, { theoryComponentId: theoryDoc._id, isBlend: true });
+          await M.Subject.findByIdAndUpdate(subj._id, { type: 'Lab', component: 'lab', theoryComponentId: theoryDoc._id, isBlend: true });
         }
         if (String(theoryDoc.labComponentId) !== String(subj._id) || !theoryDoc.isBlend) {
           await M.Subject.findByIdAndUpdate(theoryDoc._id, {
+            type: 'Theory',
+            component: 'both',
             labComponentId: subj._id,
             isBlend: true,
             blendTheorySlots: subj.blendTheorySlots || theoryDoc.blendTheorySlots,
@@ -276,7 +296,7 @@ function requireSubjectAccess(action = 'view') {
   };
 }
 
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const filter = {};
     if (req.query.deptId) filter.deptId = sanitizeToString(req.query.deptId);
@@ -288,11 +308,11 @@ router.get('/', authMiddleware, async (req, res) => {
       .lean();
     res.json(subjects);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.post('/', authMiddleware, requireSubjectAccess('create'), async (req, res) => {
+router.post('/', authMiddleware, requireSubjectAccess('create'), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
     if (req.scope && req.scope.type === 'department') {
       if (req.scope.deptId) {
@@ -338,16 +358,35 @@ router.post('/', authMiddleware, requireSubjectAccess('create'), async (req, res
       } catch (_) {}
     }
 
+    const modSettings = await getSetting('models').catch(() => null);
+    const blendEnabled = Boolean(modSettings && modSettings.modelBlendSubjects === true);
+
     const safeData = {};
     for (const f of allowedSubjectFields) {
       if (req.body[f] !== undefined) safeData[f] = req.body[f];
     }
+    if (!blendEnabled) {
+      safeData.isBlend = false;
+      safeData.blendTheorySlots = 0;
+      safeData.blendLabSlots = 0;
+      safeData.labComponentId = null;
+      safeData.theoryComponentId = null;
+      safeData.theoryTeacherId = null;
+      safeData.labTeacherId = null;
+    }
     normalizeSubjectFields(safeData);
-    const subj = await M.Subject.create(safeData);
+    let subj = await M.Subject.create(safeData);
     await countService.modifyCount('subjects', 1).catch(() => {});
-    try {
-      await syncBlendCounterparts(subj, req.body);
-    } catch (_) {}
+    if (blendEnabled) {
+      try {
+        await syncBlendCounterparts(subj, req.body);
+        subj = await M.Subject.findById(subj._id)
+          .populate('labComponentId', 'name courseCode code shortForm shortName subjectCode type credits slotsTarget blockLength isBlend')
+          .populate('theoryComponentId', 'name courseCode code shortForm shortName subjectCode type credits slotsTarget blockLength isBlend');
+      } catch (syncErr) {
+        console.warn('[syncBlendCounterparts POST]', syncErr.message);
+      }
+    }
     const logModule = req.access?.pages?.timetable && !req.access?.pages?.admin ? 'timetable' : 'admin';
     await logAction(
       req.user.trackId || req.user._id,
@@ -374,11 +413,11 @@ router.post('/', authMiddleware, requireSubjectAccess('create'), async (req, res
         error: `Subject Code "${req.body.subjectCode || 'entered'}" is already registered. Please choose another.`
       });
     }
-    res.status(400).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.put('/:id', authMiddleware, requireSubjectAccess('edit'), async (req, res) => {
+router.put('/:id', authMiddleware, requireSubjectAccess('edit'), validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
   try {
     const before = await M.Subject.findById(req.params.id).lean();
     if (!before) {
@@ -429,16 +468,34 @@ router.put('/:id', authMiddleware, requireSubjectAccess('edit'), async (req, res
         });
       }
     }
+    const modSettings = await getSetting('models').catch(() => null);
+    const blendEnabled = Boolean(modSettings && modSettings.modelBlendSubjects === true);
+
     const safeUpdate = {};
     for (const f of allowedSubjectFields) {
       if (req.body[f] !== undefined) safeUpdate[f] = req.body[f];
     }
+    if (!blendEnabled) {
+      delete safeUpdate.isBlend;
+      delete safeUpdate.blendTheorySlots;
+      delete safeUpdate.blendLabSlots;
+      delete safeUpdate.labComponentId;
+      delete safeUpdate.theoryComponentId;
+      delete safeUpdate.theoryTeacherId;
+      delete safeUpdate.labTeacherId;
+    }
     normalizeSubjectFields(safeUpdate);
-    const subj = await M.Subject.findByIdAndUpdate(req.params.id, safeUpdate, { returnDocument: 'after' }).lean();
-    if (subj) {
+    let subj = await M.Subject.findByIdAndUpdate(req.params.id, safeUpdate, { returnDocument: 'after' }).lean();
+    if (subj && blendEnabled) {
       try {
         await syncBlendCounterparts(subj, req.body);
-      } catch (_) {}
+        subj = await M.Subject.findById(subj._id)
+          .populate('labComponentId', 'name courseCode code shortForm shortName subjectCode type credits slotsTarget blockLength isBlend')
+          .populate('theoryComponentId', 'name courseCode code shortForm shortName subjectCode type credits slotsTarget blockLength isBlend')
+          .lean();
+      } catch (syncErr) {
+        console.warn('[syncBlendCounterparts PUT]', syncErr.message);
+      }
     }
     const logModule = req.access?.pages?.timetable && !req.access?.pages?.admin ? 'timetable' : 'admin';
     await logAction(
@@ -466,11 +523,11 @@ router.put('/:id', authMiddleware, requireSubjectAccess('edit'), async (req, res
         error: `Subject Code "${req.body.subjectCode || 'entered'}" is already registered. Please choose another.`
       });
     }
-    res.status(500).json({ error: err.message });
+    return next(err);
   }
-});
+}));
 
-router.delete('/:id', authMiddleware, requireSubjectAccess('delete'), async (req, res) => {
+router.delete('/:id', authMiddleware, requireSubjectAccess('delete'), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
   try {
     const subj = await M.Subject.findById(req.params.id).lean();
     if (subj) {
@@ -487,8 +544,10 @@ router.delete('/:id', authMiddleware, requireSubjectAccess('delete'), async (req
         collectionName: 'subjects', label: `Subject: ${subj.name} (${subj.code || ''})`,
         snapshot: subj, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
       });
-      await M.Subject.findByIdAndDelete(req.params.id);
-      await countService.modifyCount('subjects', -1).catch(() => {});
+      const deletedSubj = await M.Subject.findByIdAndDelete(req.params.id);
+      if (deletedSubj !== null) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('subjects', -1)).catch(() => {});
+      }
     }
     const logModule = req.access?.pages?.timetable && !req.access?.pages?.admin ? 'timetable' : 'admin';
     await logAction(
@@ -510,7 +569,7 @@ router.delete('/:id', authMiddleware, requireSubjectAccess('delete'), async (req
       }
     );
     res.json({ deleted: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
+  } catch (err) { return next(err); }
+}));
 
 module.exports = router;
