@@ -17,6 +17,9 @@ const { computeStudentAttendance } = require('../utils/attendanceCalculator');
 const { percentageOf } = require('../services/students/attendance');
 const { logAction } = require('../utils/logAction');
 const { todayInInstitutionTz, getStartOfInstitutionDaySync } = require('../utils/institutionTime');
+const { checkModuleGuard, checkExportPortalGuard } = require('../middleware/portalGuard');
+
+router.use(authMiddleware, checkExportPortalGuard, checkModuleGuard('modelExportSheet', 'Export Sheet'));
 
 
 // Helper to escape CSV fields and neutralize formula injection (CWE-1236)

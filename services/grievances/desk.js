@@ -29,8 +29,12 @@ class DeskError extends Error {
 }
 
 async function config() {
-  const settings = await getSettings(['grievances']);
-  return { cfg: settings.grievances || DEFAULTS, tz: await getInstitutionTimezone() };
+  const settings = await getSettings(['grievances', 'evidence']);
+  return {
+    cfg: settings.grievances || DEFAULTS,
+    evCfg: settings.evidence || { maxMB: 5, types: ['pdf', 'jpg', 'png'] },
+    tz: await getInstitutionTimezone()
+  };
 }
 
 /** Role colour key of the signed-in user: the highest role wins. */
@@ -115,14 +119,17 @@ function addMessage(req, ticket, extra) {
 const addEvent = (req, ticket, type, from, to) =>
   addMessage(req, ticket, { kind: 'event', event: { type, from: String(from || ''), to: String(to || '') } });
 
-/** Refuses anything that isn't a small, genuine PDF or image, before anything is stored. */
-function checkFiles(files = []) {
+/** Refuses anything that isn't an allowed small, genuine PDF or image, before anything is stored. */
+function checkFiles(files = [], evCfg = null) {
   if (files.length > MAX_FILES) throw new DeskError(400, 'TOO_MANY_FILES', `Attach at most ${MAX_FILES} files`);
+  const maxMB = Number(evCfg?.maxMB ?? 5);
+  const maxBytes = maxMB * 1024 * 1024;
+  const allowedTypes = Array.isArray(evCfg?.types) && evCfg.types.length ? evCfg.types : ['pdf', 'jpg', 'png'];
   return files.map(file => {
-    if (file.size > MAX_FILE_BYTES) throw new DeskError(413, 'FILE_TOO_LARGE', 'Each file must be 5 MB or smaller');
-    const checked = inspectUploadedFile(file, 'evidence', { allowedTypes: ['pdf', 'jpg', 'png'] });
+    if (file.size > maxBytes) throw new DeskError(413, 'FILE_TOO_LARGE', `Each file must be ${maxMB} MB or smaller`);
+    const checked = inspectUploadedFile(file, 'evidence', { allowedTypes });
     const safe = checked.ok && drive.validateEvidenceSecurity({ buffer: file.buffer, originalName: checked.safeDisplayName, mimeType: checked.mimeType });
-    if (!safe || !safe.valid) throw new DeskError(400, 'BAD_FILE', 'Only PDF, JPG and PNG files are accepted');
+    if (!safe || !safe.valid) throw new DeskError(400, 'BAD_FILE', `Only ${allowedTypes.map(t => String(t).toUpperCase()).join(', ')} files are accepted`);
     return { buffer: file.buffer, name: checked.safeDisplayName, storedName: checked.storedName, mime: checked.mimeType, size: file.size };
   });
 }

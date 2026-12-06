@@ -1026,17 +1026,6 @@ var _memStore = {};
   }
 
   function isTabAllowed(pageName) {
-    var settings = window._pubSettings || window._publicSettings || {};
-    var models = settings.models || {};
-    var features = settings.features || {};
-    var mLeave = typeof models.modelLeave !== 'undefined' ? models.modelLeave : features.leave;
-    var mStudentLeave = typeof models.modelStudentLeave !== 'undefined' ? models.modelStudentLeave : mLeave;
-    var mStaffLeave = typeof models.modelStaffLeave !== 'undefined' ? models.modelStaffLeave : mLeave;
-    var mGriev = typeof models.modelGrievances !== 'undefined' ? models.modelGrievances : features.grievances;
-
-    if (pageName === 'leaves' && (mLeave === false || mStudentLeave === false)) return false;
-    if (pageName === 'my-leaves' && (mLeave === false || mStaffLeave === false)) return false;
-    if (pageName === 'griev' && mGriev === false) return false;
     if (pageName === 'device-verify') {
       if (isTeacherPortalFeatureHidden('pageTrust')) return false;
       var dvBtn = document.getElementById('sn-device-verify');
@@ -3023,10 +3012,13 @@ var _memStore = {};
         + '</div>'
         : '';
 
+      const bcBadge = n.broadcastCategory
+        ? '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(n.broadcastCategory) + '" data-bc-emergency="' + (n.broadcastEmergency ? 'true' : 'false') + '">' + escapeHtml(n.broadcastEmergency ? 'EMERGENCY' : String(n.broadcastCategory).toUpperCase()) + '</span>'
+        : '';
       return '<div class="ndi ' + (n.read ? '' : 'unread') + '" ' + clickAction + ' style="cursor:pointer;" title="' + (!isRead ? 'Click to mark as read' : '') + '">'
         + '<div class="ndic" style="' + iconBg + '">' + iconCode + '</div>'
         + '<div style="flex:1;">'
-        + '<div style="font-size:13px;font-weight:700;color:var(--td);display:flex;align-items:center;">' + escapeHtml(n.from) + priorityBadge + statusBadge + '</div>'
+        + '<div style="font-size:13px;font-weight:700;color:var(--td);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' + escapeHtml(n.from) + bcBadge + priorityBadge + statusBadge + '</div>'
         + '<div style="font-size:12px;color:var(--tmu);margin-top:3px;line-height:1.4;">' + escapeHtml(n.message) + '</div>'
         + ttButtons
         + '<div style="font-size:11px;color:var(--tdi);margin-top:5px;">' + timeAgo(n.time || n.createdAt) + footerAction + '</div>'
@@ -9431,41 +9423,80 @@ window.addEventListener('load', function(){
       var mGriev = pub.models ? pub.models.modelGrievances : (pub.features ? pub.features.grievances : undefined);
       var mExport = pub.models ? pub.models.modelExportSheet : (pub.features ? pub.features.exportSheet : undefined);
 
-      document.querySelectorAll('[data-feature]').forEach(function(el) {
-        var feat = el.getAttribute('data-feature');
-        if (feat === 'leave' && mLeave === false) {
-          el.style.display = 'none';
-        } else if (feat === 'grievances' && mGriev === false) {
-          el.style.display = 'none';
-        } else if (feat === 'exportSheet' && mExport === false) {
-          el.style.display = 'none';
+      var stuLeaveDisabled = window.MusterFeatureLock
+        ? window.MusterFeatureLock.resolveDisabledLeaveSettings(pub, 'student')
+        : ((mLeave === false || mStudentLeave === false) ? [{ key: 'models.modelLeave', label: 'Master Leave / OD System' }] : []);
+      var staffLeaveDisabled = window.MusterFeatureLock
+        ? window.MusterFeatureLock.resolveDisabledLeaveSettings(pub, 'staff')
+        : ((mLeave === false || mStaffLeave === false) ? [{ key: 'models.modelLeave', label: 'Master Leave / OD System' }] : []);
+
+      // Keep tabs visible and show crisp LOCKED badges + turned-off banners inside panels
+      var myLeavesBtn = document.getElementById('sn-my-leaves');
+      var myLeavesPg = document.getElementById('pg-my-leaves');
+      var staffLocked = staffLeaveDisabled.length > 0;
+      if (window.MusterFeatureLock) {
+        window.MusterFeatureLock.setTabLocked(myLeavesBtn, staffLocked, staffLocked ? ('Locked: ' + staffLeaveDisabled.map(function(x){ return x.label; }).join(', ')) : '');
+        if (myLeavesPg) {
+          if (staffLocked) {
+            window.MusterFeatureLock.renderDisabledBanner(myLeavesPg, {
+              bannerId: 'tp-my-leaves-lock',
+              title: 'Staff Leave Portal is Locked',
+              message: 'Faculty leave submissions are disabled because the administrator turned off these setting(s):',
+              disabledSettings: staffLeaveDisabled
+            });
+          } else {
+            window.MusterFeatureLock.clearDisabledBanner(myLeavesPg, 'tp-my-leaves-lock');
+          }
+          window.MusterFeatureLock.lockFormControls(myLeavesPg, staffLocked);
         }
+      }
+
+      var grievBtn = document.getElementById('sn-griev');
+      var grievPg = document.getElementById('pg-griev');
+      var grievLocked = mGriev === false;
+      if (window.MusterFeatureLock) {
+        window.MusterFeatureLock.setTabLocked(grievBtn, grievLocked, grievLocked ? 'Grievances Desk is turned off in Settings (models.modelGrievances)' : '');
+        if (grievPg) {
+          if (grievLocked) {
+            window.MusterFeatureLock.renderDisabledBanner(grievPg, {
+              bannerId: 'tp-griev-lock',
+              title: 'Grievance Portal is Locked',
+              message: 'Filing and managing grievances is currently turned off in System Settings.',
+              disabledSettings: [{ key: 'models.modelGrievances', label: 'Grievances Desk (models.modelGrievances)' }]
+            });
+          } else {
+            window.MusterFeatureLock.clearDisabledBanner(grievPg, 'tp-griev-lock');
+          }
+          window.MusterFeatureLock.lockFormControls(grievPg, grievLocked);
+        }
+      }
+
+      var stuLocked = stuLeaveDisabled.length > 0;
+      var apprLeavesBtn = document.getElementById('appr-tab-leaves');
+      var apprOdBtn = document.getElementById('appr-tab-od');
+      if (window.MusterFeatureLock) {
+        var stuReason = stuLocked ? ('Locked: ' + stuLeaveDisabled.map(function(x){ return x.label; }).join(', ')) : '';
+        window.MusterFeatureLock.setTabLocked(apprLeavesBtn, stuLocked, stuReason);
+        window.MusterFeatureLock.setTabLocked(apprOdBtn, stuLocked, stuReason);
+        var apprPg = document.getElementById('pg-approvals');
+        if (apprPg) {
+          if (stuLocked) {
+            window.MusterFeatureLock.renderDisabledBanner(apprPg, {
+              bannerId: 'tp-appr-leave-lock',
+              title: 'Student Leave / OD Approvals are Locked',
+              message: 'Student Leave and OD queues are disabled because the administrator turned off these setting(s):',
+              disabledSettings: stuLeaveDisabled
+            });
+          } else {
+            window.MusterFeatureLock.clearDisabledBanner(apprPg, 'tp-appr-leave-lock');
+          }
+        }
+      }
+
+      document.querySelectorAll('[data-feature="exportSheet"]').forEach(function(b) {
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(b, mExport === false, 'Export Sheet switched off in Settings (models.modelExportSheet)');
+        b.disabled = mExport === false;
       });
-
-      var mStudentLeave = pub.models ? pub.models.modelStudentLeave : undefined;
-      var mStaffLeave = pub.models ? pub.models.modelStaffLeave : undefined;
-
-      if (mLeave === false || mStudentLeave === false) {
-        var el = document.getElementById('sn-leaves'); if (el) el.style.display = 'none';
-        var curTab = (window.MusterRoute.legacyParams()).get('tab') || (window.MusterRoute.legacyParams()).get('page');
-        if (curTab === 'leaves') nav('dash');
-      }
-      if (mLeave === false || mStaffLeave === false) {
-        var myL = document.getElementById('sn-my-leaves'); if (myL) myL.style.display = 'none';
-        var curTab = (window.MusterRoute.legacyParams()).get('tab') || (window.MusterRoute.legacyParams()).get('page');
-        if (curTab === 'my-leaves') nav('dash');
-      }
-      if (mGriev === false) {
-        var elG = document.getElementById('sn-griev'); if (elG) elG.style.display = 'none';
-        var curTabG = (window.MusterRoute.legacyParams()).get('tab') || (window.MusterRoute.legacyParams()).get('page');
-        if (curTabG === 'griev') nav('dash');
-      }
-      if (mExport === false) {
-        document.querySelectorAll('[data-feature="exportSheet"]').forEach(function(b){
-          b.style.display = 'none';
-        });
-        // Export buttons controlled cleanly via data-feature="exportSheet"
-      }
     }
     if (pub.attendance) {
       if (typeof updateAttendanceMethodETAs === 'function') updateAttendanceMethodETAs();
@@ -9510,12 +9541,11 @@ window.addEventListener('load', function(){
       var slReason = markingLocked ? 'Switched off: Marking locked' : 'Switched off by admin: Live Sessions';
       var slEnabled = !markingLocked && !(attMethods.scanLive === false || pub.attendance.liveSessions === false);
       setMethodBtnState('card-scan-live', 'reason-scan-live', slEnabled, slReason);
-      if (pub.attendance.remarkRequired || pub.attendance.requirePeriodRemark) {
-        var reqBadge = document.getElementById('att-topic-req');
-        if (reqBadge) reqBadge.style.display = 'inline-block';
-        var starTopic = document.getElementById('star-topic-req');
-        if (starTopic) starTopic.style.display = 'inline';
-      }
+      var reqRem = Boolean(pub.attendance.remarkRequired || pub.attendance.requirePeriodRemark);
+      var reqBadge = document.getElementById('att-topic-req');
+      if (reqBadge) reqBadge.style.display = reqRem ? 'inline-block' : 'none';
+      var starTopic = document.getElementById('star-topic-req');
+      if (starTopic) starTopic.style.display = reqRem ? 'inline' : 'none';
       if (pub.attendance.forceTimetableSlots) {
         var attPg = document.getElementById('pg-att');
         if (attPg && (attPg.classList.contains('active') || attPg.style.display === 'block')) {
@@ -9526,9 +9556,15 @@ window.addEventListener('load', function(){
   }
 
   // Load authenticated teacher portal policies
-  var portalToken = getToken();
-  if (portalToken) {
-    api('/api/settings/teacher-portal', { headers: (typeof authHeaders === 'function' ? authHeaders() : { 'Authorization': 'Bearer ' + portalToken }) })
+  function reloadTeacherPortalPolicy() {
+    var portalToken = getToken();
+    if (!portalToken) {
+      return api('/api/settings/public?_t=' + Date.now())
+        .then(function(r){ return r.json(); })
+        .then(function(pub){ applyPortalSettings(pub); })
+        .catch(function(e){ console.warn(e); });
+    }
+    return api('/api/settings/teacher-portal', { headers: (typeof authHeaders === 'function' ? authHeaders() : { 'Authorization': 'Bearer ' + portalToken }) })
       .then(function(r){
         if (r && r.status === 403 && r.code === 'PASSWORD_CHANGE_REQUIRED') {
           if (window.Guard && typeof window.Guard.redirectToPasswordChange === 'function' && window.Guard.redirectToPasswordChange(r)) {
@@ -9559,17 +9595,18 @@ window.addEventListener('load', function(){
         }
       })
       .catch(function(err){ console.warn('[Portal policy load error]:', err); });
+  }
 
+  var portalToken = getToken();
+  reloadTeacherPortalPolicy();
+  if (portalToken) {
     if (typeof HardOverduePrompt !== 'undefined' && typeof HardOverduePrompt.start === 'function') {
       HardOverduePrompt.start();
     }
-  } else {
-    // Unauthenticated fallback: basic public layout
-    api('/api/settings/public?_t=' + Date.now())
-      .then(function(r){ return r.json(); })
-      .then(function(pub){ applyPortalSettings(pub); })
-      .catch(function(e){ console.warn(e); });
   }
+  window.addEventListener('muster:settings-updated', function () {
+    reloadTeacherPortalPolicy();
+  });
 });
 
 // ─

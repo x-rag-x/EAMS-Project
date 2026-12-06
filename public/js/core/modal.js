@@ -583,6 +583,13 @@ function closeModalBg(id, force) { return closeModal(id, force); }
     document.addEventListener('DOMContentLoaded', bindGlobalListeners);
   }
 
+  global.MusterCoreModal = {
+    openModal: openModal,
+    openModal_: openModal_,
+    closeModal: closeModal,
+    openModalBg: openModalBg,
+    closeModalBg: closeModalBg
+  };
   global.openModal = openModal;
   global.openModal_ = openModal_;
   global.closeModal = closeModal;

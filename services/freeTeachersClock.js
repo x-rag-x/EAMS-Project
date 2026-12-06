@@ -18,6 +18,7 @@ const TTTime = require('../public/js/shared/ttTime.shared');
 const TTViews = require('../public/js/shared/ttViews.shared');
 const { computeTeacherLoad, getTeacherAllowedLoad } = require('./workload');
 const { getEffective } = require('./timetableEffective');
+const { getSetting } = require('../utils/settingsCache');
 
 const VALID_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -199,9 +200,7 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
         : getEffective({ env, date: dateStr }),
       deps.loadSaturdayMode
         ? deps.loadSaturdayMode()
-        : (M.Settings && canQueryOptionalModel(M.Settings, 'findOne', deps)
-            ? M.Settings.findOne({ key: 'timetable_saturday_mode' }).lean()
-            : Promise.resolve(null))
+        : getSetting('academic').then(acad => (acad && (acad.saturdaySubMode || acad.saturdayMode)) ? { value: acad.saturdaySubMode || acad.saturdayMode } : null)
     ]);
   } catch (err) {
     throw failClosedDb('Database error while loading free-teacher schedule data', err);

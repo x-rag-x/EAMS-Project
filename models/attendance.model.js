@@ -172,6 +172,8 @@ const QuickPassSessionSchema = new mongoose.Schema({
     extraPassSeconds: { type: Number, default: 0 },
     extraPassAt: { type: Date },
     isFinalSaved: { type: Boolean, default: false },
+    autoClosedByMaintenance: { type: Boolean, default: false },
+    maintenanceWindowTrackId: { type: String, default: '', maxlength: 64, trim: true },
 }, { timestamps: true });
 
 QuickPassSessionSchema.index({ classId: 1, active: 1 });
@@ -257,6 +259,8 @@ const ScanLiveSessionSchema = new mongoose.Schema({
     extraPassAt: { type: Date },
     extraPassEndsAt: { type: Date },
     isFinalSaved: { type: Boolean, default: false },
+    autoClosedByMaintenance: { type: Boolean, default: false },
+    maintenanceWindowTrackId: { type: String, default: '', maxlength: 64, trim: true },
 }, { timestamps: true });
 
 ScanLiveSessionSchema.index({ classId: 1, active: 1 });
@@ -335,6 +339,8 @@ const RepShareSessionSchema = new mongoose.Schema({
     sentBackAt: { type: Date },
     remindedAt: { type: Date },
     isFinalSaved: { type: Boolean, default: false },
+    autoClosedByMaintenance: { type: Boolean, default: false },
+    maintenanceWindowTrackId: { type: String, default: '', maxlength: 64, trim: true },
 }, { timestamps: true });
 
 RepShareSessionSchema.index({ classId: 1, status: 1 });

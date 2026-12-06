@@ -1,109 +1,102 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Muster – System Maintenance</title>
-<link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
-<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
-<script src="/js/shared/route.shared.js"></script>
-<script src="/js/core/escape.js"></script>
-<script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
-<link rel="stylesheet" href="/css/maintenance.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Muster – Maintenance</title>
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/maintenance.css">
 </head>
-<body>
-
-
-<div class="gears-wrap">
-  <div class="gear gear-1"><re-icon icon="settings"></re-icon></div>
-  <div class="gear gear-2"><re-icon icon="settings"></re-icon></div>
-  <div class="gear gear-3"><re-icon icon="settings"></re-icon></div>
-</div>
-<div class="orb orb-1"></div>
-<div class="orb orb-2"></div>
-<div class="orb orb-3"></div>
-
-<div class="card">
-  <div class="icon-ring"><re-icon icon="sledgehammer"></re-icon></div>
-
-  <span class="brand" id="maint-brand">Muster</span>
-  <h1>System Maintenance</h1>
-  <p class="subtitle" id="maint-subtitle">We're making improvements to serve you better.<br>Please check back soon.</p>
-
+<body class="ms-body">
   
-  <div class="status-row">
-    <span class="status-pill"><span class="dot"></span><span id="pill-status">Maintenance Active</span></span>
-    <span class="status-pill role-pill" id="pill-role-wrap" style="display:none;"><span class="dot"></span><span id="pill-role"></span></span>
-    <span class="status-pill time-pill" id="pill-time-wrap" style="display:none;"><span class="dot"></span><span id="pill-time"></span></span>
-  </div>
+  <div class="ms-stage" id="ms-stage" data-state="active">
+    <div class="ms-pane-left" aria-hidden="false">
+      <svg class="ms-gears" viewBox="0 0 320 260" aria-hidden="true">
+        
+        <g transform="translate(88, 78)" fill="#7A902E">
+          <g>
+            <rect x="-10" y="-56" width="20" height="112" rx="10"/>
+            <rect x="-10" y="-56" width="20" height="112" rx="10" transform="rotate(30)"/>
+            <rect x="-10" y="-56" width="20" height="112" rx="10" transform="rotate(60)"/>
+            <rect x="-10" y="-56" width="20" height="112" rx="10" transform="rotate(90)"/>
+            <rect x="-10" y="-56" width="20" height="112" rx="10" transform="rotate(120)"/>
+            <rect x="-10" y="-56" width="20" height="112" rx="10" transform="rotate(150)"/>
+          </g>
+          <circle cx="0" cy="0" r="43"/>
+          <circle cx="0" cy="0" r="22" fill="#1C5D22"/>
+        </g>
+        
+        <g transform="translate(212, 184)" fill="#2B6E2F">
+          <g>
+            <rect x="-16" y="-94" width="32" height="188" rx="16"/>
+            <rect x="-16" y="-94" width="32" height="188" rx="16" transform="rotate(30)"/>
+            <rect x="-16" y="-94" width="32" height="188" rx="16" transform="rotate(60)"/>
+            <rect x="-16" y="-94" width="32" height="188" rx="16" transform="rotate(90)"/>
+            <rect x="-16" y="-94" width="32" height="188" rx="16" transform="rotate(120)"/>
+            <rect x="-16" y="-94" width="32" height="188" rx="16" transform="rotate(150)"/>
+          </g>
+          <circle cx="0" cy="0" r="73"/>
+          <circle cx="0" cy="0" r="38" fill="#1C5D22"/>
+        </g>
+      </svg>
 
-  
-  <div class="info-box" id="info-box">
-    <div class="info-row">
-      <span class="info-ic"><re-icon icon="history"></re-icon></span>
-      <div class="info-body">
-        <div class="info-label">Started At</div>
-        <div class="info-val" id="info-started">—</div>
+      <div class="ms-left-inner">
+        <div class="ms-brand">
+          <svg class="ms-logo" width="38" height="26" viewBox="0 0 38 26" aria-hidden="true">
+            <path d="M2 3.5 C7 1.5, 13.5 2, 19 5.5 L19 23.5 C13.5 20.5, 7 20, 2 22 Z" fill="#FFFFFF"/>
+            <path d="M36 3.5 C31 1.5, 24.5 2, 19 5.5 L19 23.5 C24.5 20.5, 31 20, 36 22 Z" fill="#9DD59A"/>
+            <polyline points="23.5,12.5 26.5,15.5 32,9.5" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="ms-wordmark" id="ms-brand-name">Muster</span>
+        </div>
+
+        <div class="ms-hero-copy">
+          <span class="ms-pill" id="ms-pill">
+            <span class="ms-pill-dot" aria-hidden="true"></span>
+            <span id="ms-pill-text">Scheduled maintenance</span>
+          </span>
+          <h1 class="ms-h1" id="ms-title">We’ll be right<br>back.</h1>
+          <p class="ms-sub" id="ms-subtitle">System is under scheduled maintenance. Please try again later.</p>
+        </div>
       </div>
     </div>
-    <div class="info-row" id="end-row" style="display:none;">
-      <span class="info-ic"><re-icon icon="flag"></re-icon></span>
-      <div class="info-body">
-        <div class="info-label">Expected End</div>
-        <div class="info-val" id="info-end">—</div>
+
+    <div class="ms-pane-right">
+      <div class="ms-right-inner">
+        <section class="ms-card" aria-live="polite">
+          <div class="ms-eyebrow" id="ms-eyebrow">EXPECTED BACK IN</div>
+          <div class="ms-metric" id="ms-metric">00:00:00</div>
+          <div class="ms-metric-sub" id="ms-metric-sub">checking status…</div>
+
+          <div class="ms-middle" id="ms-middle"></div>
+
+          <div class="ms-divider"></div>
+
+          <div class="ms-footer">
+            <div class="ms-poll-info">
+              <span class="ms-poll-dot" aria-hidden="true"></span>
+              <span class="ms-poll-text">Checking again in <span class="ms-mono-inline">1 min</span>. You’ll go to the sign-in page automatically.</span>
+            </div>
+            <button type="button" class="ms-check-btn" id="ms-check-btn">
+              <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              <span>Check now</span>
+            </button>
+          </div>
+        </section>
+
+        <ul class="ms-reassure" id="ms-reassure"></ul>
       </div>
     </div>
-    <div class="info-row" id="affected-row" style="display:none;">
-      <span class="info-ic"><re-icon icon="users"></re-icon></span>
-      <div class="info-body">
-        <div class="info-label">Affected Users</div>
-        <div class="info-val" id="info-affected">—</div>
-      </div>
-    </div>
+
+    
+    <svg class="ms-arch-overlay" viewBox="0 0 1440 900" preserveAspectRatio="none" aria-hidden="true">
+      <polygon points="0,0 1440,0 1440,60 725,275 715,275 0,60" fill="#0F3814"/>
+      <rect x="713" y="274" width="14" height="626" fill="#0F3814"/>
+    </svg>
   </div>
 
-  
-  <div class="countdown-wrap" id="countdown-wrap" style="display:none;">
-    <div class="countdown-label"><re-icon icon="hourglass"></re-icon> Estimated time remaining</div>
-    <div class="countdown-row">
-      <div class="countdown-unit">
-        <span class="countdown-num" id="cd-h">00</span>
-        <div class="countdown-unit-label">Hours</div>
-      </div>
-      <span class="countdown-sep">:</span>
-      <div class="countdown-unit">
-        <span class="countdown-num" id="cd-m">00</span>
-        <div class="countdown-unit-label">Minutes</div>
-      </div>
-      <span class="countdown-sep">:</span>
-      <div class="countdown-unit">
-        <span class="countdown-num" id="cd-s">00</span>
-        <div class="countdown-unit-label">Seconds</div>
-      </div>
-    </div>
-  </div>
-
-  
-  <div class="progress-wrap" id="progress-wrap" style="display:none;">
-    <div class="progress-label">
-      <span>Progress</span>
-      <span id="progress-pct">—</span>
-    </div>
-    <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
-  </div>
-
-  
-  <div class="msg-box" id="msg-box">
-    <re-icon icon="message-square"></re-icon> &nbsp;<span id="maint-message">System is currently under scheduled maintenance. We apologize for the inconvenience.</span>
-  </div>
-
-  <a href="/signin" class="back-btn"><re-icon icon="arrow-left"></re-icon> Back to Login</a>
-
-  <p class="auto-refresh">Auto-refreshes every <b id="refresh-secs">30</b>s &nbsp;·&nbsp; <span id="next-refresh">checking...</span></p>
-  <p class="contact-note">For urgent matters, contact your system administrator.</p>
-</div>
-
-<script src="/js/pages/maintenance.page.js"></script>
+  <script src="/js/core/escape.js"></script>
+  <script src="/js/pages/maintenance.page.js"></script>
 </body>
 </html>

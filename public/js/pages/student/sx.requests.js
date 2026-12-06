@@ -166,12 +166,58 @@
     SX.delegate(root, actions);
   }
 
+  function applyRequestPolicyAndLock() {
+    if (!root) return;
+    var pub = window._pubSettings || {};
+    var portal = window._portalSettings || {};
+    var mods = pub.models || portal.models || {};
+    var disabledSettings = [];
+    if (window.MusterFeatureLock) {
+      disabledSettings = window.MusterFeatureLock.resolveDisabledLeaveSettings(Object.keys(mods).length ? { models: mods, disabledReasons: pub.disabledReasons || portal.disabledReasons } : null, 'student');
+    } else if (mods.modelLeave === false || mods.modelStudentLeave === false || (portal.features && portal.features.leave === false)) {
+      if (mods.modelLeave === false) disabledSettings.push({ key: 'models.modelLeave', label: 'Master Leave / OD System' });
+      if (mods.modelStudentLeave === false) disabledSettings.push({ key: 'models.modelStudentLeave', label: 'Student Leave / OD Portal' });
+    }
+    var isLocked = disabledSettings.length > 0;
+    if (window.MusterFeatureLock) {
+      if (isLocked) {
+        window.MusterFeatureLock.renderDisabledBanner(root, {
+          bannerId: 'sx-requests-lock',
+          title: 'Leave & OD Portal is Locked',
+          message: 'New Leave and On-Duty (OD) submissions are currently unavailable because the administrator turned off these setting(s):',
+          disabledSettings: disabledSettings
+        });
+      } else {
+        window.MusterFeatureLock.clearDisabledBanner(root, 'sx-requests-lock');
+      }
+      window.MusterFeatureLock.lockFormControls(root, isLocked);
+    }
+
+    // Apply live date / file limits from student-portal settings
+    var backdateDays = portal.leave && portal.leave.backdateDays !== undefined ? Number(portal.leave.backdateDays) : 3;
+    if (Number.isFinite(backdateDays) && backdateDays >= 0) {
+      var minD = new Date();
+      minD.setDate(minD.getDate() - backdateDays);
+      var minStr = new Date(minD.getTime() - minD.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      if ($('sx-l-from')) $('sx-l-from').min = minStr;
+      if ($('sx-l-to')) $('sx-l-to').min = minStr;
+    }
+    if (portal.evidence && $('sx-l-file-hint') && !leaveFile) {
+      var maxMB = Number(portal.evidence.maxMB || 5);
+      var types = (portal.evidence.types || ['pdf', 'jpg', 'png']).join(', ').toUpperCase();
+      $('sx-l-file-hint').textContent = 'Visible only to your class advisor · ' + types + ', up to ' + maxMB + ' MB';
+    }
+  }
+
   var leaveFile = null;
   function fileChosen(f) {
     leaveFile = null; showErr('sx-l-err', '');
     var name = $('sx-l-file-name'), hint = $('sx-l-file-hint');
-    if (!f) { name.textContent = 'Upload certificate'; hint.textContent = 'Visible only to your class advisor · PDF or image, up to 5 MB'; return; }
-    if (f.size > 5 * 1024 * 1024) { $('sx-l-file').value = ''; name.textContent = 'Upload certificate'; showErr('sx-l-err', 'The file must be 5 MB or smaller.'); return; }
+    var eviCfg = (window._portalSettings && window._portalSettings.evidence) || {};
+    var maxMB = Number(eviCfg.maxMB || 5);
+    var types = (eviCfg.types || ['pdf', 'jpg', 'png']).join(', ').toUpperCase();
+    if (!f) { name.textContent = 'Upload certificate'; hint.textContent = 'Visible only to your class advisor · ' + types + ', up to ' + maxMB + ' MB'; return; }
+    if (f.size > maxMB * 1024 * 1024) { $('sx-l-file').value = ''; name.textContent = 'Upload certificate'; showErr('sx-l-err', 'The file must be ' + maxMB + ' MB or smaller.'); return; }
     leaveFile = f; name.textContent = f.name; hint.textContent = Math.max(1, Math.round(f.size / 1024)) + ' KB · click to choose another';
   }
 
@@ -565,11 +611,18 @@
     setTimeout(function () { el.classList.remove('sx-flash'); O.flash = ''; }, 2600);
   }
 
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('muster:settings-updated', function () {
+      if (root) applyRequestPolicyAndLock();
+    });
+  }
+
   SX.requests = {
     show: function (which, focusId) {
       loadSubOptions();
       root = $('sx-requests-root');
       if (!built) build();
+      applyRequestPolicyAndLock();
       focusReq = focusId || '';
       var kind = /^TR-OD/i.test(focusReq) ? 'od' : /^TR-LEAVE/i.test(focusReq) ? 'leave' : which;
       setTab(kind);

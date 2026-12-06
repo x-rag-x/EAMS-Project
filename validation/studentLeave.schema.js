@@ -42,7 +42,7 @@ module.exports = {
       category: optText(64, 'category'),
       fromDate: f.dateYmd,
       toDate: f.dateYmd,
-      coverage: z.enum(['full', 'half', 'periods', 'Full Day', 'Period Wise', '']).optional(),
+      coverage: z.enum(['full', 'half', 'periods', 'full_day', 'fn', 'an', 'Full Day', 'Half Day', 'Period Wise', '']).optional(),
       periods: z.array(f.period).max(12).optional(),
       reason: f.reason,
       certificateLink: urlOrEmpty.optional(),
@@ -84,7 +84,7 @@ module.exports = {
       category: optText(64, 'category'),
       fromDate: f.dateYmd,
       toDate: f.dateYmd,
-      coverage: optText(32, 'coverage').optional(),
+      coverage: z.enum(['full', 'half', 'periods', 'full_day', 'fn', 'an', 'Full Day', 'Half Day', 'Period Wise', '']).optional(),
       periods: z.array(f.period).max(12).optional(),
       reason: f.reason
     }).strict()

@@ -96,11 +96,18 @@ module.exports = {
       message: noControl(2000, 'message', { allowNewlines: true }),
       category: f.enumOf(M.BroadcastHistory, 'category').optional(),
       level: f.enumOf(M.BroadcastHistory, 'level').optional(),
+      emergency: z.boolean().optional(),
+      statusTier: f.enumOf(M.BroadcastHistory, 'statusTier').optional(),
+      endsAt: z.union([z.string().trim().max(64), z.null()]).optional(),
       targetRoles: z.array(z.enum(['all', 'student', 'teacher', 'admin', 'hod', 'principal'])).min(1).max(10).optional(),
       isForcedAll: z.boolean().optional(),
-      popupDurationSec: z.coerce.number().int().min(3).max(120).optional()
+      popupDurationSec: z.coerce.number().int().min(3).max(120).optional(),
+      showBanner: z.boolean().optional(),
+      sendInbox: z.boolean().optional(),
+      sendBoards: z.boolean().optional()
     }).strict()
   },
-  'GET /broadcast/history': { query: z.object({ _t: optCacheBuster }).strict() },
-  'POST /broadcast/clear': {}
+  'GET /broadcast/history': { query: z.object({ category: z.string().trim().max(32).optional(), _t: optCacheBuster }).strict() },
+  'GET /broadcast/circulars': { query: z.object({ _t: optCacheBuster }).strict() },
+  'POST /broadcast/clear': { body: z.object({ id: f.objectId.optional() }).strict().optional() }
 };

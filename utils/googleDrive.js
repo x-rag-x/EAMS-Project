@@ -509,12 +509,22 @@ async function uploadODEvidence({ buffer, originalName, mimeType, dept, classNam
     studentTrackId || 'STUDENT'
   ];
 
-  let driveResult = null;
+  let driveCfg = {};
   try {
-    const folderId = await ensureDriveFolderPath(pathSegments);
-    driveResult = await uploadBufferToDrive(buffer, targetFileName, sec.cleanMime || mimeType, folderId);
-  } catch (dErr) {
-    console.warn('[GoogleDrive] Drive upload failed, trying fallback:', dErr.message);
+    const { getSettings } = require('./settingsCache');
+    const s = await getSettings(['driveSync']);
+    driveCfg = (s && s.driveSync) || {};
+  } catch (_) {}
+
+  const evidenceRootId = String(driveCfg.evidenceFolderId || '').trim() || null;
+  let driveResult = null;
+  if (driveCfg.enabled !== false) {
+    try {
+      const folderId = await ensureDriveFolderPath(evidenceRootId ? pathSegments.slice(2) : pathSegments, evidenceRootId);
+      driveResult = await uploadBufferToDrive(buffer, targetFileName, sec.cleanMime || mimeType, folderId);
+    } catch (dErr) {
+      console.warn('[GoogleDrive] Drive upload failed, trying fallback:', dErr.message);
+    }
   }
 
   // Local fallback storage if drive is offline / unconfigured

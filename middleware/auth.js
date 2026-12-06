@@ -2,9 +2,11 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const cfg = require('../config');
 const M = require('../models');
-const { getSettings } = require('../utils/settingsCache');
+const { getSettings, getSetting } = require('../utils/settingsCache');
 const { normalizeIp } = require('../utils/logAction');
 const maintenanceWindowService = require('../services/maintenanceWindow.service');
+const systemMaintenanceService = require('../services/systemMaintenance.service');
+const { enforceSystemMaintenanceGate } = require('./maintenance');
 const { writeRateLimiter } = require('./rateLimiter');
 const { createPwChangeToken } = require('../utils/passwordService');
 
@@ -72,7 +74,12 @@ function computeSessionPolicy(session, { role, isSudo: isSudoFlag = false, secSe
   let studentDays = Number(secSettings.studentDeviceSessionLifetimeDays);
   if (!Number.isFinite(studentDays) || studentDays <= 0) studentDays = 15;
 
-  let configuredHours = Number(secSettings.maxSessionLifetimeHours);
+  let configuredHours = isSudoFlag
+    ? Number(secSettings.sudoMaxSessionLifetimeHours)
+    : Number(secSettings.maxSessionLifetimeHours);
+  if (!Number.isFinite(configuredHours) || configuredHours <= 0) {
+    configuredHours = Number(secSettings.maxSessionLifetimeHours);
+  }
   if (!Number.isFinite(configuredHours) || configuredHours <= 0) configuredHours = 24;
 
   const maxSessionHours = isStudentDevice ? (studentDays * 24) : configuredHours;
@@ -651,49 +658,53 @@ async function authMiddleware(req, res, next) {
     }
 
     // Check system maintenance and portal access permissions
-    if (!isLogout && !access.exempt?.maintenance) {
+    if (!isLogout) {
       const settings = await getSettings(['pages', 'maintenance']);
       const pages = settings.pages || {};
       const maint = settings.maintenance || {};
-
-      // Verify maintenance mode status (Sudo Admin + Super Admin are exempt)
-      if (maint.active) {
-        const affected = maint.affectedRoles?.length ? maint.affectedRoles : ['teacher', 'student'];
-        if (affected.includes(decoded.role) && !access.exempt?.maintenance) {
-          return res.status(503).json({
-            error: maint.message || 'System is under maintenance.',
-            maintenance: true,
-            message: maint.message || 'System under maintenance.',
-            affectedRoles: affected,
-            endTime: maint.endTime || null,
-            startedAt: maint.startedAt || null,
-          });
-        }
+      const rtMaint = await systemMaintenanceService.getMaintenanceRuntimeState().catch(() => null);
+      const isSpecialMaint = systemMaintenanceService.isUserSpecialAccess(req.user, access, rtMaint);
+      if (isSpecialMaint) {
+        if (!access.flags) access.flags = {};
+        if (!access.exempt) access.exempt = {};
+        access.flags.isSpecialMaintenance = Boolean(!access.flags.isSudo);
+        access.exempt.maintenance = true;
       }
 
-      // Verify student portal access permissions
-      if (decoded.role === 'student') {
-        const pageStudents = pages.pageStudents !== undefined ? pages.pageStudents : 'enabled';
-        if (pageStudents === 'disabled' || pageStudents === 'hidden' || pageStudents === false) {
-          return res.status(403).json({
-            error: 'Students Login are paused temporary.',
-            code: 'STUDENTS_LOGIN_PAUSED',
-            portalDisabled: true,
-            portal: 'student'
-          });
-        }
-      }
+      const maintBlocked = await enforceSystemMaintenanceGate({
+        req,
+        res,
+        user: req.user,
+        access,
+        maint
+      });
+      if (maintBlocked) return;
 
-      // Verify teacher portal access permissions: anyone holding admin grants is exempt
-      const hasAdminGrants = access.isAdmin || access.flags?.isSudo || access.flags?.isSuper || access.flags?.isSub;
-      if (decoded.role === 'teacher' && !hasAdminGrants) {
-        const pageTeachers = pages.pageTeachers !== undefined ? pages.pageTeachers : 'enabled';
-        if (pageTeachers === 'disabled' || pageTeachers === 'hidden' || pageTeachers === false) {
-          return res.status(403).json({
-            error: 'Teacher Portal is currently disabled by administrator.',
-            portalDisabled: true,
-            portal: 'teacher'
-          });
+      if (!access.exempt?.maintenance) {
+        // Verify student portal access permissions
+        if (decoded.role === 'student') {
+          const pageStudents = pages.pageStudents !== undefined ? pages.pageStudents : 'enabled';
+          if (pageStudents === 'disabled' || pageStudents === 'hidden' || pageStudents === false) {
+            return res.status(403).json({
+              error: 'Students Login are paused temporary.',
+              code: 'STUDENTS_LOGIN_PAUSED',
+              portalDisabled: true,
+              portal: 'student'
+            });
+          }
+        }
+
+        // Verify teacher portal access permissions: anyone holding admin grants is exempt
+        const hasAdminGrants = access.isAdmin || access.flags?.isSudo || access.flags?.isSuper || access.flags?.isSub;
+        if (decoded.role === 'teacher' && !hasAdminGrants) {
+          const pageTeachers = pages.pageTeachers !== undefined ? pages.pageTeachers : 'enabled';
+          if (pageTeachers === 'disabled' || pageTeachers === 'hidden' || pageTeachers === false) {
+            return res.status(403).json({
+              error: 'Teacher Portal is currently disabled by administrator.',
+              portalDisabled: true,
+              portal: 'teacher'
+            });
+          }
         }
       }
     }
@@ -729,8 +740,8 @@ async function logsAdminOnly(req, res, next) {
   if (isSudo(req) || isSudoAdmin(req.user)) return next();
 
   if (isAdminUser(req.user)) {
-    const secSettings = await M.Settings.findOne({ key: 'security' }).lean();
-    if (secSettings?.value?.allowSubAdminLogs === true) {
+    const secSettings = await getSetting('security');
+    if (secSettings?.allowSubAdminLogs === true) {
       return next();
     }
   }

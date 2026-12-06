@@ -46,6 +46,7 @@ async function evaluateDeviceTrust(params) {
   // Fetch system settings
   const settingsMap = await getSettings(['trust', 'device', 'college_ips']);
   const trustSettings = settingsMap?.trust || {};
+  const trustEnabled = trustSettings.enabled !== false;
   const weights = trustSettings.deviceWeights || DEFAULT_WEIGHTS;
   const allowedCampusIps = settingsMap?.college_ips || [];
   const deviceSettings = settingsMap?.device || {};
@@ -54,8 +55,9 @@ async function evaluateDeviceTrust(params) {
   // Check Student Trust Score & Lock Gate
   const trustObj = student?.trust || {};
   const trustScore = typeof trustObj.score === 'number' ? trustObj.score : 100;
-  const isLocked = !!(trustObj.lockedUntil && new Date(trustObj.lockedUntil) > new Date());
-  const trustOk = !isLocked && trustScore >= 40;
+  const verifyFloor = Number(trustSettings.bands?.verify ?? 40);
+  const isLocked = trustEnabled && !!(trustObj.lockedUntil && new Date(trustObj.lockedUntil) > new Date());
+  const trustOk = !trustEnabled || (!isLocked && trustScore >= verifyFloor);
 
   if (!trustOk) {
     return {
@@ -63,7 +65,7 @@ async function evaluateDeviceTrust(params) {
       code: 'TRUST_LOCKED_OR_LOW',
       error: isLocked
         ? `Self-attendance is locked until ${new Date(trustObj.lockedUntil).toLocaleDateString()}. Please meet your department admin.`
-        : `Self-attendance is disabled because your trust score (${trustScore}) is below 40. Please meet your department admin.`,
+        : `Self-attendance is disabled because your trust score (${trustScore}) is below ${verifyFloor}. Please meet your department admin.`,
       trustScore,
       isLocked,
       trustOk: false

@@ -1768,11 +1768,14 @@ function renderNotificationsMain() {
       + '</div>'
       : '';
 
+    var bcChip = n.broadcastCategory
+      ? '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(n.broadcastCategory) + '" data-bc-emergency="' + (n.broadcastEmergency ? 'true' : 'false') + '">' + escapeHtml(n.broadcastEmergency ? 'EMERGENCY' : String(n.broadcastCategory).toUpperCase()) + '</span>'
+      : '';
     return '<div class="notif-item ' + highlight + '" onclick="markNotificationRead(\'' + n._id + '\')" title="' + (!isRead ? 'Click to mark as read' : '') + '">'
       + '<div class="notif-icon-row">'
       + '<div class="notif-ic ' + (n.type === 'error' ? 'error' : 'request') + '">' + icon + '</div>'
       + '<div class="notif-from">' + escapeHtml(n.from) + '</div>'
-      + statusBadge + unreadDot
+      + bcChip + statusBadge + unreadDot
       + '</div>'
       + '<div class="notif-msg">' + escapeHtml(n.message) + '</div>'
       + '<div class="notif-time">' + timeAgo(n.time || n.createdAt) + '</div>'
@@ -12476,9 +12479,13 @@ function openModal_(id) {
   }
   var el = document.getElementById(id);
   if (el) {
-    el.style.display = 'flex';
+    if (window.MusterCoreModal && typeof window.MusterCoreModal.openModal === 'function') {
+      window.MusterCoreModal.openModal(el);
+    } else {
+      el.style.display = 'flex';
+      if (window.MusterRouter && el.id) window.MusterRouter.popupOpened(el.id);
+    }
     el.classList.add('open');
-    if (window.MusterRouter && el.id) window.MusterRouter.popupOpened(el.id);
     if (typeof SearchableDropdown !== 'undefined') {
       if (id === 'm-add-class-quick') {
         SearchableDropdown.sync('nc-room');
@@ -12558,10 +12565,14 @@ function closeModalBg(id) {
   var modalId = typeof id === 'string' ? id : (id && id.id ? id.id : '');
   var el = typeof id === 'string' ? document.getElementById(id) : id;
   if (el) {
-    el.classList.remove('open');
-    el.style.display = 'none';
-    var closedId = el.id || modalId;
-    if (window.MusterRouter && closedId) window.MusterRouter.popupClosed(closedId);
+    if (window.MusterCoreModal && typeof window.MusterCoreModal.closeModalBg === 'function') {
+      window.MusterCoreModal.closeModalBg(el);
+    } else {
+      el.classList.remove('open');
+      el.style.display = 'none';
+      var closedId = el.id || modalId;
+      if (window.MusterRouter && closedId) window.MusterRouter.popupClosed(closedId);
+    }
   }
   if (modalId === 'm-cls-detail') {
     window._classModalReturnDeptId = null;
@@ -13285,12 +13296,11 @@ function confirmClearStorage() {
 })();
 
 // Delegate openModal to core/modal.js when available so focus trap, ARIA, and scroll lock work
-var _coreAdminOpenModal = typeof window.openModal === 'function' ? window.openModal : null;
 function openModal(id) {
   var el = document.getElementById(id) || document.getElementById('m-' + id);
   if (!el) return;
-  if (_coreAdminOpenModal && _coreAdminOpenModal !== openModal) {
-    _coreAdminOpenModal(el);
+  if (window.MusterCoreModal && typeof window.MusterCoreModal.openModal === 'function') {
+    window.MusterCoreModal.openModal(el);
   } else {
     el.style.display = 'flex';
     el.classList.add('open');
@@ -13363,57 +13373,72 @@ window.addEventListener('load', function () {
     });
   }
 
+  function applyAdminSettings(pub) {
+    if (!pub) return;
+    window._pubSettings = pub;
+    if (window.Guard && typeof window.Guard.applyHiddenPagePolicies === 'function') {
+      window.Guard.applyHiddenPagePolicies(pub);
+    }
+    updateRoomReqVisibility();
+    updateBlendFeatureVisibility();
+    if (typeof structureContext === 'object' && structureContext && structureContext.deptId) {
+      renderClassSubjectView(structureContext.deptId);
+    }
+    if (typeof window.updateExecutiveRolesTabVisibility === 'function') {
+      window.updateExecutiveRolesTabVisibility();
+    }
+    var trustSbItem = document.querySelector('.sb-item[data-page="trust"]');
+    if (trustSbItem && pub.pages) {
+      var pTrust = String(pub.pages.pageTrust || 'enabled').toLowerCase();
+      if (pTrust === 'hidden' || pub.pages.pageTrust === false) {
+        trustSbItem.hidden = true;
+        trustSbItem.style.display = 'none';
+        if (window._currentPage === 'trust') nav('dash');
+      } else if (pTrust === 'disabled') {
+        trustSbItem.hidden = false;
+        trustSbItem.style.display = '';
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(trustSbItem, true, 'Trust & Devices Management is disabled in Control Center');
+      } else {
+        trustSbItem.hidden = false;
+        trustSbItem.style.display = '';
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(trustSbItem, false);
+      }
+    }
+    if (pub.institution) {
+      var shortN = pub.institution.institutionShort || 'SIET';
+      document.title = 'Muster – Admin Dashboard | ' + shortN;
+      var instEl = document.querySelector('.msb-menu-inst');
+      if (instEl && pub.institution.institutionName) {
+        instEl.textContent = shortN;
+      }
+    }
+    if (pub.models) {
+      var exportOff = pub.models.modelExportSheet === false;
+      document.querySelectorAll('.btn-export').forEach(function (b) {
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(b, exportOff, 'Export Sheet switched off in Settings (models.modelExportSheet)');
+        b.disabled = exportOff;
+      });
+      var addOff = pub.models.modelAddStudent === false;
+      var addStuBtn = document.getElementById('btn-add-student');
+      if (addStuBtn) {
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(addStuBtn, addOff, 'Add Student switched off in Settings (models.modelAddStudent)');
+        addStuBtn.disabled = addOff;
+      }
+      document.querySelectorAll('[onclick*="m-add-student"]').forEach(function (b) {
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(b, addOff, 'Add Student switched off in Settings (models.modelAddStudent)');
+        b.disabled = addOff;
+      });
+    }
+  }
+
   fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
     .then(function (r) { return r.json(); })
-    .then(function (pub) {
-      window._pubSettings = pub;
-      if (window.Guard && typeof window.Guard.applyHiddenPagePolicies === 'function') {
-        window.Guard.applyHiddenPagePolicies(pub);
-      }
-      updateRoomReqVisibility();
-      updateBlendFeatureVisibility();
-      if (typeof structureContext === 'object' && structureContext && structureContext.deptId) {
-        renderClassSubjectView(structureContext.deptId);
-      }
-      if (typeof window.updateExecutiveRolesTabVisibility === 'function') {
-        window.updateExecutiveRolesTabVisibility();
-      }
-      var trustSbItem = document.querySelector('.sb-item[data-page="trust"]');
-      if (trustSbItem && pub.pages) {
-        var pTrust = String(pub.pages.pageTrust || 'enabled').toLowerCase();
-        if (pTrust === 'hidden' || pub.pages.pageTrust === false) {
-          trustSbItem.hidden = true;
-          trustSbItem.style.display = 'none';
-          if (window._currentPage === 'trust') nav('dash');
-        } else if (pTrust === 'disabled') {
-          trustSbItem.hidden = false;
-          trustSbItem.style.opacity = '0.5';
-          trustSbItem.title = 'Trust & Devices Management is currently disabled';
-        } else {
-          trustSbItem.hidden = false;
-          trustSbItem.style.display = '';
-          trustSbItem.style.opacity = '';
-        }
-      }
-      if (pub.institution) {
-        var shortN = pub.institution.institutionShort || 'SIET';
-        document.title = 'Muster – Admin Dashboard | ' + shortN;
-        var instEl = document.querySelector('.msb-menu-inst');
-        if (instEl && pub.institution.institutionName) {
-          instEl.textContent = shortN;
-        }
-      }
-      if (pub.models) {
-        if (pub.models.modelExportSheet === false) {
-          document.querySelectorAll('.btn-export').forEach(function (b) { b.style.display = 'none'; });
-        }
-        if (pub.models.modelAddStudent === false) {
-          var addStuBtn = document.getElementById('btn-add-student');
-          if (addStuBtn) addStuBtn.style.display = 'none';
-          document.querySelectorAll('[onclick*="m-add-student"]').forEach(function (b) { b.style.display = 'none'; });
-        }
-      }
-    }).catch(function (e) { console.warn(e); });
+    .then(applyAdminSettings)
+    .catch(function (e) { console.warn(e); });
+
+  window.addEventListener('muster:settings-updated', function (e) {
+    if (e && e.detail && e.detail.pub) applyAdminSettings(e.detail.pub);
+  });
 });
 
 // ══════════════════════════════════════════════════════════════════════════════

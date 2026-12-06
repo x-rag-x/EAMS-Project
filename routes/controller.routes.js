@@ -5,7 +5,7 @@ const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
-const { sendNotice } = require('../services/notify/legacy');
+const { sendNotice, sendNotices } = require('../services/notify/legacy');
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/controller.schema');
@@ -16,6 +16,24 @@ const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { getLiveBoardSnapshot, getDayMatrixSnapshot } = require('../utils/liveBoard');
 const { createStreamTicket, consumeStreamTicket, registerClient, broadcastSSE } = require('../utils/eventBus');
 const { generateDailyClassSessions } = require('../jobs/dayStart');
+const { getSettings, invalidateSettingsCache } = require('../utils/settingsCache');
+const { resolveBroadcastCategory, getBroadcastCategoryLabel, resolveBroadcastMeta } = require('../utils/broadcastCategory');
+const { broadcastBoardBroadcast } = require('../services/board.socket');
+
+async function getControllerAttendancePolicy() {
+  const s = await getSettings(['controller', 'academic']);
+  const ctrl = s?.controller || {};
+  const acad = s?.academic || {};
+  const minThreshold = Number(ctrl.defaulterPct ?? acad.minAttendance ?? 75);
+  const band = Array.isArray(ctrl.condonationBandPct) && ctrl.condonationBandPct.length >= 2
+    ? ctrl.condonationBandPct.map(Number)
+    : [Number(acad.lowAttendanceThreshold ?? Math.max(0, minThreshold - 10)), minThreshold];
+  return {
+    minThreshold,
+    condonationMin: Number(band[0] ?? Math.max(0, minThreshold - 10)),
+    condonationBand: [Number(band[0] ?? Math.max(0, minThreshold - 10)), minThreshold]
+  };
+}
 
 function csvCell(val) {
   let s = val === null || val === undefined ? '' : String(val);
@@ -60,7 +78,6 @@ const { getTodayIST } = require('../middleware/scope');
 const { decryptLog } = require('../utils/logCrypto');
 const { todayIST } = require('../utils/institutionTime');
 const { buildSearch, escapeRegex } = require('../utils/search');
-const { resolveBroadcastCategory } = require('../utils/broadcastCategory');
 const ttAccess = require('../services/ttAccess');
 const commitApproval = require('../services/commitApproval');
 const { getTimetable } = require('../services/timetableEffective');
@@ -1995,9 +2012,7 @@ router.get('/students/:trackId/record', validate(S['GET /students/:trackId/recor
     }));
 
     // Math projections (classes needed, condonation band)
-    const settingsDoc = await M.Settings.findOne({ key: 'attendancePolicy' }).lean();
-    const minThreshold = Number(settingsDoc?.value?.minAttendancePct) || 75;
-    const condonationBand = [65, minThreshold];
+    const { minThreshold, condonationBand } = await getControllerAttendancePolicy();
 
     const math = calculateClassesNeeded({
       currentPresent: totalAtt,
@@ -2176,9 +2191,7 @@ router.post('/students/warning-letter', validate(S['POST /students/warning-lette
     const totalAtt = records.reduce((s, r) => s + (r.classesAttended || 0), 0);
     const currentPct = calculateAttendancePct(totalAtt, totalHeld);
 
-    const settingsDoc = await M.Settings.findOne({ key: 'attendancePolicy' }).lean();
-    const minThreshold = Number(settingsDoc?.value?.minAttendancePct) || 75;
-    const condonationBand = [65, minThreshold];
+    const { minThreshold, condonationBand } = await getControllerAttendancePolicy();
     const band = calculateDefaulterBand(currentPct, condonationBand);
 
     const math = calculateClassesNeeded({
@@ -2246,8 +2259,7 @@ router.post('/students/warning-letter', validate(S['POST /students/warning-lette
 // GET /api/controller/export/defaulters.csv — Stream CSV export of defaulters
 router.get('/export/defaulters.csv', validate(S['GET /export/defaulters.csv']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
-    const settingsDoc = await M.Settings.findOne({ key: 'attendancePolicy' }).lean();
-    const minThreshold = Number(settingsDoc?.value?.minAttendancePct) || 75;
+    const { minThreshold } = await getControllerAttendancePolicy();
 
     // Filter by scoped departments
     const deptQuery = {};
@@ -2388,9 +2400,9 @@ router.get('/defaulters', validate(S['GET /defaulters']), scopeMiddleware, contr
     const bandFilter = sanitizeToString(req.query.band) || 'all'; // 'all' | 'condonation' | 'critical'
 
     // Get policy threshold dynamically
-    const settingsDoc = await M.Settings.findOne({ key: 'attendancePolicy' }).lean();
-    const minThreshold = Number(req.query.threshold) || Number(settingsDoc?.value?.minAttendancePct) || 75;
-    const condonationMin = Number(settingsDoc?.value?.condonationMinPct) || Math.max(0, minThreshold - 10);
+    const policySnap = await getControllerAttendancePolicy();
+    const minThreshold = Number(req.query.threshold) || policySnap.minThreshold;
+    const condonationMin = policySnap.condonationMin;
     const atRiskUpper = minThreshold + 5;
     const condonationBand = [condonationMin, minThreshold];
     const atRiskBand = [minThreshold, atRiskUpper];
@@ -2555,12 +2567,19 @@ router.post('/defaulters/meet', validate(S['POST /defaulters/meet']), scopeMiddl
     // Record in BroadcastHistory
     await M.BroadcastHistory.create({
       message: noticeText,
+      category: 'alert',
+      emergency: false,
+      statusTier: 'imp',
+      pushPriority: 'P2',
       level: 'urgent',
       tag: ctx.role,
+      source: 'controller',
       targetRoles: ['student'],
       targetDeptId: ctx.role === 'hod' ? ctx.deptId : null,
       targetDeptCode: ctx.role === 'hod' ? ctx.deptCode : '',
       broadcastType: 'meet_defaulters',
+      active: true,
+      expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
       sentCount: sentCount,
       sentUserIds: studentTrackIds,
       dispatchedBy: {
@@ -2816,9 +2835,7 @@ router.get('/attendance/overview', validate(S['GET /attendance/overview']), scop
     const deptCodes = req.scope.deptCodes || [];
 
     // Get dynamic settings threshold
-    const settingsDoc = await M.Settings.findOne({ key: 'attendancePolicy' }).lean();
-    const minThreshold = Number(settingsDoc?.value?.minAttendancePct) || 75;
-    const condonationMin = Number(settingsDoc?.value?.condonationMinPct) || Math.max(0, minThreshold - 10);
+    const { minThreshold, condonationMin } = await getControllerAttendancePolicy();
     const atRiskUpper = minThreshold + 5;
 
     // Build date windows based on range
@@ -3168,36 +3185,172 @@ router.get('/search', validate(S['GET /search']), scopeMiddleware, controllerAut
   }
 }));
 
-// POST /api/controller/broadcast — Dispatch tagged announcement
+// POST /api/controller/broadcast — Dispatch tagged announcement (HOD dept-scoped / Principal college-wide)
 router.post('/broadcast', validate(S['POST /broadcast']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
-    const { message, category, level, targetRoles, popupDurationSec } = req.body;
+    const { message, category, level, emergency = false, statusTier, endsAt = null, targetRoles, popupDurationSec } = req.body;
 
     if (!message || !message.trim()) {
       return res.status(400).json({ error: 'Broadcast message content cannot be empty' });
     }
 
-    const roles = Array.isArray(targetRoles) && targetRoles.length ? targetRoles : ['all'];
     const urgency = ['info', 'warning', 'urgent', 'success', 'message'].includes(level) ? level : 'info';
-    const validCategory = resolveBroadcastCategory(category, urgency);
+    const meta = resolveBroadcastMeta({ category, level: urgency, emergency: !!emergency, statusTier, endsAt });
+    if (meta.emergency && ctx.role !== 'principal') {
+      return res.status(403).json({
+        error: 'Emergency campus alerts may only be dispatched by Principal or Sudo Admin.',
+        code: 'FORBIDDEN'
+      });
+    }
 
-    // Department scoping
+    const roles = meta.emergency
+      ? ['all']
+      : (Array.isArray(targetRoles) && targetRoles.length ? targetRoles : ['all']);
+    const validCategory = meta.category;
+    const categoryLabel = meta.label;
+    const effectiveLevel = meta.emergency ? 'urgent' : urgency;
+
+    // HOD strictly scoped to own department (staff, students, dept Smart Boards); Principal can target dept or all
     const targetDeptId = ctx.role === 'hod' ? ctx.deptId : (req.body.targetDeptId || null);
-    const targetDeptCode = ctx.role === 'hod' ? ctx.deptCode : (req.body.targetDeptCode || '');
+    const targetDeptCode = ctx.role === 'hod' ? (ctx.deptCode || '') : (req.body.targetDeptCode || '');
+
+    const deptFilter = targetDeptId ? { deptId: targetDeptId } : (targetDeptCode ? { deptCode: targetDeptCode } : {});
+    const includeStudents = roles.includes('all') || roles.includes('student');
+    const includeTeachers = roles.includes('all') || roles.includes('teacher') || roles.includes('hod') || roles.includes('principal') || roles.includes('admin');
+    const sentUserIds = [];
+    const notifDocs = [];
+    const senderLabel = `${ctx.name} (${ctx.role.toUpperCase()})`;
+    const fromRoleVal = ctx.role === 'principal' ? 'admin' : 'teacher';
+    const notifPriority = meta.notifPriority;
+
+    if (includeStudents && M.Student && typeof M.Student.find === 'function') {
+      try {
+        const stuDocs = await M.Student.find({ active: { $ne: false }, ...deptFilter }, '_id registerNo fullName trackId').lean();
+        for (const s of (stuDocs || [])) {
+          sentUserIds.push(s.registerNo || s.trackId || String(s._id));
+          notifDocs.push({
+            type: 'info',
+            from: senderLabel,
+            fromRole: fromRoleVal,
+            toStudentId: s._id,
+            toStudentName: s.fullName || '',
+            toStudentTrackId: s.trackId || '',
+            message: message.trim(),
+            priority: notifPriority,
+            broadcastCategory: meta.category,
+            broadcastStatus: meta.statusTier,
+            broadcastEmergency: meta.emergency,
+            status: 'Delivered',
+            time: new Date()
+          });
+        }
+      } catch (_) {}
+    }
+
+    if (includeTeachers && M.Teacher && typeof M.Teacher.find === 'function') {
+      try {
+        const tchDocs = await M.Teacher.find({ active: { $ne: false }, ...deptFilter }, '_id username fullName trackId').lean();
+        for (const t of (tchDocs || [])) {
+          sentUserIds.push(t.username || t.trackId || String(t._id));
+          notifDocs.push({
+            type: 'info',
+            from: senderLabel,
+            fromRole: fromRoleVal,
+            toTeacherId: t._id,
+            toTeacherName: t.fullName || '',
+            toTeacherTrackId: t.trackId || '',
+            message: message.trim(),
+            priority: notifPriority,
+            broadcastCategory: meta.category,
+            broadcastStatus: meta.statusTier,
+            broadcastEmergency: meta.emergency,
+            status: 'Delivered',
+            time: new Date()
+          });
+        }
+      } catch (_) {}
+    }
+
+    if (notifDocs.length > 0) {
+      await sendNotices(meta.inboxType, notifDocs, {
+        params: { title: `${categoryLabel} · ${ctx.role.toUpperCase()}`, message: message.trim() },
+        reason: meta.emergency ? 'emergency' : 'broadcast'
+      }).catch(err => console.warn('[Controller Broadcast Notify Error]:', err?.message || err));
+    }
+
+    // Principal college-wide banner also activates global Settings.broadcast banner when applicable
+    const isCollegeWidePrincipal = ctx.role === 'principal' && !targetDeptId && !targetDeptCode;
+    if (isCollegeWidePrincipal && (meta.surfaces.portalBanner || meta.surfaces.loginBanner) && M.Settings && typeof M.Settings.findOneAndUpdate === 'function') {
+      try {
+        await M.Settings.findOneAndUpdate(
+          { key: 'broadcast' },
+          {
+            $set: {
+              card: 'System Broadcasts',
+              'value.systemBannerActive': true,
+              'value.systemBannerMessage': message.trim(),
+              'value.systemBannerCategory': meta.category,
+              'value.systemBannerEmergency': meta.emergency,
+              'value.systemBannerStatus': meta.statusTier,
+              'value.systemBannerEndsAt': meta.endsAt,
+              'value.systemBannerExpiresAt': meta.expiresAt,
+              'value.systemBannerLevel': effectiveLevel,
+              'value.defaultPopupDurationSec': Number(popupDurationSec) || 10,
+              'value.targetRoles': roles,
+              'value.isForcedAll': meta.emergency,
+              'value.updatedAt': new Date(),
+              updatedBy: senderLabel
+            }
+          },
+          { upsert: true }
+        );
+        invalidateSettingsCache('broadcast');
+      } catch (_) {}
+    }
+
+    // Push to Smart Boards (all boards for Principal college-wide, dept boards for HOD or targeted dept)
+    if (meta.surfaces.smartBoard) {
+      try {
+        broadcastBoardBroadcast({
+          category: meta.category,
+          emergency: meta.emergency,
+          statusTier: meta.statusTier,
+          label: categoryLabel,
+          message: message.trim(),
+          endsAt: meta.endsAt,
+          expiresAt: meta.expiresAt,
+          senderName: senderLabel,
+          senderRole: ctx.role
+        }, {
+          deptId: targetDeptId,
+          deptCode: targetDeptCode
+        });
+      } catch (_) {}
+    }
 
     const broadcast = await M.BroadcastHistory.create({
       message: message.trim(),
       category: validCategory,
-      level: urgency,
+      emergency: meta.emergency,
+      statusTier: meta.statusTier,
+      pushPriority: meta.pushPriority,
+      level: effectiveLevel,
       tag: ctx.role,
+      source: 'controller',
       targetRoles: roles,
       targetDeptId: targetDeptId,
       targetDeptCode: targetDeptCode,
       broadcastType: 'general',
+      active: true,
+      endsAt: meta.endsAt,
+      expiresAt: meta.expiresAt,
+      isForcedAll: meta.emergency,
       popupDurationSec: Number(popupDurationSec) || 10,
+      sentCount: sentUserIds.length,
+      sentUserIds,
       dispatchedBy: {
-        role: ctx.role === 'principal' ? 'admin' : 'teacher',
+        role: fromRoleVal,
         username: req.user.username,
         name: ctx.name,
         trackId: ctx.trackId,
@@ -3208,14 +3361,14 @@ router.post('/broadcast', validate(S['POST /broadcast']), scopeMiddleware, contr
     await logAction(
       ctx.trackId,
       ctx.name,
-      ctx.role === 'principal' ? 'admin' : 'teacher',
-      'Broadcast Dispatched',
-      message.slice(0, 80),
+      fromRoleVal,
+      meta.emergency ? 'Emergency Broadcast Dispatched' : 'Broadcast Dispatched',
+      `${categoryLabel} (${meta.pushPriority}/${meta.statusTier}) sent to ${sentUserIds.length} user(s): ${message.slice(0, 80)}`,
       'data',
-      urgency === 'urgent' ? 'warning' : 'info',
+      effectiveLevel === 'urgent' ? 'warning' : 'info',
       req.ip,
       req.user.sessionId,
-      { module: 'controller', subType: 'broadcast', tag: ctx.role }
+      { module: 'controller', subType: 'broadcast', tag: ctx.role, category: validCategory, emergency: meta.emergency, sentCount: sentUserIds.length }
     );
 
     res.status(201).json(broadcast);

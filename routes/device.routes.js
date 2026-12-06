@@ -617,11 +617,16 @@ router.post('/register/key', validate(S['POST /register/key']), deviceClaimIpLim
       });
     }
 
+    const devSettingsMap = await getSettings(['device']);
+    const devCfg = devSettingsMap?.device || {};
+    const verifyCodeTtlMin = Math.max(1, Number(devCfg.verifyCodeTtlMin ?? 5));
+    const verifyCodeMaxAttempts = Math.max(1, Number(devCfg.verifyCodeMaxAttempts ?? 3));
+
     // Generate 6-digit numeric verification code using crypto.randomInt (S11)
     const { generateVerificationCode } = require('../utils/codeGenerator');
     const verifyCode = generateVerificationCode();
     const verifyCodeHash = sha256(verifyCode);
-    const verifyExpiresAt = new Date(Date.now() + 5 * 60 * 1000); // min
+    const verifyExpiresAt = new Date(Date.now() + verifyCodeTtlMin * 60 * 1000); // min
 
     // Create or update pending device
     let deviceTrackId = ticket.deviceTrackId;
@@ -667,6 +672,7 @@ router.post('/register/key', validate(S['POST /register/key']), deviceClaimIpLim
     ticket.deviceTrackId = deviceTrackId;
     ticket.verifyCodeHash = verifyCodeHash;
     ticket.verifyExpiresAt = verifyExpiresAt;
+    ticket.verifyMaxAttempts = verifyCodeMaxAttempts;
     ticket.verifyAttempts = 0;
     await ticket.save();
 
@@ -795,7 +801,8 @@ router.post('/tickets/:id/verify', authMiddleware, validate(S['POST /tickets/:id
       return res.status(410).json({ error: 'Verification code has expired. Please generate a new ticket.' });
     }
 
-    const maxVerifyAttempts = ticket.verifyMaxAttempts || 3;
+    const verifySettingsMap = await getSettings(['device']);
+    const maxVerifyAttempts = Math.max(1, Number(verifySettingsMap?.device?.verifyCodeMaxAttempts ?? ticket.verifyMaxAttempts ?? 3));
     if (ticket.verifyAttempts >= maxVerifyAttempts) {
       ticket.stage = 'LOCKED';
       await ticket.save();

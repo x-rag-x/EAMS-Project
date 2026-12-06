@@ -295,6 +295,13 @@
         };
       }
 
+      // Close (X) button visibility (hidden on non-dismissible emergency modals)
+      var closeBtnEl = document.getElementById('eams-popup-close-btn');
+      if (closeBtnEl) {
+        var blockClose = Boolean(opts.hideClose || (opts.backdropClose === false && opts.escapeClose === false));
+        closeBtnEl.style.display = blockClose ? 'none' : '';
+      }
+
       // Cancel Button (for confirm / prompt dialogs)
       if (cancelBtn) {
         if (opts.showCancel || opts.cancelText || opts.isConfirm || opts.isPrompt) {

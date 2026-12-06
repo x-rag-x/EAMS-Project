@@ -1,3 +1,67 @@
+## 🔹 `v3.2` — 06 December 2026 *(Control Portal Updates)*
+
+### **Maintenance Mode Redesign**
+- **5-Phase Maintenance Engine**: Rebuilt Maintenance Mode around *Heads-up*, *Freeze*, *Sign-out*, *Maintenance*, and *Running late* phases with automatic *Back online* recovery.
+- **Special Access Exemptions**: Added *Special Access* exemptions allowing up to five selected staff members alongside Sudo Admins during maintenance.
+- **Sudo-Only Maintenance Control**: Tightened access resolution (`resolveAccess.js`) so only Sudo Admins can start, schedule, or manage maintenance windows.
+- **Dynamic 503 Retry Headers**: Returned HTTP `503` responses with dynamic `Retry-After` headers for requests blocked during maintenance.
+- **Freeze-Window Session Guard**: Enforced `MAINT_FREEZE` rules so active attendance sessions can finish while new session starts are blocked.
+- **Sign-Out Session Auto-Close**: Automated saving and closing of remaining open Quick Pass, Scan Live, and Rep Share sessions at maintenance sign-out.
+- **3-State Public Splash Page**: Redesigned `/maintenance` into a split-screen splash (*Closing*, *Scheduled*, *Running late*) with live countdowns and auto-redirect.
+- **Portal Banners & Sign-In Sync**: Added sticky heads-up, freeze, and *Special Access* portal banners with a *Who else?* viewer and synced active notices on Sign In.
+- **Non-Dismissible Modal Close Lock**: Updated `popup.js` to hide the `×` close button on non-dismissible blocking modals such as emergency and maintenance lockouts.
+
+### **Unified Broadcast System**
+- **5 Canonical Broadcast Types**: Rebuilt broadcasts around five canonical types (`alert` with optional `emergency`, `circular`, `announcement`, `reminder`, and `update`).
+- **Priority Tiers & Length Limit**: Standardized `IMP`, `NORMAL`, and `NEW` priority tiers and enforced a consistent 2,000-character limit across schemas and models.
+- **Permanent Circulars Archive**: Added a permanent *Circulars* archive tab in Notifications excluded from the 90-day inbox cleanup job.
+- **Unified `base.css` Styling**: Consolidated all broadcast banner, timed-popup, card, chip, and Smart Board bar styles into shared `base.css`.
+- **Header-Safe Banner Placement**: Moved portal top banners inside the main vertical column below the top bar so they never overlap the open or collapsed sidebar.
+- **Sign-In Filter & Alert Acknowledgment**: Filtered staff-only and internal notices off public Sign In banners and required explicit acknowledgment on urgent alerts.
+- **Controller Broadcast Delivery**: Wired the Controller broadcast drawer to send real scoped inbox notifications and live WebSocket alerts.
+- **Role-Scoped Broadcast Limits**: Restricted `emergency` broadcasts to Principals and Sudo Admins, and scoped HOD broadcasts to their own department and Smart Boards.
+- **Smart Board Broadcast Ticker**: Added a live `.kiosk-broadcast-bar` notice ticker to Smart Board screens with socket push updates.
+- **Automated Broadcast Triggers**: Added automatic broadcast announcements for timetable updates, 30-minute maintenance warnings, and timetable go-live dates.
+
+### **Real-Time Settings & Configure**
+- **Instant Multi-Tab Sync**: Added live `settingsVersion` tracking, socket pushes, cross-tab sync, and `Guard.refreshSettings()` so updates apply without reload.
+- **Version Poll Rate Limiter**: Added `settingsVersionLimiter` (600 req/min) to handle live campus client settings-version polling.
+- **Settings Renamed to Configure**: Renamed *Settings* to *Configure* with reorganized *General*, *Rules*, *Integrations*, and *Security* sections.
+- **Pages & Portals Moved to Control**: Moved all *Pages & Portals* tri-state toggles and bulk chat mode into *Control → Access & Availability* and updated home portal highlights.
+- **Shared Key-Label Hover Popovers**: Extracted key-explanation popovers into shared `keyLabels.shared.js` for both *Configure* and *Control*.
+- **Leave Guard Override Split**: Fixed the `modelLeave` master override bug and separated student and staff leave feature guards across backend and UI.
+- **Visible `LOCKED` Feature Tabs**: Kept disabled Student, Teacher, Control, Hostel, and Smart Boards tabs visible with `LOCKED` pills and banners instead of hiding them.
+- **Attendance Remark Policy Wiring**: Updated *Take Attendance* period remarks to follow the configured `requirePeriodRemark` setting instead of hardcoding required.
+- **Missing Configure Domain Controls**: Added *Configure* UI controls and schema validation across leave, hostel, grievance, IP, timezone, logo, calendar, Saturday, and timetable domains.
+- **Live Core Service Wiring**: Connected mailer, Google Drive backups, alert rules, approval reminders, log archiving, participation scoring, and device trust to cached settings.
+- **Live Feature & Utility Wiring**: Wired Quick Pass, Undo, Export, Bulk mail credentials, Saturday mode lookup, grievance upload rules, and institution timezone to cached settings.
+- **Module & Delete Auth Guards**: Enforced `modelExams`, `modelAddStudent`, `timetable.workspaceV2`, `timetable.sharingLinks`, and `requireSettingForAdminPass` checks on backend routes.
+- **Sudo Security & Secret Masking**: Wired Sudo maximum session lifetime and login notification alerts to live security settings and preserved masked SMTP secrets on save.
+
+### **Control Panel, Admin & Portals**
+- **Control Toggle Thumb Fix**: Fixed checked toggle-thumb overflow clipping inside Control *Pages & Portals* switches.
+- **User Grid ID Sorting**: Added `employeeNo` and `registerNo` sorting support on user listings to fix *Emp ID* and *Reg. Number* header sort errors.
+- **3-Dot Row Action Menus**: Converted Control user row actions to a floating 3-dot icon menu matching Admin *Students* and added `<re-icon>` icons to Admin's menu.
+- **Dark Bulk Bar & Loading Reset**: Styled Control's multi-select `.ug-bulk-bar` to match the dark floating bar and cleared stale counts and rows while loading.
+- **Executive Portal Admins Tab**: Replaced *Share Notices* in Admin *Executive Access* with a *Portal Admins* tab supporting department filters and add/edit/revoke dialogs.
+- **Manage Portal Admin Cleanup**: Removed duplicate *Manage Portal Admins* controls from *Manage* and reordered its sidebar (*Overview*, *College Days*, *Exam*, *Subjects Manager*, *Years*).
+- **Collapsed Rail `LOCKED` Pills**: Contained long `LOCKED` pills inside the collapsed 70px sidebar rail while keeping the locked status in rail tooltips.
+- **Bulk Guard & Teacher Track IDs**: Added `checkBulkPortalGuard` on bulk endpoints and fixed doubled teacher track IDs into clean `TR-EMP-XXX` identifiers.
+
+### **Backend, Leave & Stylesheet Hardening**
+- **Shared Stylesheet Consolidation**: Consolidated over 1,300 duplicate CSS lines across 11 stylesheets into shared `base.css`.
+- **Admin CSS & Core Helper Sync**: Repaired broken selector fragments in Admin styles and synchronized `MusterCoreModal`, log escaping, and `sidebar-baseline.json`.
+- **Substitute Lookup Crash & Guard**: Fixed an object-map crash on `GET /api/leave/substitutes/available` and added a `403` guard blocking student access.
+- **Leave Review Hardening**: Validated review IDs, normalized action casing, and enforced department admin scope isolation on leave approvals.
+- **Half-Day Student Leave Billing**: Fixed half-day (`FN`/`AN`) period counting and date overlap validation on student leave requests.
+- **Period-Note Backdate Timezone**: Switched period-note backdate comparisons (`doc.date` / `minDate`) to `todayIST()` on attendance routes.
+- **Group OD Range & Rollback**: Added safe date-range bounds and rollback cleanup on failed group OD creation in `od.routes.js`.
+- **CSV Log Export Sanitization**: Added `utils/csv.js` formula-injection sanitization on exported activity logs.
+
+### `Total 143 Files changed and updated in v3.2`
+
+---
+
 ## 🔹 `v3.1` — 05 December 2026 *(Bug Fixes & Improvements)*
 
 This update covers bug fixes, UI/UX refinements, modal & popup hardening, count synchronization, and security fixes following `v3.0.0`.

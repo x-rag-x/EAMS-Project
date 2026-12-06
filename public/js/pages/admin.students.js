@@ -67,9 +67,11 @@
 
   function menuHtml(s, opts) {
     if (!opts.menu || opts.menu !== s._id) return '';
-    var item = function (act, label, cls) { return '<button type="button" class="' + (cls || '') + '" data-act="' + act + '" data-id="' + esc(s._id) + '">' + label + '</button>'; };
-    return '<div class="stx-menu" role="menu">' + item('view', 'View profile') + item('edit', 'Edit details') + item('reset', 'Reset password') +
-      (isRestricted(s) ? item('allow', 'Allow sign-in') : item('restrict', 'Restrict sign-in')) + item('delete', 'Delete student', 'danger') + '</div>';
+    var item = function (act, ic, label, cls) {
+      return '<button type="button" role="menuitem" class="' + (cls || '') + '" data-act="' + act + '" data-id="' + esc(s._id) + '">' + icon(ic) + '<span>' + label + '</span></button>';
+    };
+    return '<div class="stx-menu" role="menu">' + item('view', 'eye', 'View profile') + item('edit', 'edit-3', 'Edit details') + item('reset', 'key', 'Reset password') +
+      (isRestricted(s) ? item('allow', 'lock-open', 'Allow sign-in') : item('restrict', 'lock', 'Restrict sign-in')) + item('delete', 'trash2', 'Delete student', 'danger') + '</div>';
   }
 
   function rowHtml(s, opts) {

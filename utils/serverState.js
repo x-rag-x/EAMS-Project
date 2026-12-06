@@ -1,5 +1,18 @@
 const _serverStartTime = new Date();
 const _serverLogs = []; // In-memory ring buffer, max 200 lines
+let _inFlightRequests = 0;
+
+function incrementInFlight() {
+  _inFlightRequests++;
+}
+
+function decrementInFlight() {
+  if (_inFlightRequests > 0) _inFlightRequests--;
+}
+
+function getInFlightCount() {
+  return Math.max(0, _inFlightRequests);
+}
 
 // Intercept console to capture server logs
 const _origLog = console.log.bind(console);
@@ -22,5 +35,8 @@ console.warn = (...a) => { _captureLog('warn', a); _origWarn(...a); };
 
 module.exports = {
   _serverStartTime,
-  _serverLogs
+  _serverLogs,
+  incrementInFlight,
+  decrementInFlight,
+  getInFlightCount
 };

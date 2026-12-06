@@ -54,7 +54,13 @@ const TYPES = {
   'grv.filer_reply':     type('grv', p => t(`${who(p)} replied on a grievance`, join([p.label])), { link: 'grievance' }),
   'grv.reopened':        type('grv', p => t(`${who(p)} reopened a grievance`, join([p.label])), { priority: 'High', link: 'grievance' }),
 
-  'ann.broadcast': type('ann', p => t(p.title || 'Announcement', p.message || '')),
+  'ann.broadcast':    type('ann', p => t(p.title || 'Announcement', p.message || '')),
+  'ann.alert':        type('ann', p => t(p.title || 'Alert', p.message || ''), { priority: 'High' }),
+  'ann.emergency':    type('ann', p => t(p.title || 'Emergency Alert', p.message || ''), { priority: 'Urgent', locked: true }),
+  'ann.circular':     type('ann', p => t(p.title || 'Circular', p.message || '')),
+  'ann.announcement': type('ann', p => t(p.title || 'Announcement', p.message || '')),
+  'ann.reminder':     type('ann', p => t(p.title || 'Reminder', p.message || '')),
+  'ann.update':       type('ann', p => t(p.title || 'Update', p.message || '')),
 
   'acc.decided':       type('acc', p => t(`Your access request was ${p.status || 'decided'}`, join([p.label])), { link: 'access' }),
   'acc.role_granted':  type('acc', p => t('Your access changed', join([p.label])), { link: 'access' }),

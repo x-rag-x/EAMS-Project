@@ -397,7 +397,8 @@ router.get('/:id/attachments/:docId', validate(S['GET /:id/attachments/:docId'])
 router.post('/', grievanceFileLimiter, files, validate(S['POST /']), handle(async (req, res) => {
   const { subject, detail, linkKind, linkId } = req.body;
   const priority = req.body.priority || 'Normal';
-  const checked = desk.checkFiles(req.files);
+  const { cfg, evCfg, tz } = await desk.config();
+  const checked = desk.checkFiles(req.files, evCfg);
   const link = linkKind || linkId ? await desk.linkedRecord(req.user.trackId, linkKind, linkId) : undefined;
 
   const filer = await M.Teacher.findById(req.user._id).lean();
@@ -406,7 +407,6 @@ router.post('/', grievanceFileLimiter, files, validate(S['POST /']), handle(asyn
   const teacherDept = (dept && (dept.code || dept.name)) || req.user.dept || req.user.deptCode || '';
 
   const attachments = await desk.storeFiles(checked);
-  const { cfg, tz } = await desk.config();
   const created = await M.Grievance.create({
     ticketNo: await nextTicketNo(),
     subject, detail,
@@ -440,7 +440,8 @@ router.post('/:id/messages', grievanceMessageLimiter, files, validate(S['POST /:
     throw new DeskError(403, 'FORBIDDEN', 'You cannot post that here');
   }
   const body = String(req.body.body || '').trim();
-  const checked = desk.checkFiles(req.files);
+  const { evCfg } = await desk.config();
+  const checked = desk.checkFiles(req.files, evCfg);
   if (!body && !checked.length) throw new DeskError(400, 'EMPTY', 'Write a message or attach a file');
   if (kind === 'note' && req.body.status) throw new DeskError(400, 'BAD_INPUT', 'A note does not change the status');
 

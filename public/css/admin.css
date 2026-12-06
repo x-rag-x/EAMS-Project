@@ -10,10 +10,7 @@
       padding: 22px 24px;
     }
 
-    .pg.act {
-      display: block;
-      animation: pi .3s ease;
-    }
+    /* .pg.act inherited from base.css */
 
     @keyframes pi {
       from {
@@ -134,13 +131,7 @@
       border-radius: 20px;
     }
 
-    /* ── CARD BASE ───────────────────────────────── */
-    .card {
-      background: #fff;
-      border-radius: 18px;
-      border: 1px solid var(--br);
-      overflow: hidden;
-    }
+    /* ── CARD BASE (.card inherited from base.css) ───────────────────────────────── */
 
     .card-hd {
       display: flex;
@@ -155,8 +146,6 @@
       font-weight: 700;
       color: var(--td);
     }
-
-    .card-
 
     .card-body-p {
       padding: 16px 18px;
@@ -210,19 +199,7 @@
       color: #fff;
     }
 
-    .fg {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-    }
-
-    .fl {
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--tdi);
-      text-transform: uppercase;
-      letter-spacing: .6px;
-    }
+    /* .fg and .fl inherited from base.css */
 
     .fc {
       background: var(--gP);
@@ -911,8 +888,6 @@
       flex-shrink: 0;
     }
 
-    .sh-
-
     .sh-label {
       font-size: 12px;
       font-weight: 600;
@@ -974,8 +949,6 @@
       color: #fff;
       flex-shrink: 0;
     }
-
-    .act-
 
     .act-name {
       font-size: 12.5px;
@@ -1398,8 +1371,6 @@
       flex-shrink: 0;
     }
 
-    .m-
-
     .m-name {
       font-size: 13px;
       font-weight: 600;
@@ -1474,9 +1445,7 @@
       font-family: 'Poppins', sans-serif;
     }
 
-    .btn-form-pri:hover {
-      background: var(--gM);
-    }
+    /* .btn-form-pri:hover inherited from base.css */
 
     .btn-form-ghost {
       background: var(--gP);
@@ -3677,13 +3646,7 @@
       font-weight: 500;
     }
 
-    .bge {
-      padding: 2px 9px;
-      border-radius: 20px;
-      font-size: 10.5px;
-      font-weight: 600;
-      display: inline-block;
-    }
+    /* .bge inherited from base.css */
 
     .bgg {
       background: rgba(76, 175, 80, .12);
@@ -3925,109 +3888,7 @@
       color: #fff !important;
     }
 
-    /* ── ACTION TOAST ────────────────────────────────────────────────── */
-    #action-toast {
-      position: fixed;
-      bottom: 24px;
-      right: 24px;
-      z-index: 10000;
-      background: #0d0d0d;
-      color: #fff;
-      border-radius: 16px;
-      min-width: 290px;
-      max-width: 420px;
-      box-shadow: 0 16px 48px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .07);
-      font-family: 'Poppins', sans-serif;
-      overflow: hidden;
-      transform: translateY(110%) scale(.95);
-      opacity: 0;
-      transition: transform .38s cubic-bezier(.34, 1.56, .64, 1), opacity .3s ease;
-      pointer-events: none;
-    }
-
-    #action-toast.at-show {
-      transform: translateY(0) scale(1);
-      opacity: 1;
-      pointer-events: all;
-    }
-
-    #action-toast.at-hide {
-      transform: translateY(110%) scale(.95);
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    /* ── progress bar ── */
-    #action-toast .at-bar-track {
-      height: 3px;
-      background: rgba(255, 255, 255, .1);
-    }
-
-    #action-toast .at-bar-fill {
-      height: 100%;
-      background: linear-gradient(90deg, #4ade80, #22c55e);
-      transform-origin: left center;
-    }
-
-    /* ── body ── */
-    #action-toast .at-
-
-    #action-toast .at-left {
-      flex: 1;
-      min-width: 0;
-    }
-
-    #action-toast .at-title {
-      font-size: 13px;
-      font-weight: 700;
-      color: #fff;
-      line-height: 1.35;
-      margin-bottom: 3px;
-    }
-
-    #action-toast .at-sub {
-      font-size: 11.5px;
-      color: rgba(255, 255, 255, .55);
-      line-height: 1.4;
-    }
-
-    /* ── right panel ── */
-    #action-toast .at-right {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 7px;
-      flex-shrink: 0;
-    }
-
-    #action-toast .at-timer {
-      font-size: 26px;
-      font-weight: 800;
-      color: #4ade80;
-      letter-spacing: -1.5px;
-      line-height: 1;
-      min-width: 38px;
-      text-align: center;
-    }
-
-    #action-toast .at-cancel {
-      background: rgba(255, 255, 255, .09);
-      border: 1px solid rgba(255, 255, 255, .16);
-      color: #fff;
-      font-family: 'Poppins', sans-serif;
-      font-size: 11px;
-      font-weight: 600;
-      padding: 5px 12px;
-      border-radius: 8px;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background .18s, border-color .18s;
-    }
-
-    #action-toast .at-cancel:hover {
-      background: rgba(255, 255, 255, .18);
-      border-color: rgba(255, 255, 255, .32);
-    }
+    /* #action-toast styles inherited from base.css */
 
     /* ── Clear Cache Model  ───────────────────────────────────────── */
     .checkbx-btn {
@@ -4072,72 +3933,10 @@
   
     /* ── TEACHERS PAGE — REDESIGN (t- prefixed = new) ─────────────── */
 
-    /* Mini stat cards (Total / HODs / Departments / Admin Rights) */
-    .t-stat-mini {
-      background: #fff;
-      border: 1.5px solid var(--br);
-      border-radius: 16px;
-      padding: 16px 18px;
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      box-shadow: 0 2px 10px rgba(27, 94, 32, .05);
-      transition: .25s;
-    }
-
-    .t-stat-mini:hover {
-      transform: translateY(-2px);
-      box-shadow: var(--shd);
-    }
-
-    .t-stat-icon {
-      width: 44px;
-      height: 44px;
-      border-radius: 12px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 20px;
-      flex-shrink: 0;
-    }
-
-    .t-stat-icon.green {
-      background: var(--gLt);
-      color: var(--gD);
-    }
-
-    .t-stat-icon.blue {
-      background: rgba(59, 130, 246, .12);
-      color: #2563eb;
-    }
-
-    .t-stat-icon.amber {
-      background: rgba(245, 158, 11, .12);
-      color: #b45309;
-    }
-
+    /* Mini stat cards (.t-stat-mini, .t-stat-icon*, .t-stat-val, .t-stat-label) inherited from base.css */
     .t-stat-icon.orange {
       background: rgba(234, 88, 12, .12);
       color: #ea580c;
-    }
-
-    .t-stat-icon.purple {
-      background: rgba(139, 92, 246, .12);
-      color: #7c3aed;
-    }
-
-    .t-stat-val {
-      font-size: 24px;
-      font-weight: 800;
-      color: var(--td);
-      line-height: 1.1;
-    }
-
-    .t-stat-label {
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--tmu);
-      margin-top: 2px;
     }
 
     /* Role filter pills */
@@ -4478,11 +4277,7 @@
       line-height: 1.1 !important;
     }
 
-    @keyframes execTabPop {
-      0% { transform: scale(0.6) rotate(-24deg); }
-      60% { transform: scale(1.3) rotate(6deg); }
-      100% { transform: scale(1.12); }
-    }
+    /* @keyframes execTabPop and .exec-tab-ind.no-anim inherited from base.css */
 
     .exec-tab-ind {
       position: absolute !important;
@@ -4497,10 +4292,6 @@
       z-index: 0 !important;
       transition: transform 0.45s cubic-bezier(0.34, 1.3, 0.5, 1), width 0.32s cubic-bezier(0.34, 1.3, 0.5, 1) !important;
       will-change: transform, width !important;
-    }
-
-    .exec-tab-ind.no-anim {
-      transition: none !important;
     }
 
     /* Classes & Subjects Floating Tab Switcher (.cs-sw) */

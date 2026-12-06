@@ -1753,16 +1753,36 @@
               <span class="card-badge" id="broadcast-author-tag">Executive Author</span>
             </div>
             <form id="broadcast-form" onsubmit="handleSendBroadcast(event)">
-              <div class="form-group" style="margin-bottom:12px;">
-                <label for="bc-category">Broadcast Type:</label>
-                <select id="bc-category" class="form-input form-select-sm">
-                  <option value="announcement" selected>Announcement</option>
-                  <option value="news">News</option>
-                  <option value="notice">Notice</option>
-                  <option value="update">Update / Release</option>
-                  <option value="circular">Circular</option>
-                  <option value="alert">Urgent Alert</option>
-                </select>
+              <div class="form-row-2" style="margin-bottom:12px;">
+                <div class="form-group">
+                  <label for="bc-category">Broadcast Type:</label>
+                  <select id="bc-category" class="form-input form-select-sm" onchange="syncControllerBroadcastTypeUI()">
+                    <option value="announcement" selected>Announcement (Normal · 7d)</option>
+                    <option value="alert">Alert (IMP · 24h)</option>
+                    <option value="circular">Circular (Normal · Archived)</option>
+                    <option value="reminder">Reminder (IMP · Deadline)</option>
+                    <option value="update">Update (NEW · 3d)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="bc-status">Status Tier:</label>
+                  <select id="bc-status" class="form-input form-select-sm">
+                    <option value="">Auto by Type</option>
+                    <option value="imp">IMP</option>
+                    <option value="normal">NORMAL</option>
+                    <option value="new">NEW</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-group" id="ctrl-bc-ends-wrap" style="display:none;margin-bottom:12px;">
+                <label for="bc-ends-at">Reminder Ends At:</label>
+                <input type="datetime-local" id="bc-ends-at" class="form-input form-select-sm">
+              </div>
+              <div id="ctrl-bc-emergency-wrap" style="display:none;background:#fef2f2;border:1px solid #f87171;border-radius:8px;padding:8px 12px;margin-bottom:12px;">
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#7f1d1d;font-weight:700;cursor:pointer;">
+                  <input type="checkbox" id="bc-emergency" style="accent-color:#dc2626;">
+                  <span><re-icon icon="siren"></re-icon> Emergency Campus Safety Alert (Principal Only · P3 · Modal + Sticky Banner)</span>
+                </label>
               </div>
               <div class="form-group" style="margin-bottom:12px;">
                 <label for="bc-msg">Announcement Message:</label>
@@ -1777,6 +1797,7 @@
                     <option value="warning">Important Notice</option>
                     <option value="urgent">Urgent Priority</option>
                     <option value="success">Success / Congratulatory</option>
+                    <option value="message">Inbox Notification</option>
                   </select>
                 </div>
                 <div class="form-group">
@@ -2654,6 +2675,7 @@
   <script src="/js/core/toast.js"></script>
   <script src="/js/core/modal.js"></script>
   <script src="/js/core/popup.js"></script>
+  <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
   <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
   <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
   <script src="/js/shared/profile.shared.js?v=3.0.0-sb1"></script>

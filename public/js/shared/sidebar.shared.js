@@ -206,16 +206,23 @@
     var live = false;
     var texts = [];
     var kinds = [];
-    all('.msb-badge', item).forEach(function (badge) {
+    var locked = false;
+    all('.msb-badge, .muster-lock-pill', item).forEach(function (badge) {
       var shown = !badge.hidden && badge.style.display !== 'none';
       var text = shown ? badge.textContent.trim() : '';
       var kind = badgeKind(text);
+      var isLockPill = badge.classList.contains('muster-lock-pill');
       if (badge.classList.contains('live')) live = true;
-      setClass(badge, 'msb-badge--tag', kind === 'tag');
-      if (text) { texts.push(text); if (kind) kinds.push(kind); }
+      if (!isLockPill) setClass(badge, 'msb-badge--tag', kind === 'tag');
+      else if (text) locked = true;
+      if (text) {
+        texts.push(text);
+        if (!isLockPill && kind) kinds.push(kind);
+      }
     });
     setClass(item, 'msb-has-tag', kinds.indexOf('tag') !== -1);
-    setClass(item, 'msb-has-count', kinds.indexOf('tag') === -1 && texts.length > 0);
+    setClass(item, 'msb-has-count', kinds.indexOf('tag') === -1 && kinds.length > 0 && !locked);
+    setClass(item, 'msb-has-lock', locked);
 
     var parts = tipParts(label, texts, { countDots: state.countDots, live: live });
 

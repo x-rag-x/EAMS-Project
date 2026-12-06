@@ -9,14 +9,16 @@
  *  - A simulated or failed send counts as not sent -> mailStatus 'failed' (retryable from the queue).
  */
 const M = require('../../models');
-const { getSetting } = require('../../utils/settingsCache');
+const { getSettings } = require('../../utils/settingsCache');
 const { sendWelcomeCredentialsMail } = require('../../utils/mailer');
 const secret = require('./secret');
 
 async function isMailEnabled() {
   try {
-    const v = await getSetting('mailer');
-    return v ? v.enabled !== false : true;
+    const s = await getSettings(['mailer', 'models']);
+    const mailOn = s?.mailer ? (s.mailer.enabled !== false && s.mailer.provider !== 'none' && s.mailer.notifyWelcomeCredentials !== false) : true;
+    const bulkMailOn = s?.models ? s.models.bulkMailCredentials !== false : true;
+    return mailOn && bulkMailOn;
   } catch (_) {
     return true;
   }
@@ -43,7 +45,7 @@ function passwordFor(entry) {
 }
 
 /** Sends one row's login. Mutates entry; never throws for a mail failure. */
-async function deliver(batch, entry, portalUrl) {
+async function deliver(batch, entry, portalUrl, { force = false } = {}) {
   const password = passwordFor(entry);
   const to = entry.data && entry.data.email;
   if (!to || !password) {
@@ -59,7 +61,8 @@ async function deliver(batch, entry, portalUrl) {
       password,
       role: batch.type === 'teacher' ? 'teacher' : 'student',
       institutionName: 'Muster Institution',
-      portalUrl
+      portalUrl,
+      force
     });
   } catch (err) {
     result = { sent: false, error: err.message };
@@ -127,7 +130,7 @@ async function sendRowsAsync(batchId, rowNumbers, { portalUrl } = {}) {
       const clone = { ...entry, data: { ...(entry.data || {}) } };
       let res;
       try {
-        res = await deliver(batch, clone, portalUrl);
+        res = await deliver(batch, clone, portalUrl, { force: true });
       } catch (err) {
         res = { sent: false, error: err.message };
         clone.mailStatus = 'failed';

@@ -18,9 +18,11 @@ const { setPassword, createPwChangeToken, verifyPwChangeToken, consumePwChangeTo
 const { sendGenericMail } = require('../utils/mailer');
 
 const { reverseGeocode } = require('../utils/reverseGeocode');
-const { getSettings } = require('../utils/settingsCache');
+const { getSettings, getSettingsVersion } = require('../utils/settingsCache');
 const { hasSpecial, isAdminUser, resolveAccess } = require('../utils/access');
 const { buildPagesDictionary } = require('../config/pageRegistry');
+const { matchesMaintenanceRole, computeRetryAfterSeconds } = require('../middleware/maintenance');
+const systemMaintenanceService = require('../services/systemMaintenance.service');
 
 const LANDING_PAGE_SETTING_MAP = {
   'selector.html': 'pageSelector',
@@ -604,18 +606,49 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       return res.status(401).json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' });
     }
 
-    // Maintenance check (Sudo + Super exempt)
-    if (!access.exempt.maintenance && maintenance.active) {
-      const affected = maintenance.affectedRoles?.length ? maintenance.affectedRoles : ['teacher', 'student'];
-      if (affected.includes(role)) {
+    // Maintenance & phase gates (Sudo Admin and Special-Access users are always exempt)
+    const rtMaint = await systemMaintenanceService.getMaintenanceRuntimeState().catch(() => null);
+    const loginUserObj = userDoc ? { ...userDoc, role, trackId: userDoc.trackId || shadowUser?.trackId } : { role, trackId: shadowUser?.trackId };
+    const isSpecialMaintUser = systemMaintenanceService.isUserSpecialAccess(loginUserObj, access, rtMaint);
+
+    if (!isSpecialMaintUser) {
+      if (maintenance.active) {
+        const affected = maintenance.affectedRoles?.length ? maintenance.affectedRoles : ['teacher', 'student'];
+        if (matchesMaintenanceRole({ user: loginUserObj, access, affected })) {
+          res.set('Retry-After', String(computeRetryAfterSeconds(maintenance.endTime)));
+          return res.status(503).json({
+            error: maintenance.message || 'System under maintenance.',
+            code: 'MAINTENANCE',
+            maintenance: true,
+            message: maintenance.message || 'System under maintenance.',
+            affectedRoles: affected,
+            endTime: maintenance.endTime || null,
+            startedAt: maintenance.startedAt || null,
+          });
+        }
+      } else if (rtMaint && rtMaint.inSignOutClose) {
+        res.set('Retry-After', String(computeRetryAfterSeconds(rtMaint.endsAt || rtMaint.startsAt)));
         return res.status(503).json({
-          error: maintenance.message || 'System under maintenance.',
+          error: 'Scheduled maintenance starts soon. Sign-in is closed.',
           code: 'MAINTENANCE',
           maintenance: true,
-          message: maintenance.message || 'System under maintenance.',
-          affectedRoles: affected,
-          endTime: maintenance.endTime || null,
-          startedAt: maintenance.startedAt || null,
+          phase: 'closing',
+          message: rtMaint.message || 'Scheduled maintenance is starting shortly.',
+          affectedRoles: rtMaint.affectedRoles || ['teacher', 'student'],
+          endTime: rtMaint.endsAt || null,
+          startedAt: rtMaint.startsAt || null
+        });
+      } else if (rtMaint && rtMaint.inPreLock && (access.flags?.isSub || access.flags?.isSuper)) {
+        res.set('Retry-After', String(computeRetryAfterSeconds(rtMaint.endsAt || rtMaint.startsAt)));
+        return res.status(503).json({
+          error: 'Scheduled maintenance freeze is active. Admin sign-in is on hold.',
+          code: 'MAINT_ADMIN_HELD',
+          maintenance: true,
+          phase: 'freeze',
+          message: rtMaint.message || 'Scheduled maintenance starts within 15 minutes.',
+          affectedRoles: rtMaint.affectedRoles || ['teacher', 'student'],
+          endTime: rtMaint.endsAt || null,
+          startedAt: rtMaint.startsAt || null
         });
       }
     }
@@ -1357,6 +1390,14 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
 
       Promise.allSettled([
         isDev ? Promise.resolve() : clearBlocksForUser(identifier),
+        (isSudo && secSettings.sudoNotifyOnLogin !== false && (userDoc.email || settingsMap?.institution?.institutionEmail))
+          ? sendGenericMail({
+              to: userDoc.email || settingsMap.institution.institutionEmail,
+              subject: `[Muster Security] Sudo Admin Sign-In Alert (@${userDoc.username})`,
+              text: `Sudo Administrator ${userFirstLastName} (@${userDoc.username}) signed in ${locationSummary} via ${deviceSummary} (IP: ${clientDetails.ip}).`,
+              eventKey: 'notifyOnSudoLogin'
+            })
+          : Promise.resolve(),
         logAction(
           shadowUser.trackId || userDoc.trackId || shadowUser._id,
           userFirstLastName,
@@ -2319,6 +2360,7 @@ router.get('/access', authMiddleware, validate(S['GET /access']), asyncHandler(a
     const landing = access.landing || (userRole === 'student' ? 'student.html' : 'teacher.html');
     const accessVersion = Number(req.user?.accessVersion || req.user?.pageRights?.version || access.version || 0);
     const sessionExpiresAt = req.session?.expiresAt || null;
+    const maintenancePhase = await systemMaintenanceService.getPublicMaintenanceStatus().catch(() => null);
 
     // Resolve comprehensive grants list (including disabled grants for R6 locked cards)
     const rawPr = req.user?.rawPageRights || req.user?.pageRights;
@@ -2371,6 +2413,7 @@ router.get('/access', authMiddleware, validate(S['GET /access']), asyncHandler(a
       landing,
       accessVersion,
       sessionExpiresAt,
+      maintenancePhase,
       bootstrapPending: Boolean(req.user?.bootstrapPending),
       mustChangePassword: Boolean(req.user?.mustChangePassword),
       security: {
@@ -2390,7 +2433,8 @@ router.post('/ping', authMiddleware, validate(S['POST /ping']), async (req, res)
   res.json({
     success: true,
     expiresAt: req.session?.expiresAt || null,
-    accessVersion
+    accessVersion,
+    settingsVersion: getSettingsVersion()
   });
 });
 

@@ -336,12 +336,40 @@ function closeSidebar() {
 
 // ── Settings & Policy Loader ─
 var _portalSettings = null;
+function applyPublicModelLocks(pub) {
+  if (!pub) return;
+  var mods = pub.models || {};
+  var disabledLeave = window.MusterFeatureLock
+    ? window.MusterFeatureLock.resolveDisabledLeaveSettings(pub, 'student')
+    : ((mods.modelLeave === false || mods.modelStudentLeave === false) ? [{ key: 'models.modelLeave', label: 'Master Leave / OD System' }] : []);
+  var leaveLocked = disabledLeave.length > 0;
+  var navReq = document.getElementById('nav-requests') || document.getElementById('nav-leave');
+  if (window.MusterFeatureLock) {
+    window.MusterFeatureLock.setTabLocked(navReq, leaveLocked, leaveLocked ? ('Disabled in Settings: ' + disabledLeave.map(function(d){ return d.label; }).join(', ')) : '');
+  }
+
+  var notifLocked = mods.modelNotifications === false;
+  var notifBtn = document.getElementById('st-notif-btn');
+  if (notifBtn) {
+    if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(notifBtn, notifLocked, 'Notifications switched off in Settings (models.modelNotifications)');
+    notifBtn.disabled = notifLocked;
+  }
+
+  var exportLocked = mods.modelExportSheet === false;
+  document.querySelectorAll('.btn-export').forEach(function(b) {
+    if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(b, exportLocked, 'Export Sheet switched off in Settings (models.modelExportSheet)');
+    b.disabled = exportLocked;
+  });
+}
+
 function loadPortalSettings() {
   return api('/api/settings/student-portal')
     .then(function(res) {
       if (res && res.ok) {
         _portalSettings = res;
+        window._portalSettings = res;
         applyPortalSettings(res);
+        applyPublicModelLocks(res);
       }
     })
     .catch(function(err) {
@@ -351,6 +379,19 @@ function loadPortalSettings() {
 
 function applyPortalSettings(cfg) {
   if (!cfg) return;
+  window._portalSettings = cfg;
+
+  var trustEl = document.getElementById('st-trust-chip');
+  if (trustEl && cfg.trust && cfg.trust.enabled === false) {
+    trustEl.style.display = 'none';
+  }
+
+  var repNav = document.getElementById('nav-rep-att');
+  if (repNav && window.MusterFeatureLock && cfg.attendance && cfg.attendance.canMark === false) {
+    window.MusterFeatureLock.setTabLocked(repNav, true, 'Attendance marking is locked in Settings');
+  } else if (repNav && window.MusterFeatureLock) {
+    window.MusterFeatureLock.setTabLocked(repNav, false);
+  }
 
   // Leave limits & hints
   var leaveCfg = cfg.leave || {};
@@ -575,34 +616,19 @@ var _settingsPromise = fetch('/api/settings/public?_t=' + Date.now(), { cache: '
     }
 
     if (pub && pub.models) {
-
-      if (pub.models.modelLeave === false || pub.models.modelStudentLeave === false) {
-
-        var el = document.getElementById('nav-leave');
-
-        if (el) el.style.display = 'none';
-
-      }
-
-      if (pub.models.modelNotifications === false) {
-
-        var el = document.getElementById('st-notif-btn');
-
-        if (el) el.style.display = 'none';
-
-      }
-
-      if (pub.models.modelExportSheet === false) {
-
-        document.querySelectorAll('.btn-export').forEach(function(b){ b.style.display = 'none'; });
-
-      }
-
+      applyPublicModelLocks(pub);
     }
 
     return pub;
 
   }).catch(function(e){ console.warn(e); });
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('muster:settings-updated', function(e) {
+    if (e && e.detail && e.detail.pub) applyPublicModelLocks(e.detail.pub);
+    loadPortalSettings();
+  });
+}
 
 // Fetch active year from yearconfig
 
@@ -4711,7 +4737,9 @@ function renderStudentNotifsList() {
 
       + '<div style="flex:1;">'
 
-      + '<div style="font-size:11.5px;font-weight:700;color:var(--td);display:flex;align-items:center;">' + escapeHtml(n.from) + statusBadge + '</div>'
+      + '<div style="font-size:11.5px;font-weight:700;color:var(--td);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' + escapeHtml(n.from)
+      + (n.broadcastCategory ? '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(n.broadcastCategory) + '" data-bc-emergency="' + (n.broadcastEmergency ? 'true' : 'false') + '">' + escapeHtml(n.broadcastEmergency ? 'EMERGENCY' : String(n.broadcastCategory).toUpperCase()) + '</span>' : '')
+      + statusBadge + '</div>'
 
       + '<div style="font-size:11px;color:var(--tmu);margin-top:2px;line-height:1.4;">' + escapeHtml(n.message) + '</div>'
 

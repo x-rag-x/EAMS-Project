@@ -748,7 +748,8 @@ router.put('/period-notes/:docId/:periodIndex', authMiddleware, requireRole('tea
     const isAdmin = isSudo || hasInstitutionReach(req.user) || req.user.role === 'admin';
 
     // Verify institutional edit lock, autoLock hours, and backdate limits
-    const attConfig = await getCachedSettings('attendance');
+    const allPortalSettings = await getCachedSettings();
+    const attConfig = allPortalSettings?.attendance || {};
     if (!isAdmin) {
       if (attConfig.allowAttendanceEdit === false) {
         return res.status(403).json({ error: 'Editing attendance or period notes is locked by administrator policy.' });
@@ -771,10 +772,10 @@ router.put('/period-notes/:docId/:periodIndex', authMiddleware, requireRole('tea
       if (!pExtended && attConfig.maxAttendanceBackdateDays !== undefined && attConfig.maxAttendanceBackdateDays !== null) {
         const maxBackDays = Number(attConfig.maxAttendanceBackdateDays);
         if (maxBackDays >= 0 && doc.date) {
-          const docDateOnly = new Date(doc.date).toISOString().slice(0, 10);
+          const docDateOnly = todayIST(doc.date);
           const minDate = new Date();
           minDate.setDate(minDate.getDate() - maxBackDays);
-          const minDateOnly = minDate.toISOString().slice(0, 10);
+          const minDateOnly = todayIST(minDate);
           if (docDateOnly < minDateOnly) {
             return res.status(403).json({
               error: `Date exceeds maximum backdate allowance of ${maxBackDays} day(s).`,

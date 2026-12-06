@@ -4,7 +4,7 @@ const M = require('../../models');
 const { getSchema, findColumn, normalizeHeader } = require('./schema');
 const { isSudoCaller } = require('./access');
 const { assertInScope } = require('../../middleware/auth');
-const { normalizeYearRange, isValidYearRange, toBatchTrackId, buildStudentTrackId } = require('../../utils/yearFormat');
+const { normalizeYearRange, isValidYearRange, toBatchTrackId, buildStudentTrackId, buildTeacherTrackId } = require('../../utils/yearFormat');
 const { sanitizeFullName, splitFirstLastName } = require('../../utils/nameFormat');
 const { todayIST } = require('../../utils/institutionTime');
 
@@ -622,7 +622,7 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
             firstName,
             lastName,
             employeeNo: empId,
-            trackId: 'TRTCH' + (empId ? String(empId).trim() : Date.now()),
+            trackId: buildTeacherTrackId(empId),
             department: matchedDept ? matchedDept.name : dn,
             deptId: matchedDept ? matchedDept._id : null,
             deptCode: matchedDept ? matchedDept.code : '',

@@ -390,6 +390,50 @@ ws.onopen = function () {
         handleRemoteCommand(msg);
         break;
 
+      case 'broadcast':
+        logDiag(`Live broadcast pushed to board: category=${msg.category || 'announcement'} emergency=${Boolean(msg.emergency)}`, msg.emergency ? 'WARN' : 'INFO');
+        (function renderBoardBroadcast() {
+          var bar = document.getElementById('boardBroadcastBar');
+          if (!bar) return;
+          if (window._boardBcTimer) {
+            clearTimeout(window._boardBcTimer);
+            window._boardBcTimer = null;
+          }
+          if (!msg.active || !msg.message) {
+            bar.classList.remove('vis');
+            return;
+          }
+          var cat = String(msg.category || 'announcement').toLowerCase();
+          var isEmg = Boolean(msg.emergency && cat === 'alert');
+          var st = String(msg.statusTier || (isEmg || cat === 'alert' ? 'imp' : 'normal')).toLowerCase();
+          bar.dataset.bcType = cat;
+          bar.dataset.bcEmergency = isEmg ? 'true' : 'false';
+          bar.dataset.bcStatus = st;
+          var pillEl = document.getElementById('boardBroadcastPill');
+          if (pillEl) pillEl.textContent = isEmg ? 'EMERGENCY' : String(msg.label || cat).toUpperCase();
+          var stEl = document.getElementById('boardBroadcastStatus');
+          if (stEl) {
+            stEl.dataset.bcStatus = st;
+            stEl.textContent = st.toUpperCase();
+          }
+          var msgEl = document.getElementById('boardBroadcastMsg');
+          if (msgEl) msgEl.textContent = msg.message;
+          var metaEl = document.getElementById('boardBroadcastMeta');
+          if (metaEl) metaEl.textContent = msg.senderName || '';
+          bar.classList.add('vis');
+
+          var autoEndAt = msg.endsAt || msg.expiresAt;
+          if (!isEmg && autoEndAt) {
+            var msLeft = new Date(autoEndAt).getTime() - Date.now();
+            if (msLeft > 0 && msLeft <= 24 * 3600 * 1000) {
+              window._boardBcTimer = setTimeout(function () {
+                bar.classList.remove('vis');
+              }, msLeft + 500);
+            }
+          }
+        })();
+        break;
+
       case 'maintenance':
         logDiag(`Timetable maintenance status update: active=${msg.active}`, 'WARN');
         const maintEl = document.getElementById('maintenanceOverlay');

@@ -14,6 +14,8 @@ const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { isSudo, isSudoAdmin, isPrincipalUser, hasInstitutionReach, isHodUser } = require('../utils/access');
 const { matchesUserDept } = require('../utils/leaveAuth');
 
+router.use(authMiddleware, checkModuleGuard('modelExams', 'Exams Module'));
+
 function hasExamManagePrivilege(req) {
   if (!req || !req.user) return false;
   if (isSudo(req) || isSudoAdmin(req.user) || isPrincipalUser(req.user) || hasInstitutionReach(req.user)) return true;

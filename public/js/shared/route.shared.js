@@ -140,15 +140,15 @@
     control: {
       file: 'control.html',
       wired: true,
-      tabs: 'overview:overview users:usergrid broadcasts:broadcasts data:data backup:backup ' +
-        'archive:archive recycle-bin:recycle-bin maintenance:maintenance',
+      tabs: 'overview:overview users:usergrid pages:pages maintenance:maintenance backup:backup ' +
+        'archive:archive recycle-bin:recycle-bin data:data broadcasts:broadcasts',
       pops: '9wpptv:ug-edit-modal:user hpw6kp:ug-att-modal:user mwfq22:recycle-inspect-modal:record ' +
         '2jt7dh:m-attendance-date'
     },
     settings: {
       file: 'settings.html',
       wired: true,
-      tabs: 'institution:institution pages:pages attendance:attendance teachers:teachers models:models academic:academic broadcast:broadcast ' +
+      tabs: 'institution:institution academic:academic attendance:attendance teachers:teachers models:models broadcast:broadcast ' +
         'drive-sync:driveSync mailer:mailer security:security trust:trust history:history advanced:advanced',
       pops: ''
     },

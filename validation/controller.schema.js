@@ -275,6 +275,9 @@ module.exports = {
       message: noControl(2000, 'message', { allowNewlines: true }),
       category: f.enumOf(M.BroadcastHistory, 'category').optional(),
       level: f.enumOf(M.BroadcastHistory, 'level').optional(),
+      emergency: z.boolean().optional(),
+      statusTier: f.enumOf(M.BroadcastHistory, 'statusTier').optional(),
+      endsAt: z.union([z.string().trim().max(64), z.null()]).optional(),
       targetRoles: z.array(z.enum(['all', 'student', 'teacher', 'admin', 'hod', 'principal'])).min(1).max(10).optional(),
       popupDurationSec: z.coerce.number().int().min(3).max(120).optional()
     }).strict()

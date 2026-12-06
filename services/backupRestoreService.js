@@ -16,7 +16,7 @@ const { encryptBackupPayload, decryptBackupPayload } = require('../utils/backupC
 const { uploadBufferToDrive, BACKUP_FOLDER_ID } = require('../utils/googleDrive');
 const { sendBackupNotificationMail } = require('../utils/googleMailer');
 const { logAction } = require('../utils/logAction');
-const { invalidateSettingsCache } = require('../utils/settingsCache');
+const { invalidateSettingsCache, getSettings } = require('../utils/settingsCache');
 const countService = require('./countService');
 
 /**
@@ -201,20 +201,28 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
     compressionOptions: { level: 6 }
   });
 
+  let settingsMap = {};
+  try { settingsMap = (await getSettings(['driveSync', 'mailer'])) || {}; } catch (_) {}
+  const driveCfg = settingsMap.driveSync || {};
+  const mailCfg = settingsMap.mailer || {};
+
   // Upload directly to Google Drive (backup folder) from memory buffer (zero local disk writes)
   let driveResult = { success: false, driveUrl: '', fileId: '' };
-  try {
-    const gResult = await uploadBufferToDrive(
-      zipBuffer,
-      `${backupId}.zip`,
-      'application/zip',
-      BACKUP_FOLDER_ID
-    );
-    if (gResult && gResult.fileId) {
-      driveResult = gResult;
+  if (driveCfg.enabled !== false && driveCfg.syncSystemBackups !== false) {
+    try {
+      const targetFolderId = String(driveCfg.backupFolderId || '').trim() || BACKUP_FOLDER_ID;
+      const gResult = await uploadBufferToDrive(
+        zipBuffer,
+        `${backupId}.zip`,
+        'application/zip',
+        targetFolderId
+      );
+      if (gResult && gResult.fileId) {
+        driveResult = gResult;
+      }
+    } catch (driveErr) {
+      console.warn('[BackupService] Drive upload warning:', driveErr.message);
     }
-  } catch (driveErr) {
-    console.warn('[BackupService] Drive upload warning:', driveErr.message);
   }
 
   const finalDriveUrl =
@@ -261,21 +269,23 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
 
   // Dispatch rich email via Google Mail
   let mailResult = { sent: false };
-  try {
-    mailResult = await sendBackupNotificationMail({
-      to: sudoAdmin.email,
-      recipientName: sudoAdmin.name,
-      backupId,
-      createdAt: timestamp.toISOString(),
-      totalDocs,
-      collectionsSummary: collections,
-      driveUrl: finalDriveUrl,
-      backupPassword,
-      requesterInfo,
-      deviceInfo
-    });
-  } catch (mailErr) {
-    console.warn('[BackupService] Mail dispatch warning:', mailErr.message);
+  if (mailCfg.enabled !== false && mailCfg.provider !== 'none' && mailCfg.notifySudoOnBackup !== false) {
+    try {
+      mailResult = await sendBackupNotificationMail({
+        to: sudoAdmin.email,
+        recipientName: sudoAdmin.name,
+        backupId,
+        createdAt: timestamp.toISOString(),
+        totalDocs,
+        collectionsSummary: collections,
+        driveUrl: finalDriveUrl,
+        backupPassword,
+        requesterInfo,
+        deviceInfo
+      });
+    } catch (mailErr) {
+      console.warn('[BackupService] Mail dispatch warning:', mailErr.message);
+    }
   }
 
   // Add audit log

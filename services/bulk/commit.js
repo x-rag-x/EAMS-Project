@@ -8,7 +8,7 @@ const { transition } = require('./stateMachine');
 const { postMessage } = require('./messages');
 const storage = require('./storage');
 const { uploadBulkBackupZip } = require('../../utils/driveStore');
-const { normalizeYearRange, toBatchTrackId, buildStudentTrackId } = require('../../utils/yearFormat');
+const { normalizeYearRange, toBatchTrackId, buildStudentTrackId, buildTeacherTrackId } = require('../../utils/yearFormat');
 const { sanitizeFullName, splitFirstLastName } = require('../../utils/nameFormat');
 const { logAction } = require('../../utils/logAction');
 
@@ -129,7 +129,7 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
         } else if (batch.type === 'teacher') {
           const defaultPassword = data.password || cfg.TEACHER_PASSWORD || 'teacher123';
           const hash = await bcrypt.hash(defaultPassword, cfg.BCRYPT_ROUNDS);
-          const generatedTrackId = 'TRTCH' + (data.employeeNo ? String(data.employeeNo).trim() : Date.now());
+          const generatedTrackId = buildTeacherTrackId(data.employeeNo);
 
           const cleanFullName = sanitizeFullName(data.fullName);
           const split = splitFirstLastName(cleanFullName);

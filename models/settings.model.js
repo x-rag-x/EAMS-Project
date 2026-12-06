@@ -74,14 +74,22 @@ SettingHistorySchema.index({ timestamp: -1 });
 SettingHistorySchema.index({ card: 1, key: 1 });
 
 const BroadcastHistorySchema = new mongoose.Schema({
-  message:          { type: String, required: true, maxlength: 500, trim: true },
+  message:          { type: String, required: true, maxlength: 2000, trim: true },
   category:         { type: String, enum: BROADCAST_CATEGORIES, default: 'announcement', maxlength: 64, trim: true },
+  emergency:        { type: Boolean, default: false },
+  statusTier:       { type: String, enum: ['imp', 'normal', 'new'], default: 'normal', maxlength: 16, trim: true },
+  pushPriority:     { type: String, enum: ['P0', 'P1', 'P2', 'P3'], default: 'P1', maxlength: 8, trim: true },
   level:            { type: String, enum: ['info', 'warning', 'urgent', 'success', 'message'], default: 'info', maxlength: 64, trim: true },
-  tag:              { type: String, enum: ['admin', 'hod', 'principal'], default: 'admin', maxlength: 64, trim: true },
+  tag:              { type: String, enum: ['admin', 'hod', 'principal', 'coordinator', 'system'], default: 'admin', maxlength: 64, trim: true },
   targetRoles:      { type: [{ type: String, maxlength: 64, trim: true }], default: ['all'] },
   targetDeptId:     { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
   targetDeptCode:   { type: String, default: '', maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
   broadcastType:    { type: String, enum: ['general', 'meet_defaulters'], default: 'general', maxlength: 64, trim: true },
+  source:           { type: String, enum: ['control', 'controller', 'timetable', 'system'], default: 'control', maxlength: 32, trim: true },
+  active:           { type: Boolean, default: true },
+  retractedAt:      { type: Date, default: null },
+  endsAt:           { type: Date, default: null },
+  expiresAt:        { type: Date, default: null },
   isForcedAll:      { type: Boolean, default: false },
   popupDurationSec: { type: Number, default: 10 },
   sentCount:        { type: Number, default: 0 },
@@ -98,6 +106,8 @@ const BroadcastHistorySchema = new mongoose.Schema({
   dispatchedAt:     { type: Date, default: Date.now },
 }, { timestamps: true });
 BroadcastHistorySchema.index({ dispatchedAt: -1 });
+BroadcastHistorySchema.index({ category: 1, dispatchedAt: -1 });
+BroadcastHistorySchema.index({ active: 1, dispatchedAt: -1 });
 
 const UndoLogSchema = new mongoose.Schema({
   collectionName: { type: String, required: true, maxlength: 120, trim: true },

@@ -15,9 +15,10 @@ const { logAction } = require('../utils/logAction');
 const { _serverStartTime, _serverLogs } = require('../utils/serverState');
 const { criticalDeleteLimiter } = require('../utils/rateLimiters');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
-const { checkModuleGuard } = require('../middleware/portalGuard');
-const { invalidateSettingsCache } = require('../utils/settingsCache');
-const { resolveBroadcastCategory, getBroadcastCategoryLabel } = require('../utils/broadcastCategory');
+const { checkModuleGuard, checkControlPortalGuard } = require('../middleware/portalGuard');
+const { invalidateSettingsCache, getSetting } = require('../utils/settingsCache');
+const { resolveBroadcastCategory, getBroadcastCategoryLabel, resolveBroadcastMeta } = require('../utils/broadcastCategory');
+const { broadcastBoardBroadcast } = require('../services/board.socket');
 
 const path = require('path');
 const fs = require('fs');
@@ -59,7 +60,7 @@ router.post('/backup', authMiddleware, validate(S['POST /backup']), requirePage(
 }));
 
 // GET /api/system/backup/download/:backupId - Redirect to Google Drive cloud backup
-router.get('/backup/download/:backupId', authMiddleware, validate(S['GET /backup/download/:backupId']), requirePage('control', 'view', { tab: 'backup' }), asyncHandler(async (req, res, next) => {
+router.get('/backup/download/:backupId', authMiddleware, validate(S['GET /backup/download/:backupId']), requirePage('control', 'view', { tab: 'backup' }), checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), asyncHandler(async (req, res, next) => {
   try {
     const backupId = sanitizeToString(req.params.backupId);
     if (!backupId || !backupId.startsWith('EAMS_BK_')) {
@@ -76,7 +77,7 @@ router.get('/backup/download/:backupId', authMiddleware, validate(S['GET /backup
   }
 }));
 
-router.get('/backup/history', authMiddleware, validate(S['GET /backup/history']), requirePage('control', 'view', { tab: 'backup' }), asyncHandler(async (req, res, next) => {
+router.get('/backup/history', authMiddleware, validate(S['GET /backup/history']), requirePage('control', 'view', { tab: 'backup' }), checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), asyncHandler(async (req, res, next) => {
   try {
     const logs = await M.Log.find({ action: 'System Backup Created' }).sort({ time: -1 }).limit(20).lean();
     res.json(logs);
@@ -93,7 +94,7 @@ function restoreError(res, next, err) {
 }
 
 // GET /api/system/backups - backups the restore screen can open (no keys)
-router.get('/backups', authMiddleware, requireSudoAdmin, validate(S['GET /backups']), asyncHandler(async (req, res, next) => {
+router.get('/backups', authMiddleware, requireSudoAdmin, checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), validate(S['GET /backups']), asyncHandler(async (req, res, next) => {
   try {
     const backups = await restore.backups();
     res.json({ ok: true, data: { backups }, backups });
@@ -102,7 +103,7 @@ router.get('/backups', authMiddleware, requireSudoAdmin, validate(S['GET /backup
 
 // POST /api/system/restore/inspect - a listed backup (backupId) or an uploaded .zip, plus its key.
 // Verifies it, opens a 1-hour restore session and compares every collection with today.
-router.post('/restore/inspect', authMiddleware, requireSudoAdmin, bulkHeavyLimiter, diskUpload.single('backupFile'), validate(S['POST /restore/inspect']), asyncHandler(async (req, res, next) => {
+router.post('/restore/inspect', authMiddleware, requireSudoAdmin, checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), bulkHeavyLimiter, diskUpload.single('backupFile'), validate(S['POST /restore/inspect']), asyncHandler(async (req, res, next) => {
   let tempFilePath = null;
   try {
     let buffer;
@@ -136,7 +137,7 @@ router.post('/restore/inspect', authMiddleware, requireSudoAdmin, bulkHeavyLimit
 }));
 
 // GET /api/system/restore/history
-router.get('/restore/history', authMiddleware, requireSudoAdmin, validate(S['GET /restore/history']), asyncHandler(async (req, res, next) => {
+router.get('/restore/history', authMiddleware, requireSudoAdmin, checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), validate(S['GET /restore/history']), asyncHandler(async (req, res, next) => {
   try {
     const history = await restore.history();
     res.json({ ok: true, data: { history }, history });
@@ -160,7 +161,7 @@ router.post('/restore/:sessionId/plan', authMiddleware, requireSudoAdmin, valida
 }));
 
 // POST /api/system/restore/:sessionId/execute - safety snapshot first, then the plan; runs in the background
-router.post('/restore/:sessionId/execute', authMiddleware, requireSudoAdmin, bulkHeavyLimiter, validate(S['POST /restore/:sessionId/execute']), asyncHandler(async (req, res, next) => {
+router.post('/restore/:sessionId/execute', authMiddleware, requireSudoAdmin, checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), bulkHeavyLimiter, validate(S['POST /restore/:sessionId/execute']), asyncHandler(async (req, res, next) => {
   try {
     const out = await restore.execute(req.params.sessionId, req.user, {
       maintenance: req.body.maintenance !== false,
@@ -193,7 +194,7 @@ router.get('/restore/:sessionId/events', authMiddleware, requireSudoAdmin, valid
 });
 
 // POST /api/system/restore/:runId/undo - put the safety snapshot back (once, within 24 hours)
-router.post('/restore/:runId/undo', authMiddleware, requireSudoAdmin, bulkHeavyLimiter, validate(S['POST /restore/:runId/undo']), asyncHandler(async (req, res, next) => {
+router.post('/restore/:runId/undo', authMiddleware, requireSudoAdmin, checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), bulkHeavyLimiter, validate(S['POST /restore/:runId/undo']), asyncHandler(async (req, res, next) => {
   try {
     const out = await restore.undo(req.params.runId, req.user, { ip: req.ip });
     res.json({ ok: true, message: 'Undone. Everything the restore changed is back as it was.', data: out, ...out });
@@ -201,7 +202,7 @@ router.post('/restore/:runId/undo', authMiddleware, requireSudoAdmin, bulkHeavyL
 }));
 
 // POST /api/system/export - Export database collections with password protection
-router.post('/export', authMiddleware, validate(S['POST /export']), requirePage('control', 'export', { tab: 'data' }), asyncHandler(async (req, res, next) => {
+router.post('/export', authMiddleware, validate(S['POST /export']), requirePage('control', 'export', { tab: 'data' }), checkControlPortalGuard, checkModuleGuard('modelExportSheet', 'Export Sheet'), asyncHandler(async (req, res, next) => {
   try {
     if (!isSudoAdmin(req.user) && req.scope?.type !== 'institution') {
       return res.status(403).json({ error: 'Access denied: Institution-wide scope or Sudo Admin required' });
@@ -304,9 +305,14 @@ router.get('/health', authMiddleware, validate(S['GET /health']), requirePage('c
     ]);
     const totalUsers = await M.User.countDocuments({ status: 'active' });
     const activeTeachers = activeTeachersCount;
+    const adv = await getSetting('advanced');
+    const configuredErrCount = Math.min(100, Math.max(1, Number(adv?.errorsCount) || 20));
     const errFilter = { severity: { $in: ['critical', 'error', 'warning'] } };
     const errLimitParam = sanitizeToString(req.query.errLimit);
-    const errLimit = Math.min(100, Math.max(1, parseInt(errLimitParam, 10) || 20));
+    const parsedErrLimit = parseInt(errLimitParam, 10);
+    const errLimit = errLimitParam && Number.isFinite(parsedErrLimit)
+      ? Math.min(100, Math.max(1, parsedErrLimit))
+      : configuredErrCount;
     const errMode = sanitizeToString(req.query.errMode);
     if (errMode === 'week') {
       errFilter.time = { $gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) };
@@ -318,6 +324,7 @@ router.get('/health', authMiddleware, validate(S['GET /health']), requirePage('c
       dbConnected: dbState === 1,
       serverUptime: Math.floor(process.uptime()),
       errorCount, warnCount, totalUsers, activeTeachers, recentErrors,
+      errorsCount: configuredErrCount,
       memoryMB: (process.memoryUsage().heapUsed / 1024 / 1024).toFixed(1),
       nodeVersion: process.version,
     });
@@ -442,116 +449,218 @@ router.post('/delete-adder', authMiddleware, validate(S['POST /delete-adder']), 
 // POST /api/system/broadcast/send - Dispatch broadcast banner and notifications
 router.post('/broadcast/send', authMiddleware, validate(S['POST /broadcast/send']), requirePage('control', 'create', { tab: 'broadcasts' }), asyncHandler(async (req, res, next) => {
   try {
-    const { message, category, level = 'info', targetRoles = ['all'], isForcedAll = false, popupDurationSec = 10 } = req.body;
+    const {
+      message,
+      category,
+      level = 'info',
+      emergency = false,
+      statusTier,
+      endsAt = null,
+      targetRoles = ['all'],
+      isForcedAll = false,
+      popupDurationSec = 10,
+      showBanner = true,
+      sendInbox = true,
+      sendBoards = true
+    } = req.body;
     if (!message || !message.trim()) {
       return res.status(400).json({ error: 'Broadcast message content is required' });
     }
 
-    const duration = Math.min(120, Math.max(3, parseInt(popupDurationSec, 10) || 10));
+    const existingBroadcast = await getSetting('broadcast');
+    const rawDuration = popupDurationSec !== undefined ? popupDurationSec : (existingBroadcast?.defaultPopupDurationSec ?? 10);
+    const duration = Math.min(120, Math.max(3, parseInt(rawDuration, 10) || 10));
     const validLevel = ['info', 'warning', 'urgent', 'success', 'message'].includes(level) ? level : 'info';
-    const validCategory = resolveBroadcastCategory(category, validLevel);
-    const categoryLabel = getBroadcastCategoryLabel(validCategory, validLevel);
-
-    // Update active broadcast in settings
-    await M.Settings.findOneAndUpdate(
-      { key: 'broadcast' },
-      {
-        card: 'System Broadcasts',
-        value: {
-          systemBannerActive: true,
-          systemBannerMessage: message.trim(),
-          systemBannerCategory: validCategory,
-          systemBannerLevel: validLevel,
-          defaultPopupDurationSec: duration,
-          targetRoles: isForcedAll ? ['all'] : targetRoles,
-          isForcedAll: !!isForcedAll,
-          updatedAt: new Date()
-        },
-        updatedBy: req.user.name || 'Admin'
-      },
-      { upsert: true }
+    const meta = resolveBroadcastMeta({ category, level: validLevel, emergency: !!emergency, statusTier, endsAt });
+    const callerIsPrincipalOrSudo = Boolean(
+      isSudoAdmin(req.user) ||
+      req.user?.isPrincipal === true ||
+      req.access?.flags?.isPrincipal === true ||
+      req.user?.role === 'principal'
     );
-    invalidateSettingsCache('broadcast');
+    if (meta.emergency && !callerIsPrincipalOrSudo) {
+      return res.status(403).json({
+        error: 'Emergency broadcasts require Principal or Sudo Admin privileges.',
+        code: 'FORBIDDEN'
+      });
+    }
 
-    // Fetch target user IDs
+    const validCategory = meta.category;
+    const categoryLabel = meta.label;
+    const effectiveLevel = meta.emergency ? 'urgent' : (validLevel === 'info' && meta.category === 'alert' ? 'warning' : validLevel);
+    const effectiveRoles = isForcedAll ? ['all'] : (Array.isArray(targetRoles) && targetRoles.length ? targetRoles : ['all']);
+    const supportsBanner = meta.surfaces.portalBanner || meta.surfaces.loginBanner;
+    const activateBanner = supportsBanner && !(validLevel === 'message' && showBanner === false) && showBanner !== false;
+
+    // Update active broadcast in settings when banner delivery is enabled without wiping autoExpireHours / defaults
+    if (activateBanner) {
+      await M.Settings.findOneAndUpdate(
+        { key: 'broadcast' },
+        {
+          $set: {
+            card: 'System Broadcasts',
+            'value.systemBannerActive': true,
+            'value.systemBannerMessage': message.trim(),
+            'value.systemBannerCategory': validCategory,
+            'value.systemBannerEmergency': meta.emergency,
+            'value.systemBannerStatus': meta.statusTier,
+            'value.systemBannerEndsAt': meta.endsAt,
+            'value.systemBannerExpiresAt': meta.expiresAt,
+            'value.systemBannerLevel': effectiveLevel,
+            'value.defaultPopupDurationSec': duration,
+            'value.targetRoles': effectiveRoles,
+            'value.isForcedAll': !!isForcedAll || meta.emergency,
+            'value.updatedAt': new Date(),
+            updatedBy: req.user.name || 'Admin',
+          }
+        },
+        { upsert: true }
+      );
+      invalidateSettingsCache('broadcast');
+    }
+
+    // Fetch targeted active recipients
     const sentUserIds = [];
+    const seenRecipientKeys = new Set();
     const failedDetails = [];
     let students = [];
     let teachers = [];
 
-    const shouldIncludeStudents = isForcedAll || targetRoles.includes('all') || targetRoles.includes('student');
-    const shouldIncludeTeachers = isForcedAll || targetRoles.includes('all') || targetRoles.includes('teacher');
+    const includeStudents = isForcedAll || meta.emergency || effectiveRoles.includes('all') || effectiveRoles.includes('student');
+    const includeAllTeachers = isForcedAll || meta.emergency || effectiveRoles.includes('all') || effectiveRoles.includes('teacher');
+    const specificStaffFilters = [];
+    if (!includeAllTeachers) {
+      if (effectiveRoles.includes('hod')) {
+        specificStaffFilters.push({ 'specials.option': { $in: ['isHod', 'isHOD'] } }, { isHod: true }, { role: 'hod' });
+      }
+      if (effectiveRoles.includes('principal')) {
+        specificStaffFilters.push({ 'specials.option': 'isPrincipal' }, { isPrincipal: true });
+      }
+      if (effectiveRoles.includes('admin')) {
+        specificStaffFilters.push(
+          { 'specials.option': 'isAdmin' },
+          { isAdmin: true },
+          { isSudoAdmin: true },
+          { adminFlag: { $in: ['sudo', 'super', 'sub', 'admin'] } },
+          { role: { $in: ['admin', 'sudo'] } }
+        );
+      }
+    }
 
-    if (shouldIncludeStudents) {
+    if (includeStudents) {
       try {
-        students = await M.Student.find({}, '_id registerNo fullName trackId').lean();
-        students.forEach(s => sentUserIds.push(s.registerNo || s.trackId || String(s._id)));
+        students = await M.Student.find({ active: { $ne: false } }, '_id registerNo fullName trackId').lean();
+        students.forEach(s => {
+          const uid = s.registerNo || s.trackId || String(s._id);
+          if (!seenRecipientKeys.has('stu:' + uid)) {
+            seenRecipientKeys.add('stu:' + uid);
+            sentUserIds.push(uid);
+          }
+        });
       } catch (err) {
         failedDetails.push({ userId: 'students_group', error: err.message });
       }
     }
 
-    if (shouldIncludeTeachers) {
+    if (includeAllTeachers || specificStaffFilters.length > 0) {
       try {
-        teachers = await M.Teacher.find({}, '_id username fullName trackId').lean();
-        teachers.forEach(t => sentUserIds.push(t.username || t.trackId || String(t._id)));
+        const tQuery = includeAllTeachers
+          ? { active: { $ne: false } }
+          : { active: { $ne: false }, $or: specificStaffFilters };
+        teachers = await M.Teacher.find(tQuery, '_id username fullName trackId').lean();
+        teachers.forEach(t => {
+          const uid = t.username || t.trackId || String(t._id);
+          if (!seenRecipientKeys.has('tch:' + uid)) {
+            seenRecipientKeys.add('tch:' + uid);
+            sentUserIds.push(uid);
+          }
+        });
       } catch (err) {
         failedDetails.push({ userId: 'teachers_group', error: err.message });
       }
     }
 
-    // If level is 'message', also push notification into User Notification inbox
-    if (validLevel === 'message') {
+    // Push Inbox notices (all 5 types + emergency route to ann.* in inbox)
+    if (meta.surfaces.inbox && sendInbox !== false) {
       const notifDocs = [];
-      if (shouldIncludeStudents) {
-        students.forEach(s => {
-          notifDocs.push({
-            type: 'info',
-            from: req.user.name || 'Admin Broadcast',
-            fromRole: 'admin',
-            toStudentId: s._id,
-            toStudentName: s.fullName || '',
-            toStudentTrackId: s.trackId || '',
-            message: message.trim(),
-            priority: 'High',
-            status: 'Delivered',
-            time: new Date()
-          });
+      students.forEach(s => {
+        notifDocs.push({
+          type: 'info',
+          from: req.user.name || 'Admin Broadcast',
+          fromRole: req.user.role || 'admin',
+          toStudentId: s._id,
+          toStudentName: s.fullName || '',
+          toStudentTrackId: s.trackId || '',
+          message: message.trim(),
+          priority: meta.notifPriority,
+          broadcastCategory: meta.category,
+          broadcastStatus: meta.statusTier,
+          broadcastEmergency: meta.emergency,
+          status: 'Delivered',
+          time: new Date()
         });
-      }
-      if (shouldIncludeTeachers) {
-        teachers.forEach(t => {
-          notifDocs.push({
-            type: 'info',
-            from: req.user.name || 'Admin Broadcast',
-            fromRole: 'admin',
-            toTeacherId: t._id,
-            toTeacherName: t.fullName || '',
-            toTeacherTrackId: t.trackId || '',
-            message: message.trim(),
-            priority: 'High',
-            status: 'Delivered',
-            time: new Date()
-          });
+      });
+      teachers.forEach(t => {
+        notifDocs.push({
+          type: 'info',
+          from: req.user.name || 'Admin Broadcast',
+          fromRole: req.user.role || 'admin',
+          toTeacherId: t._id,
+          toTeacherName: t.fullName || '',
+          toTeacherTrackId: t.trackId || '',
+          message: message.trim(),
+          priority: meta.notifPriority,
+          broadcastCategory: meta.category,
+          broadcastStatus: meta.statusTier,
+          broadcastEmergency: meta.emergency,
+          status: 'Delivered',
+          time: new Date()
         });
-      }
+      });
       if (notifDocs.length > 0) {
-        await sendNotices('ann.broadcast', notifDocs, {
-          params: { title: categoryLabel, message: message.trim() }
+        await sendNotices(meta.inboxType, notifDocs, {
+          params: { title: `${categoryLabel} [${meta.statusTier.toUpperCase()}]`, message: message.trim() },
+          reason: meta.emergency ? 'emergency' : 'broadcast'
         }).catch(err => {
           console.error('[Broadcast Notification Push Error]:', err.message);
         });
       }
     }
 
+    // Push to connected Smart Boards for alert, emergency, and announcement
+    let boardPushResult = { targetedCount: 0, sentCount: 0 };
+    if (meta.surfaces.smartBoard && sendBoards !== false) {
+      try {
+        boardPushResult = broadcastBoardBroadcast({
+          category: meta.category,
+          emergency: meta.emergency,
+          statusTier: meta.statusTier,
+          label: meta.label,
+          message: message.trim(),
+          endsAt: meta.endsAt,
+          expiresAt: meta.expiresAt,
+          senderName: req.user.name || 'Admin',
+          senderRole: req.user.role || 'admin'
+        });
+      } catch (_) {}
+    }
+
     // Save to BroadcastHistory
     const broadcastRecord = await M.BroadcastHistory.create({
       message: message.trim(),
       category: validCategory,
-      level: validLevel,
-      targetRoles: isForcedAll ? ['all'] : targetRoles,
-      isForcedAll: !!isForcedAll,
+      emergency: meta.emergency,
+      statusTier: meta.statusTier,
+      pushPriority: meta.pushPriority,
+      level: effectiveLevel,
+      tag: callerIsPrincipalOrSudo && (req.user?.isPrincipal || req.user?.role === 'principal') ? 'principal' : 'admin',
+      targetRoles: effectiveRoles,
+      isForcedAll: !!isForcedAll || meta.emergency,
       popupDurationSec: duration,
+      source: 'control',
+      active: true,
+      endsAt: meta.endsAt,
+      expiresAt: meta.expiresAt,
       sentCount: sentUserIds.length,
       sentUserIds,
       failedCount: failedDetails.length,
@@ -570,20 +679,25 @@ router.post('/broadcast/send', authMiddleware, validate(S['POST /broadcast/send'
       req.user.trackId || req.user._id,
       req.user.name,
       req.user.role,
-      'Broadcast Sent',
-      `Category: ${categoryLabel} | Level: ${validLevel} | Duration: ${duration}s | Sent to ${sentUserIds.length} users | Msg: "${message.slice(0, 50)}"`,
+      meta.emergency ? 'Emergency Broadcast Sent' : 'Broadcast Sent',
+      `Category: ${categoryLabel} (${meta.pushPriority}/${meta.statusTier}) | Level: ${effectiveLevel} | Boards: ${boardPushResult.sentCount} | Sent to ${sentUserIds.length} users | Msg: "${message.slice(0, 50)}"`,
       'system',
-      'info',
+      meta.emergency ? 'warn' : 'info',
       req.ip,
       req.user.sessionId,
-      { module: 'control', subType: 'broadcast', trackId: req.user.trackId }
+      { module: 'control', subType: 'broadcast', category: validCategory, emergency: meta.emergency, trackId: req.user.trackId }
     );
 
     res.json({
       success: true,
       broadcastId: broadcastRecord._id,
+      category: validCategory,
+      emergency: meta.emergency,
+      statusTier: meta.statusTier,
+      pushPriority: meta.pushPriority,
       sentCount: sentUserIds.length,
       sentUserIds,
+      boardsNotified: boardPushResult.sentCount,
       failedCount: failedDetails.length,
       failedDetails,
       popupDurationSec: duration
@@ -595,9 +709,13 @@ router.post('/broadcast/send', authMiddleware, validate(S['POST /broadcast/send'
 
 router.get('/broadcast/history', authMiddleware, validate(S['GET /broadcast/history']), requirePage('control', 'view', { tab: 'broadcasts' }), asyncHandler(async (req, res, next) => {
   try {
-    const history = await M.BroadcastHistory.find()
+    const filter = {};
+    if (req.query.category) {
+      filter.category = resolveBroadcastCategory(req.query.category);
+    }
+    const history = await M.BroadcastHistory.find(filter)
       .sort({ dispatchedAt: -1 })
-      .limit(50)
+      .limit(100)
       .lean();
     res.json(history);
   } catch (err) {
@@ -605,18 +723,54 @@ router.get('/broadcast/history', authMiddleware, validate(S['GET /broadcast/hist
   }
 }));
 
-router.post('/broadcast/clear', authMiddleware, validate(S['POST /broadcast/clear']), requirePage('control', 'delete', { tab: 'broadcasts' }), asyncHandler(async (req, res, next) => {
+router.get('/broadcast/circulars', authMiddleware, validate(S['GET /broadcast/circulars']), requirePage('control', 'view', { tab: 'broadcasts' }), asyncHandler(async (req, res, next) => {
   try {
-    await M.Settings.findOneAndUpdate(
-      { key: 'broadcast' },
-      { $set: { 'value.systemBannerActive': false } }
-    );
-    invalidateSettingsCache('broadcast');
-    await logAction(req.user._id, req.user.name, req.user.role, 'Broadcast Cleared', 'Active banner deactivated', 'system', 'info', req.ip);
-    res.json({ success: true, message: 'Broadcast banner deactivated' });
+    const circulars = await M.BroadcastHistory.find({ category: 'circular', active: { $ne: false } })
+      .sort({ dispatchedAt: -1 })
+      .limit(200)
+      .lean();
+    res.json({ ok: true, data: circulars });
   } catch (err) {
     return next(err);
   }
 }));
+
+router.post('/broadcast/clear', authMiddleware, validate(S['POST /broadcast/clear']), requirePage('control', 'delete', { tab: 'broadcasts' }), asyncHandler(async (req, res, next) => {
+  try {
+    const targetId = req.body?.id || null;
+    if (targetId && typeof M.BroadcastHistory.findByIdAndUpdate === 'function') {
+      await M.BroadcastHistory.findByIdAndUpdate(targetId, { $set: { active: false, retractedAt: new Date() } }).catch(() => null);
+    } else if (typeof M.BroadcastHistory.updateMany === 'function') {
+      await M.BroadcastHistory.updateMany(
+        { active: true, $or: [{ emergency: true }, { source: 'control' }] },
+        { $set: { active: false, retractedAt: new Date() } }
+      ).catch(() => null);
+    }
+
+    if (!targetId) {
+      await M.Settings.findOneAndUpdate(
+        { key: 'broadcast' },
+        {
+          $set: {
+            'value.systemBannerActive': false,
+            'value.systemBannerEmergency': false,
+            'value.updatedAt': new Date()
+          }
+        }
+      );
+      invalidateSettingsCache('broadcast');
+      try {
+        broadcastBoardBroadcast({ active: false });
+      } catch (_) {}
+    }
+
+    await logAction(req.user._id, req.user.name, req.user.role, 'Broadcast Cleared', targetId ? `Broadcast ${targetId} retracted` : 'Active banner & emergency retracted', 'system', 'info', req.ip);
+    res.json({ success: true, message: targetId ? 'Broadcast retracted' : 'Broadcast banner deactivated' });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+router.use('/maintenance', require('./maintenance.routes'));
 
 module.exports = router;

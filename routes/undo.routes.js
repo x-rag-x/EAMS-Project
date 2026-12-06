@@ -11,6 +11,9 @@ const S = require('../validation/undo.schema');
 const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
 const { isAdminUser, isSudoAdmin, isSuperAdmin, isSubAdmin, isPrincipalUser, hasSpecial } = require('../utils/access');
+const { checkModuleGuard, checkControlPortalGuard } = require('../middleware/portalGuard');
+
+router.use(authMiddleware, checkControlPortalGuard, checkModuleGuard('modelUndo', 'Undo System'));
 
 function getUndoEntryDept(entry) {
   const snap = entry?.snapshot;

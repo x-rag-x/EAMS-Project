@@ -237,9 +237,9 @@
       '<div class="sp"><span class="pill">' + TA.icon('users', 14) + ' ' + (S.n == null ? '…' : S.n) + ' students</span><span class="pill">' + TA.icon('clock', 14) + ' ' + esc(left) + '</span></div></div>';
   }
   function topicBlock() {
-    var req = TA.policy && TA.policy.remarkRequired !== false;
-    return '<div class="topic"><div><label class="lb2" for="t-topic">Topic covered <span class="req">Required to save</span></label><input id="t-topic" class="fi" placeholder="e.g. Normalization, 1NF to BCNF" value="' + esc(TA.topic) + '" data-ta-input="topic" autocomplete="off"></div>' +
-      '<div><label class="lb2" for="t-notes">Period notes <span style="text-transform:none;letter-spacing:0;font-weight:500">(optional)</span></label><input id="t-notes" class="fi" placeholder="e.g. Assignment 2 given, due Monday" value="' + esc(TA.notes) + '" data-ta-input="notes" autocomplete="off"></div></div>' + (req ? '' : '');
+    var req = !!(TA.policy && TA.policy.remarkRequired);
+    return '<div class="topic"><div><label class="lb2" for="t-topic">Topic covered ' + (req ? '<span class="req">Required to save</span>' : '<span style="text-transform:none;letter-spacing:0;font-weight:500">(optional)</span>') + '</label><input id="t-topic" class="fi" placeholder="e.g. Normalization, 1NF to BCNF" value="' + esc(TA.topic) + '" data-ta-input="topic" autocomplete="off"></div>' +
+      '<div><label class="lb2" for="t-notes">Period notes <span style="text-transform:none;letter-spacing:0;font-weight:500">(optional)</span></label><input id="t-notes" class="fi" placeholder="e.g. Assignment 2 given, due Monday" value="' + esc(TA.notes) + '" data-ta-input="notes" autocomplete="off"></div></div>';
   }
 
   var METHODS = [

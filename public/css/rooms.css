@@ -2283,42 +2283,7 @@ body {
 }
 
 
-/* ── BUTTON LOADING & SPINNER STYLES ─────────────────── */
-.btn-loading,
-.btn[data-loading="true"],
-.btn-pri.btn-loading,
-.btn-out.btn-loading {
-  pointer-events: none !important;
-  cursor: wait !important;
-  opacity: .88 !important;
-}
-
-.btn-spinner {
-  width: 14px;
-  height: 14px;
-  border: 2px solid rgba(255, 255, 255, .35);
-  border-top-color: #ffffff;
-  border-radius: 50%;
-  animation: btnSpin .65s linear infinite;
-  display: inline-block;
-  vertical-align: middle;
-  flex-shrink: 0;
-}
-
-.btn-out .btn-spinner,
-.btno .btn-spinner {
-  border-color: rgba(27, 94, 32, .25);
-  border-top-color: var(--gD, #1b5e20);
-}
-
-@keyframes btnSpin {
-  to { transform: rotate(360deg); }
-}
-
-.spin {
-  animation: btnSpin .65s linear infinite;
-  display: inline-block;
-}
+/* .btn-loading, .btn-spinner, @keyframes btnSpin, and .spin inherited from base.css */
 
 /* ── BOARD ACTIONS WRAPPER & REMOVE BOARD MODAL ────── */
 .board-actions-wrap {

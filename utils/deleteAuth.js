@@ -113,7 +113,7 @@ async function verifyDestructiveAuth(req) {
 
   const password = req.body?.password || req.headers['x-delete-password'];
   if (password) {
-    const valid = await verifyDeleteOrAdminPassword(req.user, String(password), { requireSettingForAdminPass: false });
+    const valid = await verifyDeleteOrAdminPassword(req.user, String(password), { requireSettingForAdminPass: true });
     if (valid) return { ok: true };
     return { ok: false, error: 'Incorrect re-authentication password' };
   }

@@ -5,12 +5,14 @@ const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
 const M = require('../models');
 const { authMiddleware, requirePage, logsAdminOnly } = require('../middleware/auth');
+const { checkLogsPortalGuard } = require('../middleware/portalGuard');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/logs.schema');
 const { logAction, normalizeIp } = require('../utils/logAction');
 const { decryptLog } = require('../utils/logCrypto');
 const { isSudo } = require('../utils/access');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
+const { csvCell } = require('../utils/csv');
 const { getStartOfInstitutionDaySync } = require('../utils/institutionTime');
 const { clientLogLimiter } = require('../utils/rateLimiters');
 const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -49,7 +51,7 @@ const STAFF_CLIENT_LOG_ACTIONS = new Set([
 ]);
 
 // GET /api/logs/stats — Server-aggregated status cards metrics
-router.get('/stats', authMiddleware, validate(S['GET /stats']), logsAdminOnly, requirePage('logs', 'view'), asyncHandler(async (req, res, next) => {
+router.get('/stats', authMiddleware, validate(S['GET /stats']), checkLogsPortalGuard, logsAdminOnly, requirePage('logs', 'view'), asyncHandler(async (req, res, next) => {
   try {
     const todayStart = getStartOfInstitutionDaySync();
     // normalized to institution start of day
@@ -97,7 +99,7 @@ router.get('/stats', authMiddleware, validate(S['GET /stats']), logsAdminOnly, r
 }));
 
 // GET /api/logs — Fetch filtered audit logs with decrypted payload & joined session history
-router.get('/', authMiddleware, validate(S['GET /']), logsAdminOnly, requirePage('logs', 'view'), asyncHandler(async (req, res, next) => {
+router.get('/', authMiddleware, validate(S['GET /']), checkLogsPortalGuard, logsAdminOnly, requirePage('logs', 'view'), asyncHandler(async (req, res, next) => {
   try {
     const limitParam = sanitizeToString(req.query.limit);
     const limit = Math.min(100, Math.max(1, parseInt(limitParam, 10) || 50));
@@ -298,7 +300,7 @@ router.get('/', authMiddleware, validate(S['GET /']), logsAdminOnly, requirePage
 }));
 
 // GET /api/logs/detail/:id — Fetch single log with full decrypted details & session joins
-router.get('/detail/:id', authMiddleware, validate(S['GET /detail/:id']), logsAdminOnly, requirePage('logs', 'view'), asyncHandler(async (req, res, next) => {
+router.get('/detail/:id', authMiddleware, validate(S['GET /detail/:id']), checkLogsPortalGuard, logsAdminOnly, requirePage('logs', 'view'), asyncHandler(async (req, res, next) => {
   try {
     const id = req.params.id;
     const log = await M.Log.findOne({
@@ -462,7 +464,7 @@ router.post('/page-access', authMiddleware, validate(S['POST /page-access']), as
 }));
 
 // POST /api/logs/export — Decrypted CSV export
-router.post('/export', authMiddleware, validate(S['POST /export']), logsAdminOnly, requirePage('logs', 'export'), asyncHandler(async (req, res, next) => {
+router.post('/export', authMiddleware, validate(S['POST /export']), checkLogsPortalGuard, logsAdminOnly, requirePage('logs', 'export'), asyncHandler(async (req, res, next) => {
   try {
     const { module: modFilter, subType, category, severity, role, from, to, search } = req.body;
     const filter = {};
@@ -512,16 +514,16 @@ router.post('/export', authMiddleware, validate(S['POST /export']), logsAdminOnl
       return [
         logTrackId,
         new Date(l.time || l.createdAt).toLocaleString('en-IN'),
-        `"${(l.userName || '').replace(/"/g, '""')}"`,
+        l.userName || '',
         l.role || '',
         resolvedTrackId,
         l.module || '',
         l.subType || '',
-        `"${(l.action || '').replace(/"/g, '""')}"`,
+        l.action || '',
         l.severity || 'info',
         normalizeIp(l.ip) || '',
-        `"${(det || '').replace(/"/g, '""')}"`
-      ].join(',');
+        det || ''
+      ].map(csvCell).join(',');
     });
 
     const csvContent = [headers.join(','), ...rows].join('\n');

@@ -37,17 +37,9 @@
   padding: 0;
 }
 
-body {
-  font-family: 'Poppins', sans-serif;
-  background: var(--gP);
-  color: var(--td);
-  min-height: 100vh;
-  display: flex;
-}
-
+/* base body and ::-webkit-scrollbar-track inherited from base.css */
 ::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-thumb { background: var(--gLr); border-radius: 5px; }
-::-webkit-scrollbar-track { background: transparent; }
 
 /* ── SIDEBAR ── */
 
@@ -218,15 +210,7 @@ body {
   letter-spacing: -0.5px;
 }
 
-.page-title re-icon,
-.page-title .reicon-wrap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.9em;
-  color: currentColor;
-  flex-shrink: 0;
-}
+/* .page-title re-icon inherited from base.css */
 
 .page-sub {
   font-size: 12.5px;
@@ -277,12 +261,7 @@ body {
   flex-shrink: 0;
 }
 
-.card-icon re-icon,
-.card-icon .reicon-wrap {
-  font-size: 22px;
-  width: 22px;
-  height: 22px;
-}
+/* .card-icon re-icon inherited from base.css */
 
 .card-icon.blue   { background: #eff6ff; color: #2563eb; }
 .card-icon.green  { background: var(--success-lt); color: #16a34a; }
@@ -300,20 +279,7 @@ body {
   color: var(--td);
 }
 
-.card-title re-icon,
-.card-title .reicon-wrap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1em;
-  flex-shrink: 0;
-}
-
-.card-desc {
-  font-size: 12px;
-  color: var(--tmu);
-  margin-top: 2px;
-}
+/* .card-title re-icon and .card-desc inherited from base.css */
 
 /* ==========================================================================
    KEY-LABEL INTERACTIVE HOVER CARD & POPOVER (NEW HOVER CSS)
@@ -439,7 +405,8 @@ body {
   border: 1px solid #bfdbfe;
 }
 
-.key-label-popover .kl-pop-type.type-string {
+.key-label-popover .kl-pop-type.type-string,
+.key-label-popover .kl-pop-type.type-select {
   background: #faf5ff;
   color: #7e22ce;
   border: 1px solid #e9d5ff;
@@ -700,9 +667,7 @@ select.form-input,
   border-bottom: 1px solid var(--brl);
 }
 
-.toggle-row:last-child {
-  border-bottom: none;
-}
+/* .toggle-row:last-child, .toggle, and .toggle input inherited from base.css */
 
 .toggle-label {
   font-size: 13.5px;
@@ -726,26 +691,6 @@ select.form-input,
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.toggle {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  width: 44px;
-  height: 24px;
-  cursor: pointer;
-  user-select: none;
-  flex-shrink: 0;
-}
-
-.toggle input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-  position: absolute;
-  margin: 0;
-  pointer-events: none;
 }
 
 .toggle-track {
@@ -1043,115 +988,7 @@ select.form-input,
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.2);
 }
 
-/* ── ACTION TOAST (Settings Auto-Save & 5s Undo) ────────────────────────── */
-#action-toast {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  z-index: 10000;
-  background: #0d0d0d;
-  color: #fff;
-  border-radius: 16px;
-  min-width: 290px;
-  max-width: 420px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .07);
-  font-family: 'Poppins', sans-serif;
-  overflow: hidden;
-  transform: translateY(110%) scale(.95);
-  opacity: 0;
-  transition: transform .38s cubic-bezier(.34, 1.56, .64, 1), opacity .3s ease;
-  pointer-events: none;
-}
-
-#action-toast.at-show {
-  transform: translateY(0) scale(1);
-  opacity: 1;
-  pointer-events: all;
-}
-
-#action-toast.at-hide {
-  transform: translateY(110%) scale(.95);
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* Progress bar */
-#action-toast .at-bar-track {
-  height: 3px;
-  background: rgba(255, 255, 255, .1);
-}
-
-#action-toast .at-bar-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #4ade80, #22c55e);
-  transform-origin: left center;
-}
-
-/* Body */
-#action-toast .at-body {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 14px 18px;
-}
-
-#action-toast .at-left {
-  flex: 1;
-  min-width: 0;
-}
-
-#action-toast .at-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: #fff;
-  line-height: 1.35;
-  margin-bottom: 3px;
-}
-
-#action-toast .at-sub {
-  font-size: 11.5px;
-  color: rgba(255, 255, 255, .55);
-  line-height: 1.4;
-}
-
-/* Right panel with timer & undo button */
-#action-toast .at-right {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  flex-shrink: 0;
-}
-
-#action-toast .at-timer {
-  font-size: 26px;
-  font-weight: 800;
-  color: #4ade80;
-  letter-spacing: -1.5px;
-  line-height: 1;
-  min-width: 38px;
-  text-align: center;
-}
-
-#action-toast .at-cancel {
-  background: rgba(255, 255, 255, .09);
-  border: 1px solid rgba(255, 255, 255, .16);
-  color: #fff;
-  font-family: 'Poppins', sans-serif;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 5px 12px;
-  border-radius: 8px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background .18s, border-color .18s;
-}
-
-#action-toast .at-cancel:hover {
-  background: rgba(255, 255, 255, .18);
-  border-color: rgba(255, 255, 255, .32);
-}
+/* #action-toast styles inherited from base.css */
 
 /* ── RESPONSIVE SIDEBAR & LAYOUT (from admin.html) ── */
 @media (max-width: 768px) {

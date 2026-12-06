@@ -2,6 +2,7 @@
 
 /** /api/inbox (muster-features Notifications §6). The recipient is always the signed-in user (N-S3). */
 const express = require('express');
+const mongoose = require('mongoose');
 const rateLimit = require('express-rate-limit');
 const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
@@ -51,13 +52,75 @@ router.use((req, res, next) => {
 // Each route validates its input first, then checks that the account has an inbox.
 
 router.get('/', authMiddleware, readLimit, validate(S['GET /']), staffOrStudent, asyncHandler(async (req, res) => {
-  const { tab, cat, q, page, limit } = req.query;
-  const out = await notify.list(mine(req), { tab, cat, q, page: Number(page) || 1, limit: Number(limit) || 50 });
+  const { tab, cat, noticeType, q, page, limit } = req.query;
+  const out = await notify.list(mine(req), { tab, cat, noticeType, q, page: Number(page) || 1, limit: Number(limit) || 50 });
   res.json({ ok: true, data: out.data, meta: out.meta });
 }));
 
 router.get('/summary', authMiddleware, readLimit, validate(S['GET /summary']), staffOrStudent, asyncHandler(async (req, res) => {
   res.json({ ok: true, data: await notify.summary(mine(req)) });
+}));
+
+/**
+ * Permanent Circulars Archive: reads directly from M.BroadcastHistory (never purged by the 90-day inbox retention job).
+ */
+router.get('/circulars', authMiddleware, readLimit, validate(S['GET /circulars']), staffOrStudent, asyncHandler(async (req, res) => {
+  const page = Number(req.query.page) || 1;
+  const limit = Number(req.query.limit) || 50;
+  const role = String(req.user.role || '').toLowerCase();
+  let deptId = req.user.deptId ? String(req.user.deptId) : null;
+  let deptCode = req.user.deptCode ? String(req.user.deptCode).trim().toUpperCase() : '';
+  if (!deptId && !deptCode && mongoose.connection.readyState === 1) {
+    const ProfileModel = role === 'student' ? M.Student : M.Teacher;
+    if (ProfileModel && typeof ProfileModel.findById === 'function') {
+      const prof = await ProfileModel.findById(req.user._id).select('deptId deptCode department').lean().catch(() => null);
+      if (prof) {
+        if (prof.deptId) deptId = String(prof.deptId);
+        deptCode = String(prof.deptCode || prof.department || '').trim().toUpperCase();
+      }
+    }
+  }
+
+  const allCirculars = await M.BroadcastHistory.find({ category: 'circular', active: { $ne: false } })
+    .sort({ dispatchedAt: -1 })
+    .limit(500)
+    .lean();
+
+  const isPrivilegedRole = Boolean(req.user.isPrincipal || req.user.isSudoAdmin || req.access?.flags?.isPrincipal);
+  const visible = (allCirculars || []).filter((doc) => {
+    const roles = Array.isArray(doc.targetRoles) && doc.targetRoles.length ? doc.targetRoles : ['all'];
+    if (!doc.isForcedAll && !roles.includes('all')) {
+      const okRole = roles.includes(role)
+        || ((req.user.isHod || req.access?.flags?.isHod) && roles.includes('hod'))
+        || (isPrivilegedRole && roles.includes('principal'));
+      if (!okRole) return false;
+    }
+    if (!isPrivilegedRole && (doc.targetDeptId || doc.targetDeptCode)) {
+      const matchId = doc.targetDeptId && deptId && String(doc.targetDeptId) === deptId;
+      const matchCode = doc.targetDeptCode && deptCode && String(doc.targetDeptCode).trim().toUpperCase() === deptCode;
+      if (!matchId && !matchCode) return false;
+    }
+    return true;
+  });
+
+  const total = visible.length;
+  const paged = visible.slice((page - 1) * limit, page * limit).map(doc => ({
+    id: String(doc._id),
+    category: 'circular',
+    statusTier: doc.statusTier || 'normal',
+    pushPriority: doc.pushPriority || 'P1',
+    message: doc.message,
+    senderName: doc.dispatchedBy?.name || 'Muster Administration',
+    senderRole: doc.tag || doc.dispatchedBy?.role || 'admin',
+    deptCode: doc.targetDeptCode || '',
+    dispatchedAt: doc.dispatchedAt || doc.createdAt
+  }));
+
+  res.json({
+    ok: true,
+    data: paged,
+    meta: { page, limit, total, pages: Math.ceil(total / limit) }
+  });
 }));
 
 function defaultPrefs() {

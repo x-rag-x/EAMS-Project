@@ -399,6 +399,7 @@
 }
 /* a tagged item wraps to two lines instead of being cut off under its tag */
 .msb .msb-has-tag .msb-lbl { width: calc(100% - 52px); }
+.msb .msb-has-lock .msb-lbl { width: calc(100% - 68px); }
 .msb .msb-has-count .msb-lbl { width: 141px; }
 .msb.sb .msb-item.msb-on .msb-lbl { font-weight: 600; }
 .msb .msb-group .msb-item:nth-of-type(1) .msb-lbl { transition-delay: 100ms; }
@@ -440,6 +441,15 @@
   background: var(--msb-tint);
   box-shadow: inset 0 0 0 1px var(--msb-tint-line);
   color: var(--msb-primary);
+}
+.msb.sb .msb-item .muster-lock-pill {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  z-index: 1;
+  margin: 0;
+  transform: translateY(-50%);
+  transition: opacity 220ms ease 160ms;
 }
 
 /* red dot on the icon, rail only */
@@ -849,7 +859,8 @@
   html.msb-collapsed .msb.sb .msb-item.msb-on { height: var(--msb-item-h, 42px); min-height: var(--msb-item-h, 42px); }
   html.msb-collapsed .msb.sb .msb-ico { width: 37px; }
   html.msb-collapsed .msb.sb .msb-lbl { opacity: 0; transform: translateX(-10px); transition: opacity 110ms ease, transform 200ms ease; transition-delay: 0s; }
-  html.msb-collapsed .msb.sb .msb-item .msb-badge { opacity: 0; pointer-events: none; transition: opacity 90ms ease; }
+  html.msb-collapsed .msb.sb .msb-item .msb-badge,
+  html.msb-collapsed .msb.sb .msb-item .muster-lock-pill { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 90ms ease, visibility 0s linear 90ms; }
   html.msb-collapsed .msb.sb .msb-dot { right: 3px; top: max(2px, calc(var(--msb-item-h, 42px) / 2 - 12px)); }
   html.msb-collapsed .msb.sb .msb-ext,
   html.msb-collapsed .msb.sb .msb-sec-chev { opacity: 0; pointer-events: none; }

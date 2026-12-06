@@ -198,11 +198,7 @@ body {
   margin-top: 3px;
 }
 
-.page-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
+/* .page-actions inherited from base.css */
 
 /* Common Card */
 .card {
@@ -2282,97 +2278,7 @@ body {
 .audit-pill-warn { background: #fef3c7; color: #b45309; }
 .audit-pill-crit { background: #fee2e2; color: #b91c1c; }
 
-/* ── SCHEDULE & FILTER TABS (Universal EAMS Pill Tabs) ── */
-.sched-tab {
-  appearance: none;
-  -webkit-appearance: none;
-  outline: none;
-  padding: 7px 16px;
-  border-radius: 20px;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1.5px solid var(--br, rgba(27, 94, 32, 0.15));
-  color: var(--tmu, #5a7a5a);
-  background: #ffffff;
-  transition: all 0.2s ease;
-  font-family: 'Poppins', sans-serif;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  line-height: 1.2;
-}
-.sched-tab:hover {
-  border-color: var(--gLr, #a5d6a7);
-  background: var(--gLt, #e8f5e9);
-  color: var(--gD, #1b5e20);
-}
-.sched-tab.act,
-.sched-tab.active {
-  background: var(--gD, #1b5e20);
-  border-color: var(--gD, #1b5e20);
-  color: #ffffff;
-  font-weight: 700;
-  box-shadow: 0 2px 6px rgba(27, 94, 32, 0.2);
-}
-.sched-tab.act re-icon,
-.sched-tab.active re-icon {
-  color: #ffffff;
-}
-
-/* ── MODAL VERIFICATION MATRIX TABS (Sleek Underline Tabs) ── */
-.ver-matrix-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 20px;
-  background: var(--bg2, #f8faf8);
-  border-bottom: 1px solid var(--br, rgba(27, 94, 32, 0.14));
-}
-.ver-matrix-tab {
-  appearance: none;
-  -webkit-appearance: none;
-  outline: none;
-  border: none;
-  border-bottom: 2.5px solid transparent;
-  background: transparent;
-  border-radius: 6px 6px 0 0;
-  padding: 12px 18px;
-  font-size: 13px;
-  font-weight: 600;
-  font-family: 'Poppins', sans-serif;
-  color: var(--tmu, #64748b);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  transition: all 0.18s ease;
-  margin-bottom: -1px;
-  line-height: 1.2;
-}
-.ver-matrix-tab:hover {
-  color: var(--td, #1a2e1a);
-  background: rgba(27, 94, 32, 0.04);
-}
-.ver-matrix-tab.act,
-.ver-matrix-tab.active {
-  color: var(--gD, #1b5e20);
-  border-bottom: 2.5px solid var(--gD, #1b5e20);
-  background: rgba(27, 94, 32, 0.06);
-  font-weight: 700;
-}
-.ver-matrix-tab re-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 15px;
-}
-.ver-matrix-tab.act re-icon,
-.ver-matrix-tab.active re-icon {
-  color: var(--gD, #1b5e20);
-}
+/* .sched-tab* and .ver-matrix-tab* inherited from base.css */
 
 /* ── Disabled Button & Action States ── */
 .btn:disabled,

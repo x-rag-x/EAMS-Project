@@ -21,6 +21,31 @@ document.addEventListener('DOMContentLoaded', () => {
   setupTabs();
   setupCorridorMode();
   if (window.PageRoutes) window.PageRoutes.start(); // URL plan 7g: /hostel/leaves
+  fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then(pub => { if (pub) applyHostelPortalSettings(pub); })
+    .catch(() => {});
+});
+
+function applyHostelPortalSettings(pub) {
+  if (!pub) return;
+  window._pubSettings = pub;
+  if (pub.pages && pub.pages.pageHostel === 'hidden') {
+    window.location.replace('/index.html');
+    return;
+  }
+  if (window.MusterFeatureLock && pub.pages && pub.pages.pageHostel === 'disabled') {
+    var rootEl = document.querySelector('.main') || document.body;
+    window.MusterFeatureLock.renderDisabledBanner(rootEl, {
+      bannerId: 'hostel-portal-lock',
+      title: 'Hostel Management Portal is Disabled',
+      message: 'This portal is currently set to Disabled in Control Center -> Pages & Portals.',
+      disabledSettings: [{ key: 'pages.pageHostel', label: 'Hostel Portal (pages.pageHostel)' }]
+    });
+  }
+}
+window.addEventListener('muster:settings-updated', function (e) {
+  if (e && e.detail && e.detail.pub) applyHostelPortalSettings(e.detail.pub);
 });
 
 async function initHostelPage() {

@@ -8,6 +8,7 @@ const M = require('../models');
 const { sendNotice } = require('../services/notify/legacy');
 const { uploadFor, inspectUploadedFile } = require('../utils/uploadPolicy');
 const { authMiddleware } = require('../middleware/auth');
+const { checkModuleGuard } = require('../middleware/portalGuard');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/od.schema');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
@@ -35,6 +36,7 @@ const { odCreateLimiter, odEventCreateLimiter, fileUploadLimiter, studentSearchL
 const { isValidDriveUrl, isValidDriveFileId } = require('../utils/urlValidation');
 const { isSudoAdmin, isPrincipalUser, hasInstitutionReach, isSuperAdminForDept } = require('../utils/access');
 const { matchesUserDept } = require('../utils/leaveAuth');
+const { getDatesInRange } = require('../utils/dateRange');
 const escapeRegex = s => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const certUpload = uploadFor('evidence', { maxMB: 5 });
@@ -48,29 +50,12 @@ function certificateUpload(req, res, next) {
 const upload = uploadFor('evidence', { maxMB: 10 });
 
 router.use(authMiddleware);
+router.use(checkModuleGuard('modelStudentLeave', 'Leave / OD'));
 
 const MAX_OD_RANGE_DAYS = 60;
 
-// Helper for date ranges (B13: capped to avoid server CPU exhaustion)
-function getDatesInRange(startStr, endStr) {
-  const dates = [];
-  const curr = new Date(startStr + 'T00:00:00.000Z');
-  const end = new Date(endStr + 'T00:00:00.000Z');
-  if (isNaN(curr.getTime()) || isNaN(end.getTime()) || curr > end) {
-    return [startStr];
-  }
-  const diffDays = Math.floor((end.getTime() - curr.getTime()) / 86400000) + 1;
-  if (diffDays > MAX_OD_RANGE_DAYS) {
-    const err = new Error(`OD date range cannot exceed ${MAX_OD_RANGE_DAYS} days`);
-    err.status = 400;
-    throw err;
-  }
-  while (curr <= end && dates.length < MAX_OD_RANGE_DAYS) {
-    dates.push(curr.toISOString().split('T')[0]);
-    curr.setUTCDate(curr.getUTCDate() + 1);
-  }
-  return dates;
-}
+// Shared date-range helper (B13: capped at MAX_OD_RANGE_DAYS and rejects inverted dates)
+const getOdDatesInRange = (startStr, endStr) => getDatesInRange(startStr, endStr, { maxDays: MAX_OD_RANGE_DAYS, label: 'OD' });
 
 // ── GET /api/od/events — List Academic Events Registry ──
 router.get('/events', validate(S['GET /events']), async (req, res) => {
@@ -265,7 +250,7 @@ router.post('/', validate(S['POST /']), odCreateLimiter, async (req, res) => {
     const periodList = Array.isArray(periods) ? periods.map(Number) : [];
     let dates;
     try {
-      dates = getDatesInRange(sanitizeToString(startDate), sanitizeToString(endDate));
+      dates = getOdDatesInRange(sanitizeToString(startDate), sanitizeToString(endDate));
     } catch (rangeErr) {
       return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
     }
@@ -561,7 +546,7 @@ router.put('/:id', validate(S['PUT /:id']), odCreateLimiter, async (req, res) =>
 
     let dates;
     try {
-      dates = getDatesInRange(next.startDate, next.endDate);
+      dates = getOdDatesInRange(next.startDate, next.endDate);
     } catch (rangeErr) {
       return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
     }
@@ -1272,7 +1257,7 @@ router.post('/group', validate(S['POST /group']), odCreateLimiter, async (req, r
 
     let dates;
     try {
-      dates = getDatesInRange(finalStartDate, finalEndDate);
+      dates = getOdDatesInRange(finalStartDate, finalEndDate);
     } catch (rangeErr) {
       return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
     }
@@ -1534,6 +1519,14 @@ router.post('/group-invites/:id/student-submit', validate(S['POST /group-invites
       return res.status(400).json({ error: 'Event name, start date, and end date are required' });
     }
 
+    const startStr = sanitizeToString(eventDetails.startDate);
+    const endStr = sanitizeToString(eventDetails.endDate);
+    try {
+      getOdDatesInRange(startStr, endStr);
+    } catch (rangeErr) {
+      return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
+    }
+
     if (!Array.isArray(members) || members.length === 0) {
       return res.status(400).json({ error: 'At least one team member must be included' });
     }
@@ -1548,18 +1541,25 @@ router.post('/group-invites/:id/student-submit', validate(S['POST /group-invites
       hostCollege: sanitizeToString(eventDetails.hostCollege) || '',
       city: sanitizeToString(eventDetails.city) || '',
       venue: sanitizeToString(eventDetails.venue) || '',
-      startDate: sanitizeToString(eventDetails.startDate),
-      endDate: sanitizeToString(eventDetails.endDate),
+      startDate: startStr,
+      endDate: endStr,
       description: sanitizeToString(eventDetails.description) || ''
     };
 
-    invite.members = members.map(m => ({
-      studentTrackId: sanitizeToString(m.studentTrackId || m.trackId || m.regNo),
-      studentName: sanitizeToString(m.studentName || m.name || ''),
-      studentRegNo: sanitizeToString(m.studentRegNo || m.registerNo || ''),
-      className: sanitizeToString(m.className || m.class || ''),
-      deptCode: sanitizeToString(m.deptCode || '')
-    }));
+    const seenMembers = new Set();
+    invite.members = [];
+    for (const m of members) {
+      const mTrack = sanitizeToString(m.studentTrackId || m.trackId || m.regNo);
+      if (!mTrack || seenMembers.has(mTrack)) continue;
+      seenMembers.add(mTrack);
+      invite.members.push({
+        studentTrackId: mTrack,
+        studentName: sanitizeToString(m.studentName || m.name || ''),
+        studentRegNo: sanitizeToString(m.studentRegNo || m.registerNo || ''),
+        className: sanitizeToString(m.className || m.class || ''),
+        deptCode: sanitizeToString(m.deptCode || '')
+      });
+    }
 
     invite.notes = sanitizeToString(notes) || invite.notes;
     invite.status = 'submitted_by_student';
@@ -1608,6 +1608,7 @@ router.get('/group-invites/teacher-queue', validate(S['GET /group-invites/teache
 
 // ── POST /api/od/group-invites/:id/faculty-finalize — Teacher Finalizes Draft & Creates OD Requests ──
 router.post('/group-invites/:id/faculty-finalize', validate(S['POST /group-invites/:id/faculty-finalize']), asyncHandler(async (req, res, next) => {
+  let claimedInviteId = null;
   try {
     const invite = await M.GroupODInvite.findOne({
       $or: [{ inviteId: req.params.id }, ...(mongoose.isValidObjectId(req.params.id) ? [{ _id: req.params.id }] : [])]
@@ -1627,7 +1628,7 @@ router.post('/group-invites/:id/faculty-finalize', validate(S['POST /group-invit
     const finalEndDate = eventDetails.endDate || finalStartDate;
     let dates;
     try {
-      dates = getDatesInRange(finalStartDate, finalEndDate);
+      dates = getOdDatesInRange(finalStartDate, finalEndDate);
     } catch (rangeErr) {
       return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
     }
@@ -1641,6 +1642,7 @@ router.post('/group-invites/:id/faculty-finalize', validate(S['POST /group-invit
     if (!claimed) {
       return res.status(409).json({ error: 'Invite has already been finalized or is currently processing' });
     }
+    claimedInviteId = claimed._id;
 
     const createdRequests = [];
 
@@ -1738,10 +1740,12 @@ router.post('/group-invites/:id/faculty-finalize', validate(S['POST /group-invit
       data: createdRequests
     });
   } catch (err) {
-    await M.GroupODInvite.updateOne(
-      { _id: req.params.id, status: 'finalizing' },
-      { $set: { status: 'submitted_by_student' } }
-    ).catch(() => {});
+    if (claimedInviteId) {
+      await M.GroupODInvite.updateOne(
+        { _id: claimedInviteId, status: 'finalizing' },
+        { $set: { status: 'submitted_by_student' } }
+      ).catch(() => {});
+    }
     console.error('[Faculty Finalize Group OD Error]:', err);
     return next(err);
   }
@@ -1821,7 +1825,14 @@ router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), valida
     dept = dept || 'GENERAL';
     className = className || 'CLASS';
 
-    const evCheck = inspectUploadedFile(req.file, 'evidence');
+    const evSettings = await getSettings(['evidence']);
+    const evCfg = evSettings?.evidence || {};
+    const maxMB = Number(evCfg.maxMB ?? 5);
+    if (req.file.size > maxMB * 1024 * 1024) {
+      return res.status(400).json({ error: `Evidence file exceeds maximum allowed size of ${maxMB} MB.` });
+    }
+    const allowedTypes = Array.isArray(evCfg.types) && evCfg.types.length ? evCfg.types : ['pdf', 'jpg', 'png'];
+    const evCheck = inspectUploadedFile(req.file, 'evidence', { allowedTypes });
     if (!evCheck.ok) {
       return res.status(400).json({ error: evCheck.error });
     }
@@ -1912,9 +1923,16 @@ router.post('/:id/outcome', certificateUpload, validate(S['POST /:id/outcome']),
     const { primaryOutcome, driveFileId, webViewLink, md5Checksum, fileName, mimeType, sizeBytes } = req.body || {};
     let evidence;
     if (req.file) {
+      const evSettings = await getSettings(['evidence']);
+      const evCfg = evSettings?.evidence || {};
+      const maxMB = Number(evCfg.maxMB ?? 5);
+      if (req.file.size > maxMB * 1024 * 1024) {
+        return res.status(400).json({ error: `Certificate file exceeds maximum allowed size of ${maxMB} MB.` });
+      }
+      const allowedTypes = Array.isArray(evCfg.types) && evCfg.types.length ? evCfg.types : ['pdf', 'jpg', 'png'];
       const check = validateCertificateFile(req.file, validateEvidenceSecurity);
       if (!check.ok) return res.status(400).json({ error: check.error });
-      const evCheck = inspectUploadedFile(req.file, 'evidence');
+      const evCheck = inspectUploadedFile(req.file, 'evidence', { allowedTypes });
       if (!evCheck.ok) return res.status(400).json({ error: evCheck.error });
       const up = await uploadODEvidence({
         buffer: req.file.buffer, originalName: evCheck.safeDisplayName, mimeType: evCheck.mimeType,

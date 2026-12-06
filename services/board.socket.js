@@ -372,6 +372,23 @@ async function handleBoardConnection(ws, req) {
     );
   } catch (e) { /* ignore */ }
 
+  // Resolve board department metadata for scoped Smart Board broadcasts
+  let boardDeptId = null;
+  let boardDeptCode = '';
+  let boardDeptName = '';
+  try {
+    if (authenticatedBoard.roomId && (mongoose.connection.readyState === 1 || Object.prototype.hasOwnProperty.call(M.Room, 'findById'))) {
+      const roomDoc = await M.Room.findById(authenticatedBoard.roomId).select('deptId deptName').lean();
+      if (roomDoc?.deptId) {
+        boardDeptId = String(roomDoc.deptId);
+        boardDeptName = roomDoc.deptName || '';
+        const deptDoc = await M.Department.findById(roomDoc.deptId).select('code threeLetterCode name').lean();
+        boardDeptCode = String(deptDoc?.code || deptDoc?.threeLetterCode || '').trim().toUpperCase();
+        if (!boardDeptName && deptDoc?.name) boardDeptName = deptDoc.name;
+      }
+    }
+  } catch (_) {}
+
   // Store in active connections
   const sessionEntry = {
     ws,
@@ -379,6 +396,9 @@ async function handleBoardConnection(ws, req) {
     deviceId,
     boardName: authenticatedBoard.boardName,
     roomId: authenticatedBoard.roomId,
+    deptId: boardDeptId,
+    deptCode: boardDeptCode,
+    deptName: boardDeptName,
     ip,
     ipType,
     userAgent,
@@ -415,10 +435,10 @@ async function handleBoardConnection(ws, req) {
     roomContext: context
   }));
 
-  // Check active timetable maintenance window (PUB-23)
+  // Check active or upcoming (30 min prior) timetable maintenance window (PUB-23)
   try {
     const maintenanceWindowService = require('./maintenanceWindow.service');
-    maintenanceWindowService.getCachedActiveMaintenanceWindow().then((activeWindow) => {
+    maintenanceWindowService.getCachedActiveMaintenanceWindow().then(async (activeWindow) => {
       if (activeWindow && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({
           type: 'maintenance',
@@ -427,6 +447,29 @@ async function handleBoardConnection(ws, req) {
           windowTrackId: activeWindow.trackId,
           endTime: activeWindow.endTime
         }));
+      } else if (ws.readyState === WebSocket.OPEN && (mongoose.connection.readyState === 1 || Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOne'))) {
+        const curTime = new Date();
+        const horizon = new Date(curTime.getTime() + 30 * 60 * 1000);
+        const upcomingWin = await M.MaintenanceWindow.findOne({
+          status: 'scheduled',
+          startTime: { $gt: curTime, $lte: horizon },
+          endTime: { $gt: curTime }
+        }).sort({ startTime: 1 }).lean().catch(() => null);
+        if (upcomingWin && ws.readyState === WebSocket.OPEN) {
+          const hhmm = new Date(upcomingWin.startTime).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+          ws.send(JSON.stringify({
+            type: 'broadcast',
+            active: true,
+            category: 'announcement',
+            emergency: false,
+            statusTier: 'imp',
+            label: 'Maintenance Scheduled',
+            message: `Timetable maintenance ahead, scheduled at ${hhmm}. Display may briefly pause during deployment.`,
+            endsAt: upcomingWin.endTime,
+            senderName: 'Timetable Coordinator',
+            senderRole: 'coordinator'
+          }));
+        }
       }
     }).catch(() => {});
   } catch (_) {}
@@ -713,11 +756,26 @@ async function pushContextToRoomBoards(roomId) {
   const boardsInRoom = await M.SmartBoard.find({ roomId, status: { $ne: 'Inactive' } }).lean().catch(() => []);
   const roomBoardDeviceIds = new Set((boardsInRoom || []).map(b => String(b.deviceId).toUpperCase()));
 
+  let roomDeptId = null;
+  let roomDeptCode = '';
+  try {
+    if (mongoose.connection.readyState === 1 || Object.prototype.hasOwnProperty.call(M.Room, 'findById')) {
+      const rDoc = await M.Room.findById(roomId).select('deptId').lean();
+      if (rDoc?.deptId) {
+        roomDeptId = String(rDoc.deptId);
+        const dDoc = await M.Department.findById(rDoc.deptId).select('code threeLetterCode').lean();
+        roomDeptCode = String(dDoc?.code || dDoc?.threeLetterCode || '').trim().toUpperCase();
+      }
+    }
+  } catch (_) {}
+
   for (const [deviceId, session] of activeBoardSockets.entries()) {
     const devUpper = String(deviceId).toUpperCase();
     if (roomBoardDeviceIds.has(devUpper)) {
       if (session.ws.readyState === WebSocket.OPEN) {
         session.roomId = roomId;
+        session.deptId = roomDeptId;
+        session.deptCode = roomDeptCode;
         session.ws.send(JSON.stringify({
           type: 'context_update',
           context
@@ -725,6 +783,8 @@ async function pushContextToRoomBoards(roomId) {
       }
     } else if (session.roomId && String(session.roomId) === String(roomId)) {
       session.roomId = null;
+      session.deptId = null;
+      session.deptCode = '';
     }
   }
 }
@@ -889,6 +949,53 @@ function broadcastBoardMaintenance(activeWindow = null) {
   }
 }
 
+/**
+ * Push a live broadcast notice or clear signal to connected Smart Boards (college-wide or dept-scoped).
+ */
+function broadcastBoardBroadcast(payload = {}, { deptId = null, deptCode = '' } = {}) {
+  const targetDeptId = deptId ? String(deptId) : null;
+  const targetDeptCode = deptCode ? String(deptCode).trim().toUpperCase() : '';
+  const hasDeptScope = Boolean(targetDeptId || targetDeptCode);
+  const msg = JSON.stringify({
+    type: 'broadcast',
+    active: payload.active !== false,
+    id: payload.id ? String(payload.id) : null,
+    category: payload.category || 'announcement',
+    emergency: Boolean(payload.emergency),
+    statusTier: payload.statusTier || 'normal',
+    label: payload.label || 'Broadcast',
+    message: String(payload.message || ''),
+    endsAt: payload.endsAt || null,
+    expiresAt: payload.expiresAt || null,
+    senderName: payload.senderName || '',
+    senderRole: payload.senderRole || '',
+    deptId: targetDeptId,
+    deptCode: targetDeptCode,
+    dispatchedAt: new Date().toISOString()
+  });
+
+  let targetedCount = 0;
+  let sentCount = 0;
+  for (const [, entry] of activeBoardSockets.entries()) {
+    if (!entry) continue;
+    if (hasDeptScope) {
+      const entryDeptId = entry.deptId ? String(entry.deptId) : '';
+      const entryDeptCode = entry.deptCode ? String(entry.deptCode).trim().toUpperCase() : '';
+      const matchesDeptId = Boolean(targetDeptId && entryDeptId && entryDeptId === targetDeptId);
+      const matchesDeptCode = Boolean(targetDeptCode && entryDeptCode && entryDeptCode === targetDeptCode);
+      if (!matchesDeptId && !matchesDeptCode) continue;
+    }
+    targetedCount++;
+    if (entry.ws && entry.ws.readyState === WebSocket.OPEN) {
+      try {
+        entry.ws.send(msg);
+        sentCount++;
+      } catch (_) {}
+    }
+  }
+  return { targetedCount, sentCount };
+}
+
 module.exports = {
   initBoardSocket,
   stopStaleSweeper,
@@ -904,6 +1011,7 @@ module.exports = {
   notifyBoardDeleted,
   broadcastToMonitors,
   broadcastBoardMaintenance,
+  broadcastBoardBroadcast,
   activeBoardSockets,
   activeMonitors
 };

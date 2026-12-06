@@ -77,11 +77,7 @@
   font-weight: 700;
   color: var(--td);
 }
-.topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
+/* .topbar-right inherited from base.css */
 .profile-chip {
   display: flex;
   align-items: center;
@@ -349,12 +345,7 @@
   margin-bottom: 18px;
 }
 
-/* ── SUBJECT ATTENDANCE TABLE ─── */
-.tbl {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
-}
+/* ── SUBJECT ATTENDANCE TABLE (.tbl, .tbl tr:last-child td, tbody:hover, td.b inherited from base.css) ─── */
 .tbl th {
   background: var(--gLt);
   padding: 9px 12px;
@@ -372,16 +363,6 @@
   border-bottom: 1px solid var(--brl);
   vertical-align: middle;
   color: var(--tmu);
-}
-.tbl tr:last-child td {
-  border-bottom: none;
-}
-.tbl tbody tr:hover td {
-  background: var(--gP);
-}
-.tbl td.b {
-  font-weight: 600;
-  color: var(--td);
 }
 .prog-wrap {
   display: flex;

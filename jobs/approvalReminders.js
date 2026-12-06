@@ -18,6 +18,7 @@ const ttAccess = require('../services/ttAccess');
 const { todayIST } = require('../utils/institutionTime');
 const { resolveHodTeacher } = require('../utils/timetableResolver');
 const { logAction } = require('../utils/logAction');
+const { getSettings } = require('../utils/settingsCache');
 
 let timerHandle = null;
 let isRunning = false;
@@ -218,6 +219,52 @@ async function sendPendingApprovalReminders(now = new Date(), opts = {}) {
 
         sentCount++;
       }
+    }
+
+    // Sweep student leave & OD approval SLAs using configured settings.approvals thresholds
+    if (mongoose.connection?.readyState === 1) {
+      try {
+        const cfg = (await getSettings(['approvals', 'facultyLeave'])) || {};
+        const remindHrs = Math.max(1, Number(cfg.approvals?.remindAfterHours || 24));
+        const escalateHrs = Math.max(remindHrs, Number(cfg.approvals?.escalateAfterHours || 48));
+        const remindBefore = new Date(refNow.getTime() - remindHrs * 3600 * 1000);
+        const escalateBefore = new Date(refNow.getTime() - escalateHrs * 3600 * 1000);
+
+        const StudentLeaveModel = M.StudentLeaveRequest || M.LeaveRequest;
+        if (StudentLeaveModel && typeof StudentLeaveModel.find === 'function') {
+          const staleLeaves = (await safeExec(StudentLeaveModel.find({
+            status: { $in: ['Pending', 'pending', 'pending_advisor', 'pending_hod'] },
+            createdAt: { $lte: remindBefore }
+          }).limit(25))) || [];
+          for (const lv of staleLeaves) {
+            const isEscalate = new Date(lv.createdAt) <= escalateBefore;
+            const kind = isEscalate ? 'escalate' : 'remind';
+            const dedupeKey = `appr_lv_${kind}_${String(lv.requestId || lv._id)}_${dateKey}`;
+            if (ttAccess.isModelQueryable(M.Notification, 'findOne') && await safeExec(M.Notification.findOne({ dedupeKey }))) {
+              continue;
+            }
+            if (ttAccess.isModelQueryable(M.Notification, 'create')) {
+              await sendNotice('leave.requested', {
+                type: 'leave-reminder',
+                priority: isEscalate ? 'High' : 'Normal',
+                from: 'Muster Scheduler',
+                fromRole: 'system',
+                toTeacherTrackId: isEscalate ? (lv.hodTrackId || lv.advisorTrackId || '') : (lv.advisorTrackId || ''),
+                deptCode: lv.deptCode || undefined,
+                dedupeKey,
+                message: isEscalate
+                  ? `Escalation: Student leave [${lv.requestId || lv._id}] exceeded ${escalateHrs}h pending SLA.`
+                  : `Reminder: Student leave [${lv.requestId || lv._id}] awaiting review (> ${remindHrs}h).`,
+                status: 'Delivered',
+                read: false
+              }, { reason: 'approver_sla' }).catch(err => {
+                console.warn('[ApprovalReminders] Leave SLA notice warning:', err?.message || err);
+              });
+              sentCount++;
+            }
+          }
+        }
+      } catch (_) {}
     }
 
     return { sentCount, skippedCount, dateKey };

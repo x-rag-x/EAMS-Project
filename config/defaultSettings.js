@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS_MAP = {
       institutionEmail: '',
       institutionPhone: '',
       institutionWebsite: '',
+      timezone: 'Asia/Kolkata',
     }
   },
 
@@ -189,6 +190,16 @@ const DEFAULT_SETTINGS_MAP = {
       affectedRoles: [],
       endTime: null,
       startedAt: null,
+      scheduledWindowTrackId: null,
+      headsUpMinutes: 30,
+      freezeMinutes: 15,
+      signOutMinutes: 5,
+      specialUsers: [],
+      originalEndTime: null,
+      extendedByMinutes: 0,
+      extendedAt: null,
+      postBackOnlineUntil: null,
+      closingSummary: null
     }
   },
 
@@ -242,7 +253,8 @@ const DEFAULT_SETTINGS_MAP = {
   substitution: {
     card: 'Faculty Substitution Settings',
     value: {
-      expireBeforePeriodMin: 120
+      expireBeforePeriodMin: 120,
+      requireAcceptBeforeSubmit: false
     }
   },
 
@@ -271,9 +283,9 @@ const DEFAULT_SETTINGS_MAP = {
     value: {
       rollCall: { reminderAt: '20:45', open: '21:00', close: '21:45', verifyBy: '22:15' },
       qrRotateSec: 15,
-      selfCheckIn: { requireBoundDevice: true, requireGeofence: true, spotCheckCount: 5 },
-      outing: { autoApprove: true, sameDayOnly: true, maxPerWeek: 3, notDuringClassHours: true },
-      homeLeave: { daysPerMonth: 6, blackoutDates: [] },
+      selfCheckIn: { enabled: true, requireBoundDevice: true, requireGeofence: true, spotCheckCount: 5 },
+      outing: { enabled: true, autoApprove: true, sameDayOnly: true, maxPerWeek: 3, notDuringClassHours: true },
+      homeLeave: { enabled: true, daysPerMonth: 6, blackoutDates: [] },
       overdueGraceMin: 120,
       returnReminderBeforeMin: 180,
       retentionDays: 730

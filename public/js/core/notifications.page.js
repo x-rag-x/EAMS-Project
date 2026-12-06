@@ -23,6 +23,17 @@
     { id: 'sys', label: 'System', icon: 'settings' },
     { id: 'bulk', label: 'Bulk uploads', icon: 'upload' }
   ];
+  var ANN_TYPES = [
+    { type: '', label: 'All Broadcasts', bcType: '', emergency: false },
+    { type: 'ann.emergency', label: 'Emergency', bcType: 'alert', emergency: true },
+    { type: 'ann.alert', label: 'Alert', bcType: 'alert', emergency: false },
+    { type: 'ann.circular', label: 'Circular', bcType: 'circular', emergency: false },
+    { type: 'ann.announcement', label: 'Announcement', bcType: 'announcement', emergency: false },
+    { type: 'ann.reminder', label: 'Reminder', bcType: 'reminder', emergency: false },
+    { type: 'ann.update', label: 'Update', bcType: 'update', emergency: false }
+  ];
+  var ANN_META = {};
+  ANN_TYPES.forEach(function (a) { if (a.type) ANN_META[a.type] = a; });
   var ROLE_NAMES = { sudo: 'Sudo Admin', prin: 'Principal', adm: 'Admin', hod: 'HOD', tt: 'TT coordinator', fac: 'Faculty', stu: 'Student', sys: 'System', sec: 'Security' };
   var WHY = {
     own_request: 'It’s about your own request.',
@@ -123,7 +134,7 @@
     var s = state;
     if (!s) return Promise.resolve();
     if (!quiet) { s.loading = true; s.error = false; draw(); }
-    var qs = '?tab=' + s.tab + '&limit=' + s.limit + (s.cat ? '&cat=' + s.cat : '') + (s.q ? '&q=' + encodeURIComponent(s.q) : '');
+    var qs = '?tab=' + s.tab + '&limit=' + s.limit + (s.cat ? '&cat=' + s.cat : '') + (s.cat === 'ann' && s.noticeType ? '&noticeType=' + encodeURIComponent(s.noticeType) : '') + (s.q ? '&q=' + encodeURIComponent(s.q) : '');
     var seq = ++s.seq;
     return Promise.all([call('GET', qs), call('GET', '/summary')]).then(function (out) {
       if (state !== s || seq !== s.seq) return;
@@ -166,6 +177,24 @@
       s.prefs = out.data;
       draw();
     }).catch(function () { s.prefs = null; });
+  }
+  function loadCirculars() {
+    var s = state;
+    if (!s) return Promise.resolve();
+    s.circularsLoading = true;
+    s.circularsError = false;
+    draw();
+    return call('GET', '/circulars?limit=100').then(function (out) {
+      if (state !== s) return;
+      s.circulars = out.data || [];
+      s.circularsLoading = false;
+      draw();
+    }).catch(function () {
+      if (state !== s) return;
+      s.circularsLoading = false;
+      s.circularsError = true;
+      draw();
+    });
   }
   function savePrefs(patch) {
     call('PUT', '/prefs', patch).then(function (out) {
@@ -290,6 +319,10 @@
     var open = state.open === row.id;
     var cat = category(row.category);
     var roleKey = row.actor.roleKey || 'sys';
+    var annMeta = row.type && ANN_META[row.type] ? ANN_META[row.type] : null;
+    var annChip = annMeta
+      ? h('span', { class: 'nt-bc-chip', 'data-bc-type': annMeta.bcType, 'data-bc-emergency': annMeta.emergency ? 'true' : 'false', text: annMeta.label })
+      : null;
     var head = h('button', { type: 'button', class: 'nt-head', 'aria-expanded': String(open), 'data-row': row.id, onclick: function () { toggle(row); } },
       row.state === 'unread' ? h('span', { class: 'nt-dot', 'aria-hidden': 'true' }) : null,
       h('span', { class: 'av r-' + roleKey, 'aria-hidden': 'true' }, roleKey === 'sys' ? icon('bell', 18) : initials(row.actor.name)),
@@ -298,6 +331,7 @@
           h('b', { text: row.actor.name || 'Muster' }),
           h('span', { class: 'rp r-' + roleKey, text: ROLE_NAMES[roleKey] || 'System' }),
           h('span', { class: 'nt-cat' }, icon(cat.icon, 13), cat.label),
+          annChip,
           row.priority === 'Urgent' ? h('span', { class: 'nt-tag u', text: 'Urgent' }) : null,
           row.priority === 'High' ? h('span', { class: 'nt-tag h', text: 'High' }) : null,
           row.state === 'unread' ? h('span', { class: 'nt-sr', text: 'Unread' }) : null),
@@ -362,7 +396,36 @@
     return Object.keys(by).reduce(function (sum, key) { return sum + by[key]; }, 0);
   }
   function usedCats() { return CATS.filter(function (c) { return !c.id || count(c.id) || state.cat === c.id; }); }
-  function pickCat(id) { state.cat = id; state.open = null; draw(); load(true); }
+  function pickCat(id) { state.cat = id; if (id !== 'ann') state.noticeType = ''; state.open = null; draw(); load(true); }
+  function pickNoticeType(t) { state.noticeType = t; state.open = null; draw(); load(true); }
+
+  function circularsView() {
+    var s = state;
+    if (s.circularsLoading) {
+      return h('div', { class: 'nt-feed', 'aria-busy': 'true' }, [1, 2, 3].map(function () { return h('div', { class: 'nt-skel' }); }));
+    }
+    if (s.circularsError) {
+      return h('div', { class: 'nt-empty', role: 'alert' }, h('b', { text: 'Could not load Circulars Archive' }),
+        h('button', { type: 'button', class: 'nt-btn pri', onclick: function () { loadCirculars(); } }, 'Retry'));
+    }
+    if (!s.circulars || !s.circulars.length) {
+      return h('div', { class: 'nt-empty' }, h('span', { class: 'nt-eic' }, icon('bookmark', 32)),
+        h('b', { text: 'No official circulars archived yet' }),
+        h('span', { text: 'Formal and policy circulars are stored here permanently and are not auto-purged after 90 days.' }));
+    }
+    return h('div', { class: 'muster-bc-archive' }, s.circulars.map(function (c) {
+      var dtStr = c.dispatchedAt ? new Date(c.dispatchedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+      return h('div', { class: 'muster-bc-card', 'data-bc-type': 'circular' },
+        h('div', { class: 'muster-bc-card-head' },
+          h('div', { class: 'muster-bc-card-tags' },
+            h('span', { class: 'muster-bc-pill', 'data-bc-type': 'circular', text: 'CIRCULAR' }),
+            h('span', { class: 'muster-bc-status', 'data-bc-status': c.statusTier || 'normal', text: String(c.statusTier || 'normal').toUpperCase() }),
+            c.deptCode ? h('span', { class: 'muster-bc-chip', 'data-bc-type': 'circular', text: c.deptCode }) : null,
+            h('b', { text: c.senderName || 'Muster Administration' })),
+          h('span', { class: 'muster-bc-meta', text: dtStr })),
+        h('div', { class: 'muster-bc-card-msg', text: c.message }));
+    }));
+  }
 
   function inboxView() {
     var sum = state.summary || { unread: 0, needsYou: 0, week: 0 };
@@ -384,6 +447,15 @@
         h('div', { class: 'nt-chips' }, usedCats().map(function (c) {
           return h('button', { type: 'button', 'aria-pressed': String(state.cat === c.id), onclick: function () { pickCat(c.id); } }, icon(c.icon, 13), c.label, h('em', { text: String(count(c.id)) }));
         })),
+        state.cat === 'ann' ? h('div', { class: 'nt-chips' }, ANN_TYPES.map(function (at) {
+          return h('button', {
+            type: 'button',
+            'data-bc-type': at.bcType || null,
+            'data-bc-emergency': at.emergency ? 'true' : null,
+            'aria-pressed': String(state.noticeType === at.type),
+            onclick: function () { pickNoticeType(at.type); }
+          }, at.label);
+        })) : null,
         state.fresh ? h('button', { type: 'button', class: 'nt-live', onclick: function () { load(true); } }, h('span', { class: 'nt-pulse', 'aria-hidden': 'true' }),
           state.fresh + ' new notice' + (state.fresh === 1 ? '' : 's'), h('span', { class: 'nt-show', text: 'Show' })) : null,
         feed()),
@@ -462,6 +534,7 @@
         h('span', { class: 'nt-fill' }),
         h('div', { class: 'nt-seg', role: 'group', 'aria-label': 'View' },
           h('button', { type: 'button', 'aria-pressed': String(s.view === 'inbox'), onclick: function () { s.view = 'inbox'; draw(); } }, icon('inbox', 15), 'Inbox'),
+          h('button', { type: 'button', 'aria-pressed': String(s.view === 'circulars'), onclick: function () { s.view = 'circulars'; draw(); loadCirculars(); } }, icon('bookmark', 15), 'Circulars'),
           h('button', { type: 'button', 'aria-pressed': String(s.view === 'settings'), onclick: function () { s.view = 'settings'; draw(); loadPrefs(); } }, icon('settings', 15), 'Settings')),
         h('button', { type: 'button', class: 'nt-btn sec', disabled: !sum.unread, onclick: function () {
           var s0 = state;
@@ -480,7 +553,7 @@
       h('div', { class: 'nt-mine' }, icon('shield', 16), h('span', {}, 'Only notices addressed to ', h('b', { text: s.name })),
         h('span', { class: 'rp r-' + s.roleKey, text: ROLE_NAMES[s.roleKey] }), h('span', { class: 'nt-fill' }), h('span', { text: s.scope })),
       h('div', { class: 'nt-sr', 'aria-live': 'polite', text: s.fresh ? s.fresh + ' new notices' : '' }),
-      s.view === 'settings' ? settingsView() : inboxView());
+      s.view === 'settings' ? settingsView() : (s.view === 'circulars' ? circularsView() : inboxView()));
     // Entry animations only for the first paint and for rows arriving after the skeleton.
     var animate = !s.drawn || (s.wasLoading && !s.loading);
     if (s.drawn) root.classList.add('hd-still');
@@ -520,12 +593,24 @@
   }
   function connect() {
     if (!global.WebSocket || !token()) return;
+    global.__musterNotifyWsActive = true;
     var url = (global.location.protocol === 'https:' ? 'wss://' : 'ws://') + global.location.host + '/ws/notify';
     var ws;
     try { ws = new global.WebSocket(url, ['muster', token()]); } catch (e) { return; }
     bell.socket = ws;
     ws.onopen = function () { bell.retry = 1000; };
-    ws.onmessage = refreshBell;
+    ws.onmessage = function (evt) {
+      try {
+        var msg = evt && typeof evt.data === 'string' ? JSON.parse(evt.data) : null;
+        if (msg && msg.kind === 'settings') {
+          if (global.Guard && typeof global.Guard.refreshSettings === 'function') {
+            global.Guard.refreshSettings({ source: 'ws', key: msg.key, version: msg.version });
+          }
+          return;
+        }
+      } catch (_) {}
+      refreshBell();
+    };
     ws.onclose = function (event) {
       if (bell.socket !== ws) return;
       bell.socket = null;
@@ -546,8 +631,8 @@
     unmount();
     var user = typeof global.getUser === 'function' ? global.getUser() : null;
     state = {
-      el: opts.el, portal: opts.portal, view: 'inbox', tab: 'all', cat: '', q: '', limit: 50, seq: 0,
-      rows: [], total: 0, summary: null, prefs: null, open: null, loading: true, error: false, fresh: 0,
+      el: opts.el, portal: opts.portal, view: 'inbox', tab: 'all', cat: '', noticeType: '', q: '', limit: 50, seq: 0,
+      rows: [], total: 0, summary: null, prefs: null, circulars: [], circularsLoading: false, circularsError: false, open: null, loading: true, error: false, fresh: 0,
       name: (user && (user.fullName || user.name || user.username)) || 'you',
       roleKey: roleKeyOf(user, opts.portal),
       scope: (user && (user.department || user.deptName || user.className)) || ''

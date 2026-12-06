@@ -170,49 +170,73 @@ function applyManageReadOnlyRestrictions() {
     roleEl.textContent = isSudo ? 'Sudo Administrator' : (isAdm ? 'Administrator' : (currentUser && currentUser.role === 'teacher' ? 'Faculty Member' : 'Admin'));
   }
 
-  // Dynamic Settings & Tri-State Guard
-  fetch('/api/settings/public')
-    .then(function (r) { return r.json(); })
-    .then(function (pub) {
-      window._pubSettings = pub;
-      if (pub.institution) {
-        var instShort = pub.institution.institutionShort || '';
-        document.title = instShort ? ('Muster – Manage | ' + instShort) : 'Muster – Manage';
-        var logoImg = document.getElementById('topbar-logo');
-        if (logoImg && pub.institution.institutionLogoUrl) logoImg.src = pub.institution.institutionLogoUrl;
-        var brandSub = document.getElementById('manage-brand-sub');
-        if (brandSub && pub.institution.institutionShort) {
-          brandSub.textContent = pub.institution.institutionShort + ' Muster';
-        }
+  function applyManageSettings(pub) {
+    if (!pub) return;
+    window._pubSettings = pub;
+    if (pub.institution) {
+      var instShort = pub.institution.institutionShort || '';
+      document.title = instShort ? ('Muster – Manage | ' + instShort) : 'Muster – Manage';
+      var logoImg = document.getElementById('topbar-logo');
+      if (logoImg && pub.institution.institutionLogoUrl) logoImg.src = pub.institution.institutionLogoUrl;
+      var brandSub = document.getElementById('manage-brand-sub');
+      if (brandSub && pub.institution.institutionShort) {
+        brandSub.textContent = pub.institution.institutionShort + ' Muster';
       }
-      var pState = pub.pages ? pub.pages.pageManage : 'enabled';
-      if (pState === 'hidden' || pState === false) {
-        window.location.replace((currentUser && isAdminUser(currentUser)) ? '/admin' : '/teacher');
+    }
+    var pState = pub.pages ? pub.pages.pageManage : 'enabled';
+    if (pState === 'hidden' || pState === false) {
+      window.location.replace((currentUser && isAdminUser(currentUser)) ? '/admin' : '/teacher');
+      return;
+    }
+    if (currentUser && !isAdminUser(currentUser)) {
+      if (pState === 'disabled') {
+        var selHidden = pub.pages && (pub.pages.pageSelector === 'hidden' || pub.pages.pageSelector === false);
+        showPopup({
+          title: 'Portal Disabled',
+          message: 'Data & Exam Management portal is currently disabled for maintenance.',
+          type: 'warn',
+          onConfirm: function () { window.location.href = selHidden ? '/teacher' : '/home'; }
+        });
         return;
       }
-      if (currentUser && !isAdminUser(currentUser)) {
-        if (pState === 'disabled') {
-          var selHidden = pub.pages && (pub.pages.pageSelector === 'hidden' || pub.pages.pageSelector === false);
-          showPopup({
-            title: 'Portal Disabled',
-            message: 'Data & Exam Management portal is currently disabled for maintenance.',
-            type: 'warn',
-            onConfirm: function () { window.location.href = selHidden ? '/teacher' : '/home'; }
-          });
-          return;
+    }
+    if (pub.models) {
+      var examOff = pub.models.modelExams === false;
+      var examNav = document.getElementById('nav-exams');
+      var examPg = document.getElementById('pg-exam');
+      if (window.MusterFeatureLock) {
+        window.MusterFeatureLock.setTabLocked(examNav, examOff, 'Exams Portal is turned off in Settings (models.modelExams)');
+        if (examPg) {
+          if (examOff) {
+            window.MusterFeatureLock.renderDisabledBanner(examPg, {
+              bannerId: 'manage-exams-lock',
+              title: 'Exams Module is Locked',
+              message: 'Creating, editing, or finalizing examinations is disabled because the administrator turned off this setting:',
+              disabledSettings: [{ key: 'models.modelExams', label: 'Exams Module (models.modelExams)' }]
+            });
+          } else {
+            window.MusterFeatureLock.clearDisabledBanner(examPg, 'manage-exams-lock');
+          }
+          window.MusterFeatureLock.lockFormControls(examPg, examOff);
         }
       }
-      if (pub.models) {
-        if (pub.models.modelExams === false) {
-          var examNav = document.getElementById('nav-exams');
-          if (examNav) examNav.style.display = 'none';
-        }
-        if (pub.models.modelExportSheet === false) {
-          document.querySelectorAll('.btn-export').forEach(function(b){ b.style.display = 'none'; });
-        }
-      }
-    })
+      var exportOff = pub.models.modelExportSheet === false;
+      document.querySelectorAll('.btn-export').forEach(function (b) {
+        if (window.MusterFeatureLock) window.MusterFeatureLock.setTabLocked(b, exportOff, 'Export Sheet turned off in Settings (models.modelExportSheet)');
+        b.disabled = exportOff;
+      });
+    }
+  }
+
+  // Dynamic Settings & Tri-State Guard
+  fetch('/api/settings/public?_t=' + Date.now(), { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(applyManageSettings)
     .catch(function (e) { console.warn('Public settings fetch error', e); });
+
+  window.addEventListener('muster:settings-updated', function (e) {
+    if (e && e.detail && e.detail.pub) applyManageSettings(e.detail.pub);
+  });
 
   document.getElementById('tdt-label').textContent = new Date().toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
   var now = new Date();

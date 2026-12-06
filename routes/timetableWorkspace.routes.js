@@ -1994,6 +1994,15 @@ router.get('/workspaces', authMiddleware, validate(S['GET /workspaces']), asyncH
 
 router.post('/workspaces', authMiddleware, validate(S['POST /workspaces']), denySudoAndPrincipal, requireManager, asyncHandler(async (req, res, next) => {
   try {
+    const { getSetting } = require('../utils/settingsCache');
+    const mods = await getSetting('models');
+    if (mods?.timetable?.workspaceV2 === false) {
+      return res.status(403).json({
+        error: 'Timetable Workspace V2 is currently disabled by administrator.',
+        moduleDisabled: true,
+        disabledSettings: [{ key: 'models.timetable.workspaceV2', label: 'Timetable Workspace V2' }]
+      });
+    }
     const caller = await resolveCallerContext(req);
     if (!caller.deptId) {
       return res.status(400).json({ error: 'User does not belong to a valid department' });
@@ -4228,6 +4237,15 @@ router.get('/workspaces/:id/staff-assignment', authMiddleware, validate(S['GET /
 
 router.post('/workspaces/:id/shares', authMiddleware, validate(S['POST /workspaces/:id/shares']), denySudoAndPrincipal, requireManager, asyncHandler(async (req, res, next) => {
   try {
+    const { getSetting } = require('../utils/settingsCache');
+    const mods = await getSetting('models');
+    if (mods?.timetable?.sharingLinks === false) {
+      return res.status(403).json({
+        error: 'Timetable Sharing Links are currently disabled by administrator.',
+        moduleDisabled: true,
+        disabledSettings: [{ key: 'models.timetable.sharingLinks', label: 'Timetable Sharing Links' }]
+      });
+    }
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 

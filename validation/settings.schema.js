@@ -8,6 +8,8 @@ const settingKeyParam = z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/, 'Invali
 
 module.exports = {
   'GET /public': { query: z.object({ _t: optCacheBuster }).strict() },
+  'GET /live-broadcasts': { query: z.object({ _t: optCacheBuster }).strict() },
+  'GET /version': { query: z.object({ _t: optCacheBuster }).strict() },
   'GET /teacher-portal': { query: z.object({ _t: optCacheBuster }).strict() },
   'GET /student-portal': { query: z.object({ _t: optCacheBuster }).strict() },
   'GET /history': {

@@ -1,5 +1,6 @@
 const timetableCommitModels = require('./timetableCommit.model');
 const maintenanceWindowModels = require('./maintenanceWindow.model');
+const systemMaintenanceWindowModels = require('./systemMaintenanceWindow.model');
 const timetableWorkspaceModels = require('./timetableWorkspace.model');
 const timetablePhase4Models = require('./timetablePhase4.model');
 const userModels = require('./user.model');
@@ -118,4 +119,5 @@ module.exports = {
   ...linkCodeModels,
   ...notifyModels,
   ...maintenanceWindowModels,
+  ...systemMaintenanceWindowModels,
 };

@@ -15,12 +15,14 @@ module.exports = {
     query: z.object({
       tab: z.enum(['all', 'action', 'unread']).optional(),
       cat: category.optional(),
+      noticeType: optText(48, 'noticeType').optional(),
       q: optText(80, 'q').optional(),
       page: positive(1000).optional(),
       limit: positive(200).optional(),
       _t: optCacheBuster
     }).strict()
   },
+  'GET /circulars': { query: z.object({ page: positive(1000).optional(), limit: positive(200).optional(), _t: optCacheBuster }).strict() },
   'GET /summary': { query: none },
   'GET /prefs': { query: none },
   'PUT /prefs': {

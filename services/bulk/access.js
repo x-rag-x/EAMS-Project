@@ -260,39 +260,42 @@ async function enabledAdvisorScope(u, req) {
  * Sets req.bulkAccess = 'sudo' | 'grant' | 'advisor' | 'helper'.
  */
 function requireBulk(action = 'view') {
+  const { checkBulkPortalGuard } = require('../../middleware/portalGuard');
   const pageGate = requirePage('bulk', action);
   const limited = action === 'view' || action === 'create';
 
   return async function bulkAccessGuard(req, res, next) {
-    try {
-      if (!req.user) return res.status(401).json({ error: 'Unauthorized: Authentication required.' });
+    return checkBulkPortalGuard(req, res, async () => {
+      try {
+        if (!req.user) return res.status(401).json({ error: 'Unauthorized: Authentication required.' });
 
-      const grant = req.access && req.access.pages && req.access.pages.bulk;
-      const grantAllows = Boolean(grant && Array.isArray(grant.actions) && grant.actions.includes(action));
-      if (isSudo(req) || isSudoCaller(req.user) || grantAllows) {
-        req.bulkAccess = isSudo(req) || isSudoCaller(req.user) ? 'sudo' : 'grant';
+        const grant = req.access && req.access.pages && req.access.pages.bulk;
+        const grantAllows = Boolean(grant && Array.isArray(grant.actions) && grant.actions.includes(action));
+        if (isSudo(req) || isSudoCaller(req.user) || grantAllows) {
+          req.bulkAccess = isSudo(req) || isSudoCaller(req.user) ? 'sudo' : 'grant';
+          return pageGate(req, res, next);
+        }
+
+        if (limited) {
+          const scope = await enabledAdvisorScope(req.user, req);
+          if (scope) {
+            req.bulkAccess = 'advisor';
+            return next();
+          }
+          const shared = await M.BulkImportBatch.exists({ 'shares.userId': req.user._id });
+          if (shared) {
+            req.bulkAccess = 'helper';
+            return next();
+          }
+        }
+
+        // Falls through to the standard denial (403 + rate-limited audit log).
         return pageGate(req, res, next);
+      } catch (err) {
+        console.error('[BulkAccess requireBulk Error]:', err.message);
+        return res.status(500).json({ error: 'Could not check bulk import access. Please retry.' });
       }
-
-      if (limited) {
-        const scope = await enabledAdvisorScope(req.user, req);
-        if (scope) {
-          req.bulkAccess = 'advisor';
-          return next();
-        }
-        const shared = await M.BulkImportBatch.exists({ 'shares.userId': req.user._id });
-        if (shared) {
-          req.bulkAccess = 'helper';
-          return next();
-        }
-      }
-
-      // Falls through to the standard denial (403 + rate-limited audit log).
-      return pageGate(req, res, next);
-    } catch (err) {
-      console.error('[BulkAccess requireBulk Error]:', err.message);
-      return res.status(500).json({ error: 'Could not check bulk import access. Please retry.' });
-    }
+    });
   };
 }
 

@@ -886,6 +886,49 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
       }
     }
 
+    // Timetable Coordinator Broadcast History entry (P0 Update after HOD approval & deploy)
+    try {
+      if (M.BroadcastHistory && typeof M.BroadcastHistory.create === 'function') {
+        const { resolveBroadcastMeta } = require('../utils/broadcastCategory');
+        const alreadyRecorded = typeof M.BroadcastHistory.findOne === 'function'
+          ? await M.BroadcastHistory.findOne({ source: 'timetable', 'dispatchedBy.trackId': commit.trackId }).lean().catch(() => null)
+          : null;
+        if (!alreadyRecorded) {
+          const meta = resolveBroadcastMeta({ category: 'update', statusTier: 'new' });
+          const firstClass = Array.isArray(resolvedClassGrids) && resolvedClassGrids[0] ? resolvedClassGrids[0] : null;
+          const deptId = firstClass?.deptId || null;
+          const deptCode = firstClass?.deptCode || '';
+          const classLabel = (commit.classNames || []).slice(0, 4).join(', ') || `${(resolvedClassGrids || []).length} classes`;
+          const effStr = commit.effectiveDateKey ? ` (effective ${commit.effectiveDateKey})` : '';
+          await M.BroadcastHistory.create({
+            message: `Timetable ${commit.trackId} published for ${classLabel}${effStr}. Check your updated schedule.`,
+            category: meta.category,
+            emergency: false,
+            statusTier: meta.statusTier,
+            pushPriority: meta.pushPriority,
+            level: 'info',
+            tag: 'coordinator',
+            source: 'timetable',
+            targetRoles: ['all'],
+            targetDeptId: deptId,
+            targetDeptCode: deptCode,
+            broadcastType: 'general',
+            active: true,
+            expiresAt: meta.expiresAt,
+            sentCount: teachersNotified + studentsNotified,
+            dispatchedBy: {
+              role: 'coordinator',
+              username: String(commit.author?.trackId || 'coordinator').toLowerCase(),
+              name: commit.author?.name || actor?.name || 'Timetable Coordinator',
+              trackId: commit.trackId || '',
+              ip: ''
+            },
+            dispatchedAt: new Date()
+          });
+        }
+      }
+    } catch (_) {}
+
     deployRun.report.notifications = {
       teachers: teachersNotified,
       students: studentsNotified,

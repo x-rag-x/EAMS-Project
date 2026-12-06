@@ -7,13 +7,14 @@ var currentAction = null;
 var PAGE_NAMES = [
   "overview",
   "usergrid",
-  "broadcasts",
-  "data",
+  "pages",
+  "maintenance",
   "backup",
   "archive",
   "recycle-bin",
   "undo",
-  "maintenance",
+  "data",
+  "broadcasts",
 ];
 
 // Guard & Initial Route Boot (runs on DOMContentLoaded so _ugState is initialized)
@@ -35,11 +36,63 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 });
 
+function applyControlModelLocks(pub) {
+  if (!pub || !pub.models || !window.MusterFeatureLock) return;
+  var m = pub.models;
+
+  var backupOff = m.modelBackup === false;
+  var backupBtn = document.querySelector('.sb-item[data-page="backup"]');
+  var backupPg = document.getElementById('pg-backup');
+  window.MusterFeatureLock.setTabLocked(backupBtn, backupOff, 'Database Backup switched off in Settings (models.modelBackup)');
+  if (backupPg) {
+    if (backupOff) {
+      window.MusterFeatureLock.renderDisabledBanner(backupPg, {
+        bannerId: 'ctrl-backup-lock',
+        title: 'Database Backup & Restore is Locked',
+        message: 'Backup creation and restore tools are currently turned off in System Settings:',
+        disabledSettings: [{ key: 'models.modelBackup', label: 'Database Backup Model (models.modelBackup)' }]
+      });
+    } else {
+      window.MusterFeatureLock.clearDisabledBanner(backupPg, 'ctrl-backup-lock');
+    }
+    window.MusterFeatureLock.lockFormControls(backupPg, backupOff);
+  }
+
+  var undoOff = m.modelUndo === false;
+  var undoBtn = document.getElementById('sb-nav-recycle-bin');
+  var undoPg = document.getElementById('pg-undo') || document.getElementById('pg-recycle-bin');
+  window.MusterFeatureLock.setTabLocked(undoBtn, undoOff, 'Undo / Recycle Bin switched off in Settings (models.modelUndo)');
+  if (undoPg) {
+    if (undoOff) {
+      window.MusterFeatureLock.renderDisabledBanner(undoPg, {
+        bannerId: 'ctrl-undo-lock',
+        title: 'Recycle Bin / Undo System is Locked',
+        message: 'Restoring deleted items is currently turned off in System Settings:',
+        disabledSettings: [{ key: 'models.modelUndo', label: 'Undo System (models.modelUndo)' }]
+      });
+    } else {
+      window.MusterFeatureLock.clearDisabledBanner(undoPg, 'ctrl-undo-lock');
+    }
+    window.MusterFeatureLock.lockFormControls(undoPg, undoOff);
+  }
+
+  var archiveOff = m.modelArchive === false;
+  var archBtn = document.getElementById('sb-nav-archive');
+  if (archBtn && !archBtn.hidden) {
+    window.MusterFeatureLock.setTabLocked(archBtn, archiveOff, 'Log Archive Vault switched off in Settings (models.modelArchive)');
+  }
+}
+
 function applyControlTabRestrictions() {
   // Archive is for Sudo Admins; the server refuses everyone else whatever the sidebar shows.
   var archive = document.getElementById('sb-nav-archive');
   if (archive) archive.hidden = !(typeof isSudoAdmin === 'function' && isSudoAdmin(currentUser));
+  if (window._pubSettings) applyControlModelLocks(window._pubSettings);
 }
+
+window.addEventListener('muster:settings-updated', function (e) {
+  if (e && e.detail && e.detail.pub) applyControlModelLocks(e.detail.pub);
+});
 
 // Clock
 function updateClock() {
@@ -110,8 +163,131 @@ function nav(page) {
   if (page === "backup") loadBackupPage();
   if (page === "archive" && typeof window.archiveInit === 'function') window.archiveInit();
   if (page === "recycle-bin" || page === "undo") loadRecycleBinPage();
-  if (page === "maintenance") loadMaintenance();
+  if (page === "pages") loadControlPages();
+  if (page === "maintenance" && typeof window.loadMaintenance === "function") {
+    window.loadMaintenance();
+  } else if (page !== "maintenance" && typeof window.stopMaintenanceTimers === "function") {
+    window.stopMaintenanceTimers();
+  }
 }
+
+// Pages & Portals (Tri-State Access Controls)
+var CONTROL_PAGES_KEYS = [
+  "pageStudents",
+  "pageTeachers",
+  "pageController",
+  "pageRooms",
+  "pageManage",
+  "pageBulk",
+  "pageTimeTable",
+  "pageSelector",
+  "pageHostel",
+  "pageTrust",
+  "pageExport",
+  "pageControl",
+  "pageLogs",
+];
+var CONTROL_PAGES_STATE = {};
+CONTROL_PAGES_KEYS.forEach(function (k) { CONTROL_PAGES_STATE[k] = "enabled"; });
+
+function applyTriStateUI(key, mode) {
+  var val = mode || "enabled";
+  CONTROL_PAGES_STATE[key] = val;
+  var wrap = document.querySelector('#pg-pages .tristate-wrap[data-key="' + key + '"]');
+  if (!wrap) return;
+  wrap.querySelectorAll(".tristate-btn").forEach(function (btn) {
+    btn.classList.remove("active");
+    if (val === "enabled" && btn.classList.contains("enabled")) btn.classList.add("active");
+    if (val === "disabled" && btn.classList.contains("disabled")) btn.classList.add("active");
+    if (val === "hidden" && btn.classList.contains("hidden-mode")) btn.classList.add("active");
+  });
+}
+
+function notifyControlSettingsChanged(key) {
+  try {
+    if (typeof BroadcastChannel === "function") {
+      var bc = new BroadcastChannel("muster_settings");
+      bc.postMessage({ type: "settings.changed", key: key || "all", ts: Date.now() });
+      bc.close();
+    }
+  } catch (_) {}
+  if (window.Guard && typeof window.Guard.refreshSettings === "function") {
+    window.Guard.refreshSettings({ source: "control", key: key || "all" });
+  }
+}
+window.nav = nav;
+window.notifyControlSettingsChanged = notifyControlSettingsChanged;
+
+function syncControlPublishedPagesState(pagesPayload) {
+  if (!pagesPayload) return;
+  window._pubSettings = Object.assign({}, window._pubSettings || {}, {
+    pages: Object.assign({}, (window._pubSettings && window._pubSettings.pages) || {}, pagesPayload),
+  });
+  if (window.Guard && typeof window.Guard.applyHiddenPagePolicies === "function") {
+    window.Guard.applyHiddenPagePolicies(window._pubSettings);
+  }
+  notifyControlSettingsChanged("pages");
+}
+
+function loadControlPages() {
+  return apiCall("GET", "/settings")
+    .then(function (data) {
+      if (!data || data.error) {
+        if (typeof showToast === "function") showToast((data && data.error) || "Failed to load portal settings");
+        return;
+      }
+      var pages = data.pages || {};
+      CONTROL_PAGES_KEYS.forEach(function (k) {
+        applyTriStateUI(k, pages[k] || "enabled");
+      });
+      var bulkChatChk = document.getElementById("chk-bulk-chat-ui");
+      if (bulkChatChk) bulkChatChk.checked = pages.bulkChatUi !== false;
+      syncControlPublishedPagesState(CONTROL_PAGES_STATE);
+    })
+    .catch(function (err) {
+      if (typeof showToast === "function") showToast("Failed to load portal settings: " + (err && err.message ? err.message : ""));
+    });
+}
+
+function setTriState(key, mode, btn) {
+  var prevMode = CONTROL_PAGES_STATE[key] || "enabled";
+  applyTriStateUI(key, mode);
+  var payload = {};
+  CONTROL_PAGES_KEYS.forEach(function (k) {
+    payload[k] = CONTROL_PAGES_STATE[k] || "enabled";
+  });
+
+  if (typeof dbToast === "function") dbToast("Saving portal visibility…", "saving");
+  apiCall("PUT", "/settings/pages", { value: payload })
+    .then(function (res) {
+      if (res && res.error) throw new Error(res.error);
+      syncControlPublishedPagesState(payload);
+      if (typeof dbToast === "function") dbToast("Portal visibility updated", "success", key + " → " + mode);
+    })
+    .catch(function (err) {
+      applyTriStateUI(key, prevMode);
+      if (typeof dbToast === "function") dbToast("Save failed", "error", (err && err.message) || "Could not update portal visibility");
+      else if (typeof showToast === "function") showToast("Error saving portal visibility: " + ((err && err.message) || ""));
+    });
+}
+window.setTriState = setTriState;
+window.loadControlPages = loadControlPages;
+
+function toggleBulkChatUi(enabled) {
+  if (typeof dbToast === "function") dbToast("Saving bulk chat toggle…", "saving");
+  apiCall("PUT", "/settings/pages", { value: { bulkChatUi: !!enabled } })
+    .then(function (res) {
+      if (res && res.error) throw new Error(res.error);
+      notifyControlSettingsChanged("pages");
+      if (typeof dbToast === "function") dbToast("Bulk chat UI updated", "success", enabled ? "Enabled" : "Disabled");
+    })
+    .catch(function (err) {
+      var chk = document.getElementById("chk-bulk-chat-ui");
+      if (chk) chk.checked = !enabled;
+      if (typeof dbToast === "function") dbToast("Save failed", "error", (err && err.message) || "Failed to save bulkChatUi");
+    });
+}
+window.toggleBulkChatUi = toggleBulkChatUi;
 
 // Overview
 function loadOverview() {
@@ -251,715 +427,7 @@ function logLine(msg, type) {
   el.scrollTop = el.scrollHeight;
 }
 // Settings
-// MAINTENANCE (fully DB-backed)
-var _maintData = null;
-function loadMaintenance() {
-  // Reset UI to loading state
-  document.getElementById("ms-active-val").textContent = "Fetching…";
-  document.getElementById("ms-active-val").style.color = "var(--tdi)";
-  document.getElementById("ms-roles-val").textContent = "…";
-  document.getElementById("ms-end-val").innerHTML = "…";
-  document.getElementById("ms-started-val").innerHTML = "…";
-  document.getElementById("ms-msg-val").textContent = "…";
-  var tb = document.getElementById("maint-toggle-main-btn");
-  tb.disabled = true;
-  tb.textContent = "Loading…";
-  document.getElementById("maint-log-list").innerHTML =
-    '<div style="text-align:center;padding:20px;color:var(--tdi);font-size:13px;"><re-icon icon="timer"></re-icon> Loading logs from database…</div>';
-  apiCall("GET", "/settings/maintenance")
-    .then(function (d) {
-      if (!d || d.error) {
-        showToast("" + (d && d.error ? d.error : "Load failed"));
-        return;
-      }
-      _maintData = d;
-      renderMaintUI(d);
-      // Start expiry polling if already active with an end time
-      if (d.active && d.endTime) {
-        if (Date.now() >= new Date(d.endTime).getTime()) {
-          showExpiryDialog(); // already expired — show immediately
-        } else {
-          startExpiryPolling();
-        }
-      }
-    })
-    .catch(function (e) {
-      showToast("Failed to load: " + e.message);
-      document.getElementById("ms-active-val").textContent = "Error";
-      document.getElementById("ms-active-val").style.color = "#dc2626";
-      tb.textContent = "Retry";
-      tb.disabled = false;
-    });
-  loadMaintLogs();
-  loadServerLogs();
-}
-function renderMaintUI(d) {
-  if (!d) return;
-  var isActive = !!d.active;
-  var affected = d.affectedRoles || [];
-  // — — Status Banner
-  var banner = document.getElementById("maint-status-banner");
-  var bannerIcon = document.getElementById("maint-banner-icon");
-  var bannerTitle = document.getElementById("maint-banner-title");
-  var bannerSub = document.getElementById("maint-banner-sub");
-  var toggleBtn = document.getElementById("maint-toggle-main-btn");
-  toggleBtn.disabled = false;
-  if (isActive) {
-    banner.style.background = "linear-gradient(135deg,#fff3cd,#fff8e1)";
-    banner.style.borderColor = "#f59e0b";
-    bannerIcon.innerHTML = '<re-icon icon="settings"></re-icon>';
-    bannerTitle.textContent = "Maintenance Mode is ACTIVE";
-    var rLabels = affectedRoleLabels(affected);
-    bannerSub.textContent =
-      (rLabels.length
-        ? rLabels.join(", ") + " are blocked."
-        : "No roles blocked.") + " Admins retain full access.";
-    toggleBtn.innerHTML = '<re-icon icon="info-circle"></re-icon> Disable Maintenance';
-    toggleBtn.style.background = "#dc2626";
-    toggleBtn.style.color = "#fff";
-    var tb = document.getElementById("maint-banner");
-    if (tb) tb.classList.remove("hidden");
-  } else {
-    banner.style.background = "linear-gradient(135deg,#f0fdf4,#ecfdf5)";
-    banner.style.borderColor = "#4ade80";
-    bannerIcon.innerHTML = '<re-icon icon="settings"></re-icon>';
-    bannerTitle.textContent = "System is Online  — All users can log in";
-    bannerSub.textContent =
-      "Configure roles, end time and message below, then enable.";
-    toggleBtn.innerHTML = '<re-icon icon="alert-triangle"></re-icon> Enable Maintenance';
-    toggleBtn.style.background = "#f59e0b";
-    toggleBtn.style.color = "#fff";
-    var tb2 = document.getElementById("maint-banner");
-    if (tb2) tb2.classList.add("hidden");
-  }
-  // — — Form fields
-  ["teacher", "student", "subadmin"].forEach(function (r) {
-    var cb = document.getElementById("maint-role-" + r);
-    if (cb) cb.checked = affected.includes(r);
-    updateRoleChip(r);
-  });
-  // End time — convert UTC — local datetime-local value
-  if (d.endTime) {
-    var dt = new Date(d.endTime);
-    document.getElementById("maint-end-time").value = new Date(
-      dt.getTime() - dt.getTimezoneOffset() * 60000,
-    )
-      .toISOString()
-      .slice(0, 16);
-    document.getElementById("maint-end-time").style.borderColor = "#e2e8f0";
-  } else {
-    document.getElementById("maint-end-time").value = "";
-  }
-  document.getElementById("maint-msg").value = d.message || "";
-  // — — State card
-  var activeEl = document.getElementById("ms-active-val");
-  activeEl.innerHTML = isActive ? '<re-icon icon="alert-triangle"></re-icon> ENABLED' : '<re-icon icon="alert-triangle"></re-icon> Disabled';
-  activeEl.style.color = isActive ? "#dc2626" : "#16a34a";
-  var rLabels2 = affectedRoleLabels(affected);
-  document.getElementById("ms-roles-val").textContent = rLabels2.length
-    ? rLabels2.join(", ")
-    : "None selected";
-  document.getElementById("ms-end-val").innerHTML = d.endTime
-    ? fmtDateTime(d.endTime)
-    : '<re-icon icon="alert-triangle"></re-icon> Not set';
-  document.getElementById("ms-started-val").innerHTML = d.startedAt
-    ? fmtDateTime(d.startedAt)
-    : isActive
-      ? "Now"
-      : '<re-icon icon="info-circle"></re-icon> —';
-  document.getElementById("ms-msg-val").innerHTML = d.message || '<re-icon icon="info-circle"></re-icon> —';
-  // — — Role access table
-  renderRoleTable(isActive, affected);
-}
-function affectedRoleLabels(affected) {
-  var map = {
-    teacher: "Teachers",
-    student: "Students",
-    subadmin: "Sub-Admins",
-  };
-  return (affected || []).map(function (r) {
-    return map[r] || r;
-  });
-}
-function fmtDateTime(str) {
-  try {
-    return new Date(str).toLocaleString("en-IN", {
-      dateStyle: "medium",
-      timeStyle: "short",
-      hour12: true,
-    });
-  } catch (e) {
-    return str;
-  }
-}
-function updateRoleChip(role) {
-  var cb = document.getElementById("maint-role-" + role);
-  var lbl = document.getElementById("role-lbl-" + role);
-  var chip = document.getElementById("role-chip-" + role);
-  if (!cb || !lbl || !chip) return;
-  if (cb.checked) {
-    lbl.style.background = "#fff7ed";
-    lbl.style.borderColor = "#f59e0b";
-    chip.textContent = "Will be blocked";
-    chip.style.background = "#fef3c7";
-    chip.style.color = "#92400e";
-  } else {
-    lbl.style.background = "#f8fafc";
-    lbl.style.borderColor = "#e2e8f0";
-    chip.textContent = "Not blocked";
-    chip.style.background = "#f3f4f6";
-    chip.style.color = "#6b7280";
-  }
-}
-function getSelectedRoles() {
-  return ["teacher", "student", "subadmin"].filter(function (r) {
-    var cb = document.getElementById("maint-role-" + r);
-    return cb && cb.checked;
-  });
-}
-function saveMaintConfig() {
-  var roles = getSelectedRoles();
-  var msg = (document.getElementById("maint-msg").value || "").trim();
-  var endVal = document.getElementById("maint-end-time").value;
-  var endEl = document.getElementById("maint-end-time");
-  // Validate required fields
-  if (!msg) {
-    showToast("Message is required.");
-    return;
-  }
-  if (!endVal) {
-    endEl.style.borderColor = "#dc2626";
-    showToast("End date & time is required  — shown as countdown to users.");
-    endEl.focus();
-    return;
-  }
-  endEl.style.borderColor = "#e2e8f0";
-  var endISO = new Date(endVal).toISOString();
-  var payload = {
-    value: {
-      active: _maintData ? !!_maintData.active : false,
-      message: msg,
-      affectedRoles: roles,
-      endTime: endISO,
-      startedAt:
-        _maintData && _maintData.startedAt ? _maintData.startedAt : null,
-    },
-  };
-  apiCall("PUT", "/settings/maintenance", { value: payload })
-    .then(function (d) {
-      if (d && d.error) {
-        showToast("" + d.error);
-        return;
-      }
-      _maintData = d;
-      renderMaintUI(d);
-      showToast("Configuration saved to database");
-      logLine(
-        "Maintenance config saved  — roles: [" +
-        roles.join(", ") +
-        "] end: " +
-        fmtDateTime(endISO),
-        "success",
-      );
-      loadMaintLogs();
-    })
-    .catch(function (e) {
-      showToast("Save failed: " + e.message);
-    });
-}
-function doToggleMaintenance() {
-  if (!_maintData) {
-    showToast("Settings not loaded yet.");
-    return;
-  }
-  var roles = getSelectedRoles();
-  var msg =
-    (document.getElementById("maint-msg").value || "").trim() ||
-    "System is under maintenance. Please try again later.";
-  var endVal = document.getElementById("maint-end-time").value;
-  var endEl = document.getElementById("maint-end-time");
-  var nowActive = !_maintData.active;
-  // Validate before enabling
-  if (nowActive) {
-    if (roles.length === 0) {
-      showToast("Select at least one role to block.");
-      return;
-    }
-    if (!endVal) {
-      endEl.style.borderColor = "#dc2626";
-      showToast("End date & time is required to show countdown on maintenance page.",
-      );
-      endEl.focus();
-      return;
-    }
-  }
-  endEl.style.borderColor = "#e2e8f0";
-  var endISO = endVal ? new Date(endVal).toISOString() : null;
-  var payload = {
-    value: {
-      active: nowActive,
-      message: msg,
-      affectedRoles: roles,
-      endTime: endISO,
-      startedAt: nowActive ? new Date().toISOString() : null,
-    },
-  };
-  var toggleBtn = document.getElementById("maint-toggle-main-btn");
-  toggleBtn.disabled = true;
-  toggleBtn.textContent = nowActive ? "Enabling…" : "Disabling…";
-  apiCall("PUT", "/settings/maintenance", { value: payload })
-    .then(function (d) {
-      if (d && d.error) {
-        showToast("" + d.error);
-        toggleBtn.disabled = false;
-        return;
-      }
-      _maintData = d;
-      renderMaintUI(d);
-      var msg2 = nowActive
-        ? '<re-icon icon="alert-triangle"></re-icon> Maintenance ENABLED  — ' +
-        affectedRoleLabels(roles).join(", ") +
-        " redirected to maintenance page"
-        : '<re-icon icon="check-circle"></re-icon> Maintenance DISABLED  — All users can now log in';
-      showToast(msg2);
-      logLine(
-        nowActive ? "MAINTENANCE ENABLED" : "MAINTENANCE DISABLED",
-        nowActive ? "warn" : "success",
-      );
-      loadMaintLogs();
-      loadServerLogs();
-      // Start expiry polling when enabled; stop when disabled
-      if (nowActive && d.endTime) {
-        startExpiryPolling();
-      } else if (!nowActive && _expiryPollInterval) {
-        clearInterval(_expiryPollInterval);
-        _expiryPollInterval = null;
-        document.getElementById("maint-expiry-modal").classList.remove("open");
-      }
-    })
-    .catch(function (e) {
-      showToast("Toggle failed: " + e.message);
-      toggleBtn.disabled = false;
-    });
-}
-function setMaintPreset(hours) {
-  var end = new Date(Date.now() + hours * 3600000);
-  document.getElementById("maint-end-time").value = new Date(
-    end.getTime() - end.getTimezoneOffset() * 60000,
-  )
-    .toISOString()
-    .slice(0, 16);
-  document.getElementById("maint-end-time").style.borderColor = "#e2e8f0";
-  showToast('<re-icon icon="timer"></re-icon> End time set: +' + hours + " hr" + (hours > 1 ? "s" : ""));
-}
-function selectAllRoles() {
-  ["teacher", "student", "subadmin"].forEach(function (r) {
-    var cb = document.getElementById("maint-role-" + r);
-    if (cb) cb.checked = true;
-    updateRoleChip(r);
-  });
-}
-function clearAllRoles() {
-  ["teacher", "student", "subadmin"].forEach(function (r) {
-    var cb = document.getElementById("maint-role-" + r);
-    if (cb) cb.checked = false;
-    updateRoleChip(r);
-  });
-}
-function teachersOnly() {
-  clearAllRoles();
-  var cb = document.getElementById("maint-role-teacher");
-  if (cb) cb.checked = true;
-  updateRoleChip("teacher");
-}
-function studentsOnly() {
-  clearAllRoles();
-  var cb = document.getElementById("maint-role-student");
-  if (cb) cb.checked = true;
-  updateRoleChip("student");
-}
-function renderRoleTable(maintActive, affected) {
-  affected = affected || [];
-  // When maintenance is OFF nobody is blocked regardless of checkbox state
-  var roles = [
-    {
-      role: "Admin",
-      icon: '<re-icon icon="settings"></re-icon>',
-      blocked: false,
-      note: "Always has full access",
-    },
-    {
-      role: "Teacher",
-      icon: '<re-icon icon="teacher"></re-icon>',
-      blocked: maintActive && affected.includes("teacher"),
-      note:
-        maintActive && affected.includes("teacher")
-          ? "Blocked  — shown maintenance page"
-          : "Full access",
-    },
-    {
-      role: "Student",
-      icon: '<re-icon icon="graduation-cap"></re-icon>',
-      blocked: maintActive && affected.includes("student"),
-      note:
-        maintActive && affected.includes("student")
-          ? "Blocked  — shown maintenance page"
-          : "Full access",
-    },
-    {
-      role: "Sub-Admin",
-      icon: '<re-icon icon="user"></re-icon>',
-      blocked: maintActive && affected.includes("subadmin"),
-      note:
-        maintActive && affected.includes("subadmin")
-          ? "Blocked  — shown maintenance page"
-          : "Full access",
-    },
-  ];
-  document.getElementById("role-access-table").innerHTML = roles
-    .map(function (r) {
-      var color = r.blocked ? "#dc2626" : "#16a34a";
-      var bg = r.blocked ? "#fef2f2" : "#f0fdf4";
-      var status = r.blocked ? '<re-icon icon="alert-triangle"></re-icon> Blocked' : '<re-icon icon="info-circle"></re-icon> OK';
-      return (
-        '<div style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;background:' +
-        bg +
-        ';border-radius:10px;">' +
-        '<div style="display:flex;align-items:center;gap:9px;">' +
-        '<span style="font-size:17px;">' +
-        r.icon +
-        "</span>" +
-        '<div><div style="font-weight:600;font-size:12.5px;color:' +
-        color +
-        ';">' +
-        r.role +
-        "</div>" +
-        '<div style="font-size:10.5px;color:var(--tmu);">' +
-        r.note +
-        "</div></div></div>" +
-        '<span style="font-size:11.5px;font-weight:700;color:' +
-        color +
-        ';">' +
-        status +
-        "</span>" +
-        "</div>"
-      );
-    })
-    .join("");
-}
-// — — Maintenance Activity Log (from DB)
-function loadMaintLogs() {
-  var el = document.getElementById("maint-log-list");
-  el.innerHTML =
-    '<div style="text-align:center;padding:16px;color:var(--tdi);font-size:12px;"><re-icon icon="timer"></re-icon> Loading from database…</div>';
-  apiCall("GET", "/logs?category=maintenance&limit=50")
-    .then(function (res) {
-      var logs = (res && res.logs) || [];
-      if (!logs || !logs.length) {
-        el.innerHTML =
-          '<div style="text-align:center;padding:24px;color:var(--tdi);font-size:13px;"><re-icon icon="alert-triangle"></re-icon> No maintenance events logged yet. Enable/disable maintenance to create logs.</div>';
-        return;
-      }
-      el.innerHTML = logs
-        .map(function (l) {
-          var isEnable = l.action && l.action.toLowerCase().includes("enabl");
-          var isDisable = l.action && l.action.toLowerCase().includes("disabl");
-          var dotColor = isEnable
-            ? "#f59e0b"
-            : isDisable
-              ? "#22c55e"
-              : "#3b82f6";
-          var sev = l.severity || "info";
-          var sevColor =
-            sev === "warning"
-              ? "#f59e0b"
-              : sev === "critical"
-                ? "#dc2626"
-                : "#16a34a";
-          return (
-            '<div style="display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid var(--brl);">' +
-            '<div style="width:8px;height:8px;border-radius:50%;background:' +
-            dotColor +
-            ';flex-shrink:0;margin-top:5px;"></div>' +
-            '<div style="flex:1;min-width:0;">' +
-            '<div style="font-size:12.5px;font-weight:700;color:var(--td);">' +
-            (l.action || '<re-icon icon="info-circle"></re-icon> ') +
-            "</div>" +
-            '<div style="font-size:11px;color:var(--tmu);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' +
-            (l.userName || "") +
-            (l.details ? " - " + l.details : "") +
-            "</div></div>" +
-            '<div style="font-size:10px;color:var(--tdi);white-space:nowrap;padding-top:2px;">' +
-            fmtDateTime(l.time) +
-            "</div>" +
-            "</div>"
-          );
-        })
-        .join("");
-    })
-    .catch(function (e) {
-      el.innerHTML =
-        '<div style="padding:16px;color:#dc2626;font-size:12px;"> — Failed to load logs: ' +
-        e.message +
-        "</div>";
-    });
-}
-// — — Server Logs (live Node.js output)
-var _srvLogPollInterval = null;
-var _srvLogSince = null;
-function loadServerLogs() {
-  var url =
-    "/system/serverlogs" +
-    (_srvLogSince ? "?since=" + encodeURIComponent(_srvLogSince) : "");
-  apiCall("GET", url)
-    .then(function (d) {
-      if (!d) return;
-      // Update meta
-      document.getElementById("srv-uptime").textContent = formatUptime(
-        d.uptime,
-      );
-      document.getElementById("srv-mem").textContent = d.memMB + " MB";
-      document.getElementById("srv-node").textContent = d.nodeVersion || "—";
-      document.getElementById("srv-env").textContent = d.env || "—";
-      if (d.logs && d.logs.length) {
-        var terminal = document.getElementById("srv-log-terminal");
-        var wasBottom =
-          terminal.scrollHeight - terminal.scrollTop <=
-          terminal.clientHeight + 20;
-        // Append new lines
-        var frag = d.logs
-          .map(function (l) {
-            var cls =
-              l.level === "error"
-                ? "danger"
-                : l.level === "warn"
-                  ? "warn"
-                  : "success";
-            // Colour specific patterns
-            if (
-              l.text.includes('<re-icon icon="check-circle"></re-icon> ') ||
-              l.text.includes("connected") ||
-              l.text.includes("seeded")
-            )
-              cls = "success";
-            if (
-              l.text.includes('<re-icon icon="x-circle"></re-icon> ') ||
-              l.text.includes("error") ||
-              l.text.includes("Error")
-            )
-              cls = "danger";
-            if (
-              l.text.includes('<re-icon icon="alert-triangle"></re-icon>') ||
-              l.text.includes("warn") ||
-              l.text.includes("MAINT")
-            )
-              cls = "warn";
-            if (l.text.includes('<re-icon icon="settings"></re-icon>') || l.text.includes('<re-icon icon="info-circle"></re-icon>')) cls = "info";
-            var ts = new Date(l.time).toLocaleTimeString("en-IN", {
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit",
-            });
-            return (
-              '<div class="terminal-line ' +
-              cls +
-              '"><span class="terminal-prompt">[' +
-              ts +
-              "]</span>" +
-              escHtml(l.text) +
-              "</div>"
-            );
-          })
-          .join("");
-        // On first load, replace; on poll, append
-        if (!_srvLogSince) {
-          terminal.innerHTML =
-            frag || '<div class="terminal-line info">No logs yet.</div>';
-        } else {
-          terminal.insertAdjacentHTML("beforeend", frag);
-          // Keep max 300 lines in DOM
-          var lines = terminal.querySelectorAll(".terminal-line");
-          if (lines.length > 300)
-            for (var i = 0; i < lines.length - 300; i++) lines[i].remove();
-        }
-        // Track since timestamp
-        _srvLogSince = d.logs[d.logs.length - 1].time;
-        // Auto-scroll if was at bottom
-        if (wasBottom) terminal.scrollTop = terminal.scrollHeight;
-      }
-    })
-    .catch(function (e) {
-      if (!_srvLogSince) {
-        document.getElementById("srv-log-terminal").innerHTML =
-          '<div class="terminal-line danger">Failed to load server logs: ' +
-          e.message +
-          "</div>";
-      }
-    });
-}
-function escHtml(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-function formatUptime(secs) {
-  if (!secs) return '<re-icon icon="info-circle"></re-icon> ';
-  var h = Math.floor(secs / 3600),
-    m = Math.floor((secs % 3600) / 60),
-    s = secs % 60;
-  if (h > 0) return h + "h " + m + "m";
-  if (m > 0) return m + "m " + s + "s";
-  return s + "s";
-}
-function toggleServerLogPoll() {
-  var btn = document.getElementById("srvlog-poll-btn");
-  if (_srvLogPollInterval) {
-    clearInterval(_srvLogPollInterval);
-    _srvLogPollInterval = null;
-    btn.innerHTML = '<re-icon icon="info-circle"></re-icon> Auto';
-    btn.style.background = "";
-    showToast("Auto-refresh stopped");
-  } else {
-    _srvLogPollInterval = setInterval(loadServerLogs, 3000);
-    btn.textContent = "G+ Stop";
-    btn.style.background = "#fef3c7";
-    showToast("Auto-refresh every 3s");
-    loadServerLogs();
-  }
-}
-
-// Maintenance Expiry Polling
-var _expiryPollInterval = null;
-var _expiryDialogDismissed = false;
-
-function showExpiryDialog() {
-  var modal = document.getElementById("maint-expiry-modal");
-  if (!modal) return;
-  var sumEl = document.getElementById("expiry-maint-summary");
-  if (sumEl && _maintData) {
-    var endStr = _maintData.endTime ? fmtDateTime(_maintData.endTime) : "Scheduled end time";
-    var roles = (_maintData.affectedRoles || []).join(", ") || "All";
-    sumEl.textContent = "Scheduled End: " + endStr + "\nAffected Roles: " + roles + "\nMessage: " + (_maintData.message || "None");
-  }
-  modal.classList.add("open");
-}
-
-function startExpiryPolling() {
-  if (_expiryPollInterval) {
-    clearInterval(_expiryPollInterval);
-    _expiryPollInterval = null;
-  }
-  _expiryDialogDismissed = false;
-
-  _expiryPollInterval = setInterval(function () {
-    if (!_maintData || !_maintData.active || !_maintData.endTime) {
-      if (_expiryPollInterval) {
-        clearInterval(_expiryPollInterval);
-        _expiryPollInterval = null;
-      }
-      return;
-    }
-    if (Date.now() >= new Date(_maintData.endTime).getTime()) {
-      if (_expiryPollInterval) {
-        clearInterval(_expiryPollInterval);
-        _expiryPollInterval = null;
-      }
-      if (!_expiryDialogDismissed) {
-        showExpiryDialog();
-      }
-    }
-  }, 10000);
-}
-
-function dismissExpiryDialog() {
-  _expiryDialogDismissed = true;
-  document.getElementById("maint-expiry-modal").classList.remove("open");
-  showToast("Dismissed  — maintenance still active");
-}
-function extendMaintenance(hours) {
-  if (!_maintData) return;
-  var newEnd = new Date(Date.now() + hours * 3600000).toISOString();
-  var payload = {
-    value: {
-      active: true,
-      message: _maintData.message || "",
-      affectedRoles: _maintData.affectedRoles || [],
-      endTime: newEnd,
-      startedAt: _maintData.startedAt || new Date().toISOString(),
-    },
-  };
-  apiCall("PUT", "/settings/maintenance", { value: payload })
-    .then(function (d) {
-      if (d && d.error) {
-        showToast("" + d.error);
-        return;
-      }
-      _maintData = d;
-      renderMaintUI(d);
-      document.getElementById("maint-expiry-modal").classList.remove("open");
-      showToast(
-        '<re-icon icon="timer"></re-icon> Extended +' +
-        hours +
-        " hr" +
-        (hours > 1 ? "s" : "") +
-        "  — ends " +
-        fmtDateTime(newEnd),
-      );
-      logLine(
-        "Maintenance EXTENDED +" +
-        hours +
-        "h  — new end: " +
-        fmtDateTime(newEnd),
-        "warn",
-      );
-      loadMaintLogs();
-      startExpiryPolling(); // restart for the new end time
-    })
-    .catch(function (e) {
-      showToast("Extend failed: " + e.message);
-    });
-}
-function disableMaintenanceFromExpiry() {
-  if (!_maintData) return;
-  var payload = {
-    value: {
-      active: false,
-      message: _maintData.message || "",
-      affectedRoles: _maintData.affectedRoles || [],
-      endTime: null,
-      startedAt: null,
-    },
-  };
-  apiCall("PUT", "/settings/maintenance", { value: payload })
-    .then(function (d) {
-      if (d && d.error) {
-        showToast("" + d.error);
-        return;
-      }
-      _maintData = d;
-      renderMaintUI(d);
-      document.getElementById("maint-expiry-modal").classList.remove("open");
-      showToast("Maintenance DISABLED  — System is back online");
-      logLine("Maintenance DISABLED after expiry", "success");
-      loadMaintLogs();
-    })
-    .catch(function (e) {
-      showToast("" + e.message);
-    });
-}
-// Legacy stubs
-function toggleMaintenance() {
-  doToggleMaintenance();
-}
-function saveMaintMsg() {
-  saveMaintConfig();
-}
-function updateMaintLabel() { }
-function clearMaintEndTime() {
-  document.getElementById("maint-end-time").value = "";
-  document.getElementById("maint-end-time").style.borderColor = "#e2e8f0";
-}
+// Maintenance Mode tab logic lives in public/js/pages/control.maintenance.js
 
 // Toggle label sync
 function syncLabel(checkbox, labelId) {
@@ -1156,37 +624,20 @@ function executeAction() {
     return;
   }
   if (currentAction === "resetSettings") {
-    var defaults = {
-      institution: { name: "", short: "", addr: "", email: "", phone: "" },
-      academic: {
-        year: "",
-        sem: "I",
-        start: "",
-        end: "",
-        minAtt: "75",
-        wdays: "6",
-      },
-      security: {
-        forcePw: true,
-        strongPw: false,
-        timeout: false,
-        timeoutMin: "60",
-        maxLogin: "5",
-      },
-    };
-    showProgress("Resetting institution settings…", 20);
-    apiCall("PUT", "/settings/institution", { value: defaults.institution })
-      .then(function () {
-        showProgress("Resetting academic settings…", 50);
-        return apiCall("PUT", "/settings/academic", { value: defaults.academic });
-      })
-      .then(function () {
-        showProgress("Resetting security settings…", 80);
-        return apiCall("PUT", "/settings/security", { value: defaults.security });
-      })
-      .then(function () {
-        applySettingsToForm(defaults);
+    var pw = window.prompt("Enter your admin password to reset all settings to factory defaults:");
+    if (!pw || !pw.trim()) {
+      if (btn) btn.disabled = false;
+      closeConfirm();
+      return;
+    }
+    showProgress("Restoring factory defaults…", 50);
+    apiCall("POST", "/settings/reset", { password: pw.trim() })
+      .then(function (r) {
+        if (r && r.error) throw new Error(r.error);
         closeConfirm();
+        notifyControlSettingsChanged("all");
+        if (typeof loadControlPages === "function") loadControlPages();
+        if (typeof loadOverview === "function") loadOverview();
         logLine("All settings reset to factory defaults in MongoDB", "warn");
         showToast("Settings reset to factory defaults");
       })
@@ -1484,7 +935,7 @@ function loadHealth() {
   var url =
     _errorsMode === "week"
       ? "/api/system/health?errMode=week"
-      : "/api/system/health?errLimit=20";
+      : "/api/system/health?errLimit=" + encodeURIComponent(_errorsCount);
   fetch(url, {
     headers: { Authorization: "Bearer " + tok },
   })
@@ -1492,6 +943,13 @@ function loadHealth() {
       return r.json();
     })
     .then(function (d) {
+      if (d && Number.isFinite(Number(d.errorsCount)) && Number(d.errorsCount) > 0) {
+        _errorsCount = Number(d.errorsCount);
+        var descEl = document.getElementById("errors-card-desc");
+        if (descEl && _errorsMode === "n") {
+          descEl.textContent = "Last " + _errorsCount + " error-level log entries";
+        }
+      }
       var dbDot = document.getElementById("hc-db-dot");
       var dbVal = document.getElementById("hc-db-val");
       if (dbDot)
@@ -2577,6 +2035,7 @@ var _ugState = {
   yearConfigs: [],
   searchTimer: null,
   isInitialized: false,
+  openMenuId: null,
 };
 
 function updateUgRoleIndicator(animate) {
@@ -2981,9 +2440,22 @@ function ugToggleAdminPrivs(checked) {
 }
 
 function ugSetRole(role, btn) {
+  ugCloseActionMenu();
   _ugState.role = role;
   _ugState.page = 1;
   _ugState.selectedIds.clear();
+
+  var userSortCols = ["name", "fullName", "username", "role", "status", "department", "lastLogin", "email", "employeeNo", "registerNo"];
+  if (role === "attendance") {
+    if (["studentName", "date", "status"].indexOf(_ugState.sortBy) === -1) _ugState.sortBy = "date";
+  } else if (userSortCols.indexOf(_ugState.sortBy) === -1) {
+    _ugState.sortBy = "name";
+  } else if (role === "student" && _ugState.sortBy === "employeeNo") {
+    _ugState.sortBy = "registerNo";
+  } else if ((role === "teacher" || role === "admin") && _ugState.sortBy === "registerNo") {
+    _ugState.sortBy = "employeeNo";
+  }
+
   ugUpdateBulkBar();
 
   document.querySelectorAll(".ug-tab").forEach(function (b) {
@@ -3096,11 +2568,21 @@ function ugRefresh() {
 
 function ugLoadData() {
   var tok = getToken();
+  var seq = (_ugState.loadSeq = (_ugState.loadSeq || 0) + 1);
   var loadingEl = document.getElementById("ug-loading");
   var emptyEl = document.getElementById("ug-empty");
+  var theadEl = document.getElementById("ug-thead");
+  var tbodyEl = document.getElementById("ug-tbody");
+  var pagEl = document.getElementById("ug-pagination");
 
-  if (loadingEl) loadingEl.style.display = "block";
+  ugCloseActionMenu(false);
+  _ugState.data = [];
+  if (theadEl) theadEl.innerHTML = "";
+  if (tbodyEl) tbodyEl.innerHTML = "";
+  if (pagEl) pagEl.style.display = "none";
   if (emptyEl) emptyEl.style.display = "none";
+  if (loadingEl) loadingEl.style.display = "block";
+  ugUpdateStats(true);
 
   var role = _ugState.role;
   var url = "";
@@ -3133,6 +2615,7 @@ function ugLoadData() {
       return r.json();
     })
     .then(function (res) {
+      if (seq !== _ugState.loadSeq) return;
       if (loadingEl) loadingEl.style.display = "none";
 
       if (role === "attendance") {
@@ -3158,23 +2641,27 @@ function ugLoadData() {
       ugUpdatePagination();
     })
     .catch(function (err) {
+      if (seq !== _ugState.loadSeq) return;
       if (loadingEl) loadingEl.style.display = "none";
+      _ugState.data = [];
+      ugUpdateStats(true);
+      renderUGTable();
       showToast("Error loading " + role + " data: " + (err.message || ""), "danger");
     });
 }
 
-function ugUpdateStats() {
-  var s = _ugState.stats;
+function ugUpdateStats(isLoading) {
+  var s = _ugState.stats || { total: 0, active: 0, inactive: 0, locked: 0 };
   var role = _ugState.role;
   var tEl = document.getElementById("ugs-total");
   var aEl = document.getElementById("ugs-active");
   var iEl = document.getElementById("ugs-inactive");
   var lEl = document.getElementById("ugs-locked");
 
-  if (tEl) tEl.textContent = s.total;
-  if (aEl) aEl.textContent = s.active;
-  if (iEl) iEl.textContent = s.inactive;
-  if (lEl) lEl.textContent = s.locked;
+  if (tEl) tEl.textContent = isLoading ? "—" : s.total;
+  if (aEl) aEl.textContent = isLoading ? "—" : s.active;
+  if (iEl) iEl.textContent = isLoading ? "—" : s.inactive;
+  if (lEl) lEl.textContent = isLoading ? "—" : s.locked;
 
   var tCardLbl = document.getElementById("ugs-lbl-total");
   var aCardLbl = document.getElementById("ugs-lbl-active") || document.querySelector(".ug-stat-card.active-card .ug-stat-lbl");
@@ -3232,7 +2719,133 @@ function ugSortIndicator(col) {
   return ' <span style="font-size:10px;color:var(--tdi);opacity:0.35;">↕</span>';
 }
 
+function ugCloseActionMenu(restoreFocus) {
+  var existing = document.getElementById("ug-row-menu");
+  if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+  var closedId = _ugState.openMenuId;
+  _ugState.openMenuId = null;
+  var expanded = document.querySelectorAll(".ug-ib[aria-expanded='true']");
+  expanded.forEach(function (btn) { btn.setAttribute("aria-expanded", "false"); });
+  if (restoreFocus && closedId) {
+    var btns = document.querySelectorAll(".ug-ib[data-ug-id]");
+    for (var i = 0; i < btns.length; i++) {
+      if (btns[i].getAttribute("data-ug-id") === String(closedId)) {
+        btns[i].focus();
+        break;
+      }
+    }
+  }
+}
+
+function ugBindActionMenuListeners() {
+  if (window.__ugMenuListenersBound) return;
+  window.__ugMenuListenersBound = true;
+  document.addEventListener("click", function (e) {
+    var menu = document.getElementById("ug-row-menu");
+    if (!menu) return;
+    if (menu.contains(e.target) || (e.target && e.target.closest && e.target.closest(".ug-ib"))) return;
+    ugCloseActionMenu(false);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && document.getElementById("ug-row-menu")) {
+      ugCloseActionMenu(true);
+    }
+  });
+  window.addEventListener("scroll", function (e) {
+    var menu = document.getElementById("ug-row-menu");
+    if (!menu) return;
+    if (e.target && menu.contains && menu.contains(e.target)) return;
+    ugCloseActionMenu(false);
+  }, true);
+  window.addEventListener("resize", function () {
+    ugCloseActionMenu(false);
+  });
+}
+
+function ugToggleActionMenu(triggerEl, evt) {
+  if (evt && typeof evt.stopPropagation === "function") evt.stopPropagation();
+  ugBindActionMenuListeners();
+  var id = triggerEl ? triggerEl.getAttribute("data-ug-id") : "";
+  if (!id) return;
+
+  if (_ugState.openMenuId === id && document.getElementById("ug-row-menu")) {
+    ugCloseActionMenu(false);
+    return;
+  }
+
+  ugCloseActionMenu(false);
+
+  var record = null;
+  var rows = _ugState.data || [];
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i]._id) === String(id)) {
+      record = rows[i];
+      break;
+    }
+  }
+  if (!record) return;
+
+  var items = [];
+  if (_ugState.role === "attendance") {
+    items.push({ icon: "edit-3", label: "Edit Attendance", run: function () { openUGAttEdit(id); } });
+    items.push({ icon: "trash2", label: "Delete Entry", cls: "danger", run: function () { openUGDeleteModal(id); } });
+  } else {
+    items.push({ icon: "edit-3", label: "Edit Profile", run: function () { openUGEdit(id); } });
+    items.push({ icon: "key", label: "Reset Password", run: function () { openUGPasswordReset(id); } });
+    if (record.status === "locked") {
+      items.push({ icon: "lock-open", label: "Unlock Account", run: function () { ugUnlockAccount(id); } });
+    } else if (record.status === "active") {
+      items.push({ icon: "pause", label: "Deactivate", run: function () { ugToggleStatus(id, record.status); } });
+    } else {
+      items.push({ icon: "check-circle", label: "Activate", run: function () { ugToggleStatus(id, record.status); } });
+    }
+    items.push({ icon: "trash2", label: "Delete User", cls: "danger", run: function () { openUGDeleteModal(id); } });
+  }
+
+  var menu = document.createElement("div");
+  menu.id = "ug-row-menu";
+  menu.className = "ug-menu";
+  menu.setAttribute("role", "menu");
+
+  items.forEach(function (it) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("role", "menuitem");
+    if (it.cls) btn.className = it.cls;
+
+    var ic = document.createElement("re-icon");
+    ic.setAttribute("icon", it.icon);
+    ic.setAttribute("size", "14");
+    btn.appendChild(ic);
+
+    var lbl = document.createElement("span");
+    lbl.textContent = it.label;
+    btn.appendChild(lbl);
+
+    btn.addEventListener("click", function () {
+      ugCloseActionMenu(false);
+      it.run();
+    });
+    menu.appendChild(btn);
+  });
+
+  document.body.appendChild(menu);
+  _ugState.openMenuId = id;
+  triggerEl.setAttribute("aria-expanded", "true");
+
+  var rect = triggerEl.getBoundingClientRect();
+  var menuRect = menu.getBoundingClientRect();
+  var left = Math.max(8, Math.min(rect.right - menuRect.width, window.innerWidth - menuRect.width - 8));
+  var top = rect.bottom + 6;
+  if (top + menuRect.height > window.innerHeight - 8) {
+    top = Math.max(8, rect.top - menuRect.height - 6);
+  }
+  menu.style.left = left + "px";
+  menu.style.top = top + "px";
+}
+
 function renderUGTable() {
+  ugCloseActionMenu(false);
   var thead = document.getElementById("ug-thead");
   var tbody = document.getElementById("ug-tbody");
   var empty = document.getElementById("ug-empty");
@@ -3263,7 +2876,7 @@ function renderUGTable() {
       '<th>Subject</th>' +
       '<th class="sortable" onclick="ugSortBy(\'status\')">Status' + ugSortIndicator('status') + '</th>' +
       '<th>Remarks</th>' +
-      '<th style="width:170px;text-align:center;">Actions</th>' +
+      '<th style="width:72px;text-align:center;">Actions</th>' +
       '</tr>';
 
     tbody.innerHTML = data.map(function (rec) {
@@ -3279,10 +2892,9 @@ function renderUGTable() {
         '<td>' + escapeHtml(rec.subjectName || rec.subjectCode || '—') + '</td>' +
         '<td><span class="badge ' + badgeCls + '">' + statusLbl + '</span></td>' +
         '<td style="font-size:11.5px;color:var(--tmu);">' + escapeHtml(rec.remarks || '—') + '</td>' +
-        '<td style="text-align:center;width:170px;">' +
-        '<div class="ug-actions-cell">' +
-        '<button class="ug-action-btn edit" onclick="openUGAttEdit(\'' + rec._id + '\')" title="Edit Attendance"><re-icon icon="edit"></re-icon> Edit</button>' +
-        '<button class="ug-action-btn del" onclick="openUGDeleteModal(\'' + rec._id + '\')" title="Delete Entry"><re-icon icon="trash2"></re-icon> Delete</button>' +
+        '<td style="text-align:center;width:72px;">' +
+        '<div class="ug-acts">' +
+        '<button type="button" class="ug-ib" data-ug-id="' + escapeHtml(rec._id) + '" onclick="ugToggleActionMenu(this,event)" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><re-icon icon="dots-horizontal" size="15"></re-icon></button>' +
         '</div>' +
         '</td>' +
         '</tr>';
@@ -3299,7 +2911,7 @@ function renderUGTable() {
       '<th class="sortable" onclick="ugSortBy(\'username\')">Username' + ugSortIndicator('username') + '</th>' +
       '<th>' + extraColTitle + '</th>' +
       '<th class="sortable" onclick="ugSortBy(\'status\')">Status' + ugSortIndicator('status') + '</th>' +
-      '<th style="width:330px;text-align:center;">Actions</th>' +
+      '<th style="width:72px;text-align:center;">Actions</th>' +
       '</tr>';
 
     tbody.innerHTML = data.map(function (u) {
@@ -3322,15 +2934,6 @@ function renderUGTable() {
         subInfo = '<div style="font-weight:600;">' + escapeHtml(u.department || 'Administration') + '</div>';
       }
 
-      var statusBtn = "";
-      if (u.status === "locked") {
-        statusBtn = '<button class="ug-action-btn unlock" onclick="ugUnlockAccount(\'' + u._id + '\')" title="Unlock Brute-Force Locked Account"><re-icon icon="lock-open"></re-icon> Unlock</button>';
-      } else if (u.status === "active") {
-        statusBtn = '<button class="ug-action-btn status deact" onclick="ugToggleStatus(\'' + u._id + '\',\'' + u.status + '\')" title="Deactivate Account"><re-icon icon="bolt"></re-icon> Deactivate</button>';
-      } else {
-        statusBtn = '<button class="ug-action-btn status" onclick="ugToggleStatus(\'' + u._id + '\',\'' + u.status + '\')" title="Activate Account"><span class="status-dot green"></span> Activate</button>';
-      }
-
       return '<tr class="' + (isChecked ? 'ug-row-selected' : '') + '">' +
         '<td style="text-align:center;"><input type="checkbox" onchange="ugToggleRowSelect(\'' + u._id + '\')" ' + (isChecked ? 'checked' : '') + '></td>' +
         '<td>' +
@@ -3341,12 +2944,9 @@ function renderUGTable() {
         '<td><code style="font-size:12px;background:var(--gLt);padding:2px 6px;border-radius:4px;color:var(--gD);">@' + escapeHtml(u.username) + '</code></td>' +
         '<td>' + subInfo + '</td>' +
         '<td><span class="badge ' + badgeCls + '">' + badgeLbl + '</span>' + (u.failedLogins > 0 ? ' <span style="font-size:10px;color:#dc2626;">(' + u.failedLogins + ' fails)</span>' : '') + '</td>' +
-        '<td style="text-align:center;width:330px;">' +
-        '<div class="ug-actions-cell">' +
-        '<button class="ug-action-btn edit" onclick="openUGEdit(\'' + u._id + '\')" title="Edit Profile"><re-icon icon="edit"></re-icon> Edit</button>' +
-        '<button class="ug-action-btn pw" onclick="openUGPasswordReset(\'' + u._id + '\')" title="Reset Password"><re-icon icon="key"></re-icon> Password</button>' +
-        statusBtn +
-        '<button class="ug-action-btn del" onclick="openUGDeleteModal(\'' + u._id + '\')" title="Delete User"><re-icon icon="trash2"></re-icon> Delete</button>' +
+        '<td style="text-align:center;width:72px;">' +
+        '<div class="ug-acts">' +
+        '<button type="button" class="ug-ib" data-ug-id="' + escapeHtml(u._id) + '" onclick="ugToggleActionMenu(this,event)" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><re-icon icon="dots-horizontal" size="15"></re-icon></button>' +
         '</div>' +
         '</td>' +
         '</tr>';
@@ -3441,7 +3041,7 @@ function ugUpdateBulkBar() {
   if (bar) {
     if (count > 0) {
       bar.style.display = "flex";
-      if (countEl) countEl.textContent = count + " item(s) selected";
+      if (countEl) countEl.textContent = count + " selected";
     } else {
       bar.style.display = "none";
     }
@@ -4405,14 +4005,24 @@ function goBack() {
 
 //  BROADCASTS & LIVE ANNOUNCEMENTS
 function toggleForceAllRoles(chk) {
-  var tChk = document.getElementById('bc-role-teachers');
-  var sChk = document.getElementById('bc-role-students');
-  if (chk.checked) {
-    if (tChk) tChk.disabled = true;
-    if (sChk) sChk.disabled = true;
-  } else {
-    if (tChk) tChk.disabled = false;
-    if (sChk) sChk.disabled = false;
+  ['bc-role-teachers', 'bc-role-students', 'bc-role-hod', 'bc-role-principal', 'bc-role-admin'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.disabled = !!chk.checked;
+  });
+}
+
+function syncControlBroadcastTypeUI() {
+  var cat = document.getElementById('bc-category')?.value || 'announcement';
+  var endsWrap = document.getElementById('bc-ends-at-wrap');
+  var emgWrap = document.getElementById('bc-emergency-wrap');
+  var emgChk = document.getElementById('bc-emergency');
+  var statusEl = document.getElementById('bc-status');
+  if (endsWrap) endsWrap.style.display = cat === 'reminder' ? 'block' : 'none';
+  if (emgWrap) emgWrap.style.display = cat === 'alert' ? 'block' : 'none';
+  if (emgChk && cat !== 'alert') emgChk.checked = false;
+  if (statusEl && typeof MusterBroadcast !== 'undefined') {
+    var m = MusterBroadcast.getMeta(cat, '', emgChk && emgChk.checked);
+    if (!statusEl.dataset.userEdited) statusEl.value = m.defaultStatus || 'normal';
   }
 }
 
@@ -4442,15 +4052,21 @@ function loadActiveBroadcastStatus() {
         banner.style.display = 'flex';
         if (textEl) textEl.textContent = bcast.systemBannerMessage;
         var lvl = bcast.systemBannerLevel || 'info';
+        var isEmg = Boolean(bcast.systemBannerEmergency);
         var bMeta = (typeof MusterBroadcast !== 'undefined')
-          ? MusterBroadcast.getMeta(bcast.systemBannerCategory, lvl)
-          : { badge: 'ANNOUNCEMENT', icon: 'bullhorn' };
-        if (titleEl) titleEl.textContent = 'Active Banner · ' + bMeta.badge + ' (' + lvl.toUpperCase() + ')';
+          ? MusterBroadcast.getMeta(bcast.systemBannerCategory, lvl, isEmg)
+          : { key: bcast.systemBannerCategory || 'announcement', badge: isEmg ? 'EMERGENCY' : 'ANNOUNCEMENT', icon: isEmg ? 'siren' : 'bullhorn', defaultStatus: 'normal' };
+        var stTier = bcast.systemBannerStatus || bMeta.defaultStatus || 'normal';
+        banner.dataset.bcType = bMeta.key || 'announcement';
+        banner.dataset.bcEmergency = isEmg ? 'true' : 'false';
+        banner.dataset.bcStatus = stTier;
+        if (titleEl) {
+          titleEl.innerHTML = '<span>Active Banner</span> '
+            + '<span class="muster-bc-pill" data-bc-type="' + escapeHtml(bMeta.key) + '" data-bc-emergency="' + (isEmg ? 'true' : 'false') + '">' + escapeHtml(bMeta.badge) + '</span> '
+            + '<span class="muster-bc-status" data-bc-status="' + escapeHtml(stTier) + '">' + escapeHtml(stTier.toUpperCase()) + '</span>';
+        }
         if (iconEl) {
-          if (lvl === 'warning') iconEl.innerHTML = '<re-icon icon="alert-triangle"></re-icon>';
-          else if (lvl === 'urgent') iconEl.innerHTML = '<re-icon icon="siren"></re-icon>';
-          else if (lvl === 'success') iconEl.innerHTML = '<re-icon icon="check-circle"></re-icon>';
-          else iconEl.innerHTML = '<re-icon icon="' + bMeta.icon + '"></re-icon>';
+          iconEl.innerHTML = '<re-icon icon="' + (bMeta.icon || 'bullhorn') + '"></re-icon>';
         }
       } else {
         banner.style.display = 'none';
@@ -4471,8 +4087,11 @@ function sendBroadcast() {
   if (isForcedAll) {
     targetRoles = ['all'];
   } else {
-    if (document.getElementById('bc-role-teachers').checked) targetRoles.push('teacher');
-    if (document.getElementById('bc-role-students').checked) targetRoles.push('student');
+    if (document.getElementById('bc-role-teachers')?.checked) targetRoles.push('teacher');
+    if (document.getElementById('bc-role-students')?.checked) targetRoles.push('student');
+    if (document.getElementById('bc-role-hod')?.checked) targetRoles.push('hod');
+    if (document.getElementById('bc-role-principal')?.checked) targetRoles.push('principal');
+    if (document.getElementById('bc-role-admin')?.checked) targetRoles.push('admin');
   }
 
   if (targetRoles.length === 0) {
@@ -4484,6 +4103,16 @@ function sendBroadcast() {
   var category = categoryEl ? categoryEl.value : 'announcement';
   var level = document.getElementById('bc-level').value;
   var duration = parseInt(document.getElementById('bc-duration').value, 10) || 10;
+  var showBannerEl = document.getElementById('bc-show-banner');
+  var showBanner = showBannerEl ? showBannerEl.checked : true;
+  var sendInboxEl = document.getElementById('bc-send-inbox');
+  var sendInbox = sendInboxEl ? sendInboxEl.checked : true;
+  var sendBoardsEl = document.getElementById('bc-send-boards');
+  var sendBoards = sendBoardsEl ? sendBoardsEl.checked : true;
+  var emergency = Boolean(category === 'alert' && document.getElementById('bc-emergency')?.checked);
+  var statusTier = document.getElementById('bc-status')?.value || '';
+  var endsAtRaw = document.getElementById('bc-ends-at')?.value || '';
+  var endsAt = endsAtRaw ? new Date(endsAtRaw).toISOString() : null;
   var sendBtn = document.getElementById('bc-send-btn');
   if (sendBtn) {
     sendBtn.disabled = true;
@@ -4494,10 +4123,16 @@ function sendBroadcast() {
     message: msg,
     category: category,
     level: level,
+    emergency: emergency,
     targetRoles: targetRoles,
     isForcedAll: isForcedAll,
-    popupDurationSec: duration
+    popupDurationSec: duration,
+    showBanner: showBanner,
+    sendInbox: sendInbox,
+    sendBoards: sendBoards
   };
+  if (statusTier) payload.statusTier = statusTier;
+  if (endsAt && category === 'reminder') payload.endsAt = endsAt;
 
   fetch('/api/system/broadcast/send', {
     method: 'POST',
@@ -4538,6 +4173,7 @@ function sendBroadcast() {
       document.getElementById('bc-msg').value = '';
       loadActiveBroadcastStatus();
       loadBroadcastHistory();
+      notifyControlSettingsChanged('broadcast');
     })
     .catch(function (err) {
       if (sendBtn) {
@@ -4548,27 +4184,33 @@ function sendBroadcast() {
     });
 }
 
-function clearActiveBroadcast() {
+function retractControlBroadcast(id) {
   fetch('/api/system/broadcast/clear', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'Authorization': 'Bearer ' + getToken()
-    }
+    },
+    body: JSON.stringify(id ? { id: id } : {})
   })
     .then(function (r) { return r.json(); })
     .then(function (res) {
       if (res && res.success) {
-        showToast('Broadcast banner deactivated');
-        var banner = document.getElementById('bc-active-banner');
-        if (banner) banner.style.display = 'none';
+        showToast(id ? 'Broadcast retracted' : 'Broadcast banner deactivated');
+        loadActiveBroadcastStatus();
+        loadBroadcastHistory();
+        notifyControlSettingsChanged('broadcast');
       } else {
-        showToast('' + (res.error || 'Deactivation failed'));
+        showToast('' + (res.error || 'Retraction failed'));
       }
     })
     .catch(function (err) {
       showToast('' + (err.message || 'Network error'));
     });
+}
+
+function clearActiveBroadcast() {
+  retractControlBroadcast(null);
 }
 
 function loadBroadcastHistory() {
@@ -4586,17 +4228,20 @@ function loadBroadcastHistory() {
       }
 
       var html = list.map(function (item) {
+        var isEmg = Boolean(item.emergency && item.category === 'alert');
         var bMeta = (typeof MusterBroadcast !== 'undefined')
-          ? MusterBroadcast.getMeta(item.category, item.level)
-          : { badge: 'ANNOUNCEMENT', icon: 'bullhorn', softBg: '#fef3c7', softText: '#92400e', softBorder: '#fde68a' };
-        var catBadge = '<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;font-size:10.5px;font-weight:700;letter-spacing:0.4px;background:' + bMeta.softBg + ';color:' + bMeta.softText + ';border:1px solid ' + bMeta.softBorder + ';white-space:nowrap;"><re-icon icon="' + bMeta.icon + '" size="12"></re-icon> ' + escapeHtml(bMeta.badge) + '</span>';
+          ? MusterBroadcast.getMeta(item.category, item.level, isEmg)
+          : { key: item.category || 'announcement', badge: isEmg ? 'EMERGENCY' : 'ANNOUNCEMENT', icon: isEmg ? 'siren' : 'bullhorn', defaultStatus: 'normal' };
+        var tier = item.statusTier || bMeta.defaultStatus || 'normal';
+        var catBadge = '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(bMeta.key) + '" data-bc-emergency="' + (isEmg ? 'true' : 'false') + '"><re-icon icon="' + bMeta.icon + '" size="12"></re-icon> ' + escapeHtml(bMeta.badge) + '</span> '
+          + '<span class="muster-bc-status" data-bc-status="' + escapeHtml(tier) + '">' + escapeHtml(tier.toUpperCase()) + '</span>';
 
-        var lvlBadge = '<span style="padding:2px 8px;border-radius:6px;font-size:10.5px;font-weight:700;font-family:\'JetBrains Mono\',monospace;';
-        if (item.level === 'urgent') lvlBadge += 'background:#fef2f2;color:#dc2626;"><re-icon icon="siren"></re-icon> URGENT</span>';
-        else if (item.level === 'warning') lvlBadge += 'background:#fffbeb;color:#d97706;"><re-icon icon="alert-triangle"></re-icon> WARN</span>';
-        else if (item.level === 'success') lvlBadge += 'background:#f0fdf4;color:#16a34a;"><re-icon icon="check-circle"></re-icon> SUCCESS</span>';
-        else if (item.level === 'message') lvlBadge += 'background:#f5f3ff;color:#7c3aed;"><re-icon icon="message-square"></re-icon> INBOX</span>';
-        else lvlBadge += 'background:#eff6ff;color:#2563eb;"><re-icon icon="info-circle"></re-icon> INFO</span>';
+        var lvlBadge = '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(bMeta.key) + '">' + escapeHtml(item.pushPriority || 'P1') + ' · ' + escapeHtml(String(item.level || 'info').toUpperCase()) + '</span>';
+        if (item.active !== false && item._id) {
+          lvlBadge += ' <button type="button" class="btn btn-out btn-sm" style="padding:2px 7px;font-size:10px;margin-left:4px;" onclick="retractControlBroadcast(\'' + escapeHtml(String(item._id)) + '\')">Retract</button>';
+        } else if (item.retractedAt) {
+          lvlBadge += ' <span style="font-size:10px;color:var(--tdi);margin-left:4px;">(Retracted)</span>';
+        }
 
         var isAllAudience = !!(item.isForcedAll || (item.targetRoles && item.targetRoles.includes('all')));
         var audienceHtml = isAllAudience

@@ -84,6 +84,8 @@ const approvalReminders = require('./jobs/approvalReminders');
 const timetableViewRun = require('./jobs/timetableViewRun');
 const importWindowJob = require('./jobs/importWindow');
 const bulkMailQueueJob = require('./jobs/bulkMailQueue');
+const actionLogArchiveJob = require('./jobs/actionLogArchive');
+const systemMaintenanceJob = require('./jobs/systemMaintenance');
 
 function startBackgroundServices() {
   startBellScheduler();
@@ -107,6 +109,8 @@ function startBackgroundServices() {
   timetableViewRun.startJob(60 * 1000);
   importWindowJob.startJob(10 * 60 * 1000);
   bulkMailQueueJob.startJob(5 * 60 * 1000);
+  actionLogArchiveJob.startJob(24 * 60 * 60 * 1000);
+  systemMaintenanceJob.startJob(20 * 1000);
 }
 
 let deferredBackgroundTimer = null;
@@ -186,6 +190,8 @@ function gracefulShutdown(signal) {
   try { timetableViewRun.stopJob(); } catch (_) {}
   try { importWindowJob.stopJob(); } catch (_) {}
   try { bulkMailQueueJob.stopJob(); } catch (_) {}
+  try { actionLogArchiveJob.stopJob(); } catch (_) {}
+  try { systemMaintenanceJob.stopJob(); } catch (_) {}
 
   // Stop HTTP server after terminating active AutoGen worker threads cleanly
   Promise.resolve(autoGenRunner.gracefulShutdown(2500)).catch(() => {}).finally(() => {

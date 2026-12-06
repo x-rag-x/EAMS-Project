@@ -82,6 +82,9 @@ const NotificationSchema = new mongoose.Schema({
   cancelledAt:   { type: Date },
   time:          { type: Date, default: Date.now },
   dedupeKey:     { type: String, default: null, index: true, maxlength: 64, trim: true },
+  broadcastCategory:  { type: String, default: '', maxlength: 32, trim: true },
+  broadcastStatus:    { type: String, default: '', maxlength: 16, trim: true },
+  broadcastEmergency: { type: Boolean, default: false },
 }, { timestamps: true });
 
 const GrievanceSchema = new mongoose.Schema({
@@ -264,6 +267,8 @@ const LiveSessionSchema = new mongoose.Schema({
   qrIntervalSec:  { type: Number, default: 20 },
   expiresAt:      { type: Date, required: true },
   active:         { type: Boolean, default: true },
+  autoClosedByMaintenance: { type: Boolean, default: false },
+  maintenanceWindowTrackId: { type: String, default: '', maxlength: 64, trim: true },
   latitude:       { type: Number, default: null },
   longitude:      { type: Number, default: null },
   maxRadiusMeters:{ type: Number, default: 200 },

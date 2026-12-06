@@ -220,7 +220,7 @@ function resolveAccess(first, second, third) {
 
   const exempt = {
     location: flags.isSudo,
-    maintenance: flags.isSudo || flags.isSuper,
+    maintenance: flags.isSudo,
     multiSession: flags.isSudo
   };
 

@@ -151,7 +151,11 @@ async function validateSocketSession(decoded, { checkIdle = false } = {}) {
       const isStudentDevice = session.sessionClass === 'student-device';
       const startedAt = new Date(session.createdAt || session.loginTime || session.time || 0).getTime();
 
-      let hours = Number(sec.maxSessionLifetimeHours);
+      const isSudoCaller = decoded.role === 'sudo' || Boolean(decoded.isSudo);
+      let hours = isSudoCaller
+        ? Number(sec.sudoMaxSessionLifetimeHours)
+        : Number(sec.maxSessionLifetimeHours);
+      if (!Number.isFinite(hours) || hours <= 0) hours = Number(sec.maxSessionLifetimeHours);
       if (!Number.isFinite(hours) || hours <= 0) hours = 24;
       let studentDays = Number(sec.studentDeviceSessionLifetimeDays);
       if (!Number.isFinite(studentDays) || studentDays <= 0) studentDays = 15;
@@ -159,9 +163,11 @@ async function validateSocketSession(decoded, { checkIdle = false } = {}) {
       if (!Number.isFinite(startedAt) || Date.now() - startedAt > maxMs) return deny('Session maximum lifetime exceeded');
 
       if (checkIdle && !isStudentDevice) {
-        let mins = (decoded.role === 'teacher' && sec.teacherInactivityMins !== undefined)
-          ? Number(sec.teacherInactivityMins)
-          : (sec.sessionTimeoutMins !== undefined ? Number(sec.sessionTimeoutMins) : 10);
+        let mins = (isSudoCaller && sec.sudoSessionTimeoutMins !== undefined && Number(sec.sudoSessionTimeoutMins) > 0)
+          ? Number(sec.sudoSessionTimeoutMins)
+          : (decoded.role === 'teacher' && sec.teacherInactivityMins !== undefined
+            ? Number(sec.teacherInactivityMins)
+            : (sec.sessionTimeoutMins !== undefined ? Number(sec.sessionTimeoutMins) : 10));
         if (!Number.isFinite(mins) || mins <= 0) mins = 10;
         const lastAct = session.lastActivity ? new Date(session.lastActivity).getTime() : startedAt;
         if (Date.now() - lastAct > mins * 60 * 1000) return deny('Session expired due to inactivity');
@@ -745,12 +751,36 @@ function closeTimetableSocketsForMaintenance(activeWindow) {
   }
 }
 
+function closeBlockedSocketsForSystemMaintenance(state, isExemptFn) {
+  if (!wssTimetable || !wssTimetable.clients) return 0;
+  let closed = 0;
+  const payload = JSON.stringify({
+    type: 'MAINTENANCE_MODE',
+    maintenance: true,
+    message: state?.message || 'System is under maintenance.',
+    endTime: state?.endsAt || null
+  });
+  for (const ws of wssTimetable.clients) {
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      const u = ws.user || {};
+      if (typeof isExemptFn === 'function' && isExemptFn(u)) continue;
+      if (ws.readyState === WebSocket.OPEN) {
+        try { ws.send(payload); } catch (_) {}
+      }
+      cleanupSocketRoomsAndHolds(ws);
+      try { ws.close(1008, 'System maintenance started'); closed++; } catch (_) {}
+    }
+  }
+  return closed;
+}
+
 module.exports = {
   initTimetableSocket,
   handleTimetableUpgrade,
   broadcastToDraft,
   emitAccessRevoked,
   closeTimetableSocketsForMaintenance,
+  closeBlockedSocketsForSystemMaintenance,
   // exported for tests/timetable/socket-security.test.js
   validateSocketSession,
   verifySocketAction

@@ -191,8 +191,12 @@
   }
 
   function computeTeacherTrackId(empId) {
-    var raw = String(empId || '').replace(/[^A-Za-z0-9]/g, '');
-    return raw ? ('TRTCH' + raw) : '';
+    var clean = String(empId || '').trim().toUpperCase();
+    if (!clean) return '';
+    var match = clean.match(/^(?:TR[-_]?)?EMP[-_]?([A-Z0-9]+)$/i);
+    if (match) return 'TR-EMP-' + match[1];
+    if (clean.indexOf('TR-') === 0) return clean;
+    return 'TR-EMP-' + clean.replace(/^TR[-_]?/, '');
   }
 
   function plural(n, one, many) {

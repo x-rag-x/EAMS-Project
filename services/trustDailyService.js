@@ -95,16 +95,18 @@ async function runDailyTrustJob(targetDateStr) {
     if (!student) continue;
 
     // Check if student has Approved or Pending leave/OD covering this date
-    const hasLeave = await M.LeaveRequest.exists({
+    const activeStatuses = ['Pending', 'Approved', 'pending', 'approved', 'pending_advisor', 'pending_mentor', 'pending_hod', 'pending_principal'];
+    const StudentLeaveModel = M.StudentLeaveRequest || M.LeaveRequest;
+    const hasLeave = await StudentLeaveModel.exists({
       studentId: student._id,
       dates: dateStr,
-      status: { $in: ['Pending', 'Approved'] }
+      status: { $in: activeStatuses }
     });
 
     const hasOD = await M.ODRequest.exists({
       studentId: student._id,
       dates: dateStr,
-      status: { $in: ['Pending', 'Approved'] }
+      status: { $in: activeStatuses }
     });
 
     if (hasLeave || hasOD) {
@@ -131,16 +133,25 @@ async function runDailyTrustJob(targetDateStr) {
     }
 
     // Frequent uninformed absences in calendar month (R-D4: -2, once per month if > threshold)
-    const threshold = trustSettings.frequentAbsenceThreshold || 6;
+    const threshold = Number(trustSettings.frequentAbsenceThreshold ?? 6);
     const monthlyUninformedCount = await M.TrustEvent.countDocuments({
       studentId: student._id,
       type: 'UNINFORMED_ABSENCE',
       refKey: { $regex: `^UNINFORMED_ABSENCE:${monthKey}` }
     });
+    let effectiveMonthlyCount = monthlyUninformedCount;
+    if (trustSettings.countApprovedLeaveInFrequency === true) {
+      const approvedLeavesInMonth = await StudentLeaveModel.countDocuments({
+        studentId: student._id,
+        status: { $in: ['Approved', 'approved'] },
+        dates: { $elemMatch: { $regex: `^${monthKey}` } }
+      });
+      effectiveMonthlyCount += approvedLeavesInMonth;
+    }
 
-    if (monthlyUninformedCount > threshold) {
+    if (effectiveMonthlyCount > threshold) {
       const freqRefKey = `FREQUENT_ABSENCE:${monthKey}`;
-      const freqPenalty = trustSettings.frequentAbsencePenalty || 2;
+      const freqPenalty = Number(trustSettings.frequentAbsencePenalty ?? 2);
 
       const freqRes = await applyTrustEvent({
         studentId: student._id,

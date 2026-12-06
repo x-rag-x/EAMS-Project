@@ -199,6 +199,17 @@ router.post('/batches', authMiddleware, validate(S['POST /batches']), requireBul
     if (type === 'dept' && !isSudoCaller(req.user)) {
       return res.status(403).json({ error: 'Department creation requires global administrator privileges' });
     }
+    if (type === 'student') {
+      const { getSetting } = require('../../utils/settingsCache');
+      const mods = await getSetting('models');
+      if (mods && mods.modelAddStudent === false) {
+        return res.status(403).json({
+          error: 'Student creation / import is currently disabled by administrator.',
+          moduleDisabled: true,
+          disabledSettings: [{ key: 'models.modelAddStudent', label: 'Add Student Module (models.modelAddStudent)' }]
+        });
+      }
+    }
 
     // Class advisors (and anyone without a full bulk grant) start student imports for their own classes only,
     // and only while the import window is open. Shared staff can't start imports.

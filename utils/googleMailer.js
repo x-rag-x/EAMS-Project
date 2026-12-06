@@ -265,8 +265,17 @@ async function sendBackupNotificationMail({
 
   if (accessToken) {
     try {
-      const senderEmail = process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com';
-      const fromAddr = `Muster Institutional Core <${senderEmail}>`;
+      let fromName = 'Muster Institutional Core';
+      let senderEmail = process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com';
+      try {
+        const { getSettings } = require('./settingsCache');
+        const s = await getSettings(['mailer', 'institution']);
+        const mailCfg = (s && s.mailer) || {};
+        const instCfg = (s && s.institution) || {};
+        fromName = String(mailCfg.fromName || mailCfg.senderName || instCfg.institutionName || fromName).trim();
+        senderEmail = String(mailCfg.fromEmail || mailCfg.senderEmail || senderEmail).trim();
+      } catch (_) {}
+      const fromAddr = `${fromName} <${senderEmail}>`;
       const rawMessage = [
         `From: ${fromAddr}`,
         `To: ${recipient}`,

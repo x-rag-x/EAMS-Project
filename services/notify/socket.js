@@ -8,12 +8,14 @@
 const jwt = require('jsonwebtoken');
 const { WebSocketServer } = require('ws');
 const cfg = require('../../config');
+const { eventBus } = require('../../utils/eventBus');
 
 const RECHECK_MS = 4000;
-const rooms = new Map(); // 'Teacher:<id>' -> Set<ws>
+const rooms = new Map(); // 'Teacher:<id>' | 'Student:<id>' | 'User:<trackId>' -> Set<ws>
 let wss = null;
 let timer = null;
 let checkSession = null;
+let busBound = false;
 
 const roomKey = (model, id) => `${model}:${id}`;
 
@@ -63,17 +65,29 @@ async function handleNotifyUpgrade(req, socket, head) {
   } catch (_) {
     return refuse(socket, 401, 'Unauthorized');
   }
-  if (!['teacher', 'student'].includes(decoded.role) || !decoded.roleId) return refuse(socket, 403, 'Forbidden');
+  const allowedRoles = ['teacher', 'student', 'admin', 'sudo', 'hod', 'principal', 'hostel_warden'];
+  if (!allowedRoles.includes(decoded.role)) return refuse(socket, 403, 'Forbidden');
+  if (['teacher', 'student'].includes(decoded.role) && !decoded.roleId) return refuse(socket, 403, 'Forbidden');
   const session = await sessionCheck()(decoded, { checkIdle: true });
   if (!session.ok) return refuse(socket, 401, 'Unauthorized');
 
   if (!wss) wss = new WebSocketServer({ noServer: true, maxPayload: 1024, handleProtocols: () => 'muster' });
+  if (!busBound) {
+    busBound = true;
+    eventBus.on('settings.changed', ({ key, version }) => {
+      broadcastAll({ kind: 'settings', key, version });
+    });
+  }
   if (!timer) {
     timer = setInterval(() => sweep().catch(err => console.warn('[notify] socket sweep failed', err.name)), RECHECK_MS);
     timer.unref();
   }
-  const model = decoded.role === 'student' ? 'Student' : 'Teacher';
-  wss.handleUpgrade(req, socket, head, ws => join(ws, roomKey(model, decoded.roleId), decoded));
+  const key = decoded.role === 'student'
+    ? roomKey('Student', decoded.roleId)
+    : decoded.role === 'teacher'
+      ? roomKey('Teacher', decoded.roleId)
+      : roomKey('User', decoded.trackId || decoded.username || decoded._id || decoded.sessionId);
+  wss.handleUpgrade(req, socket, head, ws => join(ws, key, decoded));
 }
 
 function hasListener(model, id) {
@@ -87,4 +101,33 @@ function emit(model, id, payload) {
   for (const ws of set) if (ws.readyState === 1) ws.send(data);
 }
 
-module.exports = { handleNotifyUpgrade, hasListener, emit, sweep, _setSessionCheck: fn => { checkSession = fn; } };
+function broadcastAll(payload) {
+  if (!rooms.size) return;
+  const data = JSON.stringify(payload);
+  for (const set of rooms.values()) {
+    for (const ws of set) if (ws.readyState === 1) ws.send(data);
+  }
+}
+
+function closeBlockedSocketsForMaintenance(state, isExemptFn) {
+  if (!rooms.size) return 0;
+  let closed = 0;
+  const payload = JSON.stringify({
+    kind: 'maintenance',
+    phase: state?.phase || 'active',
+    message: state?.message || 'System is under maintenance.'
+  });
+  for (const set of rooms.values()) {
+    for (const ws of Array.from(set)) {
+      try {
+        if (typeof isExemptFn === 'function' && isExemptFn(ws.decoded)) continue;
+        if (ws.readyState === 1) ws.send(payload);
+        ws.close(1008, 'Maintenance started');
+        closed++;
+      } catch (_) {}
+    }
+  }
+  return closed;
+}
+
+module.exports = { handleNotifyUpgrade, hasListener, emit, broadcastAll, sweep, closeBlockedSocketsForMaintenance, _setSessionCheck: fn => { checkSession = fn; } };

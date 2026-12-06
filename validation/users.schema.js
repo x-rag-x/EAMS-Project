@@ -21,8 +21,12 @@ const pageRightsObjectSchema = z.union([
   }).passthrough()
 ]);
 
+const usersListQuery = listQuery.extend({
+  sortBy: z.enum(['name', 'fullName', 'username', 'role', 'status', 'department', 'lastLogin', 'email', 'employeeNo', 'registerNo']).optional()
+}).strict();
+
 module.exports = {
-  'GET /': { query: listQuery },
+  'GET /': { query: usersListQuery },
   'PUT /:id': {
     params: z.object({ id: f.ref }).strict(),
     body: z.object({

@@ -12,10 +12,13 @@
 const zlib = require('zlib');
 const crypto = require('crypto');
 const M = require('../models');
+const mongoose = require('mongoose');
 const driveSyncDefault = require('../services/driveSync');
+const { getSettings } = require('../utils/settingsCache');
 
 const ALGORITHM = 'aes-256-gcm';
 const DEFAULT_RETENTION_DAYS = 365;
+let archiveTimer = null;
 
 function deriveArchiveKey(rawKey) {
   const keySource = rawKey || process.env.ARCHIVE_KEY || process.env.ENCRYPTION_KEY || process.env.JWT_SECRET || 'muster-secure-archive-key-default';
@@ -146,7 +149,20 @@ async function archiveDepartmentActionLogs(options = {}) {
  * Orchestrates yearly action-log archiving across all active departments.
  */
 async function runActionLogArchiveJob(options = {}) {
-  const cutoffDate = options.cutoffDate || new Date(Date.now() - DEFAULT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  let configuredDays = DEFAULT_RETENTION_DAYS;
+  if (!options.cutoffDate) {
+    try {
+      const s = await getSettings(['security']);
+      const rawDays = Number(s?.security?.logRetentionDays);
+      if (Number.isFinite(rawDays)) {
+        if (options.respectKeepForever && rawDays <= 0) {
+          return { ok: true, skipped: true, reason: 'retention_disabled', totalArchived: 0, departments: [] };
+        }
+        if (rawDays > 0) configuredDays = rawDays;
+      }
+    } catch (_) {}
+  }
+  const cutoffDate = options.cutoffDate || new Date(Date.now() - configuredDays * 24 * 60 * 60 * 1000);
   const driveSync = options.driveSync || driveSyncDefault;
 
   let depts = [];
@@ -189,9 +205,30 @@ async function runActionLogArchiveJob(options = {}) {
   };
 }
 
+function startJob(intervalMs = 24 * 60 * 60 * 1000) {
+  if (archiveTimer) return;
+  archiveTimer = setInterval(() => {
+    if (mongoose.connection && mongoose.connection.readyState === 1) {
+      runActionLogArchiveJob({ respectKeepForever: true }).catch(err => {
+        console.warn('[ActionLogArchive Periodic Error]:', err.message);
+      });
+    }
+  }, intervalMs);
+  if (archiveTimer.unref) archiveTimer.unref();
+}
+
+function stopJob() {
+  if (archiveTimer) {
+    clearInterval(archiveTimer);
+    archiveTimer = null;
+  }
+}
+
 module.exports = {
   archiveDepartmentActionLogs,
   runActionLogArchiveJob,
+  startJob,
+  stopJob,
   encryptArchiveBuffer,
   decryptArchiveBuffer
 };

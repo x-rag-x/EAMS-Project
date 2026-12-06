@@ -79,7 +79,7 @@
       '<div class="seg vt" role="group" aria-label="View" id="rc-view"></div>' +
       '<span style="margin-left:auto;display:flex;flex-wrap:wrap;gap:8px" id="rc-bulk"></span></div>' +
       '<p class="ta-note" id="rc-hint"></p><div id="rc-list"></div>' +
-      '<div class="two" style="margin-top:20px"><div><label class="lb2" for="rc-topic">Topic covered <span style="margin-left:6px;padding:1px 8px;border-radius:99px;background:#fdecec;color:#b42318;font-size:10px">Required</span></label><input id="rc-topic" class="fi" value="' + esc(TA.topic) + '" data-ta-input="topic" placeholder="e.g. Normalization, 1NF to BCNF" autocomplete="off"' + (S.readOnly ? ' readonly' : '') + '></div>' +
+      '<div class="two" style="margin-top:20px"><div><label class="lb2" for="rc-topic">Topic covered ' + (TA.policy && TA.policy.remarkRequired ? '<span style="margin-left:6px;padding:1px 8px;border-radius:99px;background:#fdecec;color:#b42318;font-size:10px">Required</span>' : '<span style="margin-left:6px;font-size:11px;color:var(--tmu)">(optional)</span>') + '</label><input id="rc-topic" class="fi" value="' + esc(TA.topic) + '" data-ta-input="topic" placeholder="e.g. Normalization, 1NF to BCNF" autocomplete="off"' + (S.readOnly ? ' readonly' : '') + '></div>' +
       '<div><label class="lb2" for="rc-notes">Period notes</label><input id="rc-notes" class="fi" value="' + esc(TA.notes) + '" data-ta-input="notes" placeholder="e.g. Assignment 2 given, due Monday" autocomplete="off"' + (S.readOnly ? ' readonly' : '') + '></div></div>' +
       '<div id="rc-bar"></div>';
     S.built = true; paint();
@@ -130,7 +130,7 @@
 
   function bar(c) {
     var host = document.getElementById('rc-bar'); if (!host) return;
-    var st = L.saveState(S.rows, TA.topic, { readOnly: S.readOnly, topicRequired: true });
+    var st = L.saveState(S.rows, TA.topic, { readOnly: S.readOnly, topicRequired: !!(TA.policy && TA.policy.remarkRequired) });
     var title, sub, dot = '';
     if (S.readOnly) { dot = 'lk'; title = 'Locked · ' + c.present + ' of ' + c.total + ' present'; sub = 'Read-only. ' + S.lockReason; }
     else if (S.saved) { dot = 'ok'; title = 'Saved · ' + c.present + ' present, ' + c.a + ' absent'; sub = 'Students and their advisor can see it now.' + (S.editUntil ? ' You can edit until ' + TA.fmtUntil(S.editUntil) + '.' : ''); }
@@ -162,7 +162,7 @@
     alla: function () { var r = L.markAll(S.rows, 'a', S.readOnly); r.msg = 'Everyone marked absent except on-duty students.'; apply(r); },
     undo: function () { if (S.readOnly || !S.undo.length) return; S.rows = S.undo.pop(); S.saved = false; S.msg = 'Undid the last change.'; paint(); },
     save: function (el) {
-      var st = L.saveState(S.rows, TA.topic, { readOnly: S.readOnly, topicRequired: true });
+      var st = L.saveState(S.rows, TA.topic, { readOnly: S.readOnly, topicRequired: !!(TA.policy && TA.policy.remarkRequired) });
       if (!st.canSave || S.saving) return;
       S.saving = true; S.saveErr = ''; paint();
       TA.saveAttendance(S.rows, S.extra).then(function () {

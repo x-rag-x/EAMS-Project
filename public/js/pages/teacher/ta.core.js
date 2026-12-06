@@ -122,6 +122,15 @@
       return TA.policy;
     });
   };
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('muster:settings-updated', function () {
+      if (TA.current) {
+        TA.loadPolicy().then(function () {
+          if (TA.current === 'start' && TA.start && typeof TA.start.refresh === 'function') TA.start.refresh();
+        }).catch(function () {});
+      }
+    });
+  }
   TA.setServer = function (s) { if (s && s.today) { TA.server = { today: s.today, nowMin: s.nowMin, at: Date.now() }; } };
   /** Server "now" advanced by the time passed on this device since it was read. */
   TA.now = function () {

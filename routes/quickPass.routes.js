@@ -11,7 +11,7 @@ const { validate } = require('../middleware/validate');
 const S = require('../validation/quickPass.schema');
 const { liveSessionMarkLimiter, liveSessionMarkIpLimiter, attendanceUpdateLimiter } = require('../utils/rateLimiters');
 const { checkExtraPass } = require('../utils/extraPass');
-const { checkLiveSessionGuard } = require('../middleware/portalGuard');
+const { checkQuickPassGuard } = require('../middleware/portalGuard');
 const { getSetting } = require('../utils/settingsCache');
 const { verifyTeacherAssignment, verifySessionOwner } = require('../utils/assignmentAuth');
 const { isCampusIpAllowed } = require('../utils/ipCheck');
@@ -31,7 +31,7 @@ function generate12CharCode() {
 const isValidObjId = (id) => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id) && id.length === 24;
 
 // Start Quick Pass session
-router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /start']), asyncHandler(async (req, res, next) => {
+router.post('/start', authMiddleware, checkQuickPassGuard, validate(S['POST /start']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only teachers can start Quick Pass sessions' });
   }
@@ -251,7 +251,7 @@ router.get('/status/:sessionId', authMiddleware, validate(S['GET /status/:sessio
 }));
 
 // Rotate code manually / triggered
-router.post('/rotate/:sessionId', authMiddleware, validate(S['POST /rotate/:sessionId']), asyncHandler(async (req, res, next) => {
+router.post('/rotate/:sessionId', authMiddleware, checkQuickPassGuard, validate(S['POST /rotate/:sessionId']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only teachers and admins can rotate Quick Pass codes' });
   }
@@ -304,7 +304,7 @@ router.post('/rotate/:sessionId', authMiddleware, validate(S['POST /rotate/:sess
 }));
 
 // Mark attendance with Quick Pass code (Student)
-router.post('/mark', authMiddleware, checkLiveSessionGuard, validate(S['POST /mark']), liveSessionMarkIpLimiter, liveSessionMarkLimiter, asyncHandler(async (req, res, next) => {
+router.post('/mark', authMiddleware, checkQuickPassGuard, validate(S['POST /mark']), liveSessionMarkIpLimiter, liveSessionMarkLimiter, asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'student') return res.status(403).json({ error: 'Students only' });
 
   try {
@@ -520,7 +520,7 @@ router.get('/active', authMiddleware, validate(S['GET /active']), asyncHandler(a
 }));
 
 // Add the one extra pass for latecomers (after the last rotation, once per session, 20/30/45 s)
-router.post('/extra/:sessionId', authMiddleware, checkLiveSessionGuard, validate(S['POST /extra/:sessionId']), attendanceUpdateLimiter, asyncHandler(async (req, res, next) => {
+router.post('/extra/:sessionId', authMiddleware, checkQuickPassGuard, validate(S['POST /extra/:sessionId']), attendanceUpdateLimiter, asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only teachers and admins can add an extra pass' });
   }

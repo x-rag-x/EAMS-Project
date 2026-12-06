@@ -15,6 +15,8 @@ const { checkModuleGuard } = require('../middleware/portalGuard');
 const { normalizeYearRange } = require('../utils/yearFormat');
 const { detectHallShifts, releaseHallShifts } = require('../services/hallShiftService');
 
+router.use(authMiddleware, checkModuleGuard('modelExams', 'Exams Module'));
+
 // GET /api/exams — list exams with filters
 router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {

@@ -969,11 +969,4 @@ function copySessionId(e, sessId) {
   }
 }
 
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+/* Global escapeHtml is provided by js/core/session.js (loaded before logs.page.js). */

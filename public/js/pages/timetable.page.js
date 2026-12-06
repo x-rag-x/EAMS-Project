@@ -14395,12 +14395,10 @@ function openEntryModal(entry = null, preset = {}) {
   setTimeout(() => modal.querySelector('select, input')?.focus(), 0);
 }
 
-const _coreCloseModal = typeof window.closeModal === 'function' ? window.closeModal : null;
-
 function closeModal(id) {
   if (id && id !== 'slot-modal') {
-    if (_coreCloseModal && _coreCloseModal !== closeModal) {
-      return _coreCloseModal(id);
+    if (window.MusterCoreModal && typeof window.MusterCoreModal.closeModal === 'function') {
+      return window.MusterCoreModal.closeModal(id);
     }
     const target = typeof id === 'string' ? document.getElementById(id) : id;
     if (target) {
@@ -14411,8 +14409,12 @@ function closeModal(id) {
   }
   const modal = $('#slot-modal');
   if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
+    if (window.MusterCoreModal && typeof window.MusterCoreModal.closeModal === 'function') {
+      window.MusterCoreModal.closeModal(modal);
+    } else {
+      modal.classList.remove('open');
+      modal.style.display = 'none';
+    }
   }
   state.selectedId = null;
 }

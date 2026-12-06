@@ -24,6 +24,15 @@ function wantsEmail(def, pref, now) {
 
 async function deliver(def, title, recipients) {
   let sent = 0;
+  let mailCfg = null;
+  try {
+    mailCfg = typeof mailer.getMailerConfig === 'function' ? await mailer.getMailerConfig() : null;
+  } catch (_) {}
+  if (mailCfg && !def.locked) {
+    if (!mailCfg.enabled || mailCfg.provider === 'none') return 0;
+    if (def.category === 'leave' && !mailCfg.notifyOnLeaveStatus) return 0;
+    if (def.category === 'att' && !mailCfg.notifyOnAbsence) return 0;
+  }
   for (const person of recipients) {
     try {
       const pref = await M.NotificationPref.findOne({ userId: person.id, userModel: person.model }).lean();
@@ -33,7 +42,8 @@ async function deliver(def, title, recipients) {
       await mailer.sendGenericMail({
         to: doc.email,
         subject: `Muster: ${title}`,
-        text: `${title}\n\nOpen Muster to read it.`
+        text: `${title}\n\nOpen Muster to read it.`,
+        force: Boolean(def.locked)
       });
       sent++;
     } catch (err) {

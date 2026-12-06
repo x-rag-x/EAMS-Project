@@ -114,6 +114,21 @@ app.use((req, res, next) => {
 app.use(cors({ origin: cfg.CORS_ORIGIN, credentials: true }));
 
 const { normalizeRequestId, headerRulesMiddleware } = require('./middleware/headerRules');
+const { incrementInFlight, decrementInFlight } = require('./utils/serverState');
+
+// Track live in-flight HTTP requests for Control -> Maintenance diagnostics
+app.use((req, res, next) => {
+  incrementInFlight();
+  let settled = false;
+  const done = () => {
+    if (settled) return;
+    settled = true;
+    decrementInFlight();
+  };
+  res.on('finish', done);
+  res.on('close', done);
+  next();
+});
 
 // Attach unique request ID for distributed tracing and secure error reporting
 app.use((req, res, next) => {

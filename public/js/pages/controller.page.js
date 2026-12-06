@@ -395,9 +395,13 @@ function hydrateControllerHeader(ctx) {
     }
   }
 
+  window.controllerCtx = ctx;
   var authorTag = document.getElementById('broadcast-author-tag');
   if (authorTag) {
     authorTag.textContent = ctx.role === 'principal' ? 'Principal Directive' : ('HOD · ' + (ctx.deptCode || 'Department'));
+  }
+  if (typeof syncControllerBroadcastTypeUI === 'function') {
+    syncControllerBroadcastTypeUI();
   }
 }
 
@@ -2865,12 +2869,41 @@ function exportReportToCsv() {
 }
 
 // ── BROADCAST HUB
+function syncControllerBroadcastTypeUI() {
+  var cat = document.getElementById('bc-category')?.value || 'announcement';
+  var endsWrap = document.getElementById('ctrl-bc-ends-wrap');
+  var emgWrap = document.getElementById('ctrl-bc-emergency-wrap');
+  var emgChk = document.getElementById('bc-emergency');
+  var isPrincipal = Boolean(
+    window.controllerCtx?.role === 'principal' ||
+    window.Guard?.access?.flags?.isPrincipal ||
+    window.Guard?.access?.flags?.isSudo
+  );
+  if (endsWrap) endsWrap.style.display = cat === 'reminder' ? 'block' : 'none';
+  if (emgWrap) emgWrap.style.display = (cat === 'alert' && isPrincipal) ? 'block' : 'none';
+  if (emgChk && !(cat === 'alert' && isPrincipal)) emgChk.checked = false;
+}
+
 function handleSendBroadcast(e) {
   e.preventDefault();
   var msg = document.getElementById('bc-msg')?.value || '';
   var category = document.getElementById('bc-category')?.value || 'announcement';
+  var statusTier = document.getElementById('bc-status')?.value || '';
+  var emergency = Boolean(category === 'alert' && document.getElementById('bc-emergency')?.checked);
+  var endsAtRaw = document.getElementById('bc-ends-at')?.value || '';
+  var endsAt = endsAtRaw ? new Date(endsAtRaw).toISOString() : null;
   var level = document.getElementById('bc-level')?.value || 'info';
   var target = document.getElementById('bc-target')?.value || 'all';
+
+  var payload = {
+    message: msg,
+    category: category,
+    level: level,
+    emergency: emergency,
+    targetRoles: target === 'all' ? ['all'] : [target]
+  };
+  if (statusTier) payload.statusTier = statusTier;
+  if (endsAt && category === 'reminder') payload.endsAt = endsAt;
 
   var token = getToken();
   fetch('/api/controller/broadcast', {
@@ -2879,12 +2912,7 @@ function handleSendBroadcast(e) {
       'Content-Type': 'application/json',
       'Authorization': 'Bearer ' + token
     },
-    body: JSON.stringify({
-      message: msg,
-      category: category,
-      level: level,
-      targetRoles: target === 'all' ? ['all'] : [target]
-    })
+    body: JSON.stringify(payload)
   })
     .then(function (r) { return r.json(); })
     .then(function (res) {
@@ -2892,7 +2920,7 @@ function handleSendBroadcast(e) {
         showToast('Error: ' + res.error);
         return;
       }
-      showToast('<re-icon icon="bullhorn"></re-icon> Broadcast announcement dispatched successfully!');
+      showToast('<re-icon icon="bullhorn"></re-icon> Broadcast announcement dispatched to ' + (res.sentCount || 0) + ' recipient(s)!');
       var msgBox = document.getElementById('bc-msg');
       if (msgBox) msgBox.value = '';
       loadBroadcastHistory();
@@ -2922,19 +2950,23 @@ function loadBroadcastHistory() {
         var dateStr = b.dispatchedAt ? new Date(b.dispatchedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
         var tagBadge = b.tag === 'principal'
           ? '<span class="chip chip-blue">Principal</span>'
-          : '<span class="chip chip-yellow">HOD</span>';
+          : (b.tag === 'coordinator' ? '<span class="chip chip-green">TT Coord</span>' : '<span class="chip chip-yellow">HOD</span>');
+        var isEmg = Boolean(b.emergency && b.category === 'alert');
         var bMeta = (typeof MusterBroadcast !== 'undefined')
-          ? MusterBroadcast.getMeta(b.category, b.level)
-          : { badge: 'ANNOUNCEMENT', icon: 'bullhorn', softBg: '#fef3c7', softText: '#92400e', softBorder: '#fde68a' };
-        var catBadge = '<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:700;letter-spacing:0.4px;background:' + bMeta.softBg + ';color:' + bMeta.softText + ';border:1px solid ' + bMeta.softBorder + ';margin-left:4px;"><re-icon icon="' + bMeta.icon + '" size="11"></re-icon> ' + escapeHtml(bMeta.badge) + '</span>';
+          ? MusterBroadcast.getMeta(b.category, b.level, isEmg)
+          : { key: b.category || 'announcement', badge: isEmg ? 'EMERGENCY' : 'ANNOUNCEMENT', icon: isEmg ? 'siren' : 'bullhorn', defaultStatus: 'normal' };
+        var stTier = b.statusTier || bMeta.defaultStatus || 'normal';
+        var catBadge = '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(bMeta.key) + '" data-bc-emergency="' + (isEmg ? 'true' : 'false') + '"><re-icon icon="' + bMeta.icon + '" size="11"></re-icon> ' + escapeHtml(bMeta.badge) + '</span>';
+        var stBadge = '<span class="muster-bc-status" data-bc-status="' + escapeHtml(stTier) + '">' + escapeHtml(stTier.toUpperCase()) + '</span>';
+        var sentStr = (typeof b.sentCount === 'number' && b.sentCount > 0) ? (' · ' + b.sentCount + ' notified') : '';
 
         return '' +
-          '<div style="padding:12px;border:1px solid var(--br,#e2e8f0);border-radius:10px;margin-bottom:8px;background:#f8fafc;">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">' +
-              '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">' + tagBadge + catBadge + ' <strong style="font-size:12.5px;color:var(--td);margin-left:4px;">' + escapeHtml(b.dispatchedBy?.name || 'Controller') + '</strong></div>' +
-              '<span style="font-size:11px;color:var(--tmu);">' + dateStr + '</span>' +
+          '<div class="muster-bc-card" data-bc-type="' + escapeHtml(bMeta.key) + '" data-bc-emergency="' + (isEmg ? 'true' : 'false') + '">' +
+            '<div class="muster-bc-card-head">' +
+              '<div class="muster-bc-card-tags">' + tagBadge + catBadge + stBadge + '<strong style="font-size:12.5px;color:var(--td);margin-left:4px;">' + escapeHtml(b.dispatchedBy?.name || 'Controller') + '</strong></div>' +
+              '<span class="muster-bc-meta">' + dateStr + escapeHtml(sentStr) + '</span>' +
             '</div>' +
-            '<div style="font-size:13px;color:var(--td);line-height:1.4;">' + escapeHtml(b.message || '') + '</div>' +
+            '<div class="muster-bc-card-msg">' + escapeHtml(b.message || '') + '</div>' +
           '</div>';
       }).join('');
     })

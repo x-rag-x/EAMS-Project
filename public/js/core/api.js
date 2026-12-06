@@ -418,9 +418,21 @@ function api(arg1, arg2, arg3, arg4) {
 
         // Service Unavailable / Offline
         if (r.status === 503) {
+          if (data && (data.freeze || data.code === 'MAINT_FREEZE')) {
+            if (typeof window !== 'undefined' && window.Guard && typeof window.Guard.showMaintenancePausedModal === 'function') {
+              window.Guard.showMaintenancePausedModal(data);
+            } else if (typeof showToast === 'function') {
+              showToast(data.error || 'Actions are paused before maintenance.', 'warning');
+            }
+            var freezeErr = new Error(data.error || 'Actions are paused before maintenance.');
+            freezeErr.status = 503;
+            freezeErr.code = 'MAINT_FREEZE';
+            freezeErr.isHttpError = true;
+            throw freezeErr;
+          }
           if (data && data.maintenance) {
             try { sessionStorage.setItem('maint_data', JSON.stringify(data)); } catch (e) {}
-            window.location.replace('/maintenance.html');
+            window.location.replace('/maintenance');
             var maintErr = new Error('System under maintenance');
             maintErr.status = 503;
             maintErr.isHttpError = true;

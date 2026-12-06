@@ -22,6 +22,9 @@ const optUrl = z.union([z.string().trim().max(2048).refine(u => /^(https?:\/\/|\
 const hmTime = z.string().trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:mm time');
 const optNullableDate = z.union([z.string().trim().max(64).refine(v => !isNaN(Date.parse(v)), 'Invalid date'), z.date(), z.null()]);
 const idStr = z.string().trim().regex(/^[A-Za-z0-9._-]{0,128}$/, 'Invalid identifier');
+const ianaTz = z.string().trim().min(1).max(64).refine(tz => {
+  try { Intl.DateTimeFormat(undefined, { timeZone: tz }); return true; } catch (_) { return false; }
+}, 'Invalid IANA timezone');
 
 function validateIpRuleEntry(raw) {
   if (typeof raw !== 'string') return false;
@@ -45,7 +48,8 @@ const SETTINGS_SCHEMAS = {
     institutionAddress: noCtrl(500),
     institutionEmail: optEmail,
     institutionPhone: noCtrl(32),
-    institutionWebsite: optUrl
+    institutionWebsite: optUrl,
+    timezone: ianaTz
   }).strict().partial(),
 
   pages: z.object({
@@ -140,7 +144,9 @@ const SETTINGS_SCHEMAS = {
     periodsPerDay: z.number().int().min(1).max(20),
     fnPeriods: z.number().int().min(1).max(12),
     regulationMinAttendance: z.record(z.string().trim().regex(/^[A-Za-z0-9_-]{1,16}$/), z.number().min(0).max(100)),
-    saturdayMode: z.enum(['Mode 1', 'Mode 2', 'separate', 'copy_weekday'])
+    saturdayMode: z.enum(['Mode 1', 'Mode 2', 'separate', 'copy_weekday']),
+    saturdaySubMode: z.string().trim().max(32),
+    saturdayPlanner: z.record(z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/), z.string().trim().max(32))
   }).strict().partial(),
 
   security: z.object({
@@ -170,7 +176,18 @@ const SETTINGS_SCHEMAS = {
   broadcast: z.object({
     defaultPopupDurationSec: z.number().int().min(1).max(300),
     autoExpireHours: z.number().int().min(1).max(720),
-    allowTeacherBroadcasts: z.boolean()
+    allowTeacherBroadcasts: z.boolean(),
+    systemBannerActive: z.boolean(),
+    systemBannerMessage: noCtrl(2000),
+    systemBannerCategory: z.string().trim().max(32),
+    systemBannerLevel: z.string().trim().max(32),
+    systemBannerEmergency: z.boolean(),
+    systemBannerStatus: z.enum(['imp', 'normal', 'new']),
+    systemBannerEndsAt: optNullableDate,
+    systemBannerExpiresAt: optNullableDate,
+    targetRoles: z.array(z.string().trim().max(32)).max(16),
+    isForcedAll: z.boolean(),
+    updatedAt: optNullableDate
   }).strict().partial(),
 
   advanced: z.object({
@@ -183,9 +200,31 @@ const SETTINGS_SCHEMAS = {
   maintenance: z.object({
     active: z.boolean(),
     message: noCtrl(500),
-    affectedRoles: z.array(z.enum(['student', 'teacher', 'admin', 'subadmin', 'hod', 'advisor', 'warden'])).max(16),
+    affectedRoles: z.array(z.enum(['student', 'teacher', 'admin', 'subadmin', 'superadmin', 'hod', 'advisor', 'warden'])).max(16),
     endTime: optNullableDate,
-    startedAt: optNullableDate
+    startedAt: optNullableDate,
+    scheduledWindowTrackId: noCtrl(64).nullable().optional(),
+    headsUpMinutes: z.number().int().refine(v => [15, 30, 60].includes(v)),
+    freezeMinutes: z.number().int().min(5).max(30),
+    signOutMinutes: z.number().int().refine(v => [2, 5, 10].includes(v)),
+    specialUsers: z.array(z.object({
+      trackId: noCtrl(64),
+      name: noCtrl(120).optional(),
+      designation: noCtrl(120).optional(),
+      deptCode: noCtrl(40).optional(),
+      userId: noCtrl(64).nullable().optional(),
+      teacherId: noCtrl(64).nullable().optional()
+    }).strict()).max(5),
+    originalEndTime: optNullableDate,
+    extendedByMinutes: z.number().int().min(0).max(10080).nullable().optional(),
+    extendedAt: optNullableDate,
+    postBackOnlineUntil: optNullableDate,
+    closingSummary: z.object({
+      attendanceSavedCount: z.number().int().min(0).max(10000).optional(),
+      jobsStoppedCount: z.number().int().min(0).max(10000).optional(),
+      signOutCount: z.number().int().min(0).max(100000).optional(),
+      signedOutAt: optNullableDate.optional()
+    }).strict().nullable().optional()
   }).strict().partial(),
 
   controller: z.object({
@@ -226,7 +265,8 @@ const SETTINGS_SCHEMAS = {
   }).strict().partial(),
 
   substitution: z.object({
-    expireBeforePeriodMin: z.number().int().min(0).max(1440)
+    expireBeforePeriodMin: z.number().int().min(0).max(1440),
+    requireAcceptBeforeSubmit: z.boolean()
   }).strict().partial(),
 
   facultyLeave: z.object({
@@ -249,17 +289,20 @@ const SETTINGS_SCHEMAS = {
     }).strict().partial(),
     qrRotateSec: z.number().int().min(5).max(300),
     selfCheckIn: z.object({
+      enabled: z.boolean(),
       requireBoundDevice: z.boolean(),
       requireGeofence: z.boolean(),
       spotCheckCount: z.number().int().min(0).max(100)
     }).strict().partial(),
     outing: z.object({
+      enabled: z.boolean(),
       autoApprove: z.boolean(),
       sameDayOnly: z.boolean(),
       maxPerWeek: z.number().int().min(0).max(50),
       notDuringClassHours: z.boolean()
     }).strict().partial(),
     homeLeave: z.object({
+      enabled: z.boolean(),
       daysPerMonth: z.number().int().min(0).max(31),
       blackoutDates: z.array(z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/)).max(100)
     }).strict().partial(),
@@ -381,11 +424,20 @@ function normalizeSettingInput(key, incomingValue) {
 
   // Unwrap accidental double-wrapping (e.g. { value: ... } or { [key]: ... })
   if (val && typeof val === 'object' && !Array.isArray(val)) {
+    if (val.value !== undefined && Object.keys(val).length === 1 && typeof val.value === 'object') {
+      val = Array.isArray(val.value) ? [...val.value] : { ...val.value };
+    }
     if (val[key] !== undefined && Object.keys(val).length === 1) {
       val = Array.isArray(val[key]) ? [...val[key]] : { ...val[key] };
     }
     delete val.key;
     delete val.card;
+  }
+
+  if (key === 'mailer' && val && typeof val === 'object') {
+    if (val.smtpPass === '********' || val.smtpPass === '__MASKED__' || val.smtpPass === '[REDACTED]') {
+      delete val.smtpPass;
+    }
   }
 
   if (key === 'institution' && val && typeof val === 'object') {

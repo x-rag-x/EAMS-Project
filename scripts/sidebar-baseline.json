@@ -100,12 +100,12 @@
    "onclick": "nav('usergrid')"
   },
   {
-   "data-page": "broadcasts",
-   "onclick": "nav('broadcasts')"
+   "data-page": "pages",
+   "onclick": "nav('pages')"
   },
   {
-   "data-page": "data",
-   "onclick": "nav('data')"
+   "data-page": "maintenance",
+   "onclick": "nav('maintenance')"
   },
   {
    "data-page": "backup",
@@ -117,8 +117,12 @@
    "onclick": "nav('recycle-bin')"
   },
   {
-   "data-page": "maintenance",
-   "onclick": "nav('maintenance')"
+   "data-page": "data",
+   "onclick": "nav('data')"
+  },
+  {
+   "data-page": "broadcasts",
+   "onclick": "nav('broadcasts')"
   }
  ],
  "settings": [
@@ -126,7 +130,10 @@
    "onclick": "nav('institution')"
   },
   {
-   "onclick": "nav('pages')"
+   "onclick": "nav('academic')"
+  },
+  {
+   "onclick": "window.location.href='/manage/years'"
   },
   {
    "onclick": "nav('attendance')"
@@ -136,12 +143,6 @@
   },
   {
    "onclick": "nav('models')"
-  },
-  {
-   "onclick": "nav('academic')"
-  },
-  {
-   "onclick": "window.location.href='/manage/years'"
   },
   {
    "onclick": "nav('broadcast')"
@@ -171,24 +172,21 @@
    "onclick": "nav('overview')"
   },
   {
-   "data-page": "years",
-   "onclick": "nav('years')"
+   "data-page": "calendar",
+   "onclick": "nav('calendar')"
+  },
+  {
+   "id": "nav-exams",
+   "data-page": "exam",
+   "onclick": "nav('exam')"
   },
   {
    "data-page": "subjects",
    "onclick": "nav('subjects')"
   },
   {
-   "data-page": "calendar",
-   "onclick": "nav('calendar')"
-  },
-  {
-   "data-page": "exam",
-   "onclick": "nav('exam')"
-  },
-  {
-   "data-page": "settings",
-   "onclick": "nav('settings')"
+   "data-page": "years",
+   "onclick": "nav('years')"
   }
  ],
  "export": [
@@ -364,7 +362,7 @@
   },
   {
    "id": "sn-admin-hub",
-   "onclick": "window.location.href='/home'"
+   "onclick": "window.location.href='/admin'"
   }
  ],
  "student": [

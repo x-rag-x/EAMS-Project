@@ -21,11 +21,15 @@ async function getInstitutionTimezone() {
   }
 
   try {
-    const settings = await M.Settings.findOne({ key: 'institution.timezone' }).lean();
-    if (settings && settings.value) {
-      cachedTimezone = String(settings.value).trim();
+    const { getSetting } = require('./settingsCache');
+    const inst = await getSetting('institution');
+    if (inst && inst.timezone) {
+      cachedTimezone = String(inst.timezone).trim();
     } else {
-      cachedTimezone = 'Asia/Kolkata';
+      const legacy = M.Settings && typeof M.Settings.findOne === 'function'
+        ? await M.Settings.findOne({ key: 'institution.timezone' }).lean()
+        : null;
+      cachedTimezone = (legacy && legacy.value) ? String(legacy.value).trim() : 'Asia/Kolkata';
     }
   } catch (err) {
     cachedTimezone = 'Asia/Kolkata';

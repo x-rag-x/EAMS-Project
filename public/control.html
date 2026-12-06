@@ -68,17 +68,20 @@
             <span class="msb-ico"><re-icon icon="users"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">User Grid</span></span>
           </button>
-          <button class="sb-item msb-item" data-page="broadcasts" onclick="nav('broadcasts')" type="button">
-            <span class="msb-ico"><re-icon icon="bullhorn"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Broadcasts</span></span>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Access &amp; Availability</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" data-page="pages" onclick="nav('pages')" type="button">
+            <span class="msb-ico"><re-icon icon="globe"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Pages &amp; Portals</span></span>
+          </button>
+          <button class="sb-item msb-item" data-page="maintenance" onclick="nav('maintenance')" type="button">
+            <span class="msb-ico"><re-icon icon="sledgehammer"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Maintenance Mode</span></span>
           </button>
         </div>
-        <div class="msb-sec"><span class="msb-sec-text">Danger Zone</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-sec"><span class="msb-sec-text">Data &amp; Safety</span><span class="msb-sec-line" aria-hidden="true"></span></div>
         <div class="msb-group">
-          <button class="sb-item msb-item" data-page="data" onclick="nav('data')" type="button">
-            <span class="msb-ico"><re-icon icon="trash2"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Data Management</span></span>
-          </button>
           <button class="sb-item msb-item" data-page="backup" onclick="nav('backup')" type="button">
             <span class="msb-ico"><re-icon icon="archive"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Backup</span></span>
@@ -92,9 +95,16 @@
             <span class="msb-lbl-clip"><span class="msb-lbl">Recycle Bin</span></span>
             <span class="sb-badge msb-badge sb-badge-count" id="sb-recycle-badge" style="display:none;">0</span>
           </button>
-          <button class="sb-item msb-item" data-page="maintenance" onclick="nav('maintenance')" type="button">
-            <span class="msb-ico"><re-icon icon="sledgehammer"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Maintenance Mode</span></span>
+          <button class="sb-item msb-item" data-page="data" onclick="nav('data')" type="button">
+            <span class="msb-ico"><re-icon icon="trash2"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Data Management</span></span>
+          </button>
+        </div>
+        <div class="msb-sec"><span class="msb-sec-text">Announcements</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-group">
+          <button class="sb-item msb-item" data-page="broadcasts" onclick="nav('broadcasts')" type="button">
+            <span class="msb-ico"><re-icon icon="bullhorn"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Broadcasts</span></span>
           </button>
         </div>
         </div>
@@ -1163,260 +1173,842 @@
     
     <div class="pg" id="pg-archive"></div>
 
-    <div class="pg" id="pg-maintenance">
-      <div class="page-hd" style="display:flex;align-items:flex-start;justify-content:space-between;">
+    <div class="pg" id="pg-pages">
+      <div class="page-hd" style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
         <div>
-          <div class="page-title"><re-icon icon="sledgehammer"></re-icon> Maintenance Mode</div>
-          <div class="page-sub">Control system access. All settings are saved to MongoDB and take effect immediately.
-          </div>
+          <div class="page-title"><re-icon icon="globe"></re-icon> Pages &amp; Portal Access Control</div>
+          <div class="page-sub">Configure access rules across all platform portals using the Tri-State model · Precedence: Hidden › Locked › Maintenance › Enabled</div>
         </div>
-        <button class="btn btn-out btn-sm" onclick="loadMaintenance()" style="margin-top:4px;"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
-      </div>
-
-      
-      <div id="maint-status-banner"
-        style="border-radius:16px;padding:20px 24px;margin-bottom:20px;display:flex;align-items:center;gap:16px;border:2px solid #d1d5db;background:#f9fafb;transition:all .3s;">
-        <div style="font-size:36px;" id="maint-banner-icon"><re-icon icon="hourglass"></re-icon></div>
-        <div style="flex:1;">
-          <div style="font-size:16px;font-weight:800;color:var(--td);" id="maint-banner-title">Loading…</div>
-          <div style="font-size:12.5px;color:var(--tmu);margin-top:3px;" id="maint-banner-sub">Fetching current state
-            from database…</div>
-        </div>
-        <button id="maint-toggle-main-btn" onclick="doToggleMaintenance()" class="btn"
-          style="font-size:13px;padding:11px 28px;border-radius:22px;border:none;font-weight:700;cursor:pointer;background:#d1d5db;color:#6b7280;white-space:nowrap;"
-          disabled>Loading…</button>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:20px;">
-
-        
-        <div class="card" style="margin-bottom:0;">
-          <div class="card-hd">
-            <div class="card-icon amber"><re-icon icon="settings"></re-icon></div>
-            <div>
-              <div class="card-title">Configuration</div>
-              <div class="card-desc">Set roles, end time and message — save to DB</div>
-            </div>
-          </div>
-
-          
-          <div style="margin-bottom:18px;">
-            <div class="form-label" style="margin-bottom:10px;">Blocked Roles (cannot login during maintenance)</div>
-            <div style="display:flex;flex-direction:column;gap:8px;" id="maint-roles-wrap">
-              <label id="role-lbl-teacher"
-                style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:11px;border:1.5px solid #e2e8f0;background:#f8fafc;cursor:pointer;transition:all .2s;font-size:13px;font-weight:500;color:var(--td);">
-                <input type="checkbox" id="maint-role-teacher" value="teacher" onchange="updateRoleChip('teacher')"
-                  style="width:16px;height:16px;accent-color:var(--gD);">
-                <span style="font-size:17px;"><re-icon icon="teacher"></re-icon></span> Teachers
-                <span id="role-chip-teacher"
-                  style="margin-left:auto;font-size:10px;font-weight:700;padding:2px 9px;border-radius:10px;background:#f3f4f6;color:#6b7280;">Not
-                  blocked</span>
-              </label>
-              <label id="role-lbl-student"
-                style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:11px;border:1.5px solid #e2e8f0;background:#f8fafc;cursor:pointer;transition:all .2s;font-size:13px;font-weight:500;color:var(--td);">
-                <input type="checkbox" id="maint-role-student" value="student" onchange="updateRoleChip('student')"
-                  style="width:16px;height:16px;accent-color:var(--gD);">
-                <span style="font-size:17px;"><re-icon icon="graduation-cap"></re-icon></span> Students
-                <span id="role-chip-student"
-                  style="margin-left:auto;font-size:10px;font-weight:700;padding:2px 9px;border-radius:10px;background:#f3f4f6;color:#6b7280;">Not
-                  blocked</span>
-              </label>
-              <label id="role-lbl-subadmin"
-                style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:11px;border:1.5px solid #e2e8f0;background:#f8fafc;cursor:pointer;transition:all .2s;font-size:13px;font-weight:500;color:var(--td);">
-                <input type="checkbox" id="maint-role-subadmin" value="subadmin" onchange="updateRoleChip('subadmin')"
-                  style="width:16px;height:16px;accent-color:var(--gD);">
-                <span style="font-size:17px;"><re-icon icon="user"></re-icon></span> Sub-Admins
-                <span id="role-chip-subadmin"
-                  style="margin-left:auto;font-size:10px;font-weight:700;padding:2px 9px;border-radius:10px;background:#f3f4f6;color:#6b7280;">Not
-                  blocked</span>
-              </label>
-            </div>
-            <div style="font-size:11px;color:var(--tdi);margin-top:8px;"><re-icon icon="alert-triangle"></re-icon> Admins always retain full access regardless
-              of this setting.</div>
-          </div>
-
-          <div class="divider" style="margin:14px 0;"></div>
-
-          
-          <div class="form-group" style="margin-bottom:14px;">
-            <label class="form-label">End Date &amp; Time <span style="color:#dc2626;font-weight:700;">*
-                Required</span></label>
-            <input type="datetime-local" class="form-input" id="maint-end-time" required style="border-color:#e2e8f0;">
-            <div style="font-size:11px;color:var(--tmu);margin-top:5px;"><re-icon icon="hourglass"></re-icon> A live countdown timer is displayed on the
-              maintenance page. <span style="color:#dc2626;font-weight:600;">Must be set before enabling.</span></div>
-          </div>
-
-          
-          <div class="form-group" style="margin-bottom:18px;">
-            <label class="form-label">Message shown to blocked users <span style="color:#dc2626;font-weight:700;">*
-                Required</span></label>
-            <textarea class="form-input" id="maint-msg" rows="3" style="resize:vertical;"
-              placeholder="System is under scheduled maintenance. Please try again later."></textarea>
-          </div>
-
-          <div style="display:flex;gap:10px;">
-            <button class="btn btn-pri" onclick="saveMaintConfig()" style="flex:1;justify-content:center;"><re-icon icon="save" size="14"></re-icon> Save to
-              Database</button>
-          </div>
-
-          <div class="info-box" style="margin-top:14px;"><re-icon icon="info-circle"></re-icon> Saved to MongoDB — affects all users in real time. End time
-            is mandatory so users see a countdown.</div>
-        </div>
-
-        
-        <div style="display:flex;flex-direction:column;gap:16px;">
-
-          
-          <div class="card" style="margin-bottom:0;">
-            <div class="card-hd">
-              <div class="card-icon green"><re-icon icon="grid"></re-icon></div>
-              <div>
-                <div class="card-title">Current State</div>
-                <div class="card-desc">Live — fetched from database on load</div>
-              </div>
-            </div>
-            <div style="display:flex;flex-direction:column;">
-              <div
-                style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--brl);">
-                <div style="font-size:12px;font-weight:600;color:var(--tmu);"><re-icon icon="plug"></re-icon> Mode Status</div>
-                <div id="ms-active-val" style="font-size:13px;font-weight:800;color:var(--tdi);">Fetching…</div>
-              </div>
-              <div
-                style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--brl);">
-                <div style="font-size:12px;font-weight:600;color:var(--tmu);"><re-icon icon="users"></re-icon> Blocked Roles</div>
-                <div id="ms-roles-val" style="font-size:12px;font-weight:600;color:var(--td);">—</div>
-              </div>
-              <div
-                style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--brl);">
-                <div style="font-size:12px;font-weight:600;color:var(--tmu);"><re-icon icon="flag"></re-icon> End Time</div>
-                <div id="ms-end-val" style="font-size:12px;color:var(--td);">Not set</div>
-              </div>
-              <div
-                style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--brl);">
-                <div style="font-size:12px;font-weight:600;color:var(--tmu);"><re-icon icon="timer"></re-icon> Started At</div>
-                <div id="ms-started-val" style="font-size:12px;color:var(--td);">—</div>
-              </div>
-              <div style="padding:10px 0;">
-                <div style="font-size:12px;font-weight:600;color:var(--tmu);margin-bottom:8px;"><re-icon icon="message-square"></re-icon> Current Message</div>
-                <div id="ms-msg-val"
-                  style="font-size:11.5px;color:var(--tmu);font-style:italic;background:#f8fafc;padding:8px 12px;border-radius:8px;border:1px solid #e2e8f0;">
-                  —</div>
-              </div>
-            </div>
-          </div>
-
-          
-          <div class="card" style="margin-bottom:0;">
-            <div class="card-hd">
-              <div class="card-icon gray"><re-icon icon="users"></re-icon></div>
-              <div>
-                <div class="card-title">Role Access Summary</div>
-                <div class="card-desc">Current login permissions by role</div>
-              </div>
-            </div>
-            <div id="role-access-table" style="display:flex;flex-direction:column;gap:8px;"></div>
-          </div>
-
-          
-          <div class="card" style="margin-bottom:0;">
-            <div class="card-hd">
-              <div class="card-icon blue"><re-icon icon="bolt"></re-icon></div>
-              <div>
-                <div class="card-title">Quick Actions</div>
-                <div class="card-desc">Presets — sets end time and saves</div>
-              </div>
-            </div>
-            <div style="margin-bottom:10px;">
-              <div
-                style="font-size:10.5px;font-weight:700;color:var(--tmu);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;">
-                Set End Time</div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button class="btn btn-out btn-sm" onclick="setMaintPreset(1)"
-                  style="font-size:11px;padding:5px 10px;">+1 hr</button>
-                <button class="btn btn-out btn-sm" onclick="setMaintPreset(2)"
-                  style="font-size:11px;padding:5px 10px;">+2 hrs</button>
-                <button class="btn btn-out btn-sm" onclick="setMaintPreset(4)"
-                  style="font-size:11px;padding:5px 10px;">+4 hrs</button>
-                <button class="btn btn-out btn-sm" onclick="setMaintPreset(6)"
-                  style="font-size:11px;padding:5px 10px;">+6 hrs</button>
-                <button class="btn btn-out btn-sm" onclick="setMaintPreset(12)"
-                  style="font-size:11px;padding:5px 10px;">+12 hrs</button>
-                <button class="btn btn-out btn-sm" onclick="setMaintPreset(24)"
-                  style="font-size:11px;padding:5px 10px;">+1 day</button>
-              </div>
-            </div>
-            <div style="margin-bottom:10px;">
-              <div
-                style="font-size:10.5px;font-weight:700;color:var(--tmu);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;">
-                Role Shortcuts</div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button class="btn btn-out btn-sm" onclick="selectAllRoles()" style="font-size:11px;padding:5px 10px;"><re-icon icon="check-circle" size="14"></re-icon> All</button>
-                <button class="btn btn-out btn-sm" onclick="clearAllRoles()" style="font-size:11px;padding:5px 10px;"><re-icon icon="x-circle" size="14"></re-icon> None</button>
-                <button class="btn btn-out btn-sm" onclick="teachersOnly()"
-                  style="font-size:11px;padding:5px 10px;"><re-icon icon="teacher" size="14"></re-icon> Teachers</button>
-                <button class="btn btn-out btn-sm" onclick="studentsOnly()"
-                  style="font-size:11px;padding:5px 10px;"><re-icon icon="graduation-cap" size="14"></re-icon> Students</button>
-              </div>
-            </div>
-            <a href="maintenance.html" target="_blank" class="btn btn-out btn-sm"
-              style="font-size:11px;padding:5px 12px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;"><re-icon icon="eye"></re-icon>
-              Preview Page</a>
-          </div>
-
+        <div style="display:flex;gap:8px;align-items:center;margin-top:4px;">
+          <button type="button" class="btn btn-out btn-sm" onclick="nav('maintenance')"><re-icon icon="sledgehammer" size="14"></re-icon> Maintenance Mode</button>
+          <button class="btn btn-out btn-sm" onclick="loadControlPages()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
         </div>
       </div>
 
-      
-      <div style="display:grid;grid-template-columns:0.5fr 1.5fr;gap:20px;">
-
-        
-        <div class="card">
-          <div class="card-hd" style="justify-content:space-between;">
-            <div style="display:flex;align-items:center;gap:12px;">
-              <div class="card-icon gray"><re-icon icon="clipboard-list"></re-icon></div>
-              <div>
-                <div class="card-title">Maintenance Activity Log</div>
-                <div class="card-desc">Stored in MongoDB — all enable/disable events</div>
-              </div>
-            </div>
-            <button class="btn btn-out btn-sm" onclick="loadMaintLogs()"
-              style="font-size:11px;padding:4px 10px;"><re-icon icon="refresh" size="14"></re-icon> </button>
-          </div>
-          <div id="maint-log-list" style="max-height:240px;overflow-y:auto;">
-            <div style="text-align:center;padding:20px;color:var(--tdi);font-size:13px;"><re-icon icon="hourglass"></re-icon> Loading…</div>
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-icon green"><re-icon icon="globe"></re-icon></div>
+          <div>
+            <div class="card-title">Portal Visibility &amp; Access Controls</div>
+            <div class="card-desc">Choose between Enabled (Active), Disabled (Locked badge), or Hidden (Removed from UI)</div>
           </div>
         </div>
 
-        
-        <div class="card">
-          <div class="card-hd" style="justify-content:space-between;">
-            <div style="display:flex;align-items:center;gap:12px;">
-              <div class="card-icon gray"><re-icon icon="monitor"></re-icon></div>
-              <div>
-                <div class="card-title">Server Logs</div>
-                <div class="card-desc">Live Node.js console output</div>
-              </div>
-            </div>
-            <div style="display:flex;gap:6px;">
-              <button class="btn btn-out btn-sm" onclick="loadServerLogs()"
-                style="font-size:11px;padding:4px 10px;"><re-icon icon="refresh" size="14"></re-icon> </button>
-              <button class="btn btn-out btn-sm" onclick="toggleServerLogPoll()" id="srvlog-poll-btn"
-                style="font-size:11px;padding:4px 10px;"><re-icon icon="rocket" size="14"></re-icon> Auto</button>
-            </div>
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="graduation-cap"></re-icon> Students Portal <span class="key-label">pageStudents</span></div>
+            <div class="toggle-hint">Controls student login access and student.html portal availability.</div>
           </div>
-          <div style="font-size:10.5px;color:var(--tmu);padding:0 0 8px;display:flex;gap:10px;align-items:center;">
-            <span>Uptime: <b id="srv-uptime">—</b></span>
-            <span>Mem: <b id="srv-mem">—</b></span>
-            <span>Node: <b id="srv-node">—</b></span>
-            <span>Env: <b id="srv-env">—</b></span>
-          </div>
-          <div class="terminal" id="srv-log-terminal" style="max-height:352px;">
-            <div class="terminal-line info">Click <re-icon icon="refresh"></re-icon> to load server logs…</div>
+          <div class="tristate-wrap" data-key="pageStudents">
+            <button class="tristate-btn enabled" onclick="setTriState('pageStudents','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Accessible</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageStudents','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageStudents','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
           </div>
         </div>
 
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="teacher"></re-icon> Teachers Portal <span class="key-label">pageTeachers</span></div>
+            <div class="toggle-hint">Controls faculty sign-in and teacher.html roster management.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageTeachers">
+            <button class="tristate-btn enabled" onclick="setTriState('pageTeachers','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Accessible</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageTeachers','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageTeachers','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="building2"></re-icon> Controller Hub <span class="key-label">pageController</span></div>
+            <div class="toggle-hint">Controls access to controller.html executive oversight hub and approvals.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageController">
+            <button class="tristate-btn enabled" onclick="setTriState('pageController','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageController','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageController','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="building2"></re-icon> Room &amp; Board Facilities <span class="key-label">pageRooms</span></div>
+            <div class="toggle-hint">Controls access to rooms.html, smart board allocations, and campus facilities.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageRooms">
+            <button class="tristate-btn enabled" onclick="setTriState('pageRooms','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageRooms','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageRooms','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="clipboard-list"></re-icon> Data &amp; Calendar Manager <span class="key-label">pageManage</span></div>
+            <div class="toggle-hint">Controls access to manage.html, college term calendar, and exams.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageManage">
+            <button class="tristate-btn enabled" onclick="setTriState('pageManage','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageManage','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageManage','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="package"></re-icon> Bulk Upload Portal <span class="key-label">pageBulk</span></div>
+            <div class="toggle-hint">Controls access to bulk.html spreadsheet data upload center.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageBulk">
+            <button class="tristate-btn enabled" onclick="setTriState('pageBulk','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageBulk','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageBulk','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="calendar-days"></re-icon> Timetable Hub <span class="key-label">pageTimeTable</span></div>
+            <div class="toggle-hint">Controls access to timetable.html master schedules.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageTimeTable">
+            <button class="tristate-btn enabled" onclick="setTriState('pageTimeTable','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageTimeTable','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageTimeTable','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="bolt"></re-icon> Workspace Selector Hub <span class="key-label">pageSelector</span></div>
+            <div class="toggle-hint">When hidden or disabled, faculty logins bypass selector.html directly to teacher.html.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageSelector">
+            <button class="tristate-btn enabled" onclick="setTriState('pageSelector','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageSelector','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageSelector','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="building"></re-icon> Hostel Management Portal <span class="key-label">pageHostel</span></div>
+            <div class="toggle-hint">Controls access to hostel.html, warden night roll-calls, outing approvals, and block allocations.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageHostel">
+            <button class="tristate-btn enabled" onclick="setTriState('pageHostel','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageHostel','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageHostel','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="shield-halved"></re-icon> Trust &amp; Devices Management <span class="key-label">pageTrust</span></div>
+            <div class="toggle-hint">Controls access to Trust &amp; Devices tab in admin console, device registers, and trust ledgers.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageTrust">
+            <button class="tristate-btn enabled" onclick="setTriState('pageTrust','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageTrust','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageTrust','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="grid"></re-icon> Export &amp; Reports Center <span class="key-label">pageExport</span></div>
+            <div class="toggle-hint">Controls access to export.html institutional attendance registers and PDF reports.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageExport">
+            <button class="tristate-btn enabled" onclick="setTriState('pageExport','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageExport','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageExport','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="settings"></re-icon> Control Dashboard &amp; Health Hub <span class="key-label">pageControl</span></div>
+            <div class="toggle-hint">Controls access to control.html system health monitoring and maintenance.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageControl">
+            <button class="tristate-btn enabled" onclick="setTriState('pageControl','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageControl','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageControl','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="clipboard-list"></re-icon> Activity &amp; Audit Logs <span class="key-label">pageLogs</span></div>
+            <div class="toggle-hint">Controls access to logs.html system audit activity logs.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageLogs">
+            <button class="tristate-btn enabled" onclick="setTriState('pageLogs','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageLogs','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageLogs','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="users"></re-icon> Bulk Batch Chat UI <span class="key-label">bulkChatUi</span></div>
+            <div class="toggle-hint">Enable the live collaboration chat thread inside bulk import review batches.</div>
+          </div>
+          <label class="toggle"><input type="checkbox" id="chk-bulk-chat-ui" onchange="toggleBulkChatUi(this.checked)"><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
+        </div>
       </div>
+    </div>
 
+    <div class="pg" id="pg-maintenance">
+      <div class="mt-wrap">
+        
+        <div class="mt-head">
+          <div class="mt-head-main">
+            <div class="mt-crumb">
+              <button type="button" class="mt-crumb-link" id="mt-crumb-control">Control Panel</button>
+              <span aria-hidden="true">›</span>
+              <b>Maintenance mode</b>
+            </div>
+            <h1 class="mt-title">Maintenance Mode</h1>
+            <p class="mt-sub">Control system access. Changes save to MongoDB and apply immediately.</p>
+          </div>
+          <div class="mt-head-actions">
+            <button type="button" class="mt-btn sm lt" id="mt-goto-pages-btn">Pages &amp; Portals</button>
+            <a href="/maintenance" target="_blank" rel="noopener noreferrer" class="mt-btn sm lt">
+              <span>Preview page</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            </a>
+            <button type="button" class="mt-btn sm lt" id="mt-refresh-btn">
+              <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="mt-sudo-lock-note" id="mt-sudo-lock-note" style="display:none;">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>Only Sudo Admin can modify blocked roles, special access, or scheduled maintenance windows. You have read-only status visibility.</span>
+        </div>
+
+        <div class="mt-subtab-bar">
+          <div class="sw exec-sw" id="mt-subtab-sw" role="tablist" aria-label="Maintenance mode sections">
+            <i class="ind exec-tab-ind" id="mt-subtab-ind" aria-hidden="true"></i>
+            <button type="button" role="tab" class="tab exec-tab-btn act" id="mt-tab-btn-overview" data-mt-tab="overview" aria-selected="true">
+              <span>Overview</span>
+            </button>
+            <button type="button" role="tab" class="tab exec-tab-btn" id="mt-tab-btn-start" data-mt-tab="start" aria-selected="false">
+              <span>Start Maintenance</span>
+            </button>
+            <button type="button" role="tab" class="tab exec-tab-btn" id="mt-tab-btn-schedule" data-mt-tab="schedule" aria-selected="false">
+              <span>Schedule Maintenance</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="mt-panel act" id="mt-panel-overview" role="tabpanel" aria-labelledby="mt-tab-btn-overview">
+          <div id="mt-overview-hero-slot">
+            <div class="mt-hero-on" id="mt-hero-on" style="display:none;">
+              <div class="mt-hero-on-left">
+                <div class="mt-hero-status-line">
+                  <span class="mt-dot mt-pulse" id="mt-hero-on-dot" style="width:9px;height:9px;margin:0;background:var(--mt-am);"></span>
+                  <span class="mt-lb" id="mt-hero-on-lb" style="color:var(--mt-am);">Maintenance active</span>
+                </div>
+                <div class="mt-hero-cd mt-mono" id="mt-hero-cd">00:00:00</div>
+                <div id="mt-hero-cd-sub" style="font-size:13px;color:#c9decb;margin-top:6px;">remaining</div>
+                <div class="mt-hero-bar">
+                  <div class="mt-hero-bar-fill" id="mt-hero-bar-fill"></div>
+                </div>
+                <div class="mt-hero-meta">
+                  <span id="mt-hero-started">Started —</span>
+                  <span id="mt-hero-pct">0% elapsed</span>
+                  <span id="mt-hero-ends">Ends —</span>
+                </div>
+              </div>
+              <div class="mt-hero-on-right">
+                <div class="mt-lb" style="color:#b7cbb9;">Need more time?</div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;" id="mt-hero-ext-row">
+                  <button type="button" class="mt-btn xs mt-ext-btn" data-ext-hours="1">+1 hour</button>
+                  <button type="button" class="mt-btn xs mt-ext-btn" data-ext-hours="2">+2 hours</button>
+                  <button type="button" class="mt-btn xs mt-ext-btn" data-ext-hours="4">+4 hours</button>
+                  <button type="button" class="mt-btn xs mt-ext-btn" data-ext-hours="24">+1 day</button>
+                </div>
+                <button type="button" class="mt-btn mt-disable-btn" id="mt-disable-btn">
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+                  <span>Disable maintenance, bring system online</span>
+                </button>
+                <div id="mt-hero-blocked-note" style="font-size:12.5px;color:#c9decb;">Blocked users cannot sign in right now.</div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-overview-top">
+            <div class="mt-card" id="mt-gate-card" style="padding-bottom:18px;">
+              <div class="mt-ch">
+                <div class="mt-ch-ic gr" id="mt-gate-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                </div>
+                <div>
+                  <h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span>Sign-in gate</span>
+                    <span class="mt-tag" id="mt-gate-badge" style="background:var(--mt-bg);color:var(--mt-mut);">Current Status</span>
+                  </h2>
+                  <p id="mt-gate-sub">4 of 4 roles can sign in</p>
+                </div>
+              </div>
+
+              <div id="mt-gate-banner" style="margin:14px 24px 0;padding:10px 14px;border-radius:12px;background:var(--mt-gLt);border:1px solid var(--mt-pill);color:var(--mt-gK);font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:8px;">
+                <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <span id="mt-gate-banner-txt">Everyone can sign in right now.</span>
+              </div>
+
+              <div id="mt-gate-rows" style="padding:10px 24px 0;"></div>
+            </div>
+
+            <div class="mt-card" id="mt-activity-card" style="padding-bottom:20px;">
+              <div class="mt-ch">
+                <div class="mt-ch-ic nt" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                </div>
+                <div>
+                  <h2>Activity log</h2>
+                  <p>Every save, start, extend and cancel</p>
+                </div>
+                <button type="button" class="mt-btn xs lt icon-only" id="mt-act-refresh-btn" style="margin-left:auto;" aria-label="Refresh activity log">
+                  <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
+              </div>
+              <div id="maint-log-list" class="mt-sec" style="max-height:300px;overflow-y:auto;">
+                <div style="text-align:center;padding:24px;color:var(--mt-mut);font-size:13px;">Loading activity log…</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-card" id="mt-server-logs-card" style="margin-top:20px;padding-bottom:20px;">
+            <div class="mt-ch">
+              <div class="mt-ch-ic nt" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              </div>
+              <div>
+                <h2>Server logs</h2>
+                <p>Live Node.js console output</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;margin-left:auto;">
+                <button type="button" class="mt-btn xs lt icon-only" id="mt-srv-refresh-btn" aria-label="Refresh server logs">
+                  <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
+                <button type="button" class="mt-btn xs lt" id="mt-srv-poll-btn">
+                  <span class="mt-dot" id="mt-srv-poll-dot" style="width:7px;height:7px;margin:0;background:#9ca3af;"></span>
+                  <span>Auto · 3 s</span>
+                </button>
+              </div>
+            </div>
+            <div style="padding:12px 24px 0;display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mt-mut);">
+              <span>Uptime <b id="srv-uptime" style="color:var(--mt-ink);">—</b></span>
+              <span>Mem <b id="srv-mem" style="color:var(--mt-ink);">—</b></span>
+              <span>Node <b id="srv-node" style="color:var(--mt-ink);">—</b></span>
+              <span>Env <b id="srv-env" style="color:var(--mt-ink);">—</b></span>
+            </div>
+            <div style="padding:10px 24px 0;">
+              <div class="mt-term mt-mono" id="srv-log-terminal">
+                <div class="mt-term-line"><span class="mt-term-ts">[info]</span> Click Refresh to load server logs…</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-panel" id="mt-panel-start" role="tabpanel" aria-labelledby="mt-tab-btn-start">
+          <div id="mt-start-hero-slot">
+            <div class="mt-hero-off" id="mt-hero-off">
+              <div class="mt-hero-off-ic" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+              </div>
+              <div class="mt-hero-off-main">
+                <div class="mt-hero-status-line">
+                  <span class="mt-dot" style="width:8px;height:8px;margin:0;background:var(--mt-g2);"></span>
+                  <span class="mt-lb" style="color:var(--mt-gK);">System online</span>
+                </div>
+                <div class="mt-hero-off-title" id="mt-hero-off-title">Everyone can sign in</div>
+                <div class="mt-hero-checks">
+                  <span class="mt-hero-chk" id="mt-chk-roles">
+                    <span class="chk-dot" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></span>
+                    <span id="mt-chk-roles-txt">Roles picked: None</span>
+                  </span>
+                  <span class="mt-hero-chk" id="mt-chk-end">
+                    <span class="chk-dot" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></span>
+                    <span id="mt-chk-end-txt">End time not set</span>
+                  </span>
+                  <span class="mt-hero-chk" id="mt-chk-msg">
+                    <span class="chk-dot" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></span>
+                    <span id="mt-chk-msg-txt">Message written</span>
+                  </span>
+                </div>
+              </div>
+              <div class="mt-hero-off-cta">
+                <button type="button" class="mt-btn ink" id="mt-start-btn" disabled>
+                  <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                  <span>Start maintenance</span>
+                </button>
+                <div class="mt-hero-cta-note">Takes effect for everyone immediately</div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-main-grid">
+            <div class="mt-col-left">
+              <div class="mt-card" id="mt-setup-card">
+                <div class="mt-ch" style="flex-wrap:wrap;">
+                  <div class="mt-ch-ic am" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                  </div>
+                  <div>
+                    <h2>Window setup</h2>
+                    <p>Who gets blocked, when it ends, and what users see</p>
+                  </div>
+                </div>
+
+                <div class="mt-sec">
+                  <div class="mt-lb">Who to block during maintenance</div>
+                  <div class="mt-roles-grid">
+                    <button type="button" class="mt-role ok" data-role="teacher" id="mt-role-teacher" aria-pressed="false">
+                      <b>
+                        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+                        <span>Teachers</span>
+                      </b>
+                      <small id="mt-role-sub-teacher">Allowed to sign in</small>
+                      <span class="mt-sw" aria-hidden="true"></span>
+                    </button>
+                    <button type="button" class="mt-role ok" data-role="student" id="mt-role-student" aria-pressed="false">
+                      <b>
+                        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                        <span>Students</span>
+                      </b>
+                      <small id="mt-role-sub-student">Allowed to sign in</small>
+                      <span class="mt-sw" aria-hidden="true"></span>
+                    </button>
+                    <div class="mt-tw">
+                      <button type="button" class="mt-role ok" data-role="admin" id="mt-role-admin" aria-pressed="false">
+                        <b>
+                          <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>
+                          <span>Admins</span>
+                          <span style="font-size:11px;font-weight:500;color:var(--mt-mut);">(Sub, Super)</span>
+                        </b>
+                        <small id="mt-role-sub-admin">Allowed to sign in</small>
+                        <span class="mt-sw" aria-hidden="true"></span>
+                      </button>
+                      <div class="mt-tip">Sudo Admin is always excluded. It can always sign in, whatever you choose here.</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mt-sep"></div>
+
+                <div class="mt-sec">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                    <span class="mt-lb">Ends <span style="color:var(--mt-rd);font-weight:600;text-transform:none;letter-spacing:0;margin-left:4px;">· required</span></span>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;" id="mt-end-presets">
+                      <button type="button" class="mt-chip" data-end-hours="1">+1 hr</button>
+                      <button type="button" class="mt-chip" data-end-hours="2">+2 hrs</button>
+                      <button type="button" class="mt-chip" data-end-hours="4">+4 hrs</button>
+                      <button type="button" class="mt-chip" data-end-hours="6">+6 hrs</button>
+                      <button type="button" class="mt-chip" data-end-hours="12">+12 hrs</button>
+                      <button type="button" class="mt-chip" data-end-hours="24">+1 day</button>
+                    </div>
+                  </div>
+                  <div class="mt-fld-row">
+                    <div class="mt-fld" id="mt-end-date-fld" style="flex:1;">
+                      <input type="date" class="mt-fld-input" id="mt-end-date" aria-label="Maintenance end date">
+                    </div>
+                    <div class="mt-fld" id="mt-end-time-fld" style="width:185px;">
+                      <input type="time" class="mt-fld-input" id="mt-end-time" aria-label="Maintenance end time">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mt-sep"></div>
+
+                <div class="mt-sec" style="padding-bottom:22px;">
+                  <div class="mt-msg-grid">
+                    <div>
+                      <label class="mt-lb" for="mt-msg-input">Message · shown to blocked users</label>
+                      <textarea class="mt-textarea" id="mt-msg-input" rows="4" placeholder="System is under scheduled maintenance. Please try again later."></textarea>
+                    </div>
+                    <div>
+                      <div style="display:flex;align-items:center;justify-content:space-between;">
+                        <span class="mt-lb">What they see</span>
+                        <a href="/maintenance" target="_blank" rel="noopener noreferrer" style="font-size:12px;font-weight:600;color:var(--mt-gK);text-decoration:none;">Preview page ↗</a>
+                      </div>
+                      <div class="mt-preview-box">
+                        <span class="mt-tag" style="background:var(--mt-amBg);color:var(--mt-amD);">Maintenance</span>
+                        <div style="font-size:12.5px;font-weight:700;color:var(--mt-ink);">System Maintenance</div>
+                        <div class="mt-preview-msg" id="mt-preview-msg">System is under scheduled maintenance. Please try again later.</div>
+                        <div class="mt-mono" id="mt-preview-back" style="font-size:11px;color:var(--mt-gK);font-weight:600;">Back around —</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;flex-wrap:wrap;">
+                    <span style="font-size:12px;color:var(--mt-mut);" id="mt-save-hint">Saved to MongoDB · takes effect for everyone immediately.</span>
+                    <button type="button" class="mt-btn pri" id="mt-save-btn">
+                      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                      <span>Save to database</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-col-right">
+              <div id="mt-start-diag-slot"></div>
+            </div>
+          </div>
+
+          <div id="mt-start-spec-slot" style="margin-top:20px;"></div>
+
+          <div id="mt-start-matrix-slot" style="margin-top:20px;"></div>
+        </div>
+
+        <div class="mt-panel" id="mt-panel-schedule" role="tabpanel" aria-labelledby="mt-tab-btn-schedule">
+          <div class="mt-grid-row">
+            <div class="mt-card" id="mt-schedule-card">
+              <div class="mt-ch">
+                <div class="mt-ch-ic gr" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                </div>
+                <div>
+                  <h2 id="mt-sched-heading">Schedule maintenance</h2>
+                  <p id="mt-sched-subheading">Plan a window ahead. It runs in phases.</p>
+                </div>
+              </div>
+
+              <div class="mt-sec">
+                <div class="mt-lb">Starts</div>
+                <div class="mt-fld-row">
+                  <div class="mt-fld" id="mt-sched-date-fld" style="flex:1;">
+                    <input type="date" class="mt-fld-input" id="mt-sched-date" aria-label="Scheduled start date">
+                  </div>
+                  <div class="mt-fld" id="mt-sched-time-fld" style="width:185px;">
+                    <input type="time" class="mt-fld-input" id="mt-sched-time" aria-label="Scheduled start time">
+                  </div>
+                </div>
+
+                <div style="margin-top:16px;">
+                  <div class="mt-lb">Ends</div>
+                  <div class="mt-fld-row">
+                    <div class="mt-fld" id="mt-sched-end-date-fld" style="flex:1;">
+                      <input type="date" class="mt-fld-input" id="mt-sched-end-date" aria-label="Scheduled end date">
+                    </div>
+                    <div class="mt-fld" id="mt-sched-end-time-fld" style="width:185px;">
+                      <input type="time" class="mt-fld-input" id="mt-sched-end-time" aria-label="Scheduled end time">
+                    </div>
+                  </div>
+                  <div class="mt-mono" id="mt-sched-range-lbl" style="font-size:12px;color:var(--mt-mut);margin-top:10px;">—</div>
+                </div>
+
+                <div class="mt-sep" style="margin-left:0;margin-right:0;"></div>
+
+                <div style="margin-top:18px;">
+                  <div class="mt-lb">Phases</div>
+                  <div class="mt-phases-list">
+                    <div class="mt-ph-row">
+                      <div class="mt-ph-time mt-mono" id="mt-ph-time-1">—</div>
+                      <div class="mt-ph-rail"><span class="mt-ph-dot" style="background:#e5a00d;"></span></div>
+                      <div>
+                        <div class="mt-ph-hd" id="mt-ph-hd-1">Heads-up · 30 min before</div>
+                        <div class="mt-ph-pills" id="mt-sched-headsup-row">
+                          <button type="button" class="mt-chip" data-headsup="15">15 min</button>
+                          <button type="button" class="mt-chip on" data-headsup="30">30 min</button>
+                          <button type="button" class="mt-chip" data-headsup="60">60 min</button>
+                        </div>
+                        <p class="mt-ph-desc">Everyone gets an in-app notice and a banner. People signing in see it too. No email.</p>
+                        <span class="mt-tag" style="margin-top:8px;background:#e8f5ec;color:#166534;">In-app only</span>
+                      </div>
+                    </div>
+
+                    <div class="mt-ph-row">
+                      <div class="mt-ph-time mt-mono" id="mt-ph-time-2">—</div>
+                      <div class="mt-ph-rail"><span class="mt-ph-dot" style="background:#dc2626;"></span></div>
+                      <div>
+                        <div class="mt-ph-hd" id="mt-ph-hd-2">Freeze · 15 min before</div>
+                        <div class="mt-ph-pills" id="mt-sched-freeze-row">
+                          <button type="button" class="mt-chip" data-freeze="5">5 min</button>
+                          <button type="button" class="mt-chip" data-freeze="10">10 min</button>
+                          <button type="button" class="mt-chip on" data-freeze="15">15 min</button>
+                          <button type="button" class="mt-chip" data-freeze="30">30 min</button>
+                        </div>
+                        <div class="mt-ph-checks">
+                          <div class="mt-ph-chk">
+                            <span class="mt-ph-chk-box" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></span>
+                            <span><b>Take attendance paused</b> for teachers and student check-in.</span>
+                          </div>
+                          <div class="mt-ph-chk">
+                            <span class="mt-ph-chk-box" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></span>
+                            <span><b>Long actions paused</b> imports, exports, reports, backups, Autogen, archive.</span>
+                          </div>
+                          <div class="mt-ph-chk">
+                            <span class="mt-ph-chk-box" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></span>
+                            <span><b>Function actions paused</b> approvals, pushes and commits.</span>
+                          </div>
+                          <div class="mt-ph-chk">
+                            <span class="mt-ph-chk-box" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></span>
+                            <span><b>Teacher and student pages read-only</b> until the sign-out.</span>
+                          </div>
+                          <div class="mt-ph-chk">
+                            <span class="mt-ph-chk-box" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></span>
+                            <span><b>Sub Admin and Super Admin: all pages held</b> until maintenance ends.</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="mt-ph-row">
+                      <div class="mt-ph-time mt-mono" id="mt-ph-time-3">—</div>
+                      <div class="mt-ph-rail"><span class="mt-ph-dot" style="background:#8b5cf6;"></span></div>
+                      <div>
+                        <div class="mt-ph-hd" id="mt-ph-hd-3">Sign-out · 5 min before</div>
+                        <div class="mt-ph-pills" id="mt-sched-signout-row">
+                          <button type="button" class="mt-chip" data-signout="2">2 min</button>
+                          <button type="button" class="mt-chip on" data-signout="5">5 min</button>
+                          <button type="button" class="mt-chip" data-signout="10">10 min</button>
+                        </div>
+                        <p class="mt-ph-desc">Open attendance sessions and running jobs are saved automatically and stopped. Everyone is signed out, and nobody can sign in until it is over.</p>
+                      </div>
+                    </div>
+
+                    <div class="mt-ph-row">
+                      <div class="mt-ph-time mt-mono" id="mt-ph-time-4">—</div>
+                      <div class="mt-ph-rail"><span class="mt-ph-dot" style="background:#111827;"></span></div>
+                      <div>
+                        <div class="mt-ph-hd">Maintenance starts</div>
+                        <p class="mt-ph-desc">Blocked roles stay on the maintenance page. Special users and Sudo Admin stay in.</p>
+                      </div>
+                    </div>
+
+                    <div class="mt-ph-row">
+                      <div class="mt-ph-time mt-mono" id="mt-ph-time-5">—</div>
+                      <div class="mt-ph-rail"><span class="mt-ph-dot" style="background:#34a853;"></span></div>
+                      <div>
+                        <div class="mt-ph-hd">Back online</div>
+                        <p class="mt-ph-desc">Access returns on its own, including held admin access and paused actions.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mt-sep" style="margin-left:0;margin-right:0;"></div>
+
+                <div style="margin-top:18px;">
+                  <div class="mt-lb">Who to block during maintenance</div>
+                  <div class="mt-roles-grid">
+                    <button type="button" class="mt-role ok" data-sched-role="teacher" id="mt-sched-role-teacher" aria-pressed="false">
+                      <b>
+                        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+                        <span>Teachers</span>
+                      </b>
+                      <small id="mt-sched-role-sub-teacher">Allowed to sign in</small>
+                      <span class="mt-sw" aria-hidden="true"></span>
+                    </button>
+                    <button type="button" class="mt-role ok" data-sched-role="student" id="mt-sched-role-student" aria-pressed="false">
+                      <b>
+                        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                        <span>Students</span>
+                      </b>
+                      <small id="mt-sched-role-sub-student">Allowed to sign in</small>
+                      <span class="mt-sw" aria-hidden="true"></span>
+                    </button>
+                    <div class="mt-tw">
+                      <button type="button" class="mt-role ok" data-sched-role="admin" id="mt-sched-role-admin" aria-pressed="false">
+                        <b>
+                          <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>
+                          <span>Admins</span>
+                          <span style="font-size:11px;font-weight:500;color:var(--mt-mut);">(Sub, Super)</span>
+                        </b>
+                        <small id="mt-sched-role-sub-admin">Allowed to sign in</small>
+                        <span class="mt-sw" aria-hidden="true"></span>
+                      </button>
+                      <div class="mt-tip">Sudo Admin is always excluded. It can always sign in, whatever you choose here.</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div style="margin-top:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--mt-mut);">
+                  <span>Blocks:</span>
+                  <b id="mt-sched-roles-lbl" style="color:var(--mt-ink);">None selected</b>
+                  <span aria-hidden="true">·</span>
+                  <span>Sudo Admin &amp; special users excluded</span>
+                </div>
+
+                <div class="mt-avail-box free" id="mt-sched-avail-box">
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span id="mt-sched-avail-txt">Checking schedule availability…</span>
+                </div>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:10px;padding:18px 24px 22px;">
+                <button type="button" class="mt-btn sm lt" id="mt-sched-reset-btn">Reset</button>
+                <button type="button" class="mt-btn pri" id="mt-sched-submit-btn" style="flex:1;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                  <span id="mt-sched-submit-lbl">Schedule window</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="mt-col-right">
+              <div id="mt-sched-diag-slot">
+                <div class="mt-card" id="mt-diag-card">
+                  <div style="padding:20px 24px 22px;">
+                    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+                      <div>
+                        <div style="font-size:15px;font-weight:700;color:var(--mt-ink);" id="mt-diag-title">Safety test</div>
+                        <div style="font-size:12px;color:var(--mt-mut);margin-top:2px;" id="mt-diag-sub">Quick dry-run on live DB counts</div>
+                      </div>
+                      <span class="mt-tag" id="mt-diag-pill" style="background:var(--mt-bg);color:var(--mt-mut);">Set end time</span>
+                    </div>
+
+                    <div id="mt-diag-body" style="margin-top:10px;">
+                      <div style="font-size:12.5px;color:var(--mt-mut);padding:12px 0;">Set an end date and time in Window setup to run the safety test.</div>
+                    </div>
+
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;padding-top:12px;border-top:1px solid var(--mt-line);gap:10px;">
+                      <span id="mt-diag-meta" style="font-size:12px;color:var(--mt-mut);">Set Ends date &amp; time in Window setup</span>
+                      <button type="button" class="mt-btn xs lt" id="mt-diag-rerun-btn" disabled>
+                        <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                        <span id="mt-diag-rerun-lbl">Run again</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="mt-sched-spec-slot">
+                <div class="mt-card" id="mt-special-card" style="padding-bottom:22px;">
+                  <div class="mt-ch">
+                    <div class="mt-ch-ic am" aria-hidden="true">
+                      <svg width="18" height="18" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                    </div>
+                    <div>
+                      <h2>Special access</h2>
+                      <p>Never restricted, even during the freeze</p>
+                    </div>
+                    <span class="mt-tag" id="mt-spec-count" style="margin-left:auto;background:#e8f5ec;color:#166534;">0 of 5</span>
+                  </div>
+
+                  <div class="mt-spec-body">
+                    <div class="mt-spec-col-list">
+                      <div class="mt-spec-bars" id="mt-spec-bars" aria-hidden="true">
+                        <span class="mt-spec-seg"></span>
+                        <span class="mt-spec-seg"></span>
+                        <span class="mt-spec-seg"></span>
+                        <span class="mt-spec-seg"></span>
+                        <span class="mt-spec-seg"></span>
+                      </div>
+
+                      <div class="mt-spec-list" id="mt-spec-list">
+                        <div class="mt-spec-row">
+                          <span class="mt-spec-av" style="background:#ede9fe;color:#5b21b6;">S</span>
+                          <div style="flex:1;min-width:0;">
+                            <div style="font-size:13.5px;font-weight:600;color:var(--mt-ink);">Sudo Admin</div>
+                            <div style="font-size:12px;color:var(--mt-mut);">Always allowed, not counted</div>
+                          </div>
+                          <span style="color:var(--mt-mut);" title="Locked exemption" aria-label="Always allowed">
+                            <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="mt-spec-col-add">
+                      <div class="mt-sec">
+                        <label class="mt-lb" for="mt-spec-search">Add a person</label>
+                        <div class="mt-spec-search-wrap">
+                          <input type="text" class="mt-spec-search" id="mt-spec-search" placeholder="Search name or staff ID" autocomplete="off">
+                          <span class="mt-spec-search-ic" aria-hidden="true">
+                            <svg width="15" height="15" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                          </span>
+                        </div>
+                        <div class="mt-spec-results" id="mt-spec-results" style="display:none;"></div>
+                        <p style="margin:10px 0 0;font-size:11.5px;color:var(--mt-mut);line-height:1.45;">
+                          Up to 5 people. At 5, remove someone to add another. Works for Start now and for scheduled windows.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="mt-sched-matrix-slot" style="margin-top:20px;">
+            <div class="mt-card" id="mt-matrix-card">
+              <div class="mt-ch" style="justify-content:space-between;flex-wrap:wrap;">
+                <div>
+                  <h2>Who is affected, and when</h2>
+                </div>
+                <span id="mt-matrix-context" style="font-size:12.5px;color:var(--mt-mut);">for a window starting at —</span>
+              </div>
+              <div class="mt-matrix-wrap">
+                <table class="mt-matrix">
+                  <thead>
+                    <tr>
+                      <th></th>
+                      <th id="mt-mx-h1">HEADS-UP</th>
+                      <th id="mt-mx-h2">FREEZE</th>
+                      <th id="mt-mx-h3">SIGN-OUT</th>
+                      <th id="mt-mx-h4">MAINTENANCE</th>
+                      <th id="mt-mx-h5">AFTER</th>
+                    </tr>
+                  </thead>
+                  <tbody id="mt-mx-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-card" id="mt-sched-slots-card" style="margin-top:20px;padding-bottom:22px;">
+            <div class="mt-ch" style="flex-wrap:wrap;">
+              <div class="mt-ch-ic gr" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              </div>
+              <div>
+                <h2>Schedule slots</h2>
+                <p>Scheduled maintenance, timetable go-lives, and normal class hours. Click a free slot to fill the form above.</p>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap;">
+                <div style="display:inline-flex;align-items:center;gap:4px;border:1px solid var(--mt-line);border-radius:999px;padding:2px 4px;background:#fff;">
+                  <button type="button" class="mt-btn xs icon-only" id="mt-week-prev" aria-label="Previous week">
+                    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+                  </button>
+                  <span id="mt-week-label" style="font-size:12.5px;font-weight:600;padding:0 8px;min-width:110px;text-align:center;">—</span>
+                  <button type="button" class="mt-btn xs icon-only" id="mt-week-next" aria-label="Next week">
+                    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+                  </button>
+                </div>
+                <div class="mt-vt" id="mt-slot-vt" role="group" aria-label="Schedule slots view">
+                  <i class="mt-vind" aria-hidden="true"></i>
+                  <button type="button" class="act" id="mt-view-week" data-slot-view="week" aria-pressed="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                    <span>Week</span>
+                  </button>
+                  <button type="button" id="mt-view-list" data-slot-view="list" aria-pressed="false">
+                    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                    <span>List</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-slots-body">
+              <div id="mt-slots-main" style="min-width:0;">
+                <div style="padding:24px 0;color:var(--mt-mut);font-size:13px;">Loading weekly schedule…</div>
+              </div>
+              <div class="mt-upcoming-col">
+                <div class="mt-lb">Upcoming</div>
+                <div id="mt-upcoming-list" style="margin-top:8px;">
+                  <div style="padding:14px 0;color:var(--mt-mut);font-size:12.5px;">Loading upcoming windows…</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     
@@ -1434,18 +2026,16 @@
       </div>
 
       
-      <div id="bc-active-banner"
-        style="display:none;background:#f0fdf4;border:1.5px solid #bbf7d0;border-radius:14px;padding:16px 20px;margin-bottom:20px;align-items:center;justify-content:space-between;">
+      <div id="bc-active-banner" class="muster-bc-banner"
+        style="display:none;border-radius:14px;padding:16px 20px;margin-bottom:20px;">
         <div style="display:flex;align-items:center;gap:12px;">
           <span style="font-size:24px;" id="bc-active-icon"><re-icon icon="bullhorn"></re-icon></span>
           <div>
-            <div style="font-weight:700;font-size:13.5px;color:#15803d;" id="bc-active-title">Live Broadcast Active
-            </div>
-            <div style="font-size:12px;color:#166534;margin-top:2px;" id="bc-active-text">—</div>
+            <div style="font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;" id="bc-active-title">Live Broadcast Active</div>
+            <div style="font-size:12px;margin-top:2px;" id="bc-active-text">—</div>
           </div>
         </div>
-        <button class="btn btn-sm btn-out" style="border-color:#bbf7d0;color:#15803d;background:#fff;"
-          onclick="clearActiveBroadcast()">Clear</button>
+        <button class="btn btn-sm btn-out" onclick="clearActiveBroadcast()">Clear / Retract</button>
       </div>
 
       <div style="display:grid;grid-template-columns:1.2fr 0.8fr;gap:20px;margin-bottom:24px;">
@@ -1478,6 +2068,24 @@
                 <span><re-icon icon="graduation-cap"></re-icon> Students</span>
               </label>
               <label
+                style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;background:var(--gLt);padding:8px 14px;border-radius:10px;border:1px solid var(--br);">
+                <input type="checkbox" id="bc-role-hod" value="hod"
+                  style="accent-color:var(--gD);width:16px;height:16px;">
+                <span>HODs</span>
+              </label>
+              <label
+                style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;background:var(--gLt);padding:8px 14px;border-radius:10px;border:1px solid var(--br);">
+                <input type="checkbox" id="bc-role-principal" value="principal"
+                  style="accent-color:var(--gD);width:16px;height:16px;">
+                <span>Principal</span>
+              </label>
+              <label
+                style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;background:var(--gLt);padding:8px 14px;border-radius:10px;border:1px solid var(--br);">
+                <input type="checkbox" id="bc-role-admin" value="admin"
+                  style="accent-color:var(--gD);width:16px;height:16px;">
+                <span>Admins</span>
+              </label>
+              <label
                 style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;background:#fef2f2;padding:8px 14px;border-radius:10px;border:1px solid #fecaca;">
                 <input type="checkbox" id="bc-role-all" onchange="toggleForceAllRoles(this)"
                   style="accent-color:#dc2626;width:16px;height:16px;">
@@ -1487,26 +2095,24 @@
           </div>
 
           
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:16px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px;">
             <div class="form-group">
               <label class="form-label" for="bc-category">BROADCAST TYPE</label>
-              <select class="form-input" id="bc-category">
-                <option value="announcement" selected>Announcement</option>
-                <option value="news">News</option>
-                <option value="notice">Notice</option>
-                <option value="update">Update / Release</option>
-                <option value="circular">Circular</option>
-                <option value="alert">Urgent Alert</option>
+              <select class="form-input" id="bc-category" onchange="syncControlBroadcastTypeUI()">
+                <option value="announcement" selected>Announcement (Normal · 7d)</option>
+                <option value="alert">Alert (IMP · 24h)</option>
+                <option value="circular">Circular (Normal · Permanent Archive)</option>
+                <option value="reminder">Reminder (IMP · Until Deadline)</option>
+                <option value="update">Update (NEW · 3d)</option>
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label" for="bc-level">BROADCAST LEVEL</label>
-              <select class="form-input" id="bc-level">
-                <option value="info">Info Announcement (Blue)</option>
-                <option value="warning">Warning / Deadline (Amber)</option>
-                <option value="urgent">Urgent / Emergency (Red)</option>
-                <option value="success">Achievement / Success (Green)</option>
-                <option value="message">Push to User Notification Inbox</option>
+              <label class="form-label" for="bc-status">STATUS BADGE</label>
+              <select class="form-input" id="bc-status">
+                <option value="">Auto by Type</option>
+                <option value="imp">IMP (Important)</option>
+                <option value="normal">NORMAL</option>
+                <option value="new">NEW</option>
               </select>
             </div>
             <div class="form-group">
@@ -1521,7 +2127,45 @@
             </div>
           </div>
 
-          
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;">
+            <div class="form-group">
+              <label class="form-label" for="bc-level">URGENCY / VISUAL LEVEL</label>
+              <select class="form-input" id="bc-level">
+                <option value="info">Standard / Policy</option>
+                <option value="warning">Time-Sensitive Warning</option>
+                <option value="urgent">High Urgency Alert</option>
+                <option value="success">Positive Update</option>
+                <option value="message">Inbox Delivery Emphasis</option>
+              </select>
+            </div>
+            <div class="form-group" id="bc-ends-at-wrap" style="display:none;">
+              <label class="form-label" for="bc-ends-at">REMINDER ENDS AT (OPTIONAL)</label>
+              <input type="datetime-local" class="form-input" id="bc-ends-at">
+            </div>
+          </div>
+
+          <div id="bc-emergency-wrap" style="display:none;background:#fef2f2;border:1px solid #f87171;border-radius:10px;padding:10px 14px;margin-bottom:14px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#7f1d1d;font-weight:700;cursor:pointer;">
+              <input type="checkbox" id="bc-emergency" style="accent-color:#dc2626;width:16px;height:16px;">
+              <span><re-icon icon="siren"></re-icon> Emergency Campus Alert (P3 · Principal / Sudo Only · Mandatory Blocking Modal + Sticky Banner + All Boards until manually retracted)</span>
+            </label>
+          </div>
+
+          <div class="form-group" style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:14px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--tmu);cursor:pointer;">
+              <input type="checkbox" id="bc-show-banner" checked style="accent-color:var(--gD);width:15px;height:15px;">
+              <span>Portal Top Banner</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--tmu);cursor:pointer;">
+              <input type="checkbox" id="bc-send-inbox" checked style="accent-color:var(--gD);width:15px;height:15px;">
+              <span>Send to User Inbox</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--tmu);cursor:pointer;">
+              <input type="checkbox" id="bc-send-boards" checked style="accent-color:var(--gD);width:15px;height:15px;">
+              <span>Push to Smart Boards (Alert / Emergency / Announcement)</span>
+            </label>
+          </div>
+
           <div class="form-group" style="margin-bottom:18px;">
             <label class="form-label">ANNOUNCEMENT MESSAGE <span style="color:#dc2626;">*</span></label>
             <textarea class="form-input" id="bc-msg" rows="4" style="resize:vertical;"
@@ -1707,29 +2351,42 @@
 
   
   <div class="modal-overlay no-backdrop-close no-escape-close" id="maint-expiry-modal" style="z-index:10000;">
-    <div class="modal-box" style="max-width:480px;padding:32px 28px;">
-      <div style="font-size:48px;margin-bottom:12px;"><re-icon icon="timer"></re-icon></div>
-      <div class="modal-title" style="font-size:20px;margin-bottom:8px;">Maintenance Window Ended</div>
-      <div class="modal-body" style="margin-bottom:20px;">
-        The scheduled end time has been reached. What would you like to do?
-        <div id="expiry-maint-summary"
-          style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 14px;margin-top:12px;font-size:12px;color:#374151;text-align:left;white-space:pre-line;line-height:1.6;">
+    <div class="mt-exp-box">
+      <div class="mt-exp-ic" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+      </div>
+      <h2 class="mt-exp-title">Maintenance window ended</h2>
+      <p class="mt-exp-sub">The scheduled end time was reached. Extend the window or bring the system back online.</p>
+      <div class="mt-exp-summary">
+        <div class="mt-exp-sum-cell">
+          <div class="mt-exp-sum-lbl">Blocked</div>
+          <div class="mt-exp-sum-val" id="exp-sum-roles">—</div>
+        </div>
+        <div class="mt-exp-sum-cell">
+          <div class="mt-exp-sum-lbl">Started</div>
+          <div class="mt-exp-sum-val" id="exp-sum-started">—</div>
+        </div>
+        <div class="mt-exp-sum-cell">
+          <div class="mt-exp-sum-lbl">Ran for</div>
+          <div class="mt-exp-sum-val" id="exp-sum-ran">—</div>
         </div>
       </div>
-      
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
-        <button class="btn btn-warn" onclick="extendMaintenance(1)" style="justify-content:center;font-size:12px;"><re-icon icon="timer" size="14"></re-icon> Extend +1 Hour</button>
-        <button class="btn btn-warn" onclick="extendMaintenance(2)" style="justify-content:center;font-size:12px;"><re-icon icon="timer" size="14"></re-icon> Extend +2 Hours</button>
-        <button class="btn btn-warn" onclick="extendMaintenance(4)" style="justify-content:center;font-size:12px;"><re-icon icon="timer" size="14"></re-icon> Extend +4 Hours</button>
-        <button class="btn btn-warn" onclick="extendMaintenance(24)" style="justify-content:center;font-size:12px;"><re-icon icon="timer" size="14"></re-icon> Extend +1 Day</button>
+      <div class="mt-lb" style="text-align:center;">Keep it going</div>
+      <div class="mt-exp-ext-grid">
+        <button type="button" class="mt-exp-ext-card" data-exp-hours="1"><b>+1 hour</b><span id="exp-until-1">until —</span></button>
+        <button type="button" class="mt-exp-ext-card" data-exp-hours="2"><b>+2 hours</b><span id="exp-until-2">until —</span></button>
+        <button type="button" class="mt-exp-ext-card" data-exp-hours="4"><b>+4 hours</b><span id="exp-until-4">until —</span></button>
+        <button type="button" class="mt-exp-ext-card" data-exp-hours="24"><b>+1 day</b><span id="exp-until-24">until —</span></button>
       </div>
-      <div style="border-top:1px solid #e2e8f0;margin:10px 0 14px;"></div>
-      <button class="btn btn-pri" onclick="disableMaintenanceFromExpiry()"
-        style="width:100%;justify-content:center;font-size:13px;margin-bottom:8px;"><re-icon icon="check-circle" size="14"></re-icon> Disable Maintenance — System Back
-        Online</button>
-      <button class="btn btn-out" onclick="dismissExpiryDialog()"
-        style="width:100%;justify-content:center;font-size:12px;color:var(--tmu);"><re-icon icon="bell-off" size="14"></re-icon> Dismiss (keep maintenance
-        active)</button>
+      <div class="mt-exp-actions">
+        <button type="button" class="mt-btn pri" id="exp-disable-btn" style="height:46px;font-size:13.5px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+          <span>Disable maintenance, bring system online</span>
+        </button>
+        <button type="button" class="mt-btn lt" id="exp-dismiss-btn" style="height:44px;font-size:13px;">
+          Dismiss, keep maintenance active
+        </button>
+      </div>
     </div>
   </div>
 
@@ -1911,11 +2568,14 @@
   <script src="/js/core/toast.js"></script>
   <script src="/js/core/modal.js"></script>
   <script src="/js/core/popup.js"></script>
+  <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
   <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
   <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
   <script src="/js/core/searchableDropdown.js"></script>
 
   <script src="/js/shared/broadcast.shared.js"></script>
+  <script src="/js/shared/keyLabels.shared.js"></script>
   <script src="/js/pages/pages.routes.js"></script>
+  <script src="/js/pages/control.maintenance.js"></script>
   <script src="/js/pages/control.page.js?v=3.0.0-sb1"></script>
   <script src="/js/pages/control.archive.js"></script>

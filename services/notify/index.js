@@ -149,6 +149,14 @@ async function list(mine, query) {
   const page = query.page || 1;
   const limit = query.limit || 50;
   const filter = filterFor(mine, query);
+  if (query.noticeType) {
+    const matchingEvents = await M.NotificationEvent.find({ type: String(query.noticeType) }).select('_id').lean();
+    const ids = matchingEvents.map(e => e._id);
+    if (!ids.length) {
+      return { data: [], meta: { page, limit, total: 0, pages: 0 } };
+    }
+    filter.eventId = { $in: ids };
+  }
   const [rows, total] = await Promise.all([
     M.Inbox.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     M.Inbox.countDocuments(filter)

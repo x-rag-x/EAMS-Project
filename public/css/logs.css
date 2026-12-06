@@ -57,19 +57,7 @@ body {
   overflow-x: hidden;
 }
 
-::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--gLr);
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
+/* Scrollbar rules inherited from base.css */
 
 /* ── APP SHELL ── */
 #app-shell {

@@ -260,6 +260,17 @@ const publicSettingsLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+const settingsVersionLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // minute
+  max: 600, // high ceiling for campus NAT IPs polling version changes
+  skip: shouldSkipInDevOrPayloadTest,
+  keyGenerator: (req) => req.user?.trackId || req.user?._id?.toString() || req.ip,
+  validate: { keyGeneratorIpFallback: false },
+  message: { error: 'Too many version poll requests. Please try again shortly.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // Leave, OD, Files, Participation, and Trust Rate Limiters (Audit S15)
 const leaveApplyLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // minutes
@@ -513,6 +524,7 @@ module.exports = {
   deviceVerifyLimiter,
   deviceReplacementLimiter,
   publicSettingsLimiter,
+  settingsVersionLimiter,
   leaveApplyLimiter,
   odCreateLimiter,
   odEventCreateLimiter,

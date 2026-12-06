@@ -128,12 +128,40 @@ function switchMainTab(tab) {
   if (tab === 'maintenance') {
     renderMaintenanceTable();
   } else if (tab === 'boards') {
+    applyRoomsSettingsLock(window._pubSettings);
     renderBoardsTable();
   } else if (tab === 'audit') {
     renderAuditLogsTable();
   } else {
     renderCurrentExplorerLevel();
   }
+}
+
+function applyRoomsSettingsLock(pub) {
+  if (!pub || !pub.models || !window.MusterFeatureLock) return;
+  var boardsOff = pub.models.modelSmartBoards === false;
+  var boardsBtn = document.getElementById('tab-btn-boards');
+  var boardsView = document.getElementById('tab-view-boards');
+  window.MusterFeatureLock.setTabLocked(boardsBtn, boardsOff, 'Smart Boards module switched off in Settings (models.modelSmartBoards)');
+  if (boardsView) {
+    if (boardsOff) {
+      window.MusterFeatureLock.renderDisabledBanner(boardsView, {
+        bannerId: 'rooms-boards-lock',
+        title: 'Smart Boards Module is Locked',
+        message: 'Smart Board pairing, telemetry, and remote screen control are turned off in System Settings:',
+        disabledSettings: [{ key: 'models.modelSmartBoards', label: 'Smart Boards (models.modelSmartBoards)' }]
+      });
+    } else {
+      window.MusterFeatureLock.clearDisabledBanner(boardsView, 'rooms-boards-lock');
+    }
+    window.MusterFeatureLock.lockFormControls(boardsView, boardsOff);
+  }
+}
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('muster:settings-updated', function (e) {
+    if (e && e.detail && e.detail.pub) applyRoomsSettingsLock(e.detail.pub);
+  });
 }
 
 // ── Data Initialization ──

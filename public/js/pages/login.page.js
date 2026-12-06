@@ -549,50 +549,100 @@ function hideMsgToast() {
       if (!d) return;
 
       // Maintenance Check
-      if (d.maintenance && d.maintenance.active) {
+      var mPhase = d.maintenancePhase || null;
+      if (mPhase && (mPhase.phase === 'closing' || mPhase.phase === 'active' || mPhase.phase === 'running-late')) {
+        try {
+          var existingTok = sessionStorage.getItem('eams_token');
+          var existingUser = JSON.parse(sessionStorage.getItem('eams_user') || 'null');
+          var existingAccess = JSON.parse(sessionStorage.getItem('eams_access') || 'null');
+          if (existingTok && existingUser) {
+            var isEx = Boolean(
+              existingUser.isSudoAdmin || existingUser.role === 'sudo' ||
+              (existingAccess && existingAccess.flags && (existingAccess.flags.isSudo || existingAccess.flags.isSpecialMaintenance))
+            );
+            if (!isEx) {
+              doRedirect('/maintenance');
+              return;
+            }
+          }
+        } catch (_) {}
+      }
+
+      // Active Broadcast Banner (public login shows ONLY emergency, circular, announcement, or maintenance)
+      var bcast = d.broadcast;
+      var bItems = (bcast && Array.isArray(bcast.items)) ? bcast.items : [];
+      var chosenLogin = bItems.find(function (it) {
+        if (!it || !it.message) return false;
+        var isEmg = Boolean(it.emergency && it.category === 'alert');
+        return isEmg || it.category === 'circular' || it.category === 'announcement' || it.source === 'timetable_maintenance' || it.source === 'system_maintenance';
+      });
+      if (d.maintenance && d.maintenance.active && (!chosenLogin || chosenLogin.source !== 'system_maintenance')) {
         var notice = document.getElementById('maint-notice');
         if (notice) notice.style.display = 'block';
       }
-
-      // Active Broadcast Banner
-      if (d.broadcast && d.broadcast.systemBannerActive && d.broadcast.systemBannerMessage) {
+      if (!chosenLogin && bcast && bcast.systemBannerActive && bcast.systemBannerMessage) {
+        var bTargets = Array.isArray(bcast.targetRoles) && bcast.targetRoles.length ? bcast.targetRoles : ['all'];
+        var fbCat = String(bcast.systemBannerCategory || 'announcement').toLowerCase();
+        var fbEmg = Boolean(bcast.systemBannerEmergency && fbCat === 'alert');
+        if ((fbEmg || fbCat === 'circular' || fbCat === 'announcement') && (bcast.isForcedAll || bTargets.includes('all') || bTargets.includes('student') || bTargets.includes('teacher'))) {
+          chosenLogin = {
+            category: fbCat,
+            emergency: fbEmg,
+            statusTier: bcast.systemBannerStatus || '',
+            level: bcast.systemBannerLevel || 'info',
+            message: bcast.systemBannerMessage
+          };
+        }
+      }
+      if (chosenLogin) {
         var bMeta = (typeof MusterBroadcast !== 'undefined')
-          ? MusterBroadcast.getMeta(d.broadcast.systemBannerCategory, d.broadcast.systemBannerLevel)
-          : { key: 'announcement', label: 'Announcement', badge: 'ANNOUNCEMENT', icon: 'bullhorn' };
-        var bTheme = (typeof MusterBroadcast !== 'undefined')
-          ? MusterBroadcast.getBannerTheme(d.broadcast.systemBannerLevel, bMeta.key)
-          : { bg: '#fef3c7', border: '#fde68a', text: '#92400e', pillBg: '#b45309', pillText: '#ffffff' };
+          ? MusterBroadcast.getMeta(chosenLogin.category, chosenLogin.level, chosenLogin.emergency)
+          : { key: chosenLogin.category || 'announcement', badge: 'ANNOUNCEMENT', icon: 'bullhorn', defaultStatus: 'normal' };
+        var effStatus = chosenLogin.statusTier || bMeta.defaultStatus || 'normal';
 
         var bannerBox = document.getElementById('login-broadcast-banner');
         if (!bannerBox) {
           bannerBox = document.createElement('div');
           bannerBox.id = 'login-broadcast-banner';
-          bannerBox.setAttribute('role', 'status');
-          bannerBox.setAttribute('aria-live', 'polite');
+          bannerBox.className = 'muster-bc-banner';
           var formBox = document.querySelector('.lc') || document.body;
           if (formBox && formBox.firstChild) {
             formBox.insertBefore(bannerBox, formBox.firstChild);
           }
         }
-        bannerBox.style.cssText = 'background:' + bTheme.bg + ';border:1px solid ' + bTheme.border + ';border-radius:10px;padding:10px 14px;font-size:12px;color:' + bTheme.text + ';margin-bottom:14px;display:flex;align-items:center;gap:8px;font-weight:500;flex-wrap:wrap;';
+        bannerBox.className = 'muster-bc-banner';
+        bannerBox.setAttribute('role', chosenLogin.emergency ? 'alert' : 'status');
+        bannerBox.setAttribute('aria-live', 'polite');
+        bannerBox.dataset.bcType = bMeta.key || 'announcement';
+        bannerBox.dataset.bcEmergency = chosenLogin.emergency ? 'true' : 'false';
+        bannerBox.dataset.bcStatus = effStatus;
         while (bannerBox.firstChild) bannerBox.removeChild(bannerBox.firstChild);
 
         var iconWrap = document.createElement('span');
-        iconWrap.style.cssText = 'display:inline-flex;align-items:center;flex-shrink:0;';
+        iconWrap.className = 'mgb-icon';
         var reIco = document.createElement('re-icon');
-        reIco.setAttribute('icon', bMeta.icon);
+        reIco.setAttribute('icon', bMeta.icon || 'bullhorn');
+        reIco.setAttribute('size', '15');
         iconWrap.appendChild(reIco);
 
         var badgeEl = document.createElement('span');
-        badgeEl.textContent = bMeta.badge;
-        badgeEl.style.cssText = 'background:' + bTheme.pillBg + ';color:' + bTheme.pillText + ';font-size:10px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;padding:2px 7px;border-radius:6px;flex-shrink:0;line-height:1.4;';
+        badgeEl.className = 'muster-bc-pill';
+        badgeEl.textContent = bMeta.badge || 'ANNOUNCEMENT';
+
+        var stEl = document.createElement('span');
+        stEl.className = 'muster-bc-status';
+        stEl.dataset.bcStatus = effStatus;
+        stEl.textContent = effStatus.toUpperCase();
 
         var msgEl = document.createElement('span');
-        msgEl.textContent = d.broadcast.systemBannerMessage;
-        msgEl.style.cssText = 'min-width:0;word-break:break-word;line-height:1.45;';
+        msgEl.className = 'mgb-msg';
+        msgEl.textContent = chosenLogin.message;
 
         bannerBox.appendChild(iconWrap);
         bannerBox.appendChild(badgeEl);
+        if (chosenLogin.source !== 'system_maintenance') {
+          bannerBox.appendChild(stEl);
+        }
         bannerBox.appendChild(msgEl);
       }
 

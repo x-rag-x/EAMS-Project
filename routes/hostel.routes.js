@@ -17,6 +17,7 @@ const { verifyCampusGeofence } = require('../utils/geofence');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { todayIST, nowParts } = require('../utils/institutionTime');
 const { logAction } = require('../utils/logAction');
+const { getSettings } = require('../utils/settingsCache');
 
 const requireWarden = (req, res, next) =>
   (req.hostelScope.isWarden || req.hostelScope.isAdmin)
@@ -869,7 +870,8 @@ router.post('/rollcalls/:id/close', requireWarden, validate(S['POST /rollcalls/:
       status: 'Present',
     }).select('studentTrackId').lean();
 
-    const spotCheckCount = 5;
+    const hstSettings = await getSettings(['hostel']);
+    const spotCheckCount = Math.max(0, Number(hstSettings?.hostel?.selfCheckIn?.spotCheckCount ?? hstSettings?.hostel?.spotCheckCount ?? 5));
     // Unbiased Fisher-Yates shuffle using crypto.randomInt (Checklist B14)
     const shuffled = [...qrAttendees];
     for (let i = shuffled.length - 1; i > 0; i--) {
@@ -1025,15 +1027,17 @@ router.get('/rollcalls/:id/qr', requireWarden, validate(S['GET /rollcalls/:id/qr
       return res.status(400).json({ error: `Roll call is currently ${rollCall.status}. Please open it first.` });
     }
 
-    const token = generateQRToken(String(rollCall._id), rollCall.qrSecret, 15);
-    const expiresMs = 15000 - (Date.now() % 15000);
+    const hstSettings = await getSettings(['hostel']);
+    const rotateSec = Math.max(5, Number(hstSettings?.hostel?.qrRotateSec ?? 15));
+    const token = generateQRToken(String(rollCall._id), rollCall.qrSecret, rotateSec);
+    const expiresMs = (rotateSec * 1000) - (Date.now() % (rotateSec * 1000));
 
     return res.json({
       ok: true,
       data: {
         token,
         expiresInMs: expiresMs,
-        rotateSec: 15,
+        rotateSec,
         status: rollCall.status,
       }
     });
@@ -1163,6 +1167,15 @@ router.post('/rollcalls/:id/parent-call', requireWarden, validate(S['POST /rollc
 // Student Self Check-In via Rotating QR
 router.post('/checkin', validate(S['POST /checkin']), asyncHandler(async (req, res, next) => {
   try {
+    const hstSettings = await getSettings(['hostel']);
+    const hstCfg = hstSettings?.hostel || {};
+    if (hstCfg.selfCheckIn === false || hstCfg.selfCheckIn?.enabled === false) {
+      return res.status(403).json({
+        error: 'Hostel self check-in is currently disabled by administrator.',
+        featureDisabled: true,
+        disabledSettings: [{ key: 'hostel.selfCheckIn', label: 'Hostel Self Check-In (hostel.selfCheckIn)' }]
+      });
+    }
     const { token, deviceId, lat, lng } = req.body;
     const studentTrackId = req.user.trackId;
 
@@ -1202,7 +1215,8 @@ router.post('/checkin', validate(S['POST /checkin']), asyncHandler(async (req, r
     }
 
     // Verify HMAC token
-    const tokenCheck = verifyQRToken(token, rollCall.qrSecret, 15);
+    const rotateSec = Math.max(5, Number(hstCfg.qrRotateSec ?? 15));
+    const tokenCheck = verifyQRToken(token, rollCall.qrSecret, rotateSec);
     if (!tokenCheck.valid) {
       return res.status(400).json({ error: tokenCheck.error || 'Token expired or invalid' });
     }
@@ -1528,6 +1542,23 @@ router.post('/leaves', validate(S['POST /leaves']), asyncHandler(async (req, res
   try {
     const { type, from, to, destination, reason } = req.body;
     const studentTrackId = req.user.trackId;
+
+    const hstSettings = await getSettings(['hostel']);
+    const hstCfg = hstSettings?.hostel || {};
+    if (type === 'outing' && (hstCfg.outing === false || hstCfg.outing?.enabled === false)) {
+      return res.status(403).json({
+        error: 'Hostel outing passes are currently disabled by administrator.',
+        featureDisabled: true,
+        disabledSettings: [{ key: 'hostel.outing', label: 'Hostel Outing Pass (hostel.outing)' }]
+      });
+    }
+    if (type === 'home' && (hstCfg.homeLeave === false || hstCfg.homeLeave?.enabled === false)) {
+      return res.status(403).json({
+        error: 'Hostel home leave applications are currently disabled by administrator.',
+        featureDisabled: true,
+        disabledSettings: [{ key: 'hostel.homeLeave', label: 'Hostel Home Leave (hostel.homeLeave)' }]
+      });
+    }
 
     if (!type || !from || !to || !destination || !reason) {
       return res.status(400).json({ error: 'type, from, to, destination, and reason are required' });

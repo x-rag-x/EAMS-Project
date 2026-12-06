@@ -22,22 +22,26 @@ const { leaveApplyLimiter } = require('../utils/rateLimiters');
 const { isValidDriveUrl, isValidDriveFileId } = require('../utils/urlValidation');
 const { isSudo } = require('../utils/access');
 const { logAction } = require('../utils/logAction');
+const { getDatesInRange } = require('../utils/dateRange');
 
 router.use(authMiddleware);
+router.use(checkModuleGuard('modelStudentLeave', 'Student Leave'));
 
-// Helper to calculate days between two YYYY-MM-DD dates inclusive
-function getDatesInRange(startStr, endStr) {
-  const dates = [];
-  const curr = new Date(startStr + 'T00:00:00.000Z');
-  const end = new Date(endStr + 'T00:00:00.000Z');
-  if (isNaN(curr.getTime()) || isNaN(end.getTime()) || curr > end) {
-    return [startStr];
+function normalizeStudentLeaveCoverage(rawCoverage, datesLen) {
+  const cov = String(rawCoverage || 'full_day').trim().toLowerCase();
+  if (cov === 'fn') {
+    return { normCoverage: 'fn', slot: 'FN', daysCount: 0.5 * datesLen };
   }
-  while (curr <= end) {
-    dates.push(curr.toISOString().split('T')[0]);
-    curr.setUTCDate(curr.getUTCDate() + 1);
+  if (cov === 'an') {
+    return { normCoverage: 'an', slot: 'AN', daysCount: 0.5 * datesLen };
   }
-  return dates;
+  if (cov === 'half' || cov === 'half day') {
+    return { normCoverage: 'fn', slot: 'FN', daysCount: 0.5 * datesLen };
+  }
+  if (cov === 'periods' || cov === 'period wise') {
+    return { normCoverage: 'periods', slot: 'Custom Periods', daysCount: datesLen };
+  }
+  return { normCoverage: 'full_day', slot: 'Full Day', daysCount: datesLen };
 }
 
 // ── GET /api/student-leave/me — List logged-in student's own requests ──
@@ -528,19 +532,21 @@ router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), validat
       return res.status(400).json({ error: 'The reason can be at most 300 characters.' });
     }
 
-    const dates = getDatesInRange(fromDate, toDate);
+    let dates;
+    try {
+      dates = getDatesInRange(fromDate, toDate, { maxDays: 60, label: 'Leave' });
+    } catch (rangeErr) {
+      return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
+    }
     const todayIST = getTodayIST();
     const settings = await getSettings(['studentLeave']);
     const leaveConfig = settings.studentLeave || {};
-    const maxDays = Number(leaveConfig.maxDaysByStudent) || 3;
-    const backdateDays = Number(leaveConfig.backdateDays) || 3;
-    const certDueDays = Number(leaveConfig.certificateDueDays) || 3;
+    const maxDays = leaveConfig.maxDaysByStudent !== undefined ? Number(leaveConfig.maxDaysByStudent) : 3;
+    const backdateDays = leaveConfig.backdateDays !== undefined ? Number(leaveConfig.backdateDays) : 3;
+    const certDueDays = leaveConfig.certificateDueDays !== undefined ? Number(leaveConfig.certificateDueDays) : 3;
 
-    // Rule 1: Max 3 days for student application
-    let daysCount = dates.length;
-    if (coverage === 'fn' || coverage === 'an') {
-      daysCount = 0.5 * dates.length;
-    }
+    // Rule 1: Max 3 days for student application (supports half/fn/an = 0.5x)
+    const { normCoverage, slot: resolvedSlot, daysCount } = normalizeStudentLeaveCoverage(coverage, dates.length);
     if (daysCount > maxDays) {
       return res.status(400).json({
         error: `Students may apply for a maximum of ${maxDays} consecutive days. For longer leaves, please contact your Class Advisor to file on your behalf.`
@@ -698,8 +704,8 @@ router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), validat
       advisorName: advisorName,
       category: 'Leave',
       leaveCategory: category,
-      slot: coverage === 'full_day' ? 'Full Day' : coverage === 'fn' ? 'FN' : coverage === 'an' ? 'AN' : 'Custom Periods',
-      coverage,
+      slot: resolvedSlot,
+      coverage: normCoverage,
       periods,
       fromDate,
       toDate,
@@ -1011,11 +1017,36 @@ router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', '
       return res.status(403).json({ error: 'You are not authorized to file leave for this student' });
     }
 
-    const dates = getDatesInRange(fromDate, toDate);
-    const requestId = await getNextAcademicRequestId('LEAVE');
+    let dates;
+    try {
+      dates = getDatesInRange(fromDate, toDate, { maxDays: 90, label: 'Advisor Leave' });
+    } catch (rangeErr) {
+      return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
+    }
 
-    let daysCount = dates.length;
-    if (coverage === 'fn' || coverage === 'an') daysCount = 0.5 * dates.length;
+    const existingLeave = await M.StudentLeaveRequest.findOne({
+      studentTrackId: student.trackId,
+      dates: { $in: dates },
+      status: { $in: ['Pending', 'Approved'] }
+    }).lean();
+    if (existingLeave) {
+      return res.status(400).json({
+        error: `Overlap conflict: Student already has a leave request (${existingLeave.requestId || existingLeave._id}) covering these dates.`
+      });
+    }
+    const existingOD = await M.ODRequest.findOne({
+      studentTrackId: student.trackId,
+      dates: { $in: dates },
+      status: { $in: ['pending', 'approved'] }
+    }).lean();
+    if (existingOD) {
+      return res.status(400).json({
+        error: `Overlap conflict: Student already has an OD request (${existingOD.requestId}) covering these dates.`
+      });
+    }
+
+    const requestId = await getNextAcademicRequestId('LEAVE');
+    const { normCoverage, slot: resolvedSlot, daysCount } = normalizeStudentLeaveCoverage(coverage, dates.length);
 
     const resolvedStudentName = student.fullName || student.name || (student.firstName ? `${student.firstName} ${student.lastName || ''}`.trim() : '') || 'Student';
     const resolvedStudentRegNo = student.registerNo || student.admissionNo || student.trackId || trimmedInput;
@@ -1037,8 +1068,8 @@ router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', '
       advisorName: req.user.fullName || req.user.name || '',
       category: 'Leave',
       leaveCategory: category,
-      slot: coverage === 'full_day' ? 'Full Day' : coverage === 'fn' ? 'FN' : coverage === 'an' ? 'AN' : 'Custom Periods',
-      coverage,
+      slot: resolvedSlot,
+      coverage: normCoverage,
       periods,
       fromDate,
       toDate,
