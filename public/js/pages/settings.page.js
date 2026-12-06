@@ -1117,6 +1117,25 @@ function syncPublishedPagesState(pagesPayload) {
   }
 }
 
+function syncAfterSettingMutation(cardKey, payload) {
+  if (cardKey === 'security' && payload) {
+    try {
+      sessionStorage.setItem('eams_session_timeout', payload.sessionTimeout !== false ? 'true' : 'false');
+      sessionStorage.setItem('eams_session_timeout_mins', String(payload.sessionTimeoutMins !== undefined ? payload.sessionTimeoutMins : 10));
+    } catch (e) {}
+  }
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      var bc = new BroadcastChannel('muster_settings');
+      bc.postMessage({ type: 'settings.changed', key: cardKey || 'all', ts: Date.now() });
+      bc.close();
+    }
+  } catch (e) {}
+  if (window.Guard && typeof window.Guard.refreshSettings === 'function') {
+    window.Guard.refreshSettings({ source: 'settings', key: cardKey || 'all' });
+  }
+}
+
 function commitAutoSave() {
   if (pendingAutoSaveCards.size === 0) {
     setSettingStatus('saved', 'Saved');
@@ -1137,25 +1156,6 @@ function commitAutoSave() {
         return true;
       });
   });
-
-function syncAfterSettingMutation(cardKey, payload) {
-  if (cardKey === 'security' && payload) {
-    try {
-      sessionStorage.setItem('eams_session_timeout', payload.sessionTimeout !== false ? 'true' : 'false');
-      sessionStorage.setItem('eams_session_timeout_mins', String(payload.sessionTimeoutMins !== undefined ? payload.sessionTimeoutMins : 10));
-    } catch (e) {}
-  }
-  try {
-    if (typeof BroadcastChannel === 'function') {
-      var bc = new BroadcastChannel('muster_settings');
-      bc.postMessage({ type: 'settings.changed', key: cardKey || 'all', ts: Date.now() });
-      bc.close();
-    }
-  } catch (e) {}
-  if (window.Guard && typeof window.Guard.refreshSettings === 'function') {
-    window.Guard.refreshSettings({ source: 'settings', key: cardKey || 'all' });
-  }
-}
 
   Promise.all(promises)
     .then(function () {

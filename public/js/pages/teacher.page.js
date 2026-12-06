@@ -9420,6 +9420,8 @@ window.addEventListener('load', function(){
     }
     if (pub.models || pub.features) {
       var mLeave = pub.models ? pub.models.modelLeave : (pub.features ? pub.features.leave : undefined);
+      var mStudentLeave = pub.models ? pub.models.modelStudentLeave : (pub.features ? pub.features.modelStudentLeave : undefined);
+      var mStaffLeave = pub.models ? pub.models.modelStaffLeave : (pub.features ? pub.features.modelStaffLeave : undefined);
       var mGriev = pub.models ? pub.models.modelGrievances : (pub.features ? pub.features.grievances : undefined);
       var mExport = pub.models ? pub.models.modelExportSheet : (pub.features ? pub.features.exportSheet : undefined);
 
