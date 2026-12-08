@@ -812,41 +812,41 @@ function renderDiffTable(before, after) {
 
 // CSV EXPORT
 function exportFilteredCSV() {
-  showToast('<re-icon icon="hourglass"></re-icon> Generating decrypted CSV audit export…', 'info');
-
-  fetch('/api/logs/export', {
-    method: 'POST',
-    headers: {
-      'Authorization': 'Bearer ' + TOKEN,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      module: currentSection,
-      subType: currentSubType,
-      severity: currentSeverity,
-      search: currentSearch,
-      from: fromDate,
-      to: toDate
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="exportFilteredCSV"]');
+  withBtn(btn, { busy: 'Exporting CSV…', done: 'Exported CSV' }, function () {
+    return fetch('/api/logs/export', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + TOKEN,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        module: currentSection,
+        subType: currentSubType,
+        severity: currentSeverity,
+        search: currentSearch,
+        from: fromDate,
+        to: toDate
+      })
     })
-  })
-    .then(function (res) {
-      if (!res.ok) throw new Error('Export failed with status ' + res.status);
-      return res.blob();
-    })
-    .then(function (blob) {
-      var url = window.URL.createObjectURL(blob);
-      var a = document.createElement('a');
-      a.href = url;
-      a.download = 'Muster_Audit_Logs_' + currentSection + '_' + Date.now() + '.csv';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-      showToast('CSV Export downloaded successfully', 'info');
-    })
-    .catch(function (err) {
-      showToast('CSV Export error: ' + err.message, 'error');
-    });
+      .then(function (res) {
+        if (!res.ok) throw new Error('Export failed with status ' + res.status);
+        return res.blob();
+      })
+      .then(function (blob) {
+        var url = window.URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'Muster_Audit_Logs_' + currentSection + '_' + Date.now() + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+        return true;
+      });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Couldn’t export the logs. Check your connection and try again.', 'error');
+  });
 }
 
 // CLEAR LOGS (ADMIN ONLY MODAL FLOW)
@@ -881,36 +881,28 @@ document.addEventListener('keydown', function (e) {
 
 function confirmClearLogs() {
   var btn = document.getElementById('btn-confirm-clear-logs');
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<re-icon icon="hourglass"></re-icon> Purging Logs…';
-  }
-
-  fetch('/api/logs/all', {
-    method: 'DELETE',
-    headers: { 'Authorization': 'Bearer ' + TOKEN }
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (data) {
-      closeClearLogsModal();
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<re-icon icon="trash2"></re-icon> Yes, Clear All Logs';
-      }
-      if (data.deleted) {
-        showToast('<re-icon icon="trash2"></re-icon> All audit logs purged successfully', 'info');
-        loadStats();
-        fetchLogs(true);
-      }
+  withBtn(btn, {
+    busy: 'Deleting…',
+    done: 'Deleted',
+    doneMs: 700,
+    onDone: function () { closeClearLogsModal(); }
+  }, function () {
+    return fetch('/api/logs/all', {
+      method: 'DELETE',
+      headers: { 'Authorization': 'Bearer ' + TOKEN }
     })
-    .catch(function (err) {
-      closeClearLogsModal();
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<re-icon icon="trash2"></re-icon> Yes, Clear All Logs';
-      }
-      showToast('Clear failed: ' + err.message, 'error');
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.deleted) {
+          loadStats();
+          fetchLogs(true);
+        }
+        return data;
+      });
+  }).catch(function () {
+    closeClearLogsModal();
+    if (typeof dbToast === 'function') dbToast('Clearing the logs didn’t work. Please try again in a moment.', 'error');
+  });
 }
 
 // TOAST MESSAGE

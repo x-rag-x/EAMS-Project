@@ -905,6 +905,18 @@ textarea.fc2 { resize: vertical; min-height: 80px; }
   animation: dbspin .7s linear infinite; flex-shrink: 0;
 }
 @keyframes dbspin { to { transform: rotate(360deg) } }
+button.is-busy, .btn.is-busy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+button.is-busy .db-spin, .btn.is-busy .db-spin {
+  display: inline-block;
+  border-color: currentColor;
+  border-top-color: transparent;
+  opacity: 0.85;
+}
 
 #msg-toast {
   position: fixed; bottom: 22px; right: 22px; z-index: 10000;

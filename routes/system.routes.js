@@ -31,9 +31,19 @@ const { uploadFor, inspectUploadedFile } = require('../utils/uploadPolicy');
 const diskUpload = uploadFor('backup', { dest: uploadDir, maxMB: 100 });
 
 const { isSudoAdmin } = require('../utils/access');
-const { createFullBackup } = require('../services/backupRestoreService');
+const {
+  createFullBackup,
+  startBackupJob,
+  getBackupJobProgress,
+  cancelBackupJob,
+  runRestoreTest,
+  resolveSudoAdminContact
+} = require('../services/backupRestoreService');
 const { encryptBackupPayload } = require('../utils/backupCrypto');
 const { verifyDestructiveAuth } = require('../utils/deleteAuth');
+const { getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
+const { sendExportPasswordMail } = require('../utils/googleMailer');
+const driveManager = require('../services/driveManager');
 
 function requireSudoAdmin(req, res, next) {
   if (req.access?.flags?.isSudo || isSudoAdmin(req.user)) {
@@ -45,11 +55,15 @@ function requireSudoAdmin(req, res, next) {
 // POST /api/system/backup - Create full database snapshot backup with AES-256-GCM encryption, GDrive upload, and Sudo Admin mail
 router.post('/backup', authMiddleware, validate(S['POST /backup']), requirePage('control', 'create', { tab: 'backup' }), criticalDeleteLimiter, checkModuleGuard('modelBackup', 'Database Backup'), asyncHandler(async (req, res, next) => {
   try {
+    const type = req.body?.type || 'manual';
+    const kind = type === 'scheduled' ? 'Scheduled' : type === 'safety' ? 'Safety' : 'Manual';
     const result = await createFullBackup({
       user: req.user,
       ip: req.ip,
       userAgent: req.headers['user-agent'] || '',
-      clientDeviceInfo: req.body.clientDeviceInfo || {}
+      clientDeviceInfo: req.body?.clientDeviceInfo || {},
+      kind,
+      type
     });
 
     res.json(result);
@@ -57,6 +71,275 @@ router.post('/backup', authMiddleware, validate(S['POST /backup']), requirePage(
     console.error('[System Backup Route Error]:', err);
     return next(err);
   }
+}));
+
+// POST /api/system/backup/run - Start asynchronous backup job with live step progress
+router.post('/backup/run', authMiddleware, validate(S['POST /backup/run']), requirePage('control', 'create', { tab: 'backup' }), criticalDeleteLimiter, checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), asyncHandler(async (req, res) => {
+  const type = req.body?.type || 'manual';
+  const kind = type === 'scheduled' ? 'Scheduled' : type === 'safety' ? 'Safety' : 'Manual';
+  const jobId = startBackupJob({
+    user: req.user,
+    ip: req.ip,
+    userAgent: req.headers['user-agent'] || '',
+    clientDeviceInfo: req.body?.clientDeviceInfo || {},
+    kind,
+    type
+  });
+  res.status(202).json({ ok: true, jobId, data: { jobId } });
+}));
+
+// GET /api/system/backup/progress/:jobId - Poll backup job progress
+router.get('/backup/progress/:jobId', authMiddleware, validate(S['GET /backup/progress/:jobId']), requirePage('control', 'view', { tab: 'backup' }), checkControlPortalGuard, (req, res) => {
+  const prog = getBackupJobProgress(req.params.jobId);
+  if (!prog) return res.status(404).json({ error: 'Backup job not found' });
+  res.json({ ok: true, data: prog, ...prog });
+});
+
+// POST /api/system/backup/cancel/:jobId - Cancel running backup job
+router.post('/backup/cancel/:jobId', authMiddleware, validate(S['POST /backup/cancel/:jobId']), requirePage('control', 'create', { tab: 'backup' }), checkControlPortalGuard, (req, res) => {
+  const cancelled = cancelBackupJob(req.params.jobId);
+  res.json({ ok: true, cancelled });
+});
+
+// GET /api/system/backup/schedule - Read backup schedule & pre-delete safety configuration
+router.get('/backup/schedule', authMiddleware, validate(S['GET /backup/schedule']), requirePage('control', 'view', { tab: 'backup' }), checkControlPortalGuard, asyncHandler(async (req, res) => {
+  const cfg = (await getSetting('backup').catch(() => null)) || {
+    scheduleEnabled: true,
+    time: '02:00',
+    keepLast: 14,
+    backupBeforeDelete: true,
+    emailReport: true
+  };
+  res.json({ ok: true, data: cfg });
+}));
+
+// PUT /api/system/backup/schedule - Update backup schedule & safety configuration
+router.put('/backup/schedule', authMiddleware, validate(S['PUT /backup/schedule']), requirePage('control', 'edit', { tab: 'backup' }), checkControlPortalGuard, asyncHandler(async (req, res, next) => {
+  try {
+    const existing = (await getSetting('backup').catch(() => null)) || {
+      scheduleEnabled: true,
+      time: '02:00',
+      keepLast: 14,
+      backupBeforeDelete: true,
+      emailReport: true
+    };
+    const nextCfg = {
+      scheduleEnabled: req.body.scheduleEnabled !== undefined ? Boolean(req.body.scheduleEnabled) : existing.scheduleEnabled !== false,
+      time: req.body.time || existing.time || '02:00',
+      keepLast: req.body.keepLast !== undefined ? Number(req.body.keepLast) : (Number(existing.keepLast) || 14),
+      backupBeforeDelete: req.body.backupBeforeDelete !== undefined ? Boolean(req.body.backupBeforeDelete) : existing.backupBeforeDelete !== false,
+      emailReport: req.body.emailReport !== undefined ? Boolean(req.body.emailReport) : existing.emailReport !== false
+    };
+    await M.Settings.findOneAndUpdate(
+      { key: 'backup' },
+      { $set: { card: 'Data & Safety', value: nextCfg, updatedBy: req.user.name || 'Admin' } },
+      { upsert: true }
+    );
+    invalidateSettingsCache('backup');
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.name,
+      req.user.role,
+      'Backup Schedule Updated',
+      `Daily at ${nextCfg.time} · keep last ${nextCfg.keepLast} · safety backup ${nextCfg.backupBeforeDelete ? 'on' : 'off'}`,
+      'system',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'control', subType: 'backup' }
+    ).catch(() => {});
+    res.json({ ok: true, data: nextCfg });
+  } catch (err) { return next(err); }
+}));
+
+// GET /api/system/backups/records - Enriched backup history for Data & Safety hub
+router.get('/backups/records', authMiddleware, validate(S['GET /backups/records']), requirePage('control', 'view', { tab: 'backup' }), checkControlPortalGuard, asyncHandler(async (req, res, next) => {
+  try {
+    const typeFilter = String(req.query.type || 'all').toLowerCase();
+    const query = {};
+    if (typeFilter && typeFilter !== 'all') {
+      query.type = typeFilter;
+    }
+    const records = await M.BackupRecord.find(query).sort({ createdAt: -1 }).limit(30).lean();
+    res.json({ ok: true, data: { records } });
+  } catch (err) { return next(err); }
+}));
+
+// POST /api/system/backups/:backupId/restore-test - Restore into temporary DB, compare counts, drop it
+router.post('/backups/:backupId/restore-test', authMiddleware, requireSudoAdmin, validate(S['POST /backups/:backupId/restore-test']), checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), asyncHandler(async (req, res, next) => {
+  try {
+    const outcome = await runRestoreTest({
+      backupId: req.params.backupId,
+      backupPassword: req.body?.backupPassword || '',
+      user: req.user,
+      ip: req.ip
+    });
+    res.json({ ok: true, data: outcome });
+  } catch (err) {
+    if (err && err.needsKey) {
+      return res.status(400).json({ error: 'Backup decryption key required or incorrect for restore test.', needsKey: true });
+    }
+    return next(err);
+  }
+}));
+
+// GET /api/system/data-safety/overview - Unified overview checks, 14-day timeline, summary cards, recent activity
+router.get('/data-safety/overview', authMiddleware, validate(S['GET /data-safety/overview']), requirePage('control', 'view'), checkControlPortalGuard, asyncHandler(async (req, res, next) => {
+  try {
+    const now = new Date();
+    const day24Ago = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
+
+    const [
+      backupCfgRaw,
+      allBackups,
+      lastRestoreTested,
+      binItems,
+      lastExportLog,
+      recentLogs,
+      driveOverview
+    ] = await Promise.all([
+      getSetting('backup').catch(() => null),
+      M.BackupRecord.find({ createdAt: { $gte: fourteenDaysAgo } }).sort({ createdAt: -1 }).lean().catch(() => []),
+      M.BackupRecord.findOne({ restoreTestedAt: { $ne: null } }).sort({ restoreTestedAt: -1 }).lean().catch(() => null),
+      M.UndoLog.find({
+        $or: [{ expiresAt: { $gt: now } }, { expiresAt: null }, { expiresAt: { $exists: false } }]
+      }).sort({ expiresAt: 1 }).select('_id label collectionName createdAt expiresAt deletedBy').lean().catch(() => []),
+      M.Log.findOne({ module: 'control', subType: 'export' }).sort({ time: -1 }).lean().catch(() => null),
+      M.Log.find({
+        $or: [
+          { module: 'control', subType: { $in: ['backup', 'export', 'recycle-restore', 'recycle-empty', 'recycle-permanent-delete', 'danger', 'restore-test', 'cleanup'] } },
+          { action: { $in: ['System Backup Created', 'Data Exported', 'Recycle Bin Record Restored', 'Bulk Delete', 'Entire Database Cleared', 'Attendance Cleared', 'Attendance Cleared (Range)'] } }
+        ]
+      }).sort({ time: -1 }).limit(8).lean().catch(() => []),
+      Promise.race([
+        driveManager.getStorageOverview().catch(() => ({ connected: false })),
+        new Promise(resolve => setTimeout(() => resolve({ connected: false, timeout: true }), 2500))
+      ])
+    ]);
+
+    const latestCompleted = await M.BackupRecord.findOne({ status: { $ne: 'failed' } }).sort({ createdAt: -1 }).lean().catch(() => null);
+    const totalStoredBackups = await M.BackupRecord.countDocuments({ status: { $ne: 'failed' } }).catch(() => 0);
+
+    const backupCfg = Object.assign({
+      scheduleEnabled: true,
+      time: '02:00',
+      keepLast: 14,
+      backupBeforeDelete: true,
+      emailReport: true
+    }, backupCfgRaw || {});
+
+    const recent24hOk = Boolean(latestCompleted && new Date(latestCompleted.createdAt) >= day24Ago);
+    const driveConnected = Boolean(driveOverview && driveOverview.connected);
+    const driveFreeBytes = driveOverview?.quota?.free ?? null;
+    const driveFreeGB = driveFreeBytes !== null ? (driveFreeBytes / (1024 * 1024 * 1024)).toFixed(1) : null;
+
+    const checks = [
+      {
+        key: 'recentBackup',
+        ok: recent24hOk,
+        title: recent24hOk ? 'Backed up in the last 24 hours' : 'No backup in the last 24 hours',
+        detail: latestCompleted
+          ? `${new Date(latestCompleted.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${latestCompleted.sizeMB || 0} MB${latestCompleted.verifiedAt ? ' · verified' : ''}`
+          : 'No backups recorded yet'
+      },
+      {
+        key: 'schedule',
+        ok: backupCfg.scheduleEnabled !== false,
+        title: backupCfg.scheduleEnabled !== false ? 'Next backup is scheduled' : 'Automatic daily backup is off',
+        detail: backupCfg.scheduleEnabled !== false ? `Daily at ${backupCfg.time || '02:00'} (server time)` : 'Turn on in Backups › Schedule'
+      },
+      {
+        key: 'drive',
+        ok: driveConnected,
+        title: driveConnected ? 'Google Drive is connected' : 'Google Drive not connected',
+        detail: driveConnected
+          ? `${driveFreeGB !== null ? driveFreeGB + ' GB free' : 'Connected'} in the backup folder`
+          : (driveOverview?.error || 'Check Google Drive OAuth credentials')
+      },
+      {
+        key: 'restoreTest',
+        ok: Boolean(lastRestoreTested && lastRestoreTested.restoreTestStatus === 'passed'),
+        title: lastRestoreTested && lastRestoreTested.restoreTestStatus === 'passed'
+          ? 'Restore test passed'
+          : 'Restore has never been tested',
+        detail: lastRestoreTested && lastRestoreTested.restoreTestStatus === 'passed'
+          ? `${new Date(lastRestoreTested.restoreTestedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · ${lastRestoreTested.restoreTestDetail || 'verified'}`
+          : 'A backup you haven’t restored is a guess',
+        cta: 'Run test'
+      },
+      {
+        key: 'safetyBackup',
+        ok: backupCfg.backupBeforeDelete !== false,
+        title: 'Safety backup before permanent deletes',
+        detail: backupCfg.backupBeforeDelete !== false ? 'On' : 'Off'
+      }
+    ];
+
+    const keyConfigured = Boolean(process.env.BACKUP_ENCRYPTION_KEY || process.env.FIELD_ENCRYPTION_KEY || process.env.JWT_SECRET);
+
+    res.json({
+      ok: true,
+      data: {
+        score: checks.filter(c => c.ok).length,
+        totalChecks: checks.length,
+        checks,
+        encryption: {
+          algorithm: 'AES-256-GCM',
+          keyConfigured
+        },
+        drive: {
+          connected: driveConnected,
+          freeGB: driveFreeGB,
+          accountEmail: driveOverview?.user?.emailAddress || ''
+        },
+        schedule: backupCfg,
+        summary: {
+          backups: {
+            count: totalStoredBackups,
+            lastAt: latestCompleted ? latestCompleted.createdAt : null,
+            lastSizeMB: latestCompleted ? latestCompleted.sizeMB : 0
+          },
+          recover: {
+            count: binItems.length,
+            nextExpiryAt: binItems.length ? binItems[0].expiresAt : null
+          },
+          export: {
+            lastAt: lastExportLog ? lastExportLog.time : null,
+            dataset: lastExportLog?.metadata?.dataset || lastExportLog?.details || '',
+            rows: lastExportLog?.metadata?.rows ?? null
+          },
+          cleanup: {
+            dueCount: 0
+          }
+        },
+        timeline: {
+          backups: allBackups.map(b => ({
+            backupId: b.backupId,
+            createdAt: b.createdAt,
+            status: b.status || 'completed',
+            type: b.type || 'manual',
+            sizeMB: b.sizeMB
+          })),
+          binItems: binItems.map(it => ({
+            id: String(it._id),
+            label: it.label,
+            collectionName: it.collectionName,
+            createdAt: it.createdAt,
+            expiresAt: it.expiresAt
+          }))
+        },
+        recentActivity: recentLogs.map(l => ({
+          action: l.action,
+          details: l.details,
+          userName: l.userName,
+          severity: l.severity,
+          subType: l.metadata?.subType || l.subType || 'system',
+          time: l.time
+        }))
+      }
+    });
+  } catch (err) { return next(err); }
 }));
 
 // GET /api/system/backup/download/:backupId - Redirect to Google Drive cloud backup
@@ -201,65 +484,204 @@ router.post('/restore/:runId/undo', authMiddleware, requireSudoAdmin, checkContr
   } catch (err) { return restoreError(res, next, err); }
 }));
 
-// POST /api/system/export - Export database collections with password protection
+// GET /api/system/export/overview - Dataset counts, filter options, and recent export logs (no contents)
+router.get('/export/overview', authMiddleware, validate(S['GET /export/overview']), requirePage('control', 'view'), checkControlPortalGuard, asyncHandler(async (req, res, next) => {
+  try {
+    const [
+      studentCount,
+      teacherCount,
+      classAttCount,
+      stuAttCount,
+      depts,
+      classes,
+      batches,
+      designations,
+      exportLogs,
+      totalBackupDocs
+    ] = await Promise.all([
+      M.Student.countDocuments(),
+      M.Teacher.countDocuments(),
+      M.ClassAttendance.countDocuments(),
+      M.StudentAttendance.countDocuments(),
+      M.Department.find().select('_id name code').sort({ name: 1 }).lean(),
+      M.Class.find().select('_id className name department deptCode batch').sort({ className: 1 }).lean(),
+      M.Student.distinct('batch'),
+      M.Teacher.distinct('designation'),
+      M.Log.find({
+        $or: [
+          { module: 'control', subType: 'export' },
+          { action: 'Data Exported' }
+        ]
+      }).sort({ time: -1 }).limit(12).lean(),
+      Promise.all([
+        M.Student.estimatedDocumentCount().catch(() => 0),
+        M.Teacher.estimatedDocumentCount().catch(() => 0),
+        M.Department.estimatedDocumentCount().catch(() => 0),
+        M.Class.estimatedDocumentCount().catch(() => 0),
+        M.Subject.estimatedDocumentCount().catch(() => 0),
+        M.ClassAttendance.estimatedDocumentCount().catch(() => 0),
+        M.StudentAttendance.estimatedDocumentCount().catch(() => 0),
+        M.Assignment.estimatedDocumentCount().catch(() => 0)
+      ]).then(nums => nums.reduce((a, b) => a + b, 0))
+    ]);
+
+    res.json({
+      ok: true,
+      data: {
+        counts: {
+          students: studentCount,
+          teachers: teacherCount,
+          attendance: classAttCount + stuAttCount,
+          all: totalBackupDocs
+        },
+        filters: {
+          departments: depts.map(d => ({ id: String(d._id), name: d.name, code: d.code || '' })),
+          batches: (batches || []).filter(Boolean).sort(),
+          designations: (designations || []).filter(Boolean).sort(),
+          classes: classes.map(c => ({ id: String(c._id), name: c.className || c.name || '' }))
+        },
+        recentExports: exportLogs.map(l => ({
+          what: l.metadata?.datasetLabel || l.details || 'Export',
+          by: l.userName || 'Admin',
+          rows: l.metadata?.rows ?? null,
+          format: l.metadata?.format || 'json',
+          when: l.time,
+          status: l.metadata?.mailSent ? 'Password sent' : 'Password ready'
+        }))
+      }
+    });
+  } catch (err) { return next(err); }
+}));
+
+// POST /api/system/export - Export database collections with password protection & Sudo Admin email
 router.post('/export', authMiddleware, validate(S['POST /export']), requirePage('control', 'export', { tab: 'data' }), checkControlPortalGuard, checkModuleGuard('modelExportSheet', 'Export Sheet'), asyncHandler(async (req, res, next) => {
   try {
     if (!isSudoAdmin(req.user) && req.scope?.type !== 'institution') {
       return res.status(403).json({ error: 'Access denied: Institution-wide scope or Sudo Admin required' });
     }
-    const type = req.body.type || 'all';
+    const body = req.body || {};
+    const type = body.type || 'all';
+    const format = body.format === 'csv' ? 'csv' : 'json';
     const studentCount = await M.Student.countDocuments();
+
+    const toCsv = (rows) => {
+      if (!rows || !rows.length) return '';
+      const keys = Array.from(new Set(rows.flatMap(r => Object.keys(r || {})).filter(k => k !== 'password' && k !== '__v')));
+      const cell = (v) => {
+        const s = v === null || v === undefined ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+        return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      };
+      return [keys.join(','), ...rows.map(r => keys.map(k => cell(r[k])).join(','))].join('\n');
+    };
+
     let payload;
+    let rowCount = 0;
+    let datasetLabel = 'Full export';
+
     if (type === 'all') {
       const [students, teachers, departments, classes, subjects, classAttendance, studentAttendance, assignments] = await Promise.all([
         M.Student.find({}, '-password').lean(), M.Teacher.find({}, '-password').lean(),
         M.Department.find().lean(), M.Class.find().lean(), M.Subject.find().lean(),
         M.ClassAttendance.find().lean(), M.StudentAttendance.find().lean(), M.Assignment.find().lean(),
       ]);
-      payload = {
-        meta: {
-          exportedAt: new Date().toISOString(), exportedBy: req.user.name,
-          type, totalStudents: studentCount
-        }, students, teachers, departments, classes, subjects, classAttendance, studentAttendance, assignments
-      };
+      rowCount = students.length + teachers.length + departments.length + classes.length + subjects.length + classAttendance.length + studentAttendance.length + assignments.length;
+      datasetLabel = `Full export (${format.toUpperCase()})`;
+      payload = format === 'csv'
+        ? {
+            meta: { exportedAt: new Date().toISOString(), exportedBy: req.user.name, type, format, rowCount },
+            csvSections: {
+              students: toCsv(students),
+              teachers: toCsv(teachers),
+              departments: toCsv(departments),
+              classes: toCsv(classes),
+              subjects: toCsv(subjects)
+            }
+          }
+        : {
+            meta: { exportedAt: new Date().toISOString(), exportedBy: req.user.name, type, totalStudents: studentCount, rowCount },
+            students, teachers, departments, classes, subjects, classAttendance, studentAttendance, assignments
+          };
+    } else if (type === 'students') {
+      const q = {};
+      if (body.dept) q.$or = [{ department: body.dept }, { deptCode: body.dept }];
+      if (body.batch) q.batch = body.batch;
+      const data = await M.Student.find(q, '-password').lean();
+      rowCount = data.length;
+      datasetLabel = `Students (${format.toUpperCase()})`;
+      payload = format === 'csv'
+        ? { meta: { exportedAt: new Date().toISOString(), exportedBy: req.user.name, type, format, rowCount }, csv: toCsv(data) }
+        : { meta: { exportedAt: new Date().toISOString(), exportedBy: req.user.name, type, totalStudents: studentCount, rowCount }, data };
+    } else if (type === 'teachers') {
+      const q = {};
+      if (body.dept) q.$or = [{ department: body.dept }, { deptCode: body.dept }];
+      if (body.designation) q.designation = body.designation;
+      const data = await M.Teacher.find(q, '-password').lean();
+      rowCount = data.length;
+      datasetLabel = `Teachers (${format.toUpperCase()})`;
+      payload = format === 'csv'
+        ? { meta: { exportedAt: new Date().toISOString(), exportedBy: req.user.name, type, format, rowCount }, csv: toCsv(data) }
+        : { meta: { exportedAt: new Date().toISOString(), exportedBy: req.user.name, type, totalStudents: studentCount, rowCount }, data };
+    } else if (type === 'attendance' || type === 'studentAttendance') {
+      const q = {};
+      if (body.classId && mongoose.isValidObjectId(body.classId)) q.classId = body.classId;
+      if (body.from || body.to) {
+        q.date = {};
+        if (body.from) q.date.$gte = getStartOfInstitutionDaySync(body.from);
+        if (body.to) q.date.$lte = getEndOfInstitutionDaySync(body.to);
+      }
+      const model = type === 'studentAttendance' ? M.StudentAttendance : M.ClassAttendance;
+      const data = await model.find(q).lean();
+      rowCount = data.length;
+      datasetLabel = `Attendance (${format.toUpperCase()})`;
+      payload = format === 'csv'
+        ? { meta: { exportedAt: new Date().toISOString(), exportedBy: req.user.name, type, format, rowCount }, csv: toCsv(data) }
+        : { meta: { exportedAt: new Date().toISOString(), exportedBy: req.user.name, type, totalStudents: studentCount, rowCount }, data };
     } else {
-      const dataMap = {
-        students: () => M.Student.find({}, '-password').lean(),
-        teachers: () => M.Teacher.find({}, '-password').lean(),
-        attendance: () => M.ClassAttendance.find().lean(),
-        studentAttendance: () => M.StudentAttendance.find().lean(),
-      };
-      const data = dataMap[type] ? await dataMap[type]() : [];
-      payload = {
-        meta: {
-          exportedAt: new Date().toISOString(), exportedBy: req.user.name,
-          type, totalStudents: studentCount
-        }, data
-      };
+      payload = { meta: { exportedAt: new Date().toISOString(), exportedBy: req.user.name, type, totalStudents: studentCount }, data: [] };
     }
+
     const exportPassword = crypto.randomBytes(12).toString('hex').toUpperCase();
     const enc = encryptBackupPayload(payload, exportPassword);
     const encryptedPayload = {
       encrypted: true,
       algorithm: 'AES-256-GCM',
+      format,
+      dataset: type,
+      rowCount,
       salt: enc.salt,
       iv: enc.iv,
       authTag: enc.authTag,
       ciphertext: enc.ciphertext.toString('base64')
     };
+
+    let mailSent = false;
+    try {
+      const sudoAdmin = await resolveSudoAdminContact();
+      const mailRes = await sendExportPasswordMail({
+        to: sudoAdmin.email,
+        recipientName: sudoAdmin.name,
+        dataset: type,
+        format,
+        rowCount,
+        exportPassword,
+        requestedBy: req.user.name
+      });
+      mailSent = Boolean(mailRes && mailRes.sent);
+    } catch (_) {}
+
     await logAction(
       req.user.trackId || req.user._id,
       req.user.name,
       req.user.role,
       'Data Exported',
-      `Type: ${type} (AES-256-GCM encrypted export)`,
+      `${datasetLabel} · ${rowCount.toLocaleString('en-IN')} rows`,
       'system',
       'info',
       req.ip,
       req.user.sessionId,
-      { module: 'control', subType: 'export', trackId: req.user.trackId }
+      { module: 'control', subType: 'export', trackId: req.user.trackId, dataset: type, datasetLabel, format, rows: rowCount, mailSent }
     );
-    res.json({ ok: true, payload: encryptedPayload, exportPassword, totalStudents: studentCount });
+    res.json({ ok: true, payload: encryptedPayload, exportPassword, totalStudents: studentCount, rowCount, format, mailSent });
   } catch (err) { return next(err); }
 }));
 
@@ -360,30 +782,35 @@ router.post('/delete-adder', authMiddleware, validate(S['POST /delete-adder']), 
       return res.status(400).json({ success: false, error: 'Unknown collection(s): ' + invalid.join(', ') });
     }
 
-    // Take a safety backup before destructive wipe
-    try {
-      await createFullBackup({
-        user: req.user,
-        ip: req.ip,
-        userAgent: req.headers['user-agent'] || ''
-      });
-    } catch (bkErr) {
-      // Fallback: store per-collection UndoLog snapshots if cloud backup is unavailable
-      for (const name of collections) {
-        const docs = await ADDER_MODELS[name].find().select('-password').lean();
-        for (const doc of docs) {
-          if (name === 'teachers' && isSudoAdmin(doc)) continue;
-          await M.UndoLog.create({
-            collectionName: name,
-            action: 'delete',
-            label: `Pre-wipe backup (${name}): ${doc.fullName || doc.name || doc.username || doc._id}`,
-            snapshot: doc,
-            deletedBy: req.user?.username || 'admin',
-            expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
-          }).catch(() => {});
-        }
+    // Always preserve per-collection UndoLog snapshots (10-day retention) so Delete by Type is reversible in Recover
+    for (const name of collections) {
+      const docs = await ADDER_MODELS[name].find().select('-password').lean();
+      for (const doc of docs) {
+        if (name === 'teachers' && isSudoAdmin(doc)) continue;
+        await M.UndoLog.create({
+          collectionName: name,
+          action: 'delete',
+          label: `Deleted (${name}): ${doc.fullName || doc.className || doc.name || doc.username || doc._id}`,
+          snapshot: doc,
+          deletedBy: req.user?.username || 'admin',
+          expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
+        }).catch(() => {});
       }
     }
+
+    // Take a safety backup before destructive wipe when configured
+    try {
+      const bkCfg = (await getSetting('backup').catch(() => null)) || {};
+      if (bkCfg.backupBeforeDelete !== false) {
+        await createFullBackup({
+          user: req.user,
+          ip: req.ip,
+          userAgent: req.headers['user-agent'] || '',
+          kind: 'Safety',
+          type: 'safety'
+        });
+      }
+    } catch (_) {}
 
     let deleted = 0;
     for (const name of collections) {
@@ -443,6 +870,258 @@ router.post('/delete-adder', authMiddleware, validate(S['POST /delete-adder']), 
       { module: 'control', subType: 'danger', trackId: req.user.trackId }
     );
     res.json({ success: true, deleted, collections });
+  } catch (err) { return next(err); }
+}));
+
+// Helper: find latest verified backup within window (default 1 hour)
+async function getRecentVerifiedBackup(maxAgeMs = 60 * 60 * 1000) {
+  const cutoff = new Date(Date.now() - maxAgeMs);
+  return M.BackupRecord.findOne({
+    status: { $ne: 'failed' },
+    verifiedAt: { $gte: cutoff }
+  }).sort({ createdAt: -1 }).lean().catch(() => null);
+}
+
+// GET /api/system/cleanup/impact - Return live impact counts before running a Clean up action
+router.get('/cleanup/impact', authMiddleware, validate(S['GET /cleanup/impact']), requirePage('control', 'view'), checkControlPortalGuard, asyncHandler(async (req, res, next) => {
+  try {
+    const action = req.query.action;
+    const scope = req.query.scope || '';
+    const safetyBackup = await getRecentVerifiedBackup(60 * 60 * 1000);
+    const backupCfg = (await getSetting('backup').catch(() => null)) || { backupBeforeDelete: true };
+
+    if (action === 'attendance') {
+      const filter = {};
+      if (scope === 'custom' && req.query.from && req.query.to) {
+        filter.date = {
+          $gte: getStartOfInstitutionDaySync(req.query.from),
+          $lte: getEndOfInstitutionDaySync(req.query.to)
+        };
+      } else if (scope === 'semester') {
+        const sixMonthsAgo = new Date(Date.now() - 180 * 24 * 60 * 60 * 1000);
+        filter.date = { $gte: sixMonthsAgo };
+      }
+      const [classAttCount, stuAttCount, classIds, studentIds] = await Promise.all([
+        M.ClassAttendance.countDocuments(filter),
+        M.StudentAttendance.countDocuments(filter),
+        M.ClassAttendance.distinct('classId', filter),
+        M.StudentAttendance.distinct('studentTrackId', filter)
+      ]);
+      const total = classAttCount + stuAttCount;
+      return res.json({
+        ok: true,
+        data: {
+          action,
+          total,
+          classSessions: classAttCount,
+          studentRecords: stuAttCount,
+          classesCount: classIds.length,
+          studentsCount: studentIds.length,
+          summary: `${total.toLocaleString('en-IN')} records in ${classIds.length} classes, for ${studentIds.length} students. Their attendance percentage will reset to “no data”.`,
+          safetyBackup,
+          requiresSafetyBackup: backupCfg.backupBeforeDelete !== false
+        }
+      });
+    }
+
+    if (action === 'logs') {
+      const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      const sessFilter = scope === 'all' ? {} : { createdAt: { $lt: cutoff } };
+      const sessionCount = M.LoginSession ? await M.LoginSession.countDocuments(sessFilter).catch(() => 0) : 0;
+      return res.json({
+        ok: true,
+        data: {
+          action,
+          total: sessionCount,
+          summary: `${sessionCount.toLocaleString('en-IN')} login session records${scope === 'all' ? ' (all time)' : ' older than 30 days'}. Tamper-resistant system audit logs (N23) remain intact.`,
+          safetyBackup,
+          requiresSafetyBackup: backupCfg.backupBeforeDelete !== false
+        }
+      });
+    }
+
+    if (action === 'deleteByType') {
+      const cols = String(req.query.collections || 'departments,students,teachers,classes,subjects')
+        .split(',').map(s => s.trim()).filter(c => ADDER_MODELS[c]);
+      const breakdown = {};
+      let total = 0;
+      for (const c of cols) {
+        let cnt = await ADDER_MODELS[c].countDocuments().catch(() => 0);
+        if (c === 'teachers') {
+          const allT = await M.Teacher.find().select('specials pageRights username').lean();
+          cnt = allT.filter(t => !isSudoAdmin(t)).length;
+        }
+        breakdown[c] = cnt;
+        total += cnt;
+      }
+      return res.json({
+        ok: true,
+        data: {
+          action,
+          total,
+          breakdown,
+          summary: `${total.toLocaleString('en-IN')} records will move to the Recycle Bin for 10 days.`,
+          safetyBackup,
+          requiresSafetyBackup: false
+        }
+      });
+    }
+
+    if (action === 'clearall') {
+      const [students, teachers, depts, classes, subjects, classAtt, stuAtt, assignments, timetables] = await Promise.all([
+        M.Student.countDocuments(),
+        M.Teacher.countDocuments(),
+        M.Department.countDocuments(),
+        M.Class.countDocuments(),
+        M.Subject.countDocuments(),
+        M.ClassAttendance.countDocuments(),
+        M.StudentAttendance.countDocuments(),
+        M.Assignment.countDocuments(),
+        M.Timetable ? M.Timetable.countDocuments() : 0
+      ]);
+      const total = students + teachers + depts + classes + subjects + classAtt + stuAtt + assignments + timetables;
+      return res.json({
+        ok: true,
+        data: {
+          action,
+          total,
+          summary: `${total.toLocaleString('en-IN')} documents across all collections (${students} students, ${teachers} teachers, ${classes} classes, ${classAtt + stuAtt} attendance). Sudo Admin accounts are preserved.`,
+          safetyBackup,
+          requiresRecentBackup: true
+        }
+      });
+    }
+
+    return res.status(400).json({ error: 'Unknown clean up action' });
+  } catch (err) { return next(err); }
+}));
+
+// POST /api/system/cleanup/safety-backup - Create and verify a Safety backup before permanent clean up
+router.post('/cleanup/safety-backup', authMiddleware, validate(S['POST /cleanup/safety-backup']), requirePage('control', 'create', { tab: 'data' }), criticalDeleteLimiter, checkControlPortalGuard, asyncHandler(async (req, res, next) => {
+  try {
+    const result = await createFullBackup({
+      user: req.user,
+      ip: req.ip,
+      userAgent: req.headers['user-agent'] || '',
+      clientDeviceInfo: req.body?.clientDeviceInfo || {},
+      kind: 'Safety',
+      type: 'safety'
+    });
+    res.json({ ok: true, data: result });
+  } catch (err) { return next(err); }
+}));
+
+// POST /api/system/cleanup/execute - Execute permanent clean up with password, typed phrase & verified safety backup gate
+router.post('/cleanup/execute', authMiddleware, validate(S['POST /cleanup/execute']), requirePage('control', 'delete', { tab: 'data' }), criticalDeleteLimiter, checkControlPortalGuard, asyncHandler(async (req, res, next) => {
+  try {
+    if (!isSudoAdmin(req.user) && req.scope?.type !== 'institution') {
+      return res.status(403).json({ error: 'Access denied: Institution-wide scope or Sudo Admin required' });
+    }
+    const authCheck = await verifyDestructiveAuth(req);
+    if (!authCheck.ok) {
+      return res.status(403).json({ error: authCheck.error });
+    }
+
+    const { action, scope, from, to, typedPhrase } = req.body;
+    const expectedPhrases = {
+      attendance: 'CLEAR ATTENDANCE',
+      logs: 'CLEAR LOGS',
+      clearall: 'CLEAR DATABASE'
+    };
+    const expected = expectedPhrases[action];
+    if (expected && String(typedPhrase || '').trim().toUpperCase() !== expected) {
+      return res.status(400).json({ error: `Type "${expected}" exactly to continue.` });
+    }
+
+    const backupCfg = (await getSetting('backup').catch(() => null)) || { backupBeforeDelete: true };
+    let safetyBackup = await getRecentVerifiedBackup(60 * 60 * 1000);
+    if (action === 'clearall' && !safetyBackup) {
+      return res.status(409).json({
+        error: 'Clear entire database requires a verified backup taken within the last hour. Run a safety backup first.'
+      });
+    }
+    if ((action === 'attendance' || action === 'logs') && backupCfg.backupBeforeDelete !== false && !safetyBackup) {
+      const created = await createFullBackup({
+        user: req.user,
+        ip: req.ip,
+        userAgent: req.headers['user-agent'] || '',
+        kind: 'Safety',
+        type: 'safety'
+      });
+      if (!created || !created.verifiedAt) {
+        return res.status(409).json({ error: 'Safety backup could not be verified. Permanent delete was cancelled.' });
+      }
+      safetyBackup = created;
+    }
+
+    let deleted = 0;
+    if (action === 'attendance') {
+      const filter = {};
+      if (scope === 'custom') {
+        if (!from || !to) return res.status(400).json({ error: 'From and To dates are required for custom range' });
+        filter.date = {
+          $gte: getStartOfInstitutionDaySync(from),
+          $lte: getEndOfInstitutionDaySync(to)
+        };
+      } else if (scope === 'semester') {
+        filter.date = { $gte: new Date(Date.now() - 180 * 24 * 60 * 60 * 1000) };
+      }
+      const r1 = await M.ClassAttendance.deleteMany(filter);
+      const r2 = await M.StudentAttendance.deleteMany(filter);
+      deleted = (r1.deletedCount || 0) + (r2.deletedCount || 0);
+      if (scope === 'all' || !Object.keys(filter).length) {
+        await countService.setCount('attendanceRecords', 0).catch(() => {});
+      } else if (r1.deletedCount > 0) {
+        await countService.modifyCount('attendanceRecords', -r1.deletedCount).catch(() => {});
+      }
+      await logAction(req.user.trackId || req.user._id, req.user.name, req.user.role, 'Attendance Cleared', `Cleared ${deleted} attendance records (${scope || 'all'})`, 'attendance', 'warning', req.ip, req.user.sessionId, { module: 'control', subType: 'cleanup' });
+      return res.json({ ok: true, deleted, safetyBackupId: safetyBackup?.backupId || null });
+    }
+
+    if (action === 'logs') {
+      const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      const sessFilter = scope === 'all' ? { sessionId: { $ne: req.user.sessionId } } : { createdAt: { $lt: cutoff }, sessionId: { $ne: req.user.sessionId } };
+      if (M.LoginSession) {
+        const r = await M.LoginSession.deleteMany(sessFilter);
+        deleted = r.deletedCount || 0;
+      }
+      await logAction(req.user.trackId || req.user._id, req.user.name, req.user.role, 'Session Logs Cleared', `Cleared ${deleted} login session entries (${scope || 'recent30'}); audit log preserved (N23).`, 'system', 'warning', req.ip, req.user.sessionId, { module: 'control', subType: 'cleanup' });
+      return res.json({ ok: true, deleted, preservedAuditTrail: true, safetyBackupId: safetyBackup?.backupId || null });
+    }
+
+    if (action === 'clearall') {
+      if (!isSudoAdmin(req.user)) {
+        return res.status(403).json({ error: 'Only Sudo Admin can clear the entire database.' });
+      }
+      const allTeachers = await M.Teacher.find().select('_id trackId username specials pageRights').lean();
+      const sudoTeachers = allTeachers.filter(isSudoAdmin);
+      const sudoIds = sudoTeachers.map(t => t._id);
+      const sudoTrackIds = sudoTeachers.map(t => t.trackId).filter(Boolean);
+      const sudoUsernames = sudoTeachers.map(t => t.username).filter(Boolean);
+
+      const results = await Promise.all([
+        M.Student.deleteMany({}),
+        M.Teacher.deleteMany(sudoIds.length ? { _id: { $nin: sudoIds } } : {}),
+        M.User.deleteMany(sudoTrackIds.length || sudoUsernames.length ? { $and: [...(sudoTrackIds.length ? [{ trackId: { $nin: sudoTrackIds } }] : []), ...(sudoUsernames.length ? [{ username: { $nin: sudoUsernames } }] : [])] } : {}),
+        M.Department.deleteMany({}),
+        M.Class.deleteMany({}),
+        M.Subject.deleteMany({}),
+        M.Assignment.deleteMany({}),
+        M.ClassAttendance.deleteMany({}),
+        M.StudentAttendance.deleteMany({}),
+        M.Timetable ? M.Timetable.deleteMany({}) : { deletedCount: 0 },
+        M.Exam ? M.Exam.deleteMany({}) : { deletedCount: 0 },
+        M.Notification ? M.Notification.deleteMany({}) : { deletedCount: 0 }
+      ]);
+      deleted = results.reduce((s, r) => s + (r?.deletedCount || 0), 0);
+      if (countService.recountAll) {
+        await Promise.resolve(countService.recountAll(req.user.trackId || 'clearall')).catch(() => {});
+      }
+      await logAction(req.user.trackId || req.user._id, req.user.name, req.user.role, 'Entire Database Cleared', `Wiped ${deleted} documents (safety backup: ${safetyBackup.backupId})`, 'system', 'critical', req.ip, req.user.sessionId, { module: 'control', subType: 'cleanup', safetyBackupId: safetyBackup.backupId });
+      return res.json({ ok: true, deleted, safetyBackupId: safetyBackup.backupId });
+    }
+
+    return res.status(400).json({ error: 'Unsupported clean up action' });
   } catch (err) { return next(err); }
 }));
 
@@ -701,6 +1380,53 @@ router.post('/broadcast/send', authMiddleware, validate(S['POST /broadcast/send'
       failedCount: failedDetails.length,
       failedDetails,
       popupDurationSec: duration
+    });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+router.get('/broadcast/audience', authMiddleware, validate(S['GET /broadcast/audience']), requirePage('control', 'view', { tab: 'broadcasts' }), asyncHandler(async (req, res, next) => {
+  try {
+    const [student, teacher, hod, principal, admin] = await Promise.all([
+      M.Student.countDocuments({ active: { $ne: false } }),
+      M.Teacher.countDocuments({ active: { $ne: false } }),
+      M.Teacher.countDocuments({
+        active: { $ne: false },
+        $or: [{ 'specials.option': { $in: ['isHod', 'isHOD'] } }, { isHod: true }, { role: 'hod' }]
+      }),
+      M.Teacher.countDocuments({
+        active: { $ne: false },
+        $or: [{ 'specials.option': 'isPrincipal' }, { isPrincipal: true }]
+      }),
+      M.Teacher.countDocuments({
+        active: { $ne: false },
+        $or: [
+          { 'specials.option': 'isAdmin' },
+          { isAdmin: true },
+          { isSudoAdmin: true },
+          { adminFlag: { $in: ['sudo', 'super', 'sub', 'admin'] } },
+          { role: { $in: ['admin', 'sudo'] } }
+        ]
+      })
+    ]);
+    const canSendEmergency = Boolean(
+      isSudoAdmin(req.user) ||
+      req.user?.isPrincipal === true ||
+      req.access?.flags?.isPrincipal === true ||
+      req.user?.role === 'principal'
+    );
+    res.json({
+      ok: true,
+      counts: {
+        all: student + teacher,
+        student,
+        teacher,
+        hod,
+        principal,
+        admin
+      },
+      canSendEmergency
     });
   } catch (err) {
     return next(err);

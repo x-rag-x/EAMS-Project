@@ -1,0 +1,122 @@
+// Button State Management Utility
+// Replaces dbToast pattern with inline button feedback
+// Usage: withBtn(buttonElement, { busy: 'Saving…', done: 'Saved' }, asyncTask)
+
+/**
+ * Execute an async task with button state feedback
+ * @param {HTMLElement} btn - The button element
+ * @param {Object} options - Configuration
+ * @param {string} options.busy - Text to show during execution (e.g., "Saving…")
+ * @param {string} options.done - Text to show on success (e.g., "Saved")
+ * @param {string} options.fail - Text to show on error (default: "Failed — Retry")
+ * @param {number} options.doneMs - Duration to show done state before reverting (default: 1500)
+ * @param {Function} task - Async function to execute
+ * @returns {Promise} - Resolves with task result or rejects with error
+ */
+async function withBtn(btn, options, task) {
+  var opts = options || {};
+  if (!btn) {
+    var fallbackRes = await task();
+    if (typeof opts.onDone === 'function') opts.onDone(fallbackRes);
+    return fallbackRes;
+  }
+
+  var busy = opts.busy || 'Working…';
+  var done = opts.done || 'Done';
+  var fail = opts.fail || 'Failed — Retry';
+  var hasOnDone = typeof opts.onDone === 'function';
+  var doneMs = typeof opts.doneMs === 'number' ? opts.doneMs : (hasOnDone ? 700 : 1500);
+
+  // Clear previous error state if retrying
+  btn.classList.remove('is-error');
+  if (btn.parentNode) {
+    var prevErr = btn.parentNode.querySelector('.btn-error-msg');
+    if (prevErr) prevErr.remove();
+  }
+
+  // Store original state
+  var idle = btn.innerHTML;
+  var wasDisabled = btn.disabled;
+
+  // Set busy state
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  btn.classList.add('is-busy');
+
+  // Safely set content with dbToast spinner
+  var spinner = document.createElement('div');
+  spinner.className = 'db-spin';
+  btn.textContent = ' ' + busy;
+  btn.insertBefore(spinner, btn.firstChild);
+
+  try {
+    var result = await task();
+
+    // Set done state
+    btn.innerHTML = done;
+    btn.classList.remove('is-busy');
+    btn.classList.add('is-done');
+
+    // Revert to idle after delay (and close popup/callback if provided)
+    setTimeout(function() {
+      btn.innerHTML = idle;
+      btn.disabled = wasDisabled;
+      btn.classList.remove('is-done');
+      btn.removeAttribute('aria-busy');
+      if (hasOnDone) {
+        opts.onDone(result);
+      }
+    }, doneMs);
+
+    return result;
+  } catch (err) {
+    // Set error state
+    btn.innerHTML = fail;
+    btn.classList.remove('is-busy');
+    btn.classList.add('is-error');
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+
+    // Show error message if available
+    if (err && err.message) {
+      showInlineError(btn, err.message);
+    }
+
+    throw err;
+  }
+}
+
+/**
+ * Show inline error message below button
+ * @param {HTMLElement} btn - The button element
+ * @param {string} message - Error message to display
+ */
+function showInlineError(btn, message) {
+  // Remove existing error message
+  var existingError = btn.parentNode.querySelector('.btn-error-msg');
+  if (existingError) existingError.remove();
+
+  // Create new error message
+  var errorDiv = document.createElement('div');
+  errorDiv.className = 'btn-error-msg';
+  errorDiv.style.cssText = 'color: var(--color-error, #ef4444); font-size: 12px; margin-top: 4px;';
+  errorDiv.textContent = message;
+
+  // Insert after button
+  if (btn.nextSibling) {
+    btn.parentNode.insertBefore(errorDiv, btn.nextSibling);
+  } else {
+    btn.parentNode.appendChild(errorDiv);
+  }
+
+  // Auto-remove after 5 seconds
+  setTimeout(function() {
+    if (errorDiv.parentNode) errorDiv.remove();
+  }, 5000);
+}
+
+// Global exposure
+if (typeof window !== 'undefined') {
+  window.withBtn = withBtn;
+  window.showInlineError = showInlineError;
+}

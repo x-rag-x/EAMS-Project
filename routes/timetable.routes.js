@@ -1216,11 +1216,86 @@ router.use(authMiddleware);
 // In-memory cache for static master-data catalog (60s TTL, auto-invalidated on mutations)
 let _ttMasterDataCache = null;
 let _ttMasterDataCacheTime = 0;
+let _ttMasterDataInFlight = null;
 const TT_MASTER_DATA_TTL_MS = 60 * 1000;
 
 function invalidateTimetableMasterCache() {
   _ttMasterDataCache = null;
   _ttMasterDataCacheTime = 0;
+  _ttMasterDataInFlight = null;
+}
+
+async function loadMasterDataBasePayload() {
+  const [departments, classes, subjects, teachers, rooms, currentYear, timingSetsRaw, layoutPresetsRaw] = await Promise.all([
+    M.Department.find().sort({ name: 1 }).lean(),
+    M.Class.find({ status: { $ne: 'archived' } }).sort({ name: 1 }).lean(),
+    M.Subject.find().sort({ name: 1 }).lean(),
+    M.Teacher.find()
+      .select('_id name fullName username department deptId deptCode designation employeeNo email status trackId')
+      .sort({ fullName: 1 })
+      .lean(),
+    M.Room.find({ status: { $ne: 'Inactive' } })
+      .populate('buildingId', 'name code')
+      .sort({ hallNo: 1, name: 1 })
+      .lean(),
+    M.Year.findOne({ isCurrent: true }).lean(),
+    M.TimingSet.find().sort({ code: 1 }).lean(),
+    M.LayoutPreset.find({ active: { $ne: false } }).sort({ isDefault: -1, name: 1 }).lean()
+  ]);
+
+  let timingSets = timingSetsRaw || [];
+  let layoutPresets = layoutPresetsRaw || [];
+
+  // Auto-seed defaults on empty connected DB so client avoids follow-up /timing-sets & /layout-presets roundtrips
+  if (mongoose.connection?.readyState === 1) {
+    const seedTasks = [];
+    if (!timingSets.length) {
+      seedTasks.push(
+        M.TimingSet.insertMany(TIMING_SEED)
+          .catch(() => {})
+          .then(() => M.TimingSet.find().sort({ code: 1 }).lean())
+          .then(rows => { timingSets = rows || []; })
+      );
+    }
+    if (!layoutPresets.length) {
+      seedTasks.push(
+        seedDefaultPresetsIfNeeded()
+          .then(() => M.LayoutPreset.find({ active: { $ne: false } }).sort({ isDefault: -1, name: 1 }).lean())
+          .then(rows => { layoutPresets = rows || []; })
+      );
+    }
+    if (seedTasks.length) await Promise.all(seedTasks);
+  }
+
+  const classesWithCount = classes.map(c => ({
+    ...c,
+    studentCount: c.strength || 60
+  }));
+
+  const enrichedRooms = rooms.map(r => ({
+    ...r,
+    name: r.hallNo ? (r.name && r.name !== r.hallNo ? `${r.hallNo} - ${r.name}` : r.hallNo) : r.name
+  }));
+
+  let regulations = currentYear?.regulations || [];
+  if (!regulations.length) {
+    const anyYearWithRegs = await M.Year.findOne({ 'regulations.0': { $exists: true } }).lean();
+    regulations = anyYearWithRegs?.regulations || [
+      { code: '2021', name: 'Regulation 2021', year: '2021', isDefault: false },
+      { code: '2025', name: 'Regulation 2025', year: '2025', isDefault: true }
+    ];
+  }
+
+  return {
+    departments,
+    classesWithCount,
+    subjects,
+    teachers,
+    rooms: enrichedRooms,
+    regulations,
+    timingSets,
+    layoutPresets
+  };
 }
 
 router.get('/master-data', authMiddleware, validate(S['GET /master-data']), asyncHandler(async (req, res, next) => {
@@ -1237,55 +1312,18 @@ router.get('/master-data', authMiddleware, validate(S['GET /master-data']), asyn
     const isCacheFresh = baseData && (nowMs - _ttMasterDataCacheTime < TT_MASTER_DATA_TTL_MS);
 
     if (!isCacheFresh) {
-      const [departments, classes, subjects, teachers, rooms, currentYear, timingSets, layoutPresets] = await Promise.all([
-        M.Department.find().sort({ name: 1 }).lean(),
-        M.Class.find({ status: { $ne: 'archived' } }).sort({ name: 1 }).lean(),
-        M.Subject.find().sort({ name: 1 }).lean(),
-        M.Teacher.find()
-          .select('_id name fullName username department deptId deptCode designation employeeNo email status trackId')
-          .sort({ fullName: 1 })
-          .lean(),
-        M.Room.find({ status: { $ne: 'Inactive' } })
-          .populate('buildingId', 'name code')
-          .sort({ hallNo: 1, name: 1 })
-          .lean(),
-        M.Year.findOne({ isCurrent: true }).lean(),
-        M.TimingSet.find().sort({ code: 1 }).lean(),
-        M.LayoutPreset.find({ active: { $ne: false } }).sort({ isDefault: -1, name: 1 }).lean()
-      ]);
-
-      const classesWithCount = classes.map(c => ({
-        ...c,
-        studentCount: c.strength || 60
-      }));
-
-      const enrichedRooms = rooms.map(r => ({
-        ...r,
-        name: r.hallNo ? (r.name && r.name !== r.hallNo ? `${r.hallNo} - ${r.name}` : r.hallNo) : r.name
-      }));
-
-      let regulations = currentYear?.regulations || [];
-      if (!regulations.length) {
-        const anyYearWithRegs = await M.Year.findOne({ 'regulations.0': { $exists: true } }).lean();
-        regulations = anyYearWithRegs?.regulations || [
-          { code: '2021', name: 'Regulation 2021', year: '2021', isDefault: false },
-          { code: '2025', name: 'Regulation 2025', year: '2025', isDefault: true }
-        ];
+      if (!_ttMasterDataInFlight) {
+        _ttMasterDataInFlight = loadMasterDataBasePayload()
+          .then(payload => {
+            _ttMasterDataCache = payload;
+            _ttMasterDataCacheTime = Date.now();
+            return payload;
+          })
+          .finally(() => {
+            _ttMasterDataInFlight = null;
+          });
       }
-
-      baseData = {
-        departments,
-        classesWithCount,
-        subjects,
-        teachers,
-        rooms: enrichedRooms,
-        regulations,
-        timingSets: timingSets || [],
-        layoutPresets: layoutPresets || []
-      };
-
-      _ttMasterDataCache = baseData;
-      _ttMasterDataCacheTime = nowMs;
+      baseData = await _ttMasterDataInFlight;
     }
 
     // Role-based / department-based class filtering per user request
@@ -2001,6 +2039,7 @@ router.get('/timing-sets', validate(S['GET /timing-sets']), asyncHandler(async (
     let sets = await M.TimingSet.find().sort({ code: 1 }).lean();
     if (!sets || !sets.length) {
       await M.TimingSet.insertMany(TIMING_SEED);
+      invalidateTimetableMasterCache();
       sets = await M.TimingSet.find().sort({ code: 1 }).lean();
     } else {
       const s1 = sets.find(s => s.code === 'SET_1');
@@ -2009,6 +2048,7 @@ router.get('/timing-sets', validate(S['GET /timing-sets']), asyncHandler(async (
           { code: 'SET_1' },
           { $set: { lunchAfter: 5, periods: TIMING_SEED[0].periods } }
         );
+        invalidateTimetableMasterCache();
         sets = await M.TimingSet.find().sort({ code: 1 }).lean();
       }
     }
@@ -4353,6 +4393,7 @@ async function seedDefaultPresetsIfNeeded() {
     const count = await M.LayoutPreset.countDocuments();
     if (count === 0) {
       await M.LayoutPreset.insertMany(DEFAULT_PRESETS);
+      invalidateTimetableMasterCache();
     }
   } catch (err) {
     console.error('Failed to seed default presets:', err.message);
@@ -4375,6 +4416,7 @@ router.post('/layout-presets/seed', validate(S['POST /layout-presets/seed']), re
   try {
     await M.LayoutPreset.deleteMany({});
     const inserted = await M.LayoutPreset.insertMany(DEFAULT_PRESETS);
+    invalidateTimetableMasterCache();
     res.json({ ok: true, seededCount: inserted.length, presets: inserted });
   } catch (err) {
     if (typeof next === 'function') return next(err);
@@ -4392,7 +4434,9 @@ router.post('/layout-presets', validate(S['POST /layout-presets']), requireManag
       if (req.body && req.body[k] !== undefined) data[k] = req.body[k];
     }
     if (req.user && req.user.name) data.createdBy = req.user.name;
-    res.status(201).json(await M.LayoutPreset.create(data));
+    const created = await M.LayoutPreset.create(data);
+    invalidateTimetableMasterCache();
+    res.status(201).json(created);
   } catch (err) {
     if (typeof next === 'function') return next(err);
     return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({

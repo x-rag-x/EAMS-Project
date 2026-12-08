@@ -83,7 +83,7 @@
 .nt-meta span{display:inline-flex;align-items:center;gap:5px}
 .ntf .nt-meta button{font-size:12px;font-weight:600;color:var(--mut)}
 .nt-skel{height:86px;border-radius:18px;background:linear-gradient(90deg,#eef2ee 25%,#f8faf8 45%,#eef2ee 65%);background-size:300% 100%;animation:nt-shimmer 1.4s linear infinite}
-.nt-side{position:sticky;top:0;display:flex;flex-direction:column;gap:14px}
+.nt-side{position:sticky;top:76px;display:flex;flex-direction:column;gap:14px}
 .nt-card{border-radius:20px;background:#fff;box-shadow:inset 0 0 0 1px var(--line)}
 .nt-sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:6px}
 .nt-sum div{padding:12px 10px;text-align:center}

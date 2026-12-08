@@ -35,6 +35,11 @@ async function getNextRequestId(prefix, date = new Date()) {
     return `TR-GOD-${seqStr}`;
   }
 
+  // Special trackId format for Timetable Workspaces: TR-WKSP-0000
+  if (normPrefix === 'WS' || normPrefix === 'TR-WS' || normPrefix === 'WKSP' || normPrefix === 'TR-WKSP') {
+    return getNextTrackId('TR-WKSP');
+  }
+
   const d = new Date(date);
   // Get IST calendar year
   const istFormatter = new Intl.DateTimeFormat('en-IN', {
@@ -57,9 +62,9 @@ async function getNextRequestId(prefix, date = new Date()) {
 /**
  * Atomic Track ID Generator for Timetable entities (Workspaces, Drafts, Templates).
  * Format: <PREFIX>-<4+ digits>
- * Example: TR-WS-0001, TR-DR-0001, TR-TT-0001
+ * Example: TR-WKSP-0001, TR-DR-0001, TR-TT-0001
  * Uses non-yearly M.Counter key.
- * @param {string} prefix e.g. 'TR-WS', 'TR-DR', 'TR-TT' or 'WS', 'DR', 'TT'
+ * @param {string} prefix e.g. 'TR-WKSP', 'TR-DR', 'TR-TT' or 'WKSP', 'DR', 'TT'
  * @returns {Promise<string>}
  */
 async function getNextTrackId(prefix) {

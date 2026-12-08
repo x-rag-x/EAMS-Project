@@ -396,6 +396,174 @@ router.get('/', authMiddleware, validate(S['GET /']), requirePage('control', 'vi
 }));
 
 /**
+ * GET /api/undo/:id/preview
+ * Compute linked records and restoration conflict checks for a Recycle Bin item
+ */
+router.get('/:id/preview', authMiddleware, validate(S['GET /:id/preview']), requirePage('control', 'view'), asyncHandler(async (req, res, next) => {
+  try {
+    const entry = await M.UndoLog.findById(req.params.id).lean();
+    if (!entry) {
+      return res.status(404).json({ error: 'Recycle bin item not found or expired' });
+    }
+    if (!canAccessUndoEntry(req, entry)) {
+      return res.status(403).json({ error: 'Access denied: Recycle bin item is outside your scope or requires Sudo Admin' });
+    }
+
+    const col = String(entry.collectionName || '').toLowerCase().trim();
+    const snap = entry.snapshot || {};
+    const origId = snap._id;
+    const nowMs = Date.now();
+    const expMs = entry.expiresAt ? new Date(entry.expiresAt).getTime() : (nowMs + 10 * 86400000);
+    const daysLeft = Math.max(0, Math.ceil((expMs - nowMs) / 86400000));
+
+    const linkedRecords = [];
+    const checks = [];
+    let linkedCount = 0;
+
+    if (col === 'classes' || col === 'class') {
+      linkedRecords.push({ label: 'Class record', countLabel: '1', ok: true });
+      const className = snap.className || snap.name || '';
+      const subjCount = origId && M.Subject ? await M.Subject.countDocuments({ $or: [{ classId: origId }, { classIds: origId }] }).catch(() => 0) : 0;
+      const binSubjCount = origId ? await M.UndoLog.countDocuments({ collectionName: { $regex: /^subject/i }, 'snapshot.classId': origId }).catch(() => 0) : 0;
+      const totalSubj = subjCount + binSubjCount;
+      const ttCount = origId && M.Timetable ? await M.Timetable.countDocuments({ classId: origId }).catch(() => 0) : 0;
+      const stuCount = origId && M.Student ? await M.Student.countDocuments({ classId: origId }).catch(() => 0) : 0;
+      linkedCount = totalSubj + ttCount;
+      linkedRecords.push({ label: 'Subjects linked', countLabel: String(totalSubj), ok: true });
+      linkedRecords.push({ label: 'Timetable', countLabel: ttCount ? `${ttCount} draft${ttCount === 1 ? '' : 's'}` : '0', ok: true });
+      linkedRecords.push({ label: 'Students in the class', countLabel: `${stuCount} · not deleted`, ok: true });
+
+      const nameConflict = className && M.Class
+        ? await M.Class.findOne({ $or: [{ className }, { name: className }], ...(origId ? { _id: { $ne: origId } } : {}) }).select('_id').lean().catch(() => null)
+        : null;
+      checks.push({
+        label: 'No other class uses this name',
+        detail: nameConflict ? 'Name conflict' : 'Clear',
+        status: nameConflict ? 'conflict' : 'ok'
+      });
+
+      const advId = snap.advisorId || snap.classAdvisorId || null;
+      let advisorName = snap.advisorName || 'None assigned';
+      let advisorOk = true;
+      if (advId && M.Teacher) {
+        const adv = await M.Teacher.findById(advId).select('fullName name active').lean().catch(() => null);
+        if (adv) {
+          advisorName = adv.fullName || adv.name || advisorName;
+          advisorOk = adv.active !== false;
+        } else {
+          advisorName = 'Advisor removed';
+          advisorOk = false;
+        }
+      }
+      checks.push({
+        label: 'Advisor is still active',
+        detail: advisorName,
+        status: advisorOk ? 'ok' : 'warn'
+      });
+    } else if (col === 'departments' || col === 'department' || col === 'depts') {
+      linkedRecords.push({ label: 'Department record', countLabel: '1', ok: true });
+      const deptFilter = origId ? { $or: [{ deptId: origId }, { department: snap.name || snap.code }] } : { department: snap.name || snap.code };
+      const [clsCount, subjCount, stuCount, tchCount] = await Promise.all([
+        M.Class ? M.Class.countDocuments(deptFilter).catch(() => 0) : 0,
+        M.Subject ? M.Subject.countDocuments(deptFilter).catch(() => 0) : 0,
+        M.Student ? M.Student.countDocuments(deptFilter).catch(() => 0) : 0,
+        M.Teacher ? M.Teacher.countDocuments(deptFilter).catch(() => 0) : 0
+      ]);
+      linkedCount = clsCount + subjCount;
+      linkedRecords.push({ label: 'Classes in department', countLabel: String(clsCount), ok: true });
+      linkedRecords.push({ label: 'Subjects linked', countLabel: String(subjCount), ok: true });
+      linkedRecords.push({ label: 'Students & staff', countLabel: `${stuCount + tchCount} · linked`, ok: true });
+
+      const deptCode = snap.code || snap.deptCode || '';
+      const conflict = (snap.name || deptCode) && M.Department
+        ? await M.Department.findOne({ $or: [...(snap.name ? [{ name: snap.name }] : []), ...(deptCode ? [{ code: deptCode }] : [])], ...(origId ? { _id: { $ne: origId } } : {}) }).select('_id').lean().catch(() => null)
+        : null;
+      checks.push({
+        label: 'Department name & code are free',
+        detail: conflict ? 'Conflict' : 'Clear',
+        status: conflict ? 'conflict' : 'ok'
+      });
+    } else if (col === 'students' || col === 'student') {
+      linkedRecords.push({ label: 'Student record', countLabel: '1', ok: true });
+      linkedRecords.push({ label: 'Login account', countLabel: snap.username ? '1 · reactivated' : 'None', ok: true });
+      const attCount = snap.trackId && M.StudentAttendance
+        ? await M.StudentAttendance.countDocuments({ studentTrackId: snap.trackId }).catch(() => 0)
+        : 0;
+      linkedRecords.push({ label: 'Attendance history', countLabel: `${attCount} · intact`, ok: true });
+      linkedCount = snap.username ? 1 : 0;
+
+      const uConflict = snap.username && M.User
+        ? await M.User.findOne({ username: snap.username, ...(snap.trackId ? { trackId: { $ne: snap.trackId } } : {}) }).select('_id').lean().catch(() => null)
+        : null;
+      checks.push({
+        label: 'Username is available',
+        detail: uConflict ? 'In use' : 'Clear',
+        status: uConflict ? 'conflict' : 'ok'
+      });
+      if (snap.classId && M.Class) {
+        const cls = await M.Class.findById(snap.classId).select('className name').lean().catch(() => null);
+        checks.push({
+          label: 'Parent class exists',
+          detail: cls ? (cls.className || cls.name || 'Active') : 'Missing',
+          status: cls ? 'ok' : 'warn'
+        });
+      }
+    } else if (col === 'teachers' || col === 'teacher') {
+      linkedRecords.push({ label: 'Teacher profile', countLabel: '1', ok: true });
+      linkedRecords.push({ label: 'Login account', countLabel: snap.username ? '1 · reactivated' : 'None', ok: true });
+      const asgnCount = origId && M.Assignment
+        ? await M.Assignment.countDocuments({ teacherId: origId }).catch(() => 0)
+        : 0;
+      linkedRecords.push({ label: 'Class assignments', countLabel: String(asgnCount), ok: true });
+      linkedCount = (snap.username ? 1 : 0) + asgnCount;
+
+      const uConflict = snap.username && M.User
+        ? await M.User.findOne({ username: snap.username, ...(snap.trackId ? { trackId: { $ne: snap.trackId } } : {}) }).select('_id').lean().catch(() => null)
+        : null;
+      checks.push({
+        label: 'Username is available',
+        detail: uConflict ? 'In use' : 'Clear',
+        status: uConflict ? 'conflict' : 'ok'
+      });
+    } else if (col === 'subjects' || col === 'subject') {
+      linkedRecords.push({ label: 'Subject record', countLabel: '1', ok: true });
+      const asgnCount = origId && M.Assignment ? await M.Assignment.countDocuments({ subjectId: origId }).catch(() => 0) : 0;
+      linkedRecords.push({ label: 'Faculty assignments', countLabel: String(asgnCount), ok: true });
+      linkedCount = asgnCount;
+      const sConflict = (snap.code || snap.subjectCode) && M.Subject
+        ? await M.Subject.findOne({ $or: [{ code: snap.code || snap.subjectCode }, { subjectCode: snap.code || snap.subjectCode }], ...(origId ? { _id: { $ne: origId } } : {}) }).select('_id').lean().catch(() => null)
+        : null;
+      checks.push({
+        label: 'Subject code is free',
+        detail: sConflict ? 'Conflict' : 'Clear',
+        status: sConflict ? 'conflict' : 'ok'
+      });
+    } else {
+      linkedRecords.push({ label: `${entry.collectionName || 'Record'} snapshot`, countLabel: '1', ok: true });
+      checks.push({ label: 'Ready to restore', detail: 'Clear', status: 'ok' });
+    }
+
+    res.json({
+      ok: true,
+      data: {
+        id: String(entry._id),
+        collectionName: entry.collectionName,
+        label: entry.label,
+        deletedBy: entry.deletedBy || 'admin',
+        createdAt: entry.createdAt,
+        expiresAt: entry.expiresAt,
+        daysLeft,
+        linkedCount,
+        linkedRecords,
+        checks
+      }
+    });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+/**
  * GET /api/undo/:id
  * Retrieve details and raw snapshot of a single deleted item for inspection
  */

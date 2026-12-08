@@ -368,7 +368,7 @@
   function fetchServerState(retryCount) {
     if (typeof apiCall !== 'function' || isStudentUser()) return;
     var attempts = Number(retryCount) || 0;
-    apiCall('GET', '/timetable/user-scratchpad')
+    apiCall('GET', '/timetable/user-scratchpad', undefined, { timeout: 10000, retries: 0, background: true })
       .then(function (res) {
         if (res && res.ok && res.data) {
           var s = res.data;
@@ -419,7 +419,7 @@
   function fetchSharesList(retryCount) {
     if (typeof apiCall !== 'function' || state.accessDenied || isStudentUser()) return Promise.resolve();
     var attempts = Number(retryCount) || 0;
-    return apiCall('GET', '/timetable/user-scratchpad/shares')
+    return apiCall('GET', '/timetable/user-scratchpad/shares', undefined, { timeout: 10000, retries: 0, background: true })
       .then(function (res) {
         if (res && res.ok && res.data) {
           state.shares = {
@@ -2331,16 +2331,20 @@
       return;
     }
     loadLocalState();
+    var triggerDeferredSync = function () {
+      setTimeout(function () {
+        fetchServerState();
+        fetchSharesList();
+      }, 450);
+    };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', function () {
         mountDOM();
-        fetchServerState();
-        fetchSharesList();
+        triggerDeferredSync();
       });
     } else {
       mountDOM();
-      fetchServerState();
-      fetchSharesList();
+      triggerDeferredSync();
     }
   }
 

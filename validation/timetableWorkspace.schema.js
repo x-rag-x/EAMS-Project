@@ -281,6 +281,7 @@ module.exports = {
   'POST /workspaces/:id/archive': { params: z.object({ id: f.ref }).strict() },
   'POST /workspaces/:id/unarchive': { params: z.object({ id: f.ref }).strict() },
   'POST /workspaces/:id/duplicate': { params: z.object({ id: f.ref }).strict() },
+  'DELETE /workspaces/:id': { params: z.object({ id: f.ref }).strict() },
   'GET /workspaces/:id/calendar-dates': {
     params: z.object({ id: f.ref }).strict(),
     query: z.object({

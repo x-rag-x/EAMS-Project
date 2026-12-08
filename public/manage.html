@@ -10,9 +10,10 @@
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
   <script src="/js/core/icons.js"></script>
-  <script src="/js/core/searchableDropdown.js?v=20261028"></script>
+  <script src="/js/core/btnState.js"></script>
+  <script src="/js/core/searchableDropdown.js?v=20261208"></script>
   <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/manage.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/manage.css?v=3.2.0-sm3">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
@@ -438,59 +439,72 @@
 
   
   <div class="pg" id="pg-years">
-    <div class="page-hd">
+    <div class="yr-page-hd">
       <div>
-        <div class="page-title"><re-icon icon="book-open"></re-icon> Years</div>
-        <div class="page-sub">Manage academic years and batch progress.</div>
+        <h1 class="yr-page-title">Years</h1>
+        <p class="yr-page-sub">Manage academic years and batch progress.</p>
       </div>
-      <button class="btn-pri" onclick="openYearModal(null)">+ Add Academic Year</button>
+      <button type="button" class="yr-pill-pri" onclick="openYearModal(null)">+ Add academic year</button>
     </div>
 
-    
-    <div class="card" style="margin-bottom:16px;">
-      <div class="card-hd">
-        <div class="card-title"><re-icon icon="flag"></re-icon> Current Academic Year</div>
-        <div style="display:flex;gap:8px;">
-          <a href="/settings/academic" class="btn-out btn-sm" style="display:inline-flex;align-items:center;gap:4px;text-decoration:none;" title="Academic Configuration Settings">
-            <re-icon icon="settings" size="13"></re-icon> Academic Config
+    <div class="yr-card">
+      <div class="yr-card-hd">
+        <div class="yr-card-hd-left">
+          <span class="yr-card-ic"><re-icon icon="book-open" size="18"></re-icon></span>
+          <div>
+            <div class="yr-card-title">Current academic year</div>
+            <div class="yr-card-sub">Where each batch stands this year</div>
+          </div>
+        </div>
+        <div class="yr-card-actions">
+          <a href="/settings/academic" class="yr-pill-out" title="Academic Configuration Settings">
+            <re-icon icon="sliders" size="14"></re-icon> Academic config
           </a>
-          <button class="btn-out btn-sm" onclick="loadYears()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+          <button type="button" class="yr-pill-out" onclick="loadYears()">
+            <re-icon icon="refresh" size="14"></re-icon> Refresh
+          </button>
         </div>
       </div>
-      <div id="current-year-display" style="padding:14px 16px;" aria-busy="true"></div>
+      <div id="current-year-display" aria-busy="true"></div>
     </div>
 
-    
-    <div class="card" style="margin-bottom:16px;">
-      <div class="card-hd">
-        <div>
-          <div class="card-title"><re-icon icon="scroll"></re-icon> Curriculum Regulations</div>
-          <div style="font-size:11.5px;color:var(--tmu);margin-top:2px;">Institutional syllabus &amp; protocol years (e.g. 2021, 2025) applied across batches &amp; subjects.</div>
+    <div class="yr-card">
+      <div class="yr-card-hd">
+        <div class="yr-card-hd-left">
+          <span class="yr-card-ic"><re-icon icon="file-text" size="18"></re-icon></span>
+          <div>
+            <div class="yr-card-title">Curriculum regulations</div>
+            <div class="yr-card-sub">Institutional syllabus and protocol years, applied across batches and subjects.</div>
+          </div>
         </div>
-        <div style="display:flex;gap:8px;">
-          <a href="/settings/academic" class="btn-out btn-sm" style="display:inline-flex;align-items:center;gap:4px;text-decoration:none;" title="Configure Regulation Minimum Attendance">
-            <re-icon icon="settings" size="13"></re-icon> Min Att Settings
+        <div class="yr-card-actions">
+          <a href="/settings/academic" class="yr-pill-out" title="Configure Regulation Minimum Attendance">
+            Min attendance settings
           </a>
-          <button class="btn-pri btn-sm" onclick="openRegulationModal()">+ Add Regulation</button>
-          <button class="btn-out btn-sm" onclick="loadRegulations()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+          <button type="button" class="yr-pill-pri" onclick="openRegulationModal()">+ Add regulation</button>
         </div>
       </div>
       <div class="tw">
-        <table class="tbl">
-          <thead><tr><th>Code</th><th>Regulation Name</th><th>Effective Year</th><th>Min Att %</th><th>Default Status</th><th>Actions</th></tr></thead>
+        <table class="yr-tbl">
+          <thead><tr><th>Code</th><th>Regulation Name</th><th>Effective Year</th><th>Min Attendance</th><th>Default</th><th style="text-align:right;">Actions</th></tr></thead>
           <tbody id="regulations-tbody" aria-busy="true"></tbody>
         </table>
       </div>
     </div>
 
-    
-    <div class="card">
-      <div class="card-hd">
-        <div class="card-title"><re-icon icon="clipboard-list"></re-icon> All Academic Years</div>
+    <div class="yr-card">
+      <div class="yr-card-hd">
+        <div class="yr-card-hd-left">
+          <span class="yr-card-ic"><re-icon icon="calendar" size="18"></re-icon></span>
+          <div>
+            <div class="yr-card-title">All academic years</div>
+            <div class="yr-card-sub">Open a year to edit its batches and semester dates</div>
+          </div>
+        </div>
       </div>
       <div class="tw">
-        <table class="tbl">
-          <thead><tr><th>Academic Year</th><th>Batches</th><th>Current</th><th>Created By</th><th>Created At</th><th>Actions</th></tr></thead>
+        <table class="yr-tbl">
+          <thead><tr><th>Academic Year</th><th>Batches</th><th>Current</th><th>Created By</th><th>Created At</th><th style="text-align:right;">Actions</th></tr></thead>
           <tbody id="years-tbody" aria-busy="true"></tbody>
         </table>
       </div>
@@ -499,34 +513,34 @@
 
   
   <div class="pg" id="pg-subjects">
-    <div class="page-hd">
+    <div class="page-hd sm-page-hd">
       <div>
-        <div class="page-title"><re-icon icon="book"></re-icon> Subjects Manager</div>
+        <div class="page-title sm-page-title">Subjects Manager</div>
         <div class="page-sub">Define, approve, and lock semester subject allocations, slots, and combined sections per batch.</div>
       </div>
-      <div style="display:flex;gap:8px;">
-        <button class="btn-out btn-sm" onclick="openCloneSetModal()"><re-icon icon="copy" size="13"></re-icon> Clone Set</button>
-        <button class="btn-pri" onclick="openNewSetModal()">+ New Semester Set</button>
+      <div class="sm-hd-actions">
+        <button type="button" class="sm-pill-btn sm-pill-out" onclick="openCloneSetModal()"><re-icon icon="copy" size="14"></re-icon> Clone set</button>
+        <button type="button" class="sm-pill-btn sm-pill-pri" onclick="openNewSetModal()"><re-icon icon="plus" size="14"></re-icon> New semester set</button>
       </div>
     </div>
 
     
-    <div class="card sm-filter-card" style="margin-bottom:16px;">
+    <div class="card sm-filter-card">
       <div class="sm-filter-ribbon">
         <div class="sm-filter-field">
-          <label class="sm-filter-label" for="sm-filter-reg"><re-icon icon="file-text" size="12"></re-icon> Regulation</label>
+          <label class="sm-filter-label" for="sm-filter-reg">Regulation</label>
           <select id="sm-filter-reg" class="fc2 sm-filter-select" onchange="onSmFilterChange()" style="min-width:140px;"></select>
         </div>
         <div class="sm-filter-field sm-field-dept">
-          <label class="sm-filter-label" for="sm-filter-dept"><re-icon icon="building2" size="12"></re-icon> Department</label>
+          <label class="sm-filter-label" for="sm-filter-dept">Department</label>
           <select id="sm-filter-dept" class="fc2 sm-filter-select" onchange="onSmFilterChange()" style="min-width:200px;"></select>
         </div>
         <div class="sm-filter-field">
-          <label class="sm-filter-label" for="sm-filter-batch"><re-icon icon="calendar" size="12"></re-icon> Batch</label>
+          <label class="sm-filter-label" for="sm-filter-batch">Batch</label>
           <select id="sm-filter-batch" class="fc2 sm-filter-select" onchange="onSmFilterChange()" style="min-width:140px;"></select>
         </div>
         <div class="sm-filter-field sm-field-sm">
-          <label class="sm-filter-label" for="sm-filter-year"><re-icon icon="graduation-cap" size="12"></re-icon> Year</label>
+          <label class="sm-filter-label" for="sm-filter-year">Year</label>
           <select id="sm-filter-year" class="fc2 sm-filter-select" onchange="onSmFilterChange()" style="min-width:110px;">
             <option value="I">Year I</option>
             <option value="II">Year II</option>
@@ -535,7 +549,7 @@
           </select>
         </div>
         <div class="sm-filter-field sm-field-sm">
-          <label class="sm-filter-label" for="sm-filter-sem"><re-icon icon="book-open" size="12"></re-icon> Semester</label>
+          <label class="sm-filter-label" for="sm-filter-sem">Semester</label>
           <select id="sm-filter-sem" class="fc2 sm-filter-select" onchange="onSmFilterChange()" style="min-width:110px;">
             <option value="I">Sem I</option>
             <option value="II">Sem II</option>
@@ -548,15 +562,17 @@
           </select>
         </div>
         <div class="sm-filter-actions">
-          <button class="btn-out sm-refresh-btn" onclick="loadSubjectsManager()"><re-icon icon="refresh" size="13"></re-icon> Refresh</button>
+          <button type="button" class="sm-refresh-btn" onclick="loadSubjectsManager()" aria-label="Refresh subjects" title="Refresh"><re-icon icon="refresh" size="15"></re-icon></button>
         </div>
       </div>
     </div>
 
     
     <div id="sm-active-set-container">
-      <div style="text-align:center;padding:48px;background:#fff;border-radius:12px;border:1px dashed var(--br);color:var(--tmu);">
-        Select parameters above or click "+ New Semester Set" to configure courses for a semester.
+      <div class="sm-empty-card">
+        <div class="sm-empty-ic"><re-icon icon="layers" size="22"></re-icon></div>
+        <h3>Select semester parameters</h3>
+        <p>Choose a regulation, department, batch, year, and semester above or create a new semester set to configure courses.</p>
       </div>
     </div>
   </div>
@@ -848,85 +864,83 @@
 
 
 <div class="modal-bg" id="year-modal-bg" onclick="if(event.target===this)closeModal('year-modal-bg')">
-  <div class="modal modal-lg">
-    <div class="modal-hd">
-      <div>
-        <div class="modal-title" id="ym-title"><re-icon icon="book-open" size="18"></re-icon> Add Academic Year</div>
-        <div class="modal-sub" id="ym-sub">Create a new academic year with batch configurations</div>
+  <div class="modal modal-lg yr-modal">
+    <div class="yr-modal-hd">
+      <div class="yr-card-hd-left">
+        <span class="yr-card-ic"><re-icon icon="book-open" size="18"></re-icon></span>
+        <div>
+          <div class="yr-modal-title" id="ym-title">Add academic year</div>
+          <div class="yr-modal-sub" id="ym-sub">Create a new academic year with its batches</div>
+        </div>
       </div>
-      <div class="modal-close" onclick="closeModal('year-modal-bg')"><re-icon icon="x" size="18"></re-icon></div>
+      <button type="button" class="yr-modal-close" onclick="closeModal('year-modal-bg')" aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     <input type="hidden" id="ym-id">
 
-    
-    <div class="ym-autofill-bar" id="ym-autofill-bar" style="display:none;">
-      <div style="font-size:11.5px;color:#5b21b6;line-height:1.5;"><re-icon icon="sparkles"></re-icon> <strong>Auto-fill available</strong> — pull last year's batches forward, advanced by one semester, plus a fresh Year I intake.</div>
-      <button type="button" class="magic-btn" onclick="autoFillFromCurrentYear()" style="white-space:nowrap;"><re-icon icon="sparkles"></re-icon> Auto-fill</button>
-    </div>
-
-    
-    <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:12px;margin-bottom:14px;">
-      <div class="fg">
-        <label class="fl">Academic Year <span style="color:#dc2626;">*</span></label>
-        <input type="text" class="fc2" id="ym-acad-year" placeholder="e.g. 2026-2027" oninput="validateYearInput()">
-        <div class="field-check" id="ym-acad-check"><span style="color:var(--tdi);font-weight:500;">Format: YYYY-YYYY (e.g., 2026-2027)</span></div>
+    <div class="yr-modal-body">
+      <div class="ym-autofill-bar" id="ym-autofill-bar" style="display:none;">
+        <div class="ym-autofill-copy"><re-icon icon="sparkles" size="15"></re-icon> <strong>Auto-fill available.</strong> Bring last year's batches forward one semester, plus a new Year I intake.</div>
+        <button type="button" class="yr-pill-pri ym-autofill-btn" onclick="autoFillFromCurrentYear()">Auto-fill</button>
       </div>
-      <div class="fg">
-        <label class="fl">Set as Current Year</label>
-        <div class="ym-current-card" id="ym-current-card" onclick="toggleYmCurrent()">
-          <div class="toggle-track" id="ym-current-toggle"><div class="toggle-thumb"></div></div>
-          <span style="font-size:13px;font-weight:600;color:var(--td);" id="ym-current-label">No</span>
+
+      <div class="ym-top-grid">
+        <div class="fg">
+          <label class="yr-lbl" for="ym-acad-year">Academic year <span class="yr-req">*</span></label>
+          <input type="text" class="yr-input" id="ym-acad-year" placeholder="2027 - 2028" oninput="validateYearInput()">
+          <div class="field-check" id="ym-acad-check"><span style="color:var(--tmu);font-weight:500;">Format: YYYY-YYYY (e.g., 2026-2027)</span></div>
         </div>
-        <div class="field-check" id="ym-current-warn"></div>
-      </div>
-    </div>
-
-    
-    <div style="border-top:1px solid var(--brl);padding-top:14px;margin-bottom:12px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-        <div>
-          <div class="fl">Batch Configurations <span style="color:#dc2626;">*</span> <span class="batch-preview" id="ym-batch-count" style="margin-left:6px;">0 batches</span></div>
-          <div style="font-size:10px;color:var(--tmu);margin-top:2px;">Add all batches studying in this academic year</div>
+        <div class="fg">
+          <label class="yr-lbl">Set as current year</label>
+          <div class="ym-current-card" id="ym-current-card" onclick="toggleYmCurrent()">
+            <span class="ym-current-lbl" id="ym-current-label">No</span>
+            <div class="toggle-track" id="ym-current-toggle"><div class="toggle-thumb"></div></div>
+          </div>
+          <div class="field-check" id="ym-current-warn"></div>
         </div>
-        <button type="button" class="btn-out btn-xs" onclick="addBatchRow()" style="white-space:nowrap;">+ Add Batch</button>
       </div>
 
-      <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px;">
-        <span style="font-size:10px;color:var(--tmu);font-weight:600;text-transform:uppercase;letter-spacing:.4px;">Quick add:</span>
-        <button type="button" class="qa-chip" onclick="quickAddBatch('I')">+ Year I</button>
-        <button type="button" class="qa-chip" onclick="quickAddBatch('II')">+ Year II</button>
-        <button type="button" class="qa-chip" onclick="quickAddBatch('III')">+ Year III</button>
-        <button type="button" class="qa-chip" onclick="quickAddBatch('IV')">+ Year IV</button>
-      </div>
-
-      <div id="ym-batch-rows" style="display:flex;flex-direction:column;gap:8px;">
-        
-      </div>
-    </div>
-
-    
-    <div style="border-top:1px solid var(--brl);padding-top:14px;margin-bottom:12px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-        <div>
-          <div class="fl">Semester Dates <span style="color:var(--tmu);font-weight:400;">(Optional)</span> <span class="batch-preview" id="ym-sem-count" style="margin-left:6px;">0 semesters</span></div>
-          <div style="font-size:10px;color:var(--tmu);margin-top:2px;">Set start/end dates for each semester (used by Export Center)</div>
+      <div class="ym-section">
+        <div class="ym-sec-hd">
+          <div>
+            <div class="ym-sec-title">Batch configurations <span class="yr-req">*</span> <span class="yr-count-pill" id="ym-batch-count">0 batches</span></div>
+            <div class="ym-sec-sub">Add every batch studying in this year</div>
+          </div>
+          <button type="button" class="yr-pill-out" onclick="addBatchRow()">+ Add batch</button>
         </div>
-        <button type="button" class="btn-out btn-xs" onclick="addSemesterDateRow()" style="white-space:nowrap;">+ Add Semester</button>
+
+        <div class="ym-quick-row">
+          <span class="ym-quick-lbl">Quick add:</span>
+          <button type="button" class="qa-chip" onclick="quickAddBatch('I')">+ Year I</button>
+          <button type="button" class="qa-chip" onclick="quickAddBatch('II')">+ Year II</button>
+          <button type="button" class="qa-chip" onclick="quickAddBatch('III')">+ Year III</button>
+          <button type="button" class="qa-chip" onclick="quickAddBatch('IV')">+ Year IV</button>
+        </div>
+
+        <div id="ym-batch-rows" class="ym-rows-stack"></div>
       </div>
 
-      <div id="ym-semester-rows" style="display:flex;flex-direction:column;gap:8px;">
-        
+      <div class="ym-section">
+        <div class="ym-sec-hd">
+          <div>
+            <div class="ym-sec-title">Semester dates <span style="font-weight:500;color:var(--tmu);">(optional)</span> <span class="yr-count-pill" id="ym-sem-count">0 semesters</span></div>
+            <div class="ym-sec-sub">Start and end of each semester, used by the Export Center</div>
+          </div>
+          <button type="button" class="yr-pill-out" onclick="addSemesterDateRow()">+ Add semester</button>
+        </div>
+
+        <div id="ym-semester-rows" class="ym-rows-stack"></div>
+      </div>
+
+      <div class="ym-info-banner">
+        <re-icon icon="info" size="16"></re-icon>
+        <span>Batch name and Track ID fill in as you type the entry-year range (for example 2026-2030). Choosing a current year narrows the semester options to the two that belong to it.</span>
       </div>
     </div>
 
-    <div class="banner-blue" style="margin-bottom:12px;font-size:11px;">
-      <re-icon icon="lightbulb"></re-icon> <strong>Quick Guide:</strong> Batch name and Track ID auto-fill as you type — type the entry-year range (e.g. <strong>2026-2030</strong>) and the Track ID fills in automatically. Picking a Current Year also narrows the Semester options to the two that belong to it.
-    </div>
-
-    <div class="form-actions">
-      <button class="btn-form-del" id="ym-delete-btn" style="display:none;" onclick="deleteYear()"><re-icon icon="trash2" size="14"></re-icon> Delete Year</button>
-      <button class="btn-form-ghost" onclick="closeModal('year-modal-bg')">Cancel</button>
-      <button class="btn-form-pri" id="ym-save-btn" onclick="saveYear()" disabled style="opacity:.5;cursor:not-allowed;"><re-icon icon="save" size="14"></re-icon> Save Year</button>
+    <div class="yr-modal-ft">
+      <button type="button" class="btn-form-del" id="ym-delete-btn" style="display:none;margin-right:auto;" onclick="deleteYear()"><re-icon icon="trash2" size="14"></re-icon> Delete year</button>
+      <button type="button" class="yr-pill-out" onclick="closeModal('year-modal-bg')">Cancel</button>
+      <button type="button" class="yr-pill-pri" id="ym-save-btn" onclick="saveYear()" disabled style="opacity:.5;cursor:not-allowed;"><re-icon icon="check" size="14"></re-icon> Save year</button>
     </div>
   </div>
 </div>
@@ -1000,37 +1014,46 @@
 
 
 <div class="modal-bg" id="reg-modal-bg" onclick="if(event.target===this)closeModal('reg-modal-bg')">
-  <div class="modal" style="max-width:480px;">
-    <div class="modal-hd">
-      <div>
-        <div class="modal-title" id="reg-m-title"><re-icon icon="scroll" size="18"></re-icon> Add Curriculum Regulation</div>
-        <div class="modal-sub">Define regulation year protocol for subjects and batches</div>
+  <div class="modal yr-modal" style="max-width:480px;">
+    <div class="yr-modal-hd">
+      <div class="yr-card-hd-left">
+        <span class="yr-card-ic"><re-icon icon="file-text" size="18"></re-icon></span>
+        <div>
+          <div class="yr-modal-title" id="reg-m-title">Add curriculum regulation</div>
+          <div class="yr-modal-sub" id="reg-m-sub">Define the regulation year for subjects and batches</div>
+        </div>
       </div>
-      <div class="modal-close" onclick="closeModal('reg-modal-bg')"><re-icon icon="x" size="18"></re-icon></div>
+      <button type="button" class="yr-modal-close" onclick="closeModal('reg-modal-bg')" aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
     </div>
-    <div class="fg" style="margin-bottom:12px;">
-      <label class="fl">Regulation Code / Year *</label>
-      <input type="text" class="fc2" id="reg-code-inp" placeholder="e.g. 2021 or 2025" maxlength="10">
-      <div style="font-size:10.5px;color:var(--tmu);margin-top:3px;">Institutional regulation year (e.g. 2021, 2025)</div>
+    <div class="yr-modal-body">
+      <div class="fg" style="margin-bottom:14px;">
+        <label class="yr-lbl" for="reg-code-inp">Regulation code / year <span class="yr-req">*</span></label>
+        <input type="text" class="yr-input" id="reg-code-inp" placeholder="e.g. 2029" maxlength="10">
+      </div>
+      <div class="fg" style="margin-bottom:14px;">
+        <label class="yr-lbl" for="reg-name-inp">Regulation title <span class="yr-req">*</span></label>
+        <input type="text" class="yr-input" id="reg-name-inp" placeholder="e.g. Regulation 2029" maxlength="50">
+      </div>
+      <div class="fg" style="margin-bottom:16px;">
+        <label class="yr-lbl">Minimum attendance (%)</label>
+        <div class="reg-stepper">
+          <button type="button" class="reg-step-btn" onclick="stepRegMinAtt(-1)" aria-label="Decrease minimum attendance">−</button>
+          <span class="reg-step-val" id="reg-minatt-display">75 %</span>
+          <button type="button" class="reg-step-btn" onclick="stepRegMinAtt(1)" aria-label="Increase minimum attendance">+</button>
+        </div>
+        <input type="number" id="reg-minatt-inp" value="75" min="0" max="100" hidden>
+        <div style="font-size:11.5px;color:var(--tmu);margin-top:6px;">The threshold for students under this regulation. Default is 75.</div>
+      </div>
+      <div class="fg" style="margin-bottom:0;">
+        <label class="reg-chk-label">
+          <input type="checkbox" id="reg-default-chk" class="reg-chk-inp">
+          <span>Set as the default regulation for new subjects</span>
+        </label>
+      </div>
     </div>
-    <div class="fg" style="margin-bottom:12px;">
-      <label class="fl">Regulation Title *</label>
-      <input type="text" class="fc2" id="reg-name-inp" placeholder="e.g. Regulation 2021" maxlength="50">
-    </div>
-    <div class="fg" style="margin-bottom:12px;">
-      <label class="fl">Min. Attendance Requirement (%)</label>
-      <input type="number" class="fc2" id="reg-minatt-inp" placeholder="75" min="0" max="100" value="75">
-      <div style="font-size:10.5px;color:var(--tmu);margin-top:3px;">Minimum attendance threshold (%) for students under this regulation (default 75)</div>
-    </div>
-    <div class="fg" style="margin-bottom:16px;">
-      <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;">
-        <input type="checkbox" id="reg-default-chk">
-        <span>Set as Default Regulation for new subjects</span>
-      </label>
-    </div>
-    <div class="form-actions">
-      <button class="btn-form-ghost" onclick="closeModal('reg-modal-bg')">Cancel</button>
-      <button class="btn-form-pri" onclick="saveRegulation()"><re-icon icon="save" size="14"></re-icon> Save Regulation</button>
+    <div class="yr-modal-ft">
+      <button type="button" class="yr-pill-out" onclick="closeModal('reg-modal-bg')">Cancel</button>
+      <button type="button" class="yr-pill-pri" onclick="saveRegulation()"><re-icon icon="check" size="14"></re-icon> Save regulation</button>
     </div>
   </div>
 </div>
@@ -1045,41 +1068,45 @@
 <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
 <script src="/js/pages/pages.routes.js"></script>
-<script src="/js/pages/manage.page.js?v=3.0.0-sb1"></script>
+<script src="/js/pages/manage.page.js?v=3.2.0-sm3"></script>
 
   
   <div class="modal-bg" id="modal-sm-new-set">
-    <div class="modal modal-sm" style="max-width:480px;background:#fff;border-radius:12px;padding:24px;">
-      <div class="modal-hd" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
-        <h2 style="font-size:16px;font-weight:700;margin:0;"><re-icon icon="book"></re-icon> New Semester Subject Set</h2>
-        <button type="button" class="modal-close" onclick="closeModal('modal-sm-new-set')"><re-icon icon="x" size="18"></re-icon></button>
+    <div class="modal sm-modal" role="dialog" aria-modal="true" aria-labelledby="sm-new-title">
+      <div class="sm-m-hd">
+        <div class="sm-m-ic"><re-icon icon="layers" size="20"></re-icon></div>
+        <div class="sm-m-titlewrap">
+          <h2 class="sm-m-title" id="sm-new-title">New semester subject set</h2>
+          <p class="sm-m-sub">Create an empty draft for a batch and semester</p>
+        </div>
+        <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-new-set')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
       </div>
-      <div class="modal-body">
-        <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Regulation *</label>
-          <select id="sm-new-reg" class="fc2" style="width:100%;"></select>
+      <div class="sm-m-body">
+        <div class="sm-m-fg">
+          <label class="sm-m-lbl" for="sm-new-reg">Regulation *</label>
+          <select id="sm-new-reg" class="sm-m-ctrl" onchange="updateNewSetPreview()"></select>
         </div>
-        <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Department *</label>
-          <select id="sm-new-dept" class="fc2" style="width:100%;"></select>
+        <div class="sm-m-fg">
+          <label class="sm-m-lbl" for="sm-new-dept">Department *</label>
+          <select id="sm-new-dept" class="sm-m-ctrl" onchange="updateNewSetPreview()"></select>
         </div>
-        <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Batch *</label>
-          <select id="sm-new-batch" class="fc2" style="width:100%;"></select>
+        <div class="sm-m-fg">
+          <label class="sm-m-lbl" for="sm-new-batch">Batch *</label>
+          <select id="sm-new-batch" class="sm-m-ctrl" onchange="updateNewSetPreview()"></select>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">
-          <div class="fg">
-            <label class="fl">Year Level *</label>
-            <select id="sm-new-year" class="fc2" style="width:100%;">
+        <div class="sm-m-grid2">
+          <div class="sm-m-fg">
+            <label class="sm-m-lbl" for="sm-new-year">Year level *</label>
+            <select id="sm-new-year" class="sm-m-ctrl" onchange="updateNewSetPreview()">
               <option value="I">Year I</option>
               <option value="II">Year II</option>
               <option value="III">Year III</option>
               <option value="IV">Year IV</option>
             </select>
           </div>
-          <div class="fg">
-            <label class="fl">Semester *</label>
-            <select id="sm-new-semester" class="fc2" style="width:100%;">
+          <div class="sm-m-fg">
+            <label class="sm-m-lbl" for="sm-new-semester">Semester *</label>
+            <select id="sm-new-semester" class="sm-m-ctrl" onchange="updateNewSetPreview()">
               <option value="I">Sem I</option>
               <option value="II">Sem II</option>
               <option value="III">Sem III</option>
@@ -1091,132 +1118,176 @@
             </select>
           </div>
         </div>
+        <div class="sm-m-info">
+          <re-icon icon="info" size="15"></re-icon>
+          <span id="sm-new-preview">Creates a Draft semester set, ready for subjects.</span>
+        </div>
       </div>
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;">
-        <button type="button" class="btn-out" onclick="closeModal('modal-sm-new-set')">Cancel</button>
-        <button type="button" class="btn-pri" onclick="submitCreateNewSet()">Create Set</button>
+      <div class="sm-m-ft">
+        <button type="button" class="sm-pill-btn sm-pill-out" onclick="closeModal('modal-sm-new-set')">Cancel</button>
+        <button type="button" class="sm-pill-btn sm-pill-pri" onclick="submitCreateNewSet()"><re-icon icon="plus" size="14"></re-icon> Create set</button>
       </div>
     </div>
   </div>
 
   
   <div class="modal-bg" id="modal-sm-add-subj">
-    <div class="modal modal-sm" style="max-width:540px;background:#fff;border-radius:12px;padding:24px;">
-      <div class="modal-hd" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
-        <h2 style="font-size:16px;font-weight:700;margin:0;"><re-icon icon="plus"></re-icon> Add Subject to Semester Set</h2>
-        <button type="button" class="modal-close" onclick="closeModal('modal-sm-add-subj')"><re-icon icon="x" size="18"></re-icon></button>
+    <div class="modal sm-modal sm-modal-wide" role="dialog" aria-modal="true" aria-labelledby="sm-add-subj-title">
+      <div class="sm-m-hd">
+        <div class="sm-m-ic"><re-icon icon="plus" size="20"></re-icon></div>
+        <div class="sm-m-titlewrap">
+          <h2 class="sm-m-title" id="sm-add-subj-title">Add subject to semester set</h2>
+          <p class="sm-m-sub">Configure weekly slots, category, block length, and blend split</p>
+        </div>
+        <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-add-subj')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
       </div>
-      <div class="modal-body">
-        <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Select Subject from Catalog *</label>
-          <select id="sm-add-subj-select" class="fc2" onchange="onCatalogSubjPicked(this.value)" style="width:100%;"></select>
+      <div class="sm-m-body">
+        <div class="sm-add-tabs" role="tablist" aria-label="Add subject mode">
+          <button type="button" class="sm-add-tab active" id="sm-add-tab-single" role="tab" aria-selected="true" onclick="switchSmAddTab('single')">
+            <re-icon icon="plus-circle" size="14"></re-icon> Single Subject
+          </button>
+          <button type="button" class="sm-add-tab" id="sm-add-tab-all" role="tab" aria-selected="false" onclick="switchSmAddTab('all')">
+            <re-icon icon="layers" size="14"></re-icon> Add All
+            <span class="sm-add-tab-badge" id="sm-add-all-badge">0</span>
+          </button>
         </div>
-        <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Teaching Department (Service Dept)</label>
-          <select id="sm-add-teaching-dept" class="fc2" style="width:100%;"></select>
+
+        <div id="sm-add-pane-single">
+          <div class="sm-m-fg">
+            <label class="sm-m-lbl" for="sm-add-subj-select">Select subject from catalog *</label>
+            <select id="sm-add-subj-select" class="sm-m-ctrl" onchange="onCatalogSubjPicked(this.value)"></select>
+          </div>
+          <div class="sm-m-fg">
+            <label class="sm-m-lbl" for="sm-add-teaching-dept">Teaching department (service dept)</label>
+            <select id="sm-add-teaching-dept" class="sm-m-ctrl"></select>
+          </div>
+          <div class="sm-m-grid3">
+            <div class="sm-m-fg">
+              <label class="sm-m-lbl" for="sm-add-slots-min">Slots min</label>
+              <input type="number" id="sm-add-slots-min" class="sm-m-ctrl" value="5" min="1" max="15">
+            </div>
+            <div class="sm-m-fg">
+              <label class="sm-m-lbl" for="sm-add-slots-target">Slots target *</label>
+              <input type="number" id="sm-add-slots-target" class="sm-m-ctrl" value="5" min="1" max="15">
+            </div>
+            <div class="sm-m-fg">
+              <label class="sm-m-lbl" for="sm-add-slots-max">Slots max</label>
+              <input type="number" id="sm-add-slots-max" class="sm-m-ctrl" value="7" min="1" max="15">
+            </div>
+          </div>
+          <div class="sm-m-grid2">
+            <div class="sm-m-fg">
+              <label class="sm-m-lbl" for="sm-add-category">Category</label>
+              <select id="sm-add-category" class="sm-m-ctrl">
+                <option value="easy">Easy</option>
+                <option value="important">Important</option>
+                <option value="hard">Hard</option>
+              </select>
+            </div>
+            <div class="sm-m-fg">
+              <label class="sm-m-lbl" for="sm-add-block-len">Block length</label>
+              <input type="number" id="sm-add-block-len" class="sm-m-ctrl" value="1" min="1" max="4">
+            </div>
+          </div>
+          <div id="sm-add-blend-toggle-row">
+            <label class="sm-m-check">
+              <input type="checkbox" id="sm-add-blend-chk" onchange="toggleSmAddBlend(this.checked)">
+              <span>Blend subject (Theory + Lab component)</span>
+            </label>
+          </div>
+          <div id="sm-add-blend-wrap" class="sm-m-blend-box" style="display:none;">
+            <div class="sm-m-fg">
+              <label class="sm-m-lbl" for="sm-add-blend-theory">Theory component slots</label>
+              <input type="number" id="sm-add-blend-theory" class="sm-m-ctrl" value="6" min="0" max="12">
+            </div>
+            <div class="sm-m-fg">
+              <label class="sm-m-lbl" for="sm-add-blend-lab">Lab component slots</label>
+              <input type="number" id="sm-add-blend-lab" class="sm-m-ctrl" value="3" min="0" max="12">
+            </div>
+          </div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px;">
-          <div class="fg">
-            <label class="fl">Slots Min</label>
-            <input type="number" id="sm-add-slots-min" class="fc2" value="5" min="1" max="15" style="width:100%;">
+
+        <div id="sm-add-pane-all" style="display:none;">
+          <div class="sm-bulk-toolbar">
+            <input type="text" id="sm-add-all-search" class="sm-m-ctrl sm-bulk-search" placeholder="Filter catalog subjects by name or code…" oninput="renderSmAddAllCards()">
+            <div class="sm-bulk-actions">
+              <button type="button" class="sm-bulk-mini-btn" onclick="selectAllSmBulkCards(true)">Select All</button>
+              <button type="button" class="sm-bulk-mini-btn" onclick="selectAllSmBulkCards(false)">Clear</button>
+              <span class="sm-bulk-count-pill" id="sm-add-all-selected-count">0 selected</span>
+            </div>
           </div>
-          <div class="fg">
-            <label class="fl">Slots Target *</label>
-            <input type="number" id="sm-add-slots-target" class="fc2" value="5" min="1" max="15" style="width:100%;">
-          </div>
-          <div class="fg">
-            <label class="fl">Slots Max</label>
-            <input type="number" id="sm-add-slots-max" class="fc2" value="7" min="1" max="15" style="width:100%;">
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
-          <div class="fg">
-            <label class="fl">Category</label>
-            <select id="sm-add-category" class="fc2" style="width:100%;">
-              <option value="easy">Easy</option>
-              <option value="important">Important</option>
-              <option value="hard">Hard</option>
-            </select>
-          </div>
-          <div class="fg">
-            <label class="fl">Block Length</label>
-            <input type="number" id="sm-add-block-len" class="fc2" value="1" min="1" max="4" style="width:100%;">
-          </div>
-        </div>
-        <div class="fg" id="sm-add-blend-toggle-row" style="margin-bottom:8px;">
-          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;cursor:pointer;">
-            <input type="checkbox" id="sm-add-blend-chk" onchange="toggleSmAddBlend(this.checked)">
-            <span>Blend Subject (Theory + Lab Component)</span>
-          </label>
-        </div>
-        <div id="sm-add-blend-wrap" style="display:none;grid-template-columns:1fr 1fr;gap:10px;background:var(--bg2,#f8fafc);padding:10px;border-radius:8px;">
-          <div class="fg">
-            <label class="fl">Theory Component Slots</label>
-            <input type="number" id="sm-add-blend-theory" class="fc2" value="6" min="0" max="12" style="width:100%;">
-          </div>
-          <div class="fg">
-            <label class="fl">Lab Component Slots</label>
-            <input type="number" id="sm-add-blend-lab" class="fc2" value="3" min="0" max="12" style="width:100%;">
-          </div>
+          <div id="sm-add-all-cards-grid" class="sm-bulk-grid"></div>
         </div>
       </div>
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;">
-        <button type="button" class="btn-out" onclick="closeModal('modal-sm-add-subj')">Cancel</button>
-        <button type="button" class="btn-pri" onclick="submitAddSubjectToSet()">Add to Set</button>
+      <div class="sm-m-ft">
+        <button type="button" class="sm-pill-btn sm-pill-out" onclick="closeModal('modal-sm-add-subj')">Cancel</button>
+        <button type="button" class="sm-pill-btn sm-pill-pri" id="sm-add-submit-btn" onclick="handleSmAddModalSubmit()"><re-icon icon="plus" size="14"></re-icon> Add to set</button>
       </div>
     </div>
   </div>
 
   
   <div class="modal-bg" id="modal-sm-amend">
-    <div class="modal modal-sm" style="max-width:440px;background:#fff;border-radius:12px;padding:24px;">
-      <div class="modal-hd" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-        <h2 style="font-size:16px;font-weight:700;margin:0;"><re-icon icon="edit"></re-icon> Amend Locked Set</h2>
-        <button type="button" class="modal-close" onclick="closeModal('modal-sm-amend')"><re-icon icon="x" size="18"></re-icon></button>
+    <div class="modal sm-modal" role="dialog" aria-modal="true" aria-labelledby="sm-amend-title">
+      <div class="sm-m-hd">
+        <div class="sm-m-ic"><re-icon icon="lock" size="19"></re-icon></div>
+        <div class="sm-m-titlewrap">
+          <h2 class="sm-m-title" id="sm-amend-title">Amend locked set</h2>
+          <p class="sm-m-sub" id="sm-amend-sub">This set is locked for timetable generation</p>
+        </div>
+        <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-amend')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
       </div>
-      <div class="modal-body">
-        <p style="font-size:12.5px;color:var(--tmu);margin-bottom:12px;">This set is currently Locked for timetable generation. To make adjustments, specify an amendment reason. The set will return to Draft state for revisions.</p>
-        <div class="fg">
-          <label class="fl">Amendment Reason *</label>
-          <textarea id="sm-amend-reason" class="fc2" rows="3" placeholder="e.g. Added Advanced Algorithms elective component" style="width:100%;"></textarea>
+      <div class="sm-m-body">
+        <p class="sm-m-lead">Unlocking returns the set to <b>Draft</b> state so you can add, adjust, or remove subjects before re-approval.</p>
+        <div class="sm-m-fg">
+          <label class="sm-m-lbl" for="sm-amend-reason">Amendment reason *</label>
+          <textarea id="sm-amend-reason" class="sm-m-textarea" rows="3" placeholder="e.g. Adjusted weekly ceiling for Computer Networks blend component"></textarea>
+        </div>
+        <div class="sm-m-info">
+          <re-icon icon="info" size="15"></re-icon>
+          <span>The reason is saved in the lifecycle audit log with your name.</span>
         </div>
       </div>
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;">
-        <button type="button" class="btn-out" onclick="closeModal('modal-sm-amend')">Cancel</button>
-        <button type="button" class="btn-pri" onclick="submitAmendSet()">Unlock for Amendment</button>
+      <div class="sm-m-ft">
+        <button type="button" class="sm-pill-btn sm-pill-out" onclick="closeModal('modal-sm-amend')">Cancel</button>
+        <button type="button" class="sm-pill-btn sm-pill-dark" onclick="submitAmendSet()">Unlock for amendment</button>
       </div>
     </div>
   </div>
 
   
   <div class="modal-bg" id="modal-sm-clone">
-    <div class="modal modal-sm" style="max-width:460px;background:#fff;border-radius:12px;padding:24px;">
-      <div class="modal-hd" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-        <h2 style="font-size:16px;font-weight:700;margin:0;"><re-icon icon="copy"></re-icon> Clone Semester Subject Set</h2>
-        <button type="button" class="modal-close" onclick="closeModal('modal-sm-clone')"><re-icon icon="x" size="18"></re-icon></button>
+    <div class="modal sm-modal" role="dialog" aria-modal="true" aria-labelledby="sm-clone-title">
+      <div class="sm-m-hd">
+        <div class="sm-m-ic"><re-icon icon="copy" size="19"></re-icon></div>
+        <div class="sm-m-titlewrap">
+          <h2 class="sm-m-title" id="sm-clone-title">Clone semester subject set</h2>
+          <p class="sm-m-sub">Copy a set into another batch or semester</p>
+        </div>
+        <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-clone')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
       </div>
-      <div class="modal-body">
-        <div class="fg" style="margin-bottom:12px;" id="sm-clone-source-wrap">
-          <label class="fl"><re-icon icon="book" size="12"></re-icon> Source Set to Clone From *</label>
-          <select id="sm-clone-source-set" class="fc2" style="width:100%;"></select>
+      <div class="sm-m-body">
+        <div class="sm-m-fg" id="sm-clone-source-wrap">
+          <label class="sm-m-lbl" for="sm-clone-source-set">Source set to clone from *</label>
+          <select id="sm-clone-source-set" class="sm-m-ctrl"></select>
         </div>
-        <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Target Batch *</label>
-          <select id="sm-clone-batch" class="fc2" style="width:100%;"></select>
+        <div class="sm-m-fg">
+          <label class="sm-m-lbl" for="sm-clone-batch">Target batch *</label>
+          <select id="sm-clone-batch" class="sm-m-ctrl"></select>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div class="fg">
-            <label class="fl">Target Year Level *</label>
-            <select id="sm-clone-year" class="fc2" style="width:100%;">
+        <div class="sm-m-grid2">
+          <div class="sm-m-fg">
+            <label class="sm-m-lbl" for="sm-clone-year">Target year level *</label>
+            <select id="sm-clone-year" class="sm-m-ctrl">
               <option value="I">Year I</option>
               <option value="II">Year II</option>
               <option value="III">Year III</option>
               <option value="IV">Year IV</option>
             </select>
           </div>
-          <div class="fg">
-            <label class="fl">Target Semester *</label>
-            <select id="sm-clone-sem" class="fc2" style="width:100%;">
+          <div class="sm-m-fg">
+            <label class="sm-m-lbl" for="sm-clone-sem">Target semester *</label>
+            <select id="sm-clone-sem" class="sm-m-ctrl">
               <option value="I">Sem I</option>
               <option value="II">Sem II</option>
               <option value="III">Sem III</option>
@@ -1228,10 +1299,29 @@
             </select>
           </div>
         </div>
+        <div class="sm-m-info">
+          <re-icon icon="info" size="15"></re-icon>
+          <span>The copy starts as a Draft that you can edit before submitting.</span>
+        </div>
       </div>
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;">
-        <button type="button" class="btn-out" onclick="closeModal('modal-sm-clone')">Cancel</button>
-        <button type="button" class="btn-pri" onclick="submitCloneSet()">Clone Set</button>
+      <div class="sm-m-ft">
+        <button type="button" class="sm-pill-btn sm-pill-out" onclick="closeModal('modal-sm-clone')">Cancel</button>
+        <button type="button" class="sm-pill-btn sm-pill-pri" onclick="submitCloneSet()"><re-icon icon="copy" size="14"></re-icon> Clone set</button>
+      </div>
+    </div>
+  </div>
+
+  
+  <div class="modal-bg allow-backdrop-close" id="modal-sm-confirm">
+    <div class="modal sm-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="sm-confirm-title">
+      <div class="sm-c-body">
+        <span class="sm-m-ic" id="sm-confirm-ic"><re-icon icon="alert-triangle" size="18"></re-icon></span>
+        <h2 class="sm-c-title" id="sm-confirm-title">Confirm action</h2>
+        <p class="sm-c-msg" id="sm-confirm-msg"></p>
+      </div>
+      <div class="sm-c-ft">
+        <button type="button" class="sm-pill-btn sm-pill-out" id="sm-confirm-cancel">Cancel</button>
+        <button type="button" class="sm-pill-btn sm-pill-dark" id="sm-confirm-ok">Confirm</button>
       </div>
     </div>
   </div>

@@ -4,7 +4,7 @@
  */
 
 /* ── Lite Mode (N17) ── */
-html[data-tt-lite="true"] * {
+html[data-tt-lite="true"] *:not(#page-loader):not(.loader-step):not(.loader-msg):not(.loader-eta):not(.three-body):not(.three-body__dot) {
   animation: none !important;
   transition: none !important;
   backdrop-filter: none !important;

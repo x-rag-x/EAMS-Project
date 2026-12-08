@@ -9,21 +9,33 @@ var PAGE_NAMES = [
   "usergrid",
   "pages",
   "maintenance",
+  "data-safety",
   "backup",
+  "drive",
   "archive",
   "recycle-bin",
   "undo",
   "data",
+  "export",
   "broadcasts",
 ];
+
+var DATA_SAFETY_TAB_MAP = {
+  "data-safety": "overview",
+  backup: "backups",
+  "recycle-bin": "recover",
+  undo: "recover",
+  data: "cleanup",
+  export: "export",
+};
 
 // Guard & Initial Route Boot (runs on DOMContentLoaded so _ugState is initialized)
 document.addEventListener('DOMContentLoaded', function () {
   currentUser = getUser();
   if (!currentUser) return;
   applyControlTabRestrictions();
-  refreshExportCount();
-  updateRecycleBadge();
+  if (typeof window.refreshExportCount === 'function') window.refreshExportCount();
+  if (typeof window.updateRecycleBadge === 'function') window.updateRecycleBadge();
 
   var urlParams = window.MusterRoute.legacyParams();
   var tabParam = urlParams.get('tab') || urlParams.get('page');
@@ -41,9 +53,7 @@ function applyControlModelLocks(pub) {
   var m = pub.models;
 
   var backupOff = m.modelBackup === false;
-  var backupBtn = document.querySelector('.sb-item[data-page="backup"]');
-  var backupPg = document.getElementById('pg-backup');
-  window.MusterFeatureLock.setTabLocked(backupBtn, backupOff, 'Database Backup switched off in Settings (models.modelBackup)');
+  var backupPg = document.getElementById('ds-panel-backups');
   if (backupPg) {
     if (backupOff) {
       window.MusterFeatureLock.renderDisabledBanner(backupPg, {
@@ -59,9 +69,7 @@ function applyControlModelLocks(pub) {
   }
 
   var undoOff = m.modelUndo === false;
-  var undoBtn = document.getElementById('sb-nav-recycle-bin');
-  var undoPg = document.getElementById('pg-undo') || document.getElementById('pg-recycle-bin');
-  window.MusterFeatureLock.setTabLocked(undoBtn, undoOff, 'Undo / Recycle Bin switched off in Settings (models.modelUndo)');
+  var undoPg = document.getElementById('ds-panel-recover');
   if (undoPg) {
     if (undoOff) {
       window.MusterFeatureLock.renderDisabledBanner(undoPg, {
@@ -76,6 +84,22 @@ function applyControlModelLocks(pub) {
     window.MusterFeatureLock.lockFormControls(undoPg, undoOff);
   }
 
+  var exportOff = m.modelExportSheet === false;
+  var exportPg = document.getElementById('ds-panel-export');
+  if (exportPg) {
+    if (exportOff) {
+      window.MusterFeatureLock.renderDisabledBanner(exportPg, {
+        bannerId: 'ctrl-export-lock',
+        title: 'Data Export is Locked',
+        message: 'Export tools are currently turned off in System Settings:',
+        disabledSettings: [{ key: 'models.modelExportSheet', label: 'Export Sheet Model (models.modelExportSheet)' }]
+      });
+    } else {
+      window.MusterFeatureLock.clearDisabledBanner(exportPg, 'ctrl-export-lock');
+    }
+    window.MusterFeatureLock.lockFormControls(exportPg, exportOff);
+  }
+
   var archiveOff = m.modelArchive === false;
   var archBtn = document.getElementById('sb-nav-archive');
   if (archBtn && !archBtn.hidden) {
@@ -87,6 +111,8 @@ function applyControlTabRestrictions() {
   // Archive is for Sudo Admins; the server refuses everyone else whatever the sidebar shows.
   var archive = document.getElementById('sb-nav-archive');
   if (archive) archive.hidden = !(typeof isSudoAdmin === 'function' && isSudoAdmin(currentUser));
+  var drive = document.getElementById('sb-nav-drive');
+  if (drive) drive.hidden = !(typeof isSudoAdmin === 'function' && isSudoAdmin(currentUser));
   if (window._pubSettings) applyControlModelLocks(window._pubSettings);
 }
 
@@ -109,9 +135,12 @@ updateClock();
 setInterval(updateClock, 1000);
 
 // Nav
-function nav(page) {
+function nav(page, subTab) {
   if (page === 'undo') page = 'recycle-bin';
   if (PAGE_NAMES.indexOf(page) === -1) page = 'overview';
+
+  var isDataSafetyRoute = Object.prototype.hasOwnProperty.call(DATA_SAFETY_TAB_MAP, page);
+  var domPageId = isDataSafetyRoute ? 'data-safety' : page;
 
   if (window.history && window.history.replaceState) {
     var url = window.MusterRoute.legacyUrl();
@@ -129,23 +158,20 @@ function nav(page) {
   document.querySelectorAll(".pg").forEach(function (el) {
     el.classList.remove("act");
   });
-  var pg = document.getElementById("pg-" + page);
-  if (!pg && page === "recycle-bin") pg = document.getElementById("pg-undo");
+  var pg = document.getElementById("pg-" + domPageId);
   if (pg) pg.classList.add("act");
 
   document.querySelectorAll(".sb-item").forEach(function (el) {
     el.classList.remove("act");
   });
-  var activeBtn = document.querySelector('.sb-item[data-page="' + page + '"]') || document.querySelector('.sb-item[onclick*="' + page + '"]');
-  if (!activeBtn && page === 'recycle-bin') {
-    activeBtn = document.getElementById('sb-nav-recycle-bin') || document.querySelector('.sb-item[onclick*="undo"]');
+  var activeBtn = isDataSafetyRoute
+    ? document.getElementById('sb-nav-data-safety')
+    : (document.querySelector('.sb-item[data-page="' + page + '"]') || document.querySelector('.sb-item[onclick*="' + page + '"]'));
+  if (!activeBtn && page === 'drive') {
+    activeBtn = document.getElementById('sb-nav-data-safety');
   }
   if (activeBtn) {
     activeBtn.classList.add("act");
-  } else {
-    var idx = PAGE_NAMES.indexOf(page);
-    var items = document.querySelectorAll(".sb-item");
-    if (idx >= 0 && items[idx]) items[idx].classList.add("act");
   }
 
   if (page === "overview") {
@@ -156,13 +182,22 @@ function nav(page) {
     ugInit();
   }
   if (page === "broadcasts") {
+    loadBroadcastAudience();
     loadActiveBroadcastStatus();
     loadBroadcastHistory();
   }
-  if (page === "data") refreshExportCount();
-  if (page === "backup") loadBackupPage();
+  if (isDataSafetyRoute && typeof window.dsLoadTab === 'function') {
+    var targetDsTab = subTab || DATA_SAFETY_TAB_MAP[page];
+    if (!targetDsTab && page === 'data-safety' && window.MusterRouter && typeof window.MusterRouter.current === 'function') {
+      var curRoute = window.MusterRouter.current();
+      if (curRoute && curRoute.legacyTab === 'data-safety' && curRoute.legacySub) {
+        targetDsTab = curRoute.legacySub;
+      }
+    }
+    window.dsLoadTab(targetDsTab || 'overview');
+  }
+  if (page === "drive" && window.driveMgr && typeof window.driveMgr.init === 'function') window.driveMgr.init();
   if (page === "archive" && typeof window.archiveInit === 'function') window.archiveInit();
-  if (page === "recycle-bin" || page === "undo") loadRecycleBinPage();
   if (page === "pages") loadControlPages();
   if (page === "maintenance" && typeof window.loadMaintenance === "function") {
     window.loadMaintenance();
@@ -257,47 +292,115 @@ function setTriState(key, mode, btn) {
     payload[k] = CONTROL_PAGES_STATE[k] || "enabled";
   });
 
-  if (typeof dbToast === "function") dbToast("Saving portal visibility…", "saving");
-  apiCall("PUT", "/settings/pages", { value: payload })
-    .then(function (res) {
-      if (res && res.error) throw new Error(res.error);
-      syncControlPublishedPagesState(payload);
-      if (typeof dbToast === "function") dbToast("Portal visibility updated", "success", key + " → " + mode);
-    })
-    .catch(function (err) {
-      applyTriStateUI(key, prevMode);
-      if (typeof dbToast === "function") dbToast("Save failed", "error", (err && err.message) || "Could not update portal visibility");
-      else if (typeof showToast === "function") showToast("Error saving portal visibility: " + ((err && err.message) || ""));
-    });
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="setTriState"]');
+  withBtn(btn, {
+    busy: 'Saving Portal…',
+    done: 'Portal Updated'
+  }, function() {
+    return apiCall("PUT", "/settings/pages", { value: payload })
+      .then(function (res) {
+        if (res && res.error) throw new Error(res.error);
+        syncControlPublishedPagesState(payload);
+        return res;
+      });
+  }).catch(function (err) {
+    applyTriStateUI(key, prevMode);
+    showToast("Error saving portal visibility: " + ((err && err.message) || ""), 'error');
+  });
 }
 window.setTriState = setTriState;
 window.loadControlPages = loadControlPages;
 
 function toggleBulkChatUi(enabled) {
-  if (typeof dbToast === "function") dbToast("Saving bulk chat toggle…", "saving");
-  apiCall("PUT", "/settings/pages", { value: { bulkChatUi: !!enabled } })
-    .then(function (res) {
-      if (res && res.error) throw new Error(res.error);
-      notifyControlSettingsChanged("pages");
-      if (typeof dbToast === "function") dbToast("Bulk chat UI updated", "success", enabled ? "Enabled" : "Disabled");
-    })
-    .catch(function (err) {
-      var chk = document.getElementById("chk-bulk-chat-ui");
-      if (chk) chk.checked = !enabled;
-      if (typeof dbToast === "function") dbToast("Save failed", "error", (err && err.message) || "Failed to save bulkChatUi");
-    });
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="toggleBulkChatUi"]');
+  withBtn(btn, {
+    busy: 'Saving Chat Toggle…',
+    done: 'Chat UI Updated'
+  }, function() {
+    return apiCall("PUT", "/settings/pages", { value: { bulkChatUi: !!enabled } })
+      .then(function (res) {
+        if (res && res.error) throw new Error(res.error);
+        notifyControlSettingsChanged("pages");
+        return res;
+      });
+  }).catch(function (err) {
+    var chk = document.getElementById("chk-bulk-chat-ui");
+    if (chk) chk.checked = !enabled;
+    showToast("Save failed: " + ((err && err.message) || "Failed to save bulkChatUi"), 'error');
+  });
 }
 window.toggleBulkChatUi = toggleBulkChatUi;
 
 // Overview
+function ovCollLabel(rawName) {
+  var key = String(rawName || '').trim().toLowerCase();
+  var labels = {
+    attendances: 'Attendance',
+    classsessions: 'Class sessions',
+    logs: 'Logs',
+    notifications: 'Notifications',
+    students: 'Students',
+    subjects: 'Subjects',
+    leaverequests: 'Leave requests',
+    timetables: 'Timetables',
+    odrequests: 'OD requests',
+    teachers: 'Teachers',
+    classes: 'Classes',
+    grievances: 'Grievances',
+    users: 'Users',
+    departments: 'Departments',
+    rooms: 'Rooms',
+    semestersubjectsets: 'Subject sets',
+    timetableworkspaces: 'Workspaces',
+    autogenruns: 'AutoGen runs'
+  };
+  if (labels[key]) return labels[key];
+  return String(rawName || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+}
+
+function ovUpdateHeroSummary(opts) {
+  opts = opts || {};
+  var titleEl = document.getElementById("ov-hero-title");
+  var subEl = document.getElementById("ov-hero-sub");
+  if (!titleEl || !subEl) return;
+  if (opts.dbConnected === false) {
+    titleEl.textContent = "Database attention needed";
+    subEl.textContent = "Server is reachable, but MongoDB status reported \"" + (opts.dbStatus || "Disconnected") + "\".";
+    return;
+  }
+  var errN = Number(opts.errorCount || 0);
+  var warnN = Number(opts.warnCount || 0);
+  titleEl.textContent = "Everything is running";
+  if (errN === 0 && warnN === 0) {
+    subEl.textContent = "The database and server are healthy with zero errors or warnings in the log.";
+  } else {
+    subEl.textContent = "The database and server are healthy. The log has " + errN + " error" + (errN === 1 ? "" : "s") + " and " + warnN + " warning" + (warnN === 1 ? "" : "s") + " to look at.";
+  }
+}
+
 function loadOverview() {
-  // Show maintenance banner from DB
+  var chkEl = document.getElementById("ov-checked-time");
+  if (chkEl) {
+    chkEl.textContent = new Date().toLocaleTimeString("en-IN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true
+    }).toLowerCase();
+  }
+  // Show maintenance banner from DB + update hero pill
   apiCall("GET", "/settings/maintenance")
     .then(function (maint) {
       var banner = document.getElementById("maint-banner");
+      var heroPill = document.getElementById("ov-hero-maint");
+      var isOn = Boolean(maint && maint.active);
       if (banner) {
-        if (maint && maint.active) banner.classList.remove("hidden");
+        if (isOn) banner.classList.remove("hidden");
         else banner.classList.add("hidden");
+      }
+      if (heroPill) {
+        heroPill.textContent = isOn ? "Maintenance mode is active" : "Maintenance mode is off";
+        heroPill.classList.toggle("is-active", isOn);
       }
     })
     .catch(function () { });
@@ -323,7 +426,6 @@ function loadOverview() {
         if (descErr) descErr.textContent = "Error: " + d.error;
         return;
       }
-      // Top cards (optional - only present in some layouts)
       var oDs = document.getElementById("ov-data-size");
       if (oDs) oDs.textContent = (d.dataSize || "—") + " MB";
       var oSs = document.getElementById("ov-storage-size");
@@ -331,70 +433,53 @@ function loadOverview() {
       var oIs = document.getElementById("ov-index-size");
       if (oIs) oIs.textContent = (d.indexSize || "—") + " MB";
       var oTd = document.getElementById("ov-total-docs");
-      if (oTd) oTd.textContent = d.totalDocs || "—";
-      // Storage bar (optional - only present in some layouts)
+      if (oTd) oTd.textContent = d.totalDocs != null ? Number(d.totalDocs).toLocaleString("en-IN") : "—";
       var bar = document.getElementById("ov-storage-bar");
       var desc = document.getElementById("ov-storage-desc");
-      var usedLbl = document.getElementById("ov-used-label");
+      var ofLbl = document.getElementById("ov-storage-of");
       var freeLbl = document.getElementById("ov-free-label");
-      var totalLbl = document.getElementById("ov-total-label");
       if (bar) {
-        var used = parseFloat(d.storageSize);
+        var used = parseFloat(d.storageSize) || 0;
         var total = d.fsTotalSize ? parseFloat(d.fsTotalSize) : null;
-        var free = total ? total - parseFloat(d.fsUsedSize || used) : null;
-        var pct = total
-          ? Math.min(100, (parseFloat(d.fsUsedSize || used) / total) * 100).toFixed(1)
-          : null;
         if (total) {
+          var fsUsed = parseFloat(d.fsUsedSize || used) || 0;
+          var fsFree = Math.max(0, total - fsUsed);
+          var pct = Math.min(100, (fsUsed / total) * 100).toFixed(1);
           bar.style.width = pct + "%";
-          bar.style.background =
-            pct > 80
-              ? "linear-gradient(90deg,#dc2626,#ef4444)"
-              : pct > 60
-                ? "linear-gradient(90deg,#d97706,#fbbf24)"
-                : "linear-gradient(90deg,#2e7d32,#66bb6a)";
-          if (desc) desc.textContent = "Disk: " + pct + "% used of " + total + " MB total";
-          if (usedLbl) usedLbl.textContent = "Used: " + parseFloat(d.fsUsedSize).toFixed(0) + " MB";
-          if (freeLbl) freeLbl.textContent = "Free: " + free.toFixed(0) + " MB";
-          if (totalLbl) totalLbl.textContent = "Total: " + total + " MB";
+          bar.style.background = "#1b6b2e";
+          if (oSs) oSs.textContent = fsUsed.toFixed(0) + " MB";
+          if (ofLbl) ofLbl.textContent = "of " + total + " MB used";
+          if (desc) desc.textContent = "Disk · " + pct + "% used";
+          if (freeLbl) freeLbl.textContent = fsFree.toFixed(0) + " MB free";
         } else {
-          // Atlas free tier — show data size vs 512MB limit
           var limit = 512;
-          var usedMB = parseFloat(d.storageSize);
-          var pctUsed = Math.min(100, (usedMB / limit) * 100).toFixed(1);
+          var pctUsed = Math.min(100, (used / limit) * 100).toFixed(1);
           bar.style.width = pctUsed + "%";
-          bar.style.background =
-            pctUsed > 80
-              ? "linear-gradient(90deg,#dc2626,#ef4444)"
-              : pctUsed > 60
-                ? "linear-gradient(90deg,#d97706,#fbbf24)"
-                : "linear-gradient(90deg,#2e7d32,#66bb6a)";
-          if (desc) desc.textContent = "Atlas Free Tier — " + pctUsed + "% of 512 MB used";
-          if (usedLbl) usedLbl.textContent = "Used: " + usedMB.toFixed(2) + " MB";
-          if (freeLbl) freeLbl.textContent = "Free: " + (limit - usedMB).toFixed(2) + " MB";
-          if (totalLbl) totalLbl.textContent = "Total: " + limit + " MB (Atlas Free Tier)";
+          bar.style.background = "#1b6b2e";
+          if (ofLbl) ofLbl.textContent = "of " + limit + " MB used";
+          if (desc) desc.textContent = "Atlas free tier";
+          if (freeLbl) freeLbl.textContent = Math.max(0, limit - used).toFixed(0) + " MB free";
         }
       }
-      // Collection breakdown grid
       var grid = document.getElementById("collection-grid");
-      if (grid && d.collStats) {
-        grid.innerHTML = d.collStats
+      if (grid && Array.isArray(d.collStats)) {
+        var sorted = d.collStats.slice().sort(function (a, b) {
+          return Number(b.count || 0) - Number(a.count || 0);
+        });
+        grid.innerHTML = sorted
           .map(function (c) {
             return (
-              '<div style="background:#f8fafc;border-radius:10px;padding:12px 14px;display:flex;align-items:center;gap:10px;">' +
-              '<div><div style="font-size:11px;color:var(--tmu);font-weight:600;text-transform:capitalize;">' +
-              c.name +
-              "</div>" +
-              '<div style="font-size:20px;font-weight:800;color:var(--td);">' +
-              c.count +
-              "</div></div></div>"
+              '<div class="ov-coll-tile">' +
+              '<div class="ov-coll-lbl">' + escapeHtml(ovCollLabel(c.name)) + '</div>' +
+              '<div class="ov-coll-val">' + escapeHtml(Number(c.count || 0).toLocaleString("en-IN")) + '</div>' +
+              '</div>'
             );
           })
           .join("");
       }
       logLine(
-        "DB stats loaded  — " +
-        d.totalDocs +
+        "DB stats loaded — " +
+        Number(d.totalDocs || 0).toLocaleString("en-IN") +
         " docs, " +
         d.dataSize +
         " MB data",
@@ -421,8 +506,16 @@ function logLine(msg, type) {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
+    hour12: false
   });
-  line.innerHTML = '<span class="terminal-prompt">[' + ts + "]</span> " + msg;
+  var promptSpan = document.createElement("span");
+  promptSpan.className = "terminal-prompt";
+  promptSpan.textContent = "[" + ts + "] ›";
+  var msgSpan = document.createElement("span");
+  msgSpan.className = "terminal-msg";
+  msgSpan.textContent = String(msg || "");
+  line.appendChild(promptSpan);
+  line.appendChild(msgSpan);
   el.appendChild(line);
   el.scrollTop = el.scrollHeight;
 }
@@ -849,83 +942,7 @@ function showProgress(label, pct) {
   document.getElementById("m-progress-fill").style.width = pct + "%";
   document.getElementById("m-progress-label").textContent = label;
 }
-// — — Export Data (secure, password-protected)
-function refreshExportCount() {
-  var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-  fetch("/api/students/count", { headers: { Authorization: "Bearer " + tok } })
-    .then(function (r) {
-      return r.json();
-    })
-    .then(function (d) {
-      var el = document.getElementById("export-student-count");
-      if (el)
-        el.textContent =
-          (d.count !== undefined ? d.count : '<re-icon icon="info-circle"></re-icon> ') + " students";
-    })
-    .catch(function () { });
-}
-function exportDataSecure(type) {
-  var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-  var resultBox = document.getElementById("export-result-box");
-  var detailsEl = document.getElementById("export-result-details");
-  var pwEl = document.getElementById("export-password-display");
-  if (resultBox) resultBox.style.display = "none";
-  showToast('<re-icon icon="timer"></re-icon> Preparing export…');
-  fetch("/api/system/export", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + tok,
-    },
-    body: JSON.stringify({ type: type }),
-  })
-    .then(function (r) {
-      return r.json();
-    })
-    .then(function (d) {
-      if (d.error) {
-        showToast("Export failed: " + d.error, "danger");
-        return;
-      }
-      var blob = new Blob([JSON.stringify(d.payload, null, 2)], {
-        type: "application/json",
-      });
-      var url = URL.createObjectURL(blob);
-      var a = document.createElement("a");
-      a.href = url;
-      a.download =
-        "muster_export_" +
-        type +
-        "_" +
-        todayIST() +
-        ".json";
-      a.click();
-      URL.revokeObjectURL(url);
-      if (resultBox) resultBox.style.display = "block";
-      if (pwEl) pwEl.textContent = d.exportPassword || "—";
-      if (detailsEl)
-        detailsEl.textContent =
-          "Type: " +
-          type +
-          "  |  Total students: " +
-          d.totalStudents +
-          "  |  Exported: " +
-          new Date().toLocaleString("en-IN") +
-          "  |  Password mailed to admin (wire exportMail() to activate).";
-      logLine(
-        "Export " + type + " done  — password: " + d.exportPassword,
-        "success",
-      );
-      showToast("Export ready  — check your downloads");
-    })
-    .catch(function (err) {
-      showToast("Export error: " + (err.message || "network"), "danger");
-    });
-}
-// Legacy alias (keep in case anything still calls exportData)
-function exportData(type) {
-  exportDataSecure(type);
-}
+// Data & Safety export handlers live in public/js/pages/control.dataSafety.js
 
 // Removed orphaned legacy pingServer() and checkDB() (referenced deleted #ping-result)
 // Toast
@@ -935,7 +952,9 @@ function loadHealth() {
   var url =
     _errorsMode === "week"
       ? "/api/system/health?errMode=week"
-      : "/api/system/health?errLimit=" + encodeURIComponent(_errorsCount);
+      : (_errorsMode === "all"
+          ? "/api/system/health?errLimit=100"
+          : "/api/system/health?errLimit=" + encodeURIComponent(_errorsCount));
   fetch(url, {
     headers: { Authorization: "Bearer " + tok },
   })
@@ -945,10 +964,21 @@ function loadHealth() {
     .then(function (d) {
       if (d && Number.isFinite(Number(d.errorsCount)) && Number(d.errorsCount) > 0) {
         _errorsCount = Number(d.errorsCount);
+        var nDisp = document.getElementById("err-n-disp");
+        if (nDisp) nDisp.textContent = String(_errorsCount);
         var descEl = document.getElementById("errors-card-desc");
         if (descEl && _errorsMode === "n") {
           descEl.textContent = "Last " + _errorsCount + " error-level log entries";
         }
+      }
+      var chkEl = document.getElementById("ov-checked-time");
+      if (chkEl) {
+        chkEl.textContent = new Date().toLocaleTimeString("en-IN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: true
+        }).toLowerCase();
       }
       var dbDot = document.getElementById("hc-db-dot");
       var dbVal = document.getElementById("hc-db-val");
@@ -957,14 +987,17 @@ function loadHealth() {
       if (dbVal) dbVal.textContent = d.dbStatus || "—";
       var up = document.getElementById("hc-uptime");
       if (up) {
-        var s = d.serverUptime || 0;
-        up.textContent =
-          (Math.floor(s / 3600) ? Math.floor(s / 3600) + "h " : "") +
-          (Math.floor((s % 3600) / 60)
-            ? Math.floor((s % 3600) / 60) + "m "
-            : "") +
-          (s % 60) +
-          "s";
+        var s = Number(d.serverUptime || 0);
+        var days = Math.floor(s / 86400);
+        var hrs = Math.floor((s % 86400) / 3600);
+        var mins = Math.floor((s % 3600) / 60);
+        var secs = s % 60;
+        var upParts = [];
+        if (days) upParts.push(days + "d");
+        if (hrs || days) upParts.push(hrs + "h");
+        if (mins || hrs || days) upParts.push(mins + "m");
+        if (!days && !hrs) upParts.push(secs + "s");
+        up.textContent = upParts.join(" ");
       }
       var errDot = document.getElementById("hc-err-dot");
       var errVal = document.getElementById("hc-err-val");
@@ -973,75 +1006,71 @@ function loadHealth() {
           "health-dot " +
           (d.errorCount > 0 ? "red" : d.warnCount > 0 ? "amber" : "green");
       if (errVal)
-        errVal.textContent =
-          d.errorCount + " errors / " + d.warnCount + " warnings";
+        errVal.textContent = Number(d.errorCount || 0) + " · " + Number(d.warnCount || 0);
       var mem = document.getElementById("hc-mem");
-      if (mem) mem.textContent = d.memoryMB + " MB";
-      // Recent errors card
-      var card = document.getElementById("health-errors-card");
+      if (mem) mem.textContent = Math.round(Number(d.memoryMB || 0)) + " MB";
+
+      ovUpdateHeroSummary(d);
+
+      // Recent errors card (always stays visible for layout stability)
       var list = document.getElementById("health-errors-list");
-      if (card && list && d.recentErrors && d.recentErrors.length) {
-        var errList = d.recentErrors.slice();
-        if (_errorsMode === "week") {
+      if (list) {
+        var errList = Array.isArray(d.recentErrors) ? d.recentErrors.slice() : [];
+        if (_errorsMode === "week" && errList.length) {
           var weekAgo = Date.now() - 7 * 86400 * 1000;
-          var filtered = errList.filter(function (e) {
+          errList = errList.filter(function (e) {
             return new Date(e.time).getTime() >= weekAgo;
           });
-          if (filtered.length) errList = filtered;
         }
-        card.style.display = "block";
-        list.innerHTML = errList
-          .sort(function (a, b) {
-            return new Date(b.time) - new Date(a.time);
-          })
-          .map(function (e) {
-            var col =
-              e.severity === "critical"
-                ? "#dc2626"
-                : e.severity === "warning"
-                  ? "#d97706"
-                  : "#64748b";
-            var dt = new Date(e.time);
-            var day = dt.toLocaleDateString("en-IN", {
-              day: "2-digit",
-              month: "short",
-              year: "numeric",
-            });
-            var tim =
-              String(dt.getHours()).padStart(2, "0") +
-              ":" +
-              String(dt.getMinutes()).padStart(2, "0") +
-              ":" +
-              String(dt.getSeconds()).padStart(2, "0");
-            var meta =
-              day +
-              " " +
-              tim +
-              (e.userName ? " - " + e.userName : "") +
-              (e.ip ? " - " + e.ip : "");
-            return `
-<div class="error-log" style="--log-color:${escapeHtml(col)}">
-<span class="error-severity">[${escapeHtml(e.severity ? e.severity.toUpperCase() : '')}]</span>
-<div class="error-content">
-<div class="error-title">${escapeHtml(e.action || '')} — ${escapeHtml(e.details || '')}</div>
-<div class="error-meta">${escapeHtml(meta || '')}</div>
-</div>
-<button class="error-delete" onclick="deleteSingleErrorLog('${escapeHtml(e._id || '')}', this)" title="Delete"><re-icon icon="x"></re-icon></button>
-</div>
-`;
-          })
-          .join("");
-      } else if (card) {
-        card.style.display = "none";
+        if (errList.length) {
+          list.innerHTML = errList
+            .sort(function (a, b) {
+              return new Date(b.time) - new Date(a.time);
+            })
+            .map(function (e) {
+              var sev = String(e.severity || "warning").toUpperCase();
+              var isCrit = sev === "CRITICAL" || sev === "ERROR";
+              var dt = new Date(e.time);
+              var day = dt.toLocaleDateString("en-IN", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+              });
+              var tim =
+                String(dt.getHours()).padStart(2, "0") +
+                ":" +
+                String(dt.getMinutes()).padStart(2, "0") +
+                ":" +
+                String(dt.getSeconds()).padStart(2, "0");
+              var metaParts = [day + " " + tim];
+              if (e.userName) metaParts.push(e.userName);
+              else metaParts.push("System");
+              if (e.ip) metaParts.push(e.ip);
+              var titleTxt = e.action && e.details ? (e.action + " — " + e.details) : (e.action || e.details || "System event");
+              return (
+                '<div class="ov-err-row ' + (isCrit ? 'is-critical' : '') + '">' +
+                '<span class="ov-sev-pill">' + escapeHtml(sev) + '</span>' +
+                '<div style="min-width:0;">' +
+                '<div class="ov-err-title">' + escapeHtml(titleTxt) + '</div>' +
+                '<div class="ov-err-meta">' + escapeHtml(metaParts.join(" · ")) + '</div>' +
+                '</div>' +
+                '<button type="button" class="ov-err-del" onclick="deleteSingleErrorLog(\'' + escapeHtml(e._id || '') + '\', this)" title="Dismiss" aria-label="Delete log entry"><re-icon icon="x" size="14"></re-icon></button>' +
+                '</div>'
+              );
+            })
+            .join("");
+        } else {
+          list.innerHTML = '<div class="ov-err-empty">No recent errors or warnings in this range.</div>';
+        }
       }
       logLine(
         "Health: DB=" +
-        d.dbStatus +
-        " Errors=" +
-        d.errorCount +
-        " Mem=" +
-        d.memoryMB +
-        "MB",
+        String(d.dbStatus || "unknown").toLowerCase() +
+        ", " +
+        Number(d.errorCount || 0) +
+        " errors, " +
+        Number(d.warnCount || 0) +
+        " warnings",
         "success",
       );
     })
@@ -1050,6 +1079,7 @@ function loadHealth() {
       if (dbVal) dbVal.textContent = "Unreachable";
       var dbDot = document.getElementById("hc-db-dot");
       if (dbDot) dbDot.className = "health-dot red";
+      ovUpdateHeroSummary({ dbConnected: false, dbStatus: "Unreachable" });
       logLine(
         "Health check failed: " + (err.message || "network error"),
         "danger",
@@ -1057,7 +1087,7 @@ function loadHealth() {
     });
 }
 
-var _errorsMode = "week";
+var _errorsMode = "n";
 var _errorsCount = 20; // Default count from settings
 
 function setErrorsMode(mode) {
@@ -1066,21 +1096,9 @@ function setErrorsMode(mode) {
   var bWeek = document.getElementById("err-btn-week");
   var bN = document.getElementById("err-btn-n");
 
-  if (bAll) {
-    bAll.style.background = mode === "all" ? "var(--gD)" : "var(--gLt)";
-    bAll.style.color = mode === "all" ? "#fff" : "var(--gD)";
-    bAll.style.border = mode === "all" ? "none" : "1px solid var(--gLr)";
-  }
-  if (bWeek) {
-    bWeek.style.background = mode === "week" ? "var(--gD)" : "var(--gLt)";
-    bWeek.style.color = mode === "week" ? "#fff" : "var(--gD)";
-    bWeek.style.border = mode === "week" ? "none" : "1px solid var(--gLr)";
-  }
-  if (bN) {
-    bN.style.background = mode === "n" ? "var(--gD)" : "var(--gLt)";
-    bN.style.color = mode === "n" ? "#fff" : "var(--gD)";
-    bN.style.border = mode === "n" ? "none" : "1px solid var(--gLr)";
-  }
+  if (bAll) bAll.classList.toggle("act", mode === "all");
+  if (bWeek) bWeek.classList.toggle("act", mode === "week");
+  if (bN) bN.classList.toggle("act", mode === "n");
 
   // Update description text
   var descEl = document.getElementById("errors-card-desc");
@@ -1099,18 +1117,18 @@ function setErrorsMode(mode) {
 
 function deleteSingleErrorLog(id, btn) {
   if (!id) return;
-  var row = btn ? btn.closest(".error-log") : null;
+  var row = btn ? btn.closest(".ov-err-row, .error-log") : null;
   if (row) row.style.opacity = "0.4";
-  apiCall("DELETE", "/logs/" + id)
-    .then(function () {
+  withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, function () {
+    return apiCall("DELETE", "/logs/" + id).then(function (r) {
       if (row) row.remove();
-      showToast("Log entry deleted");
       loadHealth();
-    })
-    .catch(function (err) {
-      if (row) row.style.opacity = "1";
-      showToast("Delete failed: " + (err.message || "error"));
+      return r;
     });
+  }).catch(function () {
+    if (row) row.style.opacity = "1";
+    if (typeof dbToast === "function") dbToast("Couldn’t delete the log entry. Try again, or reload the page if it keeps happening.", "error");
+  });
 }
 // — — Clear all error/warning logs (from overview card)
 function clearErrorLogs() {
@@ -1184,835 +1202,7 @@ function openConfirmEx(cfg) {
   if (modal) modal.classList.add("open");
 }
 
-// Backup page
-function loadBackupPage() {
-  var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-  fetch("/api/system/backup/history", {
-    headers: { Authorization: "Bearer " + tok },
-  })
-    .then(function (r) {
-      return r.json();
-    })
-    .then(function (logs) {
-      var list = document.getElementById("bk-history-list");
-      if (!list) return;
-      if (!logs.length) {
-        list.innerHTML =
-          '<div style="color:var(--tmu);font-size:13px;text-align:center;padding:20px 0;">No backup history yet.</div>';
-        return;
-      }
-      var last = logs[0];
-      var ld = document.getElementById("bk-last-date");
-      if (ld) ld.textContent = new Date(last.time).toLocaleDateString("en-IN");
-      var lb = document.getElementById("bk-last-by");
-      if (lb) lb.textContent = last.userName || "—";
-      var ldocs = document.getElementById("bk-last-docs");
-      if (ldocs)
-        ldocs.textContent = (last.details || "—").split(" docs")[0] || "—";
-      list.innerHTML = logs
-        .map(function (l) {
-          return (
-            '<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;">' +
-            '<div><div style="font-weight:600;font-size:13px;color:var(--td);"><re-icon icon="alert-triangle"></re-icon> ' +
-            (l.details || "Full backup") +
-            "</div>" +
-            '<div style="font-size:11px;color:var(--tmu);">' +
-            new Date(l.time).toLocaleString("en-IN") +
-            " - " +
-            l.userName +
-            "</div></div>" +
-            '<span style="font-size:11px;font-weight:600;color:#16a34a;"> — Completed</span></div>'
-          );
-        })
-        .join("");
-    })
-    .catch(function () {
-      var list = document.getElementById("bk-history-list");
-      if (list)
-        list.innerHTML =
-          '<div style="color:#dc2626;font-size:13px;text-align:center;padding:20px 0;">Failed to load history.</div>';
-    });
-}
-function createBackup() {
-  var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-  var btn = document.getElementById("bk-create-btn");
-  var progWrap = document.getElementById("bk-progress-wrap");
-  var progFill = document.getElementById("bk-progress-fill");
-  var progLabel = document.getElementById("bk-progress-label");
-  var resultBox = document.getElementById("bk-result-box");
-  var resultDet = document.getElementById("bk-result-details");
-  var pwEl = document.getElementById("bk-password-display");
-  var driveLink = document.getElementById("bk-drive-link");
-  var dlBtn = document.getElementById("bk-download-btn");
-  var mailTarget = document.getElementById("bk-mail-target");
-
-  if (btn) btn.disabled = true;
-  if (resultBox) resultBox.style.display = "none";
-  if (progWrap) progWrap.style.display = "block";
-  var pct = 0;
-  var stages = [
-    "Connecting to database…",
-    "Fetching all collections…",
-    "Encrypting payload with AES-256-GCM…",
-    "Building secure .zip archive…",
-    "Uploading to Google Drive cloud…",
-    "Mailing report with device telemetry to Sudo Admin…",
-    "Recording audit action…"
-  ];
-  var fakeTimer = setInterval(function () {
-    pct = Math.min(pct + 5, 88);
-    if (progFill) progFill.style.width = pct + "%";
-    if (progLabel)
-      progLabel.textContent =
-        stages[Math.min(Math.floor(pct / 13), stages.length - 1)];
-  }, 450);
-
-  var clientDeviceInfo = {
-    screen: window.screen ? (window.screen.width + "x" + window.screen.height) : "",
-    os: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "",
-    browser: navigator.userAgent || ""
-  };
-
-  fetch("/api/system/backup", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + tok,
-    },
-    body: JSON.stringify({ clientDeviceInfo: clientDeviceInfo })
-  })
-    .then(function (r) {
-      return r.json();
-    })
-    .then(function (d) {
-      clearInterval(fakeTimer);
-      if (progFill) progFill.style.width = "100%";
-      if (d.error) {
-        if (progLabel) progLabel.textContent = "Error: " + d.error;
-        showToast("Backup failed: " + d.error, "danger");
-        if (btn) btn.disabled = false;
-        return;
-      }
-      setTimeout(function () {
-        if (progWrap) progWrap.style.display = "none";
-        if (resultBox) resultBox.style.display = "block";
-        if (pwEl) pwEl.textContent = d.backupPassword || "—";
-        if (driveLink && d.driveUrl) driveLink.href = d.driveUrl;
-        if (dlBtn && d.downloadUrl) dlBtn.href = d.downloadUrl;
-        if (mailTarget) {
-          mailTarget.textContent = (d.adminEmail || "Sudo Admin") + (d.emailDispatched ? " (✓ Delivered via Gmail)" : " (Logged)");
-        }
-
-        var cols = d.collections || {};
-        if (resultDet) {
-          resultDet.innerHTML =
-            "Total Records Backed Up: <strong>" + (d.totalDocs || 0) + "</strong> (" + (d.zipSizeMB || "—") + " MB)" +
-            "<br><span style='font-size:11.5px;color:#475569;'>Students: " + (cols.students || 0) +
-            " &bull; Teachers: " + (cols.teachers || 0) +
-            " &bull; Classes: " + (cols.classes || 0) +
-            " &bull; Attendance: " + ((cols.classAttendance || 0) + (cols.studentAttendance || 0)) +
-            " &bull; Timetables: " + (cols.timetables || 0) + "</span>" +
-            (d.driveUrl ? "<br><span style='color:#059669;font-weight:600;'>&#9729; Synced to Google Drive folder: backup</span>" : "");
-        }
-
-        logLine(
-          "Backup created & synced — " +
-          d.totalDocs +
-          " docs | GDrive: " +
-          (d.driveFileId || "synced") +
-          " | Sudo Mail: " +
-          (d.adminEmail || "dispatched"),
-          "success",
-        );
-        showToast("Backup created & synced to Google Drive (" + d.totalDocs + " docs)");
-        loadBackupPage();
-      }, 500);
-      if (btn) btn.disabled = false;
-    })
-    .catch(function (err) {
-      clearInterval(fakeTimer);
-      if (progLabel) progLabel.textContent = "Backup failed — check server";
-      showToast("Backup error: " + (err.message || "network"), "danger");
-      if (btn) btn.disabled = false;
-    });
-}
-
-// ==========================================
-// RECYCLE BIN CONTROLLER (formerly Undo)
-// ==========================================
-var _recycleData = [];
-var _recycleStats = null;
-var _recycleCategory = "all";
-var _recycleSearch = "";
-var _recycleSort = "newest";
-var _recycleSelectedIds = new Set();
-var _recycleCurrentInspectEntry = null;
-
-function loadRecycleBinPage() {
-  var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-  var list = document.getElementById("recycle-bin-list") || document.getElementById("undo-list");
-  if (list) {
-    list.innerHTML =
-      '<div style="color:var(--tmu);font-size:13px;text-align:center;padding:30px 0;"><re-icon icon="refresh" size="18"></re-icon> Loading Recycle Bin…</div>';
-  }
-
-  fetch("/api/recycle-bin", { headers: { Authorization: "Bearer " + tok } })
-    .then(function (r) {
-      return r.json();
-    })
-    .then(function (data) {
-      if (Array.isArray(data)) {
-        _recycleData = data;
-        _recycleStats = null;
-      } else if (data && data.items) {
-        _recycleData = data.items || [];
-        _recycleStats = data.stats || null;
-      } else {
-        _recycleData = [];
-        _recycleStats = null;
-      }
-      _recycleSelectedIds.clear();
-      updateRecycleBadge(_recycleStats ? _recycleStats.total : _recycleData.length);
-      renderRecycleBin();
-    })
-    .catch(function () {
-      if (list) {
-        list.innerHTML =
-          '<div style="color:#dc2626;font-size:13px;text-align:center;padding:24px 0;"><re-icon icon="alert-triangle"></re-icon> Failed to load recycle bin entries. Please verify network or authentication.</div>';
-      }
-    });
-}
-
-// Backward-compatibility alias
-function loadUndoPage() {
-  loadRecycleBinPage();
-}
-
-function updateRecycleBadge(count) {
-  var badge = document.getElementById("sb-recycle-badge");
-  if (!badge) return;
-  if (typeof count === "number") {
-    badge.textContent = count > 99 ? "99+" : String(count);
-    badge.style.display = count > 0 ? "inline-block" : "none";
-  } else {
-    // Background fetch count if not supplied
-    var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-    if (!tok) return;
-    fetch("/api/recycle-bin", { headers: { Authorization: "Bearer " + tok } })
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        var num = Array.isArray(data) ? data.length : (data && data.stats ? data.stats.total : (data.items ? data.items.length : 0));
-        badge.textContent = num > 99 ? "99+" : String(num);
-        badge.style.display = num > 0 ? "inline-block" : "none";
-      })
-      .catch(function () {});
-  }
-}
-
-function filterRecycleCategory(cat, btn) {
-  _recycleCategory = cat || "all";
-  document.querySelectorAll("#rb-category-pills .undo-filter-btn").forEach(function (b) {
-    b.classList.remove("act");
-  });
-  if (btn) btn.classList.add("act");
-  renderRecycleBin();
-}
-
-function onRecycleSearchInput(val) {
-  _recycleSearch = (val || "").toLowerCase().trim();
-  var clearBtn = document.getElementById("rb-search-clear");
-  if (clearBtn) clearBtn.style.display = _recycleSearch ? "block" : "none";
-  renderRecycleBin();
-}
-
-function clearRecycleSearch() {
-  var input = document.getElementById("rb-search-input");
-  if (input) input.value = "";
-  onRecycleSearchInput("");
-}
-
-function onRecycleSortChange(val) {
-  _recycleSort = val || "newest";
-  renderRecycleBin();
-}
-
-function toggleRecycleSelectAll(checked) {
-  var visibleItems = getFilteredRecycleItems();
-  if (checked) {
-    visibleItems.forEach(function (item) {
-      _recycleSelectedIds.add(String(item._id));
-    });
-  } else {
-    _recycleSelectedIds.clear();
-  }
-  updateBulkBar();
-  renderRecycleBinCardsOnly();
-}
-
-function toggleRecycleItemSelection(id, checked) {
-  var idStr = String(id);
-  if (checked) _recycleSelectedIds.add(idStr);
-  else _recycleSelectedIds.delete(idStr);
-  updateBulkBar();
-  renderRecycleBinCardsOnly();
-}
-
-function updateBulkBar() {
-  var bulkBar = document.getElementById("rb-bulk-bar");
-  var countEl = document.getElementById("rb-selected-count");
-  var selectAllCb = document.getElementById("rb-select-all-cb");
-  var sz = _recycleSelectedIds.size;
-
-  if (bulkBar) bulkBar.style.display = sz > 0 ? "flex" : "none";
-  if (countEl) countEl.textContent = sz + " item" + (sz === 1 ? "" : "s") + " selected";
-
-  var visibleItems = getFilteredRecycleItems();
-  if (selectAllCb) {
-    selectAllCb.checked = visibleItems.length > 0 && visibleItems.every(function (item) {
-      return _recycleSelectedIds.has(String(item._id));
-    });
-  }
-}
-
-function getFilteredRecycleItems() {
-  return _recycleData.filter(function (x) {
-    var col = (x.collectionName || "").toLowerCase();
-    var matchCat = true;
-    if (_recycleCategory !== "all") {
-      if (_recycleCategory === "timetable") {
-        matchCat = col === "timetable" || col === "timetables" || col === "rooms" || col === "room";
-      } else if (_recycleCategory === "other") {
-        var known = ["departments", "classes", "subjects", "students", "teachers", "users", "years", "assignments", "exams", "timetable", "timetables", "rooms"];
-        matchCat = !known.includes(col);
-      } else {
-        matchCat = col.startsWith(_recycleCategory);
-      }
-    }
-    if (!matchCat) return false;
-
-    if (_recycleSearch) {
-      var label = (x.label || "").toLowerCase();
-      var author = (x.deletedBy || "").toLowerCase();
-      var id = String(x._id || "").toLowerCase();
-      var matchQuery = label.includes(_recycleSearch) || author.includes(_recycleSearch) || col.includes(_recycleSearch) || id.includes(_recycleSearch);
-      if (!matchQuery) return false;
-    }
-    return true;
-  });
-}
-
-function renderRecycleBin() {
-  var list = document.getElementById("recycle-bin-list") || document.getElementById("undo-list");
-  if (!list) return;
-
-  var items = getFilteredRecycleItems();
-
-  // Sorting
-  var now = Date.now();
-  items.sort(function (a, b) {
-    if (_recycleSort === "oldest") {
-      return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-    }
-    if (_recycleSort === "expiring") {
-      var expA = a.expiresAt ? new Date(a.expiresAt).getTime() : now + 864000000;
-      var expB = b.expiresAt ? new Date(b.expiresAt).getTime() : now + 864000000;
-      return expA - expB;
-    }
-    if (_recycleSort === "name") {
-      return (a.label || "").localeCompare(b.label || "");
-    }
-    // Default newest
-    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-  });
-
-  // Update Metrics
-  var statTotal = document.getElementById("rb-stat-total");
-  var statExpiring = document.getElementById("rb-stat-expiring");
-  var statTypes = document.getElementById("rb-stat-types");
-
-  var expiringCount = 0;
-  var distinctTypes = new Set();
-  _recycleData.forEach(function (e) {
-    distinctTypes.add((e.collectionName || "").toLowerCase());
-    if (e.expiresAt) {
-      var diff = new Date(e.expiresAt).getTime() - now;
-      if (diff <= 2 * 24 * 60 * 60 * 1000) expiringCount++;
-    }
-  });
-
-  if (statTotal) statTotal.textContent = String(_recycleData.length);
-  if (statExpiring) statExpiring.textContent = String(expiringCount);
-  if (statTypes) statTypes.textContent = distinctTypes.size > 0 ? distinctTypes.size + " Categories" : "All Entities";
-
-  // Update Category Pill Counts
-  var counts = { all: _recycleData.length };
-  _recycleData.forEach(function (e) {
-    var c = (e.collectionName || "").toLowerCase();
-    if (c.startsWith("dept")) counts.departments = (counts.departments || 0) + 1;
-    else if (c.startsWith("class")) counts.classes = (counts.classes || 0) + 1;
-    else if (c.startsWith("subj")) counts.subjects = (counts.subjects || 0) + 1;
-    else if (c.startsWith("student")) counts.students = (counts.students || 0) + 1;
-    else if (c.startsWith("teacher")) counts.teachers = (counts.teachers || 0) + 1;
-    else if (c.startsWith("user")) counts.users = (counts.users || 0) + 1;
-    else if (c.startsWith("year")) counts.years = (counts.years || 0) + 1;
-    else if (c.startsWith("asgn") || c.startsWith("assign")) counts.assignments = (counts.assignments || 0) + 1;
-    else if (c.startsWith("exam")) counts.exams = (counts.exams || 0) + 1;
-    else if (c.startsWith("time") || c.startsWith("room")) counts.timetable = (counts.timetable || 0) + 1;
-    else counts.other = (counts.other || 0) + 1;
-  });
-
-  var pillKeys = ["all", "departments", "classes", "subjects", "students", "teachers", "users", "years", "assignments", "exams", "timetable", "other"];
-  pillKeys.forEach(function (k) {
-    var el = document.getElementById("rb-cnt-" + k);
-    if (el) el.textContent = String(counts[k] || 0);
-  });
-
-  // Header buttons visibility
-  var restoreAllBtn = document.getElementById("rb-restore-all-btn");
-  var emptyBtn = document.getElementById("rb-empty-btn");
-  if (restoreAllBtn) restoreAllBtn.style.display = _recycleData.length > 0 ? "inline-flex" : "none";
-  if (emptyBtn) emptyBtn.style.display = _recycleData.length > 0 ? "inline-flex" : "none";
-
-  updateBulkBar();
-
-  // Render cards
-  if (!items.length) {
-    var emptyMsg = _recycleData.length === 0
-      ? "Your Recycle Bin is empty. No deleted records found."
-      : "No deleted items match the selected filter or search criteria.";
-    list.innerHTML =
-      '<div class="rb-empty-state">' +
-      '<div class="rb-empty-icon"><re-icon icon="trash2"></re-icon></div>' +
-      '<div style="font-weight:700;font-size:15px;color:var(--td);margin-bottom:4px;">No Records in Recycle Bin</div>' +
-      '<div style="font-size:12.5px;color:var(--tmu);max-width:380px;">' + emptyMsg + '</div>' +
-      '</div>';
-    return;
-  }
-
-  var colConfig = {
-    departments: { cls: "dept", icon: "chalkboard", label: "Department" },
-    classes: { cls: "class", icon: "users", label: "Class" },
-    subjects: { cls: "subj", icon: "book-open", label: "Subject" },
-    students: { cls: "student", icon: "graduation-cap", label: "Student" },
-    teachers: { cls: "teacher", icon: "teacher", label: "Teacher" },
-    users: { cls: "user", icon: "user", label: "User Account" },
-    years: { cls: "year", icon: "calendar-days", label: "Academic Year" },
-    assignments: { cls: "asgn", icon: "clipboard-list", label: "Assignment" },
-    exams: { cls: "exam", icon: "alert-triangle", label: "Exam" },
-    timetable: { cls: "timetable", icon: "grid", label: "Timetable Slot" },
-    timetables: { cls: "timetable", icon: "grid", label: "Timetable" },
-    rooms: { cls: "timetable", icon: "building2", label: "Room" },
-    calendar: { cls: "year", icon: "calendar-days", label: "Calendar Override" },
-    notifications: { cls: "other", icon: "bullhorn", label: "Notification" },
-    attendance: { cls: "student", icon: "check-circle", label: "Attendance" }
-  };
-
-  list.innerHTML = items
-    .map(function (e) {
-      var colKey = (e.collectionName || "other").toLowerCase();
-      var cfg = colConfig[colKey] || { cls: "other", icon: "settings", label: e.collectionName || "Item" };
-
-      var expTime = e.expiresAt ? new Date(e.expiresAt).getTime() : now + 10 * 86400000;
-      var msLeft = expTime - now;
-      var daysLeft = Math.ceil(msLeft / 86400000);
-      var hoursLeft = Math.max(0, Math.ceil(msLeft / 3600000));
-
-      var countdownText = "";
-      var urgencyClass = "safe";
-      if (daysLeft > 2) {
-        countdownText = daysLeft + " days left";
-        urgencyClass = daysLeft <= 5 ? "medium" : "safe";
-      } else if (hoursLeft > 0) {
-        countdownText = hoursLeft + "h left (Auto-purge)";
-        urgencyClass = "danger";
-      } else {
-        countdownText = "Expiring soon";
-        urgencyClass = "danger";
-      }
-
-      var isSelected = _recycleSelectedIds.has(String(e._id));
-      var cardClass = "rb-card" + (isSelected ? " selected" : "");
-
-      var createdDate = new Date(e.createdAt || Date.now());
-      var dateDisp = createdDate.toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" });
-      var timeDisp = createdDate.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
-
-      return (
-        '<div class="' + cardClass + '" id="rb-card-' + e._id + '">' +
-        '  <div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;">' +
-        '    <input type="checkbox" onchange="toggleRecycleItemSelection(\'' + e._id + '\', this.checked)" ' +
-        (isSelected ? "checked " : "") + 'style="cursor:pointer;width:16px;height:16px;flex-shrink:0;">' +
-        '    <div style="flex:1;min-width:0;">' +
-        '      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px;">' +
-        '        <span class="rb-type-badge ' + cfg.cls + '"><re-icon icon="' + cfg.icon + '" size="12"></re-icon> ' + cfg.label + '</span>' +
-        '        <span class="rb-urgency-pill ' + urgencyClass + '"><re-icon icon="clock" size="11"></re-icon> ' + countdownText + '</span>' +
-        '      </div>' +
-        '      <div style="font-weight:700;font-size:13.5px;color:var(--td);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + (e.label || "").replace(/"/g, "&quot;") + '">' +
-        (e.label || "Untitled Record") +
-        '      </div>' +
-        '      <div style="font-size:11px;color:var(--tmu);margin-top:2px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-        '        <span>Deleted by <strong>' + (e.deletedBy || "admin") + '</strong></span>' +
-        '        <span>&bull;</span>' +
-        '        <span>' + dateDisp + ' at ' + timeDisp + '</span>' +
-        '        <span>&bull;</span>' +
-        '        <span style="font-family:\'JetBrains Mono\',monospace;font-size:10.5px;color:#64748b;">ID: ' + String(e._id).slice(-6) + '</span>' +
-        '      </div>' +
-        '    </div>' +
-        '  </div>' +
-        '  <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">' +
-        '    <button onclick="openRecycleInspectModal(\'' + e._id + '\')" class="btn btn-out btn-sm" title="Inspect Record Data" style="padding:6px 10px;">' +
-        '      <re-icon icon="eye" size="13"></re-icon> Inspect' +
-        '    </button>' +
-        '    <button onclick="doRestoreRecycleItem(\'' + e._id + '\', \'' + (e.label || "Record").replace(/'/g, "\\'") + '\')" class="btn btn-pri btn-sm" title="Restore this record back to database">' +
-        '      <re-icon icon="check-circle" size="13"></re-icon> Restore' +
-        '    </button>' +
-        '    <button onclick="doPermanentDeleteRecycleItem(\'' + e._id + '\', \'' + (e.label || "Record").replace(/'/g, "\\'") + '\')" class="btn btn-danger btn-sm" style="padding:6px 10px;" title="Permanently delete forever">' +
-        '      <re-icon icon="trash2" size="13"></re-icon>' +
-        '    </button>' +
-        '  </div>' +
-        '</div>'
-      );
-    })
-    .join("");
-}
-
-function renderRecycleBinCardsOnly() {
-  var visibleItems = getFilteredRecycleItems();
-  visibleItems.forEach(function (e) {
-    var card = document.getElementById("rb-card-" + e._id);
-    if (card) {
-      var isSelected = _recycleSelectedIds.has(String(e._id));
-      if (isSelected) card.classList.add("selected");
-      else card.classList.remove("selected");
-      var cb = card.querySelector("input[type=checkbox]");
-      if (cb) cb.checked = isSelected;
-    }
-  });
-}
-
-function doRestoreRecycleItem(id, label) {
-  openConfirmEx({
-    icon: '<re-icon icon="check-circle"></re-icon>',
-    title: "Restore Record?",
-    body: "Re-insert \"" + (label || "this record") + "\" back into the active database with all original associations?",
-    btn: "Restore Record",
-    cls: "btn-pri",
-    requireText: false,
-    onConfirm: function () {
-      showProgress("Restoring record…", 40);
-      var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-      fetch("/api/recycle-bin/" + id + "/restore", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json" }
-      })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          showProgress("Done!", 100);
-          setTimeout(function () {
-            closeConfirm();
-            if (d.error) {
-              showToast("Restore failed: " + d.error, "danger");
-              return;
-            }
-            showToast("Successfully restored: " + (d.label || label), "success");
-            logLine("Recycle bin restored: " + (d.label || label), "success");
-            loadRecycleBinPage();
-          }, 350);
-        })
-        .catch(function (err) {
-          closeConfirm();
-          showToast("Error: " + (err.message || "Network issue"), "danger");
-        });
-    }
-  });
-}
-
-function doPermanentDeleteRecycleItem(id, label) {
-  openConfirmEx({
-    icon: '<re-icon icon="trash2"></re-icon>',
-    title: "Permanently Delete Record?",
-    body: "Warning: Permanently purging \"" + (label || "this record") + "\" CANNOT be undone. The record will be permanently erased from the database.",
-    btn: "Delete Permanently",
-    cls: "btn-danger",
-    requireText: false,
-    onConfirm: function () {
-      showProgress("Permanently deleting…", 50);
-      var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-      fetch("/api/recycle-bin/" + id, {
-        method: "DELETE",
-        headers: { Authorization: "Bearer " + tok }
-      })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          showProgress("Done!", 100);
-          setTimeout(function () {
-            closeConfirm();
-            if (d.error) {
-              showToast("Delete failed: " + d.error, "danger");
-              return;
-            }
-            showToast("Permanently purged: " + (label || "Record"), "success");
-            logLine("Recycle bin permanently purged: " + (label || "Record"), "warn");
-            loadRecycleBinPage();
-          }, 350);
-        })
-        .catch(function (err) {
-          closeConfirm();
-          showToast("Error: " + (err.message || "Failed to purge"), "danger");
-        });
-    }
-  });
-}
-
-function bulkRestoreSelected() {
-  var ids = Array.from(_recycleSelectedIds);
-  if (!ids.length) return;
-
-  openConfirmEx({
-    icon: '<re-icon icon="check-circle"></re-icon>',
-    title: "Restore Selected Records?",
-    body: "Re-insert " + ids.length + " selected record(s) back into active database collections?",
-    btn: "Restore " + ids.length + " Records",
-    cls: "btn-pri",
-    requireText: false,
-    onConfirm: function () {
-      showProgress("Restoring records…", 30);
-      var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-      fetch("/api/recycle-bin/bulk-restore", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ids })
-      })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          showProgress("Done!", 100);
-          setTimeout(function () {
-            closeConfirm();
-            if (d.error) {
-              showToast("Bulk restore failed: " + d.error, "danger");
-              return;
-            }
-            showToast("Successfully restored " + d.restoredCount + " record(s)!", "success");
-            logLine("Bulk restored " + d.restoredCount + " records from Recycle Bin", "success");
-            _recycleSelectedIds.clear();
-            loadRecycleBinPage();
-          }, 400);
-        })
-        .catch(function (err) {
-          closeConfirm();
-          showToast("Error: " + (err.message || "network"), "danger");
-        });
-    }
-  });
-}
-
-function bulkDeleteSelectedPermanently() {
-  var ids = Array.from(_recycleSelectedIds);
-  if (!ids.length) return;
-
-  openConfirmEx({
-    icon: '<re-icon icon="trash2"></re-icon>',
-    title: "Permanently Delete Selected?",
-    body: "This will permanently erase " + ids.length + " selected record(s). This operation CANNOT be undone.",
-    btn: "Permanently Delete (" + ids.length + ")",
-    cls: "btn-danger",
-    requireText: false,
-    onConfirm: function () {
-      showProgress("Purging records…", 40);
-      var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-      fetch("/api/recycle-bin/bulk-delete", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ids })
-      })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          showProgress("Done!", 100);
-          setTimeout(function () {
-            closeConfirm();
-            if (d.error) {
-              showToast("Bulk deletion failed: " + d.error, "danger");
-              return;
-            }
-            showToast("Permanently purged " + d.deletedCount + " record(s).", "success");
-            logLine("Permanently purged " + d.deletedCount + " records from Recycle Bin", "warn");
-            _recycleSelectedIds.clear();
-            loadRecycleBinPage();
-          }, 400);
-        })
-        .catch(function (err) {
-          closeConfirm();
-          showToast("Error: " + (err.message || "network"), "danger");
-        });
-    }
-  });
-}
-
-function confirmRestoreAll() {
-  var visibleItems = getFilteredRecycleItems();
-  if (!visibleItems.length) return;
-
-  var ids = visibleItems.map(function (x) { return x._id; });
-  openConfirmEx({
-    icon: '<re-icon icon="check-circle"></re-icon>',
-    title: "Restore All Records in View?",
-    body: "Re-insert all " + ids.length + " record(s) back into active database collections?",
-    btn: "Restore All (" + ids.length + ")",
-    cls: "btn-pri",
-    requireText: false,
-    onConfirm: function () {
-      showProgress("Restoring all records…", 20);
-      var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-      fetch("/api/recycle-bin/bulk-restore", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ids })
-      })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          showProgress("Done!", 100);
-          setTimeout(function () {
-            closeConfirm();
-            showToast("Restored " + (d.restoredCount || 0) + " record(s)!", "success");
-            logLine("Restored " + (d.restoredCount || 0) + " records from Recycle Bin", "success");
-            _recycleSelectedIds.clear();
-            loadRecycleBinPage();
-          }, 400);
-        })
-        .catch(function () {
-          closeConfirm();
-          showToast("Failed to restore all", "danger");
-        });
-    }
-  });
-}
-
-function confirmEmptyRecycleBin() {
-  var count = _recycleData.length;
-  if (!count) return;
-
-  openConfirmEx({
-    icon: '<re-icon icon="trash2"></re-icon>',
-    title: "Empty Entire Recycle Bin?",
-    body: "CRITICAL: This will permanently purge all " + count + " record(s) currently stored in the Recycle Bin. There is NO way to recover these documents once purged. Type CONFIRM below to proceed.",
-    btn: "Empty Recycle Bin Permanently",
-    cls: "btn-danger",
-    requireText: true,
-    onConfirm: function () {
-      showProgress("Emptying Recycle Bin…", 40);
-      var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
-      fetch("/api/recycle-bin/empty", {
-        method: "DELETE",
-        headers: { Authorization: "Bearer " + tok }
-      })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          showProgress("Done!", 100);
-          setTimeout(function () {
-            closeConfirm();
-            showToast("Recycle bin emptied (" + (d.purgedCount || 0) + " permanently removed)", "success");
-            logLine("Emptied Recycle Bin — " + (d.purgedCount || 0) + " documents purged", "warn");
-            _recycleSelectedIds.clear();
-            loadRecycleBinPage();
-          }, 400);
-        })
-        .catch(function () {
-          closeConfirm();
-          showToast("Failed to empty recycle bin", "danger");
-        });
-    }
-  });
-}
-
-function openRecycleInspectModal(id) {
-  var entry = _recycleData.find(function (x) { return String(x._id) === String(id); });
-  if (!entry) return;
-  _recycleCurrentInspectEntry = entry;
-
-  var modal = document.getElementById("recycle-inspect-modal");
-  var titleEl = document.getElementById("rb-inspect-title");
-  var subEl = document.getElementById("rb-inspect-sub");
-  var metaEl = document.getElementById("rb-inspect-meta");
-  var jsonEl = document.getElementById("rb-inspect-json");
-  var delBtn = document.getElementById("rb-inspect-del-btn");
-  var resBtn = document.getElementById("rb-inspect-restore-btn");
-
-  if (titleEl) titleEl.textContent = entry.label || "Deleted Record";
-  if (subEl) subEl.textContent = "Collection: " + (entry.collectionName || "unknown") + " • Deleted by " + (entry.deletedBy || "admin");
-
-  if (metaEl) {
-    var created = new Date(entry.createdAt || Date.now()).toLocaleString("en-IN");
-    var expires = entry.expiresAt ? new Date(entry.expiresAt).toLocaleDateString("en-IN") : "10 days";
-    metaEl.innerHTML =
-      '<div class="rb-inspect-chip"><div class="rb-inspect-chip-label">Collection</div><div class="rb-inspect-chip-val">' + (entry.collectionName || '—') + '</div></div>' +
-      '<div class="rb-inspect-chip"><div class="rb-inspect-chip-label">Deleted By</div><div class="rb-inspect-chip-val">' + (entry.deletedBy || 'admin') + '</div></div>' +
-      '<div class="rb-inspect-chip"><div class="rb-inspect-chip-label">Deleted Date</div><div class="rb-inspect-chip-val">' + created + '</div></div>' +
-      '<div class="rb-inspect-chip"><div class="rb-inspect-chip-label">Auto-Purge Date</div><div class="rb-inspect-chip-val">' + expires + '</div></div>';
-  }
-
-  if (jsonEl) {
-    jsonEl.textContent = JSON.stringify(entry.snapshot || {}, null, 2);
-  }
-
-  if (delBtn) {
-    delBtn.onclick = function () {
-      closeRecycleInspectModal();
-      doPermanentDeleteRecycleItem(entry._id, entry.label);
-    };
-  }
-
-  if (resBtn) {
-    resBtn.onclick = function () {
-      closeRecycleInspectModal();
-      doRestoreRecycleItem(entry._id, entry.label);
-    };
-  }
-
-  if (modal) {
-    openModal(modal);
-  }
-}
-
-function closeRecycleInspectModal() {
-  var modal = document.getElementById("recycle-inspect-modal");
-  if (modal) {
-    closeModal(modal);
-  }
-  _recycleCurrentInspectEntry = null;
-}
-
-function copyRecycleInspectJson() {
-  if (!_recycleCurrentInspectEntry) return;
-  var str = JSON.stringify(_recycleCurrentInspectEntry.snapshot || {}, null, 2);
-  navigator.clipboard.writeText(str)
-    .then(function () {
-      showToast("Snapshot JSON copied to clipboard", "success");
-    })
-    .catch(function () {
-      showToast("Could not copy JSON", "warn");
-    });
-}
-
-// Legacy backward-compatibility stubs
-function doUndo(id, btn) {
-  var item = _recycleData.find(function (x) { return String(x._id) === String(id); });
-  doRestoreRecycleItem(id, item ? item.label : "Record");
-}
-function dismissUndo(id, btn) {
-  var item = _recycleData.find(function (x) { return String(x._id) === String(id); });
-  doPermanentDeleteRecycleItem(id, item ? item.label : "Record");
-}
-function filterUndo(col, btn) {
-  filterRecycleCategory(col, btn);
-}
-// — — Legacy saveBackup stub (runSteps calls this — no-op now)
-function saveBackup(label, data) {
-  /* superseded by server-side UndoLog */
-}
-function loadBackups() {
-  /* legacy no-op */
-}
-
+// Legacy Backup & Recycle Bin handlers moved to public/js/pages/control.dataSafety.js
 // User Grid & Identity Console Controller
 var _ugState = {
   role: "student",
@@ -3067,27 +2257,36 @@ async function ugBulkAction(action) {
   }
 
   var tok = getToken();
-  showToast("Executing bulk " + action + " on " + selected.length + " items…", "info");
+  var btn = document.querySelector('[onclick*="ugBulkAction(\'' + action + '\')"]');
+  var busyMap = { delete: 'Deleting Selected…', activate: 'Activating…', deactivate: 'Deactivating…', unlock: 'Unlocking…' };
+  var doneMap = { delete: 'Deleted Selected', activate: 'Activated', deactivate: 'Deactivated', unlock: 'Unlocked' };
 
-  fetch("/api/users/bulk-action", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
-    body: JSON.stringify({ userIds: selected, action: action })
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (res.error) {
-        showToast("" + res.error, "danger");
-        return;
-      }
-      showToast("" + (res.message || "Bulk action completed successfully"));
-      _ugState.selectedIds.clear();
-      ugUpdateBulkBar();
-      ugLoadData();
+  withBtn(btn, {
+    busy: busyMap[action] || 'Working…',
+    done: doneMap[action] || 'Done'
+  }, function () {
+    return fetch("/api/users/bulk-action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
+      body: JSON.stringify({ userIds: selected, action: action })
     })
-    .catch(function (err) {
-      showToast("Bulk action failed: " + (err.message || ""), "danger");
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        _ugState.selectedIds.clear();
+        ugUpdateBulkBar();
+        ugLoadData();
+        return res;
+      });
+  }).catch(function () {
+    var errMap = {
+      delete: "Unable to delete the selected accounts right now. Please try again in a moment.",
+      activate: "Activating the selected accounts didn’t work. Try again, or reload the page if it keeps happening.",
+      deactivate: "The selected accounts weren’t deactivated. Check your connection and try again.",
+      unlock: "Something went wrong while unlocking the selected accounts. Please try again."
+    };
+    if (typeof dbToast === "function") dbToast(errMap[action] || "Something went wrong while updating the selected accounts. Please try again.", "error");
+  });
 }
 
 function onUGFullNameInput() {
@@ -3270,26 +2469,27 @@ function ugSubmitEdit() {
     payload.pageRights = [{ page: "*", module: "*", accessRole: "sudoAdmin", scope: "institution", deptId: null, actions: ["view", "create", "edit", "delete", "export", "import", "manage", "execute"], enabled: true }];
   }
 
-  showToast("Saving user changes to DB…", "info");
-
-  fetch("/api/users/" + id, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
-    body: JSON.stringify(payload)
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (res.error) {
-        showToast("" + res.error, "danger");
-        return;
-      }
-      showToast("User details updated successfully");
-      ugCloseEditModal();
-      ugLoadData();
+  var btn = document.querySelector('[onclick*="ugSubmitEdit"]');
+  withBtn(btn, {
+    busy: 'Saving Changes…',
+    done: 'Saved Changes',
+    doneMs: 700,
+    onDone: function () { ugCloseEditModal(); }
+  }, function () {
+    return fetch("/api/users/" + id, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
+      body: JSON.stringify(payload)
     })
-    .catch(function (err) {
-      showToast("Failed to update user: " + (err.message || ""), "danger");
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        ugLoadData();
+        return res;
+      });
+  }).catch(function () {
+    if (typeof dbToast === "function") dbToast("Couldn’t save the account changes. Wait a few seconds and try again.", "error");
+  });
 }
 
 function ugExportCSV() {
@@ -3463,73 +2663,70 @@ function ugSubmitPasswordReset() {
   }
 
   var tok = getToken();
-  showToast("Updating password…", "info");
-
-  fetch("/api/users/" + id + "/reset-password", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
-    body: JSON.stringify({ newPassword: nw, requireChangeOnLogin: forceChange })
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (res.error) {
-        showToast("" + res.error, "danger");
-        return;
-      }
-      showToast("Password reset successfully");
-      ugClosePwModal();
-      ugLoadData();
+  var btn = document.querySelector('[onclick*="ugSubmitPasswordReset"]');
+  withBtn(btn, {
+    busy: 'Updating Password…',
+    done: 'Updated Password',
+    doneMs: 700,
+    onDone: function () { ugClosePwModal(); }
+  }, function () {
+    return fetch("/api/users/" + id + "/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
+      body: JSON.stringify({ newPassword: nw, requireChangeOnLogin: forceChange })
     })
-    .catch(function (err) {
-      showToast("Password reset failed: " + (err.message || ""), "danger");
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        ugLoadData();
+        return res;
+      });
+  }).catch(function () {
+    if (typeof dbToast === "function") dbToast("We couldn’t reset the password just now. Try again, or reload the page if it keeps happening.", "error");
+  });
 }
 
 function ugUnlockAccount(id) {
   var tok = getToken();
-  showToast("Unlocking account…", "info");
-
-  fetch("/api/users/" + id + "/unlock", {
-    method: "POST",
-    headers: { Authorization: "Bearer " + tok }
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (res.error) {
-        showToast("" + res.error, "danger");
-        return;
-      }
-      showToast("Account unlocked successfully");
-      ugLoadData();
+  var btn = document.querySelector('[onclick*="ugUnlockAccount(\'' + id + '\')"]');
+  withBtn(btn, { busy: 'Unlocking…', done: 'Unlocked' }, function () {
+    return fetch("/api/users/" + id + "/unlock", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + tok }
     })
-    .catch(function (err) {
-      showToast("Failed to unlock account", "danger");
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        ugLoadData();
+        return res;
+      });
+  }).catch(function () {
+    if (typeof dbToast === "function") dbToast("Something went wrong while unlocking the account. Give it another try.", "error");
+  });
 }
 
 function ugToggleStatus(id, currentStatus) {
   var newStatus = (currentStatus === "active") ? "inactive" : "active";
   var tok = getToken();
-
-  showToast((newStatus === "active" ? "Activating" : "Deactivating") + " account…", "info");
-
-  fetch("/api/users/" + id, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
-    body: JSON.stringify({ status: newStatus })
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (res.error) {
-        showToast("" + res.error, "danger");
-        return;
-      }
-      showToast("Account set to " + newStatus);
-      ugLoadData();
+  var btn = document.querySelector('[onclick*="ugToggleStatus(\'' + id + '\'"]');
+  withBtn(btn, {
+    busy: newStatus === "active" ? 'Activating Account…' : 'Deactivating…',
+    done: newStatus === "active" ? 'Activated Account' : 'Deactivated'
+  }, function () {
+    return fetch("/api/users/" + id, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
+      body: JSON.stringify({ status: newStatus })
     })
-    .catch(function () {
-      showToast("Failed to toggle account status", "danger");
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        ugLoadData();
+        return res;
+      });
+  }).catch(function () {
+    if (typeof dbToast === "function") dbToast(newStatus === "active" ? "Couldn’t activate the account. Check your connection and try again." : "Unable to deactivate the account right now. Wait a few seconds and try again.", "error");
+  });
 }
 
 function openUGDeleteModal(id) {
@@ -3616,27 +2813,27 @@ function ugSubmitAttEdit() {
   var remarksVal = document.getElementById("ug-att-remarks").value.trim();
   var studentTrackId = document.getElementById("ug-att-student-trackid").value;
   var tok = getToken();
-
-  showToast("Updating attendance record…", "info");
-
-  fetch("/api/attendance/" + id, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
-    body: JSON.stringify({ status: statusVal, remarks: remarksVal, studentTrackId: studentTrackId })
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (res.error) {
-        showToast("" + res.error, "danger");
-        return;
-      }
-      showToast("Attendance record updated successfully");
-      ugCloseAttModal();
-      ugLoadData();
+  var btn = document.querySelector('[onclick*="ugSubmitAttEdit"]');
+  withBtn(btn, {
+    busy: 'Saving Record…',
+    done: 'Saved Record',
+    doneMs: 700,
+    onDone: function () { ugCloseAttModal(); }
+  }, function () {
+    return fetch("/api/attendance/" + id, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
+      body: JSON.stringify({ status: statusVal, remarks: remarksVal, studentTrackId: studentTrackId })
     })
-    .catch(function (err) {
-      showToast("Failed to update attendance: " + (err.message || ""), "danger");
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        ugLoadData();
+        return res;
+      });
+  }).catch(function () {
+    if (typeof dbToast === "function") dbToast("Updating the attendance record didn’t work. Check your connection and try again.", "error");
+  });
 }
 
 function formatTimeAgo(date) {
@@ -3697,9 +2894,6 @@ function confirmClearStorage() {
     showToast("Cleared " + checked.length + " item(s)");
   }
 }
-function openAttendanceDateModal() {
-  openModal("m-attendance-date");
-}
 async function requestDestructivePassword() {
   var pw = await showPrompt("Enter your delete/admin password to authorize this destructive action:", "", "Admin Authorization", { type: "password", placeholder: "Admin password..." });
   if (!pw || !String(pw).trim()) return null;
@@ -3721,27 +2915,29 @@ async function confirmAttendanceDelete(mode) {
     var pwAll = await requestDestructivePassword();
     if (!pwAll) return;
 
-    fetch("/api/attendance/all", {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + tok,
-        "X-Delete-Password": pwAll,
-      },
-    })
-      .then(function (r) {
+    var btnAll = document.querySelector('[onclick*="confirmAttendanceDelete(\'all\')"]');
+    withBtn(btnAll, {
+      busy: 'Deleting All Records…',
+      done: 'Deleted All Records',
+      doneMs: 700,
+      onDone: function () { closeModalBg("m-attendance-date"); }
+    }, function () {
+      return fetch("/api/attendance/all", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + tok,
+          "X-Delete-Password": pwAll,
+        },
+      }).then(function (r) {
         if (r.ok) {
-          showToast("All attendance records cleared");
-          closeModalBg("m-attendance-date");
-        } else {
-          r.json().then(function (d) {
-            showToast(d.error || "Failed", "danger");
-          });
+          return r;
         }
-      })
-      .catch(function () {
-        showToast("Network error", "danger");
+        return r.json().then(function (d) { throw new Error(d.error || "Failed"); });
       });
+    }).catch(function () {
+      if (typeof dbToast === "function") dbToast("Unable to delete the attendance records right now. Give it another try.", "error");
+    });
   } else {
     var from = document.getElementById("att-del-from")?.value;
 
@@ -3929,15 +3125,7 @@ function formatEta(ms) {
     }
   }, 1300);
 })();
-// Delete All Adder
-function openDeleteAdderModal() {
-  document.querySelectorAll(".adder-chk").forEach(function (c) {
-    c.checked = false;
-  });
-
-  openModal("m-delete-adder");
-}
-
+// Legacy #m-delete-adder confirm handler (modal opened via Data & Safety confirm dialog)
 async function confirmDeleteAdder() {
   var selected = Array.from(
     document.querySelectorAll(".adder-chk:checked"),
@@ -3963,32 +3151,31 @@ async function confirmDeleteAdder() {
   if (!pw) return;
 
   var tok = getToken();
-
-  fetch("/api/system/delete-adder", {
-    method: "POST",
-
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + tok,
-    },
-
-    body: JSON.stringify({ collections: selected, password: pw }),
-  })
-    .then(function (r) {
-      return r.json();
+  var btn = document.querySelector('[onclick*="confirmDeleteAdder"]');
+  withBtn(btn, {
+    busy: 'Deleting Selected…',
+    done: 'Deleted Selected',
+    doneMs: 700,
+    onDone: function () { closeModalBg("m-delete-adder"); }
+  }, function () {
+    return fetch("/api/system/delete-adder", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + tok,
+      },
+      body: JSON.stringify({ collections: selected, password: pw }),
     })
-
-    .then(function (d) {
-      if (d.success) {
-        showToast("Deleted: " + d.deleted + " records");
-        closeModalBg("m-delete-adder");
-      } else {
-        showToast(d.error || "Delete failed", "danger");
-      }
-    })
-    .catch(function () {
-      showToast("Network error", "danger");
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.success) {
+          return d;
+        }
+        throw new Error(d.error || "Delete failed");
+      });
+  }).catch(function () {
+    if (typeof dbToast === "function") dbToast("The selected data wasn’t deleted. Please try again.", "error");
+  });
 }
 
 // Clear Storage select-all
@@ -4004,26 +3191,431 @@ function goBack() {
 }
 
 //  BROADCASTS & LIVE ANNOUNCEMENTS
+var _bcState = {
+  history: [],
+  historyFilter: 'all',
+  historyShowAll: false,
+  counts: { all: 0, student: 0, teacher: 0, hod: 0, principal: 0, admin: 0, loaded: false },
+  canSendEmergency: false,
+  isLiveBannerActive: false,
+  activeBannerData: null
+};
+
+var BC_KIND_INFO = {
+  announcement: { label: 'Announcement', badge: 'ANNOUNCEMENT', days: 7, durLabel: '7 days', hint: 'General notices for the college or a department. Stays active for 7 days and shows on Sign-in page and Smart Boards.' },
+  alert:        { label: 'Alert',        badge: 'ALERT',        days: 1, durLabel: '24 hours', hint: 'Urgent schedule changes, hall updates, or same-day deadlines. Pushes to Smart Boards and portals for 24 hours.' },
+  circular:     { label: 'Circular',     badge: 'CIRCULAR',     days: null, durLabel: 'Kept for good', hint: 'Formal institutional circulars. Saved permanently in the Circulars archive and shown on the Sign-in page.' },
+  reminder:     { label: 'Reminder',     badge: 'REMINDER',     days: null, durLabel: 'Until deadline', hint: 'Time-bound reminders for exams, fees, or submissions. Stays active until the chosen deadline.' },
+  update:       { label: 'Update',       badge: 'UPDATE',       days: 3, durLabel: '3 days', hint: 'Timetable releases, system updates, and news highlights. Active across portals and inbox for 3 days.' },
+  emergency:    { label: 'Emergency',    badge: 'EMERGENCY',    days: null, durLabel: 'Until retracted', hint: 'Campus safety emergency. Locks portals with a mandatory acknowledgment modal & pushes to all Smart Boards until retracted.' }
+};
+
+function _bcCurrentUserName() {
+  try {
+    var u = JSON.parse(sessionStorage.getItem('eams_user') || sessionStorage.getItem('user') || '{}') || {};
+    return u.name || u.fullName || u.username || 'Admin';
+  } catch (_) {
+    return 'Admin';
+  }
+}
+
+function _bcInitials(name) {
+  var parts = String(name || 'AD').trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  return String(parts[0] || 'AD').slice(0, 2).toUpperCase();
+}
+
+function _bcFormatShortDate(dt) {
+  if (!dt) return '';
+  var d = new Date(dt);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+
+function _bcFormatDateTime(dt) {
+  if (!dt) return '';
+  var d = new Date(dt);
+  if (isNaN(d.getTime())) return '';
+  var now = new Date();
+  var sameDay = d.toDateString() === now.toDateString();
+  var timeStr = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  if (sameDay) return 'Today, ' + timeStr;
+  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+function _bcAudienceLabel(roles, isForcedAll) {
+  if (isForcedAll || (Array.isArray(roles) && roles.includes('all'))) return 'Everyone';
+  var map = { teacher: 'Teachers', student: 'Students', hod: 'HODs', principal: 'Principal', admin: 'Admins' };
+  var list = (roles || []).map(function (r) { return map[r] || r; }).filter(Boolean);
+  return list.length ? list.join(', ') : 'None selected';
+}
+
+function _bcComputeReach() {
+  if (!_bcState.counts.loaded) return 0;
+  var c = _bcState.counts;
+  if (document.getElementById('bc-role-all')?.checked || document.getElementById('bc-emergency')?.checked) {
+    return c.all || 0;
+  }
+  var total = 0;
+  if (document.getElementById('bc-role-students')?.checked) total += (c.student || 0);
+  if (document.getElementById('bc-role-teachers')?.checked) {
+    total += (c.teacher || 0);
+  } else {
+    var sub = 0;
+    if (document.getElementById('bc-role-hod')?.checked) sub += (c.hod || 0);
+    if (document.getElementById('bc-role-principal')?.checked) sub += (c.principal || 0);
+    if (document.getElementById('bc-role-admin')?.checked) sub += (c.admin || 0);
+    total += Math.min(sub, c.teacher || sub);
+  }
+  return total;
+}
+
+function loadBroadcastAudience() {
+  apiCall('GET', '/system/broadcast/audience')
+    .then(function (res) {
+      if (res && res.counts) {
+        _bcState.counts = Object.assign({ loaded: true }, res.counts, { loaded: true });
+      }
+      _bcState.canSendEmergency = Boolean(res && res.canSendEmergency);
+      var lockEl = document.getElementById('bc-emg-lock');
+      if (lockEl) {
+        lockEl.innerHTML = _bcState.canSendEmergency
+          ? '<re-icon icon="shield" size="13"></re-icon>'
+          : '<re-icon icon="lock" size="13"></re-icon>';
+        lockEl.title = _bcState.canSendEmergency
+          ? 'Permitted for your role'
+          : 'Principal or Sudo Admin required';
+      }
+      var emgTile = document.querySelector('#pg-broadcasts .bc-kind-tile[data-kind="emergency"]');
+      if (emgTile) emgTile.classList.toggle('is-locked', !_bcState.canSendEmergency);
+      updateBroadcastComposerUI();
+    })
+    .catch(function () {
+      updateBroadcastComposerUI();
+    });
+}
+
+function selectBroadcastKind(kind) {
+  if (kind === 'emergency' && _bcState.counts.loaded && !_bcState.canSendEmergency) {
+    showToast('Emergency broadcasts require Principal or Sudo Admin privileges.', 'warn');
+    return;
+  }
+  var catInput = document.getElementById('bc-category');
+  var emgChk = document.getElementById('bc-emergency');
+  var isEmg = kind === 'emergency';
+  if (catInput) catInput.value = isEmg ? 'alert' : kind;
+  if (emgChk) emgChk.checked = isEmg;
+
+  document.querySelectorAll('#pg-broadcasts .bc-kind-tile').forEach(function (tile) {
+    var active = tile.dataset.kind === kind;
+    tile.classList.toggle('selected', active);
+    tile.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  syncControlBroadcastTypeUI();
+  updateBroadcastComposerUI();
+}
+
 function toggleForceAllRoles(chk) {
   ['bc-role-teachers', 'bc-role-students', 'bc-role-hod', 'bc-role-principal', 'bc-role-admin'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el) el.disabled = !!chk.checked;
   });
+  _syncBroadcastRolePillStyles();
+  updateBroadcastComposerUI();
+}
+
+function toggleBroadcastRolePill(role) {
+  var allChk = document.getElementById('bc-role-all');
+  var roleMap = {
+    all: 'bc-role-all',
+    teacher: 'bc-role-teachers',
+    student: 'bc-role-students',
+    hod: 'bc-role-hod',
+    principal: 'bc-role-principal',
+    admin: 'bc-role-admin'
+  };
+  var target = document.getElementById(roleMap[role]);
+  if (!target) return;
+
+  if (role === 'all') {
+    var nextAll = !target.checked;
+    target.checked = nextAll;
+    if (nextAll) {
+      ['teacher', 'student', 'hod', 'principal', 'admin'].forEach(function (r) {
+        var el = document.getElementById(roleMap[r]);
+        if (el) { el.checked = false; el.disabled = true; }
+      });
+    } else {
+      ['teacher', 'student', 'hod', 'principal', 'admin'].forEach(function (r) {
+        var el = document.getElementById(roleMap[r]);
+        if (el) el.disabled = false;
+      });
+      var tEl = document.getElementById('bc-role-teachers');
+      var sEl = document.getElementById('bc-role-students');
+      if (tEl) tEl.checked = true;
+      if (sEl) sEl.checked = true;
+    }
+  } else {
+    if (allChk && allChk.checked) {
+      allChk.checked = false;
+      ['teacher', 'student', 'hod', 'principal', 'admin'].forEach(function (r) {
+        var el = document.getElementById(roleMap[r]);
+        if (el) { el.disabled = false; el.checked = (r === role); }
+      });
+    } else {
+      target.checked = !target.checked;
+    }
+  }
+  _syncBroadcastRolePillStyles();
+  updateBroadcastComposerUI();
+}
+
+function _syncBroadcastRolePillStyles() {
+  var allChk = document.getElementById('bc-role-all')?.checked;
+  var roleMap = {
+    all: 'bc-role-all',
+    teacher: 'bc-role-teachers',
+    student: 'bc-role-students',
+    hod: 'bc-role-hod',
+    principal: 'bc-role-principal',
+    admin: 'bc-role-admin'
+  };
+  document.querySelectorAll('#pg-broadcasts .bc-role-pill').forEach(function (btn) {
+    var r = btn.dataset.role;
+    var checked = r === 'all' ? Boolean(allChk) : (!allChk && Boolean(document.getElementById(roleMap[r])?.checked));
+    btn.classList.toggle('selected', checked);
+    btn.classList.toggle('is-forced', r === 'all' && checked);
+    btn.setAttribute('aria-pressed', checked ? 'true' : 'false');
+  });
+}
+
+function toggleBroadcastFineTune() {
+  var drawer = document.getElementById('bc-finetune-drawer');
+  var btn = document.getElementById('bc-ft-toggle-btn');
+  if (!drawer) return;
+  var opening = drawer.style.display === 'none' || !drawer.style.display;
+  drawer.style.display = opening ? 'block' : 'none';
+  if (btn) btn.textContent = opening ? 'Done' : 'Change';
 }
 
 function syncControlBroadcastTypeUI() {
   var cat = document.getElementById('bc-category')?.value || 'announcement';
   var endsWrap = document.getElementById('bc-ends-at-wrap');
-  var emgWrap = document.getElementById('bc-emergency-wrap');
   var emgChk = document.getElementById('bc-emergency');
   var statusEl = document.getElementById('bc-status');
-  if (endsWrap) endsWrap.style.display = cat === 'reminder' ? 'block' : 'none';
-  if (emgWrap) emgWrap.style.display = cat === 'alert' ? 'block' : 'none';
+  if (endsWrap) endsWrap.style.display = (cat === 'reminder' && !(emgChk && emgChk.checked)) ? 'block' : 'none';
   if (emgChk && cat !== 'alert') emgChk.checked = false;
   if (statusEl && typeof MusterBroadcast !== 'undefined') {
     var m = MusterBroadcast.getMeta(cat, '', emgChk && emgChk.checked);
     if (!statusEl.dataset.userEdited) statusEl.value = m.defaultStatus || 'normal';
   }
+  var kindKey = (cat === 'alert' && emgChk && emgChk.checked) ? 'emergency' : cat;
+  var hintEl = document.getElementById('bc-kind-hint');
+  if (hintEl && BC_KIND_INFO[kindKey]) hintEl.textContent = BC_KIND_INFO[kindKey].hint;
+}
+
+function updateBroadcastComposerUI() {
+  var cat = document.getElementById('bc-category')?.value || 'announcement';
+  var isEmg = Boolean(cat === 'alert' && document.getElementById('bc-emergency')?.checked);
+  var kindKey = isEmg ? 'emergency' : cat;
+  var kindInfo = BC_KIND_INFO[kindKey] || BC_KIND_INFO.announcement;
+
+  var msgRaw = document.getElementById('bc-msg')?.value || '';
+  var msgTrim = msgRaw.trim();
+  var charEl = document.getElementById('bc-char-count');
+  if (charEl) charEl.textContent = msgRaw.length + ' character' + (msgRaw.length === 1 ? '' : 's');
+
+  // Roles & Reach
+  _syncBroadcastRolePillStyles();
+  var reach = _bcComputeReach();
+  var isAll = Boolean(document.getElementById('bc-role-all')?.checked);
+  var roles = [];
+  if (isAll || isEmg) roles = ['all'];
+  else {
+    if (document.getElementById('bc-role-teachers')?.checked) roles.push('teacher');
+    if (document.getElementById('bc-role-students')?.checked) roles.push('student');
+    if (document.getElementById('bc-role-hod')?.checked) roles.push('hod');
+    if (document.getElementById('bc-role-principal')?.checked) roles.push('principal');
+    if (document.getElementById('bc-role-admin')?.checked) roles.push('admin');
+  }
+  var audLabel = _bcAudienceLabel(roles, isAll || isEmg);
+  var reachFmt = reach > 0 ? reach.toLocaleString('en-IN') : '';
+  var reachHint = document.getElementById('bc-reach-hint');
+  if (reachHint) {
+    reachHint.textContent = _bcState.counts.loaded
+      ? ('About ' + reach.toLocaleString('en-IN') + ' people will get this. Everyone ignores the roles and reaches every account.')
+      : 'Select which portal roles should receive this broadcast.';
+  }
+
+  // Delivery surfaces & fine-tune
+  var showBanner = document.getElementById('bc-show-banner')?.checked !== false;
+  var sendInbox = document.getElementById('bc-send-inbox')?.checked !== false;
+  var boardsSupported = isEmg || cat === 'alert' || cat === 'announcement';
+  var boardsEl = document.getElementById('bc-send-boards');
+  var boardsRow = document.getElementById('bc-surface-boards-row');
+  if (boardsRow) boardsRow.classList.toggle('is-disabled', !boardsSupported);
+  if (boardsEl) boardsEl.disabled = !boardsSupported;
+  var sendBoards = boardsSupported && (boardsEl ? boardsEl.checked : true);
+
+  var signinShown = isEmg || cat === 'announcement' || cat === 'circular';
+  var signinTag = document.getElementById('bc-signin-tag');
+  if (signinTag) signinTag.textContent = signinShown ? 'Set by type · Shown' : 'Set by type · Hidden';
+
+  var durVal = document.getElementById('bc-duration')?.value || '10';
+  var bannerSub = document.getElementById('bc-surface-banner-sub');
+  if (bannerSub) bannerSub.textContent = 'A banner, plus a popup that stays ' + durVal + ' s';
+
+  var statusEl = document.getElementById('bc-status');
+  var statusVal = statusEl?.value || '';
+  var badgeText = !statusEl?.dataset.userEdited
+    ? 'Auto (' + (statusVal === 'imp' ? 'IMP' : statusVal === 'new' ? 'New' : 'Normal') + ')'
+    : (statusVal ? statusVal.toUpperCase() : 'Auto');
+  var levelSel = document.getElementById('bc-level');
+  var lookLabel = levelSel && levelSel.selectedIndex >= 0 ? levelSel.options[levelSel.selectedIndex].text : 'Standard';
+  var ftSum = document.getElementById('bc-finetune-summary');
+  if (ftSum) ftSum.textContent = 'Badge: ' + badgeText + ' · Look: ' + lookLabel + ' · Popup: ' + durVal + ' seconds';
+
+  // Live Previews
+  var fallbackMsg = 'Your message will appear here as you type.';
+  var displayMsg = msgTrim || fallbackMsg;
+  var senderName = _bcCurrentUserName();
+
+  var prevBannerBadge = document.getElementById('bc-prev-banner-badge');
+  var prevBannerText = document.getElementById('bc-prev-banner-text');
+  var prevBannerState = document.getElementById('bc-prev-banner-state');
+  var prevBannerBlock = document.getElementById('bc-prev-block-banner');
+  var prevPortalBar = document.getElementById('bc-prev-portal-banner');
+  if (prevBannerBadge) prevBannerBadge.textContent = kindInfo.badge;
+  if (prevBannerText) prevBannerText.textContent = displayMsg;
+  if (prevBannerState) prevBannerState.textContent = showBanner ? 'On' : 'Off';
+  if (prevBannerBlock) prevBannerBlock.classList.toggle('is-muted', !showBanner);
+  if (prevPortalBar) prevPortalBar.classList.toggle('is-emergency', isEmg);
+
+  var prevSigninText = document.getElementById('bc-prev-signin-text');
+  var prevSigninState = document.getElementById('bc-prev-signin-state');
+  var prevSigninBlock = document.getElementById('bc-prev-block-signin');
+  if (prevSigninText) prevSigninText.textContent = displayMsg;
+  if (prevSigninState) prevSigninState.textContent = signinShown ? 'Set by type' : 'Off for this type';
+  if (prevSigninBlock) prevSigninBlock.classList.toggle('is-muted', !signinShown);
+
+  var prevBoardBadge = document.getElementById('bc-prev-board-badge');
+  var prevBoardText = document.getElementById('bc-prev-board-text');
+  var prevBoardState = document.getElementById('bc-prev-board-state');
+  var prevBoardBlock = document.getElementById('bc-prev-block-board');
+  var prevBoardBox = document.getElementById('bc-prev-board-box');
+  var prevClock = document.getElementById('bc-prev-clock');
+  if (prevBoardBadge) prevBoardBadge.textContent = kindInfo.badge;
+  if (prevBoardText) prevBoardText.textContent = displayMsg;
+  if (prevBoardState) prevBoardState.textContent = !boardsSupported ? 'Alerts & announcements only' : (sendBoards ? 'On' : 'Off');
+  if (prevBoardBlock) prevBoardBlock.classList.toggle('is-muted', !sendBoards);
+  if (prevBoardBox) prevBoardBox.classList.toggle('is-emergency', isEmg);
+  if (prevClock) prevClock.textContent = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+  var prevAv = document.getElementById('bc-prev-av');
+  var prevInboxText = document.getElementById('bc-prev-inbox-text');
+  var prevInboxMeta = document.getElementById('bc-prev-inbox-meta');
+  var prevInboxState = document.getElementById('bc-prev-inbox-state');
+  var prevInboxBlock = document.getElementById('bc-prev-block-inbox');
+  if (prevAv) prevAv.textContent = _bcInitials(senderName);
+  if (prevInboxText) prevInboxText.textContent = displayMsg;
+  if (prevInboxMeta) prevInboxMeta.textContent = kindInfo.label + ' · ' + senderName + ' · just now';
+  if (prevInboxState) prevInboxState.textContent = sendInbox ? 'On' : 'Off';
+  if (prevInboxBlock) prevInboxBlock.classList.toggle('is-muted', !sendInbox);
+
+  // Ready to send panel
+  var readyAud = document.getElementById('bc-ready-audience');
+  if (readyAud) {
+    readyAud.textContent = _bcState.counts.loaded
+      ? (audLabel + ' · about ' + reachFmt + ' people')
+      : audLabel;
+  }
+
+  var readyDur = document.getElementById('bc-ready-duration');
+  if (readyDur) {
+    if (kindInfo.days) {
+      var targetDt = new Date(Date.now() + kindInfo.days * 86400000);
+      readyDur.textContent = kindInfo.durLabel + ', until ' + _bcFormatShortDate(targetDt);
+    } else if (cat === 'reminder') {
+      var endsRaw = document.getElementById('bc-ends-at')?.value;
+      readyDur.textContent = endsRaw ? ('Until ' + _bcFormatShortDate(endsRaw)) : 'Until deadline date';
+    } else {
+      readyDur.textContent = kindInfo.durLabel;
+    }
+  }
+
+  var readyNote = document.getElementById('bc-ready-note');
+  if (readyNote) {
+    readyNote.textContent = _bcState.isLiveBannerActive
+      ? 'Sending replaces the broadcast on air now. It stays in History.'
+      : 'Nothing is live on air right now. Sending puts it live immediately and records it in History.';
+  }
+
+  var sendBtn = document.getElementById('bc-send-btn');
+  var sendLbl = document.getElementById('bc-send-btn-lbl');
+  if (sendBtn) sendBtn.classList.toggle('is-emergency', isEmg);
+  if (sendLbl && !(sendBtn && sendBtn.disabled)) {
+    sendLbl.textContent = _bcState.counts.loaded && reach > 0
+      ? ('Send to ' + reachFmt + ' people')
+      : 'Send broadcast';
+  }
+}
+
+function _renderActiveLiveBanner() {
+  var banner = document.getElementById('bc-active-banner');
+  var badgeEl = document.getElementById('bc-active-badge');
+  var expEl = document.getElementById('bc-active-exp');
+  var textEl = document.getElementById('bc-active-text');
+  var metaEl = document.getElementById('bc-active-meta');
+  var iconEl = document.getElementById('bc-active-icon');
+  var bcast = _bcState.activeBannerData;
+  if (!banner) return;
+
+  if (bcast && bcast.systemBannerActive && bcast.systemBannerMessage) {
+    _bcState.isLiveBannerActive = true;
+    banner.style.display = 'flex';
+    var isEmg = Boolean(bcast.systemBannerEmergency);
+    banner.classList.toggle('is-emergency', isEmg);
+    var lvl = bcast.systemBannerLevel || 'info';
+    var bMeta = (typeof MusterBroadcast !== 'undefined')
+      ? MusterBroadcast.getMeta(bcast.systemBannerCategory, lvl, isEmg)
+      : { key: bcast.systemBannerCategory || 'announcement', badge: isEmg ? 'EMERGENCY' : 'ANNOUNCEMENT', icon: isEmg ? 'siren' : 'bullhorn' };
+
+    if (badgeEl) badgeEl.textContent = bMeta.badge || 'ANNOUNCEMENT';
+    if (textEl) textEl.textContent = bcast.systemBannerMessage;
+    if (iconEl) iconEl.innerHTML = '<re-icon icon="' + (bMeta.icon || 'bullhorn') + '" size="18"></re-icon>';
+
+    // Enrich with matching active history item if loaded
+    var histMatch = (_bcState.history || []).find(function (h) {
+      return h && h.active !== false && h.message === bcast.systemBannerMessage;
+    }) || (_bcState.history || []).find(function (h) { return h && h.active !== false; });
+
+    var expTxt = '';
+    if (isEmg) expTxt = 'Until retracted';
+    else if (bcast.systemBannerCategory === 'circular') expTxt = 'Kept for good';
+    else if (bcast.systemBannerEndsAt) expTxt = 'Ends ' + _bcFormatShortDate(bcast.systemBannerEndsAt);
+    else if (bcast.systemBannerExpiresAt) expTxt = 'Ends ' + _bcFormatShortDate(bcast.systemBannerExpiresAt);
+    else if (histMatch && (histMatch.endsAt || histMatch.expiresAt)) expTxt = 'Ends ' + _bcFormatShortDate(histMatch.endsAt || histMatch.expiresAt);
+    if (expEl) expEl.textContent = expTxt;
+
+    var parts = [];
+    var rolesLabel = _bcAudienceLabel(bcast.targetRoles || (histMatch && histMatch.targetRoles) || [], bcast.isForcedAll || (histMatch && histMatch.isForcedAll));
+    if (rolesLabel) parts.push(rolesLabel);
+    if (histMatch && histMatch.dispatchedBy) {
+      parts.push('sent by ' + (histMatch.dispatchedBy.name || histMatch.dispatchedBy.username || 'Admin') + ' ' + _bcFormatDateTime(histMatch.dispatchedAt));
+    } else if (bcast.updatedAt) {
+      parts.push('updated ' + _bcFormatDateTime(bcast.updatedAt));
+    }
+    var surfaces = ['portal banner'];
+    if (isEmg || bMeta.key === 'announcement' || bMeta.key === 'circular') surfaces.push('sign-in page');
+    if (isEmg || bMeta.key === 'announcement' || bMeta.key === 'alert') surfaces.push('smart boards');
+    parts.push(surfaces.join(', '));
+    if (metaEl) metaEl.textContent = parts.join(' · ');
+  } else {
+    _bcState.isLiveBannerActive = false;
+    banner.style.display = 'none';
+  }
+  updateBroadcastComposerUI();
 }
 
 function loadActiveBroadcastStatus() {
@@ -4032,7 +3624,7 @@ function loadActiveBroadcastStatus() {
     .then(function (pub) {
       if (pub.broadcast && pub.broadcast.defaultPopupDurationSec) {
         var durEl = document.getElementById('bc-duration');
-        if (durEl && !durEl.dataset.userEdited) durEl.value = pub.broadcast.defaultPopupDurationSec;
+        if (durEl && !durEl.dataset.userEdited) durEl.value = String(pub.broadcast.defaultPopupDurationSec);
       }
       if (pub.institution) {
         var shortN = pub.institution.institutionShort || '';
@@ -4042,35 +3634,8 @@ function loadActiveBroadcastStatus() {
 
   apiCall('GET', '/settings/broadcast')
     .then(function (bcast) {
-      var banner = document.getElementById('bc-active-banner');
-      var titleEl = document.getElementById('bc-active-title');
-      var textEl = document.getElementById('bc-active-text');
-      var iconEl = document.getElementById('bc-active-icon');
-
-      if (!banner) return;
-      if (bcast && bcast.systemBannerActive && bcast.systemBannerMessage) {
-        banner.style.display = 'flex';
-        if (textEl) textEl.textContent = bcast.systemBannerMessage;
-        var lvl = bcast.systemBannerLevel || 'info';
-        var isEmg = Boolean(bcast.systemBannerEmergency);
-        var bMeta = (typeof MusterBroadcast !== 'undefined')
-          ? MusterBroadcast.getMeta(bcast.systemBannerCategory, lvl, isEmg)
-          : { key: bcast.systemBannerCategory || 'announcement', badge: isEmg ? 'EMERGENCY' : 'ANNOUNCEMENT', icon: isEmg ? 'siren' : 'bullhorn', defaultStatus: 'normal' };
-        var stTier = bcast.systemBannerStatus || bMeta.defaultStatus || 'normal';
-        banner.dataset.bcType = bMeta.key || 'announcement';
-        banner.dataset.bcEmergency = isEmg ? 'true' : 'false';
-        banner.dataset.bcStatus = stTier;
-        if (titleEl) {
-          titleEl.innerHTML = '<span>Active Banner</span> '
-            + '<span class="muster-bc-pill" data-bc-type="' + escapeHtml(bMeta.key) + '" data-bc-emergency="' + (isEmg ? 'true' : 'false') + '">' + escapeHtml(bMeta.badge) + '</span> '
-            + '<span class="muster-bc-status" data-bc-status="' + escapeHtml(stTier) + '">' + escapeHtml(stTier.toUpperCase()) + '</span>';
-        }
-        if (iconEl) {
-          iconEl.innerHTML = '<re-icon icon="' + (bMeta.icon || 'bullhorn') + '"></re-icon>';
-        }
-      } else {
-        banner.style.display = 'none';
-      }
+      _bcState.activeBannerData = bcast || null;
+      _renderActiveLiveBanner();
     })
     .catch(function () { });
 }
@@ -4078,11 +3643,12 @@ function loadActiveBroadcastStatus() {
 function sendBroadcast() {
   var msg = document.getElementById('bc-msg').value.trim();
   if (!msg) {
-    showToast('Announcement message is required');
+    showToast('Please write a message first', 'warn');
+    document.getElementById('bc-msg')?.focus();
     return;
   }
 
-  var isForcedAll = document.getElementById('bc-role-all').checked;
+  var isForcedAll = Boolean(document.getElementById('bc-role-all')?.checked);
   var targetRoles = [];
   if (isForcedAll) {
     targetRoles = ['all'];
@@ -4095,29 +3661,21 @@ function sendBroadcast() {
   }
 
   if (targetRoles.length === 0) {
-    showToast('Please select at least one target audience');
+    showToast('Please select at least one audience group', 'warn');
     return;
   }
 
-  var categoryEl = document.getElementById('bc-category');
-  var category = categoryEl ? categoryEl.value : 'announcement';
-  var level = document.getElementById('bc-level').value;
-  var duration = parseInt(document.getElementById('bc-duration').value, 10) || 10;
-  var showBannerEl = document.getElementById('bc-show-banner');
-  var showBanner = showBannerEl ? showBannerEl.checked : true;
-  var sendInboxEl = document.getElementById('bc-send-inbox');
-  var sendInbox = sendInboxEl ? sendInboxEl.checked : true;
-  var sendBoardsEl = document.getElementById('bc-send-boards');
-  var sendBoards = sendBoardsEl ? sendBoardsEl.checked : true;
+  var category = document.getElementById('bc-category')?.value || 'announcement';
+  var level = document.getElementById('bc-level')?.value || 'info';
+  var duration = parseInt(document.getElementById('bc-duration')?.value, 10) || 10;
+  var showBanner = document.getElementById('bc-show-banner')?.checked !== false;
+  var sendInbox = document.getElementById('bc-send-inbox')?.checked !== false;
+  var sendBoards = document.getElementById('bc-send-boards')?.checked !== false;
   var emergency = Boolean(category === 'alert' && document.getElementById('bc-emergency')?.checked);
   var statusTier = document.getElementById('bc-status')?.value || '';
   var endsAtRaw = document.getElementById('bc-ends-at')?.value || '';
   var endsAt = endsAtRaw ? new Date(endsAtRaw).toISOString() : null;
   var sendBtn = document.getElementById('bc-send-btn');
-  if (sendBtn) {
-    sendBtn.disabled = true;
-    sendBtn.innerHTML = '<re-icon icon="rocket"></re-icon> Dispatching Broadcast…';
-  }
 
   var payload = {
     message: msg,
@@ -4134,83 +3692,151 @@ function sendBroadcast() {
   if (statusTier) payload.statusTier = statusTier;
   if (endsAt && category === 'reminder') payload.endsAt = endsAt;
 
-  fetch('/api/system/broadcast/send', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + getToken()
-    },
-    body: JSON.stringify(payload)
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (sendBtn) {
-        sendBtn.disabled = false;
-        sendBtn.innerHTML = '<re-icon icon="rocket"></re-icon> Dispatch Broadcast Now';
-      }
-
-      if (res && res.error) {
-        showToast('Dispatch failed: ' + res.error);
-        return;
-      }
-
-      showToast('Broadcast successfully dispatched to ' + (res.sentCount || 0) + ' recipient(s)');
-
-      // Update Summary
-      var sentEl = document.getElementById('bc-stat-sent');
-      var failedEl = document.getElementById('bc-stat-failed');
-      var listEl = document.getElementById('bc-recipient-ids');
-      var listBox = document.getElementById('bc-recipient-list-box');
-
-      if (sentEl) sentEl.textContent = res.sentCount || 0;
-      if (failedEl) failedEl.textContent = res.failedCount || 0;
-
-      if (listEl && res.sentUserIds && res.sentUserIds.length > 0) {
-        listEl.textContent = res.sentUserIds.slice(0, 80).join(', ') + (res.sentUserIds.length > 80 ? ' … and ' + (res.sentUserIds.length - 80) + ' more' : '');
-        if (listBox) listBox.style.display = 'block';
-      }
-
-      document.getElementById('bc-msg').value = '';
-      loadActiveBroadcastStatus();
-      loadBroadcastHistory();
-      notifyControlSettingsChanged('broadcast');
+  withBtn(sendBtn, {
+    busy: 'Sending…',
+    done: 'Sent',
+    onDone: function () { updateBroadcastComposerUI(); }
+  }, function () {
+    return fetch('/api/system/broadcast/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + getToken()
+      },
+      body: JSON.stringify(payload)
     })
-    .catch(function (err) {
-      if (sendBtn) {
-        sendBtn.disabled = false;
-        sendBtn.innerHTML = '<re-icon icon="rocket"></re-icon> Dispatch Broadcast Now';
-      }
-      showToast('Network error: ' + (err.message || ''));
-    });
-}
-
-function retractControlBroadcast(id) {
-  fetch('/api/system/broadcast/clear', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + getToken()
-    },
-    body: JSON.stringify(id ? { id: id } : {})
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (res && res.success) {
-        showToast(id ? 'Broadcast retracted' : 'Broadcast banner deactivated');
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res && res.error) throw new Error(res.error);
+        document.getElementById('bc-msg').value = '';
         loadActiveBroadcastStatus();
         loadBroadcastHistory();
         notifyControlSettingsChanged('broadcast');
-      } else {
-        showToast('' + (res.error || 'Retraction failed'));
-      }
+        return res;
+      });
+  }).catch(function () {
+    updateBroadcastComposerUI();
+    if (typeof dbToast === 'function') dbToast('We couldn’t send the announcement just now. Wait a few seconds and try again.', 'error');
+  });
+}
+
+function retractControlBroadcast(id) {
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+  withBtn(btn, { busy: 'Clearing…', done: 'Cleared' }, function () {
+    return fetch('/api/system/broadcast/clear', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + getToken()
+      },
+      body: JSON.stringify(id ? { id: id } : {})
     })
-    .catch(function (err) {
-      showToast('' + (err.message || 'Network error'));
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res && res.success) {
+          loadActiveBroadcastStatus();
+          loadBroadcastHistory();
+          notifyControlSettingsChanged('broadcast');
+          return res;
+        }
+        throw new Error((res && res.error) || 'Retraction failed');
+      });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Turning off the announcement didn’t work. Wait a few seconds and try again.', 'error');
+  });
 }
 
 function clearActiveBroadcast() {
   retractControlBroadcast(null);
+}
+
+function filterBroadcastHistory(cat) {
+  _bcState.historyFilter = cat || 'all';
+  document.querySelectorAll('#bc-hist-filters .bc-hf-chip').forEach(function (btn) {
+    btn.classList.toggle('active', btn.dataset.cat === _bcState.historyFilter);
+  });
+  renderBroadcastHistoryTable();
+}
+
+function toggleBroadcastHistoryLimit() {
+  _bcState.historyShowAll = !_bcState.historyShowAll;
+  renderBroadcastHistoryTable();
+}
+
+function renderBroadcastHistoryTable() {
+  var tbody = document.getElementById('bc-history-tbody');
+  var totalPill = document.getElementById('bc-hist-total-pill');
+  var showingEl = document.getElementById('bc-history-showing');
+  var moreBtn = document.getElementById('bc-history-more-btn');
+  if (!tbody) return;
+
+  var allItems = _bcState.history || [];
+  if (totalPill) totalPill.textContent = String(allItems.length);
+
+  var q = (document.getElementById('bc-history-search')?.value || '').trim().toLowerCase();
+  var filtered = allItems.filter(function (item) {
+    var catKey = item.category || 'announcement';
+    if (_bcState.historyFilter !== 'all' && catKey !== _bcState.historyFilter) return false;
+    if (!q) return true;
+    var msg = (item.message || '').toLowerCase();
+    var sender = (item.dispatchedBy?.name || item.dispatchedBy?.username || '').toLowerCase();
+    return msg.includes(q) || sender.includes(q) || catKey.includes(q);
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:30px;color:#607464;">No broadcasts match this filter.</td></tr>';
+    if (showingEl) showingEl.textContent = 'Showing 0 of ' + allItems.length;
+    if (moreBtn) moreBtn.style.display = 'none';
+    return;
+  }
+
+  var visible = _bcState.historyShowAll ? filtered : filtered.slice(0, 5);
+  if (showingEl) showingEl.textContent = 'Showing ' + visible.length + ' of ' + filtered.length;
+  if (moreBtn) {
+    if (filtered.length > 5) {
+      moreBtn.style.display = '';
+      moreBtn.textContent = _bcState.historyShowAll ? 'Show top 5' : 'View all history';
+    } else {
+      moreBtn.style.display = 'none';
+    }
+  }
+
+  tbody.innerHTML = visible.map(function (item) {
+    var isEmg = Boolean(item.emergency && item.category === 'alert');
+    var catKey = item.category || 'announcement';
+    var typeLabel = isEmg ? 'Emergency' : (BC_KIND_INFO[catKey]?.label || 'Announcement');
+    var typeCls = 'bc-type-pill is-' + (isEmg ? 'emergency' : catKey);
+    var aud = _bcAudienceLabel(item.targetRoles || [], item.isForcedAll || (item.targetRoles || []).includes('all'));
+
+    var deliveredHtml = '<strong>' + Number(item.sentCount || 0).toLocaleString('en-IN') + '</strong>';
+    if (item.failedCount > 0) {
+      deliveredHtml += '<div class="bc-hist-sub" style="color:#dc2626;font-weight:600;">' + item.failedCount + ' failed</div>';
+    }
+
+    var authorName = item.dispatchedBy?.name || item.dispatchedBy?.username || 'Admin';
+    var timeStr = _bcFormatDateTime(item.dispatchedAt);
+
+    var isLive = item.active !== false && (!item.expiresAt || new Date(item.expiresAt).getTime() > Date.now());
+    var statusHtml = '';
+    if (item.retractedAt) {
+      statusHtml = '<span class="bc-st-pill">Retracted</span>';
+    } else if (isLive && catKey === 'circular') {
+      statusHtml = '<span class="bc-st-pill">Archived</span>';
+    } else if (isLive) {
+      statusHtml = '<span class="bc-st-pill on-air">On air</span> <button type="button" class="bc-btn-ghost" style="height:28px;padding:0 11px;font-size:11px;margin-left:6px;" onclick="retractControlBroadcast(\'' + escapeHtml(String(item._id)) + '\')">Retract</button>';
+    } else {
+      statusHtml = '<span class="bc-st-pill">Ended</span>';
+    }
+
+    return '<tr>' +
+      '<td class="bc-hist-msg-cell" title="' + escapeHtml(item.message || '') + '">' + escapeHtml(item.message || '—') + '</td>' +
+      '<td><span class="' + typeCls + '">' + escapeHtml(typeLabel) + '</span></td>' +
+      '<td>' + escapeHtml(aud) + '</td>' +
+      '<td>' + deliveredHtml + '</td>' +
+      '<td><div>' + escapeHtml(authorName) + '</div><div class="bc-hist-sub">' + escapeHtml(timeStr) + '</div></td>' +
+      '<td>' + statusHtml + '</td>' +
+      '</tr>';
+  }).join('');
 }
 
 function loadBroadcastHistory() {
@@ -4222,53 +3848,11 @@ function loadBroadcastHistory() {
   })
     .then(function (r) { return r.json(); })
     .then(function (list) {
-      if (!Array.isArray(list) || list.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:30px;color:var(--tmu);"><re-icon icon="inbox"></re-icon> No broadcasts dispatched yet.</td></tr>';
-        return;
-      }
-
-      var html = list.map(function (item) {
-        var isEmg = Boolean(item.emergency && item.category === 'alert');
-        var bMeta = (typeof MusterBroadcast !== 'undefined')
-          ? MusterBroadcast.getMeta(item.category, item.level, isEmg)
-          : { key: item.category || 'announcement', badge: isEmg ? 'EMERGENCY' : 'ANNOUNCEMENT', icon: isEmg ? 'siren' : 'bullhorn', defaultStatus: 'normal' };
-        var tier = item.statusTier || bMeta.defaultStatus || 'normal';
-        var catBadge = '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(bMeta.key) + '" data-bc-emergency="' + (isEmg ? 'true' : 'false') + '"><re-icon icon="' + bMeta.icon + '" size="12"></re-icon> ' + escapeHtml(bMeta.badge) + '</span> '
-          + '<span class="muster-bc-status" data-bc-status="' + escapeHtml(tier) + '">' + escapeHtml(tier.toUpperCase()) + '</span>';
-
-        var lvlBadge = '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(bMeta.key) + '">' + escapeHtml(item.pushPriority || 'P1') + ' · ' + escapeHtml(String(item.level || 'info').toUpperCase()) + '</span>';
-        if (item.active !== false && item._id) {
-          lvlBadge += ' <button type="button" class="btn btn-out btn-sm" style="padding:2px 7px;font-size:10px;margin-left:4px;" onclick="retractControlBroadcast(\'' + escapeHtml(String(item._id)) + '\')">Retract</button>';
-        } else if (item.retractedAt) {
-          lvlBadge += ' <span style="font-size:10px;color:var(--tdi);margin-left:4px;">(Retracted)</span>';
-        }
-
-        var isAllAudience = !!(item.isForcedAll || (item.targetRoles && item.targetRoles.includes('all')));
-        var audienceHtml = isAllAudience
-          ? '<span style="display:inline-flex;align-items:center;gap:5px;"><re-icon icon="globe" size="13"></re-icon> All Users</span>'
-          : escapeHtml((item.targetRoles || []).join(', '));
-        var sentStr = '<span style="color:#16a34a;font-weight:600;">' + (item.sentCount || 0) + ' sent</span>';
-        if (item.failedCount > 0) sentStr += ' / <span style="color:#dc2626;font-weight:600;">' + item.failedCount + ' fail</span>';
-
-        var authorName = item.dispatchedBy?.name || item.dispatchedBy?.username || 'Admin';
-        var timeStr = new Date(item.dispatchedAt).toLocaleString('en-IN', {
-          dateStyle: 'medium', timeStyle: 'short'
-        });
-
-        return '<tr style="border-bottom:1px solid var(--brl);">' +
-          '<td style="padding:10px 14px;">' + catBadge + '</td>' +
-          '<td style="padding:10px 14px;">' + lvlBadge + '</td>' +
-          '<td style="padding:10px 14px;max-width:320px;font-size:12.5px;color:var(--td);word-break:break-word;">' + escapeHtml(item.message) + '</td>' +
-          '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);">' + audienceHtml + '</td>' +
-          '<td style="padding:10px 14px;font-size:12px;">' + sentStr + '</td>' +
-          '<td style="padding:10px 14px;font-size:12px;color:var(--td);">' + escapeHtml(authorName) + '</td>' +
-          '<td style="padding:10px 14px;font-size:11px;font-family:\'JetBrains Mono\',monospace;color:var(--tmu);">' + escapeHtml(timeStr) + '</td>' +
-          '</tr>';
-      }).join('');
-
-      tbody.innerHTML = html;
+      _bcState.history = Array.isArray(list) ? list : [];
+      _renderActiveLiveBanner();
+      renderBroadcastHistoryTable();
     })
     .catch(function (err) {
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:30px;color:#dc2626;"><re-icon icon="x-circle"></re-icon> Error loading history: ' + escapeHtml(err.message || '') + '</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:30px;color:#dc2626;">Error loading history: ' + escapeHtml(err.message || '') + '</td></tr>';
     });
 }

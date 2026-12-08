@@ -775,26 +775,23 @@
     }
 
     var saveBtn = document.getElementById('pam-save-btn');
-    if (saveBtn) saveBtn.disabled = true;
     var isEdit = Boolean(document.getElementById('pam-grant-id') && document.getElementById('pam-grant-id').value);
-    if (typeof dbToast === 'function') dbToast(isEdit ? 'Updating modules…' : 'Granting access…', 'saving');
 
-    apiCall('/api/manage-admins', {
-      method: 'POST',
-      body: { teacherId: teacherId, permissions: perms }
-    })
-      .then(function () {
-        if (typeof dbToast === 'function') dbToast(isEdit ? 'Manage modules updated' : 'Manage portal access granted', 'success');
-        closePortalAdminModal();
-        loadExecutivePortalAdmins();
+    withBtn(saveBtn, {
+      busy: isEdit ? 'Updating Modules…' : 'Granting Access…',
+      done: isEdit ? 'Modules Updated' : 'Access Granted'
+    }, function() {
+      return apiCall('/api/manage-admins', {
+        method: 'POST',
+        body: { teacherId: teacherId, permissions: perms }
       })
-      .catch(function (err) {
-        if (typeof dbToast === 'function') dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
-        else if (typeof showToast === 'function') showToast(err && err.message ? err.message : 'Server error', 'error');
-      })
-      .finally(function () {
-        if (saveBtn) saveBtn.disabled = false;
-      });
+        .then(function () {
+          closePortalAdminModal();
+          loadExecutivePortalAdmins();
+        });
+    }).catch(function (err) {
+      showToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    });
   }
 
   async function revokePortalAdminDirect(id, name) {
@@ -804,16 +801,19 @@
       : false;
     if (!ok) return;
 
-    if (typeof dbToast === 'function') dbToast('Revoking access…', 'saving');
-    apiCall('/api/manage-admins/' + encodeURIComponent(id), { method: 'DELETE' })
-      .then(function () {
-        if (typeof dbToast === 'function') dbToast('Manage portal access revoked', 'success');
-        closePortalAdminModal();
-        loadExecutivePortalAdmins();
-      })
-      .catch(function (err) {
-        if (typeof dbToast === 'function') dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
-      });
+    var btn = event && event.target ? event.target : document.querySelector('[onclick*="revokePortalAdminDirect"]');
+    withBtn(btn, {
+      busy: 'Revoking Access…',
+      done: 'Access Revoked'
+    }, function() {
+      return apiCall('/api/manage-admins/' + encodeURIComponent(id), { method: 'DELETE' })
+        .then(function () {
+          closePortalAdminModal();
+          loadExecutivePortalAdmins();
+        });
+    }).catch(function (err) {
+      showToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    });
   }
 
   function initPortalAdminsBindings() {
@@ -979,7 +979,7 @@
       })
       .catch(function (err) {
         console.error('[openManagePrivilegesDrawer error]:', err);
-        showToast('Failed to load department privileges: ' + err.message, 'error');
+        if (typeof window.dbToast === 'function') window.dbToast('The department roles weren’t loaded. Give it another try.', 'error');
       });
   }
 
@@ -1648,11 +1648,9 @@
     };
   }
 
-  function notifyDb(msg, state, changes) {
-    if (typeof window.dbToast === 'function') {
-      window.dbToast(msg, state, changes);
-    } else if (typeof window.showToast === 'function') {
-      window.showToast(changes ? (msg + ' — ' + changes) : msg, state === 'saving' ? 'info' : state);
+  function notifyDb(msg, state) {
+    if (state === 'error' && typeof window.dbToast === 'function') {
+      window.dbToast(msg, 'error');
     }
   }
 
@@ -2314,7 +2312,7 @@
     })
     .catch(function (err) {
       console.error('[remove role error]:', err);
-      notifyDb('Could not remove ' + cfg.toastRole, 'error', escapeHtml(err.message || 'Request failed'));
+      notifyDb('Something went wrong while removing the role. Try again, or reload the page if it keeps happening.', 'error');
     });
   }
 
@@ -2340,7 +2338,7 @@
     })
     .catch(function (err) {
       console.error('[remove advisor error]:', err);
-      notifyDb('Could not remove advisor', 'error', escapeHtml(err.message || 'Request failed'));
+      notifyDb('Couldn’t remove the class advisor. Check your connection and try again.', 'error');
     });
   }
 
@@ -2366,7 +2364,7 @@
     })
     .catch(function (err) {
       console.error('[remove secondary advisor error]:', err);
-      notifyDb('Could not remove secondary advisor', 'error', escapeHtml(err.message || 'Request failed'));
+      notifyDb('Removing the secondary class advisor didn’t work. Please try again in a moment.', 'error');
     });
   }
 
@@ -2384,7 +2382,7 @@
     })
     .catch(function (err) {
       console.error('[revoke grant error]:', err);
-      notifyDb('Could not revoke grant', 'error', escapeHtml(err.message || 'Request failed'));
+      notifyDb('Revoking the access didn’t work. Give it another try.', 'error');
     });
   }
 
@@ -2406,7 +2404,7 @@
     })
     .catch(function (err) {
       console.error('[toggleSuperAdminBulk error]:', err);
-      notifyDb('Bulk permission update failed', 'error', escapeHtml(err.message || 'Please try again'));
+      notifyDb('Something went wrong while changing bulk access for the Super Admin. Give it another try.', 'error');
     });
   }
 
@@ -2597,7 +2595,7 @@
     })
     .catch(function (err) {
       console.error('[remove warden error]:', err);
-      notifyDb('Could not remove warden', 'error', escapeHtml(err.message || 'Request failed'));
+      notifyDb('The warden wasn’t removed. Try again, or reload the page if it keeps happening.', 'error');
     });
   }
 
@@ -2888,13 +2886,12 @@
     const ok = await showConfirm('Endorse sub-admin access request ' + requestId + ' as Department HOD and forward for Sudo Admin confirmation?', 'HOD Approval');
     if (!ok) return;
     apiCall('/api/access-requests/' + requestId + '/hod-approve', { method: 'POST' })
-      .then(function (res) {
-        showToast(res.message || 'Request endorsed by HOD. Waiting for Sudo confirmation.', 'success');
+      .then(function () {
         loadAccessRequests();
       })
       .catch(function (err) {
         console.error('[hodApproveAccessRequest err]:', err);
-        showToast('Failed to endorse request: ' + err.message, 'error');
+        if (typeof window.dbToast === 'function') window.dbToast('Couldn’t approve the access request. Try again, or reload the page if it keeps happening.', 'error');
       });
   }
 
@@ -2905,13 +2902,12 @@
       method: 'POST',
       body: { reason: reason.trim() }
     })
-    .then(function (res) {
-      showToast(res.message || 'Request denied by HOD', 'info');
+    .then(function () {
       loadAccessRequests();
     })
     .catch(function (err) {
       console.error('[hodDenyAccessRequest err]:', err);
-      showToast('Failed to deny request: ' + err.message, 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('We couldn’t reject the access request just now. Check your connection and try again.', 'error');
     });
   }
 
@@ -2919,8 +2915,7 @@
     const ok = await showConfirm('Confirm and provision sub-admin access privileges for ' + requestId + '?', 'Sudo Admin Confirmation');
     if (!ok) return;
     apiCall('/api/access-requests/' + requestId + '/approve', { method: 'POST' })
-      .then(function (res) {
-        showToast(res.message || 'Access request confirmed and provisioned', 'success');
+      .then(function () {
         loadAccessRequests();
         if (_rolesState.activeDeptId && typeof openManagePrivilegesDrawer === 'function') {
           openManagePrivilegesDrawer(_rolesState.activeDeptId);
@@ -2928,7 +2923,7 @@
       })
       .catch(function (err) {
         console.error('[approve request err]:', err);
-        showToast('Failed to approve request: ' + err.message, 'error');
+        if (typeof window.dbToast === 'function') window.dbToast('The access request wasn’t approved. Please try again in a moment.', 'error');
       });
   }
 
@@ -3019,7 +3014,6 @@
       }
     })
     .then(function (res) {
-      showToast(res.message || 'Approved with modifications', 'success');
       closeApproveChangesModal();
       loadAccessRequests();
       if (_rolesState.activeDeptId && typeof openManagePrivilegesDrawer === 'function') {
@@ -3028,7 +3022,7 @@
     })
     .catch(function (err) {
       console.error('[approve with changes err]:', err);
-      showToast('Failed: ' + err.message, 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Approving the access request didn’t work. Please try again in a moment.', 'error');
     });
   }
 
@@ -3040,13 +3034,12 @@
       method: 'POST',
       body: { reason: reason.trim() }
     })
-    .then(function (res) {
-      showToast(res.message || 'Access request denied', 'info');
+    .then(function () {
       loadAccessRequests();
     })
     .catch(function (err) {
       console.error('[deny request err]:', err);
-      showToast('Failed to deny: ' + err.message, 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while denying the access request. Give it another try.', 'error');
     });
   }
 
@@ -3055,13 +3048,12 @@
     if (!ok) return;
 
     apiCall('/api/access-requests/' + requestId + '/withdraw', { method: 'POST' })
-      .then(function (res) {
-        showToast(res.message || 'Request withdrawn', 'info');
+      .then(function () {
         loadAccessRequests();
       })
       .catch(function (err) {
         console.error('[withdraw request err]:', err);
-        showToast('Failed to withdraw: ' + err.message, 'error');
+        if (typeof window.dbToast === 'function') window.dbToast('Withdrawing the request didn’t work. Please try again.', 'error');
       });
   }
 
@@ -3232,8 +3224,7 @@
         reason: reason
       }
     })
-    .then(function (res) {
-      showToast(res.message || 'Temporary sub-admin role requested successfully', 'success');
+    .then(function () {
       closeGrantModal();
       loadAccessRequests();
       if (_rolesState.activeDeptId && typeof openManagePrivilegesDrawer === 'function') {
@@ -3242,7 +3233,7 @@
     })
     .catch(function (err) {
       console.error('[submitGrantOrRequest err]:', err);
-      showToast('Failed to submit temporary role: ' + err.message, 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Sending your access request didn’t work. Please try again in a moment.', 'error');
     })
     .finally(function () {
       if (submitBtn) submitBtn.disabled = false;

@@ -1,6 +1,7 @@
 /* Control Panel > Archive (muster-features Archive screens 01-12). Colours come from control.css. */
 
-#sb-nav-archive[hidden] { display: none !important; }
+#sb-nav-archive[hidden],
+#sb-nav-drive[hidden] { display: none !important; }
 
 #pg-archive, .arc-overlay {
   --arc-dark: #14301a;

@@ -587,11 +587,22 @@ const DEMO = {
       { name:'DBMS Lab',                        code:'CS6312', shortName:'DBMS Lab', regulation:'2025', credits:2, type:'Lab', slotsMin:3, slotsTarget:3, slotsMax:3 },
       { name:'Networks Lab',                    code:'CS6511', shortName:'Networks Lab', regulation:'2025', credits:2, type:'Lab', slotsMin:3, slotsTarget:3, slotsMax:3 },
       { name:'Internet of Things',              code:'CS6701', shortName:'IOT', regulation:'2025', credits:4, type:'Theory', isBlend: true, blendTheorySlots: 3, blendLabSlots: 3, slotsMin:6, slotsTarget:6, slotsMax:6 },
+      // New 2025 Regulation Subjects
+      { name:'Operating Systems',               code:'25CSC301', shortName:'OS', regulation:'2025', credits:3, type:'Theory', slotsMin:5, slotsTarget:6, slotsMax:7 },
+      { name:'Data Structures and Algorithms-II', code:'25CSC321', shortName:'DSA2', regulation:'2025', credits:4, type:'Theory', slotsMin:5, slotsTarget:6, slotsMax:7 },
+      { name:'Data Structures and Algorithms-II Laboratory', code:'25CSC321', shortName:'DSA2 Lab', regulation:'2025', credits:4, type:'Lab', slotsMin:3, slotsTarget:3, slotsMax:3 },
+      { name:'Database Management Systems',     code:'25CSC322', shortName:'DBMS', regulation:'2025', credits:4, type:'Theory', slotsMin:5, slotsTarget:6, slotsMax:7 },
+      { name:'Database Management Systems Laboratory', code:'25CSC322', shortName:'DBMS Lab', regulation:'2025', credits:4, type:'Lab', slotsMin:3, slotsTarget:3, slotsMax:3 },
+      { name:'Knowledge Engineering, Vector Databases', code:'25CSC323', shortName:'KEVD', regulation:'2025', credits:4, type:'Theory', slotsMin:5, slotsTarget:6, slotsMax:7 },
+      { name:'Knowledge Engineering, Vector Databases Laboratory', code:'25CSC323', shortName:'KEVD Lab', regulation:'2025', credits:4, type:'Lab', slotsMin:3, slotsTarget:3, slotsMax:3 },
+      { name:'Operating Systems Laboratory',    code:'25CSC311', shortName:'OS Lab', regulation:'2025', credits:1, type:'Lab', slotsMin:3, slotsTarget:3, slotsMax:3 },
     ],
     MATH: [
       { name:'Engineering Mathematics I',       code:'MA6101', shortName:'Maths I', regulation:'2025', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
       { name:'Discrete Mathematics',            code:'MA6351', shortName:'Discrete Maths', regulation:'2025', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
       { name:'Probability and Queuing',         code:'MA6453', shortName:'PQT', regulation:'2025', credits:4, type:'Theory', slotsMin:3, slotsTarget:4, slotsMax:5 },
+      // New 2025 Regulation Subject
+      { name:'Statistical Methods in Data Analysis', code:'25MAB301', shortName:'SMDA', regulation:'2025', credits:3, type:'Theory', slotsMin:6, slotsTarget:7, slotsMax:8 },
     ],
     PHY: [
       { name:'Engineering Physics',             code:'PH6151', shortName:'Physics', regulation:'2025', credits:3, type:'Theory', slotsMin:3, slotsTarget:3, slotsMax:4 },

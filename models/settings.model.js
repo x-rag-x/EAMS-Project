@@ -46,7 +46,9 @@ const SettingsSchema = new mongoose.Schema({
       'Hostel Settings',
       'Trust & Devices',
       'Google Drive Sync',
-      'Mail Notifications'
+      'Mail Notifications',
+      'Grievances',
+      'Data & Safety'
     ], 
     required: true, maxlength: 64, trim: true 
   },

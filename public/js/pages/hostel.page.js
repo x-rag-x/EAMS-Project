@@ -192,21 +192,24 @@ function renderRoster() {
 // Quick Mark Attendance Exception
 async function quickMark(studentTrackId, status) {
   if (!currentRollCall) return;
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
   try {
-    const res = await apiCall('POST', `/hostel/rollcalls/${currentRollCall._id}/mark`, {
-      items: [{ studentTrackId, status, note: `Marked ${status} by warden` }]
+    await withBtn(btn, { busy: 'Marking…', done: 'Marked' }, async () => {
+      const res = await apiCall('POST', `/hostel/rollcalls/${currentRollCall._id}/mark`, {
+        items: [{ studentTrackId, status, note: `Marked ${status} by warden` }]
+      });
+      if (res && res.ok) {
+        currentRollCall.counts = res.counts || currentRollCall.counts;
+        updateStats(currentRollCall.counts);
+        const rec = currentRoster.find(r => r.studentTrackId === studentTrackId);
+        if (rec) rec.status = status;
+        renderRoster();
+      }
+      return res;
     });
-    if (res && res.ok) {
-      showToast(`Marked ${status}`, 'success');
-      currentRollCall.counts = res.counts || currentRollCall.counts;
-      updateStats(currentRollCall.counts);
-      // Update item in local roster
-      const rec = currentRoster.find(r => r.studentTrackId === studentTrackId);
-      if (rec) rec.status = status;
-      renderRoster();
-    }
   } catch (err) {
-    showToast(err.message || 'Failed to update status', 'error');
+    var msg = status === 'Present' ? 'Something went wrong while marking the student. Try again, or reload the page if it keeps happening.' : (status === 'Late' ? 'Unable to mark the student right now. Check your connection and try again.' : 'Couldn’t mark the student. Please try again in a moment.');
+    if (typeof dbToast === 'function') dbToast(msg, 'error');
   }
 }
 
@@ -462,15 +465,21 @@ async function loadPendingLeaves() {
 }
 
 async function decideLeave(leaveId, action) {
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
   try {
-    const res = await apiCall('POST', `/hostel/leaves/${leaveId}/${action}`);
-    if (res && res.ok) {
-      showToast(`Pass ${action}d successfully`, 'success');
-      loadPendingLeaves();
-      loadPendingLeavesCount();
-    }
+    await withBtn(btn, {
+      busy: action === 'approve' ? 'Approving Pass…' : 'Rejecting…',
+      done: action === 'approve' ? 'Approved Pass' : 'Rejected'
+    }, async () => {
+      const res = await apiCall('POST', `/hostel/leaves/${leaveId}/${action}`);
+      if (res && res.ok) {
+        loadPendingLeaves();
+        loadPendingLeavesCount();
+      }
+      return res;
+    });
   } catch (err) {
-    showToast(err.message || 'Action failed', 'error');
+    if (typeof dbToast === 'function') dbToast(action === 'approve' ? 'Couldn’t update the leave pass. Please try again.' : 'We couldn’t update the leave pass just now. Please try again in a moment.', 'error');
   }
 }
 
@@ -530,26 +539,32 @@ async function loadRoomsOccupancy() {
 }
 
 async function approveAllocation(id) {
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector(`[onclick*="approveAllocation('${id}')"]`);
   try {
-    const res = await apiCall('POST', `/hostel/allocations/${id}/approve`);
-    if (res && res.ok) {
-      showToast('Allocation approved', 'success');
-      loadRoomsOccupancy();
-    }
+    await withBtn(btn, { busy: 'Approving…', done: 'Approved' }, async () => {
+      const res = await apiCall('POST', `/hostel/allocations/${id}/approve`);
+      if (res && res.ok) {
+        loadRoomsOccupancy();
+      }
+      return res;
+    });
   } catch (err) {
-    showToast(err.message || 'Approval failed', 'error');
+    if (typeof dbToast === 'function') dbToast('Approving the allocation didn’t work. Give it another try.', 'error');
   }
 }
 
 async function rejectAllocation(id) {
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector(`[onclick*="rejectAllocation('${id}')"]`);
   try {
-    const res = await apiCall('POST', `/hostel/allocations/${id}/reject`, { reason: 'Rejected by warden' });
-    if (res && res.ok) {
-      showToast('Allocation rejected', 'info');
-      loadRoomsOccupancy();
-    }
+    await withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, async () => {
+      const res = await apiCall('POST', `/hostel/allocations/${id}/reject`, { reason: 'Rejected by warden' });
+      if (res && res.ok) {
+        loadRoomsOccupancy();
+      }
+      return res;
+    });
   } catch (err) {
-    showToast(err.message || 'Rejection failed', 'error');
+    if (typeof dbToast === 'function') dbToast('The allocation wasn’t rejected. Wait a few seconds and try again.', 'error');
   }
 }
 

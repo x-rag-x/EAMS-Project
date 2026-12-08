@@ -315,6 +315,27 @@
     }));
   }
 
+  var ROLE_TEXT_MAP = {
+    principal: 'Principal',
+    hod: 'Head of Department',
+    secondaryHod: 'Secondary HOD',
+    superAdmin: 'Super Administrator',
+    ttCoordinator: 'Timetable Coordinator',
+    secondaryTtCoordinator: 'Secondary TT Coordinator',
+    placementCoordinator: 'Placement Coordinator',
+    classAdvisor: 'Class Advisor',
+    secondaryClassAdvisor: 'Secondary Class Advisor',
+    warden: 'Hostel Warden',
+    sudoAdmin: 'Sudo Administrator'
+  };
+
+  function formatNoticeBody(text) {
+    if (!text) return '';
+    return String(text).replace(/\b(appointed as|appointment as)\s+([a-zA-Z]+)\b/g, function (_, prefix, key) {
+      return prefix + ' ' + (ROLE_TEXT_MAP[key] || key);
+    });
+  }
+
   function rowNode(row, index) {
     var open = state.open === row.id;
     var cat = category(row.category);
@@ -336,11 +357,11 @@
           row.priority === 'High' ? h('span', { class: 'nt-tag h', text: 'High' }) : null,
           row.state === 'unread' ? h('span', { class: 'nt-sr', text: 'Unread' }) : null),
         h('span', { class: 'nt-title', text: row.title }),
-        open ? null : h('span', { class: 'nt-prev', text: row.body })),
+        open ? null : h('span', { class: 'nt-prev', text: formatNoticeBody(row.body) })),
       h('span', { class: 'nt-right' }, h('span', { text: timeText(row.createdAt) }), h('span', { class: 'nt-chev', 'aria-hidden': 'true' })));
 
     var details = open ? h('div', { class: 'nt-body' },
-      h('p', { text: row.body }),
+      h('p', { text: formatNoticeBody(row.body) }),
       h('div', { class: 'nt-why' }, icon('info', 16), h('span', {}, h('b', { text: 'Why you got this. ' }), whyText(row.reason))),
       row.subject && row.subject.kind ? h('div', { class: 'nt-link' },
         h('span', { class: 'nt-lic' }, icon(cat.icon, 16)),

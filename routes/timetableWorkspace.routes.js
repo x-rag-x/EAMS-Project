@@ -20,7 +20,7 @@ const { isSudo, isSudoAdmin, hasPageRight } = require('../utils/access');
 const { executeDeployPipeline, retryStage } = require('../services/timetableDeploy');
 const { diffGrids, buildChangedSlotsPayload } = require('../services/timetableDiff');
 const { getEffective, slotsToGrid, invalidateEffectiveCache } = require('../services/timetableEffective');
-const { getNextRequestId } = require('../utils/requestIds');
+const { getNextRequestId, getNextTrackId } = require('../utils/requestIds');
 const { logAction } = require('../utils/logAction');
 const { todayInInstitutionTz, todayIST } = require('../utils/institutionTime');
 const { sanitizeToString, sanitizeToObjectId } = require('../utils/sanitizeQuery');
@@ -876,7 +876,7 @@ router.post('/commits/:trackId/restore-to-draft', authMiddleware, validate(S['PO
           code: 'ROLE-2'
         });
       }
-      const newWsTrackId = `WS-${new Date().getFullYear()}-${String(Date.now()).slice(-6)}`;
+      const newWsTrackId = (await getNextTrackId('TR-WKSP')) || `TR-WKSP-${String(Date.now()).slice(-4)}`;
       const wsSlug = `restore-${cleanTrackId.toLowerCase()}-${Date.now().toString(36)}`.slice(0, 64);
       ws = await M.TimetableWorkspace.create({
         trackId: newWsTrackId,
@@ -1976,9 +1976,10 @@ router.get('/workspaces', authMiddleware, validate(S['GET /workspaces']), asyncH
       query.$or = qOrClauses;
     }
 
-    const workspaces = await M.TimetableWorkspace.find(query)
+    const rawWorkspaces = await M.TimetableWorkspace.find(query)
       .sort({ lastActivityAt: -1, updatedAt: -1 })
       .lean();
+    const workspaces = await Promise.all(rawWorkspaces.map(w => devDrafts.ensureWorkspaceTrackId(w)));
 
     res.json({
       ok: true,
@@ -2020,7 +2021,7 @@ router.post('/workspaces', authMiddleware, validate(S['POST /workspaces']), deny
       return res.status(400).json({ error: 'Workspace name is required' });
     }
 
-    const trackId = await getNextRequestId('WS');
+    const trackId = await getNextTrackId('TR-WKSP');
     let baseSlug = slugify(name);
     let slug = baseSlug;
     let counter = 1;
@@ -2462,6 +2463,67 @@ router.post('/workspaces/:id/archive', authMiddleware, validate(S['POST /workspa
   }
 }));
 
+router.delete('/workspaces/:id', authMiddleware, validate(S['DELETE /workspaces/:id']), denySudoAndPrincipal, requireManager, approvalRateLimiter, asyncHandler(async (req, res, next) => {
+  try {
+    const ws = await M.TimetableWorkspace.findById(req.params.id);
+    if (!ws) return res.status(404).json({ error: 'Workspace not found' });
+
+    const caller = await resolveCallerContext(req);
+    if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller }))) return;
+
+    if (ws.isDefault) {
+      return res.status(400).json({ error: 'The main Development drafts of a department cannot be deleted.', code: 'DEFAULT_DRAFTS' });
+    }
+
+    const pendingCommit = await M.TimetableCommit.findOne({
+      workspaceId: ws._id,
+      status: { $in: ['pending_approval', 'approved', 'committed', 'scheduled'] }
+    }).lean();
+    if (pendingCommit) {
+      return res.status(400).json({
+        error: `Cannot delete workspace while commit ${pendingCommit.trackId} is in status "${pendingCommit.status}". Resolve or abort the commit first.`
+      });
+    }
+
+    await endAutoSharesForWorkspace(ws._id, 'deleted').catch(() => {});
+
+    const delModels = [
+      M.WorkspaceClassDraft,
+      M.WorkspaceDraftCopy,
+      M.WorkspaceCheckpoint,
+      M.WorkspaceShare,
+      M.WorkspaceLink,
+      M.WorkspaceAccessRequest,
+      M.WorkspaceComment,
+      M.DraftOp,
+      M.DraftVersion,
+      M.TimetableDraft
+    ];
+    await Promise.all(
+      delModels
+        .filter(model => model && typeof model.deleteMany === 'function')
+        .map(model => model.deleteMany({ workspaceId: ws._id }))
+    );
+    await M.TimetableWorkspace.deleteOne({ _id: ws._id });
+
+    invalidateEffectiveCache(ws._id);
+
+    await logAction({
+      req,
+      user: req.user,
+      action: 'workspace-delete',
+      details: `Permanently deleted workspace ${ws.trackId} (${ws.name})`,
+      category: 'data',
+      module: 'timetable',
+      subType: 'workspace-delete'
+    });
+
+    res.json({ ok: true, deletedWorkspaceId: String(ws._id) });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
 router.post('/workspaces/:id/unarchive', authMiddleware, validate(S['POST /workspaces/:id/unarchive']), denySudoAndPrincipal, requireManager, asyncHandler(async (req, res, next) => {
   try {
     const ws = await M.TimetableWorkspace.findById(req.params.id);
@@ -2502,7 +2564,7 @@ router.post('/workspaces/:id/duplicate', authMiddleware, validate(S['POST /works
     const caller = await resolveCallerContext(req);
     if (!(await requireWorkspacePermission(req, res, sourceWs, 'structure', { caller }))) return;
 
-    const trackId = await getNextRequestId('WS');
+    const trackId = await getNextTrackId('TR-WKSP');
     let baseSlug = `${sourceWs.slug}-copy`;
     let slug = baseSlug;
     let counter = 1;

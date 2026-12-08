@@ -548,8 +548,27 @@ function hideMsgToast() {
     .then(function (d) {
       if (!d) return;
 
-      // Maintenance Check
+      // Maintenance Check & Brand Logo
       var mPhase = d.maintenancePhase || null;
+      var maintOn = Boolean((d.maintenance && d.maintenance.active) || (mPhase && (mPhase.phase === 'closing' || mPhase.phase === 'active' || mPhase.phase === 'running-late')));
+      (function syncLoginMaintBrand(on) {
+        var maintUrl = '/assets/MusterMaintenance.png';
+        var icons = document.querySelectorAll('link[rel~="icon"]');
+        for (var i = 0; i < icons.length; i++) {
+          var ln = icons[i];
+          if (!ln.getAttribute('data-default-href')) {
+            ln.setAttribute('data-default-href', ln.getAttribute('href') || '/img/brand/muster-mark.svg');
+            ln.setAttribute('data-default-type', ln.getAttribute('type') || 'image/svg+xml');
+          }
+          ln.setAttribute('type', on ? 'image/png' : ln.getAttribute('data-default-type'));
+          ln.setAttribute('href', on ? maintUrl : ln.getAttribute('data-default-href'));
+        }
+        var lg = document.querySelector('.ll img.lg');
+        if (lg) {
+          if (!lg.getAttribute('data-default-src')) lg.setAttribute('data-default-src', lg.getAttribute('src') || '/assets/logo.png');
+          lg.setAttribute('src', on ? maintUrl : lg.getAttribute('data-default-src'));
+        }
+      })(maintOn);
       if (mPhase && (mPhase.phase === 'closing' || mPhase.phase === 'active' || mPhase.phase === 'running-late')) {
         try {
           var existingTok = sessionStorage.getItem('eams_token');
@@ -859,7 +878,8 @@ async function doSignIn() {
         errorBox.textContent = data.error || 'Account locked for 1 hour due to denied location permission. Please contact administrator.';
         errorBox.style.display = 'block';
       }
-      msgToast('Account locked for 1 hour: Location access was not granted.', 'error');
+      if (typeof dbToast === 'function') dbToast('Signing you in didn’t work. Check your details and try again.', 'error');
+      else msgToast('Account locked for 1 hour: Location access was not granted.', 'error');
       if (pInp) pInp.value = '';
       return;
     }
@@ -881,7 +901,8 @@ async function doSignIn() {
         errorBox.textContent = data.error || 'Location coordinates are required to sign in.';
         errorBox.style.display = 'block';
       }
-      msgToast(data.error || 'Location is required to sign in', 'error');
+      if (typeof dbToast === 'function') dbToast('Signing you in didn’t work. Check your details and try again.', 'error');
+      else msgToast(data.error || 'Location is required to sign in', 'error');
       return;
     }
 
@@ -892,7 +913,8 @@ async function doSignIn() {
         errorBox.textContent = msg;
         errorBox.style.display = 'block';
       }
-      msgToast(msg, 'error');
+      if (typeof dbToast === 'function') dbToast('Signing you in didn’t work. Check your details and try again.', 'error');
+      else msgToast(msg, 'error');
       if (pInp) pInp.value = '';
       return;
     }
@@ -1433,26 +1455,26 @@ function submitBootstrapStep1() {
   if (curPw === newPw) return showBootstrapError('New password cannot be identical to current password.');
 
   var btn = document.getElementById('bw-btn-step1');
-  if (btn) { btn.disabled = true; btn.textContent = 'Updating Password…'; }
-
   var token = sessionStorage.getItem('eams_token');
-  fetch('/api/auth/change-password', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ currentPassword: curPw, newPassword: newPw })
-  })
-  .then(function(r) { return r.json(); })
-  .then(function(res) {
-    if (btn) { btn.disabled = false; btn.textContent = 'Next: Department Setup →'; }
-    if (res.error) {
-      return showBootstrapError(res.error);
-    }
-    msgToast('Password updated successfully', 'success');
-    showBootstrapStep(2);
-  })
-  .catch(function(err) {
-    if (btn) { btn.disabled = false; btn.textContent = 'Next: Department Setup →'; }
-    showBootstrapError('Network error while updating password: ' + err.message);
+  withBtn(btn, {
+    busy: 'Creating…',
+    done: 'Created',
+    doneMs: 600,
+    onDone: function() { showBootstrapStep(2); }
+  }, function() {
+    return fetch('/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ currentPassword: curPw, newPassword: newPw })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(res) {
+      if (res.error) throw new Error(res.error);
+      return res;
+    });
+  }).catch(function(err) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t change the password. Check your current password and try again.', 'error');
+    showBootstrapError(err && err.message ? err.message : 'Network error while updating password');
   });
 }
 
@@ -1465,27 +1487,27 @@ function submitBootstrapStep2() {
   if (!code) return showBootstrapError('Please enter department code.');
 
   var btn = document.getElementById('bw-btn-step2');
-  if (btn) { btn.disabled = true; btn.textContent = 'Creating Department…'; }
-
   var token = sessionStorage.getItem('eams_token');
-  fetch('/api/bootstrap/department', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ name: name, code: code, number: number })
-  })
-  .then(function(r) { return r.json(); })
-  .then(function(res) {
-    if (btn) { btn.disabled = false; btn.textContent = 'Next: Staff Profile →'; }
-    if (res.error) {
-      return showBootstrapError(res.error);
-    }
-    _bootstrapState.department = res.department;
-    msgToast('Department created successfully', 'success');
-    showBootstrapStep(3);
-  })
-  .catch(function(err) {
-    if (btn) { btn.disabled = false; btn.textContent = 'Next: Staff Profile →'; }
-    showBootstrapError('Network error while creating department: ' + err.message);
+  withBtn(btn, {
+    busy: 'Creating…',
+    done: 'Created',
+    doneMs: 600,
+    onDone: function() { showBootstrapStep(3); }
+  }, function() {
+    return fetch('/api/bootstrap/department', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ name: name, code: code, number: number })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(res) {
+      if (res.error) throw new Error(res.error);
+      _bootstrapState.department = res.department;
+      return res;
+    });
+  }).catch(function(err) {
+    if (typeof dbToast === 'function') dbToast('We couldn’t create the department just now. Please try again in a moment.', 'error');
+    showBootstrapError(err && err.message ? err.message : 'Network error while creating department');
   });
 }
 
@@ -1498,33 +1520,34 @@ function submitBootstrapStep3() {
   if (!fullName || fullName.length < 2) return showBootstrapError('Please enter a valid full name.');
 
   var btn = document.getElementById('bw-btn-step3');
-  if (btn) { btn.disabled = true; btn.textContent = 'Saving Profile…'; }
-
   var token = sessionStorage.getItem('eams_token');
-  fetch('/api/bootstrap/profile', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ fullName: fullName, employeeNo: employeeNo, designation: designation, email: email })
-  })
-  .then(function(r) { return r.json(); })
-  .then(function(res) {
-    if (btn) { btn.disabled = false; btn.textContent = 'Complete Bootstrap Setup →'; }
-    if (res.error) {
-      return showBootstrapError(res.error);
-    }
-    _bootstrapState.profile = { fullName: fullName, employeeNo: employeeNo, designation: designation, email: email };
-    try { sessionStorage.removeItem('eams_bootstrapPending'); } catch (e) {}
-    msgToast('Bootstrap setup completed successfully', 'success');
-    showBootstrapStep(4);
-  })
-  .catch(function(err) {
-    if (btn) { btn.disabled = false; btn.textContent = 'Complete Bootstrap Setup →'; }
-    showBootstrapError('Network error while saving profile: ' + err.message);
+  withBtn(btn, {
+    busy: 'Creating…',
+    done: 'Created',
+    doneMs: 600,
+    onDone: function() { showBootstrapStep(4); }
+  }, function() {
+    return fetch('/api/bootstrap/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ fullName: fullName, employeeNo: employeeNo, designation: designation, email: email })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(res) {
+      if (res.error) throw new Error(res.error);
+      _bootstrapState.profile = { fullName: fullName, employeeNo: employeeNo, designation: designation, email: email };
+      try { sessionStorage.removeItem('eams_bootstrapPending'); } catch (e) {}
+      return res;
+    });
+  }).catch(function(err) {
+    if (typeof dbToast === 'function') dbToast('Finishing the setup didn’t work. Give it another try.', 'error');
+    showBootstrapError(err && err.message ? err.message : 'Network error while saving profile');
   });
 }
 
 function finishBootstrapAndLogout() {
   var token = sessionStorage.getItem('eams_token');
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="finishBootstrapAndLogout"]');
   try {
     sessionStorage.clear();
   } catch (e) {}
@@ -1538,14 +1561,21 @@ function finishBootstrapAndLogout() {
     var pInp = document.getElementById('lp');
     if (pInp) { pInp.value = ''; pInp.focus(); }
     resetSignInUI();
-    msgToast('Initial setup completed! Please sign in with your new password.', 'success');
   }
 
   if (token) {
-    fetch('/api/auth/logout', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + token }
-    }).finally(function() {
+    withBtn(btn, {
+      busy: 'Signing in…',
+      done: 'Signed in',
+      doneMs: 500,
+      onDone: completeResetOnIndex
+    }, function() {
+      return fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+    }).catch(function() {
+      if (typeof dbToast === 'function') dbToast('We couldn’t sign you out just now. Try again, or reload the page if it keeps happening.', 'error');
       completeResetOnIndex();
     });
   } else {
@@ -1583,9 +1613,11 @@ async function doDevSignIn(username) {
 
   var btn = document.getElementById('lbn');
   var btnTxt = document.getElementById('lbn-txt');
-  var origText = btnTxt ? btnTxt.textContent : 'Sign In';
-  if (btn) btn.disabled = true;
-  if (btnTxt) btnTxt.textContent = 'Signing in…';
+  var origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<div class="db-spin"></div><span>Signing in…</span>';
+  }
 
   var errorBox = document.getElementById('lerr');
   if (errorBox) errorBox.style.display = 'none';
@@ -1629,18 +1661,22 @@ async function doDevSignIn(username) {
     }
 
     if (activeItem) activeItem.classList.remove('loading');
+    if (btn) btn.innerHTML = '<span>Signed in</span>';
     handleLoginResponse(data);
   } catch (err) {
     console.error('[dev-login error]', err);
     signingIn = false;
-    if (btn) btn.disabled = false;
-    if (btnTxt) btnTxt.textContent = origText;
+    if (btn) {
+      btn.disabled = false;
+      if (origHtml) btn.innerHTML = origHtml;
+    }
     if (activeItem) activeItem.classList.remove('loading');
     if (errorBox) {
       errorBox.textContent = err.message || 'Login failed';
       errorBox.style.display = 'block';
     }
-    msgToast(err.message || 'Dev login failed', 'error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while signing you in. Check your connection and try again.', 'error');
+    else msgToast(err.message || 'Dev login failed', 'error');
   }
 }
 window.doDevSignIn = doDevSignIn;
@@ -1785,9 +1821,11 @@ async function fetchDevUsers() {
       updateDevCounts();
       renderDevUsersList();
     } else {
+      if (typeof dbToast === 'function') dbToast('Unable to load the test users right now. Check your connection and try again.', 'error');
       showDevUsersError(data.error || 'Failed to load dev users');
     }
   } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Unable to load the test users right now. Check your connection and try again.', 'error');
     showDevUsersError('Failed to connect to dev users endpoint');
   }
 }

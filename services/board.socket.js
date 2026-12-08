@@ -10,7 +10,6 @@
  */
 
 const { WebSocketServer, WebSocket } = require('ws');
-const url = require('url');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
@@ -155,17 +154,28 @@ async function resolveRoomTimetableContext(roomId, customTime = null) {
 }
 
 /**
+ * Parse an incoming request URL safely using the WHATWG URL API.
+ */
+function parseRequestUrl(rawUrl) {
+  try {
+    return new URL(rawUrl || '/', 'http://localhost');
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
  * Handle incoming connection from a Smart Board kiosk / device
  */
 async function handleBoardConnection(ws, req) {
-  const parsedUrl = url.parse(req.url, true);
-  const query = parsedUrl.query || {};
+  const parsedUrl = parseRequestUrl(req.url);
+  const searchParams = parsedUrl ? parsedUrl.searchParams : new URLSearchParams();
   const ip = cleanIp(req);
   const ipType = detectIpType(ip);
   const userAgent = req.headers['user-agent'] || 'Muster-SmartBoard-Client';
 
   // Fix F15: Reject raw board API keys passed in URL query parameters
-  if (query.apiKey || query.key) {
+  if (searchParams.get('apiKey') || searchParams.get('key')) {
     ws.send(JSON.stringify({
       type: 'error',
       code: 'INSECURE_AUTH_METHOD',
@@ -184,7 +194,7 @@ async function handleBoardConnection(ws, req) {
     return;
   }
 
-  const ticket = (query.ticket || '').trim();
+  const ticket = (searchParams.get('ticket') || '').trim();
   let ticketRecord = null;
   if (ticket) {
     ticketRecord = consumeWsTicket(ticket);
@@ -209,8 +219,8 @@ async function handleBoardConnection(ws, req) {
   }
 
   let authenticatedBoard = null;
-  const rawDeviceId = (ticketRecord ? ticketRecord.deviceId : (query.device || query.deviceId || '')).trim().toUpperCase();
-  const token = (query.token || '').trim();
+  const rawDeviceId = (ticketRecord ? ticketRecord.deviceId : (searchParams.get('device') || searchParams.get('deviceId') || '')).trim().toUpperCase();
+  const token = (searchParams.get('token') || '').trim();
 
   // Require deviceId parameter
   if (!rawDeviceId) {
@@ -578,8 +588,8 @@ async function handleBoardConnection(ws, req) {
  * Handle incoming connection from an Admin Monitor dashboard
  */
 async function handleMonitorConnection(ws, req) {
-  const parsedUrl = url.parse(req.url, true);
-  const ticket = parsedUrl.query.ticket;
+  const parsedUrl = parseRequestUrl(req.url);
+  const ticket = parsedUrl ? parsedUrl.searchParams.get('ticket') : null;
 
   if (!ticket) {
     ws.close(4001, 'Monitor ticket required');
@@ -846,7 +856,8 @@ function notifyBoardDeleted(deviceId, oldRoomId = null) {
  * Initialize WebSocket service attaching to Node HTTP Server
  */
 function handleBoardUpgrade(req, socket, head) {
-  const pathname = url.parse(req.url).pathname;
+  const parsedUrl = parseRequestUrl(req.url);
+  const pathname = parsedUrl ? parsedUrl.pathname : '';
 
   if (pathname !== '/ws/board' && pathname !== '/ws/monitor') {
     return;

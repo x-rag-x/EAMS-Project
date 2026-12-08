@@ -12,6 +12,7 @@ const { logAction, getNextLogTrackId } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { normalizeYearRange } = require('../utils/yearFormat');
 const { computeCapacity } = require('../services/capacityMeter');
+const { getNextTrackId } = require('../utils/requestIds');
 
 /**
  * Permissions:
@@ -168,7 +169,7 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
 
     const deptObj = await M.Department.findById(deptId).lean();
     const deptName = deptObj ? (deptObj.name || deptObj.code) : '';
-    const trackId = `TR-SET-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
+    const trackId = await getNextTrackId('TR-SUBS');
     const actorName = req.user.name || req.user.fullName || req.user.username || 'Admin';
 
     const newSet = await M.SemesterSubjectSet.create({
@@ -477,7 +478,7 @@ router.post('/:id/clone', authMiddleware, validate(S['POST /:id/clone']), asyncH
       });
     }
 
-    const trackId = `TR-SET-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
+    const trackId = await getNextTrackId('TR-SUBS');
     const actorName = req.user.name || req.user.fullName || req.user.username || 'Admin';
 
     const cloned = await M.SemesterSubjectSet.create({

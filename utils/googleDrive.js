@@ -13,6 +13,41 @@ const cfg = require('../config');
 
 const BACKUP_FOLDER_ID = cfg.GDRIVE_BACKUP_FOLDER_ID || process.env.GDRIVE_BACKUP_FOLDER_ID || '';
 const BULK_BACKUP_FOLDER_ID = cfg.GDRIVE_BULK_FOLDER_ID || process.env.GDRIVE_BULK_FOLDER_ID || '';
+const { getSettings } = require('./settingsCache');
+
+/**
+ * Resolves the active Google Drive folder ID for a given app role.
+ * Prioritizes DB Settings (driveSync / evidence) for instant runtime updates,
+ * falling back to environment variables (.env).
+ * @param {'backup'|'bulk'|'archive'|'evidence'} role
+ * @returns {Promise<string>}
+ */
+async function resolveDriveFolderId(role) {
+  try {
+    const s = await getSettings(['driveSync', 'evidence']);
+    const ds = s.driveSync || {};
+    const ev = s.evidence || {};
+    if (role === 'backup') {
+      return String(ds.backupFolderId || '').trim() || cfg.GDRIVE_BACKUP_FOLDER_ID || process.env.GDRIVE_BACKUP_FOLDER_ID || '';
+    }
+    if (role === 'bulk') {
+      return String(ds.bulkFolderId || '').trim() || cfg.GDRIVE_BULK_FOLDER_ID || process.env.GDRIVE_BULK_FOLDER_ID || '';
+    }
+    if (role === 'archive') {
+      return String(ds.archiveFolderId || '').trim() || process.env.GDRIVE_ARCHIVE_FOLDER_ID || '';
+    }
+    if (role === 'evidence') {
+      return String(ds.evidenceFolderId || ev.driveSharedDriveId || '').trim() || process.env.GOOGLE_SHARED_DRIVE_ID || '';
+    }
+  } catch (_) {
+    // fallback to env below
+  }
+  if (role === 'backup') return BACKUP_FOLDER_ID;
+  if (role === 'bulk') return BULK_BACKUP_FOLDER_ID;
+  if (role === 'archive') return process.env.GDRIVE_ARCHIVE_FOLDER_ID || '';
+  if (role === 'evidence') return process.env.GOOGLE_SHARED_DRIVE_ID || '';
+  return '';
+}
 
 /**
  * Finds the gdrive command path.
@@ -154,7 +189,7 @@ async function uploadViaDriveApi(localFilePath, folderId) {
  * @returns {Promise<{ success: boolean, fileId: string, driveUrl: string, error?: string }>}
  */
 async function uploadFileToDrive(localFilePath, options = {}) {
-  const folderId = options.parentFolderId || BACKUP_FOLDER_ID;
+  const folderId = options.parentFolderId || (await resolveDriveFolderId('backup'));
 
   // Attempt direct upload via Google Drive REST API v3
   const apiResult = await uploadViaDriveApi(localFilePath, folderId);
@@ -229,11 +264,12 @@ function parseUploadOutput(stdout) {
  * Retrieves or creates the 'Uploads' folder inside bulk backup folder.
  */
 async function getOrCreateBulkUploadsFolder() {
+  const bulkRootId = await resolveDriveFolderId('bulk');
   const token = await getDriveAccessToken();
-  if (!token) return { folderId: BULK_BACKUP_FOLDER_ID };
+  if (!token) return { folderId: bulkRootId };
 
   try {
-    const q = encodeURIComponent(`'${BULK_BACKUP_FOLDER_ID}' in parents and name = 'Uploads' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
+    const q = encodeURIComponent(`'${bulkRootId}' in parents and name = 'Uploads' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
     const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {
       headers: { Authorization: `Bearer ${token}` }
     });
@@ -251,14 +287,14 @@ async function getOrCreateBulkUploadsFolder() {
       body: JSON.stringify({
         name: 'Uploads',
         mimeType: 'application/vnd.google-apps.folder',
-        parents: [BULK_BACKUP_FOLDER_ID]
+        parents: [bulkRootId]
       })
     });
     const createData = await createRes.json();
-    return { folderId: createData.id || BULK_BACKUP_FOLDER_ID };
+    return { folderId: createData.id || bulkRootId };
   } catch (err) {
     console.warn('[GoogleDrive] getOrCreateBulkUploadsFolder error:', err.message);
-    return { folderId: BULK_BACKUP_FOLDER_ID };
+    return { folderId: bulkRootId };
   }
 }
 
@@ -268,9 +304,10 @@ async function getOrCreateBulkUploadsFolder() {
  */
 async function createBatchFolder(folderName) {
   try {
+    const bulkRootId = await resolveDriveFolderId('bulk');
     const token = await getDriveAccessToken();
     const parent = await getOrCreateBulkUploadsFolder();
-    const parentId = parent.folderId || BULK_BACKUP_FOLDER_ID;
+    const parentId = parent.folderId || bulkRootId;
 
     if (!token) return null;
 
@@ -592,5 +629,6 @@ module.exports = {
   uploadODEvidence,
   BACKUP_FOLDER_ID,
   BULK_BACKUP_FOLDER_ID,
+  resolveDriveFolderId,
   getDriveAccessToken
 };

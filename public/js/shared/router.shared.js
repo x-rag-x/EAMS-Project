@@ -56,7 +56,7 @@
       confirm: (msg) => w.confirm(msg),
       notice: (msg) => {
         if (typeof w.showToast === 'function') w.showToast(msg, 'warn');
-        else if (typeof w.dbToast === 'function') w.dbToast(msg, 'warn');
+        else if (typeof w.showToast === 'function') w.showToast(msg, 'warn');
       },
       resolveCode: (code) => w.apiCall('GET', '/links/' + encodeURIComponent(code)).then(res => res && res.data),
       createCode: (kind, ref) => w.apiCall('POST', '/links', { kind, ref }).then(res => res && res.data && res.data.code)

@@ -1176,24 +1176,25 @@ function toggleProblemsOnly() {
 
 function generateTodaySessions() {
   var token = getToken();
-  showToast('Synchronizing class sessions from active timetables…', 'info');
-  fetch('/api/controller/sessions/generate', {
-    method: 'POST',
-    headers: {
-      'Authorization': 'Bearer ' + token,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({ date: todayIST() })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast(res.message || 'Timetable sessions synced successfully!', 'success');
-    reloadLiveBoardData();
-  })
-  .catch(function (err) {
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="generateTodaySessions"]');
+  withBtn(btn, { busy: 'Syncing Timetable…', done: 'Synced Timetable' }, function () {
+    return fetch('/api/controller/sessions/generate', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ date: todayIST() })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      reloadLiveBoardData();
+      return res;
+    });
+  }).catch(function (err) {
     console.error('[Sync Timetable Error]:', err);
-    showToast('Sync failed: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Syncing today’s class sessions didn’t work. Wait a few seconds and try again.', 'error');
   });
 }
 
@@ -1212,28 +1213,34 @@ function confirmDeclareHoliday() {
   }
 
   var token = getToken();
-  fetch('/api/controller/calendar/holiday', {
-    method: 'POST',
-    headers: {
-      'Authorization': 'Bearer ' + token,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      date: dateVal,
-      type: typeVal,
-      comments: descVal.trim()
+  var btn = document.getElementById('btn-confirm-holiday');
+  withBtn(btn, {
+    busy: 'Creating…',
+    done: 'Created',
+    doneMs: 700,
+    onDone: function () { closeModal('m-declare-holiday'); }
+  }, function () {
+    return fetch('/api/controller/calendar/holiday', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        date: dateVal,
+        type: typeVal,
+        comments: descVal.trim()
+      })
     })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast(res.message || 'Academic event/holiday declared!', 'success');
-    closeModal('m-declare-holiday');
-    reloadLiveBoardData();
-  })
-  .catch(function (err) {
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      reloadLiveBoardData();
+      return res;
+    });
+  }).catch(function (err) {
     console.error('[Declare Holiday Error]:', err);
-    showToast('Failed to declare event: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('The event wasn’t declared. Try again, or reload the page if it keeps happening.', 'error');
   });
 }
 
@@ -1247,27 +1254,33 @@ function confirmExtendAttendanceLock() {
   }
 
   var token = getToken();
-  fetch('/api/controller/attendance/extend-lock', {
-    method: 'POST',
-    headers: {
-      'Authorization': 'Bearer ' + token,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      minutes: Number(minsVal),
-      reason: reasonVal.trim()
+  var btn = document.getElementById('btn-confirm-extend-lock');
+  withBtn(btn, {
+    busy: 'Updating…',
+    done: 'Updated',
+    doneMs: 700,
+    onDone: function () { closeModal('m-extend-lock'); }
+  }, function () {
+    return fetch('/api/controller/attendance/extend-lock', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        minutes: Number(minsVal),
+        reason: reasonVal.trim()
+      })
     })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast(res.message || 'Attendance lock window extended!', 'success');
-    closeModal('m-extend-lock');
-    reloadLiveBoardData();
-  })
-  .catch(function (err) {
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      reloadLiveBoardData();
+      return res;
+    });
+  }).catch(function (err) {
     console.error('[Extend Lock Error]:', err);
-    showToast('Failed to extend lock: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while extending the attendance lock. Check your connection and try again.', 'error');
   });
 }
 
@@ -1320,41 +1333,55 @@ function loadLiveAlerts() {
 
 function ackAlert(id) {
   var token = getToken();
-  fetch('/api/controller/alerts/' + id + '/ack', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }
-  })
-  .then(function () {
-    showToast('Alert acknowledged', 'info');
-    loadLiveAlerts();
+  var btn = document.querySelector('[onclick*="ackAlert(\'' + id + '\')"]');
+  withBtn(btn, { busy: 'Acknowledging…', done: 'Acknowledged' }, function () {
+    return fetch('/api/controller/alerts/' + id + '/ack', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }
+    })
+    .then(function (r) {
+      if (!r.ok) throw new Error('Request failed');
+      loadLiveAlerts();
+      return r;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Acknowledging the alert didn’t work. Check your connection and try again.', 'error');
   });
 }
 
 function resolveAlert(id) {
   var token = getToken();
-  fetch('/api/controller/alerts/' + id + '/resolve', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }
-  })
-  .then(function () {
-    showToast('Alert resolved', 'success');
-    loadLiveAlerts();
+  var btn = document.querySelector('[onclick*="resolveAlert(\'' + id + '\')"]');
+  withBtn(btn, { busy: 'Resolving…', done: 'Resolved' }, function () {
+    return fetch('/api/controller/alerts/' + id + '/resolve', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }
+    })
+    .then(function (r) {
+      if (!r.ok) throw new Error('Request failed');
+      loadLiveAlerts();
+      return r;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('The alert wasn’t resolved. Please try again.', 'error');
   });
 }
 
 function nudgeTeacherSession(sessionId) {
   var token = getToken();
-  fetch('/api/controller/sessions/' + sessionId + '/nudge', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast('Urgent reminder nudge sent to faculty member!', 'success');
-  })
-  .catch(function (err) {
-    showToast('Nudge failed: ' + err.message, 'error');
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="nudgeTeacherSession(\'' + sessionId + '\')"]');
+  withBtn(btn, { busy: 'Nudging…', done: 'Nudged' }, function () {
+    return fetch('/api/controller/sessions/' + sessionId + '/nudge', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Something went wrong while sending the reminder. Give it another try.', 'error');
   });
 }
 
@@ -1427,21 +1454,27 @@ function confirmAssignSubstituteFromRadio(trackId) {
   if (!_currentSessionActionId) return;
   var reason = document.getElementById('sub-assign-reason')?.value || '';
   var token = getToken();
+  var btn = document.querySelector('[onclick*="confirmAssignSubstituteFromRadio(\'' + trackId + '\')"]');
 
-  fetch('/api/controller/sessions/' + _currentSessionActionId + '/substitute', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ substituteTrackId: trackId, reason: reason })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast('Substitute assigned successfully!', 'success');
-    closeSubstituteModal();
-    reloadLiveBoardData();
-  })
-  .catch(function (err) {
-    showToast('Assignment failed: ' + err.message, 'error');
+  withBtn(btn, {
+    busy: 'Assigning…',
+    done: 'Assigned',
+    doneMs: 700,
+    onDone: function () { closeSubstituteModal(); }
+  }, function () {
+    return fetch('/api/controller/sessions/' + _currentSessionActionId + '/substitute', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ substituteTrackId: trackId, reason: reason })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      reloadLiveBoardData();
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Couldn’t assign the substitute. Check your connection and try again.', 'error');
   });
 }
 
@@ -1486,20 +1519,26 @@ function confirmCancelSession() {
     return;
   }
   var token = getToken();
-  fetch('/api/controller/sessions/' + _currentSessionActionId + '/cancel', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason: reason.trim() })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast('Period cancelled.', 'success');
-    closeCancelSessionModal();
-    reloadLiveBoardData();
-  })
-  .catch(function (err) {
-    showToast('Cancellation failed: ' + err.message, 'error');
+  var btn = document.querySelector('[onclick*="confirmCancelSession"]');
+  withBtn(btn, {
+    busy: 'Confirming Cancellation…',
+    done: 'Confirmed Cancellation',
+    doneMs: 700,
+    onDone: function () { closeCancelSessionModal(); }
+  }, function () {
+    return fetch('/api/controller/sessions/' + _currentSessionActionId + '/cancel', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: reason.trim() })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      reloadLiveBoardData();
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Couldn’t cancel the period. Please try again.', 'error');
   });
 }
 
@@ -1532,20 +1571,26 @@ function confirmMoveRoom() {
     return;
   }
   var token = getToken();
-  fetch('/api/controller/sessions/' + _currentSessionActionId + '/room', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ room: room.trim(), reason: reason.trim() })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast('Session room relocated to ' + room.trim(), 'success');
-    closeMoveRoomModal();
-    reloadLiveBoardData();
-  })
-  .catch(function (err) {
-    showToast('Room move failed: ' + err.message, 'error');
+  var btn = document.querySelector('[onclick*="confirmMoveRoom"]');
+  withBtn(btn, {
+    busy: 'Relocating…',
+    done: 'Relocated',
+    doneMs: 700,
+    onDone: function () { closeMoveRoomModal(); }
+  }, function () {
+    return fetch('/api/controller/sessions/' + _currentSessionActionId + '/room', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ room: room.trim(), reason: reason.trim() })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      reloadLiveBoardData();
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Couldn’t move the class to the new room. Check your connection and try again.', 'error');
   });
 }
 
@@ -1577,20 +1622,26 @@ function confirmSaveSessionNote() {
     return;
   }
   var token = getToken();
-  fetch('/api/controller/sessions/' + _currentSessionActionId + '/note', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ note: note.trim() })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast('Executive note attached!', 'success');
-    closeSessionNoteModal();
-    reloadLiveBoardData();
-  })
-  .catch(function (err) {
-    showToast('Failed to save note: ' + err.message, 'error');
+  var btn = document.querySelector('[onclick*="confirmSaveSessionNote"]');
+  withBtn(btn, {
+    busy: 'Saving Note…',
+    done: 'Saved Note',
+    doneMs: 700,
+    onDone: function () { closeSessionNoteModal(); }
+  }, function () {
+    return fetch('/api/controller/sessions/' + _currentSessionActionId + '/note', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note: note.trim() })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      reloadLiveBoardData();
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Saving the note didn’t work. Give it another try.', 'error');
   });
 }
 
@@ -2556,30 +2607,33 @@ function confirmSendMeetNotice() {
   var note = document.getElementById('meet-custom-note')?.value || '';
 
   var token = getToken();
-  fetch('/api/controller/defaulters/meet', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + token
-    },
-    body: JSON.stringify({
-      studentTrackIds: trackIds,
-      customNote: note
+  var btn = document.querySelector('[onclick*="confirmSendMeetNotice"]');
+  withBtn(btn, {
+    busy: 'Dispatching…',
+    done: 'Dispatched',
+    doneMs: 700,
+    onDone: function () { closeMeetDefaultersModal(); }
+  }, function () {
+    return fetch('/api/controller/defaulters/meet', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token
+      },
+      body: JSON.stringify({
+        studentTrackIds: trackIds,
+        customNote: note
+      })
     })
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (res.error) {
-        showToast('Error: ' + res.error);
-        return;
-      }
-      showToast('Dispatched meet notices to ' + res.sentCount + ' students & copied ' + res.advisorsNotified + ' advisors!');
-      closeMeetDefaultersModal();
-    })
-    .catch(function (err) {
-      console.error('[Meet Notice Error]:', err);
-      showToast('Failed to dispatch notices');
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        return res;
+      });
+  }).catch(function (err) {
+    console.error('[Meet Notice Error]:', err);
+    if (typeof dbToast === 'function') dbToast('We couldn’t send the notices just now. Give it another try.', 'error');
+  });
 }
 
 // ── ATTENDANCE REPORTS & CSV EXPORT ───
@@ -3671,14 +3725,12 @@ async function executeInboxAction(actionType, id) {
     }
   } catch (err) {
     console.error('[executeInboxAction err]:', err);
-    showToast('Action failed: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to update the request right now. Give it another try.', 'error');
   }
 }
 
-function showActionUndoToast(msg, undoFn) {
-  if (typeof showToast === 'function') {
-    showToast(msg, 'success');
-  }
+function showActionUndoToast() {
+  // Success is reflected in the UI
 }
 
 // Keyboard shortcuts for Inbox navigation (j/k/Enter/Esc)
@@ -3725,10 +3777,11 @@ function controllerAction(url, body, done, failed) {
     .then(function (r) { return r.json(); })
     .then(function (res) {
       if (res.error) throw new Error(res.error);
-      showToast(done.message || res.message || done.fallback, done.type);
       loadInboxData();
     })
-    .catch(function (err) { showToast(failed + ': ' + err.message, 'error'); });
+    .catch(function () {
+      if (typeof dbToast === 'function') dbToast('Unable to update the request right now. Give it another try.', 'error');
+    });
 }
 
 function approveUnlockRequest(id) {
@@ -4150,26 +4203,32 @@ function confirmDirectAssignSub() {
   }
   var reason = document.getElementById('fl-assign-reason')?.value || '';
   var token = getToken();
+  var btn = document.getElementById('btn-confirm-assign-sub');
 
-  fetch('/api/substitution/direct-assign', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      leaveId: _pendingDirectAssign.leaveId,
-      slotId: _pendingDirectAssign.slotId,
-      substituteTrackId: radio.value,
-      reason: reason.trim()
+  withBtn(btn, {
+    busy: 'Confirming Assignment…',
+    done: 'Confirmed Assignment',
+    doneMs: 700,
+    onDone: function () { closeModal('m-fl-assign-sub'); }
+  }, function () {
+    return fetch('/api/substitution/direct-assign', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        leaveId: _pendingDirectAssign.leaveId,
+        slotId: _pendingDirectAssign.slotId,
+        substituteTrackId: radio.value,
+        reason: reason.trim()
+      })
     })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast('Substitute directly assigned!', 'success');
-    closeModal('m-fl-assign-sub');
-    loadFacultyLeaveData();
-  })
-  .catch(function (err) {
-    showToast('Assignment failed: ' + err.message, 'error');
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      loadFacultyLeaveData();
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('We couldn’t assign the substitute just now. Give it another try.', 'error');
   });
 }
 
@@ -4216,27 +4275,33 @@ function saveDepartmentLeavePolicy() {
   }
 
   var token = getToken();
-  fetch('/api/leave/policy', {
-    method: 'PUT',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      deptCode: controllerContext?.deptCode || 'CSE',
-      clQuota: cl,
-      mlQuota: ml,
-      elQuota: el,
-      medicalDocThresholdDays: thresh,
-      allowCarryForward: cf,
-      reason: reason.trim()
+  var btn = document.getElementById('btn-save-fl-policy');
+  withBtn(btn, {
+    busy: 'Saving Policy…',
+    done: 'Saved Policy',
+    doneMs: 700,
+    onDone: function () { closeModal('m-fl-policy-edit'); }
+  }, function () {
+    return fetch('/api/leave/policy', {
+      method: 'PUT',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deptCode: controllerContext?.deptCode || 'CSE',
+        clQuota: cl,
+        mlQuota: ml,
+        elQuota: el,
+        medicalDocThresholdDays: thresh,
+        allowCarryForward: cf,
+        reason: reason.trim()
+      })
     })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast('Department leave policy updated!', 'success');
-    closeModal('m-fl-policy-edit');
-  })
-  .catch(function (err) {
-    showToast('Update failed: ' + err.message, 'error');
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Saving the leave policy didn’t work. Wait a few seconds and try again.', 'error');
   });
 }
 
@@ -4372,37 +4437,39 @@ function saveDeptPolicySettings() {
   var autoEscalate = document.getElementById('dept-pol-auto-escalate')?.checked || false;
 
   var token = getToken();
-  fetch('/api/leave/policy', {
-    method: 'PUT',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      deptCode: dept,
-      annualLeaveQuota: annualQuota,
-      allowances: {
-        casualLeave: cl,
-        medicalLeave: ml,
-        earnedLeave: el
-      },
-      carryForwardEarned: carryForward,
-      maxConsecutiveLeaveDays: maxConsec,
-      medicalDocThresholdDays: docThresh,
-      requireSubstitution: requireSub,
-      allowPeriodLeave: allowPeriod,
-      autoEscalatePrincipal: autoEscalate,
-      reason: reason
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="saveDeptPolicySettings"]');
+  withBtn(btn, { busy: 'Saving Policy…', done: 'Saved Policy' }, function () {
+    return fetch('/api/leave/policy', {
+      method: 'PUT',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deptCode: dept,
+        annualLeaveQuota: annualQuota,
+        allowances: {
+          casualLeave: cl,
+          medicalLeave: ml,
+          earnedLeave: el
+        },
+        carryForwardEarned: carryForward,
+        maxConsecutiveLeaveDays: maxConsec,
+        medicalDocThresholdDays: docThresh,
+        requireSubstitution: requireSub,
+        allowPeriodLeave: allowPeriod,
+        autoEscalatePrincipal: autoEscalate,
+        reason: reason
+      })
     })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast(res.message || 'Department leave policy updated successfully!', 'success');
-    loadDeptSettings();
-    if (typeof loadFacultyLeavePolicyView === 'function') {
-      loadFacultyLeavePolicyView();
-    }
-  })
-  .catch(function (err) {
-    showToast('Failed to save policy: ' + err.message, 'error');
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      loadDeptSettings();
+      if (typeof loadFacultyLeavePolicyView === 'function') {
+        loadFacultyLeavePolicyView();
+      }
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('The leave policy wasn’t saved. Check your connection and try again.', 'error');
   });
 }
 
@@ -4805,21 +4872,27 @@ function openODDetailModal(id) {
 
 function approveOD(id) {
   var token = getToken();
-  fetch('/api/od/' + id + '/approve', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ comments: 'Approved by HOD' })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast(res.message || 'OD request approved!', 'success');
-    closeModal('m-part-detail');
-    loadParticipationTracker();
-    loadInboxData();
-  })
-  .catch(function (err) {
-    showToast('Approval failed: ' + err.message, 'error');
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="approveOD(\'' + id + '\')"]');
+  withBtn(btn, {
+    busy: 'Approving OD…',
+    done: 'Approved OD',
+    doneMs: 700,
+    onDone: function () { closeModal('m-part-detail'); }
+  }, function () {
+    return fetch('/api/od/' + id + '/approve', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comments: 'Approved by HOD' })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      loadParticipationTracker();
+      loadInboxData();
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Couldn’t approve the request. Try again, or reload the page if it keeps happening.', 'error');
   });
 }
 
@@ -4828,21 +4901,27 @@ async function rejectOD(id) {
   if (!reason || !reason.trim()) return;
 
   var token = getToken();
-  fetch('/api/od/' + id + '/reject', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason: reason.trim() })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast(res.message || 'OD request rejected', 'info');
-    closeModal('m-part-detail');
-    loadParticipationTracker();
-    loadInboxData();
-  })
-  .catch(function (err) {
-    showToast('Rejection failed: ' + err.message, 'error');
+  var btn = document.querySelector('[onclick*="rejectOD(\'' + id + '\')"]');
+  withBtn(btn, {
+    busy: 'Rejecting…',
+    done: 'Rejected',
+    doneMs: 700,
+    onDone: function () { closeModal('m-part-detail'); }
+  }, function () {
+    return fetch('/api/od/' + id + '/reject', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: reason.trim() })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      loadParticipationTracker();
+      loadInboxData();
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Unable to reject the request right now. Give it another try.', 'error');
   });
 }
 
@@ -4851,21 +4930,27 @@ async function returnOD(id) {
   if (!comments || !comments.trim()) return;
 
   var token = getToken();
-  fetch('/api/od/' + id + '/return', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ comments: comments.trim() })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast(res.message || 'OD request returned to student for corrections', 'info');
-    closeModal('m-part-detail');
-    loadParticipationTracker();
-    loadInboxData();
-  })
-  .catch(function (err) {
-    showToast('Return failed: ' + err.message, 'error');
+  var btn = document.querySelector('[onclick*="returnOD(\'' + id + '\')"]');
+  withBtn(btn, {
+    busy: 'Returning…',
+    done: 'Returned',
+    doneMs: 700,
+    onDone: function () { closeModal('m-part-detail'); }
+  }, function () {
+    return fetch('/api/od/' + id + '/return', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comments: comments.trim() })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      loadParticipationTracker();
+      loadInboxData();
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Something went wrong while returning the request for correction. Please try again in a moment.', 'error');
   });
 }
 
@@ -4918,24 +5003,27 @@ function previewODRevocation() {
   }
 
   var token = getToken();
-  fetch('/api/od/' + _pendingODRevocationId + '/reject-approved?dryRun=true', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ dates: dates, reason: reason.trim() })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (data) {
-    var prev = data.preview || {};
-    var box = document.getElementById('part-reject-preview-box');
-    if (box) {
-      box.style.display = 'block';
-      box.innerHTML = '<strong>Revocation Impact Preview:</strong><br>' +
-        '• Converted to Absent: ' + (prev.convertedCount != null ? prev.convertedCount : (prev.recordsReverted || dates.length)) + ' period(s)<br>' +
-        '• Affected Dates: ' + dates.join(', ');
-    }
-  })
-  .catch(function (err) {
-    showToast('Preview failed: ' + err.message, 'error');
+  var prevBtn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="previewODRevocation"]');
+  withBtn(prevBtn, { busy: 'Previewing…', done: 'Previewed' }, function () {
+    return fetch('/api/od/' + _pendingODRevocationId + '/reject-approved?dryRun=true', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dates: dates, reason: reason.trim() })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      var prev = data.preview || {};
+      var box = document.getElementById('part-reject-preview-box');
+      if (box) {
+        box.style.display = 'block';
+        box.innerHTML = '<strong>Revocation Impact Preview:</strong><br>' +
+          '• Converted to Absent: ' + (prev.convertedCount != null ? prev.convertedCount : (prev.recordsReverted || dates.length)) + ' period(s)<br>' +
+          '• Affected Dates: ' + dates.join(', ');
+      }
+      return data;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Unable to preview the impact right now. Check your connection and try again.', 'error');
   });
 }
 
@@ -4951,21 +5039,27 @@ function confirmODRevocation() {
   }
 
   var token = getToken();
-  fetch('/api/od/' + _pendingODRevocationId + '/reject-approved', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ dates: dates, reason: reason.trim() })
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (res) {
-    if (res.error) throw new Error(res.error);
-    showToast('Approved OD revoked. Attendance records converted to Absent.', 'success');
-    closeModal('m-part-reject-od');
-    loadParticipationTracker();
-    loadInboxData();
-  })
-  .catch(function (err) {
-    showToast('Revocation failed: ' + err.message, 'error');
+  var btn = document.getElementById('btn-confirm-od-rejection');
+  withBtn(btn, {
+    busy: 'Confirming Revocation…',
+    done: 'Confirmed Revocation',
+    doneMs: 700,
+    onDone: function () { closeModal('m-part-reject-od'); }
+  }, function () {
+    return fetch('/api/od/' + _pendingODRevocationId + '/reject-approved', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dates: dates, reason: reason.trim() })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.error) throw new Error(res.error);
+      loadParticipationTracker();
+      loadInboxData();
+      return res;
+    });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Couldn’t revoke the approved OD request. Please try again in a moment.', 'error');
   });
 }
 

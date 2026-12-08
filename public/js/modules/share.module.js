@@ -467,21 +467,22 @@
         }
       };
 
+      const submitBtn = bg.querySelector('#tt-share-submit-btn');
       try {
-        const submitBtn = bg.querySelector('#tt-share-submit-btn');
-        submitBtn.disabled = true;
-        await apiReq('POST', `/api/timetable/workspaces/${wsId}/shares`, payload);
-        toast('Share invitation granted and notified.', 'success');
-        hiddenUid.value = '';
-        selectedChip.style.display = 'none';
-        bg.querySelector('#tt-share-note').value = '';
-        await refreshSharesAndLinks();
-        bg.querySelector('.tt-share-tab-btn[data-share-tab="active"]')?.click();
+        await withBtn(submitBtn, {
+          busy: 'Sending Invite & Grant Access…',
+          done: 'Sent Invite & Grant Access'
+        }, async () => {
+          await apiReq('POST', `/api/timetable/workspaces/${wsId}/shares`, payload);
+          hiddenUid.value = '';
+          selectedChip.style.display = 'none';
+          bg.querySelector('#tt-share-note').value = '';
+          await refreshSharesAndLinks();
+          bg.querySelector('.tt-share-tab-btn[data-share-tab="active"]')?.click();
+        });
       } catch (err) {
         showErr(err.message);
-        toast(err.message, 'error');
-      } finally {
-        bg.querySelector('#tt-share-submit-btn').disabled = false;
+        if (typeof dbToast === 'function') dbToast('Something went wrong while updating sharing. Check your connection and try again.', 'error');
       }
     });
 
@@ -511,14 +512,17 @@
     bg.querySelector('#tt-link-reset-btn').addEventListener('click', async () => {
       const ok = await showConfirm('Reset the share link? Previously copied share URLs will stop working.', 'Reset Share Link', null, null, { danger: true, confirmText: 'Reset Link' });
       if (!ok) return;
+      const resetBtn = bg.querySelector('#tt-link-reset-btn');
       try {
-        const data = await apiReq('POST', `/api/timetable/workspaces/${wsId}/link/reset`);
-        if (data.code) {
-          bg.querySelector('#tt-link-url').value = `${window.location.origin}/timetable?shareCode=${data.code}`;
-        }
-        toast('Share link rotated.', 'success');
+        await withBtn(resetBtn, { busy: 'Resetting Link…', done: 'Reset Link' }, async () => {
+          const data = await apiReq('POST', `/api/timetable/workspaces/${wsId}/link/reset`);
+          if (data.code) {
+            bg.querySelector('#tt-link-url').value = `${window.location.origin}/timetable?shareCode=${data.code}`;
+          }
+          return data;
+        });
       } catch (err) {
-        toast(err.message, 'error');
+        if (typeof dbToast === 'function') dbToast('Unable to reset the share link right now. Give it another try.', 'error');
       }
     });
 

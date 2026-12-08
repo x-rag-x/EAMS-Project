@@ -869,20 +869,23 @@
     if (reason === null) return;
     reason = reason.trim() || 'Admin reset trust score to 100';
 
-    apiCall('POST', '/trust/students/' + s._id + '/reset', { reason: reason })
-      .then(function (res) {
-        showPopup(res.message || 'Trust score reset to 100.', 'Score Reset', 'success');
-        openTrustStudentDrawer(s._id);
-        loadTrustStudents();
-        loadTrustStats();
-      })
-      .catch(function (err) {
-        if (err.message && err.message.includes('Advisor consent is required')) {
-          showPopup(err.message + '\n\nPlease ask the Class Advisor to log in and give consent under Device Verification.', 'Two-Person Rule', 'warn');
-        } else {
-          showPopup('Error resetting score: ' + err.message, 'Reset Failed', 'error');
-        }
-      });
+    var btn = document.querySelector('[onclick*="doResetStudentScore"]');
+    withBtn(btn, { busy: 'Resetting to 100…', done: 'Reset to 100' }, function () {
+      return apiCall('POST', '/trust/students/' + s._id + '/reset', { reason: reason })
+        .then(function (res) {
+          showPopup(res.message || 'Trust score reset to 100.', 'Score Reset', 'success');
+          openTrustStudentDrawer(s._id);
+          loadTrustStudents();
+          loadTrustStats();
+          return res;
+        });
+    }).catch(function (err) {
+      if (err.message && err.message.includes('Advisor consent is required')) {
+        showPopup(err.message + '\n\nPlease ask the Class Advisor to log in and give consent under Device Verification.', 'Two-Person Rule', 'warn');
+      } else {
+        if (typeof dbToast === 'function') dbToast('The trust score wasn’t reset. Give it another try.', 'error');
+      }
+    });
   }
 
   async function doUnlockStudent() {
@@ -893,20 +896,23 @@
     if (reason === null) return;
     reason = reason.trim() || 'Admin unlocked self-attendance';
 
-    apiCall('POST', '/trust/students/' + s._id + '/unlock', { reason: reason })
-      .then(function (res) {
-        showPopup(res.message || 'Self-attendance unlocked.', 'Attendance Unlocked', 'success');
-        openTrustStudentDrawer(s._id);
-        loadTrustStudents();
-        loadTrustStats();
-      })
-      .catch(function (err) {
-        if (err.message && err.message.includes('Advisor consent is required')) {
-          showPopup(err.message + '\n\nPlease ask the Class Advisor to give consent first.', 'Two-Person Rule', 'warn');
-        } else {
-          showPopup('Error unlocking attendance: ' + err.message, 'Unlock Failed', 'error');
-        }
-      });
+    var btn = document.getElementById('btn-drawer-unlock');
+    withBtn(btn, { busy: 'Unlocking Self-Attendance…', done: 'Unlocked Self-Attendance' }, function () {
+      return apiCall('POST', '/trust/students/' + s._id + '/unlock', { reason: reason })
+        .then(function (res) {
+          showPopup(res.message || 'Self-attendance unlocked.', 'Attendance Unlocked', 'success');
+          openTrustStudentDrawer(s._id);
+          loadTrustStudents();
+          loadTrustStats();
+          return res;
+        });
+    }).catch(function (err) {
+      if (err.message && err.message.includes('Advisor consent is required')) {
+        showPopup(err.message + '\n\nPlease ask the Class Advisor to give consent first.', 'Two-Person Rule', 'warn');
+      } else {
+        if (typeof dbToast === 'function') dbToast('Something went wrong while unlocking self-attendance. Check your connection and try again.', 'error');
+      }
+    });
   }
 
   function openRevokeDeviceModal(deviceTrackId) {
@@ -1064,16 +1070,23 @@
       note: note
     };
 
-    apiCall('POST', '/devices/windows', body)
-      .then(function (res) {
-        showPopup('Registration window created successfully!', 'Registration Window Created', 'success');
-        if (typeof closeModalBg === 'function') closeModalBg('m-create-window');
-        loadRegistrationWindows();
-        loadTrustStats();
-      })
-      .catch(function (err) {
-        showPopup('Error creating window: ' + err.message, 'Window Creation Failed', 'error');
-      });
+    var btn = event && event.target ? event.target.querySelector('[type="submit"]') : document.querySelector('#m-create-window [type="submit"]');
+    withBtn(btn, {
+      busy: 'Creating…',
+      done: 'Created',
+      doneMs: 700,
+      onDone: function () { if (typeof closeModalBg === 'function') closeModalBg('m-create-window'); }
+    }, function () {
+      return apiCall('POST', '/devices/windows', body)
+        .then(function (res) {
+          showPopup('Registration window created successfully!', 'Registration Window Created', 'success');
+          loadRegistrationWindows();
+          loadTrustStats();
+          return res;
+        });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Creating the registration window didn’t work. Check your connection and try again.', 'error');
+    });
   }
 
   async function doCloseWindow(windowId) {
@@ -1086,15 +1099,18 @@
     );
     if (!ok) return;
 
-    apiCall('DELETE', '/devices/windows/' + windowId)
-      .then(function () {
-        showPopup('Registration window closed.', 'Window Closed', 'info');
-        loadRegistrationWindows();
-        loadTrustStats();
-      })
-      .catch(function (err) {
-        showPopup('Error closing window: ' + err.message, 'Close Window Failed', 'error');
-      });
+    var btn = document.querySelector('[onclick*="doCloseWindow(\'' + windowId + '\')"]');
+    withBtn(btn, { busy: 'Closing…', done: 'Closed' }, function () {
+      return apiCall('DELETE', '/devices/windows/' + windowId)
+        .then(function (res) {
+          showPopup('Registration window closed.', 'Window Closed', 'info');
+          loadRegistrationWindows();
+          loadTrustStats();
+          return res;
+        });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('The registration window wasn’t closed. Wait a few seconds and try again.', 'error');
+    });
   }
 
   // ─
@@ -1176,15 +1192,18 @@
     );
     if (!ok) return;
 
-    apiCall('POST', '/devices/replacement-requests/' + requestId + '/issue')
-      .then(function (res) {
-        showPopup('Ticket ID: ' + res.ticketId + '\n12-Char Credential: ' + res.credential + '\nStudent: ' + res.studentName + ' (' + res.registerNo + ')\nValid for: 10 minutes\n\nPlease give this credential to the student to enter on their new device.', 'Replacement Ticket Issued', 'success');
-        loadTrustQueues();
-        loadTrustStats();
-      })
-      .catch(function (err) {
-        showPopup('Error issuing ticket: ' + err.message, 'Ticket Issuance Failed', 'error');
-      });
+    var btn = document.querySelector('[onclick*="doIssueReplacementTicket(\'' + requestId + '\')"]');
+    withBtn(btn, { busy: 'Issuing Ticket…', done: 'Issued Ticket' }, function () {
+      return apiCall('POST', '/devices/replacement-requests/' + requestId + '/issue')
+        .then(function (res) {
+          showPopup('Ticket ID: ' + res.ticketId + '\n12-Char Credential: ' + res.credential + '\nStudent: ' + res.studentName + ' (' + res.registerNo + ')\nValid for: 10 minutes\n\nPlease give this credential to the student to enter on their new device.', 'Replacement Ticket Issued', 'success');
+          loadTrustQueues();
+          loadTrustStats();
+          return res;
+        });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Unable to issue the registration ticket right now. Check your connection and try again.', 'error');
+    });
   }
 
   async function doRejectReplacementRequest(requestId) {
@@ -1192,14 +1211,17 @@
     if (note === null) return;
     note = note.trim() || 'Rejected by administrator';
 
-    apiCall('POST', '/devices/replacement-requests/' + requestId + '/reject', { note: note })
-      .then(function () {
-        showPopup('Request rejected.', 'Request Rejected', 'info');
-        loadTrustQueues();
-      })
-      .catch(function (err) {
-        showPopup('Error rejecting request: ' + err.message, 'Action Failed', 'error');
-      });
+    var btn = document.querySelector('[onclick*="doRejectReplacementRequest(\'' + requestId + '\')"]');
+    withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, function () {
+      return apiCall('POST', '/devices/replacement-requests/' + requestId + '/reject', { note: note })
+        .then(function (res) {
+          showPopup('Request rejected.', 'Request Rejected', 'info');
+          loadTrustQueues();
+          return res;
+        });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Couldn’t reject the replacement request. Please try again in a moment.', 'error');
+    });
   }
 
   // ─
@@ -1417,20 +1439,28 @@
     );
     if (!ok) return;
 
-    apiCall('POST', '/trust/disputes/' + disputeId + '/decide', {
-      decision: decision,
-      note: note,
-      newTrustScore: newTrustScore
-    })
-      .then(function (res) {
-        showPopup(res.message || 'Dispute decision processed successfully!', 'Dispute Decision Processed', 'success');
-        if (typeof closeModalBg === 'function') closeModalBg('m-admin-dispute-drawer');
-        loadAdminDisputes();
-        loadTrustStudents();
-        loadTrustStats();
+    var btn = document.querySelector('[onclick*="submitAdminDisputeDecision(\'' + disputeId + '\', \'' + decision + '\')"]');
+    withBtn(btn, {
+      busy: decision === 'ACCEPT' ? 'Accepting…' : 'Rejecting…',
+      done: decision === 'ACCEPT' ? 'Accepted' : 'Rejected',
+      doneMs: 700,
+      onDone: function () { if (typeof closeModalBg === 'function') closeModalBg('m-admin-dispute-drawer'); }
+    }, function () {
+      return apiCall('POST', '/trust/disputes/' + disputeId + '/decide', {
+        decision: decision,
+        note: note,
+        newTrustScore: newTrustScore
       })
-      .catch(function (err) {
-        showPopup('Error deciding dispute: ' + err.message, 'Decision Failed', 'error');
+        .then(function (res) {
+          showPopup(res.message || 'Dispute decision processed successfully!', 'Dispute Decision Processed', 'success');
+          loadAdminDisputes();
+          loadTrustStudents();
+          loadTrustStats();
+          return res;
+        });
+    })
+      .catch(function () {
+        if (typeof dbToast === 'function') dbToast(decision === 'ACCEPT' ? 'Your decision on this dispute wasn’t saved. Please try again.' : 'Saving your decision on this dispute didn’t work. Check your connection and try again.', 'error');
       });
   }
 
@@ -1630,16 +1660,23 @@
       const okDismiss = await showConfirm('Dismiss this device sharing case without penalties?', 'Dismiss Case');
       if (!okDismiss) return;
 
-      apiCall('POST', '/trust/cases/' + caseId + '/dismiss', { note: note })
-        .then(function (res) {
-          showPopup(res.message || 'Case dismissed.', 'Case Dismissed', 'info');
-          if (typeof closeModalBg === 'function') closeModalBg('m-admin-case-drawer');
-          loadDeviceShareCases();
-          loadTrustStats();
-        })
-        .catch(function (err) {
-          showPopup('Error dismissing case: ' + err.message, 'Action Failed', 'error');
-        });
+      var dismissBtn = document.querySelector('[onclick*="submitDeviceShareDecision(\'' + caseId + '\', \'DISMISS\')"]');
+      withBtn(dismissBtn, {
+        busy: 'Dismissing…',
+        done: 'Dismissed',
+        doneMs: 700,
+        onDone: function () { if (typeof closeModalBg === 'function') closeModalBg('m-admin-case-drawer'); }
+      }, function () {
+        return apiCall('POST', '/trust/cases/' + caseId + '/dismiss', { note: note })
+          .then(function (res) {
+            showPopup(res.message || 'Case dismissed.', 'Case Dismissed', 'info');
+            loadDeviceShareCases();
+            loadTrustStats();
+            return res;
+          });
+      }).catch(function () {
+        if (typeof dbToast === 'function') dbToast('Something went wrong while updating the case. Please try again in a moment.', 'error');
+      });
       return;
     }
 

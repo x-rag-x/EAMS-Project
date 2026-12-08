@@ -239,8 +239,8 @@ async function doLogout(reasonType) {
   }
   var isAutoTimeout = reasonType === 'timeout' || reasonType === 'auto';
   if (isAutoTimeout) {
-    if (typeof dbToast === 'function') {
-      dbToast('Session expired. Logging out...', 'error');
+    if (typeof showToast === 'function') {
+      showToast('Session expired. Logging out...', 'error');
     } else if (typeof showToast === 'function') {
       showToast('Session expired. Logging out...', 'error');
     }

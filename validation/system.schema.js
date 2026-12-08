@@ -13,9 +13,49 @@ const isoOrDate = z.string().trim().min(4).max(64).refine(v => !/[\u0000-\u001F\
 const restoreSession = z.string().regex(/^[0-9a-f]{24}$/, 'Invalid restore session');
 
 module.exports = {
+  'GET /data-safety/overview': { query: z.object({ _t: optCacheBuster }).strict() },
   'POST /backup': {
     body: z.object({
-      clientDeviceInfo: z.record(z.string().max(64), z.union([z.string().max(256), z.number(), z.boolean(), z.null()])).optional()
+      clientDeviceInfo: z.record(z.string().max(64), z.union([z.string().max(256), z.number(), z.boolean(), z.null()])).optional(),
+      type: z.enum(['manual', 'scheduled', 'safety']).optional()
+    }).strict().optional()
+  },
+  'POST /backup/run': {
+    body: z.object({
+      clientDeviceInfo: z.record(z.string().max(64), z.union([z.string().max(256), z.number(), z.boolean(), z.null()])).optional(),
+      type: z.enum(['manual', 'scheduled', 'safety']).optional()
+    }).strict().optional()
+  },
+  'GET /backup/progress/:jobId': {
+    params: z.object({ jobId: z.string().trim().regex(/^[A-Za-z0-9_-]{6,64}$/, 'Invalid backup job id') }).strict(),
+    query: z.object({ _t: optCacheBuster }).strict()
+  },
+  'POST /backup/cancel/:jobId': {
+    params: z.object({ jobId: z.string().trim().regex(/^[A-Za-z0-9_-]{6,64}$/, 'Invalid backup job id') }).strict(),
+    body: z.object({}).strict().optional()
+  },
+  'GET /backup/schedule': { query: z.object({ _t: optCacheBuster }).strict() },
+  'PUT /backup/schedule': {
+    body: z.object({
+      scheduleEnabled: z.boolean().optional(),
+      time: z.string().trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Invalid HH:MM time').optional(),
+      keepLast: z.coerce.number().int().min(1).max(90).optional(),
+      backupBeforeDelete: z.boolean().optional(),
+      emailReport: z.boolean().optional()
+    }).strict()
+  },
+  'GET /backups/records': {
+    query: z.object({
+      type: z.enum(['all', 'manual', 'scheduled', 'safety', '']).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'POST /backups/:backupId/restore-test': {
+    params: z.object({
+      backupId: z.string().trim().regex(/^(?:latest|EAMS_BK_[A-Za-z0-9_-]{1,64})$/, 'Invalid backupId')
+    }).strict(),
+    body: z.object({
+      backupPassword: z.string().max(256).refine(v => !/[\u0000-\u001F\u007F]/.test(v)).optional()
     }).strict().optional()
   },
   'GET /backup/download/:backupId': {
@@ -65,10 +105,45 @@ module.exports = {
   'POST /restore/:runId/undo': {
     params: z.object({ runId: z.string().regex(/^RST-[A-Z0-9-]{4,40}$/, 'Invalid restore id') }).strict()
   },
+  'GET /export/overview': { query: z.object({ _t: optCacheBuster }).strict() },
   'POST /export': {
     body: z.object({
-      type: z.enum(['all', 'students', 'teachers', 'attendance', 'studentAttendance']).optional()
+      type: z.enum(['all', 'students', 'teachers', 'attendance', 'studentAttendance']).optional(),
+      format: z.enum(['json', 'csv']).optional(),
+      dept: z.string().trim().max(120).optional(),
+      batch: z.string().trim().max(64).optional(),
+      designation: z.string().trim().max(120).optional(),
+      classId: z.string().trim().max(64).optional(),
+      from: z.string().trim().max(32).optional(),
+      to: z.string().trim().max(32).optional()
     }).strict().optional()
+  },
+  'GET /cleanup/impact': {
+    query: z.object({
+      action: z.enum(['attendance', 'logs', 'deleteByType', 'clearall']),
+      scope: z.enum(['semester', 'custom', 'all', 'recent30', '']).optional(),
+      from: z.string().trim().max(32).optional(),
+      to: z.string().trim().max(32).optional(),
+      collections: z.string().trim().max(200).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'POST /cleanup/safety-backup': {
+    body: z.object({
+      clientDeviceInfo: z.record(z.string().max(64), z.union([z.string().max(256), z.number(), z.boolean(), z.null()])).optional()
+    }).strict().optional()
+  },
+  'POST /cleanup/execute': {
+    body: z.object({
+      action: z.enum(['attendance', 'logs', 'deleteByType', 'clearall']),
+      scope: z.enum(['semester', 'custom', 'all', 'recent30', '']).optional(),
+      from: z.string().trim().max(32).optional(),
+      to: z.string().trim().max(32).optional(),
+      collections: z.array(z.enum(['departments', 'classes', 'subjects', 'students', 'teachers'])).min(1).max(5).optional(),
+      password: z.string().min(1).max(200).optional(),
+      deleteToken: z.string().min(16).max(128).optional(),
+      typedPhrase: z.string().trim().max(64).optional()
+    }).strict()
   },
   'GET /dbstats': { query: z.object({ _t: optCacheBuster }).strict() },
   'GET /serverlogs': {
@@ -107,6 +182,7 @@ module.exports = {
       sendBoards: z.boolean().optional()
     }).strict()
   },
+  'GET /broadcast/audience': { query: z.object({ _t: optCacheBuster }).strict() },
   'GET /broadcast/history': { query: z.object({ category: z.string().trim().max(32).optional(), _t: optCacheBuster }).strict() },
   'GET /broadcast/circulars': { query: z.object({ _t: optCacheBuster }).strict() },
   'POST /broadcast/clear': { body: z.object({ id: f.objectId.optional() }).strict().optional() }

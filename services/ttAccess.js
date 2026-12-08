@@ -705,59 +705,73 @@ async function resolveCallerContext(req) {
   const u = req?.user;
   if (!u) return { deptId: null, deptName: '', isHod: false, isTtc: false, teacherId: null, teacherName: '' };
 
-  let deptId = u.deptId ? String(u.deptId) : null;
-  let deptName = u.deptName || u.department || '';
-  let isHod = Boolean(u.isHod || u.isHOD || u.role === 'hod');
-  let isTtc = Boolean(u.isTimeTableCoordinator);
-
-  if (Array.isArray(u.specials)) {
-    for (const s of u.specials) {
-      if (!s || s.value === false) continue;
-      if (s.option === 'isHod' || s.option === 'isSecondaryHod') isHod = true;
-      if (s.option === 'isTimeTableCoordinator') isTtc = true;
-      if (s.key && !deptName) deptName = s.key;
-    }
+  const isHttpReq = Boolean(req && typeof req === 'object' && 'headers' in req);
+  const cacheUserKey = String(u._id || u.trackId || u.teacherId || '');
+  if (isHttpReq && req._resolvedCallerContext && req._resolvedCallerUserKey === cacheUserKey) {
+    return req._resolvedCallerContext;
+  }
+  if (isHttpReq && req._resolvedCallerPromise && req._resolvedCallerUserKey === cacheUserKey) {
+    return req._resolvedCallerPromise;
   }
 
-  if (!deptId && deptName && isModelQueryable(M.Department, 'findOne')) {
-    const dept = await safeExec(M.Department.findOne({
-      $or: [
-        { name: new RegExp('^' + escapeRegex(deptName) + '$', 'i') },
-        { code: new RegExp('^' + escapeRegex(deptName) + '$', 'i') }
-      ]
-    }));
+  const compute = async () => {
+    let deptId = u.deptId ? String(u.deptId) : null;
+    let deptName = u.deptName || u.department || '';
+    let isHod = Boolean(u.isHod || u.isHOD || u.role === 'hod');
+    let isTtc = Boolean(u.isTimeTableCoordinator);
+
+    if (Array.isArray(u.specials)) {
+      for (const s of u.specials) {
+        if (!s || s.value === false) continue;
+        if (s.option === 'isHod' || s.option === 'isSecondaryHod') isHod = true;
+        if (s.option === 'isTimeTableCoordinator') isTtc = true;
+        if (s.key && !deptName) deptName = s.key;
+      }
+    }
+
+    const deptByNamePromise = (!deptId && deptName && isModelQueryable(M.Department, 'findOne'))
+      ? safeExec(M.Department.findOne({
+          $or: [
+            { name: new RegExp('^' + escapeRegex(deptName) + '$', 'i') },
+            { code: new RegExp('^' + escapeRegex(deptName) + '$', 'i') }
+          ]
+        }))
+      : Promise.resolve(null);
+
+    let teacherPromise = Promise.resolve(null);
+    if (isModelQueryable(M.Teacher, 'findOne')) {
+      const lookup = [];
+      if (u.teacherId && OBJECT_ID_RE.test(String(u.teacherId))) {
+        lookup.push({ _id: u.teacherId });
+      }
+      if (u._id && OBJECT_ID_RE.test(String(u._id))) {
+        lookup.push({ userId: u._id });
+        lookup.push({ _id: u._id });
+      }
+      if (u.trackId) lookup.push({ trackId: u.trackId });
+      if (u.email) lookup.push({ email: u.email });
+      if (u.username) lookup.push({ username: u.username });
+
+      const query = {};
+      if (u.trackId) query.trackId = u.trackId;
+      else if (u.teacherId && OBJECT_ID_RE.test(String(u.teacherId))) query._id = u.teacherId;
+      else if (u._id && OBJECT_ID_RE.test(String(u._id))) query._id = u._id;
+      if (lookup.length) query.$or = lookup;
+
+      if (query.trackId || query._id || query.$or) {
+        teacherPromise = safeExec(M.Teacher.findOne(query));
+      }
+    }
+
+    const [dept, t] = await Promise.all([deptByNamePromise, teacherPromise]);
     if (dept) {
       deptId = String(dept._id);
       deptName = dept.name || deptName;
     }
-  }
 
-  let teacherId = u.teacherId || null;
-  let teacherName = u.name || '';
-  let trackId = u.trackId || null;
-
-  if (isModelQueryable(M.Teacher, 'findOne')) {
-    const lookup = [];
-    if (u.teacherId && OBJECT_ID_RE.test(String(u.teacherId))) {
-      lookup.push({ _id: u.teacherId });
-    }
-    if (u._id && OBJECT_ID_RE.test(String(u._id))) {
-      lookup.push({ userId: u._id });
-      lookup.push({ _id: u._id });
-    }
-    if (u.trackId) lookup.push({ trackId: u.trackId });
-    if (u.email) lookup.push({ email: u.email });
-    if (u.username) lookup.push({ username: u.username });
-
-    const query = {};
-    if (u.trackId) query.trackId = u.trackId;
-    else if (u.teacherId && OBJECT_ID_RE.test(String(u.teacherId))) query._id = u.teacherId;
-    else if (u._id && OBJECT_ID_RE.test(String(u._id))) query._id = u._id;
-    if (lookup.length) query.$or = lookup;
-
-    const t = (query.trackId || query._id || query.$or)
-      ? await safeExec(M.Teacher.findOne(query))
-      : null;
+    let teacherId = u.teacherId || null;
+    let teacherName = u.name || '';
+    let trackId = u.trackId || null;
 
     if (t) {
       teacherId = t._id;
@@ -769,18 +783,30 @@ async function resolveCallerContext(req) {
       }
       if (t.isTimeTableCoordinator) isTtc = true;
     }
-  }
 
-  if (!teacherId && u.role === 'teacher' && u._id) {
-    teacherId = u._id;
-  }
+    if (!teacherId && u.role === 'teacher' && u._id) {
+      teacherId = u._id;
+    }
 
-  if (deptId && !deptName && isModelQueryable(M.Department, 'findById')) {
-    const d = await safeExec(M.Department.findById(deptId));
-    if (d) deptName = d.name || d.code || '';
-  }
+    if (deptId && !deptName && isModelQueryable(M.Department, 'findById')) {
+      const d = await safeExec(M.Department.findById(deptId));
+      if (d) deptName = d.name || d.code || '';
+    }
 
-  return { deptId, deptName, isHod, isTtc, teacherId, teacherName, trackId };
+    return { deptId, deptName, isHod, isTtc, teacherId, teacherName, trackId };
+  };
+
+  if (!isHttpReq) return compute();
+  req._resolvedCallerUserKey = cacheUserKey;
+  req._resolvedCallerPromise = compute()
+    .then((ctx) => {
+      req._resolvedCallerContext = ctx;
+      return ctx;
+    })
+    .finally(() => {
+      delete req._resolvedCallerPromise;
+    });
+  return req._resolvedCallerPromise;
 }
 
 /**

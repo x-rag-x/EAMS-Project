@@ -696,12 +696,15 @@
     var self = this;
     var sel = this.selectEl;
 
-    // Keep native select in DOM but hidden
+    // Keep native select in DOM but completely hidden and inert
     sel.style.setProperty('position', 'absolute', 'important');
     sel.style.setProperty('opacity', '0', 'important');
+    sel.style.setProperty('visibility', 'hidden', 'important');
     sel.style.setProperty('pointer-events', 'none', 'important');
     sel.style.setProperty('width', '0', 'important');
     sel.style.setProperty('height', '0', 'important');
+    sel.style.setProperty('min-width', '0', 'important');
+    sel.style.setProperty('min-height', '0', 'important');
     sel.style.setProperty('margin', '0', 'important');
     sel.style.setProperty('padding', '0', 'important');
     sel.style.setProperty('border', '0', 'important');

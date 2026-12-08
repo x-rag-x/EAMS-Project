@@ -378,29 +378,20 @@ var currentMode = 'quick-pass';
           }
 
           if (data._httpStatus === 403) {
-
+            if (typeof dbToast === 'function') dbToast('Couldn’t mark your attendance. Check the code and try again.', 'error');
             showErrorView(data.error || 'Self-attendance is locked or restricted for your account.');
-
             return;
-
           }
 
           if (data.ok) {
-
             if (data.status === 'pending' || data.requiresTeacherVerification) {
-
               showPendingView(data.failReason || data.message || 'Marked! Teacher verification required.');
-
             } else {
-
               showCompletedView();
-
             }
-
           } else {
-
+            if (typeof dbToast === 'function') dbToast('Couldn’t mark your attendance. Check the code and try again.', 'error');
             showErrorView(data.error || 'Failed to mark Quick Pass attendance');
-
           }
 
         })
@@ -672,27 +663,18 @@ var currentMode = 'quick-pass';
           }
 
           if (res._httpStatus === 403) {
-
+            if (typeof dbToast === 'function') dbToast('We couldn’t mark your attendance just now. Please try again.', 'error');
             showErrorView(res.error || 'Self-attendance is locked or restricted for your account.');
-
             return;
-
           }
 
-
-
           if (res.status === 'completed') {
-
             showCompletedView();
-
           } else if (res.status === 'pending') {
-
             showPendingView(res.failReason || res.message);
-
           } else {
-
+            if (typeof dbToast === 'function') dbToast('We couldn’t mark your attendance just now. Please try again.', 'error');
             showErrorView(res.error || res.message || 'Verification could not be processed.');
-
           }
 
         })

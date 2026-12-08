@@ -13,6 +13,17 @@ function createDrive({ env = process.env, fetch: http = (...args) => fetch(...ar
   let token = null;
   let expires = 0;
 
+  async function resolveArchiveFolderId() {
+    if (env === process.env) {
+      try {
+        const { resolveDriveFolderId } = require('../../utils/googleDrive');
+        const dbId = await resolveDriveFolderId('archive');
+        if (dbId) return dbId;
+      } catch (_) { /* fallback to env */ }
+    }
+    return String(env.GDRIVE_ARCHIVE_FOLDER_ID || '').trim();
+  }
+
   const missing = () => SETTINGS.filter(name => !String(env[name] || '').trim());
 
   async function accessToken() {
@@ -46,10 +57,11 @@ function createDrive({ env = process.env, fetch: http = (...args) => fetch(...ar
   /** Resumable upload into the archive folder. */
   async function upload(buffer, name, appProperties = {}) {
     await accessToken();
+    const archiveFolderId = await resolveArchiveFolderId();
     const start = await call('upload', `${UPLOAD}?uploadType=resumable&supportsAllDrives=true&fields=id`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Length': String(buffer.length) },
-      body: JSON.stringify({ name, parents: [env.GDRIVE_ARCHIVE_FOLDER_ID], appProperties, mimeType: 'application/octet-stream' })
+      body: JSON.stringify({ name, parents: [archiveFolderId], appProperties, mimeType: 'application/octet-stream' })
     });
     const session = start.headers.get('location');
     if (!session) throw new Error('Drive upload failed (no session)');

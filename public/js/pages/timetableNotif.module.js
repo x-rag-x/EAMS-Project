@@ -343,8 +343,10 @@
     renderBell();
     try {
       var res = await requestJson('PUT', '/api/notifications/' + encodeURIComponent(String(id)), { read: true });
+      if (!res.ok && typeof dbToast === 'function') dbToast('Something went wrong while marking the notification as read. Check your connection and try again.', 'error');
       return res.ok;
     } catch (_) {
+      if (typeof dbToast === 'function') dbToast('Something went wrong while marking the notification as read. Check your connection and try again.', 'error');
       return false;
     }
   }

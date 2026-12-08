@@ -287,6 +287,16 @@
     if (typeof window.syncMaintBanner === 'function') {
       window.syncMaintBanner(d);
     }
+    if (window.Guard && typeof window.Guard.syncBrandMaintenanceLogo === 'function') {
+      if (window.Guard.publicSettings && d) {
+        window.Guard.publicSettings.maintenance = Object.assign({}, window.Guard.publicSettings.maintenance || {}, {
+          active: Boolean(d.active),
+          endTime: d.endTime || null,
+          message: d.message || ''
+        });
+      }
+      window.Guard.syncBrandMaintenanceLogo(Boolean(d && d.active));
+    }
     var banner = el('maint-banner');
     if (banner) {
       if (d && d.active) banner.classList.remove('hidden');
@@ -1571,8 +1581,6 @@
     if (el('mt-msg-input')) el('mt-msg-input').classList.remove('err');
 
     var btn = el('mt-save-btn');
-    if (btn) btn.disabled = true;
-
     var payload = {
       active: isActive,
       affectedRoles: selectedRolesArray(),
@@ -1582,21 +1590,24 @@
       scheduledWindowTrackId: (S.data && S.data.scheduledWindowTrackId) || null
     };
 
-    apiCall('PUT', '/settings/maintenance', { value: payload }).then(function (d) {
-      if (btn) btn.disabled = false;
-      if (!d || d.error) {
-        return say((d && d.error) || 'Failed to save configuration.', 'danger');
-      }
-      S.data = d;
-      syncRolesFromArray(d.affectedRoles);
-      if (typeof window.notifyControlSettingsChanged === 'function') window.notifyControlSettingsChanged('maintenance');
-      syncTopBanner(d);
-      renderWindowSetupState();
-      renderHero();
-      renderSignInGate();
-      fetchDiagnostics();
-      loadActivityLog();
-      say('Maintenance configuration saved to database.', 'success');
+    withBtn(btn, { busy: 'Saving…', done: 'Saved' }, function () {
+      return apiCall('PUT', '/settings/maintenance', { value: payload }).then(function (d) {
+        if (!d || d.error) {
+          throw new Error((d && d.error) || 'Failed to save configuration.');
+        }
+        S.data = d;
+        syncRolesFromArray(d.affectedRoles);
+        if (typeof window.notifyControlSettingsChanged === 'function') window.notifyControlSettingsChanged('maintenance');
+        syncTopBanner(d);
+        renderWindowSetupState();
+        renderHero();
+        renderSignInGate();
+        fetchDiagnostics();
+        loadActivityLog();
+        return d;
+      });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('We couldn’t save the maintenance settings just now. Please try again in a moment.', 'error');
     });
   }
 
@@ -1622,8 +1633,6 @@
     }
 
     var btn = el('mt-start-btn');
-    if (btn) btn.disabled = true;
-
     var payload = {
       active: true,
       affectedRoles: roles,
@@ -1633,23 +1642,26 @@
       scheduledWindowTrackId: null
     };
 
-    apiCall('PUT', '/settings/maintenance', { value: payload }).then(function (d) {
-      if (btn) btn.disabled = false;
-      if (!d || d.error) {
-        return say((d && d.error) || 'Failed to start maintenance mode.', 'danger');
-      }
-      S.data = d;
-      S.expiryAutoShown = false;
-      S.expiryDismissedKey = '';
-      if (typeof window.notifyControlSettingsChanged === 'function') window.notifyControlSettingsChanged('maintenance');
-      syncTopBanner(d);
-      renderHero();
-      renderSignInGate();
-      startOrSyncLiveCheckPoll();
-      fetchDiagnostics();
-      loadScheduleSlots();
-      loadActivityLog();
-      say('Maintenance mode started. Blocked roles will see the maintenance page.', 'warning');
+    withBtn(btn, { busy: 'Starting…', done: 'Started' }, function () {
+      return apiCall('PUT', '/settings/maintenance', { value: payload }).then(function (d) {
+        if (!d || d.error) {
+          throw new Error((d && d.error) || 'Failed to start maintenance mode.');
+        }
+        S.data = d;
+        S.expiryAutoShown = false;
+        S.expiryDismissedKey = '';
+        if (typeof window.notifyControlSettingsChanged === 'function') window.notifyControlSettingsChanged('maintenance');
+        syncTopBanner(d);
+        renderHero();
+        renderSignInGate();
+        startOrSyncLiveCheckPoll();
+        fetchDiagnostics();
+        loadScheduleSlots();
+        loadActivityLog();
+        return d;
+      });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Couldn’t save the maintenance settings. Please try again.', 'error');
     });
   }
 
@@ -1668,24 +1680,29 @@
       scheduledWindowTrackId: d.scheduledWindowTrackId || null
     };
 
-    apiCall('PUT', '/settings/maintenance', { value: payload }).then(function (upd) {
-      if (!upd || upd.error) {
-        return say((upd && upd.error) || 'Failed to extend maintenance window.', 'danger');
-      }
-      S.data = upd;
-      S.expiryAutoShown = false;
-      S.expiryDismissedKey = '';
-      closeExpiryModal();
-      setSetupEndDate(nextEnd);
-      if (typeof window.notifyControlSettingsChanged === 'function') window.notifyControlSettingsChanged('maintenance');
-      syncTopBanner(upd);
-      renderWindowSetupState();
-      renderHero();
-      renderSignInGate();
-      fetchDiagnostics();
-      loadScheduleSlots();
-      loadActivityLog();
-      say('Maintenance window extended to ' + fmtShortWhen(nextEnd) + '.', 'success');
+    var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+    withBtn(btn, { busy: 'Updating…', done: 'Updated' }, function () {
+      return apiCall('PUT', '/settings/maintenance', { value: payload }).then(function (upd) {
+        if (!upd || upd.error) {
+          throw new Error((upd && upd.error) || 'Failed to extend maintenance window.');
+        }
+        S.data = upd;
+        S.expiryAutoShown = false;
+        S.expiryDismissedKey = '';
+        closeExpiryModal();
+        setSetupEndDate(nextEnd);
+        if (typeof window.notifyControlSettingsChanged === 'function') window.notifyControlSettingsChanged('maintenance');
+        syncTopBanner(upd);
+        renderWindowSetupState();
+        renderHero();
+        renderSignInGate();
+        fetchDiagnostics();
+        loadScheduleSlots();
+        loadActivityLog();
+        return upd;
+      });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Unable to save the maintenance settings right now. Give it another try.', 'error');
     });
   }
 

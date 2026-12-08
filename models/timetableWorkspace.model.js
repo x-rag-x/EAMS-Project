@@ -38,7 +38,7 @@ const GridSlotSchema = new Schema({
 
 // ── TimetableWorkspace: Workspace Definition ──
 const TimetableWorkspaceSchema = new Schema({
-  trackId:       { type: String, required: true, unique: true, trim: true, maxlength: 64 }, // e.g. WS-2026-000007
+  trackId:       { type: String, required: true, unique: true, trim: true, maxlength: 64 }, // e.g. TR-WKSP-0001
   name:          { type: String, required: true, trim: true, maxlength: 120 },
   slug:          { type: String, required: true, trim: true, lowercase: true, maxlength: 64 },
   deptId:        { type: Schema.Types.ObjectId, ref: 'Department', required: true },

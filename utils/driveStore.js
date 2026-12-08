@@ -135,12 +135,13 @@ async function uploadEvidenceFile({
   // Fallback to OAuth2 uploadBufferToDrive if service account was not configured or failed
   if (!driveFileId) {
     try {
-      const { uploadBufferToDrive, BULK_BACKUP_FOLDER_ID } = require('./googleDrive');
+      const { uploadBufferToDrive, resolveDriveFolderId } = require('./googleDrive');
+      const fallbackFolderId = sharedDriveId || (await resolveDriveFolderId('evidence')) || (await resolveDriveFolderId('bulk'));
       const gResult = await uploadBufferToDrive(
         buffer,
         `${Date.now()}_${originalName}`,
         sanitizeMimeType(mimeType),
-        sharedDriveId || BULK_BACKUP_FOLDER_ID
+        fallbackFolderId
       );
       if (gResult && gResult.fileId) {
         driveFileId = gResult.fileId;
@@ -264,8 +265,8 @@ async function uploadBulkBackupZip({ buffer, zipFileName, batchTrackId, uploaded
 
   // Upload to Google Drive directly via buffer (zero local disk storage)
   try {
-    const { uploadBufferToDrive, BULK_BACKUP_FOLDER_ID } = require('./googleDrive');
-    const targetFolderId = folderId || BULK_BACKUP_FOLDER_ID;
+    const { uploadBufferToDrive, resolveDriveFolderId } = require('./googleDrive');
+    const targetFolderId = folderId || (await resolveDriveFolderId('bulk'));
     const gResult = await uploadBufferToDrive(
       buffer,
       zipFileName || `BULK_ARCHIVE_${batchTrackId}_${Date.now()}.zip`,

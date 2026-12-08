@@ -25,6 +25,7 @@ const emptyCategorySchema = z.object({
 
 module.exports = {
   'GET /': { query: undoQuery },
+  'GET /:id/preview': { params: z.object({ id: f.objectId }).strict() },
   'GET /:id': { params: z.object({ id: f.objectId }).strict() },
   'POST /bulk-restore': { body: idsBody },
   'POST /bulk-delete': { body: idsBody },

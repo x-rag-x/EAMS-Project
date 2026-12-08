@@ -55,9 +55,9 @@ const PAGE_REGISTRY = {
   control: {
     file: 'control.html',
     name: 'Control Panel',
-    tabs: ['overview', 'usergrid', 'broadcasts', 'data', 'backup', 'undo', 'maintenance', 'recycle-bin', 'archive'],
+    tabs: ['overview', 'usergrid', 'broadcasts', 'data-safety', 'data', 'backup', 'drive', 'undo', 'maintenance', 'recycle-bin', 'archive'],
     actions: ['view', 'create', 'edit', 'delete', 'export', 'change'],
-    tabAliases: { 'recycle-bin': 'undo', recyclebin: 'undo', trash: 'undo', undo: 'recycle-bin' }
+    tabAliases: { 'recycle-bin': 'undo', recyclebin: 'undo', trash: 'undo', undo: 'recycle-bin', 'data-safety': 'data-safety' }
   },
   bulk: {
     file: 'bulk.html',

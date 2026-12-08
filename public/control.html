@@ -14,7 +14,7 @@
   <script src="/js/core/escape.js"></script>
   <script src="/js/core/icons.js"></script>
   <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/control.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/control.css?v=3.2.0-ov1">
   <link rel="stylesheet" href="/css/control.archive.css">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
@@ -82,22 +82,18 @@
         </div>
         <div class="msb-sec"><span class="msb-sec-text">Data &amp; Safety</span><span class="msb-sec-line" aria-hidden="true"></span></div>
         <div class="msb-group">
-          <button class="sb-item msb-item" data-page="backup" onclick="nav('backup')" type="button">
-            <span class="msb-ico"><re-icon icon="archive"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Backup</span></span>
+          <button class="sb-item msb-item" data-page="data-safety" id="sb-nav-data-safety" onclick="nav('data-safety')" type="button">
+            <span class="msb-ico"><re-icon icon="shield-check"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Data &amp; Safety</span></span>
+            <span class="sb-badge msb-badge sb-badge-count" id="sb-recycle-badge" style="display:none;">0</span>
+          </button>
+          <button class="sb-item msb-item" data-page="drive" id="sb-nav-drive" onclick="nav('drive')" type="button" hidden>
+            <span class="msb-ico"><re-icon icon="cloud"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Drive &amp; Storage</span></span>
           </button>
           <button class="sb-item msb-item" data-page="archive" id="sb-nav-archive" onclick="nav('archive')" type="button" hidden>
             <span class="msb-ico"><re-icon icon="vault"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Archive</span></span>
-          </button>
-          <button class="sb-item msb-item" data-page="recycle-bin" id="sb-nav-recycle-bin" onclick="nav('recycle-bin')" type="button">
-            <span class="msb-ico"><re-icon icon="trash2"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Recycle Bin</span></span>
-            <span class="sb-badge msb-badge sb-badge-count" id="sb-recycle-badge" style="display:none;">0</span>
-          </button>
-          <button class="sb-item msb-item" data-page="data" onclick="nav('data')" type="button">
-            <span class="msb-ico"><re-icon icon="trash2"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Data Management</span></span>
           </button>
         </div>
         <div class="msb-sec"><span class="msb-sec-text">Announcements</span><span class="msb-sec-line" aria-hidden="true"></span></div>
@@ -149,112 +145,131 @@
 
     
     <div class="pg act" id="pg-overview">
-      <div class="page-hd">
-        <div class="page-title">System Overview</div>
-        <div class="page-sub">Live stats and system health at a glance</div>
-      </div>
-
-      
-      <div id="health-bar" style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px;">
-        <div class="health-chip">
-          <span class="health-dot" id="hc-db-dot">●</span>
-          <div>
-            <div class="health-chip-label">Database</div>
-            <div class="health-chip-val" id="hc-db-val">Checking…</div>
-          </div>
+      <div class="ov-page-hd">
+        <div>
+          <h1 class="ov-page-title">System Overview</h1>
+          <p class="ov-page-sub">Live stats and system health at a glance</p>
         </div>
-        <div class="health-chip">
-          <span class="health-dot green">●</span>
-          <div>
-            <div class="health-chip-label">Server</div>
-            <div class="health-chip-val" id="hc-server-val">Online</div>
-          </div>
+        <div class="ov-hd-actions">
+          <span class="ov-checked" id="ov-checked-wrap">Checked <span id="ov-checked-time">—</span></span>
+          <button type="button" class="ov-refresh-btn" onclick="loadOverview();loadHealth()">
+            <re-icon icon="refresh" size="14"></re-icon>
+            <span>Refresh</span>
+          </button>
         </div>
-        <div class="health-chip">
-          <span class="health-dot" id="hc-err-dot">●</span>
-          <div>
-            <div class="health-chip-label">Errors / Warnings</div>
-            <div class="health-chip-val" id="hc-err-val">—</div>
-          </div>
-        </div>
-        <div class="health-chip">
-          <span class="health-dot green">●</span>
-          <div>
-            <div class="health-chip-label">Uptime</div>
-            <div class="health-chip-val" id="hc-uptime">—</div>
-          </div>
-        </div>
-        <div class="health-chip">
-          <span class="health-dot" style="color:#8b5cf6;">●</span>
-          <div>
-            <div class="health-chip-label">Memory</div>
-            <div class="health-chip-val" id="hc-mem">—</div>
-          </div>
-        </div>
-        <button onclick="loadHealth()"
-          style="margin-left:auto;align-self:center;padding:7px 16px;background:var(--gLt);border:1px solid var(--gLr);border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;color:var(--gD);font-family:Poppins,sans-serif;">↻
-          Refresh</button>
-      </div>
-
-      
-      <div id="health-errors-card" class="card" style="margin-bottom:16px;display:none;">
-        <div class="card-hd">
-          <div class="card-icon red"><re-icon icon="alert-triangle"></re-icon></div>
-          <div>
-            <div class="card-title">Recent Errors &amp; Warnings</div>
-            <div class="card-desc" id="errors-card-desc">Last <span id="errors-count-label">20</span> error-level log
-              entries</div>
-          </div>
-          <div style="margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <button onclick="setErrorsMode('all')" id="err-btn-all"
-              style="padding:5px 12px;background:var(--gLt);border:1px solid var(--gLr);color:var(--gD);border-radius:8px;font-size:11.5px;font-weight:600;cursor:pointer;font-family:Poppins,sans-serif;">All</button>
-            <button onclick="setErrorsMode('week')" id="err-btn-week"
-              style="padding:5px 12px;background:var(--gD);color:#fff;border:none;border-radius:8px;font-size:11.5px;font-weight:600;cursor:pointer;font-family:Poppins,sans-serif;">This
-              Week</button>
-            <button onclick="setErrorsMode('n')" id="err-btn-n"
-              style="padding:5px 12px;background:var(--gLt);border:1px solid var(--gLr);color:var(--gD);border-radius:8px;font-size:11.5px;font-weight:600;cursor:pointer;font-family:Poppins,sans-serif;">Last
-              <span id="err-n-disp">20</span></button>
-          </div>
-        </div>
-        <div id="health-errors-list" class="health-errors-list"></div>
       </div>
 
       <div id="maint-banner" class="maint-banner hidden">
         <div class="maint-banner-ic"><re-icon icon="traffic"></re-icon></div>
         <div>
           <div class="maint-banner-title">Maintenance Mode is ACTIVE</div>
-          <div class="maint-banner-sub">Only admin accounts can access the system. Teachers and students are locked out.
+          <div class="maint-banner-sub">Only admin accounts can access the system. Teachers and students are locked out.</div>
+        </div>
+      </div>
+
+      <section class="ov-hero" aria-label="System Health Status">
+        <div class="ov-hero-left">
+          <div class="ov-hero-ic" aria-hidden="true"><re-icon icon="activity" size="20"></re-icon></div>
+          <h2 class="ov-hero-title" id="ov-hero-title">Everything is running</h2>
+          <p class="ov-hero-sub" id="ov-hero-sub">The database and server are healthy. Checking error logs…</p>
+          <span class="ov-hero-pill" id="ov-hero-maint">Maintenance mode is off</span>
+        </div>
+
+        <div class="ov-hero-tiles">
+          <div class="ov-hero-tile">
+            <div class="ov-tile-lbl"><re-icon icon="database" size="13"></re-icon><span>Database</span></div>
+            <div class="ov-tile-val"><span class="health-dot" id="hc-db-dot">●</span><span id="hc-db-val">Checking…</span></div>
+            <div class="ov-tile-sub">MongoDB Atlas</div>
+          </div>
+          <div class="ov-hero-tile">
+            <div class="ov-tile-lbl"><re-icon icon="layers" size="13"></re-icon><span>Server</span></div>
+            <div class="ov-tile-val"><span class="health-dot green">●</span><span id="hc-server-val">Online</span></div>
+            <div class="ov-tile-sub">Responding</div>
+          </div>
+          <div class="ov-hero-tile">
+            <div class="ov-tile-lbl"><re-icon icon="clock" size="13"></re-icon><span>Uptime</span></div>
+            <div class="ov-tile-val" id="hc-uptime">—</div>
+            <div class="ov-tile-sub">Since last restart</div>
+          </div>
+          <div class="ov-hero-tile">
+            <div class="ov-tile-lbl"><re-icon icon="cpu" size="13"></re-icon><span>Memory</span></div>
+            <div class="ov-tile-val" id="hc-mem">—</div>
+            <div class="ov-tile-sub">In use by the server</div>
+          </div>
+          <div class="ov-hero-tile">
+            <div class="ov-tile-lbl"><re-icon icon="alert-triangle" size="13"></re-icon><span>Log</span></div>
+            <div class="ov-tile-val"><span class="health-dot green" id="hc-err-dot" style="display:none;">●</span><span id="hc-err-val">—</span></div>
+            <div class="ov-tile-sub">errors · warnings</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="ov-mid-grid">
+        <div id="health-errors-card" class="ov-card">
+          <div class="ov-card-hd">
+            <div class="ov-card-ic"><re-icon icon="alert-triangle" size="17"></re-icon></div>
+            <div>
+              <div class="ov-card-title">Recent errors &amp; warnings</div>
+              <div class="ov-card-desc" id="errors-card-desc">Last <span id="errors-count-label">20</span> error-level log entries</div>
+            </div>
+            <div class="ov-seg" role="group" aria-label="Filter recent error logs">
+              <button type="button" onclick="setErrorsMode('all')" id="err-btn-all" class="ov-seg-btn">All</button>
+              <button type="button" onclick="setErrorsMode('week')" id="err-btn-week" class="ov-seg-btn">This week</button>
+              <button type="button" onclick="setErrorsMode('n')" id="err-btn-n" class="ov-seg-btn act">Last <span id="err-n-disp">20</span></button>
+            </div>
+          </div>
+          <div id="health-errors-list" class="ov-err-list"></div>
+        </div>
+
+        <div class="ov-card ov-stor-card">
+          <div class="ov-card-hd">
+            <div class="ov-card-ic"><re-icon icon="database" size="17"></re-icon></div>
+            <div>
+              <div class="ov-card-title">Database storage</div>
+              <div class="ov-card-desc" id="ov-storage-desc">Atlas free tier</div>
+            </div>
+          </div>
+          <div class="ov-stor-head">
+            <span class="ov-stor-big" id="ov-storage-size">—</span>
+            <span class="ov-stor-of" id="ov-storage-of">of 512 MB used</span>
+          </div>
+          <div class="ov-stor-track">
+            <div class="ov-stor-fill" id="ov-storage-bar"></div>
+          </div>
+          <div class="ov-stor-free" id="ov-free-label">— free</div>
+          <div class="ov-stor-kv">
+            <div class="ov-stor-kv-row"><span>Data</span><strong id="ov-data-size">—</strong></div>
+            <div class="ov-stor-kv-row"><span>Indexes</span><strong id="ov-index-size">—</strong></div>
+            <div class="ov-stor-kv-row"><span>Documents</span><strong id="ov-total-docs">—</strong></div>
           </div>
         </div>
       </div>
 
-      
-      <div class="card" style="margin-bottom:16px;">
-        <div class="card-hd">
-          <div class="card-icon blue"><re-icon icon="archive"></re-icon></div>
-          <div>
-            <div class="card-title">Collection Overview</div>
-            <div class="card-desc">Document counts per collection</div>
+      <div class="ov-bot-grid">
+        <div class="ov-card">
+          <div class="ov-card-hd">
+            <div class="ov-card-ic"><re-icon icon="archive" size="17"></re-icon></div>
+            <div>
+              <div class="ov-card-title">Collections</div>
+              <div class="ov-card-desc">Document counts, biggest first</div>
+            </div>
           </div>
-          <button onclick="loadOverview()"
-            style="margin-left:auto;padding:6px 14px;background:var(--gLt);border:1px solid var(--gLr);border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;color:var(--gD);font-family:Poppins,sans-serif;">↻
-            Refresh</button>
+          <div id="collection-grid" class="ov-coll-grid"></div>
         </div>
-        <div id="collection-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;"></div>
-      </div>
 
-      <div class="card">
-        <div class="card-hd">
-          <div class="card-icon green"><re-icon icon="clipboard-list"></re-icon></div>
-          <div>
-            <div class="card-title">System Activity Log</div>
-            <div class="card-desc">Live control panel operations</div>
+        <div class="ov-card ov-log-card">
+          <div class="ov-card-hd">
+            <div class="ov-card-ic"><re-icon icon="clipboard-list" size="17"></re-icon></div>
+            <div>
+              <div class="ov-card-title">System activity log</div>
+              <div class="ov-card-desc">Live control panel operations</div>
+            </div>
           </div>
-        </div>
-        <div class="terminal" id="sys-log">
-          <div class="terminal-line info"><span class="terminal-prompt">›</span>Control panel initialized</div>
-          <div class="terminal-line success"><span class="terminal-prompt">›</span>MongoDB connected <re-icon icon="check"></re-icon></div>
-          <div class="terminal-line info"><span class="terminal-prompt">›</span>Awaiting commands…</div>
+          <div class="ov-terminal" id="sys-log">
+            <div class="terminal-line info"><span class="terminal-prompt">›</span><span class="terminal-msg">Control panel initialized</span></div>
+            <div class="terminal-line success"><span class="terminal-prompt">›</span><span class="terminal-msg">MongoDB connected ✓</span></div>
+            <div class="terminal-line info"><span class="terminal-prompt">›</span><span class="terminal-msg">Awaiting commands…</span></div>
+          </div>
         </div>
       </div>
     </div>
@@ -844,330 +859,717 @@
     </div>
 
     
-    <div class="pg" id="pg-data">
-      <div class="page-hd">
-        <div class="page-title"><re-icon icon="trash2"></re-icon> Data Management</div>
-        <div class="page-sub">Irreversible operations — proceed with caution</div>
-      </div>
-
-      <div class="card">
-        <div class="card-hd">
-          <div class="card-icon red"><re-icon icon="alert-triangle"></re-icon></div>
-          <div>
-            <div class="card-title">Danger Zone</div>
-            <div class="card-desc">All actions below are permanent and cannot be undone</div>
+    <div class="pg" id="pg-data-safety">
+      <div class="ds-wrap">
+        <div class="ds-head">
+          <div class="ds-head-main">
+            <h1 class="ds-title" id="ds-title">Data &amp; Safety</h1>
+            <p class="ds-sub" id="ds-sub">Protect, recover, export and clean up, in one place</p>
+          </div>
+          <div class="ds-head-actions" id="ds-head-actions">
+            <button type="button" class="ds-btn lt" id="ds-hdr-restore-btn">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 8v4.5l3 2"/></svg>
+              <span>Restore</span>
+            </button>
+            <button type="button" class="ds-btn pri" id="ds-hdr-backup-btn">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg>
+              <span>Back up now</span>
+            </button>
           </div>
         </div>
 
-        <div class="danger-zone">
+        <div class="ds-tb-wrap">
+          <div class="sw exec-sw ds-subtabs" id="ds-subtab-bar" role="tablist" aria-label="Data and Safety sections">
+            <i class="ind exec-tab-ind" id="ds-subtab-ind" aria-hidden="true"></i>
+            <button type="button" role="tab" class="tab exec-tab-btn act" id="ds-tab-overview" data-ds-tab="overview" aria-selected="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="12" cy="12" r="3"/><path d="M12 9v1M12 14v1"/></svg>
+              <span>Overview</span>
+            </button>
+            <button type="button" role="tab" class="tab exec-tab-btn" id="ds-tab-backups" data-ds-tab="backups" aria-selected="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg>
+              <span>Backups</span>
+            </button>
+            <button type="button" role="tab" class="tab exec-tab-btn" id="ds-tab-recover" data-ds-tab="recover" aria-selected="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 8v4.5l3 2"/></svg>
+              <span>Recover</span>
+              <em class="ds-tab-badge" id="ds-recover-tab-badge" style="display:none;">0</em>
+            </button>
+            <button type="button" role="tab" class="tab exec-tab-btn" id="ds-tab-export" data-ds-tab="export" aria-selected="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M7 10l5-5 5 5M5 20h14"/></svg>
+              <span>Export</span>
+            </button>
+            <button type="button" role="tab" class="tab exec-tab-btn" id="ds-tab-cleanup" data-ds-tab="cleanup" aria-selected="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>
+              <span>Clean up</span>
+            </button>
+          </div>
+        </div>
 
-          <div class="danger-row">
-            <div>
-              <div class="danger-label"><re-icon icon="trash2"></re-icon> Clear Cache</div>
-              <div class="danger-hint">Deletes all browser storage and cached data. Also runs automatically on logout.
+        
+        <div class="ds-panel act" id="ds-panel-overview" role="tabpanel" aria-labelledby="ds-tab-overview">
+          <section class="ds-ov-hero" id="ds-ov-hero">
+            <div class="ds-ov-hero-left">
+              <svg width="124" height="124" viewBox="0 0 124 124" role="img" aria-label="Safety checks passed" style="stroke-width:12;">
+                <circle cx="62" cy="62" r="50" style="stroke:rgba(255,255,255,.14);fill:none;"></circle>
+                <circle id="ds-ov-ring" cx="62" cy="62" r="50" transform="rotate(-90 62 62)" style="stroke:#66bb6a;fill:none;transition:stroke-dasharray .4s ease;" stroke-dasharray="0 314.2" stroke-linecap="round"></circle>
+                <text id="ds-ov-score" x="62" y="68" text-anchor="middle" style="fill:#fff;stroke:none;font:700 30px Poppins,sans-serif">—/5</text>
+              </svg>
+              <h2 id="ds-ov-headline">Checking data safety…</h2>
+              <div class="ds-ov-hero-sub" id="ds-ov-subline">Reviewing backups, schedule, Drive storage and restore checks</div>
+              <div style="display:flex;gap:8px;margin-top:16px;">
+                <button type="button" class="ds-btn" id="ds-ov-backup-btn" style="background:#fff;color:var(--ds-ink);">
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg>
+                  <span>Back up now</span>
+                </button>
               </div>
             </div>
-            <button class="btn btn-danger btn-sm" onclick="openClearStorageModal()">Clear Cache</button>
+            <div class="ds-ov-checks" id="ds-ov-checks">
+              <div style="color:#b7cbb9;font-size:13px;padding:24px 0;">Loading safety checklist…</div>
+            </div>
+          </section>
+
+          <section class="ds-card" style="margin-top:20px;padding-bottom:20px;">
+            <div class="ds-ch">
+              <span class="ds-ch-ic gr" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 8v4.5l3 2"/></svg>
+              </span>
+              <div style="flex:1;">
+                <h2>Recovery timeline</h2>
+                <p>Every point you can go back to, and how long deleted items stay</p>
+              </div>
+            </div>
+            <div style="padding:8px 24px 0;">
+              <div class="ds-tl-canvas" id="ds-ov-timeline"></div>
+              <div class="ds-tl-legend">
+                <span><span class="ds-tl-dot ok"><svg width="8" height="8" viewBox="0 0 24 24" style="stroke-width:3"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Backup</span>
+                <span><span class="ds-tl-dot fail"><svg width="8" height="8" viewBox="0 0 24 24" style="stroke-width:3"><path d="M6 6l12 12M18 6L6 18"/></svg></span>Failed backup</span>
+                <span><span class="ds-tl-dot next"></span>Next backup</span>
+                <span><span class="ds-tl-dot del"></span>Deleted item</span>
+              </div>
+            </div>
+          </section>
+
+          <div class="ds-ov-bottom">
+            <div class="ds-ov-tiles">
+              <button type="button" class="ds-card ds-sum-tile" data-ds-jump="backups">
+                <span class="ds-ch-ic gr" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg></span>
+                <div class="ds-tile-k">Backups</div>
+                <b class="ds-tile-v" id="ds-sum-bk-val">—</b>
+                <div class="ds-tile-s" id="ds-sum-bk-sub">Loading…</div>
+              </button>
+              <button type="button" class="ds-card ds-sum-tile" data-ds-jump="recover">
+                <span class="ds-ch-ic am" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 8v4.5l3 2"/></svg></span>
+                <div class="ds-tile-k">Recover</div>
+                <b class="ds-tile-v" id="ds-sum-rec-val">0 items</b>
+                <div class="ds-tile-s" id="ds-sum-rec-sub">Recycle bin is empty</div>
+              </button>
+              <button type="button" class="ds-card ds-sum-tile" data-ds-jump="export">
+                <span class="ds-ch-ic bl" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 16V5M7 10l5-5 5 5M5 20h14"/></svg></span>
+                <div class="ds-tile-k">Export</div>
+                <b class="ds-tile-v" id="ds-sum-exp-val">—</b>
+                <div class="ds-tile-s" id="ds-sum-exp-sub">No recent exports</div>
+              </button>
+              <button type="button" class="ds-card ds-sum-tile" data-ds-jump="cleanup">
+                <span class="ds-ch-ic rd" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span>
+                <div class="ds-tile-k">Clean up</div>
+                <b class="ds-tile-v" id="ds-sum-cu-val">Nothing due</b>
+                <div class="ds-tile-s" id="ds-sum-cu-sub">No scheduled deletes</div>
+              </button>
+            </div>
+            <section class="ds-card" style="padding-bottom:12px;">
+              <div class="ds-ch">
+                <span class="ds-ch-ic nt" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span>
+                <div style="flex:1;">
+                  <h2>Recent activity</h2>
+                  <p>From the system log</p>
+                </div>
+              </div>
+              <div id="ds-ov-activity" style="padding:6px 24px 0;">
+                <div style="padding:18px 0;font-size:13px;color:var(--ds-mut);">Loading activity…</div>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        
+        <div class="ds-panel" id="ds-panel-backups" role="tabpanel" aria-labelledby="ds-tab-backups">
+          <div id="ds-bk-lock-slot"></div>
+
+          <section class="ds-card" id="ds-bk-running-card" style="padding-bottom:24px;margin-bottom:20px;display:none;">
+            <div class="ds-ch">
+              <span class="ds-ch-ic am" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg></span>
+              <div style="flex:1;">
+                <h2 id="ds-bk-run-title">Backup running</h2>
+                <p id="ds-bk-run-sub">Manual backup started · step 1 of 5</p>
+              </div>
+              <span class="ds-tag" id="ds-bk-run-pct" style="background:var(--ds-amBg);color:var(--ds-amD);">0%</span>
+              <button type="button" class="ds-btn lt sm" id="ds-bk-run-cancel">Cancel</button>
+            </div>
+            <div class="ds-bk-stepper" id="ds-bk-stepper"></div>
+            <div style="padding:20px 24px 0;">
+              <div class="ds-prog-track"><div class="ds-prog-fill" id="ds-bk-run-bar" style="width:0%;"></div></div>
+              <div class="ds-bk-run-foot">
+                <span>You can leave this page. Sudo Admin gets an email when it finishes.</span>
+                <span id="ds-bk-run-eta">starting…</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="ds-card" id="ds-bk-result-card" style="padding:20px 24px;margin-bottom:20px;display:none;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:12px;">
+                <span class="ds-chk-circle ok"><svg width="13" height="13" viewBox="0 0 24 24" style="stroke-width:3"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+                <div>
+                  <b style="font-size:15px;font-weight:700;">Backup created and verified</b>
+                  <div id="ds-bk-res-det" style="font-size:12.5px;color:var(--ds-mut);margin-top:2px;">—</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <a id="ds-bk-res-drive" href="#" target="_blank" rel="noopener noreferrer" class="ds-btn lt sm">Open in Google Drive ↗</a>
+                <button type="button" class="ds-btn pri sm" id="ds-bk-res-restore">Restore from this backup</button>
+              </div>
+            </div>
+          </section>
+
+          <div class="ds-bk-grid">
+            <section class="ds-card" style="padding-bottom:12px;">
+              <div class="ds-ch">
+                <span class="ds-ch-ic gr" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
+                <div style="flex:1;">
+                  <h2>Schedule</h2>
+                  <p>Back up on its own, outside class hours</p>
+                </div>
+                <button type="button" class="ds-tgl" id="ds-sched-enabled" role="switch" aria-checked="true" aria-label="Enable daily automatic backup"></button>
+              </div>
+              <div style="padding:8px 24px 0;">
+                <div class="ds-kv-row">
+                  <div style="flex:1;line-height:1.4;">
+                    <b>Run every day at</b>
+                    <div>Server time, college time zone</div>
+                  </div>
+                  <input type="time" class="ds-fld-ctrl" id="ds-sched-time" value="02:00" aria-label="Daily backup time" style="width:150px;">
+                </div>
+                <div class="ds-kv-row">
+                  <div style="flex:1;line-height:1.4;">
+                    <b>Keep the last</b>
+                    <div>Older backups are removed from Drive</div>
+                  </div>
+                  <select class="ds-fld-ctrl" id="ds-sched-keep" aria-label="Keep last backups" style="width:150px;">
+                    <option value="7">7 backups</option>
+                    <option value="14" selected>14 backups</option>
+                    <option value="30">30 backups</option>
+                    <option value="60">60 backups</option>
+                  </select>
+                </div>
+                <div class="ds-kv-row">
+                  <div style="flex:1;line-height:1.4;">
+                    <b>Back up before permanent deletes</b>
+                    <div>A safety backup runs first, then the delete</div>
+                  </div>
+                  <button type="button" class="ds-tgl" id="ds-sched-before-del" role="switch" aria-checked="true" aria-label="Back up before permanent deletes"></button>
+                </div>
+                <div class="ds-kv-row">
+                  <div style="flex:1;line-height:1.4;">
+                    <b>Email the report to Sudo Admin</b>
+                    <div>Size, time, checks and device details</div>
+                  </div>
+                  <button type="button" class="ds-tgl" id="ds-sched-email" role="switch" aria-checked="true" aria-label="Email the report to Sudo Admin"></button>
+                </div>
+              </div>
+            </section>
+
+            <section class="ds-card" style="padding-bottom:12px;">
+              <div class="ds-ch">
+                <span class="ds-ch-ic gr" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+                <div style="flex:1;">
+                  <h2>Where it goes and how it’s locked</h2>
+                  <p>Drive, encryption and restore checks</p>
+                </div>
+              </div>
+              <div style="padding:8px 24px 0;">
+                <div class="ds-check-row">
+                  <span class="ds-chk-circle ok" id="ds-bk-drive-dot"><svg width="13" height="13" viewBox="0 0 24 24" style="stroke-width:3"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+                  <div style="flex:1;line-height:1.4;">
+                    <b>Google Drive · folder “backup”</b>
+                    <div id="ds-bk-drive-sub">Checking Drive connection…</div>
+                  </div>
+                  <button type="button" class="ds-btn lt sm" id="ds-bk-manage-drive">Manage Drive</button>
+                </div>
+                <div class="ds-check-row">
+                  <span class="ds-chk-circle ok" id="ds-bk-enc-dot"><svg width="13" height="13" viewBox="0 0 24 24" style="stroke-width:3"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+                  <div style="flex:1;line-height:1.4;">
+                    <b>AES-256-GCM encryption</b>
+                    <div id="ds-bk-enc-sub">Key is set. Each file has its own password.</div>
+                  </div>
+                </div>
+                <div class="ds-check-row">
+                  <span class="ds-chk-circle warn" id="ds-bk-rtest-dot"><svg width="13" height="13" viewBox="0 0 24 24" style="stroke-width:3"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.2v.1"/></svg></span>
+                  <div style="flex:1;line-height:1.4;">
+                    <b>Restore test</b>
+                    <div id="ds-bk-rtest-sub">Never run. Restores the latest backup into a temporary copy, checks the counts, then throws it away.</div>
+                  </div>
+                  <button type="button" class="ds-btn lt sm" id="ds-bk-rtest-btn">Run test</button>
+                </div>
+              </div>
+            </section>
           </div>
 
-          <div class="danger-row">
+          <section class="ds-card" style="margin-top:20px;padding-bottom:8px;">
+            <div class="ds-ch" style="flex-wrap:wrap;gap:10px;">
+              <span class="ds-ch-ic bl" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span>
+              <div style="flex:1;">
+                <h2>Backup history</h2>
+                <p>Every backup, with its checks</p>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;" id="ds-bk-filter-chips">
+                <button type="button" class="ds-chip on" data-bk-type="all">All</button>
+                <button type="button" class="ds-chip" data-bk-type="manual">Manual</button>
+                <button type="button" class="ds-chip" data-bk-type="scheduled">Scheduled</button>
+                <button type="button" class="ds-chip" data-bk-type="safety">Safety</button>
+              </div>
+              <button type="button" class="ds-btn lt sm" id="ds-bk-hist-refresh">
+                <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/></svg>
+                <span>Refresh</span>
+              </button>
+            </div>
+            <div style="margin-top:14px;">
+              <div class="ds-th ds-thh" style="grid-template-columns:1.5fr 1fr .8fr .9fr .8fr 1.2fr 1fr 170px;">
+                <span>Date</span><span>Type</span><span>Size</span><span>Documents</span><span>Time</span><span>Check</span><span>By</span><span></span>
+              </div>
+              <div id="ds-bk-history-body">
+                <div style="padding:24px;text-align:center;color:var(--ds-mut);font-size:13px;">Loading backup history…</div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        
+        <div class="ds-panel" id="ds-panel-recover" role="tabpanel" aria-labelledby="ds-tab-recover">
+          <div id="ds-rec-lock-slot"></div>
+          <div class="ds-submode-bar" id="ds-rec-mode-bar" role="tablist" aria-label="Recovery source">
+            <button type="button" role="tab" class="on" id="ds-rec-mode-deleted" data-rec-mode="deleted" aria-selected="true">Deleted items · <span id="ds-rec-cnt-deleted">0</span></button>
+            <button type="button" role="tab" id="ds-rec-mode-backup" data-rec-mode="backup" aria-selected="false">From a backup · <span id="ds-rec-cnt-backup">0</span></button>
+          </div>
+
+          <div id="ds-rec-deleted-view">
+            <div class="ds-rec-layout">
+              <div class="ds-rec-rail">
+                <div class="ds-search-box">
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg>
+                  <input type="text" id="rb-search-input" placeholder="Search deleted items" autocomplete="off">
+                  <button type="button" id="rb-search-clear" style="display:none;color:var(--ds-mut);font-size:14px;" aria-label="Clear search">&times;</button>
+                </div>
+
+                <div class="ds-lb" style="margin:20px 4px 8px;">Type</div>
+                <div id="ds-rb-type-list"></div>
+
+                <div class="ds-lb" style="margin:20px 4px 8px;">Show</div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;" id="ds-rb-show-chips">
+                  <button type="button" class="ds-chip on" data-rb-show="all">Everything</button>
+                  <button type="button" class="ds-chip" data-rb-show="expiring">Expiring soon</button>
+                </div>
+              </div>
+
+              <div class="ds-rec-main">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                  <span style="font-size:13px;color:var(--ds-mut);" id="ds-rb-list-meta">0 items</span>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <label for="rb-sort-select" style="font-size:12px;color:var(--ds-mut);font-weight:600;">Sort</label>
+                    <select id="rb-sort-select" class="ds-fld-ctrl" style="height:32px;font-size:12.5px;padding:0 10px;">
+                      <option value="expiring">Expiring soonest</option>
+                      <option value="newest">Recently deleted</option>
+                      <option value="oldest">Oldest deleted</option>
+                      <option value="name">Name (A–Z)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div id="rb-bulk-bar" style="display:none;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--ds-gLt);border:1.5px solid var(--ds-pill);border-radius:14px;margin-top:10px;">
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <input type="checkbox" id="rb-select-all-cb" style="cursor:pointer;width:16px;height:16px;">
+                    <span style="font-size:12.5px;font-weight:600;color:var(--ds-gK);" id="rb-selected-count">0 items selected</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <button type="button" class="ds-btn pri sm" id="ds-rb-bulk-restore">Restore selected</button>
+                    <button type="button" class="ds-btn dgl sm" id="ds-rb-bulk-delete">Delete selected</button>
+                  </div>
+                </div>
+
+                <div id="recycle-bin-list" style="margin-top:10px;display:flex;flex-direction:column;gap:10px;">
+                  <div style="color:var(--ds-mut);font-size:13px;text-align:center;padding:30px 0;">Loading Recycle Bin…</div>
+                </div>
+                <div id="undo-list" style="display:none;"></div>
+              </div>
+
+              <aside class="ds-card ds-rec-preview" id="ds-rec-preview">
+                <div style="padding:28px 10px;text-align:center;color:var(--ds-mut);font-size:13px;">
+                  Select a deleted item to preview what comes back with it and check for conflicts.
+                </div>
+              </aside>
+            </div>
+          </div>
+
+          <div id="ds-rec-backup-view" style="display:none;">
+            <div id="ds-rec-backup-host"></div>
+          </div>
+        </div>
+
+        
+        <div class="ds-panel" id="ds-panel-export" role="tabpanel" aria-labelledby="ds-tab-export">
+          <div id="ds-exp-lock-slot"></div>
+          <div class="ds-exp-grid">
+            <section class="ds-card ds-exp-card" data-exp-type="students">
+              <div class="ds-exp-card-hd">
+                <span class="ds-ch-ic gr" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.5V16c0 1.5 3 3 6 3s6-1.5 6-3v-4.5"/></svg></span>
+                <div style="flex:1;">
+                  <b>Students</b>
+                  <div id="ds-exp-cnt-students">— in the database</div>
+                </div>
+              </div>
+              <div class="ds-exp-filters">
+                <select class="ds-fld-ctrl" id="ds-exp-stu-dept" aria-label="Students department"><option value="">All departments</option></select>
+                <select class="ds-fld-ctrl" id="ds-exp-stu-batch" aria-label="Students batch"><option value="">All batches</option></select>
+              </div>
+              <div class="ds-exp-foot">
+                <button type="button" class="ds-chip" data-exp-fmt="students:json">JSON · protected</button>
+                <button type="button" class="ds-chip on" data-exp-fmt="students:csv">CSV</button>
+                <button type="button" class="ds-btn pri" style="margin-left:auto;" data-exp-run="students">
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
+                  <span>Export students</span>
+                </button>
+              </div>
+            </section>
+
+            <section class="ds-card ds-exp-card" data-exp-type="teachers">
+              <div class="ds-exp-card-hd">
+                <span class="ds-ch-ic vi" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/></svg></span>
+                <div style="flex:1;">
+                  <b>Teachers</b>
+                  <div id="ds-exp-cnt-teachers">— accounts</div>
+                </div>
+              </div>
+              <div class="ds-exp-filters">
+                <select class="ds-fld-ctrl" id="ds-exp-tch-dept" aria-label="Teachers department"><option value="">All departments</option></select>
+                <select class="ds-fld-ctrl" id="ds-exp-tch-desig" aria-label="Teachers designation"><option value="">All designations</option></select>
+              </div>
+              <div class="ds-exp-foot">
+                <button type="button" class="ds-chip" data-exp-fmt="teachers:json">JSON · protected</button>
+                <button type="button" class="ds-chip on" data-exp-fmt="teachers:csv">CSV</button>
+                <button type="button" class="ds-btn pri" style="margin-left:auto;" data-exp-run="teachers">
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
+                  <span>Export teachers</span>
+                </button>
+              </div>
+            </section>
+
+            <section class="ds-card ds-exp-card" data-exp-type="attendance">
+              <div class="ds-exp-card-hd">
+                <span class="ds-ch-ic bl" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></span>
+                <div style="flex:1;">
+                  <b>Attendance</b>
+                  <div id="ds-exp-cnt-attendance">— records</div>
+                </div>
+              </div>
+              <div class="ds-exp-filters" style="grid-template-columns:1fr 1fr 1fr;">
+                <input type="date" class="ds-fld-ctrl" id="ds-exp-att-from" aria-label="Attendance from date">
+                <input type="date" class="ds-fld-ctrl" id="ds-exp-att-to" aria-label="Attendance to date">
+                <select class="ds-fld-ctrl" id="ds-exp-att-class" aria-label="Attendance class"><option value="">All classes</option></select>
+              </div>
+              <div class="ds-exp-foot">
+                <button type="button" class="ds-chip" data-exp-fmt="attendance:json">JSON · protected</button>
+                <button type="button" class="ds-chip on" data-exp-fmt="attendance:csv">CSV</button>
+                <button type="button" class="ds-btn pri" style="margin-left:auto;" data-exp-run="attendance">
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
+                  <span>Export attendance</span>
+                </button>
+              </div>
+            </section>
+
+            <section class="ds-card ds-exp-card dark" data-exp-type="all">
+              <div class="ds-exp-card-hd">
+                <span class="ds-ch-ic dk" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg></span>
+                <div style="flex:1;">
+                  <b>Everything</b>
+                  <div id="ds-exp-cnt-all" style="color:#b7cbb9;">All collections · loading…</div>
+                </div>
+              </div>
+              <div style="margin:16px 0;font-size:13px;color:#b7cbb9;line-height:1.55;">
+                Use this to move to another server or keep a full copy. For recovery, use Backups instead.
+              </div>
+              <div class="ds-exp-foot">
+                <button type="button" class="ds-chip dk" data-exp-fmt="all:json">JSON · protected</button>
+                <button type="button" class="ds-chip dk on" data-exp-fmt="all:csv">CSV</button>
+                <button type="button" class="ds-btn" style="margin-left:auto;background:#fff;color:var(--ds-ink);" data-exp-run="all">
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
+                  <span>Full export</span>
+                </button>
+              </div>
+            </section>
+          </div>
+
+          <section class="ds-card ds-exp-steps">
+            <div class="ds-exp-step"><span class="ds-step-num">1</span><div><b>You choose and export</b><div>A file downloads, locked with a one-time password.</div></div></div>
+            <div class="ds-exp-step"><span class="ds-step-num">2</span><div><b>The password is mailed</b><div>Only to Sudo Admin. It is never shown here.</div></div></div>
+            <div class="ds-exp-step"><span class="ds-step-num">3</span><div><b>It’s logged</b><div>Who, what, how many rows, when. No contents.</div></div></div>
+          </section>
+
+          <section class="ds-card" style="margin-top:20px;padding-bottom:8px;">
+            <div class="ds-ch">
+              <span class="ds-ch-ic nt" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span>
+              <div style="flex:1;">
+                <h2>Recent exports</h2>
+                <p>Contents are never stored in the log</p>
+              </div>
+            </div>
+            <div style="margin-top:12px;">
+              <div class="ds-th ds-thh" style="grid-template-columns:1.4fr 1.2fr .8fr 1fr 1fr;">
+                <span>What</span><span>By</span><span>Size</span><span>When</span><span>Status</span>
+              </div>
+              <div id="ds-exp-history-body">
+                <div style="padding:24px;text-align:center;color:var(--ds-mut);font-size:13px;">Loading export history…</div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        
+        <div class="ds-panel" id="ds-panel-cleanup" role="tabpanel" aria-labelledby="ds-tab-cleanup">
+          <div class="ds-cu-grid">
             <div>
-              <div class="danger-label"><re-icon icon="trash2" size="14"></re-icon> Delete All Adder</div>
-              <div class="danger-hint">Select and permanently delete Departments, Students, Teachers, Classes, or
-                Subjects from the database.</div>
-            </div>
-            <button class="btn btn-danger btn-sm" onclick="openDeleteAdderModal()">Delete Adder</button>
-          </div>
+              <div class="ds-cu-banner safe">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+                <div class="ds-cu-banner-copy"><b>Safe</b><div>Nothing is lost</div></div>
+                <div class="ds-cu-lvl">
+                  <span>LEVEL 1</span>
+                  <div class="ds-cu-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></div>
+                </div>
+              </div>
 
-          <div class="danger-row">
+              <div class="ds-card ds-cu-card">
+                <div class="ds-cu-card-hd">
+                  <span class="ds-cu-ic safe"><re-icon icon="sparkles" size="16"></re-icon></span>
+                  <b>Clear cache</b>
+                </div>
+                <p>Deletes browser storage and cached data. It also runs by itself on logout.</p>
+                <div class="ds-cu-kv" id="ds-cu-cache-kv">
+                  <div class="ds-cu-kv-row"><span>Browser storage</span><strong id="ds-cu-kv-storage">—</strong></div>
+                  <div class="ds-cu-kv-row"><span>Saved filters</span><strong id="ds-cu-kv-filters">—</strong></div>
+                  <div class="ds-cu-kv-row"><span>Timetable cache</span><strong id="ds-cu-kv-tt">—</strong></div>
+                </div>
+                <div class="ds-cu-hint"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg>Nothing in the database changes.</div>
+                <div class="ds-cu-act"><button type="button" class="ds-btn pri sm" id="ds-cu-cache-btn">Clear cache</button></div>
+              </div>
+
+              <div class="ds-card ds-cu-card">
+                <div class="ds-cu-card-hd">
+                  <span class="ds-cu-ic safe"><re-icon icon="file-text" size="16"></re-icon></span>
+                  <b>Recent clean ups</b>
+                </div>
+                <div class="ds-cu-sub-lbl">From the system log</div>
+                <div class="ds-cu-recent" id="ds-cu-recent-list">
+                  <div class="ds-cu-recent-empty">Loading recent clean ups…</div>
+                </div>
+              </div>
+            </div>
+
             <div>
-              <div class="danger-label"><re-icon icon="eraser"></re-icon> Clear Attendance Records</div>
-              <div class="danger-hint">Delete attendance records by date range, or wipe all records at once.</div>
-            </div>
-            <button class="btn btn-warn btn-sm" onclick="openAttendanceDateModal()">Clear Attendance</button>
-          </div>
+              <div class="ds-cu-banner rev">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+                <div class="ds-cu-banner-copy"><b>Reversible</b><div>Goes to the Recycle Bin for 10 days</div></div>
+                <div class="ds-cu-lvl">
+                  <span>LEVEL 2</span>
+                  <div class="ds-cu-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></div>
+                </div>
+              </div>
 
-          <div class="danger-row">
+              <div class="ds-card ds-cu-card">
+                <div class="ds-cu-card-hd">
+                  <span class="ds-cu-ic rev"><re-icon icon="layers" size="16"></re-icon></span>
+                  <b>Delete by type</b>
+                </div>
+                <p>Pick Departments, Students, Teachers, Classes or Subjects. Each one can be restored from Recover.</p>
+                <div class="ds-cu-type-chips" id="ds-cu-type-chips">
+                  <span class="ds-chip">Departments</span>
+                  <span class="ds-chip">Students</span>
+                  <span class="ds-chip">Teachers</span>
+                  <span class="ds-chip">Classes</span>
+                  <span class="ds-chip">Subjects</span>
+                </div>
+                <div class="ds-cu-hint"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg>Shows exactly what will move before you confirm.</div>
+                <div class="ds-cu-act"><button type="button" class="ds-btn pri sm" id="ds-cu-type-btn">Choose what to delete</button></div>
+              </div>
+
+              <div class="ds-card ds-cu-card">
+                <div class="ds-cu-card-hd">
+                  <span class="ds-cu-ic rev"><re-icon icon="trash2" size="16"></re-icon></span>
+                  <b>In the Recycle Bin</b>
+                </div>
+                <p>Deleted items waiting to be restored or removed.</p>
+                <div class="ds-cu-bin-val" id="ds-cu-bin-count">0 items</div>
+                <div class="ds-cu-bin-sub" id="ds-cu-bin-sub">Recycle bin is empty</div>
+                <div class="ds-cu-act"><button type="button" class="ds-btn sec sm" id="ds-cu-open-recover-btn">Open Recover</button></div>
+              </div>
+            </div>
+
             <div>
-              <div class="danger-label"><re-icon icon="eraser"></re-icon> Clear Activity Logs</div>
-              <div class="danger-hint">Permanently deletes all system activity and login logs. Admin only.</div>
-            </div>
-            <button class="btn btn-warn btn-sm" onclick="openConfirm('logs')">Clear Logs</button>
-          </div>
+              <div class="ds-cu-banner perm">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                <div class="ds-cu-banner-copy"><b>Permanent</b><div>A safety backup runs first, then it’s gone</div></div>
+                <div class="ds-cu-lvl">
+                  <span>LEVEL 3</span>
+                  <div class="ds-cu-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></div>
+                </div>
+              </div>
 
-          <div class="danger-row">
-            <div>
-              <div class="danger-label"><re-icon icon="forbidden-circle"></re-icon> Clear Entire Database</div>
-              <div class="danger-hint">Wipes ALL collections: students, teachers, departments, classes, subjects,
-                attendance, timetables, notifications, logs. Admin account is preserved.</div>
-            </div>
-            <button class="btn btn-danger btn-sm" style="background:#7f1d1d;" onclick="openConfirm('clearall')">Clear
-              Everything</button>
-          </div>
+              <div class="ds-card ds-cu-card">
+                <div class="ds-cu-card-hd">
+                  <span class="ds-cu-ic perm"><re-icon icon="calendar" size="16"></re-icon></span>
+                  <b>Clear attendance records</b>
+                </div>
+                <p>Delete attendance by date range, or all of it.</p>
+                <div class="ds-cu-hint" id="ds-cu-att-hint"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg>Shows live record &amp; class count before delete.</div>
+                <div class="ds-cu-act"><button type="button" class="ds-btn dg sm" id="ds-cu-att-btn">Clear attendance</button></div>
+              </div>
 
-        </div>
+              <div class="ds-card ds-cu-card">
+                <div class="ds-cu-card-hd">
+                  <span class="ds-cu-ic perm"><re-icon icon="file-text" size="16"></re-icon></span>
+                  <b>Clear activity logs</b>
+                </div>
+                <p>Removes system activity and login logs.</p>
+                <div class="ds-cu-hint"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg>Keeps the last 30 days unless you choose all.</div>
+                <div class="ds-cu-act"><button type="button" class="ds-btn dg sm" id="ds-cu-logs-btn">Clear logs</button></div>
+              </div>
 
-        <div class="warn-box"><re-icon icon="alert-triangle"></re-icon> All destructive actions require admin password confirmation. These operations call the
-          server API and immediately affect the MongoDB database. Deleted items can be restored or permanently purged within 10 days via the
-          Recycle Bin menu.</div>
-      </div>
-
-      
-      <div class="card">
-        <div class="card-hd">
-          <div class="card-icon blue"><re-icon icon="upload"></re-icon></div>
-          <div>
-            <div class="card-title">Export Data</div>
-            <div class="card-desc">Password-protected JSON download — password mailed to admin</div>
-          </div>
-        </div>
-        <div
-          style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:12px 16px;margin-bottom:14px;display:flex;align-items:center;gap:10px;">
-          <span style="font-size:20px;"><re-icon icon="users"></re-icon></span>
-          <div>
-            <div style="font-size:11px;color:var(--tmu);font-weight:600;">TOTAL STUDENTS IN DATABASE</div>
-            <div style="font-size:22px;font-weight:800;color:#0369a1;" id="export-student-count">—</div>
-          </div>
-          <button onclick="refreshExportCount()"
-            style="margin-left:auto;padding:5px 12px;background:#0369a1;color:#fff;border:none;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;font-family:Poppins,sans-serif;">↻
-            Count</button>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px;">
-          <button class="btn btn-out btn-sm" onclick="exportDataSecure('students')"><re-icon icon="download"></re-icon> Export Students</button>
-          <button class="btn btn-out btn-sm" onclick="exportDataSecure('teachers')"><re-icon icon="download"></re-icon> Export Teachers</button>
-          <button class="btn btn-out btn-sm" onclick="exportDataSecure('attendance')"><re-icon icon="download"></re-icon> Export Attendance</button>
-          <button class="btn btn-pri btn-sm" onclick="exportDataSecure('all')"><re-icon icon="download"></re-icon> Full Export (All Data)</button>
-        </div>
-        <div id="export-result-box"
-          style="display:none;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px 16px;">
-          <div style="font-weight:700;font-size:13px;color:#15803d;margin-bottom:6px;"><re-icon icon="check-circle"></re-icon> Export ready — downloading…
-          </div>
-          <div style="font-size:12px;color:var(--tmu);" id="export-result-details"></div>
-          <div style="margin-top:10px;background:#fff;border:1px solid #d1fae5;border-radius:8px;padding:10px 14px;">
-            <div style="font-size:11px;font-weight:600;color:var(--tmu);margin-bottom:4px;">FILE PASSWORD (also mailed
-              to admin)</div>
-            <div
-              style="font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:800;color:#15803d;letter-spacing:3px;"
-              id="export-password-display">—</div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="pg" id="pg-backup">
-      <div class="page-hd">
-        <div class="page-title"><re-icon icon="archive"></re-icon> Backup</div>
-        <div class="page-sub">Full database snapshots — uploaded to Google Drive &amp; password mailed to admin</div>
-      </div>
-      <div class="stats-strip" style="margin-bottom:18px;">
-        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="history"></re-icon></span>
-          <div>
-            <div class="stat-chip-val" id="bk-last-date">—</div>
-            <div class="stat-chip-label">Last Backup</div>
-          </div>
-        </div>
-        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="package"></re-icon></span>
-          <div>
-            <div class="stat-chip-val" id="bk-last-docs">—</div>
-            <div class="stat-chip-label">Docs Backed Up</div>
-          </div>
-        </div>
-        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="user"></re-icon></span>
-          <div>
-            <div class="stat-chip-val" id="bk-last-by">—</div>
-            <div class="stat-chip-label">Created By</div>
-          </div>
-        </div>
-      </div>
-      <div class="card" style="margin-bottom:16px;">
-        <div class="card-hd">
-          <div class="card-icon green"><re-icon icon="cloud"></re-icon></div>
-          <div>
-            <div class="card-title">Create Full Encrypted Backup</div>
-            <div class="card-desc">Compiles all collections, encrypts with AES-256-GCM, uploads to Google Drive, and mails report with telemetry to Sudo Admin</div>
-          </div>
-          <a href="/bulk/restore" class="btn btn-out" style="margin-left:auto;text-decoration:none;font-size:12px;display:flex;align-items:center;gap:6px;">
-            <re-icon icon="history" size="14"></re-icon> Restore Backup &rarr;
-          </a>
-        </div>
-        <div
-          style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px 16px;margin-bottom:14px;font-size:12.5px;color:#15803d;">
-          <re-icon icon="info-circle"></re-icon> This process encrypts <strong>all database collections</strong> (students, teachers, departments, classes, subjects,
-          attendance, timetables, assignments) into a tamper-proof <code>.zip</code> file. It uploads automatically to the Google Drive <code>backup</code> folder and sends an email report with device telemetry to the Sudo Admin.
-        </div>
-        <div id="bk-progress-wrap" style="display:none;margin-bottom:14px;">
-          <div style="font-size:12px;color:var(--tmu);margin-bottom:6px;" id="bk-progress-label">Preparing backup…</div>
-          <div style="background:#f1f5f9;border-radius:8px;height:10px;overflow:hidden;">
-            <div id="bk-progress-fill"
-              style="height:100%;width:0%;background:linear-gradient(90deg,#2e7d32,#66bb6a);border-radius:8px;transition:width .5s ease;">
+              <div class="ds-card ds-cu-card">
+                <div class="ds-cu-card-hd">
+                  <span class="ds-cu-ic perm"><re-icon icon="database" size="16"></re-icon></span>
+                  <b>Clear entire database</b>
+                </div>
+                <p>Wipes every collection except the admin account.</p>
+                <div class="ds-cu-hint rd"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg>Needs a verified backup from the last hour.</div>
+                <div class="ds-cu-act"><button type="button" class="ds-btn dg sm" id="ds-cu-all-btn">Clear everything</button></div>
+              </div>
             </div>
           </div>
-        </div>
-        <div id="bk-result-box"
-          style="display:none;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:16px 18px;margin-bottom:16px;">
-          <div style="font-weight:700;font-size:14px;color:#15803d;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
-            <re-icon icon="check-circle"></re-icon> Backup Created &amp; Synced Successfully
-          </div>
-          <div style="font-size:12.5px;color:var(--tmu);line-height:1.6;" id="bk-result-details"></div>
-          
-          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;">
-            <a id="bk-drive-link" href="#" target="_blank" class="btn btn-pri" style="text-decoration:none;display:inline-flex;align-items:center;gap:8px;font-size:12.5px;padding:8px 18px;">
-              <re-icon icon="cloud" size="14"></re-icon> Open in Google Drive &rarr;
-            </a>
-            <a id="bk-download-btn" href="#" class="btn btn-out" style="text-decoration:none;display:inline-flex;align-items:center;gap:8px;font-size:12.5px;padding:8px 18px;">
-              <re-icon icon="download" size="14"></re-icon> Download Local ZIP
-            </a>
-            <a href="/bulk/restore" class="btn btn-out" style="text-decoration:none;display:inline-flex;align-items:center;gap:8px;font-size:12.5px;padding:8px 18px;">
-              <re-icon icon="history" size="14"></re-icon> Go to Bulk Restore &rarr;
-            </a>
-          </div>
 
-          <div style="margin-top:14px;background:#fff;border:1px solid #d1fae5;border-radius:10px;padding:12px 16px;">
-            <div style="font-size:11px;font-weight:700;color:var(--tmu);margin-bottom:4px;text-transform:uppercase;letter-spacing:0.5px;">
-              BACKUP DECRYPTION KEY (MUSTER RESTORE KEY)
+          <div class="ds-cu-warn">
+            <div class="ds-cu-warn-left">
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              <span><b>Every action asks for your password.</b> Permanent actions also need a typed phrase and wait for the safety backup to finish.</span>
             </div>
-            <div
-              style="font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:800;color:#15803d;letter-spacing:3px;"
-              id="bk-password-display">—</div>
-            <div style="font-size:11px;color:#64748b;margin-top:4px;">
-              Mailed to Sudo Admin: <strong id="bk-mail-target">—</strong>
+            <div class="ds-cu-steps">
+              <span class="ds-cu-step-pill"><i>1</i> Password</span>
+              <span class="ds-cu-step-pill"><i>2</i> Typed phrase</span>
+              <span class="ds-cu-step-pill"><i>3</i> Safety backup</span>
             </div>
           </div>
-        </div>
-        <button class="btn btn-pri" id="bk-create-btn" onclick="createBackup()"><re-icon icon="cloud" size="14"></re-icon> ️ Start Full Backup Now</button>
-      </div>
-      <div class="card">
-        <div class="card-hd">
-          <div class="card-icon blue"><re-icon icon="clipboard-list"></re-icon></div>
-          <div>
-            <div class="card-title">Backup History</div>
-            <div class="card-desc">All backup operations recorded in system logs</div>
-          </div>
-          <button onclick="loadBackupPage()"
-            style="margin-left:auto;padding:6px 14px;background:var(--gLt);border:1px solid var(--gLr);border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;color:var(--gD);font-family:Poppins,sans-serif;">↻
-            Refresh</button>
-        </div>
-        <div id="bk-history-list" style="display:flex;flex-direction:column;gap:8px;">
-          <div style="color:var(--tmu);font-size:13px;text-align:center;padding:20px 0;">Loading backup history…</div>
         </div>
       </div>
     </div>
 
     
-    <div class="pg" id="pg-recycle-bin">
+    <div class="pg" id="pg-drive">
       <div class="page-hd" style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;">
         <div>
-          <div class="page-title"><re-icon icon="trash2"></re-icon> Recycle Bin</div>
-          <div class="page-sub">Recover accidentally deleted records or permanently purge them. Deleted records are retained for 10 days.</div>
+          <div class="page-title"><re-icon icon="cloud"></re-icon> Drive &amp; Storage</div>
+          <div class="page-sub">Manage Google Drive folders, storage quota, uploads, and app folder assignments without leaving Muster</div>
         </div>
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <button class="btn btn-out btn-sm" onclick="loadRecycleBinPage()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
-          <button class="btn btn-pri btn-sm" id="rb-restore-all-btn" onclick="confirmRestoreAll()" style="display:none;"><re-icon icon="check-circle" size="14"></re-icon> Restore All</button>
-          <button class="btn btn-danger btn-sm" id="rb-empty-btn" onclick="confirmEmptyRecycleBin()" style="display:none;"><re-icon icon="trash2" size="14"></re-icon> Empty Recycle Bin</button>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <span id="drv-account-pill" style="font-size:12px;padding:6px 12px;border-radius:999px;background:var(--gLt);border:1px solid var(--gLr);color:var(--gD);font-weight:600;">Checking Drive…</span>
+          <button class="btn btn-out" type="button" onclick="window.driveMgr && window.driveMgr.refreshAll()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
         </div>
       </div>
 
-      
-      <div class="recycle-metrics-grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:12px;margin-bottom:18px;">
-        <div class="metric-card" style="background:#fff;padding:14px 18px;border-radius:12px;border:1.5px solid var(--br);display:flex;align-items:center;gap:12px;">
-          <div style="width:42px;height:42px;border-radius:10px;background:#eff6ff;color:#2563eb;display:flex;align-items:center;justify-content:center;font-size:20px;">
-            <re-icon icon="trash2"></re-icon>
-          </div>
+      <div class="stats-strip" style="margin-bottom:16px;">
+        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="cloud-check"></re-icon></span>
           <div>
-            <div style="font-size:11px;color:var(--tmu);font-weight:600;text-transform:uppercase;letter-spacing:0.5px;">Items In Bin</div>
-            <div style="font-size:20px;font-weight:800;color:var(--td);" id="rb-stat-total">0</div>
+            <div class="stat-chip-val" id="drv-stat-used">—</div>
+            <div class="stat-chip-label">Storage Used</div>
           </div>
         </div>
-        <div class="metric-card" style="background:#fff;padding:14px 18px;border-radius:12px;border:1.5px solid var(--br);display:flex;align-items:center;gap:12px;">
-          <div style="width:42px;height:42px;border-radius:10px;background:#fef2f2;color:#dc2626;display:flex;align-items:center;justify-content:center;font-size:20px;">
-            <re-icon icon="alert-triangle"></re-icon>
-          </div>
+        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="folder"></re-icon></span>
           <div>
-            <div style="font-size:11px;color:var(--tmu);font-weight:600;text-transform:uppercase;letter-spacing:0.5px;">Expiring Soon (&le; 2d)</div>
-            <div style="font-size:20px;font-weight:800;color:#dc2626;" id="rb-stat-expiring">0</div>
+            <div class="stat-chip-val" id="drv-stat-drive">—</div>
+            <div class="stat-chip-label">In Drive</div>
           </div>
         </div>
-        <div class="metric-card" style="background:#fff;padding:14px 18px;border-radius:12px;border:1.5px solid var(--br);display:flex;align-items:center;gap:12px;">
-          <div style="width:42px;height:42px;border-radius:10px;background:#ecfdf5;color:#059669;display:flex;align-items:center;justify-content:center;font-size:20px;">
-            <re-icon icon="shield-check"></re-icon>
-          </div>
+        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="trash2"></re-icon></span>
           <div>
-            <div style="font-size:11px;color:var(--tmu);font-weight:600;text-transform:uppercase;letter-spacing:0.5px;">Retention Window</div>
-            <div style="font-size:16px;font-weight:800;color:#059669;">10 Days TTL</div>
+            <div class="stat-chip-val" id="drv-stat-trash">—</div>
+            <div class="stat-chip-label">In Trash</div>
           </div>
         </div>
-        <div class="metric-card" style="background:#fff;padding:14px 18px;border-radius:12px;border:1.5px solid var(--br);display:flex;align-items:center;gap:12px;">
-          <div style="width:42px;height:42px;border-radius:10px;background:#f5f3ff;color:#7c3aed;display:flex;align-items:center;justify-content:center;font-size:20px;">
-            <re-icon icon="grid"></re-icon>
-          </div>
+        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="check-circle"></re-icon></span>
           <div>
-            <div style="font-size:11px;color:var(--tmu);font-weight:600;text-transform:uppercase;letter-spacing:0.5px;">Protected Types</div>
-            <div style="font-size:14px;font-weight:700;color:#7c3aed;" id="rb-stat-types">All Entities</div>
+            <div class="stat-chip-val" id="drv-stat-free">—</div>
+            <div class="stat-chip-label">Available Free</div>
           </div>
         </div>
       </div>
 
-      
+      <div class="card" style="margin-bottom:16px;padding:14px 18px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;margin-bottom:8px;">
+          <span style="font-weight:600;color:var(--td);">Google Drive Storage Quota</span>
+          <span id="drv-quota-label" style="color:var(--tmu);font-size:12px;">—</span>
+        </div>
+        <div style="background:#f1f5f9;border-radius:999px;height:10px;overflow:hidden;">
+          <div id="drv-quota-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#15803d,#22c55e);border-radius:999px;transition:width .4s ease;"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-hd">
+          <div class="card-icon blue"><re-icon icon="link"></re-icon></div>
+          <div>
+            <div class="card-title">App Folder Assignments (DB Override / .env Fallback)</div>
+            <div class="card-desc">Assign which Google Drive folders Muster uses for Backups, Bulk Imports, Archive Vault, and Evidence — takes effect immediately</div>
+          </div>
+        </div>
+        <div id="drv-assignments-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;">
+          <div style="color:var(--tmu);font-size:13px;padding:12px 0;">Loading folder assignments…</div>
+        </div>
+      </div>
+
       <div class="card">
-        
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
-          <div style="position:relative;flex:1;min-width:240px;max-width:420px;">
-            <input type="text" id="rb-search-input" oninput="onRecycleSearchInput(this.value)" placeholder="Search by name, label, deleted by..."
-              style="width:100%;padding:8px 14px 8px 36px;border-radius:8px;border:1.5px solid var(--br);font-size:12.5px;font-family:Poppins,sans-serif;outline:none;transition:border-color .15s;">
-            <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--tmu);pointer-events:none;">
-              <re-icon icon="search" size="14"></re-icon>
-            </span>
-            <button id="rb-search-clear" onclick="clearRecycleSearch()" style="display:none;position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--tmu);cursor:pointer;font-size:12px;" title="Clear search">&times;</button>
+        <div class="card-hd" style="flex-wrap:wrap;gap:10px;">
+          <div class="card-icon green"><re-icon icon="folder"></re-icon></div>
+          <div>
+            <div class="card-title">Drive Explorer</div>
+            <div class="card-desc">Browse, create, rename, move, upload, download, or trash folders &amp; files</div>
           </div>
-
-          <div style="display:flex;align-items:center;gap:10px;margin-left:auto;">
-            <label style="font-size:12px;font-weight:600;color:var(--tmu);">Sort:</label>
-            <select id="rb-sort-select" onchange="onRecycleSortChange(this.value)" style="padding:6px 12px;border-radius:8px;border:1.5px solid var(--br);font-size:12px;font-family:Poppins,sans-serif;background:#fff;color:var(--td);cursor:pointer;">
-              <option value="newest">Recently Deleted</option>
-              <option value="oldest">Oldest Deleted</option>
-              <option value="expiring">Expiring Soonest</option>
-              <option value="name">Name (A-Z)</option>
-            </select>
+          <div style="margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <button class="btn btn-out" type="button" id="drv-trash-toggle-btn" onclick="window.driveMgr && window.driveMgr.toggleTrashView()">
+              <re-icon icon="trash2" size="14"></re-icon> View Trash
+            </button>
+            <label class="btn btn-out" style="cursor:pointer;margin:0;display:inline-flex;align-items:center;gap:6px;">
+              <re-icon icon="upload" size="14"></re-icon> Upload File
+              <input type="file" id="drv-upload-input" hidden>
+            </label>
+            <button class="btn btn-pri" type="button" onclick="window.driveMgr && window.driveMgr.openCreateFolderModal()">
+              <re-icon icon="plus" size="14"></re-icon> New Folder
+            </button>
           </div>
         </div>
 
-        
-        <div id="rb-category-pills" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #f1f5f9;">
-          <button class="undo-filter-btn act" onclick="filterRecycleCategory('all', this)">All <span class="rb-pill-count" id="rb-cnt-all">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('departments', this)">Departments <span class="rb-pill-count" id="rb-cnt-departments">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('classes', this)">Classes <span class="rb-pill-count" id="rb-cnt-classes">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('subjects', this)">Subjects <span class="rb-pill-count" id="rb-cnt-subjects">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('students', this)">Students <span class="rb-pill-count" id="rb-cnt-students">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('teachers', this)">Teachers <span class="rb-pill-count" id="rb-cnt-teachers">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('users', this)">Users <span class="rb-pill-count" id="rb-cnt-users">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('years', this)">Academic Years <span class="rb-pill-count" id="rb-cnt-years">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('assignments', this)">Assignments <span class="rb-pill-count" id="rb-cnt-assignments">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('exams', this)">Exams <span class="rb-pill-count" id="rb-cnt-exams">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('timetable', this)">Timetable <span class="rb-pill-count" id="rb-cnt-timetable">0</span></button>
-          <button class="undo-filter-btn" onclick="filterRecycleCategory('other', this)">Other <span class="rb-pill-count" id="rb-cnt-other">0</span></button>
-        </div>
-
-        
-        <div id="rb-bulk-bar" style="display:none;align-items:center;justify-content:space-between;padding:10px 14px;background:#f0fdf4;border:1.5px solid #bbf7d0;border-radius:10px;margin-bottom:12px;">
-          <div style="display:flex;align-items:center;gap:10px;">
-            <input type="checkbox" id="rb-select-all-cb" onchange="toggleRecycleSelectAll(this.checked)" style="cursor:pointer;width:16px;height:16px;">
-            <span style="font-size:12.5px;font-weight:600;color:#166534;" id="rb-selected-count">0 items selected</span>
-          </div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <button class="btn btn-pri btn-sm" onclick="bulkRestoreSelected()"><re-icon icon="check-circle" size="14"></re-icon> Restore Selected</button>
-            <button class="btn btn-danger btn-sm" onclick="bulkDeleteSelectedPermanently()"><re-icon icon="trash2" size="14"></re-icon> Delete Selected Permanently</button>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px;padding:10px 12px;background:#f8fafc;border:1px solid var(--br);border-radius:10px;">
+          <div id="drv-breadcrumbs" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12.5px;"></div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="search" id="drv-search-input" placeholder="Search files or folders…" style="padding:6px 10px;border:1px solid var(--br);border-radius:8px;font-size:12.5px;min-width:210px;">
+            <button class="btn btn-out" type="button" id="drv-search-btn" style="padding:6px 12px;font-size:12px;"><re-icon icon="search" size="13"></re-icon> Search</button>
+            <button class="btn btn-out" type="button" id="drv-search-clear-btn" style="padding:6px 10px;font-size:12px;display:none;">Clear</button>
           </div>
         </div>
 
-        
-        <div id="recycle-bin-list" style="display:flex;flex-direction:column;gap:10px;">
-          <div style="color:var(--tmu);font-size:13px;text-align:center;padding:30px 0;">Loading Recycle Bin…</div>
+        <div id="drv-files-list" style="display:flex;flex-direction:column;gap:6px;">
+          <div style="color:var(--tmu);font-size:13px;text-align:center;padding:24px 0;">Loading Drive contents…</div>
         </div>
-        
-        <div id="undo-list" style="display:none;"></div>
+        <div id="drv-load-more-wrap" style="display:none;text-align:center;margin-top:14px;">
+          <button class="btn btn-out" type="button" id="drv-load-more-btn">Load More</button>
+        </div>
       </div>
     </div>
-    
+
     <div class="pg" id="pg-undo" style="display:none;"></div>
 
     
@@ -2012,258 +2414,356 @@
     </div>
 
     
-    <div class="pg" id="pg-broadcasts">
-      <div class="page-hd" style="display:flex;align-items:flex-start;justify-content:space-between;">
+    <div class="pg bc-pg" id="pg-broadcasts">
+      <div class="bc-page-hd">
         <div>
-          <div class="page-title"><re-icon icon="bullhorn"></re-icon> System Broadcasts &amp; Live Announcements</div>
-          <div class="page-sub">Dispatch real-time announcement popups, urgent circulars, and notifications across user
-            portals</div>
-        </div>
-        <div style="display:flex;gap:8px;">
-          <button class="btn btn-danger btn-sm" onclick="clearActiveBroadcast()"><re-icon icon="ban" size="14"></re-icon> Deactivate Banner</button>
-          <button class="btn btn-out btn-sm" onclick="loadBroadcastHistory()"><re-icon icon="refresh" size="14"></re-icon> Refresh History</button>
+          <h1 class="bc-title">Broadcasts</h1>
+          <p class="bc-sub">Put a message on people&#39;s screens. See what&#39;s live, and what already went out.</p>
         </div>
       </div>
 
-      
-      <div id="bc-active-banner" class="muster-bc-banner"
-        style="display:none;border-radius:14px;padding:16px 20px;margin-bottom:20px;">
-        <div style="display:flex;align-items:center;gap:12px;">
-          <span style="font-size:24px;" id="bc-active-icon"><re-icon icon="bullhorn"></re-icon></span>
-          <div>
-            <div style="font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;" id="bc-active-title">Live Broadcast Active</div>
-            <div style="font-size:12px;margin-top:2px;" id="bc-active-text">—</div>
+      <!-- Live On-Air Banner -->
+      <div id="bc-active-banner" class="bc-live-banner" style="display:none;">
+        <div class="bc-live-ico" id="bc-active-icon"><re-icon icon="bullhorn" size="18"></re-icon></div>
+        <div class="bc-live-body">
+          <div class="bc-live-top" id="bc-active-title">
+            <span class="bc-live-pill"><span class="bc-live-dot"></span> On air now</span>
+            <span class="bc-live-type-badge" id="bc-active-badge">ANNOUNCEMENT</span>
+            <span class="bc-live-exp" id="bc-active-exp"></span>
+          </div>
+          <div class="bc-live-msg" id="bc-active-text">—</div>
+          <div class="bc-live-meta" id="bc-active-meta"></div>
+        </div>
+        <button type="button" class="bc-retract-btn" onclick="clearActiveBroadcast()">Retract</button>
+      </div>
+
+      <!-- Main Compose + Preview Grid -->
+      <div class="bc-main-grid">
+        <!-- Left Compose Card -->
+        <div class="bc-card bc-compose-card">
+          <input type="hidden" id="bc-category" value="announcement">
+          <input type="checkbox" id="bc-emergency" style="display:none;">
+
+          <div class="bc-sec">
+            <div class="bc-sec-lbl">WHAT KIND</div>
+            <div class="bc-kind-grid" role="radiogroup" aria-label="Broadcast kind">
+              <button type="button" class="bc-kind-tile selected" data-kind="announcement" aria-pressed="true" onclick="selectBroadcastKind('announcement')">
+                <span class="bc-kind-ic"><re-icon icon="bullhorn" size="16"></re-icon></span>
+                <span class="bc-kind-copy"><strong>Announcement</strong><span>7 days</span></span>
+                <span class="bc-kind-check" aria-hidden="true"><re-icon icon="check" size="12"></re-icon></span>
+              </button>
+              <button type="button" class="bc-kind-tile" data-kind="alert" aria-pressed="false" onclick="selectBroadcastKind('alert')">
+                <span class="bc-kind-ic"><re-icon icon="alert-triangle" size="16"></re-icon></span>
+                <span class="bc-kind-copy"><strong>Alert</strong><span>24 hours</span></span>
+                <span class="bc-kind-check" aria-hidden="true"><re-icon icon="check" size="12"></re-icon></span>
+              </button>
+              <button type="button" class="bc-kind-tile" data-kind="circular" aria-pressed="false" onclick="selectBroadcastKind('circular')">
+                <span class="bc-kind-ic"><re-icon icon="bookmark" size="16"></re-icon></span>
+                <span class="bc-kind-copy"><strong>Circular</strong><span>Kept for good</span></span>
+                <span class="bc-kind-check" aria-hidden="true"><re-icon icon="check" size="12"></re-icon></span>
+              </button>
+              <button type="button" class="bc-kind-tile" data-kind="reminder" aria-pressed="false" onclick="selectBroadcastKind('reminder')">
+                <span class="bc-kind-ic"><re-icon icon="clock" size="16"></re-icon></span>
+                <span class="bc-kind-copy"><strong>Reminder</strong><span>Until the date</span></span>
+                <span class="bc-kind-check" aria-hidden="true"><re-icon icon="check" size="12"></re-icon></span>
+              </button>
+              <button type="button" class="bc-kind-tile" data-kind="update" aria-pressed="false" onclick="selectBroadcastKind('update')">
+                <span class="bc-kind-ic"><re-icon icon="sparkles" size="16"></re-icon></span>
+                <span class="bc-kind-copy"><strong>Update</strong><span>3 days</span></span>
+                <span class="bc-kind-check" aria-hidden="true"><re-icon icon="check" size="12"></re-icon></span>
+              </button>
+              <button type="button" class="bc-kind-tile is-dark" data-kind="emergency" aria-pressed="false" onclick="selectBroadcastKind('emergency')">
+                <span class="bc-kind-ic"><re-icon icon="siren" size="16"></re-icon></span>
+                <span class="bc-kind-copy"><strong>Emergency</strong><span>Until retracted</span></span>
+                <span class="bc-kind-lock" id="bc-emg-lock" title="Principal or Sudo Admin required"><re-icon icon="lock" size="13"></re-icon></span>
+              </button>
+            </div>
+            <div id="bc-ends-at-wrap" class="bc-ends-wrap" style="display:none;">
+              <label class="bc-sec-lbl" for="bc-ends-at" style="margin-bottom:6px;">REMINDER DEADLINE</label>
+              <input type="datetime-local" class="form-input" id="bc-ends-at" onchange="updateBroadcastComposerUI()">
+            </div>
+            <p class="bc-help-txt" id="bc-kind-hint">General notices for the college or a department. Emergency stops every screen until you retract it.</p>
+          </div>
+
+          <div class="bc-sec">
+            <label class="bc-sec-lbl" for="bc-msg">MESSAGE</label>
+            <textarea class="bc-textarea" id="bc-msg" rows="4" placeholder="Write the message you want on people&#39;s screens..." oninput="updateBroadcastComposerUI()"></textarea>
+            <div class="bc-char-row"><span id="bc-char-count">0 characters</span></div>
+          </div>
+
+          <div class="bc-sec">
+            <div class="bc-sec-lbl">WHO GETS IT</div>
+            <div class="bc-role-hidden" style="display:none;">
+              <input type="checkbox" id="bc-role-all" value="all">
+              <input type="checkbox" id="bc-role-teachers" value="teacher" checked>
+              <input type="checkbox" id="bc-role-students" value="student" checked>
+              <input type="checkbox" id="bc-role-hod" value="hod">
+              <input type="checkbox" id="bc-role-principal" value="principal">
+              <input type="checkbox" id="bc-role-admin" value="admin">
+            </div>
+            <div class="bc-role-pills" role="group" aria-label="Target audience">
+              <button type="button" class="bc-role-pill" data-role="all" aria-pressed="false" onclick="toggleBroadcastRolePill('all')">
+                <re-icon icon="globe" size="14"></re-icon> Everyone
+              </button>
+              <button type="button" class="bc-role-pill selected" data-role="teacher" aria-pressed="true" onclick="toggleBroadcastRolePill('teacher')">
+                <span class="bc-rp-chk"><re-icon icon="check" size="13"></re-icon></span> Teachers
+              </button>
+              <button type="button" class="bc-role-pill selected" data-role="student" aria-pressed="true" onclick="toggleBroadcastRolePill('student')">
+                <span class="bc-rp-chk"><re-icon icon="check" size="13"></re-icon></span> Students
+              </button>
+              <button type="button" class="bc-role-pill" data-role="hod" aria-pressed="false" onclick="toggleBroadcastRolePill('hod')">
+                <span class="bc-rp-chk"><re-icon icon="check" size="13"></re-icon></span> HODs
+              </button>
+              <button type="button" class="bc-role-pill" data-role="principal" aria-pressed="false" onclick="toggleBroadcastRolePill('principal')">
+                <span class="bc-rp-chk"><re-icon icon="check" size="13"></re-icon></span> Principal
+              </button>
+              <button type="button" class="bc-role-pill" data-role="admin" aria-pressed="false" onclick="toggleBroadcastRolePill('admin')">
+                <span class="bc-rp-chk"><re-icon icon="check" size="13"></re-icon></span> Admins
+              </button>
+            </div>
+            <p class="bc-help-txt" id="bc-reach-hint">About 0 people will get this. Everyone ignores the roles and reaches every account.</p>
+          </div>
+
+          <div class="bc-sec">
+            <div class="bc-sec-lbl">WHERE IT SHOWS</div>
+            <div class="bc-surface-list">
+              <div class="bc-surface-row">
+                <span class="bc-surface-ic"><re-icon icon="monitor" size="15"></re-icon></span>
+                <div class="bc-surface-info">
+                  <strong>Top of every portal</strong>
+                  <span id="bc-surface-banner-sub">A banner, plus a popup that stays 10 s</span>
+                </div>
+                <label class="bc-sw" aria-label="Show at top of every portal">
+                  <input type="checkbox" id="bc-show-banner" checked onchange="updateBroadcastComposerUI()">
+                  <span class="bc-sw-slider"></span>
+                </label>
+              </div>
+              <div class="bc-surface-row">
+                <span class="bc-surface-ic"><re-icon icon="log-in" size="15"></re-icon></span>
+                <div class="bc-surface-info">
+                  <strong>Sign-in page</strong>
+                  <span>Announcements and circulars show in the broadcast box</span>
+                </div>
+                <span class="bc-surface-tag" id="bc-signin-tag">Set by type</span>
+              </div>
+              <div class="bc-surface-row">
+                <span class="bc-surface-ic"><re-icon icon="mail" size="15"></re-icon></span>
+                <div class="bc-surface-info">
+                  <strong>Notice inbox</strong>
+                  <span>A saved copy people can open later</span>
+                </div>
+                <label class="bc-sw" aria-label="Send copy to Notice inbox">
+                  <input type="checkbox" id="bc-send-inbox" checked onchange="updateBroadcastComposerUI()">
+                  <span class="bc-sw-slider"></span>
+                </label>
+              </div>
+              <div class="bc-surface-row" id="bc-surface-boards-row">
+                <span class="bc-surface-ic"><re-icon icon="tv" size="15"></re-icon></span>
+                <div class="bc-surface-info">
+                  <strong>Smart boards</strong>
+                  <span>Alerts and announcements only</span>
+                </div>
+                <label class="bc-sw" aria-label="Push to smart boards">
+                  <input type="checkbox" id="bc-send-boards" checked onchange="updateBroadcastComposerUI()">
+                  <span class="bc-sw-slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="bc-finetune-wrap">
+            <div class="bc-finetune-bar">
+              <span class="bc-ft-ic"><re-icon icon="sliders" size="15"></re-icon></span>
+              <div class="bc-ft-copy">
+                <strong>Fine-tune</strong>
+                <span id="bc-finetune-summary">Badge: Auto (Normal) · Look: Standard · Popup: 10 seconds</span>
+              </div>
+              <button type="button" class="bc-btn-ghost" id="bc-ft-toggle-btn" onclick="toggleBroadcastFineTune()">Change</button>
+            </div>
+            <div class="bc-finetune-drawer" id="bc-finetune-drawer" style="display:none;">
+              <div class="bc-ft-grid">
+                <div>
+                  <label class="bc-sec-lbl" for="bc-status">STATUS BADGE</label>
+                  <select class="form-input" id="bc-status" onchange="this.dataset.userEdited='1';updateBroadcastComposerUI()">
+                    <option value="">Auto by Type</option>
+                    <option value="imp">IMP (Important)</option>
+                    <option value="normal">Normal</option>
+                    <option value="new">New</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="bc-sec-lbl" for="bc-level">LOOK / URGENCY</label>
+                  <select class="form-input" id="bc-level" onchange="updateBroadcastComposerUI()">
+                    <option value="info">Standard</option>
+                    <option value="warning">Time-Sensitive Warning</option>
+                    <option value="urgent">High Urgency Alert</option>
+                    <option value="success">Positive Update</option>
+                    <option value="message">Inbox Emphasis</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="bc-sec-lbl" for="bc-duration">POPUP DURATION</label>
+                  <select class="form-input" id="bc-duration" onchange="this.dataset.userEdited='1';updateBroadcastComposerUI()">
+                    <option value="5">5 seconds</option>
+                    <option value="10" selected>10 seconds</option>
+                    <option value="15">15 seconds</option>
+                    <option value="30">30 seconds</option>
+                    <option value="60">60 seconds</option>
+                  </select>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
-        <button class="btn btn-sm btn-out" onclick="clearActiveBroadcast()">Clear / Retract</button>
+
+        <!-- Right Preview + Ready to Send Column -->
+        <div class="bc-right-col">
+          <div class="bc-card bc-preview-card">
+            <div class="bc-prev-top">
+              <span class="bc-sec-lbl" style="margin:0;">PREVIEW</span>
+              <span class="bc-prev-live-note">Updates as you type</span>
+            </div>
+
+            <!-- Portal banner preview -->
+            <div class="bc-prev-block" id="bc-prev-block-banner">
+              <div class="bc-prev-block-hd">
+                <span><re-icon icon="monitor" size="13"></re-icon> Portal banner</span>
+                <span class="bc-prev-state" id="bc-prev-banner-state">On</span>
+              </div>
+              <div class="bc-prev-portal">
+                <div class="bc-prev-portal-top"><strong>Muster</strong> <span>Teacher portal</span></div>
+                <div class="bc-prev-portal-banner" id="bc-prev-portal-banner">
+                  <span class="bc-prev-pb-ic"><re-icon icon="bullhorn" size="12"></re-icon></span>
+                  <span class="bc-prev-pb-badge" id="bc-prev-banner-badge">ANNOUNCEMENT</span>
+                  <span class="bc-prev-pb-msg" id="bc-prev-banner-text">Your message will appear at the top of active sessions.</span>
+                  <span class="bc-prev-pb-x">&times;</span>
+                </div>
+                <div class="bc-prev-skel"></div>
+              </div>
+            </div>
+
+            <!-- Sign-in page preview -->
+            <div class="bc-prev-block" id="bc-prev-block-signin">
+              <div class="bc-prev-block-hd">
+                <span><re-icon icon="log-in" size="13"></re-icon> Sign-in page</span>
+                <span class="bc-prev-state" id="bc-prev-signin-state">Set by type</span>
+              </div>
+              <div class="bc-prev-signin">
+                <div class="bc-prev-signin-card">
+                  <div class="bc-prev-si-brand">Muster</div>
+                  <div class="bc-prev-si-box" id="bc-prev-signin-box">
+                    <span class="bc-prev-si-ic"><re-icon icon="bullhorn" size="11"></re-icon></span>
+                    <span id="bc-prev-signin-text">Your message will appear in the login broadcast box.</span>
+                  </div>
+                  <div class="bc-prev-si-inp"></div>
+                  <div class="bc-prev-si-btn"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Smart board preview -->
+            <div class="bc-prev-block" id="bc-prev-block-board">
+              <div class="bc-prev-block-hd">
+                <span><re-icon icon="tv" size="13"></re-icon> Smart board</span>
+                <span class="bc-prev-state" id="bc-prev-board-state">On</span>
+              </div>
+              <div class="bc-prev-board" id="bc-prev-board-box">
+                <div class="bc-prev-bd-top">
+                  <span class="bc-prev-bd-badge" id="bc-prev-board-badge">ANNOUNCEMENT</span>
+                  <span class="bc-prev-bd-time" id="bc-prev-clock">08:12</span>
+                </div>
+                <div class="bc-prev-bd-msg" id="bc-prev-board-text">Your message will appear on connected Smart Boards.</div>
+              </div>
+            </div>
+
+            <!-- Notice inbox preview -->
+            <div class="bc-prev-block" id="bc-prev-block-inbox">
+              <div class="bc-prev-block-hd">
+                <span><re-icon icon="mail" size="13"></re-icon> Notice inbox</span>
+                <span class="bc-prev-state" id="bc-prev-inbox-state">On</span>
+              </div>
+              <div class="bc-prev-inbox">
+                <div class="bc-prev-av" id="bc-prev-av">AD</div>
+                <div class="bc-prev-inb-body">
+                  <div class="bc-prev-inb-msg" id="bc-prev-inbox-text">Your message will be saved in user inboxes.</div>
+                  <div class="bc-prev-inb-meta" id="bc-prev-inbox-meta">Announcement · Admin · just now</div>
+                </div>
+                <span class="bc-prev-inb-dot" aria-hidden="true"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Ready to Send Summary Card -->
+          <div class="bc-card bc-ready-card">
+            <div class="bc-sec-lbl">READY TO SEND</div>
+            <div class="bc-ready-kv">
+              <div class="bc-ready-row">
+                <span>Audience</span>
+                <strong id="bc-ready-audience">Teachers, Students</strong>
+              </div>
+              <div class="bc-ready-row">
+                <span>Stays up</span>
+                <strong id="bc-ready-duration">7 days</strong>
+              </div>
+            </div>
+            <div class="bc-ready-note" id="bc-ready-note">Sending replaces the broadcast on air now. It stays in History.</div>
+            <button type="button" class="bc-send-btn" id="bc-send-btn" onclick="sendBroadcast()">
+              <re-icon icon="send" size="15"></re-icon> <span id="bc-send-btn-lbl">Send broadcast</span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:1.2fr 0.8fr;gap:20px;margin-bottom:24px;">
-
-        
-        <div class="card" style="margin-bottom:0;">
-          <div class="card-hd">
-            <div class="card-icon amber"><re-icon icon="bullhorn"></re-icon></div>
+      <!-- History Card -->
+      <div class="bc-card bc-history-card">
+        <div class="bc-hist-hd">
+          <div class="bc-hist-titlewrap">
+            <div class="bc-hist-ic"><re-icon icon="list" size="16"></re-icon></div>
             <div>
-              <div class="card-title">Compose &amp; Dispatch Broadcast</div>
-              <div class="card-desc">Send immediate popup circulars or push to inbox notifications</div>
+              <h2>History</h2>
+              <p>Everything sent, newest first. Circulars are kept for good.</p>
             </div>
           </div>
-
-          
-          <div class="form-group" style="margin-bottom:16px;">
-            <label class="form-label" style="font-size:12px;font-weight:700;color:var(--td);margin-bottom:8px;">TARGET
-              AUDIENCE</label>
-            <div style="display:flex;gap:14px;flex-wrap:wrap;">
-              <label
-                style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;background:var(--gLt);padding:8px 14px;border-radius:10px;border:1px solid var(--br);">
-                <input type="checkbox" id="bc-role-teachers" value="teacher" checked
-                  style="accent-color:var(--gD);width:16px;height:16px;">
-                <span><re-icon icon="teacher"></re-icon> Teachers / Faculty</span>
-              </label>
-              <label
-                style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;background:var(--gLt);padding:8px 14px;border-radius:10px;border:1px solid var(--br);">
-                <input type="checkbox" id="bc-role-students" value="student" checked
-                  style="accent-color:var(--gD);width:16px;height:16px;">
-                <span><re-icon icon="graduation-cap"></re-icon> Students</span>
-              </label>
-              <label
-                style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;background:var(--gLt);padding:8px 14px;border-radius:10px;border:1px solid var(--br);">
-                <input type="checkbox" id="bc-role-hod" value="hod"
-                  style="accent-color:var(--gD);width:16px;height:16px;">
-                <span>HODs</span>
-              </label>
-              <label
-                style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;background:var(--gLt);padding:8px 14px;border-radius:10px;border:1px solid var(--br);">
-                <input type="checkbox" id="bc-role-principal" value="principal"
-                  style="accent-color:var(--gD);width:16px;height:16px;">
-                <span>Principal</span>
-              </label>
-              <label
-                style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;background:var(--gLt);padding:8px 14px;border-radius:10px;border:1px solid var(--br);">
-                <input type="checkbox" id="bc-role-admin" value="admin"
-                  style="accent-color:var(--gD);width:16px;height:16px;">
-                <span>Admins</span>
-              </label>
-              <label
-                style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;background:#fef2f2;padding:8px 14px;border-radius:10px;border:1px solid #fecaca;">
-                <input type="checkbox" id="bc-role-all" onchange="toggleForceAllRoles(this)"
-                  style="accent-color:#dc2626;width:16px;height:16px;">
-                <span style="color:#991b1b;font-weight:600;"><re-icon icon="globe"></re-icon> All Users (Forced)</span>
-              </label>
-            </div>
-          </div>
-
-          
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px;">
-            <div class="form-group">
-              <label class="form-label" for="bc-category">BROADCAST TYPE</label>
-              <select class="form-input" id="bc-category" onchange="syncControlBroadcastTypeUI()">
-                <option value="announcement" selected>Announcement (Normal · 7d)</option>
-                <option value="alert">Alert (IMP · 24h)</option>
-                <option value="circular">Circular (Normal · Permanent Archive)</option>
-                <option value="reminder">Reminder (IMP · Until Deadline)</option>
-                <option value="update">Update (NEW · 3d)</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="bc-status">STATUS BADGE</label>
-              <select class="form-input" id="bc-status">
-                <option value="">Auto by Type</option>
-                <option value="imp">IMP (Important)</option>
-                <option value="normal">NORMAL</option>
-                <option value="new">NEW</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="bc-duration">POPUP DISPLAY DURATION</label>
-              <select class="form-input" id="bc-duration">
-                <option value="5">5 Seconds</option>
-                <option value="10" selected>10 Seconds (Standard)</option>
-                <option value="15">15 Seconds</option>
-                <option value="30">30 Seconds</option>
-                <option value="60">60 Seconds</option>
-              </select>
-            </div>
-          </div>
-
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;">
-            <div class="form-group">
-              <label class="form-label" for="bc-level">URGENCY / VISUAL LEVEL</label>
-              <select class="form-input" id="bc-level">
-                <option value="info">Standard / Policy</option>
-                <option value="warning">Time-Sensitive Warning</option>
-                <option value="urgent">High Urgency Alert</option>
-                <option value="success">Positive Update</option>
-                <option value="message">Inbox Delivery Emphasis</option>
-              </select>
-            </div>
-            <div class="form-group" id="bc-ends-at-wrap" style="display:none;">
-              <label class="form-label" for="bc-ends-at">REMINDER ENDS AT (OPTIONAL)</label>
-              <input type="datetime-local" class="form-input" id="bc-ends-at">
-            </div>
-          </div>
-
-          <div id="bc-emergency-wrap" style="display:none;background:#fef2f2;border:1px solid #f87171;border-radius:10px;padding:10px 14px;margin-bottom:14px;">
-            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#7f1d1d;font-weight:700;cursor:pointer;">
-              <input type="checkbox" id="bc-emergency" style="accent-color:#dc2626;width:16px;height:16px;">
-              <span><re-icon icon="siren"></re-icon> Emergency Campus Alert (P3 · Principal / Sudo Only · Mandatory Blocking Modal + Sticky Banner + All Boards until manually retracted)</span>
-            </label>
-          </div>
-
-          <div class="form-group" style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:14px;">
-            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--tmu);cursor:pointer;">
-              <input type="checkbox" id="bc-show-banner" checked style="accent-color:var(--gD);width:15px;height:15px;">
-              <span>Portal Top Banner</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--tmu);cursor:pointer;">
-              <input type="checkbox" id="bc-send-inbox" checked style="accent-color:var(--gD);width:15px;height:15px;">
-              <span>Send to User Inbox</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--tmu);cursor:pointer;">
-              <input type="checkbox" id="bc-send-boards" checked style="accent-color:var(--gD);width:15px;height:15px;">
-              <span>Push to Smart Boards (Alert / Emergency / Announcement)</span>
-            </label>
-          </div>
-
-          <div class="form-group" style="margin-bottom:18px;">
-            <label class="form-label">ANNOUNCEMENT MESSAGE <span style="color:#dc2626;">*</span></label>
-            <textarea class="form-input" id="bc-msg" rows="4" style="resize:vertical;"
-              placeholder="Type your broadcast message to be shown across active student and teacher sessions..."></textarea>
-          </div>
-
-          <button class="btn btn-pri" id="bc-send-btn" onclick="sendBroadcast()"
-            style="width:100%;justify-content:center;font-size:13.5px;padding:12px 24px;"><re-icon icon="rocket" size="14"></re-icon> Dispatch Broadcast
-            Now</button>
-        </div>
-
-        
-        <div style="display:flex;flex-direction:column;gap:16px;">
-          <div class="card" style="margin-bottom:0;">
-            <div class="card-hd">
-              <div class="card-icon green"><re-icon icon="grid"></re-icon></div>
-              <div>
-                <div class="card-title">Dispatch Summary</div>
-                <div class="card-desc">Real-time recipient metrics for latest broadcast</div>
-              </div>
-            </div>
-
-            <div style="display:flex;flex-direction:column;gap:10px;">
-              <div
-                style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;">
-                <span style="font-size:12.5px;font-weight:600;color:#15803d;"><re-icon icon="check-circle"></re-icon> Successfully Dispatched</span>
-                <strong style="font-size:18px;color:#15803d;" id="bc-stat-sent">0</strong>
-              </div>
-              <div
-                style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;">
-                <span style="font-size:12.5px;font-weight:600;color:#991b1b;"><re-icon icon="x-circle"></re-icon> Failed Recipients</span>
-                <strong style="font-size:18px;color:#991b1b;" id="bc-stat-failed">0</strong>
-              </div>
-            </div>
-
-            <div id="bc-recipient-list-box" style="margin-top:14px;display:none;">
-              <div style="font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;margin-bottom:6px;">
-                Targeted Recipient IDs</div>
-              <div id="bc-recipient-ids"
-                style="max-height:120px;overflow-y:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#475569;line-height:1.6;word-break:break-all;">
-              </div>
-            </div>
-          </div>
-
-          <div class="card" style="margin-bottom:0;">
-            <div class="card-hd">
-              <div class="card-icon blue"><re-icon icon="info-circle"></re-icon></div>
-              <div>
-                <div class="card-title">Broadcast Guidelines</div>
-                <div class="card-desc">How announcements appear to users</div>
-              </div>
-            </div>
-            <ul style="font-size:12px;color:var(--tmu);line-height:1.6;padding-left:18px;">
-              <li><strong>Info &amp; Warning:</strong> Appear as dynamic slide-down banners on topbars.</li>
-              <li><strong>Urgent:</strong> High-priority flashing banner requiring user acknowledgment.</li>
-              <li><strong>Push Message:</strong> Direct permanent message saved into user notification inboxes.</li>
-            </ul>
+          <div class="bc-hist-search-wrap">
+            <re-icon icon="search" size="14"></re-icon>
+            <input type="search" id="bc-history-search" placeholder="Search messages" oninput="renderBroadcastHistoryTable()">
           </div>
         </div>
 
-      </div>
-
-      
-      <div class="card">
-        <div class="card-hd" style="justify-content:space-between;">
-          <div style="display:flex;align-items:center;gap:12px;">
-            <div class="card-icon gray"><re-icon icon="history"></re-icon></div>
-            <div>
-              <div class="card-title">Broadcast Dispatch History</div>
-              <div class="card-desc">Record of all previous platform announcements</div>
-            </div>
-          </div>
-          <button class="btn btn-out btn-sm" onclick="loadBroadcastHistory()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+        <div class="bc-hist-filters" id="bc-hist-filters" role="tablist" aria-label="Filter history by type">
+          <button type="button" class="bc-hf-chip active" data-cat="all" onclick="filterBroadcastHistory('all')">All <span id="bc-hist-total-pill">0</span></button>
+          <button type="button" class="bc-hf-chip" data-cat="announcement" onclick="filterBroadcastHistory('announcement')">Announcement</button>
+          <button type="button" class="bc-hf-chip" data-cat="alert" onclick="filterBroadcastHistory('alert')">Alert</button>
+          <button type="button" class="bc-hf-chip" data-cat="circular" onclick="filterBroadcastHistory('circular')">Circular</button>
+          <button type="button" class="bc-hf-chip" data-cat="reminder" onclick="filterBroadcastHistory('reminder')">Reminder</button>
+          <button type="button" class="bc-hf-chip" data-cat="update" onclick="filterBroadcastHistory('update')">Update</button>
         </div>
 
-        <div id="bc-history-container" style="overflow-x:auto;">
-          <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+        <div class="bc-hist-table-wrap">
+          <table class="bc-hist-table">
             <thead>
-              <tr style="background:var(--gLt);text-align:left;border-bottom:1px solid var(--br);">
-                <th style="padding:10px 14px;font-weight:600;color:var(--td);">Type</th>
-                <th style="padding:10px 14px;font-weight:600;color:var(--td);">Level</th>
-                <th style="padding:10px 14px;font-weight:600;color:var(--td);">Announcement Message</th>
-                <th style="padding:10px 14px;font-weight:600;color:var(--td);">Audience</th>
-                <th style="padding:10px 14px;font-weight:600;color:var(--td);">Sent / Failed</th>
-                <th style="padding:10px 14px;font-weight:600;color:var(--td);">Author</th>
-                <th style="padding:10px 14px;font-weight:600;color:var(--td);">Time</th>
+              <tr>
+                <th>MESSAGE</th>
+                <th>TYPE</th>
+                <th>AUDIENCE</th>
+                <th>DELIVERED</th>
+                <th>SENT</th>
+                <th>STATUS</th>
               </tr>
             </thead>
             <tbody id="bc-history-tbody">
               <tr>
-                <td colspan="7" style="text-align:center;padding:30px;color:var(--tmu);">Loading broadcast dispatch
-                  history…</td>
+                <td colspan="6" style="text-align:center;padding:30px;color:#5f7264;">Loading broadcast history…</td>
               </tr>
             </tbody>
           </table>
         </div>
-      </div>
 
+        <div class="bc-hist-ft">
+          <span id="bc-history-showing">Showing 0 of 0</span>
+          <button type="button" class="bc-btn-ghost" id="bc-history-more-btn" style="display:none;" onclick="toggleBroadcastHistoryLimit()">View all history</button>
+        </div>
+      </div>
     </div>
 
   </div>
@@ -2566,6 +3066,7 @@
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
   <script src="/js/core/toast.js"></script>
+  <script src="/js/core/btnState.js"></script>
   <script src="/js/core/modal.js"></script>
   <script src="/js/core/popup.js"></script>
   <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
@@ -2576,6 +3077,63 @@
   <script src="/js/shared/broadcast.shared.js"></script>
   <script src="/js/shared/keyLabels.shared.js"></script>
   <script src="/js/pages/pages.routes.js"></script>
+  <div class="modal-overlay no-backdrop-close" id="ds-confirm-modal" style="z-index:10003;">
+    <div class="ds-dialog" role="dialog" aria-modal="true" aria-labelledby="ds-cm-title">
+      <div class="ds-dialog-hd">
+        <span class="ds-ch-ic rd" id="ds-cm-ic" style="width:48px;height:48px;"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span>
+        <div style="flex:1;">
+          <h2 id="ds-cm-title">Clear attendance records</h2>
+          <div id="ds-cm-sub">This can’t be restored from the Recycle Bin.</div>
+        </div>
+      </div>
+
+      <div id="ds-cm-scope-wrap" style="margin-top:20px;"></div>
+      <div id="ds-cm-impact-box" class="ds-impact-box" style="margin-top:14px;">Calculating live database impact…</div>
+      <div id="ds-cm-safety-box" class="ds-safety-box" style="margin-top:12px;">Checking latest verified safety backup…</div>
+
+      <div style="margin-top:14px;">
+        <label class="ds-lb" for="ds-cm-password">Your password</label>
+        <input type="password" class="ds-fld-ctrl" id="ds-cm-password" placeholder="Enter admin password" autocomplete="current-password" style="width:100%;height:44px;margin-top:6px;">
+      </div>
+      <div id="ds-cm-phrase-wrap" style="margin-top:14px;">
+        <label class="ds-lb" for="ds-cm-phrase" id="ds-cm-phrase-lbl">Type CLEAR ATTENDANCE to continue</label>
+        <input type="text" class="ds-fld-ctrl" id="ds-cm-phrase" placeholder="CLEAR ATTENDANCE" autocomplete="off" style="width:100%;height:44px;margin-top:6px;text-transform:uppercase;font-weight:600;">
+      </div>
+      <div id="ds-cm-err" class="ds-cm-err" style="display:none;"></div>
+      <div style="display:flex;gap:10px;margin-top:22px;">
+        <button type="button" class="ds-btn lt" id="ds-cm-cancel">Cancel</button>
+        <button type="button" class="ds-btn dg" id="ds-cm-submit" style="flex:1;height:48px;position:relative;overflow:hidden;">
+          <span class="ds-hold-fill" id="ds-cm-hold-fill"></span>
+          <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" style="position:relative;z-index:1;"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>
+          <span id="ds-cm-submit-lbl" style="position:relative;z-index:1;">Hold to delete</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="ds-restore-key-modal" style="z-index:10004;">
+    <div class="ds-dialog" style="width:460px;" role="dialog" aria-modal="true" aria-labelledby="ds-rk-title">
+      <div class="ds-dialog-hd">
+        <span class="ds-ch-ic am" style="width:44px;height:44px;"><svg width="20" height="20" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M21 2l-9.6 9.6M15.5 7.5l3 3"/></svg></span>
+        <div style="flex:1;">
+          <h2 id="ds-rk-title">Enter backup key</h2>
+          <div>Paste the one-time key from the backup email to run the temporary DB restore test.</div>
+        </div>
+      </div>
+      <div style="margin-top:16px;">
+        <label class="ds-lb" for="ds-rk-input">Backup decryption key</label>
+        <input type="text" class="ds-fld-ctrl ds-mono" id="ds-rk-input" placeholder="e.g. A1B2C3D4E5F6" autocomplete="off" style="width:100%;height:44px;margin-top:6px;">
+      </div>
+      <div id="ds-rk-err" class="ds-cm-err" style="display:none;"></div>
+      <div style="display:flex;gap:10px;margin-top:20px;">
+        <button type="button" class="ds-btn lt" id="ds-rk-cancel">Cancel</button>
+        <button type="button" class="ds-btn pri" id="ds-rk-run" style="flex:1;height:44px;">Run restore test</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/js/pages/control.maintenance.js"></script>
-  <script src="/js/pages/control.page.js?v=3.0.0-sb1"></script>
+  <script src="/js/pages/control.dataSafety.js"></script>
+  <script src="/js/pages/control.page.js?v=3.2.0-ov1"></script>
   <script src="/js/pages/control.archive.js"></script>
+  <script src="/js/pages/control.drive.js"></script>

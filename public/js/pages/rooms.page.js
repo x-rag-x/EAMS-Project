@@ -1303,31 +1303,25 @@ async function saveBlockForm() {
   if (!isNaN(latitude)) payload.latitude = latitude;
   if (!isNaN(longitude)) payload.longitude = longitude;
 
-  const originalHtml = saveBtn ? saveBtn.innerHTML : '<re-icon icon="save" size="14"></re-icon> Save Block';
-  if (saveBtn) {
-    saveBtn.disabled = true;
-    saveBtn.classList.add('btn-loading');
-    saveBtn.innerHTML = '<span class="btn-spinner"></span> Saving...';
-  }
-
   try {
-    if (editId) {
-      await api(`/api/timetable/buildings/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
-      notify('Block updated successfully', 'success');
-    } else {
-      await api('/api/timetable/buildings', { method: 'POST', body: JSON.stringify(payload) });
-      notify('Block created successfully', 'success');
-    }
-    closeModal('modal-block');
-    await loadAllData();
+    await withBtn(saveBtn, {
+      busy: 'Saving Block…',
+      done: 'Saved Block',
+      doneMs: 700,
+      onDone: () => closeModal('modal-block')
+    }, async () => {
+      if (editId) {
+        await api(`/api/timetable/buildings/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        notify('Block updated successfully', 'success');
+      } else {
+        await api('/api/timetable/buildings', { method: 'POST', body: JSON.stringify(payload) });
+        notify('Block created successfully', 'success');
+      }
+      await loadAllData();
+    });
   } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Unable to save the building right now. Give it another try.', 'error');
     customAlert('Failed to save block: ' + err.message, 'Server Error');
-  } finally {
-    if (saveBtn) {
-      saveBtn.disabled = false;
-      saveBtn.classList.remove('btn-loading');
-      saveBtn.innerHTML = originalHtml;
-    }
   }
 }
 
@@ -1411,31 +1405,25 @@ async function saveFloorForm() {
   const block = ALL_BLOCKS.find(b => String(b._id) === String(blockId));
   if (!block) return;
 
-  const originalHtml = saveBtn ? saveBtn.innerHTML : '<re-icon icon="save" size="14"></re-icon> Save Floor';
-  if (saveBtn) {
-    saveBtn.disabled = true;
-    saveBtn.classList.add('btn-loading');
-    saveBtn.innerHTML = '<span class="btn-spinner"></span> Saving...';
-  }
-
   try {
-    const updatedFloors = Math.max(block.floors || 1, floorNum);
-    await api(`/api/timetable/buildings/${blockId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ floors: updatedFloors })
+    await withBtn(saveBtn, {
+      busy: 'Adding Floor…',
+      done: 'Added Floor',
+      doneMs: 700,
+      onDone: () => closeModal('modal-floor')
+    }, async () => {
+      const updatedFloors = Math.max(block.floors || 1, floorNum);
+      await api(`/api/timetable/buildings/${blockId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ floors: updatedFloors })
+      });
+      notify(`Floor added. Block now supports up to ${updatedFloors} floors.`, 'success');
+      await loadAllData();
+      renderFloorsGrid(blockId);
     });
-    notify(`Floor added. Block now supports up to ${updatedFloors} floors.`, 'success');
-    closeModal('modal-floor');
-    await loadAllData();
-    renderFloorsGrid(blockId);
   } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t add the floor. Try again, or reload the page if it keeps happening.', 'error');
     customAlert('Failed to add floor: ' + err.message, 'Server Error');
-  } finally {
-    if (saveBtn) {
-      saveBtn.disabled = false;
-      saveBtn.classList.remove('btn-loading');
-      saveBtn.innerHTML = originalHtml;
-    }
   }
 }
 
@@ -1715,37 +1703,31 @@ async function saveUnitForm() {
   }
 
   const saveBtn = document.getElementById('btn-save-unit');
-  const originalHtml = saveBtn ? saveBtn.innerHTML : '<re-icon icon="save" size="14"></re-icon> Save Facility Unit';
-  if (saveBtn) {
-    saveBtn.disabled = true;
-    saveBtn.classList.add('btn-loading');
-    saveBtn.innerHTML = '<span class="btn-spinner"></span> Saving...';
-  }
 
   try {
-    if (editId) {
-      await api(`/api/timetable/rooms/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
-      notify('Unit updated successfully', 'success');
-    } else {
-      await api('/api/timetable/rooms', { method: 'POST', body: JSON.stringify(payload) });
-      notify('Unit created successfully', 'success');
-    }
-    closeModal('modal-unit');
-    await loadAllData();
-    // Auto-refresh cards view on the exact floor where unit was added/updated
-    if (editId && EXPLORER_STATE.level === 3) {
-      renderUnitDetail(editId);
-    } else {
-      navExplorer(2, payload.buildingId, payload.floor);
-    }
+    await withBtn(saveBtn, {
+      busy: 'Saving Unit…',
+      done: 'Saved Unit',
+      doneMs: 700,
+      onDone: () => closeModal('modal-unit')
+    }, async () => {
+      if (editId) {
+        await api(`/api/timetable/rooms/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        notify('Unit updated successfully', 'success');
+      } else {
+        await api('/api/timetable/rooms', { method: 'POST', body: JSON.stringify(payload) });
+        notify('Unit created successfully', 'success');
+      }
+      await loadAllData();
+      if (editId && EXPLORER_STATE.level === 3) {
+        renderUnitDetail(editId);
+      } else {
+        navExplorer(2, payload.buildingId, payload.floor);
+      }
+    });
   } catch (err) {
+    if (typeof dbToast === 'function') dbToast('We couldn’t save the room just now. Check your connection and try again.', 'error');
     customAlert('Failed to save unit: ' + err.message, 'Server Error');
-  } finally {
-    if (saveBtn) {
-      saveBtn.disabled = false;
-      saveBtn.classList.remove('btn-loading');
-      saveBtn.innerHTML = originalHtml;
-    }
   }
 }
 
@@ -1799,43 +1781,57 @@ async function submitLinkBoard() {
   const boardId = document.getElementById('link-board-select')?.value;
   const reason = document.getElementById('link-board-reason')?.value.trim();
 
+  const btn = document.querySelector('[onclick*="submitLinkBoard"]');
   if (pairingCode) {
-    // 6-digit code pairing flow
     try {
-      const res = await api('/api/timetable/boards/pair', {
-        method: 'POST',
-        body: JSON.stringify({ code: pairingCode, roomId, reason })
+      await withBtn(btn, {
+        busy: 'Linking Board…',
+        done: 'Linked Board',
+        doneMs: 700,
+        onDone: () => closeModal('modal-link-board')
+      }, async () => {
+        const res = await api('/api/timetable/boards/pair', {
+          method: 'POST',
+          body: JSON.stringify({ code: pairingCode, roomId, reason })
+        });
+        notify(res.message || 'Smart Board paired successfully via code', 'success');
+        await loadAllData();
+        if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId === roomId) {
+          renderUnitDetail(roomId);
+        }
+        return res;
       });
-      notify(res.message || 'Smart Board paired successfully via code', 'success');
-      closeModal('modal-link-board');
-      await loadAllData();
-      if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId === roomId) {
-        renderUnitDetail(roomId);
-      }
     } catch (err) {
+      if (typeof dbToast === 'function') dbToast('Connecting the board didn’t work. Check the pairing code and try again.', 'error');
       customAlert('Pairing failed: ' + err.message, 'Pairing Error');
     }
     return;
   }
 
-  // Fallback to manual selection
   if (!boardId) {
     customAlert('Please enter the 6-digit pairing code from the board or select a Smart Board from the list.', 'Validation Error');
     return;
   }
 
   try {
-    await api(`/api/timetable/boards/${boardId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ roomId, reason })
+    await withBtn(btn, {
+      busy: 'Linking Board…',
+      done: 'Linked Board',
+      doneMs: 700,
+      onDone: () => closeModal('modal-link-board')
+    }, async () => {
+      await api(`/api/timetable/boards/${boardId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ roomId, reason })
+      });
+      notify('Smart Board linked successfully', 'success');
+      await loadAllData();
+      if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId === roomId) {
+        renderUnitDetail(roomId);
+      }
     });
-    notify('Smart Board linked successfully', 'success');
-    closeModal('modal-link-board');
-    await loadAllData();
-    if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId === roomId) {
-      renderUnitDetail(roomId);
-    }
   } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Connecting the board didn’t work. Check the pairing code and try again.', 'error');
     customAlert('Failed to link smart board: ' + err.message, 'Server Error');
   }
 }
@@ -1927,59 +1923,52 @@ async function submitRemoveBoard() {
     return;
   }
 
-  const originalHtml = btn ? btn.innerHTML : '';
-  if (btn) {
-    btn.disabled = true;
-    btn.classList.add('btn-loading');
-    btn.innerHTML = `<span class="btn-spinner"></span> ${isDelete ? 'Deleting...' : 'Removing...'}`;
-  }
-
   try {
-    let res;
-    if (isDelete) {
-      res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
-        method: 'DELETE',
-        body: JSON.stringify({ reason })
-      });
-    } else {
-      try {
-        res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}/unlink`, {
-          method: 'POST',
+    await withBtn(btn, {
+      busy: isDelete ? 'Deleting…' : 'Removing…',
+      done: isDelete ? 'Deleted' : 'Removed',
+      doneMs: 700,
+      onDone: () => {
+        closeModal('modal-remove-board');
+        syncRemoveBoardModalState();
+      }
+    }, async () => {
+      let res;
+      if (isDelete) {
+        res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
+          method: 'DELETE',
           body: JSON.stringify({ reason })
         });
-      } catch (unlinkErr) {
-        if (unlinkErr && /API route not found/i.test(unlinkErr.message || '')) {
-          res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
-            method: 'PUT',
-            body: JSON.stringify({ roomId: null, reason })
+      } else {
+        try {
+          res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}/unlink`, {
+            method: 'POST',
+            body: JSON.stringify({ reason })
           });
-        } else {
-          throw unlinkErr;
+        } catch (unlinkErr) {
+          if (unlinkErr && /API route not found/i.test(unlinkErr.message || '')) {
+            res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
+              method: 'PUT',
+              body: JSON.stringify({ roomId: null, reason })
+            });
+          } else {
+            throw unlinkErr;
+          }
         }
       }
-    }
 
-    notify(
-      res.message || (isDelete ? 'Smart Board deleted permanently' : 'Smart Board removed from room'),
-      'success'
-    );
-    closeModal('modal-remove-board');
-    await loadAllData();
-    if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId && (!roomId || String(EXPLORER_STATE.unitId) === String(roomId))) {
-      renderUnitDetail(EXPLORER_STATE.unitId);
-    }
-    if (CURRENT_MAIN_TAB === 'boards') {
-      renderBoardsTable();
-    }
+      await loadAllData();
+      if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId && (!roomId || String(EXPLORER_STATE.unitId) === String(roomId))) {
+        renderUnitDetail(EXPLORER_STATE.unitId);
+      }
+      if (CURRENT_MAIN_TAB === 'boards') {
+        renderBoardsTable();
+      }
+      return res;
+    });
   } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Something went wrong while removing the board. Try again, or reload the page if it keeps happening.', 'error');
     customAlert('Failed to remove smart board: ' + err.message, 'Server Error');
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.classList.remove('btn-loading');
-      btn.innerHTML = originalHtml;
-      syncRemoveBoardModalState();
-    }
   }
 }
 
@@ -2028,18 +2017,26 @@ async function submitPreBookHall() {
     return;
   }
 
+  const btn = document.querySelector('[onclick*="submitPreBookHall"]');
   try {
-    await api(`/api/timetable/rooms/${roomId}/bookings`, {
-      method: 'POST',
-      body: JSON.stringify({ title, organizer, date, startTime, endTime, notes })
+    await withBtn(btn, {
+      busy: 'Confirming Booking…',
+      done: 'Confirmed Booking',
+      doneMs: 700,
+      onDone: () => closeModal('modal-prebook-hall')
+    }, async () => {
+      await api(`/api/timetable/rooms/${roomId}/bookings`, {
+        method: 'POST',
+        body: JSON.stringify({ title, organizer, date, startTime, endTime, notes })
+      });
+      notify('Special hall booked successfully', 'success');
+      await loadAllData();
+      if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId === roomId) {
+        renderUnitDetail(roomId);
+      }
     });
-    notify('Special hall booked successfully', 'success');
-    closeModal('modal-prebook-hall');
-    await loadAllData();
-    if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId === roomId) {
-      renderUnitDetail(roomId);
-    }
   } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Something went wrong while booking the hall. Wait a few seconds and try again.', 'error');
     customAlert(err.message, 'Collision or Reservation Error');
   }
 }
@@ -2371,53 +2368,45 @@ async function submitChangeBoardPassword() {
     return;
   }
 
-  const originalBtnHtml = btn ? btn.innerHTML : '';
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<re-icon icon="refresh" size="14" class="spin"></re-icon> Updating…';
-  }
-
   try {
-    const res = await api(`/api/timetable/boards/${boardId}/password`, {
-      method: 'PATCH',
-      body: JSON.stringify({ password: newPassword })
+    await withBtn(btn, {
+      busy: 'Updating Password…',
+      done: 'Updated Password',
+      doneMs: 700,
+      onDone: () => closeModal('modal-change-board-pwd')
+    }, async () => {
+      const res = await api(`/api/timetable/boards/${boardId}/password`, {
+        method: 'PATCH',
+        body: JSON.stringify({ password: newPassword })
+      });
+
+      notify(res.message || 'Board password updated successfully!', 'success');
+
+      const board = ALL_BOARDS.find(b => String(b._id) === String(boardId));
+      if (board) {
+        board.boardApiKey = newPassword;
+      }
+
+      if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId) {
+        renderUnitDetail(EXPLORER_STATE.unitId);
+      }
+
+      const logsModal = document.getElementById('modal-board-logs');
+      if (logsModal && logsModal.classList.contains('open')) {
+        openBoardLogsModal(boardId);
+      }
+
+      const regApiKeyInp = document.getElementById('register-board-api-key');
+      const regEditIdInp = document.getElementById('register-board-edit-id');
+      if (regApiKeyInp && regEditIdInp && String(regEditIdInp.value) === String(boardId)) {
+        regApiKeyInp.value = newPassword;
+        currentRegisterBoardApiKey = newPassword;
+      }
+      return res;
     });
-
-    notify(res.message || 'Board password updated successfully!', 'success');
-
-    // Update in-memory ALL_BOARDS cache
-    const board = ALL_BOARDS.find(b => String(b._id) === String(boardId));
-    if (board) {
-      board.boardApiKey = newPassword;
-    }
-
-    // Refresh active unit detail card if open
-    if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId) {
-      renderUnitDetail(EXPLORER_STATE.unitId);
-    }
-
-    // Refresh logs modal if open
-    const logsModal = document.getElementById('modal-board-logs');
-    if (logsModal && logsModal.classList.contains('open')) {
-      openBoardLogsModal(boardId);
-    }
-
-    // Update register/edit modal if editing this board
-    const regApiKeyInp = document.getElementById('register-board-api-key');
-    const regEditIdInp = document.getElementById('register-board-edit-id');
-    if (regApiKeyInp && regEditIdInp && String(regEditIdInp.value) === String(boardId)) {
-      regApiKeyInp.value = newPassword;
-      currentRegisterBoardApiKey = newPassword;
-    }
-
-    closeModal('modal-change-board-pwd');
   } catch (err) {
+    if (typeof dbToast === 'function') dbToast('The board password wasn’t changed. Give it another try.', 'error');
     customAlert('Failed to update board password: ' + (err.message || err), 'Error');
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = originalBtnHtml;
-    }
   }
 }
 window.submitChangeBoardPassword = submitChangeBoardPassword;
@@ -2801,36 +2790,30 @@ async function saveRegisterBoard() {
 
   const payload = { boardName, deviceId, buildingId, roomId, firmwareVersion, status: 'Active' };
 
-  const originalHtml = saveBtn ? saveBtn.innerHTML : '<re-icon icon="save" size="14"></re-icon> ' + (isEdit ? 'Save Changes' : 'Register Board');
-  if (saveBtn) {
-    saveBtn.disabled = true;
-    saveBtn.classList.add('btn-loading');
-    saveBtn.innerHTML = '<span class="btn-spinner"></span> ' + (isEdit ? 'Saving...' : 'Registering...');
-  }
-
   try {
-    let board;
-    if (isEdit) {
-      board = await api(`/api/timetable/boards/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
-      notify('Smart Board updated successfully', 'success');
-    } else {
-      board = await api('/api/timetable/boards', { method: 'POST', body: JSON.stringify(payload) });
-      notify('Smart Board registered successfully', 'success');
-      currentRegisterBoardApiKey = board.boardApiKey;
-      document.getElementById('register-board-api-key').value = board.boardApiKey;
-      document.getElementById('register-board-key-section').style.display = 'block';
-      document.getElementById('register-board-key-warning').textContent = 'Copy now — won\'t be shown again';
-      document.getElementById('register-board-actions-section').style.display = 'block';
-      document.getElementById('register-board-device-id-input').readOnly = true;
-    }
+    await withBtn(saveBtn, {
+      busy: isEdit ? 'Saving…' : 'Registering…',
+      done: isEdit ? 'Saved' : 'Registered'
+    }, async () => {
+      let board;
+      if (isEdit) {
+        board = await api(`/api/timetable/boards/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        notify('Smart Board updated successfully', 'success');
+      } else {
+        board = await api('/api/timetable/boards', { method: 'POST', body: JSON.stringify(payload) });
+        notify('Smart Board registered successfully', 'success');
+        currentRegisterBoardApiKey = board.boardApiKey;
+        document.getElementById('register-board-api-key').value = board.boardApiKey;
+        document.getElementById('register-board-key-section').style.display = 'block';
+        document.getElementById('register-board-key-warning').textContent = 'Copy now — won\'t be shown again';
+        document.getElementById('register-board-actions-section').style.display = 'block';
+        document.getElementById('register-board-device-id-input').readOnly = true;
+      }
+      return board;
+    });
   } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Saving the board didn’t work. Please try again in a moment.', 'error');
     customAlert('Failed to save board: ' + err.message, 'Server Error');
-  } finally {
-    if (saveBtn) {
-      saveBtn.disabled = false;
-      saveBtn.classList.remove('btn-loading');
-      saveBtn.innerHTML = originalHtml;
-    }
   }
 }
 
@@ -2876,25 +2859,29 @@ async function testBoardConnection() {
   resultEl.textContent = 'Testing connection…';
   resultEl.style.color = 'var(--info)';
 
+  const btn = document.querySelector('[onclick*="testBoardConnection"]');
   try {
-    const data = await api(`/api/timetable/boards/${editId}/command`, {
-      method: 'POST',
-      body: JSON.stringify({ command: 'ping' })
-    });
+    await withBtn(btn, { busy: 'Testing…', done: 'Tested' }, async () => {
+      const data = await api(`/api/timetable/boards/${editId}/command`, {
+        method: 'POST',
+        body: JSON.stringify({ command: 'ping' })
+      });
 
-    if (data.success) {
-      resultEl.textContent = `✓ Connection test successful! Board responded in ${data.latencyMs || '?'}ms`;
-      resultEl.style.color = 'var(--gD)';
-      notify('Board connection test passed', 'success');
-    } else {
-      resultEl.textContent = `✗ Test failed: ${data.reason || 'Board offline or unreachable'}`;
-      resultEl.style.color = 'var(--red)';
-      notify('Board connection test failed', 'error');
-    }
+      if (data.success) {
+        resultEl.textContent = `✓ Connection test successful! Board responded in ${data.latencyMs || '?'}ms`;
+        resultEl.style.color = 'var(--gD)';
+        notify('Board connection test passed', 'success');
+      } else {
+        resultEl.textContent = `✗ Test failed: ${data.reason || 'Board offline or unreachable'}`;
+        resultEl.style.color = 'var(--red)';
+        notify('Board connection test failed', 'error');
+      }
+      return data;
+    });
   } catch (err) {
     resultEl.textContent = `✗ Test error: ${err.message}`;
     resultEl.style.color = 'var(--red)';
-    notify('Connection test error', 'error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while reaching the board. Give it another try.', 'error');
   }
 }
 

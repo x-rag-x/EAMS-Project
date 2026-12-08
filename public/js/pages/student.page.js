@@ -35,19 +35,9 @@ if (USER) {
 }
 
 function toast(msg, type) {
-
-  var state = type === 'error' ? 'error' : (type === 'warn' ? 'saving' : (type === 'saving' ? 'saving' : 'success'));
-
-  if (typeof dbToast === 'function') {
-
-    dbToast(msg, state);
-
-  } else if (typeof showToast === 'function') {
-
+  if (typeof showToast === 'function') {
     showToast(msg, type);
-
   }
-
 }
 
 // ══ API HELPER ════════════════════════════════════════════════════════
@@ -242,31 +232,28 @@ function doChangePw() {
 
   if(newPw.toUpperCase().includes('STUDENT')) {errEl.textContent = 'Password must not contain STUDENT'; errEl.style.display = 'block'; return; }
 
-  api('/api/auth/change-password', { method:'POST', body:JSON.stringify({ currentPassword:oldPw, newPassword:newPw }) }, true)
-
-  .then(function(d) {
-
-    if (d.error) { errEl.textContent = d.error; errEl.style.display = 'block'; return; }
-
-    sessionStorage.removeItem('eams_mustChangePw');
-
-    closeModal('m-chpw');
-
-    toast('Password updated successfully!');
-
-    document.getElementById('chpw-old').value = '';
-
-    document.getElementById('chpw-new').value = '';
-
-    document.getElementById('chpw-confirm').value = '';
-
-    var banner = document.querySelector('.must-change-banner');
-
-    if (banner) banner.style.display = 'none';
-
-  })
-
-  .catch(function(e) { errEl.textContent = e.message; errEl.style.display = 'block'; });
+  var chpwBtn = document.querySelector('[data-action="change-password"]');
+  withBtn(chpwBtn, {
+    busy: 'Updating Password…',
+    done: 'Updated Password',
+    doneMs: 700,
+    onDone: function() { closeModal('m-chpw'); }
+  }, function() {
+    return api('/api/auth/change-password', { method:'POST', body:JSON.stringify({ currentPassword:oldPw, newPassword:newPw }) }, true)
+      .then(function(d) {
+        if (d.error) throw new Error(d.error);
+        sessionStorage.removeItem('eams_mustChangePw');
+        document.getElementById('chpw-old').value = '';
+        document.getElementById('chpw-new').value = '';
+        document.getElementById('chpw-confirm').value = '';
+        var banner = document.querySelector('.must-change-banner');
+        if (banner) banner.style.display = 'none';
+        return d;
+      });
+  }).catch(function(e) {
+    errEl.textContent = e.message; errEl.style.display = 'block';
+    if (typeof dbToast === 'function') dbToast('Your password wasn’t updated. Check your current password and try again.', 'error');
+  });
 
 }
 
@@ -1794,69 +1781,31 @@ function submitDeviceReplacementRequest() {
   var note = document.getElementById('input-replacement-note') ? document.getElementById('input-replacement-note').value.trim() : '';
 
   var btn = document.getElementById('btn-submit-replacement');
-
-  if (btn) btn.disabled = true;
-
-  fetch('/api/devices/replacement-requests', {
-
-    method: 'POST',
-
-    headers: {
-
-      'Content-Type': 'application/json',
-
-      'Authorization': 'Bearer ' + (TOKEN || ''),
-
-      'Accept': 'application/json'
-
-    },
-
-    body: JSON.stringify({ reason: reason, note: note })
-
-  })
-
-    .then(function(r) { return r.json(); })
-
-    .then(function(data) {
-
-      if (btn) btn.disabled = false;
-
-      if (data.error) {
-
-        throw new Error(data.error);
-
-      }
-
-      if (typeof showToast === 'function') {
-
-        showToast(data.message || 'Replacement request submitted to your Class Advisor.', 'success');
-
-      } else if (typeof showPopup === 'function') {
-
-        showPopup(data.message || 'Replacement request submitted to your Class Advisor.', 'Device Replacement', 'success');
-
-      }
-
-      if (typeof closeModal === 'function') closeModal('modal-replacement-request');
-
+  withBtn(btn, {
+    busy: 'Submitting Request…',
+    done: 'Submitted Request',
+    doneMs: 700,
+    onDone: function() { if (typeof closeModal === 'function') closeModal('modal-replacement-request'); }
+  }, function() {
+    return fetch('/api/devices/replacement-requests', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + (TOKEN || ''),
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({ reason: reason, note: note })
     })
-
-    .catch(function(err) {
-
-      if (btn) btn.disabled = false;
-
-      if (typeof showToast === 'function') {
-
-        showToast(err.message || 'Failed to submit replacement request', 'error');
-
-      } else if (typeof showPopup === 'function') {
-
-        showPopup(err.message || 'Failed to submit replacement request', 'Request Error', 'error');
-
-      }
-
-    });
-
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (data.error) {
+          throw new Error(data.error);
+        }
+        return data;
+      });
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('Something went wrong while sending your request. Try again, or reload the page if it keeps happening.', 'error');
+  });
 }
 
 window.openReplacementModal = openReplacementModal;
@@ -2847,68 +2796,28 @@ async function handleLeaveSubmit(e) {
 
   };
 
-  if (submitBtn) {
-
-    submitBtn.disabled = true;
-
-    submitBtn.innerHTML = '<span><re-icon icon="hourglass"></re-icon> Submitting…</span>';
-
-  }
-
   try {
+    await withBtn(submitBtn, { busy: 'Submitting…', done: 'Submitted' }, async function() {
+      var res = await api('/api/student-leave', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      if (res && res.error) throw new Error(res.error);
 
-    var res = await api('/api/student-leave', {
-
-      method: 'POST',
-
-      body: JSON.stringify(payload)
-
+      if (document.getElementById('input-leave-reason')) document.getElementById('input-leave-reason').value = '';
+      if (document.getElementById('input-cert-link')) document.getElementById('input-cert-link').value = '';
+      if (document.getElementById('input-cert-to-follow')) {
+        document.getElementById('input-cert-to-follow').checked = false;
+        toggleCertToFollow(false);
+      }
+      document.querySelectorAll('input[name="leave-period"]:checked').forEach(function(cb) { cb.checked = false; });
+      setLeaveCoverage('full_day');
+      loadLeaveData();
+      fetchStudentNotifs();
+      return res;
     });
-
-    if (res && res.error) {
-
-      toast(res.error, 'error');
-
-      return;
-
-    }
-
-    toast('<re-icon icon="confetti"></re-icon> ' + (res.message || 'Leave request sent to Class Advisor!'), 'success');
-
-    if (document.getElementById('input-leave-reason')) document.getElementById('input-leave-reason').value = '';
-
-    if (document.getElementById('input-cert-link')) document.getElementById('input-cert-link').value = '';
-
-    if (document.getElementById('input-cert-to-follow')) {
-
-      document.getElementById('input-cert-to-follow').checked = false;
-
-      toggleCertToFollow(false);
-
-    }
-
-    document.querySelectorAll('input[name="leave-period"]:checked').forEach(function(cb) { cb.checked = false; });
-
-    setLeaveCoverage('full_day');
-
-    loadLeaveData();
-
-    fetchStudentNotifs();
-
   } catch (err) {
-
-    toast(err.message || 'Failed to submit request', 'error');
-
-  } finally {
-
-    if (submitBtn) {
-
-      submitBtn.disabled = false;
-
-      submitBtn.innerHTML = origHtml || '<span><re-icon icon="rocket"></re-icon> Submit Leave Request</span>';
-
-    }
-
+    if (typeof dbToast === 'function') dbToast('Submitting your leave request didn’t work. Check your connection and try again.', 'error');
   }
 
 }
@@ -3557,74 +3466,31 @@ async function handleODSubmit(e) {
 
   };
 
-  if (submitBtn) {
-
-    submitBtn.disabled = true;
-
-    submitBtn.innerHTML = '<span><re-icon icon="hourglass"></re-icon> Submitting…</span>';
-
-  }
-
   try {
+    await withBtn(submitBtn, { busy: 'Submitting…', done: 'Submitted' }, async function() {
+      var res = await api('/api/od', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      if (res && res.error) throw new Error(res.error);
 
-    var res = await api('/api/od', {
-
-      method: 'POST',
-
-      body: JSON.stringify(payload)
-
+      if (document.getElementById('input-od-event-title')) {
+        document.getElementById('input-od-event-title').value = '';
+        document.getElementById('input-od-event-title').readOnly = false;
+      }
+      if (document.getElementById('input-od-host-college')) document.getElementById('input-od-host-college').value = '';
+      if (document.getElementById('input-od-host-city')) document.getElementById('input-od-host-city').value = '';
+      if (document.getElementById('input-od-evidence-link')) document.getElementById('input-od-evidence-link').value = '';
+      if (document.getElementById('input-od-reason')) document.getElementById('input-od-reason').value = '';
+      if (document.getElementById('input-od-event-select')) document.getElementById('input-od-event-select').value = '';
+      document.querySelectorAll('input[name="od-period"]:checked').forEach(function(cb) { cb.checked = false; });
+      setODCoverage('full_day');
+      loadODData();
+      fetchStudentNotifs();
+      return res;
     });
-
-    if (res && res.error) {
-
-      toast(res.error, 'error');
-
-      return;
-
-    }
-
-    toast('<re-icon icon="confetti"></re-icon> ' + (res.message || 'OD request submitted to Faculty Mentor!'), 'success');
-
-    if (document.getElementById('input-od-event-title')) {
-
-      document.getElementById('input-od-event-title').value = '';
-
-      document.getElementById('input-od-event-title').readOnly = false;
-
-    }
-
-    if (document.getElementById('input-od-host-college')) document.getElementById('input-od-host-college').value = '';
-
-    if (document.getElementById('input-od-host-city')) document.getElementById('input-od-host-city').value = '';
-
-    if (document.getElementById('input-od-evidence-link')) document.getElementById('input-od-evidence-link').value = '';
-
-    if (document.getElementById('input-od-reason')) document.getElementById('input-od-reason').value = '';
-
-    if (document.getElementById('input-od-event-select')) document.getElementById('input-od-event-select').value = '';
-
-    document.querySelectorAll('input[name="od-period"]:checked').forEach(function(cb) { cb.checked = false; });
-
-    setODCoverage('full_day');
-
-    loadODData();
-
-    fetchStudentNotifs();
-
   } catch (err) {
-
-    toast(err.message || 'Failed to submit OD application', 'error');
-
-  } finally {
-
-    if (submitBtn) {
-
-      submitBtn.disabled = false;
-
-      submitBtn.innerHTML = origHtml || '<span><re-icon icon="rocket"></re-icon> Submit OD Application</span>';
-
-    }
-
+    if (typeof dbToast === 'function') dbToast('Your OD request wasn’t submitted. Please try again.', 'error');
   }
 
 }
@@ -4221,72 +4087,37 @@ async function submitODOutcome() {
     return;
   }
 
-  if (btn) {
-
-    btn.disabled = true;
-
-    btn.innerHTML = '<span><re-icon icon="hourglass"></re-icon> Submitting…</span>';
-
-  }
-
   try {
-
-    var res = await api('/api/od/' + _currentOutcomeReqId + '/outcome', {
-
-      method: 'POST',
-
-      body: JSON.stringify({
-
-        primaryOutcome: summary,
-
-        webViewLink: evidence,
-
-        fileName: _outcomeSelectedFile ? _outcomeSelectedFile.name : 'Outcome Evidence'
-
-      })
-
+    await withBtn(btn, {
+      busy: 'Submitting Outcome & Evidence…',
+      done: 'Submitted Outcome & Evidence',
+      doneMs: 700,
+      onDone: function() {
+        if (typeof closeModal === 'function') {
+          closeModal('modal-od-outcome');
+        } else {
+          var m = document.getElementById('modal-od-outcome');
+          if (m) m.classList.remove('act');
+        }
+      }
+    }, async function() {
+      var res = await api('/api/od/' + _currentOutcomeReqId + '/outcome', {
+        method: 'POST',
+        body: JSON.stringify({
+          primaryOutcome: summary,
+          webViewLink: evidence,
+          fileName: _outcomeSelectedFile ? _outcomeSelectedFile.name : 'Outcome Evidence'
+        })
+      });
+      if (res && res.error) {
+        throw new Error(res.error);
+      }
+      loadODData();
+      return res;
     });
-
-    if (res && res.error) {
-
-      toast(res.error, 'error');
-
-      return;
-
-    }
-
-    toast('Outcome and certificate submitted successfully!', 'success');
-
-    if (typeof closeModal === 'function') {
-
-      closeModal('modal-od-outcome');
-
-    } else {
-
-      var m = document.getElementById('modal-od-outcome');
-
-      if (m) m.classList.remove('act');
-
-    }
-
-    loadODData();
-
   } catch (err) {
-
-    toast(err.message || 'Failed to submit outcome', 'error');
-
-  } finally {
-
-    if (btn) {
-
-      btn.disabled = false;
-
-      btn.innerHTML = origHtml;
-
-    }
-
+    if (typeof dbToast === 'function') dbToast('Something went wrong while submitting your outcome. Check the file and try again.', 'error');
   }
-
 }
 
 window.submitODOutcome = submitODOutcome;
@@ -4907,9 +4738,9 @@ window.submitLiveSession = function() {
 
   var code = document.getElementById('live-passcode').value;
 
-  if (!code || code.length < 4) { dbToast('Enter 4-digit passcode', 'warn'); return; }
+  if (!code || code.length < 4) { showToast('Enter 4-digit passcode', 'warn'); return; }
 
-  dbToast('Submitting passcode…', 'saving');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitLivePasscode"]');
 
   var studentTrackId = (typeof STUDENT !== 'undefined' && STUDENT && (STUDENT.trackId || STUDENT._id)) || '';
 
@@ -4921,59 +4752,62 @@ window.submitLiveSession = function() {
 
   function doSend(pos, proof) {
 
-    var payload = {
+    return withBtn(btn, {
+      busy: 'Submitting Passcode…',
+      done: 'Attendance Marked'
+    }, function() {
+      var payload = {
 
-      sessionId: activeLiveSessionId,
+        sessionId: activeLiveSessionId,
 
-      passcode: code,
+        passcode: code,
 
-      deviceId: devId
+        deviceId: devId
 
-    };
+      };
 
-    if (proof) payload.deviceProof = proof;
+      if (proof) payload.deviceProof = proof;
 
-    if (pos) {
+      if (pos) {
 
-      payload.latitude = pos.latitude;
+        payload.latitude = pos.latitude;
 
-      payload.longitude = pos.longitude;
+        payload.longitude = pos.longitude;
 
-      payload.accuracy = pos.accuracy;
-
-    }
-
-    fetch('/api/live-session/mark', {
-
-      method: 'POST',
-
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + sessionStorage.getItem('eams_token') },
-
-      body: JSON.stringify(payload)
-
-    })
-
-    .then(function(res){ return res.json(); })
-
-    .then(function(d) {
-
-      if (d.error) { dbToast(d.error, 'error'); return; }
-
-      if (d.status === 'pending' || d.requiresTeacherVerification) {
-
-        dbToast('Attendance pending teacher verification', 'warn', d.message || 'Under review');
-
-      } else {
-
-        dbToast('Attendance Self-Marked!', 'success', 'Passcode verified');
+        payload.accuracy = pos.accuracy;
 
       }
 
-      pollLiveSessionActive();
+      return fetch('/api/live-session/mark', {
 
-    })
+        method: 'POST',
 
-    .catch(function(e){ dbToast('Error submitting passcode', 'error'); });
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + sessionStorage.getItem('eams_token') },
+
+        body: JSON.stringify(payload)
+
+      })
+
+      .then(function(res){ return res.json(); })
+
+      .then(function(d) {
+
+        if (d.error) { throw new Error(d.error); }
+
+        if (d.status === 'pending' || d.requiresTeacherVerification) {
+
+          showToast('Attendance pending teacher verification', 'warn');
+
+        }
+
+        pollLiveSessionActive();
+
+        return d;
+
+      });
+    }).catch(function(e){
+      showToast(e && e.message ? e.message : 'Error submitting passcode', 'error');
+    });
 
   }
 

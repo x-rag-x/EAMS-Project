@@ -497,6 +497,10 @@
     "O": "<circle cx=\"12\" cy=\"12\" r=\"1.5\" fill=\"currentColor\"/><circle cx=\"19\" cy=\"12\" r=\"1.5\" fill=\"currentColor\"/><circle cx=\"5\" cy=\"12\" r=\"1.5\" fill=\"currentColor\"/>",
     "F": "<circle cx=\"12\" cy=\"12\" r=\"2\" fill=\"currentColor\"/><circle cx=\"19\" cy=\"12\" r=\"2\" fill=\"currentColor\"/><circle cx=\"5\" cy=\"12\" r=\"2\" fill=\"currentColor\"/>"
   },
+  "more-vertical": {
+    "O": "<circle cx=\"12\" cy=\"5\" r=\"1.5\" fill=\"currentColor\"/><circle cx=\"12\" cy=\"12\" r=\"1.5\" fill=\"currentColor\"/><circle cx=\"12\" cy=\"19\" r=\"1.5\" fill=\"currentColor\"/>",
+    "F": "<circle cx=\"12\" cy=\"5\" r=\"2\" fill=\"currentColor\"/><circle cx=\"12\" cy=\"12\" r=\"2\" fill=\"currentColor\"/><circle cx=\"12\" cy=\"19\" r=\"2\" fill=\"currentColor\"/>"
+  },
   "columns": {
     "O": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" stroke=\"currentColor\" stroke-width=\"1.5\" fill=\"none\"/><path d=\"M12 3v18\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/>",
     "F": "<path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5zm8 0H5v14h6V5zm2 0v14h6V5h-6z\" fill=\"currentColor\"/>"
@@ -600,6 +604,7 @@
     'log-out': 'arrow-door-in',
     'upload-cloud': 'upload',
     'dots-horizontal': 'more-horizontal',
+    'dots-vertical': 'more-vertical',
     'ellipsis': 'more-horizontal',
     'more': 'more-horizontal',
     'columns-2': 'columns',

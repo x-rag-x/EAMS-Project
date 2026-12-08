@@ -322,8 +322,7 @@ var _memStore = {};
     });
 
     downloadCSV(rows, 'Class_Register_' + (classFilter || 'All_Classes'));
-    if (typeof dbToast === 'function') dbToast('<re-icon icon="download"></re-icon> Forensic Class Register exported!', 'success');
-    else showToast('Register CSV exported!', 'success');
+    // CSV downloaded — no success toast per Toast Plan
   }
   window.exportClassRegisterCSV = exportClassRegisterCSV;
 
@@ -385,7 +384,7 @@ var _memStore = {};
   }
 
   function showToast(msg, state, details) {
-    if (typeof dbToast === 'function') {
+    if (typeof showToast === 'function') {
       // 'info' used to map to 'saving' (spinner that never auto-closes) and
       // 'danger'/'warning' fell through to green 'success'.
       var s = (state === 'error' || state === 'danger') ? 'error'
@@ -393,7 +392,7 @@ var _memStore = {};
             : state === 'info' ? 'info'
             : state === 'saving' ? 'saving'
             : 'success';
-      dbToast(msg, s, details);
+      if (typeof showToast === 'function') showToast(msg, type);
     }
   }
 
@@ -3199,7 +3198,7 @@ var _memStore = {};
       }
     })
     .catch(function() {
-      if (typeof dbToast === 'function') dbToast('Error loading leave details', 'error');
+      if (typeof showToast === 'function') showToast('Error loading leave details', 'error');
     });
   }
   window.openLeaveReviewModal = openLeaveReviewModal;
@@ -3209,29 +3208,30 @@ var _memStore = {};
     var remarks = document.getElementById('lr-remarks').value;
     var tok = getToken();
 
-    if (typeof dbToast === 'function') dbToast('Submitting ' + action + '…', 'saving');
-    api('/api/leave/review/' + encodeURIComponent(_currentReviewLeaveId), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body: JSON.stringify({ action: action, remarks: remarks })
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(res) {
-      if (res.error) {
-        if (typeof dbToast === 'function') dbToast(res.error, 'error');
-        return;
-      }
-      closeModal('m-leave-review');
-      if (typeof dbToast === 'function') {
-        dbToast('<re-icon icon="confetti"></re-icon> Leave request ' + action + ' successfully!', 'success');
-      }
-      syncTeacherNotifications();
-      if (document.getElementById('pg-leaves') && document.getElementById('pg-leaves').classList.contains('act')) {
-        loadTeacherLeaveHistory();
-      }
-    })
-    .catch(function() {
-      if (typeof dbToast === 'function') dbToast('Failed to update leave request', 'error');
+    var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitLeaveAction"]');
+    withBtn(btn, {
+      busy: 'Submitting ' + action + '…',
+      done: action + 'd'
+    }, function() {
+      return api('/api/leave/review/' + encodeURIComponent(_currentReviewLeaveId), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+        body: JSON.stringify({ action: action, remarks: remarks })
+      })
+      .then(function(r) { return r.json(); })
+      .then(function(res) {
+        if (res.error) {
+          throw new Error(res.error);
+        }
+        closeModal('m-leave-review');
+        syncTeacherNotifications();
+        if (document.getElementById('pg-leaves') && document.getElementById('pg-leaves').classList.contains('act')) {
+          loadTeacherLeaveHistory();
+        }
+        return res;
+      });
+    }).catch(function() {
+      if (typeof dbToast === 'function') dbToast('Saving your leave decision didn’t work. Please try again in a moment.', 'error');
     });
   }
   window.submitLeaveAction = submitLeaveAction;
@@ -3252,7 +3252,7 @@ var _memStore = {};
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (d.error) {
-        if (typeof dbToast === 'function') dbToast(d.error, 'error');
+        if (typeof showToast === 'function') showToast(d.error, 'error');
         return;
       }
       _teacherLeaveData = {
@@ -3296,7 +3296,7 @@ var _memStore = {};
     })
     .catch(function(err) {
       if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:32px;color:#ef4444;">Failed to load leave history.</td></tr>';
-      if (typeof dbToast === 'function') dbToast('Error loading leave history', 'error');
+      if (typeof showToast === 'function') showToast('Error loading leave history', 'error');
     });
   }
   window.loadTeacherLeaveHistory = loadTeacherLeaveHistory;
@@ -3442,60 +3442,50 @@ var _memStore = {};
     var reason = (reasonInput ? reasonInput.value : '').trim();
 
     if (!regNo || !fromDate || !toDate || !reason) {
-      if (typeof dbToast === 'function') dbToast('Please fill all required fields', 'warn');
+      if (typeof showToast === 'function') showToast('Please fill all required fields', 'warn');
       return;
     }
 
     if (fromDate > toDate) {
-      if (typeof dbToast === 'function') dbToast('From date cannot be after to date', 'warn');
+      if (typeof showToast === 'function') showToast('From date cannot be after to date', 'warn');
       return;
     }
 
     var btn = document.getElementById('btn-submit-afl');
-    var origHtml = btn ? btn.innerHTML : '';
-    if (btn) {
-      btn.disabled = true;
-      btn.innerHTML = '<re-icon icon="hourglass" size="14"></re-icon> Filing Leave…';
-    }
-
     var tok = getToken();
-    api('/api/student-leave/advisor/file-for-student', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + tok
-      },
-      body: JSON.stringify({
-        studentTrackId: regNo,
-        category: category,
-        coverage: coverage,
-        fromDate: fromDate,
-        toDate: toDate,
-        reason: reason
+
+    withBtn(btn, {
+      busy: 'Filing Leave…',
+      done: 'Filed & Approved'
+    }, function() {
+      return api('/api/student-leave/advisor/file-for-student', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + tok
+        },
+        body: JSON.stringify({
+          studentTrackId: regNo,
+          category: category,
+          coverage: coverage,
+          fromDate: fromDate,
+          toDate: toDate,
+          reason: reason
+        })
       })
-    })
-    .then(function(res) { return res.json(); })
-    .then(function(d) {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = origHtml;
-      }
-      if (d.error) {
-        if (typeof dbToast === 'function') dbToast(d.error, 'error');
-        return;
-      }
-      if (typeof dbToast === 'function') dbToast(d.message || 'Leave filed and approved successfully', 'success');
-      closeModal('m-advisor-file-leave');
-      if (typeof loadTeacherLeaveHistory === 'function') {
-        loadTeacherLeaveHistory();
-      }
-    })
-    .catch(function(err) {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = origHtml;
-      }
-      if (typeof dbToast === 'function') dbToast(err.message || 'Failed to file leave', 'error');
+      .then(function(res) { return res.json(); })
+      .then(function(d) {
+        if (d.error) {
+          throw new Error(d.error);
+        }
+        closeModal('m-advisor-file-leave');
+        if (typeof loadTeacherLeaveHistory === 'function') {
+          loadTeacherLeaveHistory();
+        }
+        return d;
+      });
+    }).catch(function() {
+      if (typeof dbToast === 'function') dbToast('We couldn’t file the leave just now. Check your connection and try again.', 'error');
     });
   }
   window.submitAdvisorFileLeave = submitAdvisorFileLeave;
@@ -5923,16 +5913,14 @@ var _memStore = {};
     var period    = inputs.period;
 
     if (!classId || !subjectId || !date) {
-      if (typeof dbToast === 'function') dbToast('Select class, subject and date first', 'error');
-      else showToast('Select class, subject and date', 'warn');
+      showToast('Select class, subject and date first', 'warn');
       return;
     }
 
     var pol = window._portalPolicy || {};
     if (pol.canMark === false) {
       var errMark = 'Cannot load attendance: Attendance marking is currently locked by administrator policy.';
-      if (typeof dbToast === 'function') dbToast(errMark, 'error');
-      else showToast(errMark, 'error');
+      showToast(errMark, 'error');
       return;
     }
 
@@ -5942,8 +5930,7 @@ var _memStore = {};
       minD.setDate(minD.getDate() - maxBack);
       if (date < formatDateISO(minD)) {
         var errBack = 'Cannot load attendance: Date exceeds maximum backdate allowance of ' + maxBack + ' day(s).';
-        if (typeof dbToast === 'function') dbToast(errBack, 'error');
-        else showToast(errBack, 'error');
+        showToast(errBack, 'error');
         return;
       }
     }
@@ -5961,17 +5948,12 @@ var _memStore = {};
       });
       if (!match) {
         var blockMsg = 'Timetable Match Policy (Block): You are not assigned to teach this class and period in today\'s schedule.';
-        if (typeof dbToast === 'function') dbToast(blockMsg, 'error');
-        else showToast(blockMsg, 'error');
+        showToast(blockMsg, 'error');
         return;
       }
     }
 
-    if (typeof dbToast === 'function') {
-      dbToast('Fetching students & attendance from database…', 'saving');
-    } else {
-      showToast("Loading…", 'saving');
-    }
+    showToast("Loading students & attendance…", 'info');
 
     if (typeof isForceTimetableSlots === 'function' && isForceTimetableSlots()) {
       var pNum = parseInt(period, 10) || 1;
@@ -5984,8 +5966,7 @@ var _memStore = {};
       });
       if (!match) {
         var strictMsg = 'Strict Mode: Attendance can only be loaded for scheduled timetable slots or approved substitutions.';
-        if (typeof dbToast === 'function') dbToast(strictMsg, 'error');
-        else showToast(strictMsg, 'error');
+        showToast(strictMsg, 'error');
         return;
       }
     }
@@ -6006,8 +5987,7 @@ var _memStore = {};
 
     var tok = getToken();
     if (!tok) {
-      if (typeof dbToast === 'function') dbToast('Not authenticated', 'error');
-      else showToast('Not authenticated', 'warn');
+      showToast('Not authenticated', 'warn');
       return;
     }
 
@@ -6067,8 +6047,8 @@ var _memStore = {};
       var resolvedSchedule = results[3] ? (results[3].data || results[3]) : null;
 
       if (resolvedSchedule && resolvedSchedule.isHoliday) {
-        if (typeof dbToast === 'function') {
-          dbToast('Institutional Holiday: ' + (resolvedSchedule.holidayReason || 'Holiday'), 'warn');
+        if (typeof showToast === 'function') {
+          showToast('Institutional Holiday: ' + (resolvedSchedule.holidayReason || 'Holiday'), 'warn');
         }
       }
 
@@ -6081,8 +6061,8 @@ var _memStore = {};
           return Number(period) >= Number(sp) && Number(period) < Number(sp) + span;
         });
         if (activeSlot && activeSlot.isCancelled) {
-          if (typeof dbToast === 'function') {
-            dbToast('Period ' + period + ' is marked Cancelled: ' + (activeSlot.cancelReason || activeSlot.note || 'Cancelled'), 'warn');
+          if (typeof showToast === 'function') {
+            showToast('Period ' + period + ' is marked Cancelled: ' + (activeSlot.cancelReason || activeSlot.note || 'Cancelled'), 'warn');
           }
         }
       }
@@ -6111,8 +6091,8 @@ var _memStore = {};
             } catch (e) {}
           }
         }
-        if (typeof dbToast === 'function') {
-          dbToast('<re-icon icon="users"></re-icon> Combined Session: Loaded students from all combined sections', 'info');
+        if (typeof showToast === 'function') {
+          showToast('<re-icon icon="users"></re-icon> Combined Session: Loaded students from all combined sections', 'info');
         }
       }
 
@@ -6130,7 +6110,7 @@ var _memStore = {};
       var periodNum = Number(period) || 1;
 
       if (!classStudents.length) {
-        if (typeof dbToast === 'function') dbToast('No students found in this class', 'error');
+        if (typeof showToast === 'function') showToast('No students found in this class', 'error');
         else showToast('No students found in this class', 'warn');
         return;
       }
@@ -6309,8 +6289,8 @@ var _memStore = {};
       }
       renderAttendanceSheet();
 
-      if (typeof dbToast === 'function') {
-        dbToast(
+      if (typeof showToast === 'function') {
+        showToast(
           'Loaded ' + classStudents.length + ' students from DB',
           'success',
           isSavedInDb ? 'Official record found in DB (' + sessionRecords.length + ' records)' : 'Fresh roster • Not yet saved to DB'
@@ -6320,7 +6300,7 @@ var _memStore = {};
       }
     }).catch(function(err) {
       console.error('Error in loadAttendanceSheet:', err);
-      if (typeof dbToast === 'function') dbToast('Error loading attendance from DB', 'error');
+      if (typeof showToast === 'function') showToast('Error loading attendance from DB', 'error');
       else showToast('Error loading attendance sheet', 'warn');
     });
   }
@@ -6555,7 +6535,7 @@ var _memStore = {};
     var date = inputs.date || (document.getElementById('attdate') ? document.getElementById('attdate').value : '');
     var period = inputs.period || (document.getElementById('attperiod') ? document.getElementById('attperiod').value : '1');
     if (!classId || !subjectId || !date) {
-      if (typeof dbToast === 'function') dbToast('Select class, subject and date first', 'warn');
+      if (typeof showToast === 'function') showToast('Select class, subject and date first', 'warn');
       else showToast('Select class, subject and date first', 'warn');
       return;
     }
@@ -6573,7 +6553,7 @@ var _memStore = {};
         var blockMsg = (pol.timetableMatch === 'block')
           ? 'Timetable Match Policy (Block): Attendance can only be marked for scheduled timetable slots.'
           : 'Strict Mode: Attendance can only be marked for scheduled timetable slots or approved substitutions.';
-        if (typeof dbToast === 'function') dbToast(blockMsg, 'error');
+        if (typeof showToast === 'function') showToast(blockMsg, 'error');
         else showToast(blockMsg, 'error');
         return;
       }
@@ -6637,40 +6617,41 @@ var _memStore = {};
     var period = inputs.period || (document.getElementById('attperiod') ? document.getElementById('attperiod').value : '1');
 
     if (!classId || !subjectId || !date) {
-      if (typeof dbToast === 'function') dbToast('Select class, subject and date first', 'warn');
+      if (typeof showToast === 'function') showToast('Select class, subject and date first', 'warn');
       else showToast('Select class, subject and date', 'warn');
       return;
     }
 
-    if (typeof dbToast === 'function') dbToast('Starting Quick Pass session…', 'saving');
+    var btn = event && event.target ? event.target : document.querySelector('[onclick*="startQuickPassSession"]');
+    withBtn(btn, {
+      busy: 'Starting Quick Pass…',
+      done: 'Quick Pass Active'
+    }, function() {
+      return api('/api/quick-pass/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
+        body: JSON.stringify({ classId: classId, subjectId: subjectId, date: date, periodNumber: period, periodNumbers: inputs.periodNumbers || [Number(period) || 1] })
+      })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (data.error) {
+          throw new Error(data.error);
+        }
+        activeQuickPassSessionId = data.sessionId;
+        activeQuickPassTrackId = data.sessionTrackId;
+        quickPassCurrentRotation = data.currentRotation || 1;
+        quickPassRotationCount = data.rotationCount || 2;
+        quickPassRotationTimeSec = data.rotationTimeSec || 60;
+        quickPassExpiresAtMs = data.expiresAt ? new Date(data.expiresAt).getTime() : (Date.now() + quickPassRotationTimeSec * 1000);
+        quickPassRecords = [];
 
-    api('/api/quick-pass/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
-      body: JSON.stringify({ classId: classId, subjectId: subjectId, date: date, periodNumber: period, periodNumbers: inputs.periodNumbers || [Number(period) || 1] })
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (data.error) {
-        if (typeof dbToast === 'function') dbToast(data.error, 'error');
-        else showToast(data.error, 'warn');
-        return;
-      }
-      activeQuickPassSessionId = data.sessionId;
-      activeQuickPassTrackId = data.sessionTrackId;
-      quickPassCurrentRotation = data.currentRotation || 1;
-      quickPassRotationCount = data.rotationCount || 2;
-      quickPassRotationTimeSec = data.rotationTimeSec || 60;
-      quickPassExpiresAtMs = data.expiresAt ? new Date(data.expiresAt).getTime() : (Date.now() + quickPassRotationTimeSec * 1000);
-      quickPassRecords = [];
-
-      showQuickPassModal(data.currentCode);
-      startQuickPassTimers();
-      if (typeof dbToast === 'function') dbToast('Quick Pass session active!', 'success');
-    })
-    .catch(function(err) {
+        showQuickPassModal(data.currentCode);
+        startQuickPassTimers();
+        return data;
+      });
+    }).catch(function(err) {
       console.error(err);
-      if (typeof dbToast === 'function') dbToast('Error starting Quick Pass session', 'error');
+      if (typeof dbToast === 'function') dbToast('Starting Quick Pass didn’t work. Wait a few seconds and try again.', 'error');
     });
   }
   window.startQuickPassSession = startQuickPassSession;
@@ -6777,7 +6758,7 @@ var _memStore = {};
         if (tEl) tEl.textContent = 'Ended';
         var pb = document.getElementById('qp-progress-bar');
         if (pb) pb.style.width = '0%';
-        if (typeof dbToast === 'function') dbToast('Quick Pass session finished (' + quickPassRecords.length + ' marked)', 'info');
+        if (typeof showToast === 'function') showToast('Quick Pass session finished (' + quickPassRecords.length + ' marked)', 'info');
       }
     })
     .catch(function(err) { console.warn('QP Poll error:', err); });
@@ -6811,7 +6792,7 @@ var _memStore = {};
     var raw = el ? el.getAttribute('data-raw-code') : '';
     if (!raw) return;
     navigator.clipboard.writeText(raw).then(function() {
-      if (typeof dbToast === 'function') dbToast('Code copied to clipboard: ' + raw, 'success');
+      if (typeof showToast === 'function') showToast('Code copied to clipboard: ' + raw, 'success');
       else showToast('Code copied!', 'success');
     }).catch(function() {
       showToast('Could not copy code', 'warn');
@@ -6848,8 +6829,8 @@ var _memStore = {};
       }
 
       var presentCount = attendanceStudents.filter(function(s) { return s.status === 'present'; }).length;
-      if (typeof dbToast === 'function') {
-        dbToast(
+      if (typeof showToast === 'function') {
+        showToast(
           'Quick Pass attendance loaded',
           'success',
           presentCount + ' present, ' + (attendanceStudents.length - presentCount) + ' absent'
@@ -6873,7 +6854,7 @@ var _memStore = {};
     })
     .then(function(r) { return r.json(); })
     .then(function(d) {
-      if (typeof dbToast === 'function') dbToast('Quick Pass saved as draft in database', 'success');
+      if (typeof showToast === 'function') showToast('Quick Pass saved as draft in database', 'success');
       applyQuickPassToAttendance(true);
       closeQuickPassModal();
     })
@@ -6900,7 +6881,7 @@ var _memStore = {};
 
     applyQuickPassToAttendance(false);
     closeQuickPassModal();
-    if (typeof dbToast === 'function') dbToast('Quick Pass session ended & attendance applied', 'info');
+    if (typeof showToast === 'function') showToast('Quick Pass session ended & attendance applied', 'info');
   }
   window.endQuickPassSession = endQuickPassSession;
 
@@ -6928,7 +6909,7 @@ var _memStore = {};
     const period    = inputs.period || (document.getElementById('attperiod') ? document.getElementById('attperiod').value : '1');
 
     if (!classId || !subjectId || !date) {
-      if (typeof dbToast === 'function') dbToast('Select class, subject and date', 'warn');
+      if (typeof showToast === 'function') showToast('Select class, subject and date', 'warn');
       else showToast('Select class, subject and date', 'warn');
       return;
     }
@@ -6950,46 +6931,47 @@ var _memStore = {};
       loadAttendanceSheet();
     }
 
-    if (typeof dbToast === 'function') dbToast('Starting live QR attendance session…', 'saving');
+    var btn = event && event.target ? event.target : document.querySelector('[onclick*="startLiveSession"]');
+    withBtn(btn, {
+      busy: 'Starting Live QR…',
+      done: 'Live QR Active'
+    }, function() {
+      return api('/api/live-session/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
+        body: JSON.stringify({ classId: classId, subjectId: subjectId, date: date, periodNumber: period, periodNumbers: inputs.periodNumbers || [Number(period) || 1], attendanceMode: 'qr' })
+      })
+      .then(function(res){ return res.json(); })
+      .then(function(data) {
+        if (data.error) {
+          throw new Error(data.error);
+        }
+        activeLiveSessionId = data._id;
+        activeLiveSessionTrackId = data.trackId;
+        activeLiveSessionMode = 'qr';
 
-    api('/api/live-session/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
-      body: JSON.stringify({ classId: classId, subjectId: subjectId, date: date, periodNumber: period, periodNumbers: inputs.periodNumbers || [Number(period) || 1], attendanceMode: 'qr' })
-    })
-    .then(function(res){ return res.json(); })
-    .then(function(data) {
-      if (data.error) {
-        if (typeof dbToast === 'function') dbToast(data.error, 'error');
-        else showToast(data.error, 'warn');
-        return;
-      }
-      activeLiveSessionId = data._id;
-      activeLiveSessionTrackId = data.trackId;
-      activeLiveSessionMode = 'qr';
+        var ctrlEl = document.getElementById('live-session-controls');
+        if (ctrlEl) {
+          ctrlEl.style.display = 'inline-flex';
+          ctrlEl.innerHTML =
+            '<button class="btn-pri" onclick="showQrModal()" style="background:#4f46e5;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="camera"></re-icon> View QR</button>' +
+            '<button class="btn-pri" onclick="openQrReviewModal()" style="background:#0f172a;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="clipboard-list"></re-icon> Review</button>' +
+            '<button class="btn-pri" onclick="endLiveSession()" style="background:#dc2626;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="pause"></re-icon> End</button>';
+        }
 
-      var ctrlEl = document.getElementById('live-session-controls');
-      if (ctrlEl) {
-        ctrlEl.style.display = 'inline-flex';
-        ctrlEl.innerHTML =
-          '<button class="btn-pri" onclick="showQrModal()" style="background:#4f46e5;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="camera"></re-icon> View QR</button>' +
-          '<button class="btn-pri" onclick="openQrReviewModal()" style="background:#0f172a;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="clipboard-list"></re-icon> Review</button>' +
-          '<button class="btn-pri" onclick="endLiveSession()" style="background:#dc2626;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="pause"></re-icon> End</button>';
-      }
-
-      showQrModal();
-      qrCurrentToken = null;
-      qrExpiresAtMs = 0; // Wait timer until QR actually loads
-      pollQrLiveSession();
-      if (liveSessionPollTimer) clearInterval(liveSessionPollTimer);
-      if (qrRotationTicker) clearInterval(qrRotationTicker);
-      liveSessionPollTimer = setInterval(pollQrLiveSession, 3000); // stats sync
-      qrRotationTicker = setInterval(updateQrTicker, 200); // smooth timer & instant refresh
-      dbToast('Live Rotating QR session started!', 'success', 'QR refreshes every ' + (data.qrIntervalSec || 60) + 's');
-    })
-    .catch(function(e){
+        showQrModal();
+        qrCurrentToken = null;
+        qrExpiresAtMs = 0;
+        pollQrLiveSession();
+        if (liveSessionPollTimer) clearInterval(liveSessionPollTimer);
+        if (qrRotationTicker) clearInterval(qrRotationTicker);
+        liveSessionPollTimer = setInterval(pollQrLiveSession, 3000);
+        qrRotationTicker = setInterval(updateQrTicker, 200);
+        return data;
+      });
+    }).catch(function(e){
       console.error('[startLiveSession error]:', e);
-      dbToast('Error starting live session', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to start the live QR session right now. Please try again.', 'error');
     });
   }
   window.startLiveSession = startLiveSession;
@@ -7031,7 +7013,7 @@ var _memStore = {};
           const idx = attendanceStudents.findIndex(function(st) { return String(st.regNo) === String(s.regNo) || String(st._id) === String(s.studentId); });
           if (idx !== -1 && attendanceStudents[idx].status !== 'present') {
             setAttendanceStatus(idx, 'present');
-            dbToast(s.regNo + ' self-marked present', 'success');
+            showToast(s.regNo + ' self-marked present', 'success');
           }
         });
       }
@@ -7127,7 +7109,7 @@ var _memStore = {};
           updateQrTicker();
 
           // Notify ready with dbToast
-          dbToast('QR code ready for scanning', 'success', 'Token: ' + (data.qrTrackId || '—') + ' (' + qrIntervalSec + 's)');
+          showToast('QR code ready for scanning', 'success', 'Token: ' + (data.qrTrackId || '—') + ' (' + qrIntervalSec + 's)');
         });
       }
 
@@ -7169,9 +7151,9 @@ var _memStore = {};
     if (devLink && devLink.href && devLink.href !== '#') {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(devLink.href).then(function() {
-          dbToast('QR Attendance URL copied!', 'success');
+          showToast('QR Attendance URL copied!', 'success');
         }).catch(function() {
-          dbToast('Failed to copy URL', 'error');
+          showToast('Failed to copy URL', 'error');
         });
       } else {
         var tempInput = document.createElement('input');
@@ -7180,7 +7162,7 @@ var _memStore = {};
         tempInput.select();
         document.execCommand('copy');
         document.body.removeChild(tempInput);
-        dbToast('QR Attendance URL copied!', 'success');
+        showToast('QR Attendance URL copied!', 'success');
       }
     }
   }
@@ -7331,9 +7313,9 @@ var _memStore = {};
       });
       var data = await res.json();
       if (!res.ok || !data.ok) {
-        dbToast(data.message || data.error || 'Verification action failed', 'error');
+        if (typeof dbToast === 'function') dbToast('We couldn’t update the student’s attendance just now. Please try again.', 'error');
       } else {
-        dbToast(data.message || 'Verification updated', result === 'present' ? 'success' : 'warn');
+        showToast(data.message || 'Verification updated', result === 'present' ? 'success' : 'warn');
         if (result === 'present') {
           setAttendanceStatus(idx, 'present');
         } else {
@@ -7351,7 +7333,7 @@ var _memStore = {};
         });
       }
     } catch (e) {
-      dbToast('Error updating student verification: ' + e.message, 'error');
+      if (typeof dbToast === 'function') dbToast('Updating the student’s attendance didn’t work. Please try again in a moment.', 'error');
     }
   }
   window.verifyStudentAttendance = verifyStudentAttendance;
@@ -7421,14 +7403,14 @@ var _memStore = {};
           methodInd.innerHTML = '<re-icon icon="camera"></re-icon> Scan Live (Draft Saved)';
           methodInd.style.display = 'inline-block';
         }
-        dbToast('QR attendance saved as draft and applied to roster', 'success');
+        showToast('QR attendance saved as draft and applied to roster', 'success');
       });
     })
     .catch(function(err) {
       console.error('Error saving QR draft:', err);
       applyQrParticipationToRoster(function() {
         hideQrModal();
-        dbToast('QR participation applied to roster', 'info');
+        showToast('QR participation applied to roster', 'info');
       });
     });
   }
@@ -7450,7 +7432,6 @@ var _memStore = {};
     hideQrModal();
     renderAttendanceSheet();
     updSum();
-    dbToast('Saving attendance from QR participation…', 'saving');
     submitAttendance();
   }
   window.applyAndSaveQrAttendance = applyAndSaveQrAttendance;
@@ -7496,8 +7477,8 @@ var _memStore = {};
       activeLiveSessionTrackId = null;
     }
 
-    if (!autoEnded) { dbToast('Live QR session ended manually.', 'info'); }
-    else { dbToast('Live QR session expired.', 'warn'); }
+    if (!autoEnded) { showToast('Live QR session ended manually.', 'info'); }
+    else { showToast('Live QR session expired.', 'warn'); }
   }
   window.endLiveSession = endLiveSession;
 
@@ -7523,7 +7504,7 @@ var _memStore = {};
 
     if (!tok) { showToast('Not authenticated', 'warn'); return; }
     if (!classId || !subjectId || !date) {
-      if (typeof dbToast === 'function') dbToast('Select class, subject and date first', 'warn');
+      if (typeof showToast === 'function') showToast('Select class, subject and date first', 'warn');
       else showToast('Select class, subject and date first', 'warn');
       return;
     }
@@ -7538,103 +7519,62 @@ var _memStore = {};
     var notesVal = (document.getElementById('att-notes') ? document.getElementById('att-notes').value : '').trim();
     var requireRemark = !!(window._pubSettings && window._pubSettings.attendance && window._pubSettings.attendance.requirePeriodRemark);
     if (requireRemark && !topicVal) {
-      if (typeof dbToast === 'function') dbToast('Topic Covered is required by institutional policy', 'warn');
+      if (typeof showToast === 'function') showToast('Topic Covered is required by institutional policy', 'warn');
       else showToast('Topic Covered is required by policy', 'warn');
       return;
     }
 
-    var saveBtn = document.getElementById('btn-save-attendance');
-    var originalBtnHtml = saveBtn ? saveBtn.innerHTML : '';
-    if (saveBtn) {
-      saveBtn.disabled = true;
-      saveBtn.classList.add('btn-loading');
-      saveBtn.innerHTML = '<span class="btn-spinner" style="margin-right:6px;"></span> Saving…';
-    }
+    var saveBtn = document.getElementById('btn-save-attendance') || document.getElementById('btn-save-attendance-sticky');
+    withBtn(saveBtn, {
+      busy: 'Saving…',
+      done: 'Saved'
+    }, function() {
+      // Single batch POST — server stores everything in ClassAttendance + StudentAttendance
+      var payload = {
+        sessionId:          window._activeSessionId || (inputs && inputs.sessionId) || undefined,
+        classId:            classId,
+        subjectId:          subjectId,
+        date:               date,
+        periodNumber:       periodNumber,
+        periodNumbers:      (inputs.periodNumbers && inputs.periodNumbers.length) ? inputs.periodNumbers : [periodNumber],
+        topic:              topicVal,
+        notes:              notesVal,
+        quickPassSessionId: activeQuickPassSessionId || undefined,
+        scanLiveSessionId:  activeLiveSessionId || undefined,
+        repShareSessionId:  activeRepShareSessionId || undefined,
+        records: attendanceStudents.map(function(student) {
+          return {
+            studentId:     String(student._id),
+            studentTrackId: student.trackId || String(student._id),
+            status:        student.status   // 'present' or 'absent' — server normalises to P/AB
+          };
+        })
+      };
 
-    function restoreSaveBtn(isSuccess) {
-      if (!saveBtn) return;
-      if (isSuccess) {
-        saveBtn.innerHTML = '<re-icon icon="check" size="16"></re-icon> Saved!';
-        setTimeout(function() {
-          if (saveBtn) {
-            saveBtn.disabled = false;
-            saveBtn.classList.remove('btn-loading');
-            saveBtn.innerHTML = originalBtnHtml || '<re-icon icon="save" size="16"></re-icon> Save Attendance';
-          }
-        }, 1500);
-      } else {
-        saveBtn.disabled = false;
-        saveBtn.classList.remove('btn-loading');
-        saveBtn.innerHTML = originalBtnHtml || '<re-icon icon="save" size="16"></re-icon> Save Attendance';
-      }
-    }
-
-    if (typeof dbToast === 'function') {
-      dbToast('Saving attendance to database…', 'saving');
-    } else {
-      showToast('Saving attendance…');
-    }
-
-    // Single batch POST — server stores everything in ClassAttendance + StudentAttendance
-    var payload = {
-      sessionId:          window._activeSessionId || (inputs && inputs.sessionId) || undefined,
-      classId:            classId,
-      subjectId:          subjectId,
-      date:               date,
-      periodNumber:       periodNumber,
-      periodNumbers:      (inputs.periodNumbers && inputs.periodNumbers.length) ? inputs.periodNumbers : [periodNumber],
-      topic:              topicVal,
-      notes:              notesVal,
-      quickPassSessionId: activeQuickPassSessionId || undefined,
-      scanLiveSessionId:  activeLiveSessionId || undefined,
-      repShareSessionId:  activeRepShareSessionId || undefined,
-      records: attendanceStudents.map(function(student) {
-        return {
-          studentId:     String(student._id),
-          studentTrackId: student.trackId || String(student._id),
-          status:        student.status   // 'present' or 'absent' — server normalises to P/AB
-        };
+      return api('/api/attendance', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+        body:    JSON.stringify(payload)
       })
-    };
-
-    api('/api/attendance', {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body:    JSON.stringify(payload)
-    })
-    .then(function(r) {
-      if (!r.ok) {
-        return r.json().then(function(errJson) {
-          return Promise.reject(errJson);
-        }).catch(function() {
-          return Promise.reject({ error: 'Server error saving attendance' });
-        });
-      }
-      return r.json();
-    })
-    .then(function() {
-      return syncMyAttendance();
-    }).then(function() {
-      updateAttendanceSavedStatusCard(true, attendanceStudents.length);
-      updateAttendanceUrlParams();
-      var clsName = (assignment && assignment.className) ? assignment.className : '';
-      if (!clsName && typeof DB !== 'undefined' && DB.get) {
-        var cObj = (DB.get('classes') || []).find(function(c) { return String(c._id || c.classTrackId || c.id) === String(classId); });
-        if (cObj) clsName = cObj.className || cObj.name || '';
-      }
-      if (!clsName) clsName = 'Class';
-      if (typeof dbToast === 'function') {
-        dbToast('Attendance saved to MongoDB!', 'success', clsName + ' • ' + attendanceStudents.length + ' records');
-      } else {
-        showToast('Attendance saved!', 'success');
-      }
-      renderAttendanceSheet();
-      restoreSaveBtn(true);
-    }).catch(function(err) {
-      restoreSaveBtn(false);
-      var msg = (err && err.error) ? ('<re-icon icon="x-circle"></re-icon> ' + err.error) : 'Error saving attendance — please retry';
-      if (typeof dbToast === 'function') dbToast(msg, 'error');
-      else showToast(msg, 'warn');
+      .then(function(r) {
+        if (!r.ok) {
+          return r.json().then(function(errJson) {
+            return Promise.reject(errJson);
+          }).catch(function() {
+            return Promise.reject({ error: 'Server error saving attendance' });
+          });
+        }
+        return r.json();
+      })
+      .then(function() {
+        return syncMyAttendance();
+      }).then(function() {
+        updateAttendanceSavedStatusCard(true, attendanceStudents.length);
+        updateAttendanceUrlParams();
+        renderAttendanceSheet();
+      });
+    }).catch(function() {
+      if (typeof dbToast === 'function') dbToast('The attendance wasn’t saved. Check your connection and try again.', 'error');
     });
   }
   var submitAtt = submitAttendance;
@@ -7719,8 +7659,7 @@ var _memStore = {};
       if (cells.length) rows.push(cells);
     });
     downloadCSV(rows, 'Attendance_Record');
-    if (typeof dbToast === 'function') dbToast('<re-icon icon="download"></re-icon> Attendance CSV downloaded!', 'success');
-    else showToast('<re-icon icon="download"></re-icon> Downloaded!', 'success');
+    // CSV downloaded — no success toast per Toast Plan
   }
   var exportAttCSV = exportAttendanceCSV;
   window.exportAttendanceCSV = exportAttendanceCSV;
@@ -7794,8 +7733,7 @@ var _memStore = {};
       if (cells.length) rows.push(cells);
     });
     downloadCSV(rows, 'Defaulters_List');
-    if (typeof dbToast === 'function') dbToast('<re-icon icon="download"></re-icon> Defaulters CSV downloaded!', 'success');
-    else showToast('<re-icon icon="download"></re-icon> Downloaded!', 'success');
+    // CSV downloaded — no success toast per Toast Plan
   }
   var exportDefCSV = exportDefaultersCSV;
   window.exportDefaultersCSV = exportDefaultersCSV;
@@ -7916,8 +7854,7 @@ var _memStore = {};
       if (cells.length) rows.push(cells);
     });
     downloadCSV(rows, 'Student_List');
-    if (typeof dbToast === 'function') dbToast('<re-icon icon="download"></re-icon> Student List CSV downloaded!', 'success');
-    else showToast('<re-icon icon="download"></re-icon> Downloaded!', 'success');
+    // CSV downloaded — no success toast per Toast Plan
   }
   var exportStuCSV = exportStudentCSV;
   window.exportStudentCSV = exportStudentCSV;
@@ -9181,7 +9118,7 @@ function forwardToRepModal() {
   var subjectId = inputs.subjectId || (document.getElementById('attsub') ? document.getElementById('attsub').value : '');
   var date = inputs.date || (document.getElementById('attdate') ? document.getElementById('attdate').value : '');
   if (!classId || !subjectId || !date) {
-    if (typeof dbToast === 'function') dbToast('Select class, subject and date first', 'warn');
+    if (typeof showToast === 'function') showToast('Select class, subject and date first', 'warn');
     else showToast('Select class, subject and date first', 'warn');
     return;
   }
@@ -9253,58 +9190,53 @@ function delegateAttendanceToRep(repId, repName) {
   var periodNumber = Number(inputs.period) || (document.getElementById('attperiod') ? Number(document.getElementById('attperiod').value) || 1 : 1);
   var topicVal = (document.getElementById('att-topic') ? document.getElementById('att-topic').value : '').trim();
 
-  if (typeof dbToast === 'function') dbToast('Delegating attendance to ' + repName + '…', 'saving');
-  else showToast('Delegating attendance…');
-
-  api('/api/rep-share/request', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + getToken()
-    },
-    body: JSON.stringify({
-      classId: classId,
-      subjectId: subjectId,
-      date: date,
-      periodNumber: periodNumber,
-      periodNumbers: inputs.periodNumbers || [periodNumber],
-      repStudentId: repId,
-      topic: topicVal,
-      actualClassCount: attendanceStudents ? attendanceStudents.length : 0
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="delegateAttendanceToRep"]');
+  withBtn(btn, {
+    busy: 'Delegating to ' + repName + '…',
+    done: 'Delegated'
+  }, function() {
+    return api('/api/rep-share/request', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + getToken()
+      },
+      body: JSON.stringify({
+        classId: classId,
+        subjectId: subjectId,
+        date: date,
+        periodNumber: periodNumber,
+        periodNumbers: inputs.periodNumbers || [periodNumber],
+        repStudentId: repId,
+        topic: topicVal,
+        actualClassCount: attendanceStudents ? attendanceStudents.length : 0
+      })
     })
-  })
-  .then(function(r) { return r.json(); })
-  .then(function(data) {
-    if (data.error) {
-      if (typeof dbToast === 'function') dbToast(data.error, 'error');
-      else showToast(data.error, 'error');
-      return;
-    }
-    closeRepShareModal();
-    activeRepShareSessionId = data.session._id || data.session.sessionTrackId;
-    if (typeof dbToast === 'function') {
-      dbToast('Attendance Delegated!', 'success', 'Class Rep ' + repName + ' notified. Waiting for submission…');
-    } else {
-      showToast('Attendance delegated to ' + repName, 'success');
-    }
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (data.error) {
+        throw new Error(data.error);
+      }
+      closeRepShareModal();
+      activeRepShareSessionId = data.session._id || data.session.sessionTrackId;
 
-    // Switch to waiting state
-    var selZone = document.getElementById('att-selector-zone');
-    if (selZone) selZone.style.display = 'none';
-    var sheet = document.getElementById('attsheet');
-    if (sheet) sheet.style.display = 'block';
+      // Switch to waiting state
+      var selZone = document.getElementById('att-selector-zone');
+      if (selZone) selZone.style.display = 'none';
+      var sheet = document.getElementById('attsheet');
+      if (sheet) sheet.style.display = 'block';
 
-    var methodInd = document.getElementById('att-method-indicator');
-    if (methodInd) {
-      methodInd.innerHTML = '<re-icon icon="users"></re-icon> Rep Share (' + repName + ' Pending)';
-      methodInd.style.display = 'inline-block';
-    }
+      var methodInd = document.getElementById('att-method-indicator');
+      if (methodInd) {
+        methodInd.innerHTML = '<re-icon icon="users"></re-icon> Rep Share (' + repName + ' Pending)';
+        methodInd.style.display = 'inline-block';
+      }
 
-    startRepDraftPolling(activeRepShareSessionId, repName);
-  })
-  .catch(function(err) {
-    if (typeof dbToast === 'function') dbToast('Failed to delegate: ' + err.message, 'error');
-    else showToast('Failed to delegate: ' + err.message, 'error');
+      startRepDraftPolling(activeRepShareSessionId, repName);
+      return data;
+    });
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('Sharing attendance with the class rep didn’t work. Try again, or reload the page if it keeps happening.', 'error');
   });
 }
 window.delegateAttendanceToRep = delegateAttendanceToRep;
@@ -9321,8 +9253,8 @@ function startRepDraftPolling(sessionId, repName) {
       if (data && data.session && data.session.status === 'submitted') {
         clearInterval(repSharePollTimer);
         repSharePollTimer = null;
-        if (typeof dbToast === 'function') {
-          dbToast('Rep Draft Submitted!', 'success', repName + ' verified ' + data.session.repConfirmedCount + ' present. Loading draft…');
+        if (typeof showToast === 'function') {
+          showToast('Rep Draft Submitted!', 'success', repName + ' verified ' + data.session.repConfirmedCount + ' present. Loading draft…');
         } else {
           showToast('Rep Draft Submitted by ' + repName, 'success');
         }
@@ -9358,8 +9290,8 @@ function applyRepDraftToAttendance(session) {
       methodInd.innerHTML = '<re-icon icon="users"></re-icon> Rep Share Draft Loaded (' + (session.repConfirmedCount || 0) + ' Verified Present)';
       methodInd.style.display = 'inline-block';
     }
-    if (typeof dbToast === 'function') {
-      dbToast('Draft applied from ' + (session.repStudentName || 'Rep'), 'success', 'Review student rows and click Save Attendance to finalize.');
+    if (typeof showToast === 'function') {
+      showToast('Draft applied from ' + (session.repStudentName || 'Rep'), 'success', 'Review student rows and click Save Attendance to finalize.');
     }
   }
 
@@ -10919,7 +10851,8 @@ var HardOverduePrompt = (function () {
 
     if (btn) {
       btn.disabled = true;
-      btn.innerHTML = '<span class="btn-spinner" style="margin-right:6px;"></span> Submitting...';
+      btn.classList.add('is-busy');
+      btn.innerHTML = '<div class="db-spin"></div> Submitting…';
     }
 
     try {
@@ -10938,10 +10871,10 @@ var HardOverduePrompt = (function () {
       });
       var data = await res.json();
       if (data.ok) {
-        if (typeof dbToast === 'function') {
-          dbToast('Problem reported to HOD successfully', 'success');
-        } else {
-          showToast('Problem reported to HOD successfully', 'success');
+        if (btn) {
+          btn.classList.remove('is-busy');
+          btn.classList.add('is-done');
+          btn.textContent = 'Submitted';
         }
         if (slot) {
           var pNum = slot.periodNumber || 1;

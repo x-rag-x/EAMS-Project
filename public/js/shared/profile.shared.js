@@ -258,26 +258,30 @@
   // ── actions ────────────────────────────────────────────────────────────────
 
   var actions = {
-    saveName: function () {
+    saveName: function (btn) {
       var name = byId('mp-name').value.trim();
       if (!name) { toast('Please enter a name', 'warn'); return; }
-      request('PUT', '/api/profile/me', { name: name }).then(function () {
-        text('name', name);
-        text('avatar', name.charAt(0).toUpperCase());
-        announce({ name: name });
-        toast('Name updated successfully', 'success');
-      }).catch(function (err) { toast('Error: ' + err.message, 'error'); });
+      withBtn(btn, { busy: 'Saving…', done: 'Saved' }, function () {
+        return request('PUT', '/api/profile/me', { name: name }).then(function (r) {
+          text('name', name);
+          text('avatar', name.charAt(0).toUpperCase());
+          announce({ name: name });
+          return r;
+        });
+      }).catch(function () { if (typeof window.dbToast === 'function') window.dbToast('Couldn’t save your profile. Wait a few seconds and try again.', 'error'); });
     },
-    savePrefs: function () {
+    savePrefs: function (btn) {
       var prefs = {
         defaultAttendanceStatus: byId('mp-status').value,
         autoAttendancePrompt: byId('mp-autoprompt').checked,
         promptLeadMinutes: Number(byId('mp-lead').value)
       };
-      request('PUT', '/api/profile/me', prefs).then(function () {
-        announce({ preferences: prefs });
-        toast('Preferences saved!', 'success');
-      }).catch(function (err) { toast('Error: ' + err.message, 'error'); });
+      withBtn(btn, { busy: 'Saving Preferences…', done: 'Saved Preferences' }, function () {
+        return request('PUT', '/api/profile/me', prefs).then(function (r) {
+          announce({ preferences: prefs });
+          return r;
+        });
+      }).catch(function () { if (typeof window.dbToast === 'function') window.dbToast('We couldn’t save your profile just now. Try again, or reload the page if it keeps happening.', 'error'); });
     },
     addSubject: function () {
       var id = byId('mp-subject').value;
@@ -286,17 +290,20 @@
       state.strong.push(subject);
       renderSubjects();
     },
-    saveSubjects: function () {
+    saveSubjects: function (btn) {
       if (!state.ready) { toast('Subjects are still loading', 'warn'); return; }
-      request('PUT', '/api/profile/strong-subjects', { subjectIds: state.strong.map(idOf) })
-        .then(function () { toast('Strong subjects saved successfully!', 'success'); })
-        .catch(function (err) { toast('Error saving: ' + err.message, 'error'); });
+      withBtn(btn, { busy: 'Saving Strong Subjects…', done: 'Saved Strong Subjects' }, function () {
+        return request('PUT', '/api/profile/strong-subjects', { subjectIds: state.strong.map(idOf) });
+      }).catch(function () { if (typeof window.dbToast === 'function') window.dbToast('Saving your strong subjects didn’t work. Check your connection and try again.', 'error'); });
     },
-    addSlot: function () {
+    addSlot: function (btn) {
       var slot = { day: byId('mp-day').value, period: Number(byId('mp-period').value) || 1, reason: byId('mp-reason').value, hodApproved: false };
-      saveSlots(state.slots.concat([slot]), 'Slot requested successfully').then(function (ok) {
-        if (ok) byId('mp-reason').value = '';
-      });
+      withBtn(btn, { busy: 'Requesting Slot…', done: 'Requested Slot' }, function () {
+        return saveSlots(state.slots.concat([slot]), '').then(function (ok) {
+          if (ok) byId('mp-reason').value = '';
+          return ok;
+        });
+      }).catch(function () { if (typeof window.dbToast === 'function') window.dbToast('We couldn’t send the slot request just now. Try again, or reload the page if it keeps happening.', 'error'); });
     }
   };
 
@@ -315,11 +322,17 @@
     if (!current || !next || !confirm) return fail('Please fill all password fields.');
     if (next.length < 6) return fail('New password must be at least 6 characters.');
     if (next !== confirm) return fail('Passwords do not match.');
-    request('POST', '/api/auth/change-password', { currentPassword: current, newPassword: next }).then(function () {
-      clearPassword();
-      sessionStorage.setItem('eams_mustChangePw', '0');
-      toast('Password updated successfully!', 'success');
-    }).catch(function (err) { fail(err.message); });
+    var pwBtn = $('pwForm') ? $('pwForm').querySelector('button[type="submit"]') : null;
+    withBtn(pwBtn, { busy: 'Changing Password…', done: 'Changed Password' }, function () {
+      return request('POST', '/api/auth/change-password', { currentPassword: current, newPassword: next }).then(function (r) {
+        clearPassword();
+        sessionStorage.setItem('eams_mustChangePw', '0');
+        return r;
+      });
+    }).catch(function (err) {
+      fail(err.message);
+      if (typeof window.dbToast === 'function') window.dbToast('Your password change wasn’t saved. Check your current password and try again.', 'error');
+    });
   }
 
   function mount(root) {
@@ -329,7 +342,7 @@
     root.innerHTML = TEMPLATE; // static markup only, no data
     root.addEventListener('click', function (e) {
       var button = e.target.closest('[data-act]');
-      if (button && actions[button.getAttribute('data-act')]) actions[button.getAttribute('data-act')]();
+      if (button && actions[button.getAttribute('data-act')]) actions[button.getAttribute('data-act')](button);
     });
     $('pwForm').addEventListener('submit', function (e) { e.preventDefault(); changePassword(); });
   }

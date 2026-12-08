@@ -1,10 +1,6 @@
 {
  "timetable": [
   {
-   "id": "sb-nav-hub",
-   "data-view": "hub"
-  },
-  {
    "data-view": "dashboard"
   },
   {
@@ -108,17 +104,9 @@
    "onclick": "nav('maintenance')"
   },
   {
-   "data-page": "backup",
-   "onclick": "nav('backup')"
-  },
-  {
-   "id": "sb-nav-recycle-bin",
-   "data-page": "recycle-bin",
-   "onclick": "nav('recycle-bin')"
-  },
-  {
-   "data-page": "data",
-   "onclick": "nav('data')"
+   "id": "sb-nav-data-safety",
+   "data-page": "data-safety",
+   "onclick": "nav('data-safety')"
   },
   {
    "data-page": "broadcasts",

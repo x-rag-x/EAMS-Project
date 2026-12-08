@@ -335,6 +335,8 @@ const DEFAULT_SETTINGS_MAP = {
       enabled: true,
       autoBackupSync: true,
       backupFolderId: '10b4EV1DJ-ASRugnLjdIhjjuxeoZkPaUJ',
+      bulkFolderId: '',
+      archiveFolderId: '',
       evidenceFolderId: '1A05LHiBo_Nj0iglj0kY9iNEcq_FR3UOL',
       syncFrequencyHours: 24,
       retainCloudDays: 30,
@@ -372,6 +374,18 @@ const DEFAULT_SETTINGS_MAP = {
         Normal: { replyHours: 8, resolveHours: 40 },
         Low: { replyHours: 16, resolveHours: 56 }
       }
+    }
+  },
+
+  // Data & Safety backup schedule and pre-delete safety rules
+  backup: {
+    card: 'Data & Safety',
+    value: {
+      scheduleEnabled: true,
+      time: '02:00',
+      keepLast: 14,
+      backupBeforeDelete: true,
+      emailReport: true,
     }
   }
 };

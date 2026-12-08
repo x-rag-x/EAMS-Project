@@ -1,3 +1,46 @@
+## 🔹 `v3.3` — 08 December 2026 *(Portal Upgrades)*
+
+This update introduces redesigned Control Data & Safety and Overview workspaces, an in-app Google Drive Manager, Timetable Workspaces Hub and AutoGen studio upgrades, Manage Years and Subjects Manager redesigns, unified button progress states across portals, and routing/runtime fixes following `v3.2`.
+
+### **Control Portal Redesign & Google Drive Manager**
+- **Control System Overview Redesign**: Rebuilt `#pg-overview` with an online status hero banner, five stat tiles, side-by-side recent error and storage cards, collections grid, and dark terminal log viewer.
+- **Control Data & Safety Hub**: Consolidated separate *Backup*, *Recycle Bin*, and *Data Management* pages into a 5-tab *Data & Safety* hub (*Overview*, *Backups*, *Recover*, *Export*, *Clean up*) with sub-tab URL sync.
+- **Automated Backups, Restore Verification & Job**: Added live 5-step backup progress polling, temporary-DB restore testing, a daily scheduled backup job (`systemBackup.js`), and `'Data & Safety'`/`'Grievances'` settings validation enums.
+- **Risk Ladder Clean Up & Safety Confirmations**: Redesigned *Clean up* with Level 1–3 risk cards, cache breakdown, *In the Recycle Bin* quick-jump counter, safety-backup + typed-phrase delete modal, and `CLASS` / `Restore class` labels in *Recover*.
+- **Broadcast Composer, Live Preview & Audience Reach**: Redesigned Control *Broadcasts* with an On-Air retract banner, 3×2 kind cards, live MongoDB role-reach pills (`/api/system/broadcast/audience`), 4-surface preview, Fine-tune drawer, and searchable History table.
+- **In-App Google Drive & Storage Manager**: Added a Sudo-only *Drive & Storage* tab (`driveManager.js`, `/api/drive`, `control.drive.js`) with quota meters, explorer breadcrumbs, file/folder CRUD, and DB-backed runtime folder assignments with `.env` fallback.
+- **Maintenance Schedule Toggle & Active Logo Sync**: Copied the animated Grid/List pill switcher onto *Schedule slots* (`Week | List`) and dynamically switched browser favicons, sidebar marks, Sign In logos, and `/maintenance` branding to `MusterMaintenance.png` while maintenance is active.
+- **Mongoose Deprecation Cleanup**: Replaced `{ new: true }` with `{ returnDocument: 'after' }` in `driveManager.js` `findOneAndUpdate` calls to eliminate Mongoose warnings.
+
+### **Timetable Workspaces, AutoGen & Subjects**
+- **Default Workspace Card in Workspaces Hub**: Replaced the separate *Development · main drafts* card with a unified **Default Workspace** card (`TR-WKSP-XXXX`) featuring class/edited counters, version history, and `"default workspace"`/`"main drafts"` search support.
+- **Workspace Hub Redesign, Filters & `DELETE` Cascade**: Added *Academic Year* auto-fetch (`/year/current`) on *New workspace*, batch class-picker cards, animated pill filter glider, vertical 3-dot card menus (`more-vertical`), shimmer skeletons, `Dev`-only mode gating, and cascading `DELETE /workspaces/:id`.
+- **Workspaces Hub Inside Timetable Matrix**: Embedded **Workspaces Hub** directly inside `Timetable Matrix → Select Class` (with a batch-grouped **Live Production Timetables** view in Production mode) and removed *Workspaces Hub* from the sidebar.
+- **AutoGen Studio & Matrix Toolbar Redesign**: Rebuilt AutoGen into a `Studio | Runs` workspace (`1 Set up` → `2 Generate` → `3 Choose` stepper, live fill grid, option diff view, and 12 inline edge states) and redesigned the Matrix editor toolbar with grouped `.tt-tb-seg` pills.
+- **Timetable Subjects Grid View & Modal Parity**: Added Admin-style Grid/List view switching and replaced the Timetable *Add/Edit Subject* modal with Admin's 2-column live preview layout (`#tt-subject-modal`).
+- **Timetable Notifications & Legacy Bell Removal**: Integrated shared `MusterNotifications`, the topbar bell badge, and the sidebar profile-menu *Notifications* entry onto `/timetable`, and removed the legacy `timetableNotif` popover and CSS.
+- **Boot Latency & Sidebar GPU Polish**: Eliminated startup API waterfalls, deduplicated `master-data`/`resolveCallerContext`/`devDrafts` queries, matched Admin's `#page-loader`, GPU-composited sidebar transitions, fixed strip scroll stutter, and deferred scratchpad fetches.
+- **Slot Modal Close & Sticky Dropdown Gap Fixes**: Fixed `#slot-modal` `×`/`Cancel` close handlers receiving click events instead of IDs, and eliminated the top peek-through gap above sticky `.tt-searchable-group-header` headers.
+
+### **Manage Portal (Years, Regulations & Subjects Manager)**
+- **Years Tab & Curriculum Regulations Redesign**: Redesigned *Manage → Years* with a current-year hero card, 4-column `Year I–IV` progress-segment batch cards, uppercase Regulations and Academic Years tables, and redesigned Year and Regulation stepper modals.
+- **Subjects Manager Layout Redesign**: Ported *Subjects Manager* (`#pg-subjects`) with custom filter-ribbon pills, empty/active set cards, 4-step workflow bar, 8-column subject tables, redesigned modals, and shimmer skeletons.
+- **Dropdown Year–Semester Sync & `Year I–IV` Badges**: Synchronized *Year → Semester* dropdowns across the filter ribbon, *New set*, and *Clone set* modals (`I–II` through `VII–VIII`), and tagged batch options with green `Year I–IV` pills.
+- **Catalog Subject Picker, Bulk Add All & `TR-SUBS` IDs**: Upgraded *Add Subject to Set* with searchable course-code pills and a bulk *Add All* card-selection tab, and standardized semester-set track IDs to `TR-SUBS-XXXX`.
+- **Native Select Overlap Fix**: Hid underlying `<select>` elements (`visibility: hidden`, zeroed min dimensions) inside `SearchableDropdown` and *Subjects Manager* so clicking batch labels never opens native menus over custom dropdowns.
+- **2025 Regulation CSE & Math Subject Seeders**: Added new 2025 Regulation Computer Science and Mathematics subjects to `scripts/start.js` seeding and added `scripts/add-cse-math-subjects.js`.
+
+### **Core UI, Feedback States, Routing & Security**
+- **Unified Button Spinner States & Error Toasts**: Upgraded `btnState.js` (`withBtn`, `.db-spin`, delayed `onDone`), loaded `btnState.js` and `toast.js` across all 17 HTML portals, and standardized inline busy/done buttons and red `dbToast` error alerts across portals and modules.
+- **Readable Role Labels in Notifications**: Mapped internal role keys (`secondaryHod`, `ttCoordinator`, etc.) to human-readable role titles in `roleAssign.js` and `notifications.page.js`.
+- **Forced Password Change Button Sync**: Updated `forceChangePw.js` to show inline `.db-spin` busy (`Updating Password…`) and `Updated Password` done states cleanly before sign-out redirect.
+- **Clean URL `/class` Navigation Fix**: Fixed `/admin/class/<dept>` deep links leaving the Dashboard active while async department-code resolution ran in `admin.routes.js`.
+- **WebSocket `DEP0169` Deprecation Fix**: Replaced deprecated `url.parse()` calls with standard `new URL(...)` parsing in `board.socket.js` and `timetable.socket.js`.
+
+### `Total 119 Files changed and updated in v3.3`
+
+---
+
 ## 🔹 `v3.2` — 06 December 2026 *(Control Portal Updates)*
 
 ### **Maintenance Mode Redesign**

@@ -312,21 +312,27 @@
     `;
 
     document.getElementById('btn-queue-request').onclick = async function () {
+      var qBtn = document.getElementById('btn-queue-request');
       try {
-        var res = await api('/api/devices/queue-request', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ studentId: studentId, reason: 'Advisor request outside window' })
+        await withBtn(qBtn, {
+          busy: 'Sending to Super Admin…',
+          done: 'Sent to Super Admin',
+          doneMs: 700,
+          onDone: function () { closeModal(); }
+        }, async function () {
+          var res = await api('/api/devices/queue-request', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({ studentId: studentId, reason: 'Advisor request outside window' })
+          });
+          var data = await res.json();
+          if (!res.ok || !data.ok) {
+            throw new Error(data.error || 'Failed to send request');
+          }
+          return data;
         });
-        var data = await res.json();
-        if (res.ok && data.ok) {
-          if (typeof showToast === 'function') showToast('Registration request sent to Department Super Admin', 'success');
-          closeModal();
-        } else {
-          if (typeof showToast === 'function') showToast(data.error || 'Failed to send request', 'error');
-        }
       } catch (err) {
-        if (typeof showToast === 'function') showToast('Network error queuing request', 'error');
+        if (typeof dbToast === 'function') dbToast('Something went wrong while sending the request. Give it another try.', 'error');
       }
     };
   }
@@ -407,46 +413,38 @@
     }
 
     var submitBtn = document.getElementById('dv-btn-verify-submit');
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.innerHTML = 'Verifying…';
-    }
-
     try {
-      var res = await api('/api/devices/tickets/' + ticketId + '/verify', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ code: code })
-      });
-      var data = await res.json();
+      await withBtn(submitBtn, {
+        busy: 'Verifying…',
+        done: 'Verified',
+        doneMs: 700,
+        onDone: function () { closeModal(); }
+      }, async function () {
+        var res = await api('/api/devices/tickets/' + ticketId + '/verify', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ code: code })
+        });
+        var data = await res.json();
 
-      if (!res.ok || !data.ok) {
-        if (submitBtn) {
-          submitBtn.disabled = false;
-          submitBtn.innerHTML = '<re-icon icon="check" size="14"></re-icon> Verify & Trust Phone';
-        }
-        if (res.status === 403 && (data.code === 'WINDOW_CLOSED' || (data.error && data.error.includes('window')))) {
-          closeModal();
-          if (typeof showToast === 'function') {
-            showToast('Device registration window is closed. Access denied.', 'warning');
+        if (!res.ok || !data.ok) {
+          if (res.status === 403 && (data.code === 'WINDOW_CLOSED' || (data.error && data.error.includes('window')))) {
+            closeModal();
+            if (typeof showToast === 'function') {
+              showToast('Device registration window is closed. Access denied.', 'warning');
+            }
+            removeTabIfActive();
+            return null;
           }
-          removeTabIfActive();
-          return;
+          throw new Error(data.error || 'Verification failed');
         }
-        if (typeof showToast === 'function') showToast(data.error || 'Verification failed', 'error');
-        return;
-      }
 
-      if (currentTicketTimer) clearInterval(currentTicketTimer);
-      closeModal();
-      if (typeof showToast === 'function') showToast('Phone verified and registered successfully! ✓', 'success');
-      await loadStudents(selectedClassId);
+        if (currentTicketTimer) clearInterval(currentTicketTimer);
+        await loadStudents(selectedClassId);
+        return data;
+      });
     } catch (e) {
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.innerHTML = '<re-icon icon="check" size="14"></re-icon> Verify & Trust Phone';
-      }
-      if (typeof showToast === 'function') showToast('Network error during verification', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t verify the phone. Please try again in a moment.', 'error');
     }
   }
 

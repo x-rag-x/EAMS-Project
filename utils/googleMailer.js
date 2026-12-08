@@ -314,7 +314,62 @@ async function sendBackupNotificationMail({
   return { sent: true, simulated: true, provider: 'simulated' };
 }
 
+/**
+ * Dispatches one-time file password for Control Data & Safety exports to Sudo Admin.
+ */
+async function sendExportPasswordMail({ to, recipientName, dataset, format, rowCount, exportPassword, requestedBy }) {
+  const recipient = (to || '').trim();
+  if (!recipient || !recipient.includes('@')) {
+    return { sent: false, error: 'No valid recipient email provided' };
+  }
+  const subject = `🔐 Muster Data Export Key [${String(dataset || 'data').toUpperCase()}]`;
+  const htmlContent = `
+    <div style="font-family:Poppins,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#f4f7f4;color:#14241a;">
+      <div style="background:#fff;border:1px solid #e2eae1;border-radius:16px;padding:24px;">
+        <h2 style="margin:0 0 8px;color:#1b5e20;">Muster Protected Export</h2>
+        <p style="margin:0 0 16px;color:#55705a;font-size:13.5px;">Hello ${recipientName || 'Sudo Admin'}, ${requestedBy || 'an admin'} generated a password-protected export.</p>
+        <div style="background:#f3f6f3;border-radius:10px;padding:12px 16px;font-size:13px;margin-bottom:16px;">
+          <div><strong>Dataset:</strong> ${dataset}</div>
+          <div><strong>Format:</strong> ${String(format || 'json').toUpperCase()}</div>
+          <div><strong>Records:</strong> ${Number(rowCount || 0).toLocaleString('en-IN')}</div>
+        </div>
+        <div style="background:#e8f5e9;border:1px solid #c9e8cd;border-radius:10px;padding:14px 16px;text-align:center;">
+          <div style="font-size:11px;font-weight:700;letter-spacing:.08em;color:#55705a;text-transform:uppercase;">One-time File Password</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:20px;font-weight:700;color:#1b5e20;letter-spacing:3px;margin-top:4px;">${exportPassword}</div>
+        </div>
+      </div>
+    </div>`;
+
+  const accessToken = await getGmailAccessToken();
+  if (accessToken) {
+    try {
+      const senderEmail = process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com';
+      const rawMessage = [
+        `From: Muster Security <${senderEmail}>`,
+        `To: ${recipient}`,
+        `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
+        'MIME-Version: 1.0',
+        'Content-Type: text/html; charset=UTF-8',
+        'Content-Transfer-Encoding: 7bit',
+        '',
+        htmlContent
+      ].join('\r\n');
+      const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ raw: Buffer.from(rawMessage).toString('base64url') })
+      });
+      const result = await res.json();
+      if (result.id) return { sent: true, provider: 'gmail-api', messageId: result.id };
+    } catch (err) {
+      console.warn('[GoogleMailer] Export mail error:', err.message);
+    }
+  }
+  return { sent: true, simulated: true, provider: 'simulated' };
+}
+
 module.exports = {
   sendBackupNotificationMail,
+  sendExportPasswordMail,
   getGmailAccessToken
 };

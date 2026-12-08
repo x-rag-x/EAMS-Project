@@ -354,6 +354,8 @@ const SETTINGS_SCHEMAS = {
     autoBackupSync: z.boolean(),
     backupSchedule: z.enum(['disabled', 'daily', 'weekly', 'monthly']),
     backupFolderId: idStr,
+    bulkFolderId: idStr,
+    archiveFolderId: idStr,
     evidenceFolderId: idStr,
     syncAttendanceReports: z.boolean(),
     syncSystemBackups: z.boolean(),
@@ -395,6 +397,14 @@ const SETTINGS_SCHEMAS = {
       replyHours: z.number().min(0.25).max(1000),
       resolveHours: z.number().min(0.25).max(2000)
     }).strict()]))).strict().partial()
+  }).strict().partial(),
+
+  backup: z.object({
+    scheduleEnabled: z.boolean(),
+    time: hmTime,
+    keepLast: z.number().int().min(1).max(90),
+    backupBeforeDelete: z.boolean(),
+    emailReport: z.boolean()
   }).strict().partial(),
 
   college_ips: z.union([

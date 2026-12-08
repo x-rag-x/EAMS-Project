@@ -216,15 +216,26 @@
     }
     // Classes & Subjects for one department: /admin/class/<dept code> (no popup)
     if (tab === 'struct' && parsed && parsed.record && !parsed.pop) {
+      // Switch the visible tab immediately so Dashboard is never left on screen while resolving the code
+      document.querySelectorAll('.pg').forEach(function (el) { el.classList.remove('act'); });
+      var structPg = document.getElementById('pg-struct');
+      if (structPg) structPg.classList.add('act');
+      document.querySelectorAll('.sb-item').forEach(function (item) { item.classList.remove('act'); });
+      var structSb = document.querySelector('.sb-item[data-page="struct"]');
+      if (structSb) structSb.classList.add('act');
+
       resolveCode(parsed.record).then(function (link) {
         if (link && link.kind === 'department') {
+          window.structureContext = window.structureContext || {};
           window.structureContext.deptId = link.ref;
         } else {
           notice('That department is not available.');
         }
-        window.nav('struct');
       }, function () {
         notice('That department is not available.');
+      }).catch(function () {
+        notice('That department is not available.');
+      }).then(function () {
         window.nav('struct');
       });
       return;

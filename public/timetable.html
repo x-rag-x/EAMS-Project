@@ -10,19 +10,20 @@
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/timetable.tokens.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/timetable.css?v=3.1.0-ws1">
-  <link rel="stylesheet" href="/css/timetable.mobile.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/timetable.css?v=3.2.0-hub2">
+  <link rel="stylesheet" href="/css/timetable.mobile.css?v=1.0.1">
   <link rel="stylesheet" href="/css/timetableScratchpad.css?v=2.7.0-p7-1">
   <link rel="stylesheet" href="/css/ttViews.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/timetableAutogen.css?v=2.0.0">
-  <link rel="stylesheet" href="/css/sidebar.css?v=3.1.0-sb4">
+  <link rel="stylesheet" href="/css/timetableAutogen.css?v=3.2.0-ag3">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.1.0-sb5">
+  <link rel="stylesheet" href="/css/role-colours.css">
+  <link rel="stylesheet" href="/css/notifications.css">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
-  <link rel="preload" href="/js/pages/timetable.page.js?v=3.1.0-ws1" as="script">
-  <link rel="preload" href="/js/core/icons.js?v=2.6.2" as="script">
+  <link rel="preload" href="/js/pages/timetable.page.js?v=3.2.0-subj3" as="script">
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script defer src="/js/core/escape.js"></script>
-  <script defer src="/js/core/icons.js?v=2.6.2"></script>
+  <script src="/js/core/icons.js?v=2.6.2"></script>
   <script src="/js/pages/timetable.gate.js?v=1.0.0"></script>
 </head>
 <body>
@@ -50,13 +51,14 @@
       <div class="three-body__dot"></div>
       <div class="three-body__dot"></div>
     </div>
-    <div class="loader-msg" id="loader-msg">Loading Timetable…</div>
+    <div class="loader-msg" id="loader-msg">Initializing Muster…</div>
     <div class="loader-eta" id="loader-eta"></div>
     <div class="loader-steps">
       <div class="loader-step active" id="lstep-0"></div>
       <div class="loader-step" id="lstep-1"></div>
       <div class="loader-step" id="lstep-2"></div>
       <div class="loader-step" id="lstep-3"></div>
+      <div class="loader-step" id="lstep-4"></div>
     </div>
   </div>
 
@@ -86,10 +88,6 @@
             <span class="msb-ico"><re-icon icon="grid"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Dashboard</span></span>
           </button>
-          <button class="sb-item msb-item" data-view="hub" id="sb-nav-hub" type="button">
-            <span class="msb-ico"><re-icon icon="folder"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Workspaces Hub</span></span>
-          </button>
           <button class="sb-item msb-item" data-view="grid" type="button">
             <span class="msb-ico"><re-icon icon="calendar"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Timetable Matrix</span></span>
@@ -117,7 +115,6 @@
           <button class="sb-item msb-item" data-view="autogen" id="sb-nav-autogen" type="button">
             <span class="msb-ico"><re-icon icon="sparkles"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Auto Gen</span></span>
-            <span class="sb-badge msb-badge live">Dev</span>
           </button>
         </div>
         <div class="msb-sec"><span class="msb-sec-text">Management &amp; Audit</span><span class="msb-sec-line" aria-hidden="true"></span></div>
@@ -152,6 +149,7 @@
           </button>
           <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
             <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="notifications" data-msb-count="nbadge"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></svg>Notifications<span class="msb-mi-count" hidden></span></button>
             <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
             <a class="msb-mi" role="menuitem" href="/home" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
             <span class="msb-sep" aria-hidden="true"></span>
@@ -195,7 +193,11 @@
           <span id="tt-presence-bar" class="tt-presence-bar" style="display:none;"></span>
         </div>
 
-        <div class="topbar-right">          
+        <div class="topbar-right">
+          <button type="button" class="tb-icon" id="tt-notif-bell-btn" aria-label="Open notifications" title="Notifications" style="position:relative;">
+            <re-icon icon="bell"></re-icon>
+            <span class="tb-badge" id="nbadge" style="display:none;">0</span>
+          </button>
         </div>
       </header>
 
@@ -215,11 +217,11 @@
         
         <div class="tt-tab-launcher" id="tt-tab-launcher" style="display:none;" role="menu" aria-label="Open Class Tab">
           <div class="tt-launcher-hd">Open Class Tab</div>
-          <button type="button" class="tt-launcher-item" data-launcher="main-matrix" data-section="" title="Go to Select Class Tab">
-            <span class="tt-launcher-icon"><re-icon icon="layout"></re-icon></span>
+          <button type="button" class="tt-launcher-item" data-launcher="main-matrix" data-section="" title="Go to Workspaces Hub Tab">
+            <span class="tt-launcher-icon"><re-icon icon="folder"></re-icon></span>
             <div class="tt-launcher-text">
-              <div class="tt-launcher-title">Class Matrix Launcher</div>
-              <div class="tt-launcher-sub">Select class from dropdowns</div>
+              <div class="tt-launcher-title">Workspaces Hub</div>
+              <div class="tt-launcher-sub">Browse workspaces &amp; open class drafts</div>
             </div>
           </button>
           <button type="button" class="tt-launcher-item" data-launcher="section" data-section="" title="Open Next Available Class Tab">
@@ -406,144 +408,205 @@
 
   
   <div class="modal-bg" id="tt-subject-modal">
-    <div class="modal" style="max-width:580px;width:95vw;max-height:92vh;overflow-y:auto;">
-      <div class="modal-hd">
+    <div class="modal stu-modal-box">
+      <div class="mh">
+        <div class="ti"><re-icon icon="book-open" size="18"></re-icon></div>
         <div>
-          <span class="modal-eyebrow">ACADEMIC CURRICULUM</span>
-          <h2 class="modal-title" id="tt-subj-modal-title"><re-icon icon="book-open"></re-icon> Add Department Subject</h2>
-          <div class="modal-sub">Define course code, name, credits and regulation protocol.</div>
+          <h2 id="tt-subj-modal-title">Add subject</h2>
+          <p id="tt-subj-modal-sub">Create a department subject with credits, classification &amp; blend schedule</p>
         </div>
-        <button type="button" class="modal-close" onclick="closeTtSubjectModal()" aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="x" onclick="closeTtSubjectModal()" aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
       </div>
-      <div class="modal-body" style="padding-top:12px;">
+      <div class="mb">
         <input type="hidden" id="tt-subj-id">
-        <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Department *</label>
-          <select class="fc2" id="tt-subj-dept" style="width:100%"></select>
-        </div>
-        <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Subject Name *</label>
-          <input type="text" class="fc2" id="tt-subj-name" placeholder="e.g. Data Structures and Algorithms" style="width:100%" oninput="onTtSubjNameChange()">
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
-          <div class="fg">
-            <label class="fl">Subject / Course Code *</label>
-            <input type="text" class="fc2" id="tt-subj-code" placeholder="e.g. 25CSC321" style="width:100%" oninput="onTtSubjCodeChange()">
+        <div class="rl">
+          <div class="pv">
+            <div class="av" id="tt-subj-preview-avatar">SJ</div>
+            <h4 id="tt-subj-preview-name">New subject</h4>
+            <p id="tt-subj-preview-code">Code pending</p>
+            <span class="chp" id="tt-subj-preview-chip">Theory · 3 cr</span>
           </div>
-          <div class="fg">
-            <label class="fl">Short Code *</label>
-            <input type="text" class="fc2" id="tt-subj-shortcode" placeholder="e.g. ADSA" maxlength="15" style="width:100%" oninput="onTtSubjShortCodeChange()">
+          <div class="au">
+            <h5>SUMMARY</h5>
+            <div class="ar"><span>Department</span><b id="tt-subj-preview-dept">—</b></div>
+            <div class="ar"><span>Regulation</span><b id="tt-subj-preview-reg">—</b></div>
+            <div class="ar"><span>Type</span><b id="tt-subj-preview-type">Theory</b></div>
+            <div class="ar"><span>Weekly Load</span><b id="tt-subj-preview-load">5 cls/wk</b></div>
+            <div class="ar"><span>Shared code</span><b id="tt-subj-preview-shared" style="font-family:'JetBrains Mono',monospace;">—</b></div>
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px;">
-          <div class="fg">
-            <label class="fl">Regulation *</label>
-            <select class="fc2" id="tt-subj-reg" style="width:100%"></select>
-          </div>
-          <div class="fg">
-            <label class="fl">Type *</label>
-            <select class="fc2" id="tt-subj-type" style="width:100%" onchange="onTtSubjTypeChange()">
-              <option value="Theory">Theory</option>
-              <option value="Lab">Lab</option>
-              <option value="Project">Project</option>
-            </select>
-          </div>
-          <div class="fg">
-            <label class="fl">Credits *</label>
-            <input type="number" class="fc2" id="tt-subj-credits" value="3" min="1" max="10" style="width:100%">
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
-          <div class="fg">
-            <label class="fl">Category</label>
-            <select class="fc2" id="tt-subj-category" style="width:100%">
-              <option value="easy">Easy</option>
-              <option value="important">Important</option>
-              <option value="hard">Hard</option>
-            </select>
-          </div>
-          <div class="fg">
-            <label class="fl">Block Length (Periods)</label>
-            <input type="number" class="fc2" id="tt-subj-block-length" value="1" min="1" max="4" style="width:100%">
-          </div>
-        </div>
-        <div id="tt-subj-weekly-load-row" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px;">
-          <div class="fg">
-            <label class="fl">Min Classes / Wk</label>
-            <input type="number" class="fc2" id="tt-subj-slots-min" value="4" min="1" max="15" style="width:100%" onchange="validateTtSlotsOrder('min')">
-          </div>
-          <div class="fg">
-            <label class="fl">Target Classes / Wk *</label>
-            <input type="number" class="fc2" id="tt-subj-slots-target" value="5" min="1" max="15" style="width:100%" onchange="validateTtSlotsOrder('target')">
-          </div>
-          <div class="fg">
-            <label class="fl">Max Classes / Wk</label>
-            <input type="number" class="fc2" id="tt-subj-slots-max" value="7" min="1" max="15" style="width:100%" onchange="validateTtSlotsOrder('max')">
-          </div>
-        </div>
-        <div class="fg" id="tt-subj-blend-toggle-row" style="margin-bottom:10px;">
-          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;cursor:pointer;color:var(--td);">
-            <input type="checkbox" id="tt-subj-blend-toggle" onchange="toggleBlendFields(this.checked)">
-            <span>Blend Subject (Theory + Lab Component)</span>
-          </label>
-        </div>
-        <div id="tt-subj-blend-fields" style="display:none;background:#faf5ff;border:1px solid #e9d5ff;padding:12px 14px;border-radius:10px;margin-bottom:12px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-            <div style="font-size:12px;font-weight:700;color:#7e22ce;display:flex;align-items:center;gap:6px;">
-              <re-icon icon="git-merge" size="14"></re-icon>
-              <span>Blend Components</span>
+        <div class="fm">
+          <div class="sc">
+            <h3>SUBJECT DETAILS</h3>
+            <div class="gr">
+              <div class="c12">
+                <label class="lb" for="tt-subj-dept">Department <em>*</em></label>
+                <select class="in" id="tt-subj-dept" onchange="updateTtSubjPreview()"></select>
+              </div>
+              <div class="c12">
+                <label class="lb" for="tt-subj-name">Subject name <em>*</em></label>
+                <input type="text" class="in" id="tt-subj-name" placeholder="e.g. Data Structures and Algorithms" oninput="onTtSubjNameChange()">
+              </div>
+              <div class="c6">
+                <label class="lb" for="tt-subj-code">Subject / Course code <em>*</em></label>
+                <input type="text" class="in" id="tt-subj-code" placeholder="e.g. 25CSC321" style="font-family:'JetBrains Mono',monospace;" oninput="onTtSubjCodeChange()">
+              </div>
+              <div class="c6">
+                <label class="lb" for="tt-subj-shortcode">Short code <em>*</em></label>
+                <input type="text" class="in" id="tt-subj-shortcode" placeholder="e.g. DSA" maxlength="15" oninput="onTtSubjShortCodeChange()">
+              </div>
             </div>
-            <span style="font-size:11px;font-family:monospace;background:#f3e8ff;color:#7e22ce;padding:1px 6px;border-radius:4px;font-weight:700;" id="tt-subj-blend-code-badge">Shared Code</span>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px;">
-            <div class="fg">
-              <label class="fl" style="font-size:11.5px;">Theory Component Classes</label>
-              <input type="number" class="fc2" id="tt-subj-blend-theory" value="4" min="0" max="12" style="width:100%" oninput="onTtBlendSlotsChange()">
-            </div>
-            <div class="fg">
-              <label class="fl" style="font-size:11.5px;">Lab Component Classes</label>
-              <input type="number" class="fc2" id="tt-subj-blend-lab" value="3" min="0" max="12" style="width:100%" oninput="onTtBlendSlotsChange()">
-            </div>
-          </div>
-          <div id="tt-subj-blend-calc-hint" style="font-size:11.5px;color:#7e22ce;margin-bottom:8px;font-weight:500;">
-            Total: 7 classes/week (4 Theory + 3 Lab)
           </div>
 
-          
-          <div id="tt-subj-blend-mapping-wrap" style="margin-top:6px;">
-            
+          <div class="sc">
+            <h3>CLASSIFICATION &amp; SCHEDULE</h3>
+            <div class="gr">
+              <div class="c4">
+                <label class="lb" for="tt-subj-reg">Regulation <em>*</em></label>
+                <select class="in" id="tt-subj-reg" onchange="updateTtSubjPreview()"></select>
+              </div>
+              <div class="c4">
+                <label class="lb" for="tt-subj-type">Type <em>*</em></label>
+                <select class="in" id="tt-subj-type" onchange="onTtSubjTypeChange()">
+                  <option value="Theory">Theory</option>
+                  <option value="Lab">Lab</option>
+                  <option value="Project">Project</option>
+                </select>
+              </div>
+              <div class="c4">
+                <label class="lb" for="tt-subj-credits">Credits <em>*</em></label>
+                <div class="stp">
+                  <button type="button" onclick="stepTtSubjVal('tt-subj-credits', -1, 1, 10)" aria-label="Decrease credits">-</button>
+                  <input type="number" id="tt-subj-credits" value="3" min="1" max="10" oninput="updateTtSubjPreview()">
+                  <button type="button" onclick="stepTtSubjVal('tt-subj-credits', 1, 1, 10)" aria-label="Increase credits">+</button>
+                </div>
+              </div>
+              <div class="c6">
+                <label class="lb" for="tt-subj-category">Category</label>
+                <select class="in" id="tt-subj-category" onchange="updateTtSubjPreview()">
+                  <option value="easy">Easy</option>
+                  <option value="important">Important</option>
+                  <option value="hard">Hard</option>
+                </select>
+              </div>
+              <div class="c6">
+                <label class="lb" for="tt-subj-block-length">Block length <small>(periods)</small></label>
+                <div class="stp">
+                  <button type="button" onclick="stepTtSubjVal('tt-subj-block-length', -1, 1, 4)" aria-label="Decrease block length">-</button>
+                  <input type="number" id="tt-subj-block-length" value="1" min="1" max="4" oninput="updateTtSubjPreview()">
+                  <button type="button" onclick="stepTtSubjVal('tt-subj-block-length', 1, 1, 4)" aria-label="Increase block length">+</button>
+                </div>
+              </div>
+            </div>
+            <div id="tt-subj-weekly-load-row" class="gr" style="margin-top:12px;">
+              <div class="c4">
+                <label class="lb" for="tt-subj-slots-min">Min classes / wk</label>
+                <div class="stp">
+                  <button type="button" onclick="stepTtSubjVal('tt-subj-slots-min', -1, 1, 15, 'min')" aria-label="Decrease min classes">-</button>
+                  <input type="number" id="tt-subj-slots-min" value="4" min="1" max="15" onchange="validateTtSlotsOrder('min')">
+                  <button type="button" onclick="stepTtSubjVal('tt-subj-slots-min', 1, 1, 15, 'min')" aria-label="Increase min classes">+</button>
+                </div>
+              </div>
+              <div class="c4">
+                <label class="lb" for="tt-subj-slots-target">Target / wk <em>*</em></label>
+                <div class="stp">
+                  <button type="button" onclick="stepTtSubjVal('tt-subj-slots-target', -1, 1, 15, 'target')" aria-label="Decrease target classes">-</button>
+                  <input type="number" id="tt-subj-slots-target" value="5" min="1" max="15" onchange="validateTtSlotsOrder('target')">
+                  <button type="button" onclick="stepTtSubjVal('tt-subj-slots-target', 1, 1, 15, 'target')" aria-label="Increase target classes">+</button>
+                </div>
+              </div>
+              <div class="c4">
+                <label class="lb" for="tt-subj-slots-max">Max classes / wk</label>
+                <div class="stp">
+                  <button type="button" onclick="stepTtSubjVal('tt-subj-slots-max', -1, 1, 15, 'max')" aria-label="Decrease max classes">-</button>
+                  <input type="number" id="tt-subj-slots-max" value="7" min="1" max="15" onchange="validateTtSlotsOrder('max')">
+                  <button type="button" onclick="stepTtSubjVal('tt-subj-slots-max', 1, 1, 15, 'max')" aria-label="Increase max classes">+</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sc" id="tt-subj-blend-toggle-row">
+            <h3>BLEND COMPONENT</h3>
+            <div class="bh" onclick="toggleTtBlendSwitch()" style="cursor:pointer;">
+              <input type="checkbox" id="tt-subj-blend-toggle" style="display:none;" onchange="toggleBlendFields(this.checked)">
+              <div class="sw" id="tt-subj-blend-sw"></div>
+              <div>
+                <b>Blend Subject (Theory + Lab Component)</b>
+                <p>Theory &amp; Lab periods allocated under a shared course code</p>
+              </div>
+              <span class="tg" id="tt-subj-blend-code-badge">Shared Code</span>
+            </div>
+            <div id="tt-subj-blend-fields" class="pn" style="display:none;">
+              <div class="sub">
+                <div class="gr">
+                  <div class="c4">
+                    <label class="lb" for="tt-subj-blend-theory">Theory / wk</label>
+                    <div class="stp">
+                      <button type="button" onclick="stepTtSubjVal('tt-subj-blend-theory', -1, 0, 12)" aria-label="Decrease theory classes">-</button>
+                      <input type="number" id="tt-subj-blend-theory" value="4" min="0" max="12" oninput="onTtBlendSlotsChange()">
+                      <button type="button" onclick="stepTtSubjVal('tt-subj-blend-theory', 1, 0, 12)" aria-label="Increase theory classes">+</button>
+                    </div>
+                  </div>
+                  <div class="c4">
+                    <label class="lb" for="tt-subj-blend-lab">Lab / wk</label>
+                    <div class="stp">
+                      <button type="button" onclick="stepTtSubjVal('tt-subj-blend-lab', -1, 0, 12)" aria-label="Decrease lab classes">-</button>
+                      <input type="number" id="tt-subj-blend-lab" value="3" min="0" max="12" oninput="onTtBlendSlotsChange()">
+                      <button type="button" onclick="stepTtSubjVal('tt-subj-blend-lab', 1, 0, 12)" aria-label="Increase lab classes">+</button>
+                    </div>
+                  </div>
+                  <div class="c4">
+                    <label class="lb">Combined</label>
+                    <div class="tot"><b id="tt-subj-blend-tot">7</b> / wk</div>
+                  </div>
+                </div>
+                <div class="bl" id="tt-subj-blend-bar"></div>
+                <div class="lg2">
+                  <span><i class="dt" style="background:#1b5e20"></i>Theory</span>
+                  <span><i class="dt" style="background:#7e22ce"></i>Lab</span>
+                </div>
+                <div id="tt-subj-blend-calc-hint" style="font-size:11.5px;color:#7e22ce;margin-top:8px;font-weight:500;">
+                  Total: 7 classes/week (4 Theory + 3 Lab)
+                </div>
+              </div>
+              <div id="tt-subj-blend-mapping-wrap"></div>
+            </div>
           </div>
         </div>
       </div>
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;">
-        <button type="button" class="btn-out" onclick="closeTtSubjectModal()">Cancel</button>
-        <button type="button" class="btn-pri" id="tt-subj-save-btn" onclick="saveTtSubject()"><re-icon icon="save" size="14"></re-icon> Save Subject</button>
+      <div class="mf">
+        <div class="hint" id="tt-subj-req-status"><strong id="tt-subj-req-lead">Ready</strong> &middot; <span id="tt-subj-req-desc">Fill required subject fields</span></div>
+        <div class="stu-ft-actions">
+          <button type="button" class="bt" onclick="closeTtSubjectModal()">Cancel</button>
+          <button type="button" class="bt p" id="tt-subj-save-btn" onclick="saveTtSubject()">+ Add Subject</button>
+        </div>
       </div>
     </div>
   </div>
 
   
   <script defer src="/js/core/session.js?v=3.0.0-sb1"></script>
-  <script src="/js/shared/fieldRules.js"></script>
+  <script defer src="/js/shared/fieldRules.js"></script>
   <script defer src="/js/core/api.js"></script>
   <script defer src="/js/core/toast.js"></script>
+  <script defer src="/js/core/btnState.js"></script>
   <script defer src="/js/core/modal.js"></script>
   <script defer src="/js/core/popup.js"></script>
   <script defer src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
   <script defer src="/js/core/guard.js?v=3.0.0-sb1"></script>
   <script defer src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
-  <script defer src="/js/core/tabWorkspace.js"></script>
+  <script defer src="/js/core/tabWorkspace.js?v=3.2.0-hub2"></script>
   <script defer src="/js/core/searchableDropdown.js"></script>
   <script defer src="/js/pages/teacherTimetable.module.js?v=3.0.0-sb1"></script>
   <script defer src="/js/shared/ttScratchpadMerge.shared.js?v=2.7.0-p7"></script>
-  <script defer src="/js/pages/timetableScratchpad.module.js?v=2.7.0-p7-2"></script>
+  <script defer src="/js/pages/timetableScratchpad.module.js?v=3.2.0-boot1"></script>
   <script defer src="/js/modules/deploy.module.js"></script>
-  <script defer src="/js/modules/hub.module.js?v=3.1.0-ws1"></script>
+  <script defer src="/js/modules/hub.module.js?v=3.2.0-hub2"></script>
   <script defer src="/js/modules/history.module.js"></script>
   <script defer src="/js/modules/roomPicker.module.js?v=2.0.0"></script>
   <script defer src="/js/shared/autogen.shared.js?v=2.0.0"></script>
-  <script defer src="/js/pages/timetableNotif.module.js?v=2.0.0"></script>
-  <script defer src="/js/pages/timetableAutogen.module.js?v=3.1.0-ws1"></script>
+  <script defer src="/js/pages/timetableAutogen.module.js?v=3.2.0-ag3"></script>
   <script defer src="/js/modules/share.module.js?v=2.6.4-p5"></script>
   <script defer src="/js/shared/ttBlocks.shared.js"></script>
   <script defer src="/js/shared/ttTime.shared.js?v=2.6.6-p6-fix2"></script>
@@ -559,6 +622,7 @@
   <script defer src="/js/modules/approvals.module.js?v=2.6.9-p93"></script>
   <script defer src="/js/modules/net.module.js"></script>
   <script defer src="/js/modules/offline.module.js"></script>
-  <script defer src="/js/pages/timetable.page.js?v=3.1.0-ws1"></script>
+  <script defer src="/js/core/notifications.page.js?v=3.2.0-notif1"></script>
+  <script defer src="/js/pages/timetable.page.js?v=3.2.0-hub2"></script>
 </body>
 </html>

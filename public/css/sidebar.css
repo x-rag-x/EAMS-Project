@@ -91,6 +91,9 @@
 }
 .msb .msb-brand-row { display: flex; align-items: center; height: 28px; color: var(--msb-primary); }
 .msb .msb-logo { display: block; flex: none; width: 34px; height: 27px; }
+.msb .msb-logo--maint { display: none; width: 29px; height: 29px; border-radius: 7px; object-fit: cover; flex: none; }
+html.muster-maint-on .msb svg.msb-logo { display: none; }
+html.muster-maint-on .msb .msb-logo--maint { display: block; }
 .msb .msb-wordmark {
   width: 90px;
   overflow: hidden;
@@ -294,6 +297,9 @@
   border-radius: var(--msb-pill-r);
   background: var(--msb-pill);
   pointer-events: none;
+  will-change: top, bottom, opacity;
+  transform: translateZ(0);
+  backface-visibility: hidden;
   transition: top 468ms var(--glide) 36ms, bottom 360ms var(--glide), margin 520ms var(--md-dec),
     border-radius 520ms var(--md-dec), opacity 160ms ease;
 }
@@ -352,16 +358,22 @@
   height: auto;
   border-radius: var(--msb-pill-r);
   pointer-events: none;
-  transition: top 520ms var(--md-dec), bottom 520ms var(--md-dec), border-radius 520ms var(--md-dec), background-color 160ms ease;
+  transition: top 520ms var(--md-dec), bottom 520ms var(--md-dec), border-radius 520ms var(--md-dec);
 }
 .msb.sb .msb-item::before {
   opacity: 0;
+  will-change: opacity, background-size;
   background: radial-gradient(circle, rgba(27, 107, 51, .26) 0 45%, transparent 46%) center / 0% 0% no-repeat;
 }
-.msb.sb .msb-item::after { background-color: transparent; }
+.msb.sb .msb-item::after {
+  background-color: var(--msb-hover);
+  opacity: 0;
+  will-change: opacity;
+  transition: top 520ms var(--md-dec), bottom 520ms var(--md-dec), border-radius 520ms var(--md-dec), opacity 160ms ease;
+}
 .msb.sb .msb-item:hover::after,
-.msb.sb .msb-item:focus-visible::after { background-color: var(--msb-hover); }
-.msb.sb .msb-item:active::after { background-color: var(--msb-press); }
+.msb.sb .msb-item:focus-visible::after { opacity: 1; }
+.msb.sb .msb-item:active::after { background-color: var(--msb-press); opacity: 1; }
 .msb.sb .msb-item.msb-rip-a::before { animation: msb-rip-a 560ms var(--msb-std) both; }
 .msb.sb .msb-item.msb-rip-b::before { animation: msb-rip-b 560ms var(--msb-std) both; }
 
@@ -376,6 +388,8 @@
   height: 100%;
   margin: 0;
   color: inherit;
+  will-change: transform;
+  backface-visibility: hidden;
   transition: transform 300ms var(--ease), width 520ms var(--ease);
 }
 .msb .msb-ico re-icon { --ri-size: 20px; width: 20px; height: 20px; margin: 0; }

@@ -33,6 +33,9 @@
    * Prevents raw internal IDs like 'section:classId=25-29%20CSE-D' from appearing in UI.
    */
   function resolveFriendlyTabTitle(config = {}) {
+    if (config.id === 'main-matrix' || config.viewType === 'matrix-launcher') {
+      return 'Workspaces Hub';
+    }
     const rawTitle = config.title;
     // If already clean and does not look like an internal query string:
     if (rawTitle && typeof rawTitle === 'string' && !rawTitle.startsWith('section:') && !rawTitle.includes('=')) {
@@ -81,9 +84,6 @@
       } catch (_) {}
     }
 
-    if (config.id === 'main-matrix' || config.viewType === 'matrix-launcher') {
-      return 'Select Class';
-    }
     return 'Timetable View';
   }
 
@@ -660,7 +660,20 @@
 
     _ensureChipVisible(chipEl) {
       if (!chipEl) return;
-      chipEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      const scroller = chipEl.closest('#tt-tabstrip-scroll-wrap') || chipEl.parentElement;
+      if (scroller && scroller.scrollWidth > scroller.clientWidth) {
+        const left = chipEl.offsetLeft;
+        const right = left + chipEl.offsetWidth;
+        if (left < scroller.scrollLeft) {
+          scroller.scrollLeft = Math.max(0, left - 8);
+        } else if (right > scroller.scrollLeft + scroller.clientWidth) {
+          scroller.scrollLeft = right - scroller.clientWidth + 8;
+        }
+        return;
+      }
+      if (!scroller) {
+        chipEl.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
+      }
     }
 
     /**
@@ -1351,13 +1364,16 @@
      * Restores tabs from database TimetableUserState (Z7).
      * Takes an optional asynchronous revalidateDraftFn to check if server draft still exists.
      */
-    async restoreSession(revalidateDraftFn) {
+    async restoreSession(revalidateDraftFn, options = {}) {
       try {
         let tabsData = [];
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
         try {
           const token = (typeof getToken === 'function' ? getToken() : null) || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null);
           const res = await fetch('/api/timetable/user-state', {
-            headers: token ? { 'Authorization': 'Bearer ' + token } : {}
+            headers: token ? { 'Authorization': 'Bearer ' + token } : {},
+            signal: ctrl ? ctrl.signal : undefined
           });
           if (res.ok) {
             const data = await res.json();
@@ -1365,23 +1381,33 @@
               tabsData = data.openTabs;
             }
           }
-        } catch (_) {}
+        } catch (_) {} finally {
+          if (timer) clearTimeout(timer);
+        }
 
         if (!tabsData || !tabsData.length) return false;
 
         const validTabs = tabsData.filter(item => item.id === 'main-matrix' || item.viewType === 'matrix-launcher' || item.viewType === 'section' || String(item.id).startsWith('section:'));
-        for (const item of validTabs) {
+        if (!validTabs.length) return false;
+
+        // Parallelize per-tab server revalidation so N saved tabs cost 1 RTT instead of N serial RTTs
+        const resolvedModes = await Promise.all(validTabs.map(async (item) => {
           let verifiedMode = item.mode || 'production';
           if (item.viewType === 'section' && typeof revalidateDraftFn === 'function') {
             try {
               const hasDraft = await revalidateDraftFn(item);
               if (!hasDraft && verifiedMode === 'development') {
-                verifiedMode = 'production'; // Reconcile stale mode
+                verifiedMode = 'production';
               }
             } catch {
               verifiedMode = 'production';
             }
           }
+          return verifiedMode;
+        }));
+
+        validTabs.forEach((item, idx) => {
+          const verifiedMode = resolvedModes[idx] || 'production';
 
           let vp = item.viewParams ? { ...item.viewParams } : (item.classId ? { classId: item.classId, sectionName: item.classId } : {});
           if ((!vp.classId && !vp.sectionName) && String(item.id).includes(':')) {
@@ -1412,9 +1438,9 @@
             mode: verifiedMode,
             activate: false
           });
-        }
+        });
 
-        if (this.tabs.size > 0) {
+        if (options.activate !== false && this.tabs.size > 0) {
           const firstId = this.tabs.keys().next().value;
           this.activateTab(firstId);
         }

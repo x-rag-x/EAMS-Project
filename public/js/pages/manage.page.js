@@ -88,7 +88,16 @@ function applyManageReadOnlyRestrictions() {
     'button[onclick*="saveRegulation"]',
     'button[onclick*="addBatchRow"]',
     'button[onclick*="quickAddBatch"]',
-    'button[onclick*="addSemesterDateRow"]'
+    'button[onclick*="addSemesterDateRow"]',
+    'button[onclick*="openNewSetModal"]',
+    'button[onclick*="openCloneSetModal"]',
+    'button[onclick*="openAddSubjectModal"]',
+    'button[onclick*="submitSetForApproval"]',
+    'button[onclick*="approveSet"]',
+    'button[onclick*="lockSet"]',
+    'button[onclick*="openAmendSetModal"]',
+    'button[onclick*="deleteSemesterSet"]',
+    '.sm-trash-btn'
   ];
   selectors.forEach(function (sel) {
     document.querySelectorAll(sel).forEach(function (el) {
@@ -413,36 +422,43 @@ function skelCurrentYearHtml() {
 
 function skelSubjectsHtml() {
   var rows = '<div class="m-skel-sm-row is-head" aria-hidden="true">'
-    + '<div class="m-skel m-skel-line" style="width:56px;height:10px;"></div>'
-    + '<div class="m-skel m-skel-line" style="width:120px;height:10px;"></div>'
-    + '<div class="m-skel m-skel-line" style="width:50px;height:10px;"></div>'
-    + '<div class="m-skel m-skel-line" style="width:90px;height:10px;"></div>'
-    + '<div class="m-skel m-skel-line" style="width:56px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:48px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:110px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:74px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:68px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:42px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:92px;height:10px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:68px;height:10px;"></div>'
+    + '<div></div>'
     + '</div>';
   for (var i = 0; i < 5; i++) {
     rows += '<div class="m-skel-sm-row" aria-hidden="true">'
-      + '<div class="m-skel m-skel-pill" style="width:72px;height:20px;"></div>'
-      + '<div class="m-skel m-skel-line" style="width:' + (i % 2 === 0 ? '72%' : '60%') + ';height:12px;"></div>'
-      + '<div class="m-skel m-skel-line" style="width:44px;height:12px;"></div>'
-      + '<div class="m-skel m-skel-line" style="width:76%;height:11px;"></div>'
-      + '<div class="m-skel" style="width:62px;height:24px;border-radius:8px;"></div>'
+      + '<div class="m-skel m-skel-line" style="width:64px;height:12px;"></div>'
+      + '<div style="display:flex;flex-direction:column;gap:5px;"><div class="m-skel m-skel-line" style="width:' + (i % 2 === 0 ? '74%' : '62%') + ';height:13px;"></div><div class="m-skel m-skel-line" style="width:48%;height:10px;"></div></div>'
+      + '<div style="display:flex;flex-direction:column;gap:5px;"><div class="m-skel m-skel-line" style="width:38px;height:13px;"></div><div class="m-skel m-skel-line" style="width:44px;height:10px;"></div></div>'
+      + '<div class="m-skel m-skel-pill" style="width:72px;height:22px;"></div>'
+      + '<div class="m-skel m-skel-line" style="width:28px;height:12px;"></div>'
+      + '<div class="m-skel m-skel-line" style="width:78%;height:12px;"></div>'
+      + '<div class="m-skel m-skel-line" style="width:48px;height:12px;"></div>'
+      + '<div class="m-skel" style="width:26px;height:26px;border-radius:8px;justify-self:end;"></div>'
       + '</div>';
   }
-  return '<div class="m-skel-sm-wrap" aria-hidden="true">'
-    + '<div class="m-skel-sm-card">'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">'
-    + '<div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:220px;">'
-    + '<div style="display:flex;gap:10px;align-items:center;">'
-    + '<div class="m-skel m-skel-line" style="width:260px;height:16px;"></div>'
-    + '<div class="m-skel m-skel-pill" style="width:74px;height:22px;"></div>'
+  return '<div class="sm-set-card" aria-hidden="true">'
+    + '<div class="sm-set-hd">'
+    + '<div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:240px;">'
+    + '<div class="m-skel m-skel-line" style="width:360px;max-width:90%;height:18px;"></div>'
+    + '<div class="m-skel m-skel-line" style="width:240px;height:12px;"></div>'
     + '</div>'
-    + '<div class="m-skel m-skel-line" style="width:210px;height:11px;"></div>'
+    + '<div class="m-skel m-skel-pill" style="width:160px;height:28px;"></div>'
     + '</div>'
-    + '<div style="display:flex;gap:8px;align-items:center;">'
-    + '<div class="m-skel" style="width:120px;height:30px;border-radius:8px;"></div>'
-    + '<div class="m-skel" style="width:140px;height:30px;border-radius:14px;"></div>'
-    + '</div></div></div>'
-    + '<div class="m-skel-sm-table">' + rows + '</div>'
+    + '<div class="sm-flow-bar">'
+    + '<div class="m-skel m-skel-pill" style="width:340px;max-width:100%;height:26px;"></div>'
+    + '<div style="display:flex;gap:8px;">'
+    + '<div class="m-skel m-skel-pill" style="width:94px;height:36px;"></div>'
+    + '<div class="m-skel m-skel-pill" style="width:120px;height:36px;"></div>'
+    + '<div class="m-skel m-skel-pill" style="width:170px;height:36px;"></div>'
+    + '</div></div>'
+    + rows
     + '</div>';
 }
 
@@ -758,22 +774,44 @@ function loadCalendar(){
   var calStatsBar = document.getElementById('cal-stats-bar');
   if(calStatsBar) calStatsBar.style.display = 'none';
 
-  dbToast('Syncing from database…','saving');
-  setManageSkeleton('cal-grid', skelCalCellsHtml(35));
-  apiCall('GET','/calendar?month='+m+'&year='+y).then(function(days){
-    var map={}; (Array.isArray(days)?days:[]).forEach(function(d){ var key=normalizeCalDateKey(d.dateKey || d.date || d); map[key]=d; });
-    calendarData=map;
-    updateFinalizedBadge(days);
-    renderCalGrid(map,m,y,'cal-grid',false);
-    updateCalStats(m,y);
-    dbToast('Synced successfully','success');
-  }).catch(function(){ 
-    calendarData = {};
-    renderCalGrid({},m,y,'cal-grid',false); 
-    updateFinalizedBadge([]); 
-    updateCalStats(m,y);
-    dbToast('Sync failed','error');
-  });
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="loadCalendar"]');
+  if (btn) {
+    withBtn(btn, {
+      busy: 'Syncing from database…',
+      done: 'Synced'
+    }, function() {
+      setManageSkeleton('cal-grid', skelCalCellsHtml(35));
+      return apiCall('GET','/calendar?month='+m+'&year='+y).then(function(days){
+        var map={}; (Array.isArray(days)?days:[]).forEach(function(d){ var key=normalizeCalDateKey(d.dateKey || d.date || d); map[key]=d; });
+        calendarData=map;
+        updateFinalizedBadge(days);
+        renderCalGrid(map,m,y,'cal-grid',false);
+        updateCalStats(m,y);
+        return days;
+      });
+    }).catch(function(){
+      calendarData = {};
+      renderCalGrid({},m,y,'cal-grid',false);
+      updateFinalizedBadge([]);
+      updateCalStats(m,y);
+      dbToast('Unable to load the calendar right now. Please try again in a moment.', 'error');
+    });
+  } else {
+    setManageSkeleton('cal-grid', skelCalCellsHtml(35));
+    apiCall('GET','/calendar?month='+m+'&year='+y).then(function(days){
+      var map={}; (Array.isArray(days)?days:[]).forEach(function(d){ var key=normalizeCalDateKey(d.dateKey || d.date || d); map[key]=d; });
+      calendarData=map;
+      updateFinalizedBadge(days);
+      renderCalGrid(map,m,y,'cal-grid',false);
+      updateCalStats(m,y);
+    }).catch(function(){
+      calendarData = {};
+      renderCalGrid({},m,y,'cal-grid',false);
+      updateFinalizedBadge([]);
+      updateCalStats(m,y);
+      dbToast('Unable to load the calendar right now. Please try again in a moment.', 'error');
+    });
+  }
 }
 
 function updateCalStats(m,y){
@@ -839,14 +877,12 @@ function generateMonthDefaults(){
   updateCalStats(m,y);
   var badge = document.getElementById('cal-finalized-badge');
   if (badge) { badge.innerHTML = '<re-icon icon="file-text"></re-icon> Local Draft'; badge.style.color = '#b45309'; }
-  dbToast('Month auto-filled locally and saved to session draft. Click Save Draft or Save & Finalize to push to DB.','success');
 }
 
 function clearCalendarDraft(){
   var m=parseInt(document.getElementById('cal-month-sel').value),y=parseInt(document.getElementById('cal-year-inp').value);
   clearCalDraftFromSession(m, y);
   loadCalendar();
-  dbToast('Session draft cleared. Synced with DB.','success');
 }
 
 function deleteCalendarMonth(){
@@ -865,12 +901,18 @@ function confirmDeleteCalendarMonth(){
   
   closeModal('delete-month-modal-bg');
   clearCalDraftFromSession(m, y);
-  dbToast('Deleting month from DB…','saving');
-  apiCall('DELETE','/calendar/month/clear?month='+m+'&year='+y).then(function(r){
-    dbToast('Month deleted from DB','success', (r.deletedCount||0)+' days removed');
-    loadCalendar();
+
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="confirmDeleteCalendarMonth"]');
+  withBtn(btn, {
+    busy: 'Deleting Month…',
+    done: 'Deleted Month'
+  }, function() {
+    return apiCall('DELETE','/calendar/month/clear?month='+m+'&year='+y).then(function(r){
+      loadCalendar();
+      return r;
+    });
   }).catch(function(err){
-    dbToast('Error: '+(err&&err.message?err.message:'Server error'),'error');
+    dbToast('Something went wrong while deleting the month. Check your connection and try again.', 'error');
   });
 }
 
@@ -897,9 +939,7 @@ function saveCalendarMonth(finalize){
   var m=parseInt(document.getElementById('cal-month-sel').value),y=parseInt(document.getElementById('cal-year-inp').value);
   var lastDay=new Date(y,m,0).getDate();
   var daysToSave=[];
-  
-  dbToast(finalize?'Finalizing month in DB…':'Saving drafts in DB…','saving');
-  
+
   for(var day=1;day<=lastDay;day++){
     var ds=y+'-'+pad2(m)+'-'+pad2(day);
     var doc=calendarData[ds];
@@ -930,15 +970,20 @@ function saveCalendarMonth(finalize){
     daysToSave.push({ date: ds, details: details, isFinalized: !!finalize });
   }
 
-  apiCall('POST', '/calendar/month/save', { month: m, year: y, days: daysToSave, isFinalized: !!finalize })
-    .then(function(r){
-      clearCalDraftFromSession(m, y);
-      dbToast(finalize ? 'Month finalized in DB' : 'Drafts saved in DB', 'success', daysToSave.length + ' days updated');
-      loadCalendar();
-    })
-    .catch(function(err){
-      dbToast('Error: ' + (err && err.message ? err.message : 'Error saving month'), 'error');
-    });
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveCalendarMonth"]');
+  withBtn(btn, {
+    busy: finalize ? 'Saving & Finalize…' : 'Saving Draft…',
+    done: finalize ? 'Saved & Finalize' : 'Saved Draft'
+  }, function() {
+    return apiCall('POST', '/calendar/month/save', { month: m, year: y, days: daysToSave, isFinalized: !!finalize })
+      .then(function(r){
+        clearCalDraftFromSession(m, y);
+        loadCalendar();
+        return r;
+      });
+  }).catch(function(err){
+    dbToast('The calendar month wasn’t saved. Please try again.', 'error');
+  });
 }
 
 // DAY MODAL & TIMING SETS
@@ -1700,7 +1745,7 @@ function saveDayModal() {
     var wStart = _dmWorkCustom ? ((document.getElementById('dm-work-start') || {}).value || '08:30') : '08:30';
     var wEnd = _dmWorkCustom ? ((document.getElementById('dm-work-end') || {}).value || '16:30') : '16:30';
     if (dmTimeToMin(wEnd) <= dmTimeToMin(wStart)) {
-      dbToast('End time must be after start time.', 'error');
+      showToast('End time must be after start time.', 'error');
       return;
     }
     yrs.forEach(function(yr) {
@@ -1714,7 +1759,7 @@ function saveDayModal() {
     var exStart = (document.getElementById('dm-start') || {}).value || '09:30';
     var exEnd = (document.getElementById('dm-end') || {}).value || '12:30';
     if (dmTimeToMin(exEnd) <= dmTimeToMin(exStart)) {
-      dbToast('Exam end time must be after start time.', 'error');
+      showToast('Exam end time must be after start time.', 'error');
       return;
     }
     yrs.forEach(function(yr) {
@@ -1764,7 +1809,7 @@ function saveDayModal() {
   var badge = document.getElementById('cal-finalized-badge');
   if (badge) { badge.innerHTML = '<re-icon icon="file-text"></re-icon> Local Draft'; badge.style.color = '#b45309'; }
   closeModal('day-modal-bg');
-  dbToast('Day updated in session draft. Click Save Draft or Save & Finalize to push to DB.', 'success');
+  showToast('Day updated in session draft. Click Save Draft or Save & Finalize to push to DB.', 'success');
 }
 
 // EXAMS
@@ -1818,7 +1863,7 @@ function loadDepts(){
   apiCall('GET','/depts').then(function(d){ 
     deptsData=Array.isArray(d)?d:[]; 
     populateDeptSelectsAll(); 
-  }).catch(function(){ dbToast('Failed to load depts','error');});
+  }).catch(function(){ dbToast('Loading the departments didn’t work. Give it another try.', 'error');});
 }
 function populateDeptSelectsAll(){
   var sel=document.getElementById('em-dept'); if(!sel) return;
@@ -2014,60 +2059,75 @@ function saveExam(finalize){
   var batch=document.getElementById('em-batch').value.trim();
   var start=document.getElementById('em-start').value, end=document.getElementById('em-end').value;
 
-  if(!title){showToast('Title is required','warn');return;} 
+  if(!title){showToast('Title is required','warn');return;}
   if(!type){showToast('Exam type required','warn');return;}
   if(!acYear){showToast('Academic Year is required','warn');return;}
   if(!batch){showToast('Batch is required','warn');return;}
   if(!semester){showToast('Semester is required','warn');return;}
-  if(!start||!end){showToast('Start and end dates required','warn');return;} 
+  if(!start||!end){showToast('Start and end dates required','warn');return;}
   if(start>end){showToast('Start must be before end','warn');return;}
 
-  dbToast('Saving exam & syncing calendar…','saving');
-  var deptEl=document.getElementById('em-dept'), deptId=deptEl.value||null, deptName=deptId?deptEl.options[deptEl.selectedIndex].text:'';
-  var Dates=[], cur=new Date(start+'T00:00:00'), endD=new Date(end+'T00:00:00');
-  while(cur<=endD){ Dates.push(cur.getFullYear()+'-'+pad2(cur.getMonth()+1)+'-'+pad2(cur.getDate())); cur.setDate(cur.getDate()+1); }
-  
-  apiCall(id?'PUT':'POST',id?'/exams/'+id:'/exams',{
-    title,
-    examType:type,
-    year,
-    semester,
-    academicYear:acYear,
-    batch:batch,
-    deptId,
-    deptName,
-    Dates,
-    timing:{start:document.getElementById('em-t-start').value,end:document.getElementById('em-t-end').value},
-    status:document.getElementById('em-status').value,
-    notes:document.getElementById('em-notes').value.trim(),
-    isFinalized:!!finalize
-  })
-  .then(function(r){
-    dbToast('Exam saved & calendar updated','success'); 
-    closeModal('exam-modal-bg'); 
-    loadExams(); 
-    if (Dates && Dates.length > 0) {
-      var p = Dates[0].split('-');
-      var emMonth = parseInt(p[1]), emYear = parseInt(p[0]);
-      document.getElementById('cal-month-sel').value = emMonth;
-      document.getElementById('cal-year-inp').value = emYear;
-      clearCalDraftFromSession(emMonth, emYear);
-    }
-    loadCalendar(); 
-  }).catch(function(err){ dbToast('Error: '+(err&&err.message?err.message:'Server error'),'error'); });
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveExam"]');
+  withBtn(btn, {
+    busy: 'Saving Exam…',
+    done: 'Saved Exam'
+  }, function() {
+    var deptEl=document.getElementById('em-dept'), deptId=deptEl.value||null, deptName=deptId?deptEl.options[deptEl.selectedIndex].text:'';
+    var Dates=[], cur=new Date(start+'T00:00:00'), endD=new Date(end+'T00:00:00');
+    while(cur<=endD){ Dates.push(cur.getFullYear()+'-'+pad2(cur.getMonth()+1)+'-'+pad2(cur.getDate())); cur.setDate(cur.getDate()+1); }
+
+    return apiCall(id?'PUT':'POST',id?'/exams/'+id:'/exams',{
+      title,
+      examType:type,
+      year,
+      semester,
+      academicYear:acYear,
+      batch:batch,
+      deptId,
+      deptName,
+      Dates,
+      timing:{start:document.getElementById('em-t-start').value,end:document.getElementById('em-t-end').value},
+      status:document.getElementById('em-status').value,
+      notes:document.getElementById('em-notes').value.trim(),
+      isFinalized:!!finalize
+    })
+    .then(function(r){
+      closeModal('exam-modal-bg');
+      loadExams();
+      if (Dates && Dates.length > 0) {
+        var p = Dates[0].split('-');
+        var emMonth = parseInt(p[1]), emYear = parseInt(p[0]);
+        document.getElementById('cal-month-sel').value = emMonth;
+        document.getElementById('cal-year-inp').value = emYear;
+        clearCalDraftFromSession(emMonth, emYear);
+      }
+      loadCalendar();
+      return r;
+    });
+  }).catch(function(err){
+    dbToast('The exam wasn’t deleted. Wait a few seconds and try again.', 'error');
+  });
 }
 
 async function deleteExam(){
   const ok = await showConfirm('Delete this exam? Calendar exam entries will also be removed.', 'Delete Exam', null, null, { danger: true, confirmText: 'Delete Exam' });
   if (!ok) return;
   var id=document.getElementById('em-id').value;
-  dbToast('Deleting exam & syncing calendar…','saving');
-  apiCall('DELETE','/exams/'+id).then(function(r){ 
-    dbToast('Exam deleted & calendar synced','success'); 
-    closeModal('exam-modal-bg'); 
-    loadExams(); 
-    loadCalendar(); 
-  }).catch(function(err){dbToast('Error: '+(err&&err.message?err.message:'Server error'),'error');});
+
+  var btn = document.getElementById('em-delete-btn');
+  withBtn(btn, {
+    busy: 'Deleting…',
+    done: 'Deleted'
+  }, function() {
+    return apiCall('DELETE','/exams/'+id).then(function(r){
+      closeModal('exam-modal-bg');
+      loadExams();
+      loadCalendar();
+      return r;
+    });
+  }).catch(function(err){
+    dbToast('Something went wrong while saving the exam. Try again, or reload the page if it keeps happening.', 'error');
+  });
 }
 
 // EXAM ATTENDANCE
@@ -2141,9 +2201,22 @@ function clearExamList(){ eaStudentList=[]; renderStudentList(); }
 function submitExamAttendance(){
   var examId=document.getElementById('ea-exam-sel').value, date=document.getElementById('ea-date-sel').value, hallNo=document.getElementById('ea-hall-inp').value.trim();
   if(!examId){showToast('Select an exam','warn');return;} if(!date){showToast('Select a date','warn');return;} if(!hallNo){showToast('Enter your hall number','warn');return;} if(!eaStudentList.length){showToast('Add at least one student','warn');return;}
-  dbToast('Submitting…','saving');
-  apiCall('POST','/exam-attendance',{examTrackId:examId,date,hallNo,records:eaStudentList.map(function(s){return{studentTrackId:s.trackId,regNo:s.regNo,name:s.name,deptName:s.deptName,year:s.year,status:s.status};})})
-    .then(function(r){ dbToast('Submitted — Hall '+hallNo,'success',eaStudentList.filter(function(s){return s.status==='present';}).length+' present'); clearExamList(); document.getElementById('ea-hall-inp').value=''; loadHallSummary(); }).catch(function(err){dbToast('Error: '+(err&&err.message?err.message:'Server error'),'error');});
+
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitExamAttendance"]');
+  withBtn(btn, {
+    busy: 'Submitting…',
+    done: 'Submitted'
+  }, function() {
+    return apiCall('POST','/exam-attendance',{examTrackId:examId,date,hallNo,records:eaStudentList.map(function(s){return{studentTrackId:s.trackId,regNo:s.regNo,name:s.name,deptName:s.deptName,year:s.year,status:s.status};})})
+      .then(function(r){
+        clearExamList();
+        document.getElementById('ea-hall-inp').value='';
+        loadHallSummary();
+        return r;
+      });
+  }).catch(function(err){
+    dbToast('Something went wrong while submitting the exam attendance. Please try again in a moment.', 'error');
+  });
 }
 function loadHallSummary(){
   var examId=document.getElementById('ea-exam-sel').value, date=document.getElementById('ea-date-sel').value||todayStr();
@@ -2247,66 +2320,122 @@ function renderRegulationsTable() {
   if (!tbody) return;
   clearManageBusy('regulations-tbody');
   if (!regulationsData.length) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--tdi);padding:18px;">No curriculum regulations configured. Click <strong>+ Add Regulation</strong>.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--tdi);padding:18px;">No curriculum regulations configured. Click <strong>+ Add regulation</strong>.</td></tr>';
     return;
   }
   var html = '';
   regulationsData.forEach(function(r) {
+    var code = r.code || '';
     var minAttVal = (r.minAttendance !== undefined && r.minAttendance !== null) ? r.minAttendance : 75;
     html += '<tr>';
-    html += '<td><span class="yr-badge yr-badge-I" style="font-weight:700;">' + escapeHtml(r.code || '—') + '</span></td>';
-    html += '<td><strong>' + escapeHtml(r.name || ('Regulation ' + r.code)) + '</strong></td>';
-    html += '<td>' + escapeHtml(r.year || r.code || '—') + '</td>';
-    html += '<td><span class="bge bgg" style="font-weight:700;">' + minAttVal + '%</span></td>';
-    html += '<td>' + (r.isDefault ? '<span class="status-badge status-published">● Default</span>' : '<span style="color:var(--tmu);font-size:12px;">Active</span>') + '</td>';
-    html += '<td>';
-    html += '<button class="btn-out btn-xs" style="color:var(--red,#dc2626);border-color:rgba(220,38,38,0.3);" onclick="deleteRegulation(\'' + escapeHtml(r.code || '') + '\')"><re-icon icon="trash2"></re-icon> Delete</button>';
+    html += '<td>' + escapeHtml(code || '—') + '</td>';
+    html += '<td><strong>' + escapeHtml(r.name || ('Regulation ' + code)) + '</strong></td>';
+    html += '<td>' + escapeHtml(r.year || code || '—') + '</td>';
+    html += '<td>' + minAttVal + '%</td>';
+    html += '<td>' + (r.isDefault
+      ? '<span class="yr-cur-badge">Default</span>'
+      : '<button type="button" class="yr-pill-out yr-pill-sm" onclick="makeDefaultRegulation(\'' + escapeHtml(code) + '\')">Make default</button>') + '</td>';
+    html += '<td style="text-align:right;white-space:nowrap;">';
+    html += '<div class="yr-tbl-actions">';
+    html += '<button type="button" class="yr-icon-btn" title="Edit regulation" aria-label="Edit regulation" onclick="openRegulationModal(\'' + escapeHtml(code) + '\')"><re-icon icon="edit" size="15"></re-icon></button>';
+    html += '<button type="button" class="yr-icon-btn danger" title="Delete regulation" aria-label="Delete regulation" onclick="deleteRegulation(\'' + escapeHtml(code) + '\')"><re-icon icon="trash2" size="15"></re-icon></button>';
+    html += '</div>';
     html += '</td>';
     html += '</tr>';
   });
   tbody.innerHTML = html;
 }
 
-function openRegulationModal() {
-  document.getElementById('reg-code-inp').value = '';
-  document.getElementById('reg-name-inp').value = '';
+function stepRegMinAtt(delta) {
+  var inp = document.getElementById('reg-minatt-inp');
+  var disp = document.getElementById('reg-minatt-display');
+  var cur = parseInt(inp && inp.value, 10);
+  if (isNaN(cur)) cur = 75;
+  var next = Math.max(0, Math.min(100, cur + delta));
+  if (inp) inp.value = next;
+  if (disp) disp.textContent = next + ' %';
+}
+
+function openRegulationModal(editCode) {
+  var existing = editCode ? regulationsData.find(function(r) { return String(r.code) === String(editCode); }) : null;
+  var titleEl = document.getElementById('reg-m-title');
+  var subEl = document.getElementById('reg-m-sub');
+  if (titleEl) titleEl.textContent = existing ? 'Edit curriculum regulation' : 'Add curriculum regulation';
+  if (subEl) subEl.textContent = 'Define the regulation year for subjects and batches';
+  document.getElementById('reg-code-inp').value = existing ? (existing.code || '') : '';
+  document.getElementById('reg-name-inp').value = existing ? (existing.name || '') : '';
+  var minAtt = existing && existing.minAttendance !== undefined && existing.minAttendance !== null ? existing.minAttendance : 75;
   var minAttInp = document.getElementById('reg-minatt-inp');
-  if (minAttInp) minAttInp.value = 75;
-  document.getElementById('reg-default-chk').checked = false;
+  var minAttDisp = document.getElementById('reg-minatt-display');
+  if (minAttInp) minAttInp.value = minAtt;
+  if (minAttDisp) minAttDisp.textContent = minAtt + ' %';
+  document.getElementById('reg-default-chk').checked = Boolean(existing && existing.isDefault);
   openModal('reg-modal-bg');
+}
+
+function makeDefaultRegulation(code) {
+  var existing = regulationsData.find(function(r) { return String(r.code) === String(code); });
+  if (!existing) return;
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="makeDefaultRegulation(\'' + code + '\')"]');
+  withBtn(btn, { busy: 'Updating…', done: 'Updated' }, function() {
+    return apiCall('POST', '/year/regulations', {
+      code: existing.code,
+      name: existing.name || ('Regulation ' + existing.code),
+      year: existing.year || existing.code,
+      isDefault: true,
+      minAttendance: (existing.minAttendance !== undefined && existing.minAttendance !== null) ? existing.minAttendance : 75
+    }).then(function(r) {
+      loadRegulations();
+      return r;
+    });
+  }).catch(function(err) {
+    dbToast('Updating the regulation didn’t work. Please try again.', 'error');
+  });
 }
 
 function saveRegulation() {
   var code = document.getElementById('reg-code-inp').value.trim();
   var name = document.getElementById('reg-name-inp').value.trim();
-  var minAtt = parseInt(document.getElementById('reg-minatt-inp')?.value, 10) || 75;
+  var minAtt = parseInt(document.getElementById('reg-minatt-inp')?.value, 10);
+  if (isNaN(minAtt)) minAtt = 75;
   var isDefault = document.getElementById('reg-default-chk').checked;
 
-  if (!code) { showToast('Regulation Code / Year is required', 'warn'); return; }
+  if (!code) { showToast('Regulation code / year is required', 'warn'); return; }
   if (!name) name = 'Regulation ' + code;
 
-  dbToast('Saving regulation…', 'saving');
-  apiCall('POST', '/year/regulations', { code: code, name: name, year: code, isDefault: isDefault, minAttendance: minAtt })
-    .then(function(res) {
-      dbToast('Regulation saved', 'success');
-      closeModal('reg-modal-bg');
-      loadRegulations();
-    }).catch(function(err) {
-      dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
-    });
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveRegulation"]');
+  withBtn(btn, {
+    busy: 'Saving Regulation…',
+    done: 'Saved Regulation'
+  }, function() {
+    return apiCall('POST', '/year/regulations', { code: code, name: name, year: code, isDefault: isDefault, minAttendance: minAtt })
+      .then(function(res) {
+        closeModal('reg-modal-bg');
+        loadRegulations();
+        return res;
+      });
+  }).catch(function(err) {
+    dbToast('Unable to save the regulation right now. Please try again.', 'error');
+  });
 }
 
 async function deleteRegulation(code) {
-  const ok = await showConfirm('Are you sure you want to delete Regulation ' + code + '?', 'Delete Regulation', null, null, { danger: true, confirmText: 'Delete Regulation' });
+  const ok = await showConfirm('Are you sure you want to delete Regulation ' + code + '?', 'Delete regulation', null, null, { danger: true, confirmText: 'Delete regulation' });
   if (!ok) return;
-  dbToast('Deleting regulation…', 'saving');
-  apiCall('DELETE', '/year/regulations/' + encodeURIComponent(code))
-    .then(function() {
-      dbToast('Regulation deleted', 'success');
-      loadRegulations();
-    }).catch(function(err) {
-      dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
-    });
+
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="deleteRegulation"]');
+  withBtn(btn, {
+    busy: 'Deleting Regulation…',
+    done: 'Deleted Regulation'
+  }, function() {
+    return apiCall('DELETE', '/year/regulations/' + encodeURIComponent(code))
+      .then(function() {
+        loadRegulations();
+        return {};
+      });
+  }).catch(function(err) {
+    dbToast('We couldn’t delete the regulation just now. Please try again in a moment.', 'error');
+  });
 }
 
 // Load / Render
@@ -2336,27 +2465,34 @@ function renderCurrentYear() {
   clearManageBusy('current-year-display');
   var currentYear = yearsData.find(function(y) { return y.isCurrent; });
   if (!currentYear) {
-    cont.innerHTML = '<div style="text-align:center;color:var(--tdi);padding:24px 16px;font-size:13px;">No active academic year set. Click <strong style="color:var(--gD);cursor:pointer;" onclick="openYearModal(null)">+ Add Academic Year</strong> to configure one.</div>';
+    cont.innerHTML = '<div style="text-align:center;color:var(--tdi);padding:24px 16px;font-size:13px;">No active academic year set. Click <strong style="color:var(--gD);cursor:pointer;" onclick="openYearModal(null)">+ Add academic year</strong> to configure one.</div>';
     return;
   }
-  
-  var html = '<div style="background:var(--gLt);border:2px solid var(--gM);border-radius:12px;padding:16px;">';
-  html += '<div style="font-size:20px;font-weight:800;color:var(--gD);margin-bottom:12px;"><re-icon icon="book-open"></re-icon> ' + (currentYear.academicYear || '—') + '</div>';
-  html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;">';
+
+  var displayYear = String(currentYear.academicYear || '—').replace(/-/g, ' – ');
+  var html = '<div class="yr-cur-hero">';
+  html += '<span class="yr-cur-year-num">' + escapeHtml(displayYear) + '</span>';
+  html += '<span class="yr-cur-badge">Current</span>';
+  html += '</div>';
+  html += '<div class="yr-cur-grid">';
   (currentYear.batches || []).forEach(function(b) {
     var idx = ROMAN_ORDER.indexOf(b.currentSem);
-    var pct = idx >= 0 ? Math.round(((idx + 1) / ROMAN_ORDER.length) * 100) : 0;
+    var semNum = idx >= 0 ? (idx + 1) : 1;
+    var batchDisplay = String(b.batch || '').replace(/-/g, ' – ');
     html += '<div class="yr-batch-card">';
-    html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">';
-    html += '<div style="font-size:13px;font-weight:700;color:var(--td);">' + b.batch + '</div>';
-    html += '<span class="yr-badge yr-badge-' + b.currentYear + '">Year ' + b.currentYear + '</span>';
+    html += '<div class="yr-batch-top">';
+    html += '<div class="yr-batch-top-left"><span class="yr-level-pill">Year ' + escapeHtml(b.currentYear) + '</span><span class="yr-batch-range">' + escapeHtml(batchDisplay) + '</span></div>';
+    html += '<button type="button" class="yr-icon-btn" title="Edit batch" aria-label="Edit batch ' + escapeHtml(b.batch) + '" onclick="openBatchModal(\'' + currentYear._id + '\',\'' + escapeHtml(b.batchTrackId) + '\',\'' + escapeHtml(b.batch) + '\',\'' + escapeHtml(b.currentYear) + '\',\'' + escapeHtml(b.currentSem) + '\')"><re-icon icon="edit" size="14"></re-icon></button>';
     html += '</div>';
-    html += '<div style="font-size:11px;color:var(--tmu);">Semester ' + b.currentSem + ' of VIII</div>';
-    html += '<div class="yr-progress-track"><div class="yr-progress-fill" style="width:' + pct + '%;"></div></div>';
-    html += '<button class="btn-out btn-xs" style="margin-top:10px;" onclick="openBatchModal(\'' + currentYear._id + '\',\'' + b.batchTrackId + '\',\'' + b.batch + '\',\'' + b.currentYear + '\',\'' + b.currentSem + '\')"><re-icon icon="edit"></re-icon> Edit</button>';
+    html += '<div class="yr-batch-sem">Semester <strong>' + semNum + '</strong> of 8</div>';
+    html += '<div class="yr-seg-track" aria-hidden="true">';
+    for (var i = 0; i < 8; i++) {
+      html += '<span class="yr-seg' + (i < semNum ? ' done' : '') + '"></span>';
+    }
+    html += '</div>';
     html += '</div>';
   });
-  html += '</div></div>';
+  html += '</div>';
   cont.innerHTML = html;
 }
 
@@ -2365,7 +2501,7 @@ function renderYearsTable() {
   if (!tbody) return;
   clearManageBusy('years-tbody');
   if (!yearsData.length) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--tdi);padding:24px;">No academic years configured. Click <strong>+ Add Academic Year</strong>.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--tdi);padding:24px;">No academic years configured. Click <strong>+ Add academic year</strong>.</td></tr>';
     return;
   }
 
@@ -2377,18 +2513,25 @@ function renderYearsTable() {
 
   var html = '';
   sorted.forEach(function(y) {
-    var batchPills = (y.batches || []).map(function(b) {
-      return '<span class="yr-batch-pill">' + escapeHtml(b.batch) + '<span class="yr-badge yr-badge-' + escapeHtml(b.currentYear) + '" style="padding:1px 6px;">' + escapeHtml(b.currentYear) + '·' + escapeHtml(b.currentSem) + '</span></span>';
-    }).join('');
-    var currentBadge = y.isCurrent ? '<span class="bge bgg"><re-icon icon="flag"></re-icon> Current</span>' : '<span class="bge bggy">—</span>';
+    var batchCount = (y.batches || []).length;
+    var batchText = batchCount + (batchCount === 1 ? ' batch' : ' batches');
+    var currentBadge = y.isCurrent ? '<span class="yr-cur-badge">Current</span>' : '<span style="color:var(--tmu);">—</span>';
     var createdAt = y.createdAt ? fmtDate(y.createdAt.split('T')[0]) : '—';
-    html += '<tr class="' + (y.isCurrent ? 'yr-row-current' : '') + '"><td class="b">' + escapeHtml(y.academicYear) + '</td><td>' + batchPills + '</td><td>' + currentBadge + '</td><td>' + escapeHtml(y.createdBy || '—') + '</td><td>' + createdAt + '</td>';
-    html += '<td style="white-space:nowrap;">';
+    var acadDisplay = String(y.academicYear || '—').replace(/-/g, ' – ');
+    html += '<tr class="' + (y.isCurrent ? 'yr-row-current' : '') + '"><td><strong>' + escapeHtml(acadDisplay) + '</strong></td><td>' + escapeHtml(batchText) + '</td><td>' + currentBadge + '</td><td>' + escapeHtml(y.createdBy || '—') + '</td><td>' + createdAt + '</td>';
+    html += '<td style="text-align:right;white-space:nowrap;">';
     if (isManageReadOnly()) {
       html += '—';
     } else {
-      html += '<button class="btn-out btn-xs" onclick="openYearModal(\'' + y._id + '\')" style="margin-right:4px;"><re-icon icon="edit"></re-icon></button>';
-      if (!y.isCurrent) html += '<button class="btn-danger btn-xs" onclick="setYearAsCurrent(\'' + y._id + '\')">Set Current</button>';
+      html += '<div class="yr-tbl-actions">';
+      html += '<button type="button" class="yr-icon-btn" title="Edit academic year" aria-label="Edit academic year" onclick="openYearModal(\'' + y._id + '\')"><re-icon icon="edit" size="15"></re-icon></button>';
+      if (!y.isCurrent) {
+        html += '<button type="button" class="yr-icon-btn" title="Set as current academic year" aria-label="Set as current academic year" onclick="setYearAsCurrent(\'' + y._id + '\')"><re-icon icon="star" size="15"></re-icon></button>';
+      } else {
+        html += '<button type="button" class="yr-icon-btn" title="Current academic year" aria-label="Current academic year" disabled style="opacity:.45;cursor:default;"><re-icon icon="star" size="15"></re-icon></button>';
+      }
+      html += '<button type="button" class="yr-icon-btn danger" title="Delete academic year" aria-label="Delete academic year" onclick="deleteYearById(\'' + y._id + '\')"><re-icon icon="trash2" size="15"></re-icon></button>';
+      html += '</div>';
     }
     html += '</td></tr>';
   });
@@ -2397,8 +2540,8 @@ function renderYearsTable() {
 
 // Add / Edit Academic Year modal
 function openYearModal(yearId) {
-  document.getElementById('ym-title').innerHTML = yearId ? '<re-icon icon="book-open"></re-icon> Edit Academic Year' : '<re-icon icon="book-open"></re-icon> Add Academic Year';
-  document.getElementById('ym-sub').textContent = yearId ? 'Update year and batch configurations' : 'Create a new academic year with batch configurations';
+  document.getElementById('ym-title').textContent = yearId ? 'Edit academic year' : 'Add academic year';
+  document.getElementById('ym-sub').textContent = yearId ? 'Update year and batch configurations' : 'Create a new academic year with its batches';
   document.getElementById('ym-id').value = yearId || '';
   document.getElementById('ym-delete-btn').style.display = yearId ? '' : 'none';
   document.getElementById('ym-acad-year').value = '';
@@ -2454,28 +2597,26 @@ function addSemesterDateRow(year, semester, startDate, endDate) {
 
   var rowId = 'sem-row-' + Date.now() + Math.floor(Math.random() * 1000);
 
-  var html = '<div class="batch-row" id="' + rowId + '" style="background:var(--gP);border:1.5px solid var(--br);border-radius:10px;padding:12px;position:relative;margin-bottom:8px;">';
-  html += '<button type="button" onclick="removeSemesterDateRow(\'' + rowId + '\')" style="position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.2);color:#dc2626;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center;"><re-icon icon="x"></re-icon></button>';
-
-  html += '<div style="padding-right:30px;margin-bottom:9px;"><span class="batch-preview">Semester Info</span></div>';
-
-  html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px;">';
-  html += '<div class="fg"><label class="fl">Year</label>';
-  html += '<select class="fc2 sem-year" data-id="' + rowId + '" onchange="onSemYearChange(\'' + rowId + '\')">';
-  html += '<option value="">— Select —</option>';
+  var html = '<div class="ym-sem-row" id="' + rowId + '">';
+  html += '<div class="ym-sem-grid">';
+  html += '<div class="fg"><label class="ym-mini-lbl">Semester</label>';
+  html += '<select class="yr-input sem-year" data-id="' + rowId + '" onchange="onSemYearChange(\'' + rowId + '\')">';
+  html += '<option value="">— Year —</option>';
   ['I', 'II', 'III', 'IV'].forEach(function(y) {
     html += '<option value="' + y + '"' + (y === year ? ' selected' : '') + '>Year ' + y + '</option>';
   });
   html += '</select></div>';
 
-  html += '<div class="fg"><label class="fl">Semester</label>';
-  html += '<select class="fc2 sem-semester" data-id="' + rowId + '"></select></div>';
+  html += '<div class="fg"><label class="ym-mini-lbl">Sem #</label>';
+  html += '<select class="yr-input sem-semester" data-id="' + rowId + '"></select></div>';
 
-  html += '<div class="fg"><label class="fl">Start Date</label>';
-  html += '<input type="date" class="fc2 sem-start" data-id="' + rowId + '" value="' + (startDate || '') + '"></div>';
+  html += '<div class="fg"><label class="ym-mini-lbl">Starts</label>';
+  html += '<input type="date" class="yr-input sem-start" data-id="' + rowId + '" value="' + (startDate || '') + '"></div>';
 
-  html += '<div class="fg"><label class="fl">End Date</label>';
-  html += '<input type="date" class="fc2 sem-end" data-id="' + rowId + '" value="' + (endDate || '') + '"></div>';
+  html += '<div class="fg"><label class="ym-mini-lbl">Ends</label>';
+  html += '<input type="date" class="yr-input sem-end" data-id="' + rowId + '" value="' + (endDate || '') + '"></div>';
+
+  html += '<button type="button" class="yr-icon-btn danger" style="margin-bottom:6px;" onclick="removeSemesterDateRow(\'' + rowId + '\')" title="Remove semester" aria-label="Remove semester"><re-icon icon="trash2" size="15"></re-icon></button>';
   html += '</div></div>';
 
   container.insertAdjacentHTML('beforeend', html);
@@ -2506,7 +2647,7 @@ function populateSemesterOptions(rowId, year, selectedSem) {
   var semesters = YEAR_SEM_MAP[year] || [];
   var html = '<option value="">— Select —</option>';
   semesters.forEach(function(s) {
-    html += '<option value="' + s + '"' + (s === selectedSem ? ' selected' : '') + '>Semester ' + s + '</option>';
+    html += '<option value="' + s + '"' + (s === selectedSem ? ' selected' : '') + '>Sem ' + s + '</option>';
   });
   semSelect.innerHTML = html;
 }
@@ -2522,7 +2663,7 @@ function removeSemesterDateRow(rowId) {
 function updateSemesterCount() {
   var container = document.getElementById('ym-semester-rows');
   if (!container) return;
-  var count = container.querySelectorAll('.batch-row').length;
+  var count = container.querySelectorAll('.ym-sem-row').length;
   var countEl = document.getElementById('ym-sem-count');
   if (countEl) countEl.textContent = count + (count === 1 ? ' semester' : ' semesters');
 }
@@ -2531,7 +2672,7 @@ function collectSemesterDates() {
   var container = document.getElementById('ym-semester-rows');
   if (!container) return [];
 
-  var rows = container.querySelectorAll('.batch-row');
+  var rows = container.querySelectorAll('.ym-sem-row');
   var semesterDates = [];
 
   rows.forEach(function(row) {
@@ -2607,48 +2748,33 @@ function addBatchRow(trackId, batch, year, sem, regulation) {
   var container = document.getElementById('ym-batch-rows');
   var rowId = 'batch-row-' + Date.now() + Math.floor(Math.random() * 1000);
 
-  var html = '<div class="batch-row" id="' + rowId + '" style="background:var(--gP);border:1.5px solid var(--br);border-radius:10px;padding:12px;position:relative;">';
-  html += '<button type="button" onclick="removeBatchRow(\'' + rowId + '\')" style="position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.2);color:#dc2626;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center;"><re-icon icon="x"></re-icon></button>';
+  var html = '<div class="batch-row" id="' + rowId + '">';
+  html += '<div class="ym-batch-grid">';
+  html += '<div class="fg"><label class="ym-mini-lbl">Batch</label>';
+  html += '<input type="text" class="yr-input batch-name" placeholder="2026-2030" value="' + (batch || '') + '" oninput="validateYearForm();autoBatchTrackId(this)"></div>';
 
-  html += '<div style="padding-right:30px;margin-bottom:9px;"><span class="batch-preview">Incomplete</span></div>';
+  html += '<div class="fg"><label class="ym-mini-lbl">Track ID</label>';
+  html += '<input type="text" class="yr-input batch-trackid" placeholder="TR-BATCH-2630" value="' + (trackId || '') + '" oninput="validateYearForm()"></div>';
 
-  html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px;">';
-  html += '<div class="fg"><label class="fl">Batch Track ID <span style="color:#dc2626;">*</span></label>';
-  html += '<input type="text" class="fc2 batch-trackid" placeholder="TR-BATCH-2630" value="' + (trackId || '') + '" oninput="validateYearForm();updateBatchPreview(this)"></div>';
-  html += '<div class="fg"><label class="fl">Batch <span style="color:#dc2626;">*</span></label>';
-  html += '<input type="text" class="fc2 batch-name" placeholder="2026-2030" value="' + (batch || '') + '" oninput="validateYearForm();autoBatchTrackId(this);updateBatchPreview(this)"></div>';
-  html += '</div>';
-
-  html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">';
-  html += '<div class="fg"><label class="fl">Current Year <span style="color:#dc2626;">*</span></label>';
-  html += '<select class="fc2 batch-year" onchange="onBatchYearChange(this)">';
-  html += '<option value="">— Select —</option>';
+  html += '<div class="fg"><label class="ym-mini-lbl">Year</label>';
+  html += '<select class="yr-input batch-year" onchange="onBatchYearChange(this)">';
+  html += '<option value="">—</option>';
   ['I', 'II', 'III', 'IV'].forEach(function(y) {
     html += '<option value="' + y + '"' + (y === year ? ' selected' : '') + '>Year ' + y + '</option>';
   });
   html += '</select></div>';
 
-  html += '<div class="fg"><label class="fl">Current Semester <span style="color:#dc2626;">*</span></label>';
-  html += '<select class="fc2 batch-sem"></select></div>';
+  html += '<div class="fg"><label class="ym-mini-lbl">Sem</label>';
+  html += '<select class="yr-input batch-sem"></select></div>';
 
-  html += '<div class="fg"><label class="fl">Regulation</label>';
-  html += '<select class="fc2 batch-regulation">';
-  html += '<option value="">— Default —</option>';
-  var regs = (regulationsData && regulationsData.length) ? regulationsData : [{ code: '2021', name: 'Regulation 2021' }, { code: '2025', name: 'Regulation 2025' }];
-  regs.forEach(function(r) {
-    var rCode = r.code || r;
-    var rName = r.name || ('Regulation ' + rCode);
-    html += '<option value="' + rCode + '"' + (String(rCode) === String(regulation) ? ' selected' : '') + '>' + rName + '</option>';
-  });
-  html += '</select></div>';
+  html += '<button type="button" class="yr-icon-btn danger" style="margin-bottom:6px;" onclick="removeBatchRow(\'' + rowId + '\')" title="Remove batch" aria-label="Remove batch"><re-icon icon="trash2" size="15"></re-icon></button>';
   html += '</div></div>';
 
   container.insertAdjacentHTML('beforeend', html);
 
   var row = document.getElementById(rowId);
   populateSemOptions(row.querySelector('.batch-sem'), year, sem);
-  row.querySelector('.batch-sem').setAttribute('onchange', 'validateYearForm();updateBatchPreview(this)');
-  updateBatchPreview(row);
+  row.querySelector('.batch-sem').setAttribute('onchange', 'validateYearForm()');
   validateYearForm();
 }
 
@@ -2717,10 +2843,10 @@ function validateYearForm() {
     checkEl.innerHTML = '<re-icon icon="alert-triangle"></re-icon> Use format YYYY-YYYY with consecutive years';
   } else {
     checkEl.classList.add('ok');
-    checkEl.innerHTML = '<re-icon icon="check"></re-icon> Looks good';
+    checkEl.innerHTML = '<re-icon icon="check"></re-icon> Format looks right (YYYY-YYYY)';
   }
 
-  var batchRows = document.querySelectorAll('.batch-row');
+  var batchRows = document.querySelectorAll('#ym-batch-rows .batch-row');
   if (countEl) countEl.textContent = batchRows.length + (batchRows.length === 1 ? ' batch' : ' batches');
 
   if (!validFormat || batchRows.length === 0) {
@@ -2835,44 +2961,74 @@ function saveYear() {
   // Collect semester dates
   var semesterDates = collectSemesterDates();
 
-  dbToast('Saving…', 'saving');
-  var payload = {
-    academicYear: acadYear,
-    batches: batches,
-    regulations: regulationsData,
-    semesterDates: semesterDates,
-    isCurrent: _ymCurrent
-  };
-  apiCall(id ? 'PUT' : 'POST', id ? '/year/' + id : '/year', payload)
-    .then(function(r) {
-      dbToast('Year saved', 'success');
-      closeModal('year-modal-bg');
-      loadYears();
-    }).catch(function(err) { dbToast('Error: ' + (err&&err.message?err.message:'Server error'), 'error'); });
+  var btn = document.getElementById('ym-save-btn');
+  withBtn(btn, {
+    busy: 'Saving Year…',
+    done: 'Saved Year'
+  }, function() {
+    var payload = {
+      academicYear: acadYear,
+      batches: batches,
+      regulations: regulationsData,
+      semesterDates: semesterDates,
+      isCurrent: _ymCurrent
+    };
+    return apiCall(id ? 'PUT' : 'POST', id ? '/year/' + id : '/year', payload)
+      .then(function(r) {
+        closeModal('year-modal-bg');
+        loadYears();
+        return r;
+      });
+  }).catch(function(err) {
+    dbToast('We couldn’t delete the academic year just now. Give it another try.', 'error');
+  });
 }
 
 async function deleteYear() {
-  const ok = await showConfirm('Delete this academic year? This will also remove configured batches.', 'Delete Academic Year', null, null, { danger: true, confirmText: 'Delete Year' });
+  const ok = await showConfirm('This also removes the batches set up for this year.', 'Delete academic year', null, null, { danger: true, confirmText: 'Delete year' });
   if (!ok) return;
   var id = document.getElementById('ym-id').value;
-  dbToast('Deleting…', 'saving');
-  apiCall('DELETE', '/year/' + id)
-    .then(function(r) {
-      dbToast('Year deleted', 'success');
-      closeModal('year-modal-bg');
-      loadYears();
-    }).catch(function(err) { dbToast('Error: ' + (err&&err.message?err.message:'Server error'), 'error'); });
+
+  var btn = document.getElementById('ym-delete-btn');
+  withBtn(btn, {
+    busy: 'Deleting Year…',
+    done: 'Deleted Year'
+  }, function() {
+    return apiCall('DELETE', '/year/' + id)
+      .then(function(r) {
+        closeModal('year-modal-bg');
+        loadYears();
+        return r;
+      });
+  }).catch(function(err) {
+    dbToast('Saving the academic year didn’t work. Wait a few seconds and try again.', 'error');
+  });
+}
+
+async function deleteYearById(yearId) {
+  const ok = await showConfirm('This also removes the batches set up for this year.', 'Delete academic year', null, null, { danger: true, confirmText: 'Delete year' });
+  if (!ok) return;
+  var btn = document.querySelector('[onclick*="deleteYearById(\'' + yearId + '\')"]');
+  withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, function() {
+    return apiCall('DELETE', '/year/' + yearId)
+      .then(function(r) {
+        loadYears();
+        return r;
+      });
+  }).catch(function() { dbToast('We couldn’t delete the academic year just now. Give it another try.', 'error'); });
 }
 
 async function setYearAsCurrent(yearId) {
-  const ok = await showConfirm('Set this as the current academic year?', 'Set Current Academic Year', null, null, { confirmText: 'Set as Current' });
+  const ok = await showConfirm('Set this as the current academic year?', 'Set current academic year', null, null, { confirmText: 'Set as current' });
   if (!ok) return;
-  dbToast('Updating…', 'saving');
-  apiCall('PUT', '/year/' + yearId, { isCurrent: true })
-    .then(function(r) {
-      dbToast('Current year updated', 'success');
-      loadYears();
-    }).catch(function(err) { dbToast('Error: ' + (err&&err.message?err.message:'Server error'), 'error'); });
+  var btn = document.querySelector('[onclick*="setYearAsCurrent(\'' + yearId + '\')"]');
+  withBtn(btn, { busy: 'Updating…', done: 'Updated' }, function() {
+    return apiCall('PUT', '/year/' + yearId, { isCurrent: true })
+      .then(function(r) {
+        loadYears();
+        return r;
+      });
+  }).catch(function() { dbToast('Updating the academic year didn’t work. Give it another try.', 'error'); });
 }
 
 // Edit Batch modal
@@ -2934,13 +3090,21 @@ function saveBatch() {
     }
     return b;
   });
-  dbToast('Saving…', 'saving');
-  apiCall('PUT', '/year/' + yearId, { batches: updatedBatches })
-    .then(function(r) {
-      dbToast('Batch updated', 'success');
-      closeModal('batch-modal-bg');
-      loadYears();
-    }).catch(function(err) { dbToast('Error: ' + (err&&err.message?err.message:'Server error'), 'error'); });
+
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveBatch"]');
+  withBtn(btn, {
+    busy: 'Saving Batch…',
+    done: 'Saved Batch'
+  }, function() {
+    return apiCall('PUT', '/year/' + yearId, { batches: updatedBatches })
+      .then(function(r) {
+        closeModal('batch-modal-bg');
+        loadYears();
+        return r;
+      });
+  }).catch(function(err) {
+    dbToast('The academic year wasn’t updated. Try again, or reload the page if it keeps happening.', 'error');
+  });
 }
 
 // =========================================================================
@@ -3024,6 +3188,131 @@ async function loadSmCatalogSubjects() {
   }
 }
 
+function smFmtBatch(batch) {
+  return String(batch || '').replace(/\s*[-–]\s*/, ' \u2013 ');
+}
+
+function smDeptShortLabel(dept) {
+  if (!dept) return 'DEPT';
+  return dept.shortCode || dept.code || dept.name || 'DEPT';
+}
+
+function smFmtAuditTime(val) {
+  if (!val) return '';
+  var d = new Date(val);
+  if (isNaN(d.getTime())) return '';
+  var date = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  var time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return date + ', ' + time;
+}
+
+function smFmtAuditAction(raw) {
+  var key = String(raw || '').trim();
+  var map = {
+    created: 'Set created',
+    subject_added: 'Subject added',
+    subject_removed: 'Subject removed',
+    submitted: 'Submitted for HOD approval',
+    approved: 'Approved by HOD',
+    locked: 'Set locked',
+    amended: 'Unlocked for amendment',
+    cloned: 'Set cloned'
+  };
+  return map[key.toLowerCase()] || (key ? key.replace(/_/g, ' ') : 'Updated');
+}
+
+function smConfirm(opts) {
+  return new Promise(function (resolve) {
+    var modal = document.getElementById('modal-sm-confirm');
+    var icEl = document.getElementById('sm-confirm-ic');
+    var titleEl = document.getElementById('sm-confirm-title');
+    var msgEl = document.getElementById('sm-confirm-msg');
+    var okBtn = document.getElementById('sm-confirm-ok');
+    var cancelBtn = document.getElementById('sm-confirm-cancel');
+    if (!modal || !titleEl || !msgEl || !okBtn || !cancelBtn) {
+      resolve(showConfirm(opts.message || '', opts.title || 'Confirm', null, null, {
+        confirmText: opts.confirmText || 'Confirm',
+        danger: opts.tone === 'dark'
+      }));
+      return;
+    }
+
+    var settled = false;
+    function finish(val) {
+      if (settled) return;
+      settled = true;
+      modal.removeEventListener('modal:before-close', onBeforeClose);
+      modal.removeEventListener('click', onBackdrop);
+      okBtn.onclick = null;
+      cancelBtn.onclick = null;
+      closeModal('modal-sm-confirm', true);
+      resolve(Boolean(val));
+    }
+    function onBeforeClose(e) {
+      e.preventDefault();
+      finish(false);
+    }
+    function onBackdrop(e) {
+      if (e.target === modal) finish(false);
+    }
+
+    if (icEl) icEl.innerHTML = '<re-icon icon="' + escapeHtml(opts.icon || 'alert-triangle') + '" size="18"></re-icon>';
+    titleEl.textContent = opts.title || 'Confirm action';
+    msgEl.textContent = opts.message || '';
+    okBtn.textContent = opts.confirmText || 'Confirm';
+    okBtn.className = 'sm-pill-btn ' + (opts.tone === 'green' ? 'sm-pill-pri' : 'sm-pill-dark');
+
+    okBtn.onclick = function () { finish(true); };
+    cancelBtn.onclick = function () { finish(false); };
+    modal.addEventListener('modal:before-close', onBeforeClose);
+    modal.addEventListener('click', onBackdrop);
+    openModal('modal-sm-confirm');
+  });
+}
+
+function smBuildBatchOptions(batches) {
+  var activeAcad = (typeof yearsData !== 'undefined' && Array.isArray(yearsData))
+    ? (yearsData.find(function (y) { return y.isCurrent; }) || yearsData[0])
+    : null;
+  var acadStartMatch = activeAcad && activeAcad.academicYear ? String(activeAcad.academicYear).match(/(\d{4})/) : null;
+  var acadStart = acadStartMatch ? parseInt(acadStartMatch[1], 10) : (new Date().getMonth() >= 5 ? new Date().getFullYear() : new Date().getFullYear() - 1);
+  var ROMAN_Y = ['I', 'II', 'III', 'IV'];
+  return (batches || []).map(function (b) {
+    var yearLabel = '';
+    if (activeAcad && Array.isArray(activeAcad.batches)) {
+      var foundB = activeAcad.batches.find(function (x) { return x && (x.batch === b || x.batchTrackId === b); });
+      if (foundB && foundB.currentYear) yearLabel = 'Year ' + foundB.currentYear;
+    }
+    if (!yearLabel) {
+      var bm = String(b || '').match(/(\d{4})/);
+      if (bm) {
+        var off = acadStart - parseInt(bm[1], 10);
+        if (off >= 0 && off < ROMAN_Y.length) yearLabel = 'Year ' + ROMAN_Y[off];
+      }
+    }
+    return '<option value="' + escapeHtml(b) + '"' + (yearLabel ? ' data-year="' + escapeHtml(yearLabel) + '"' : '') + '>' + escapeHtml(smFmtBatch(b)) + '</option>';
+  }).join('');
+}
+
+function syncSmYearSemPair(yearId, semId, preferredSem) {
+  var yEl = document.getElementById(yearId);
+  var sEl = document.getElementById(semId);
+  if (!yEl || !sEl) return;
+  var yr = yEl.value || 'I';
+  var allowed = YEAR_SEM_MAP[yr] || ['I', 'II'];
+  var curSem = preferredSem || sEl.value;
+  var targetSem = allowed.indexOf(curSem) !== -1 ? curSem : allowed[0];
+  sEl.innerHTML = allowed.map(function (s) {
+    return '<option value="' + s + '"' + (s === targetSem ? ' selected' : '') + '>Sem ' + s + '</option>';
+  }).join('');
+  sEl.value = targetSem;
+  if (typeof SearchableDropdown !== 'undefined') {
+    var inst = SearchableDropdown.get(sEl);
+    if (inst) inst.rebuild();
+    SearchableDropdown.sync(semId);
+  }
+}
+
 function populateSmFilters() {
   var regSel = document.getElementById('sm-filter-reg');
   var deptSel = document.getElementById('sm-filter-dept');
@@ -3032,8 +3321,8 @@ function populateSmFilters() {
   if (regSel && (!regSel.options.length || regSel.options.length <= 1)) {
     regSel.innerHTML = _smData.regulations.map(function(r) {
       var code = r.code || r;
-      var name = r.name ? code + ' - ' + r.name : code;
-      return '<option value="' + escapeHtml(code) + '" data-badge="' + escapeHtml(code) + '">' + escapeHtml(name) + '</option>';
+      var label = r.name || ('Regulation ' + code);
+      return '<option value="' + escapeHtml(code) + '" data-badge="' + escapeHtml(code) + '">' + escapeHtml(label) + '</option>';
     }).join('');
   }
 
@@ -3045,11 +3334,10 @@ function populateSmFilters() {
   }
 
   if (batchSel && (!batchSel.options.length || batchSel.options.length <= 1)) {
-    batchSel.innerHTML = _smData.batches.map(function(b) {
-      return '<option value="' + escapeHtml(b) + '" data-badge="' + escapeHtml(b) + '">' + escapeHtml(b) + '</option>';
-    }).join('');
+    batchSel.innerHTML = smBuildBatchOptions(_smData.batches);
   }
 
+  syncSmYearSemPair('sm-filter-year', 'sm-filter-sem');
   initSmFilterDropdowns();
 }
 
@@ -3084,6 +3372,7 @@ function initSmFilterDropdowns() {
 }
 
 async function onSmFilterChange() {
+  syncSmYearSemPair('sm-filter-year', 'sm-filter-sem');
   await fetchActiveSemesterSet();
 }
 
@@ -3149,16 +3438,13 @@ function renderEmptySetState(deptId, batch, year, semester) {
   var dName = deptObj ? (deptObj.name || deptObj.code) : 'Department';
 
   container.innerHTML =
-    '<div class="card" style="text-align:center;padding:54px 20px;">' +
-    '  <div style="font-size:36px;margin-bottom:10px;">📚</div>' +
-    '  <h3 style="font-size:17px;font-weight:700;margin:0 0 6px 0;">No Semester Subject Set Configured</h3>' +
-    '  <p style="font-size:13px;color:var(--tmu);max-width:520px;margin:0 auto 18px auto;">' +
-    '    No semester set exists yet for <b>' + escapeHtml(dName) + '</b> (' + escapeHtml(batch) + ' Year ' + escapeHtml(year) + ' Sem ' + escapeHtml(semester) + '). ' +
-    '    Create a set or clone from an existing term to start timetable planning.' +
-    '  </p>' +
-    '  <div style="display:flex;justify-content:center;gap:10px;">' +
-    '    <button class="btn-pri" onclick="openNewSetModal()"><re-icon icon="plus" size="13"></re-icon> Create New Set</button>' +
-    '    <button class="btn-out" onclick="openCloneSetModal()"><re-icon icon="copy" size="13"></re-icon> Clone from Previous</button>' +
+    '<div class="sm-empty-card">' +
+    '  <div class="sm-empty-ic" aria-hidden="true"><re-icon icon="book" size="22"></re-icon></div>' +
+    '  <h3>No semester subject set configured</h3>' +
+    '  <p>No semester set exists yet for <b>' + escapeHtml(dName) + '</b> (' + escapeHtml(smFmtBatch(batch)) + ' &middot; Year ' + escapeHtml(year) + ' &middot; Sem ' + escapeHtml(semester) + '). Create a set or clone from an existing term to start timetable planning.</p>' +
+    '  <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">' +
+    '    <button type="button" class="sm-pill-btn sm-pill-pri" onclick="openNewSetModal()"><re-icon icon="plus" size="14"></re-icon> Create new set</button>' +
+    '    <button type="button" class="sm-pill-btn sm-pill-out" onclick="openCloneSetModal()"><re-icon icon="copy" size="14"></re-icon> Clone from previous</button>' +
     '  </div>' +
     '</div>';
 }
@@ -3168,165 +3454,215 @@ function renderActiveSetEditor(set, capacity) {
   if (!container || !set) return;
   clearManageBusy('sm-active-set-container');
 
-  var statusCls = set.status === 'Locked' ? 'green' : (set.status === 'HOD_Approved' ? 'purple' : (set.status === 'Submitted' ? 'orange' : 'amber'));
   var isLocked = set.status === 'Locked';
-  var isApproved = set.status === 'HOD_Approved' || isLocked;
-  var isSubmitted = set.status === 'Submitted' || isApproved;
   var isDraft = set.status === 'Draft';
+  var stepIdx = isLocked ? 4 : (set.status === 'HOD_Approved' ? 3 : (set.status === 'Submitted' ? 2 : 1));
 
   var subjects = Array.isArray(set.subjects) ? set.subjects : [];
-  var capText = capacity ? capacity.summaryText : (subjects.length + ' subjects');
-  var capColor = capacity && capacity.isOverCapacity ? '#dc2626' : '#15803d';
+  var deptObj = _smData.departments.find(function(d) { return String(d._id) === String(set.deptId); });
+  var fullDeptName = set.deptName || (deptObj && deptObj.name) || 'Department';
+  var capAllotted = capacity && typeof capacity.allotted === 'number' ? capacity.allotted : null;
+  var capTotal = capacity && typeof capacity.totalCapacity === 'number' ? capacity.totalCapacity : null;
+  var capBadgeText = capAllotted !== null && capTotal !== null
+    ? (capAllotted + ' of ' + capTotal + ' periods planned')
+    : (subjects.length + ' subjects planned');
+  var isOverCap = Boolean(capacity && capacity.isOverCapacity);
 
-  // Action Buttons
+  var steps = [
+    { num: 1, label: 'Draft' },
+    { num: 2, label: 'Submitted' },
+    { num: 3, label: 'HOD approved' },
+    { num: 4, label: 'Locked' }
+  ];
+  var stepperHtml = steps.map(function (st, idx) {
+    var cls = st.num === stepIdx ? 'is-active' : (st.num < stepIdx ? 'is-done' : '');
+    var lineCls = st.num < stepIdx ? 'is-done' : '';
+    var item = '<span class="sm-step ' + cls + '"><span class="sm-step-num">' + st.num + '</span><span>' + st.label + '</span></span>';
+    return idx < steps.length - 1 ? (item + '<span class="sm-step-line ' + lineCls + '" aria-hidden="true"></span>') : item;
+  }).join('');
+
   var actionButtons = '';
   if (isDraft) {
     actionButtons =
-      '<button class="btn-pri btn-sm" onclick="submitSetForApproval(\'' + set._id + '\')"><re-icon icon="send" size="12"></re-icon> Submit for HOD Approval</button> ' +
-      '<button class="btn-out btn-sm" onclick="openAddSubjectModal()"><re-icon icon="plus" size="12"></re-icon> Add Subject</button> ' +
-      '<button class="btn-out btn-sm" style="color:#dc2626;" onclick="deleteSemesterSet(\'' + set._id + '\')"><re-icon icon="trash2" size="12"></re-icon> Delete</button>';
+      '<button type="button" class="sm-pill-btn sm-pill-out" onclick="deleteSemesterSet(\'' + escapeHtml(set._id) + '\')"><re-icon icon="trash2" size="14"></re-icon> Delete set</button>' +
+      '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openAddSubjectModal()"><re-icon icon="plus" size="14"></re-icon> Add subject</button>' +
+      '<button type="button" class="sm-pill-btn sm-pill-pri" onclick="submitSetForApproval(\'' + escapeHtml(set._id) + '\')"><re-icon icon="send" size="14"></re-icon> Submit for HOD approval</button>';
   } else if (set.status === 'Submitted') {
     actionButtons =
-      '<button class="btn-pri btn-sm" style="background:#7e22ce;" onclick="approveSet(\'' + set._id + '\')"><re-icon icon="check" size="12"></re-icon> HOD Approve Set</button> ' +
-      '<button class="btn-out btn-sm" onclick="openAddSubjectModal()"><re-icon icon="plus" size="12"></re-icon> Add Subject</button>';
+      '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openAddSubjectModal()"><re-icon icon="plus" size="14"></re-icon> Add subject</button>' +
+      '<button type="button" class="sm-pill-btn sm-pill-pri" onclick="approveSet(\'' + escapeHtml(set._id) + '\')"><re-icon icon="check" size="14"></re-icon> HOD approve set</button>';
   } else if (set.status === 'HOD_Approved') {
     actionButtons =
-      '<button class="btn-pri btn-sm" style="background:#15803d;" onclick="lockSet(\'' + set._id + '\')"><re-icon icon="lock" size="12"></re-icon> Lock Set for Auto Gen</button> ' +
-      '<button class="btn-out btn-sm" onclick="openAmendSetModal()"><re-icon icon="edit" size="12"></re-icon> Revert to Draft</button>';
+      '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openAmendSetModal()"><re-icon icon="edit" size="14"></re-icon> Revert to draft</button>' +
+      '<button type="button" class="sm-pill-btn sm-pill-pri" onclick="lockSet(\'' + escapeHtml(set._id) + '\')"><re-icon icon="lock" size="14"></re-icon> Lock set</button>';
   } else if (isLocked) {
     actionButtons =
-      '<button class="btn-out btn-sm" style="color:#b45309;" onclick="openAmendSetModal()"><re-icon icon="unlock" size="12"></re-icon> Unlock for Amendment</button>';
+      '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openAmendSetModal()"><re-icon icon="unlock" size="14"></re-icon> Unlock for amendment</button>';
   }
 
-  container.innerHTML =
-    '<div class="card" style="margin-bottom:16px;">' +
-    '  <div class="card-hd" style="flex-wrap:wrap;gap:12px;">' +
-    '    <div>' +
-    '      <div style="display:flex;align-items:center;gap:10px;">' +
-    '        <h2 style="font-size:16px;font-weight:700;margin:0;">' + escapeHtml(set.deptName) + ' &bull; Batch ' + escapeHtml(set.batch) + ' &bull; Year ' + escapeHtml(set.year) + ' Sem ' + escapeHtml(set.semester) + '</h2>' +
-    '        <span class="pill ' + statusCls + '" style="font-size:11px;font-weight:700;">' + escapeHtml(set.status) + '</span>' +
-    '      </div>' +
-    '      <div style="font-size:12px;color:var(--tmu);margin-top:4px;">Regulation: <b>' + escapeHtml(set.regulation) + '</b> &bull; Track ID: <code>' + escapeHtml(set.trackId) + '</code>' +
-    (set.lockedAt ? ' &bull; Locked on ' + new Date(set.lockedAt).toLocaleDateString() + ' by ' + escapeHtml(set.lockedBy) : '') +
-    '      </div>' +
-    '    </div>' +
-    '    <div style="display:flex;align-items:center;gap:10px;">' +
-    '      <div style="font-size:12.5px;font-weight:700;color:' + capColor + ';background:rgba(21,128,61,0.08);padding:5px 12px;border-radius:8px;">' +
-    '        ⚡ ' + escapeHtml(capText) +
-    '      </div>' +
-    '      <div style="display:flex;gap:6px;">' + actionButtons + '</div>' +
-    '    </div>' +
-    '  </div>' +
+  var blendEnabled = isSmBlendFeatureEnabled();
+  var alertMessages = [];
+  if (capacity && Array.isArray(capacity.flagged)) {
+    capacity.flagged.forEach(function (f) {
+      if (f && f.message && f.type !== 'info') {
+        alertMessages.push({ blocker: f.type === 'blocker', text: f.message });
+      }
+    });
+  }
+  subjects.forEach(function (s) {
+    var subDoc = s.subjectId || {};
+    if (blendEnabled && Boolean(s.isBlend || subDoc.isBlend)) {
+      var tSlots = Number(s.blendTheorySlots || subDoc.blendTheorySlots || 4);
+      var lSlots = Number(s.blendLabSlots || subDoc.blendLabSlots || 3);
+      var ceiling = Math.max(tSlots + lSlots, 6);
+      if (tSlots + lSlots >= 6) {
+        alertMessages.push({
+          blocker: false,
+          text: (subDoc.name || 'Blend subject') + ': the theory part is at its weekly ceiling of ' + ceiling + ' periods with the lab.'
+        });
+      }
+    }
+  });
+  var hasBlockerAlert = alertMessages.some(function (a) { return a.blocker; });
+  var alertStripHtml = alertMessages.length
+    ? '<div class="sm-alert-strip ' + (hasBlockerAlert ? 'is-blocker' : '') + '">' +
+        alertMessages.map(function (a) {
+          return '<div class="sm-alert-item"><re-icon icon="alert-triangle" size="14"></re-icon><span>' + escapeHtml(a.text) + '</span></div>';
+        }).join('') +
+      '</div>'
+    : '';
 
-    // Warnings/Blockers from capacity
-    (capacity && capacity.flagged && capacity.flagged.length ?
-      '<div style="padding:10px 16px;background:#fefce8;border-bottom:1px solid #fef08a;font-size:12px;color:#854d0e;">' +
-      capacity.flagged.map(function(f) { return '<div>&bull; ' + escapeHtml(f.message) + '</div>'; }).join('') +
-      '</div>' : '') +
+  var regLabel = /^regulation/i.test(String(set.regulation || '')) ? String(set.regulation) : ('Regulation ' + (set.regulation || '2025'));
+  var regParts = regLabel.match(/^(Regulation)\s+(.+)$/i);
+  var regHtml = regParts
+    ? escapeHtml(regParts[1]) + ' <b>' + escapeHtml(regParts[2]) + '</b>'
+    : '<b>' + escapeHtml(regLabel) + '</b>';
 
-    // Subjects Table
-    '  <div class="tw">' +
-    '    <table class="tbl">' +
-    '      <thead>' +
-    '        <tr>' +
-    '          <th>Code</th>' +
-    '          <th>Subject Name</th>' +
-    '          <th>Type</th>' +
-    '          <th>Credits</th>' +
-    '          <th>Target Slots</th>' +
-    '          <th>Slots (Min-Max)</th>' +
-    '          <th>Category</th>' +
-    '          <th>Block</th>' +
-    '          <th>Teaching Dept</th>' +
-    '          <th>Combined Classes</th>' +
-    '          <th style="text-align:right;">Actions</th>' +
-    '        </tr>' +
-    '      </thead>' +
-    '      <tbody>' +
-    (!subjects.length ?
-      '<tr><td colspan="11" style="text-align:center;padding:28px;color:var(--tdi);">No subjects added to this set yet. Click "+ Add Subject" to add courses from the catalog.</td></tr>' :
-      subjects.flatMap(function(s) {
+  var rowsHtml = !subjects.length
+    ? '<tr><td colspan="8" style="text-align:center;padding:34px 16px;color:var(--tmu);">No subjects added to this set yet. Click <b>+ Add subject</b> to add courses from the catalog.</td></tr>'
+    : subjects.map(function (s) {
         var subDoc = s.subjectId || {};
         var sCode = subDoc.code || subDoc.courseCode || '—';
         var sName = subDoc.name || 'Subject';
         var sType = subDoc.type || 'Theory';
-        var blendEnabled = isSmBlendFeatureEnabled();
+        var credits = subDoc.credits != null ? subDoc.credits : 3;
         var isBlend = blendEnabled && Boolean(s.isBlend || subDoc.isBlend);
-        var catCls = s.category === 'hard' ? 'dan' : (s.category === 'important' ? 'warn' : 'pri');
-        var teachDept = s.teachingDeptName || (s.teachingDeptId ? s.teachingDeptId.name : 'Home Dept');
+        var catRaw = String(s.category || 'easy').toLowerCase();
+        var catKey = catRaw === 'hard' ? 'hard' : (catRaw === 'important' ? 'important' : 'easy');
+        var catLabel = catKey.charAt(0).toUpperCase() + catKey.slice(1);
+        var teachDept = s.teachingDeptName || (s.teachingDeptId && s.teachingDeptId.name) || fullDeptName;
+        if (/^home\s*dep/i.test(teachDept)) teachDept = fullDeptName;
 
-        // Combined info
-        var cg = (set.combinedGroups || []).find(function(g) {
+        var cg = (set.combinedGroups || []).find(function (g) {
           return String(g.subjectId?._id || g.subjectId) === String(subDoc._id || s.subjectId);
         });
-        var combinedInfo = cg && cg.classNames && cg.classNames.length ?
-          '<span class="pill pri" style="font-size:11px;">' + cg.classNames.join(', ') + '</span>' :
-          '<span style="color:var(--tdi);font-size:11px;">Single</span>';
+        var combinedHtml = cg && cg.classNames && cg.classNames.length
+          ? '<span class="sm-comb-pill">' + escapeHtml(cg.classNames.join(', ')) + '</span>'
+          : '<span class="sm-comb-single">Single</span>';
 
-        var hasSeparateLabRow = isBlend && sType !== 'Lab' && subjects.some(function(o) {
-          var oDoc = o.subjectId || {};
-          if (String(oDoc._id || o.subjectId) === String(subDoc._id || s.subjectId)) return false;
-          var oCode = (oDoc.code || oDoc.courseCode || '').toUpperCase();
-          return (oDoc.type === 'Lab') && sCode !== '—' && oCode === sCode.toUpperCase();
-        });
+        var subMeta = '';
+        var weeklyMain = '';
+        var weeklySub = '';
+        var blockCell = '';
 
-        var makeRow = function(rowName, rowType, rowSlots, rowMin, rowMax, rowBlk, showBlendPill, allowDelete) {
-          var slotCell = showBlendPill
-            ? (rowSlots + ' <span class="pill" style="font-size:10px;background:#f3e8ff;color:#7e22ce;margin-left:4px;">Blend</span>')
-            : rowSlots;
-          return '<tr>' +
-            '<td><code>' + escapeHtml(sCode) + '</code></td>' +
-            '<td><b>' + escapeHtml(rowName) + '</b></td>' +
-            '<td><span class="pill ' + (rowType === 'Lab' ? 'warn' : 'pri') + '" style="font-size:11px;">' + escapeHtml(rowType) + '</span></td>' +
-            '<td>' + (subDoc.credits ?? 3) + '</td>' +
-            '<td><b>' + slotCell + '</b></td>' +
-            '<td>' + rowMin + ' – ' + rowMax + '</td>' +
-            '<td><span class="pill ' + catCls + '" style="font-size:11px;text-transform:capitalize;">' + escapeHtml(s.category || 'easy') + '</span></td>' +
-            '<td>' + rowBlk + '</td>' +
-            '<td style="font-size:12px;color:var(--tmu);">' + escapeHtml(teachDept) + '</td>' +
-            '<td>' + combinedInfo + '</td>' +
-            '<td style="text-align:right;">' +
-            (allowDelete
-              ? (!isLocked ?
-                  '<button class="btn-out btn-xs" style="color:#dc2626;" onclick="removeSubjectFromSet(\'' + subDoc._id + '\')"><re-icon icon="trash2" size="11"></re-icon></button>' :
-                  '<span style="font-size:11px;color:var(--tmu);">Locked</span>')
-              : '<span style="font-size:10.5px;color:var(--tmu);">Lab Part</span>') +
-            '</td>' +
-            '</tr>';
-        };
-
-        if (isBlend && sType !== 'Lab' && !hasSeparateLabRow) {
+        if (isBlend && sType !== 'Lab') {
           var tSlots = Number(s.blendTheorySlots || subDoc.blendTheorySlots || 4);
           var lSlots = Number(s.blendLabSlots || subDoc.blendLabSlots || 3);
-          var labLabel = sName.toLowerCase().includes('lab') ? sName : (sName + ' Lab');
-          return [
-            makeRow(sName, 'Theory', tSlots, tSlots, Math.max(tSlots, (s.slotsMax || 7) - lSlots), s.blockLength || 1, true, true),
-            makeRow(labLabel, 'Lab', lSlots, lSlots, lSlots, 3, true, false)
-          ];
+          var lBlock = Number(s.blockLength || subDoc.blockLength || 3);
+          var labPhrase = lBlock === 3 ? 'one 3-period block' : (lBlock === 2 ? 'one 2-period block' : lBlock + '-period block');
+          subMeta = 'Blend &middot; Theory ' + tSlots + ' + Lab ' + lSlots + ' (' + labPhrase + ')';
+          weeklyMain = tSlots + ' + ' + lSlots;
+          weeklySub = 'theory + lab';
+          blockCell = '1 / ' + lBlock;
+        } else {
+          var tVal = Number(s.slotsTarget || 5);
+          var minVal = Number(s.slotsMin != null ? s.slotsMin : tVal);
+          var maxVal = Number(s.slotsMax != null ? s.slotsMax : Math.max(tVal, 7));
+          var blkVal = Number(s.blockLength || (sType === 'Lab' ? 3 : 1));
+          subMeta = escapeHtml(sType) + ' &middot; ' + credits + ' ' + (credits === 1 ? 'credit' : 'credits');
+          weeklyMain = String(tVal);
+          weeklySub = (blkVal === 2 && tVal === 2) ? 'one double' : (minVal + ' \u2013 ' + maxVal);
+          blockCell = String(blkVal);
         }
 
-        return [
-          makeRow(sName, sType, s.slotsTarget || 5, s.slotsMin || 5, s.slotsMax || 7, s.blockLength || 1, isBlend, true)
-        ];
-      }).join('')) +
-    '      </tbody>' +
+        var actionHtml = !isLocked
+          ? '<button type="button" class="sm-trash-btn" onclick="removeSubjectFromSet(\'' + escapeHtml(subDoc._id || s.subjectId) + '\')" aria-label="Remove ' + escapeHtml(sName) + '" title="Remove subject"><re-icon icon="trash2" size="15"></re-icon></button>'
+          : '<span class="sm-lock-tag" title="Set is locked"><re-icon icon="lock" size="13"></re-icon></span>';
+
+        return '<tr>' +
+          '<td><span class="sm-code">' + escapeHtml(sCode) + '</span></td>' +
+          '<td><div class="sm-sub-name">' + escapeHtml(sName) + '</div><div class="sm-sub-meta">' + subMeta + '</div></td>' +
+          '<td><div class="sm-slots-main">' + escapeHtml(weeklyMain) + '</div><div class="sm-slots-sub">' + escapeHtml(weeklySub) + '</div></td>' +
+          '<td><span class="sm-cat-pill is-' + catKey + '">' + escapeHtml(catLabel) + '</span></td>' +
+          '<td>' + escapeHtml(blockCell) + '</td>' +
+          '<td><span class="sm-tdept">' + escapeHtml(teachDept) + '</span></td>' +
+          '<td>' + combinedHtml + '</td>' +
+          '<td style="text-align:right;">' + actionHtml + '</td>' +
+          '</tr>';
+      }).join('');
+
+  var logs = Array.isArray(set.approvalLog) ? set.approvalLog.slice().reverse() : [];
+  var auditHtml = logs.length
+    ? logs.map(function (log) {
+        var extra = (log.reason || log.comment) ? (' <span class="sm-audit-reason">&middot; ' + escapeHtml(log.reason || log.comment) + '</span>') : '';
+        return '<div class="sm-audit-row">' +
+          '<span class="sm-audit-dot" aria-hidden="true"></span>' +
+          '<b>' + escapeHtml(smFmtAuditAction(log.action)) + '</b>' +
+          '<span class="sm-audit-time">' + escapeHtml(smFmtAuditTime(log.at)) + '</span>' +
+          '<span>&middot; ' + escapeHtml(log.by || 'System') + '</span>' +
+          extra +
+          '</div>';
+      }).join('')
+    : '<div class="sm-audit-row"><span class="sm-audit-dot" aria-hidden="true"></span><span>No lifecycle activity recorded yet.</span></div>';
+
+  container.innerHTML =
+    '<div class="sm-set-card">' +
+    '  <div class="sm-set-hd">' +
+    '    <div>' +
+    '      <h2 class="sm-set-title">' + escapeHtml(fullDeptName) + ' &middot; Batch ' + escapeHtml(smFmtBatch(set.batch)) + ' &middot; Year ' + escapeHtml(set.year) + ' &middot; Sem ' + escapeHtml(set.semester) + '</h2>' +
+    '      <div class="sm-set-sub">' + regHtml + ' &middot; <span class="sm-set-track">Track ID ' + escapeHtml(set.trackId || '') + '</span></div>' +
+    '    </div>' +
+    '    <div class="sm-cap-pill ' + (isOverCap ? 'is-over' : '') + '">' + escapeHtml(capBadgeText) + '</div>' +
+    '  </div>' +
+    '  <div class="sm-flow-bar">' +
+    '    <div class="sm-stepper" aria-label="Lifecycle stage">' + stepperHtml + '</div>' +
+    '    <div class="sm-flow-actions">' + actionButtons + '</div>' +
+    '  </div>' +
+    alertStripHtml +
+    '  <div class="sm-table-wrap">' +
+    '    <table class="sm-table">' +
+    '      <thead>' +
+    '        <tr>' +
+    '          <th>Code</th>' +
+    '          <th>Subject</th>' +
+    '          <th>Weekly slots</th>' +
+    '          <th>Category</th>' +
+    '          <th>Block</th>' +
+    '          <th>Teaching dept</th>' +
+    '          <th>Combined</th>' +
+    '          <th style="text-align:right;width:54px;"></th>' +
+    '        </tr>' +
+    '      </thead>' +
+    '      <tbody>' + rowsHtml + '</tbody>' +
     '    </table>' +
     '  </div>' +
-
-    // Approval Log History Panel
-    '  <div style="padding:14px 16px;background:var(--bg2,#f8fafc);border-top:1px solid var(--br);font-size:12px;">' +
-    '    <div style="font-weight:700;margin-bottom:6px;color:var(--td);">Lifecycle Audit Log</div>' +
-    '    <div style="display:flex;flex-direction:column;gap:4px;">' +
-    (Array.isArray(set.approvalLog) ? set.approvalLog.map(function(log) {
-      return '<div style="color:var(--tmu);">' +
-        '<b>' + escapeHtml(log.action) + '</b> on ' + new Date(log.at).toLocaleString() + ' by ' + escapeHtml(log.by) +
-        (log.comment ? ': ' + escapeHtml(log.comment) : '') +
-        (log.reason ? ' (Reason: ' + escapeHtml(log.reason) + ')' : '') +
-        '</div>';
-    }).join('') : '') +
-    '    </div>' +
+    '  <div class="sm-audit-foot">' +
+    '    <div class="sm-audit-hd">Lifecycle Audit Log</div>' +
+    '    <div class="sm-audit-list">' + auditHtml + '</div>' +
     '  </div>' +
     '</div>';
+}
+
+function updateNewSetPreview() {
+  var el = document.getElementById('sm-new-preview');
+  if (!el) return;
+  var deptId = document.getElementById('sm-new-dept')?.value || '';
+  var deptObj = _smData.departments.find(function (d) { return String(d._id) === String(deptId); });
+  var deptTag = smDeptShortLabel(deptObj);
+  var batch = smFmtBatch(document.getElementById('sm-new-batch')?.value || '');
+  var year = document.getElementById('sm-new-year')?.value || 'I';
+  var sem = document.getElementById('sm-new-semester')?.value || 'I';
+  el.innerHTML = 'Creates <b>' + escapeHtml(deptTag) + ' &middot; ' + escapeHtml(batch) + ' &middot; Year ' + escapeHtml(year) + ' &middot; Sem ' + escapeHtml(sem) + '</b> as a Draft, ready for subjects.';
 }
 
 function openNewSetModal() {
@@ -3339,7 +3675,8 @@ function openNewSetModal() {
   if (regSel) {
     regSel.innerHTML = (_smData.regulations || []).map(function(r) {
       var code = r.code || r;
-      return '<option value="' + escapeHtml(code) + '">' + escapeHtml(code) + '</option>';
+      var label = r.name || ('Regulation ' + code);
+      return '<option value="' + escapeHtml(code) + '">' + escapeHtml(label) + '</option>';
     }).join('');
     var curReg = document.getElementById('sm-filter-reg')?.value;
     if (curReg) regSel.value = curReg;
@@ -3352,21 +3689,57 @@ function openNewSetModal() {
     if (curDept) deptSel.value = curDept;
   }
   if (batchSel) {
-    batchSel.innerHTML = (_smData.batches || []).map(function(b) {
-      return '<option value="' + escapeHtml(b) + '">' + escapeHtml(b) + '</option>';
-    }).join('');
+    batchSel.innerHTML = smBuildBatchOptions(_smData.batches);
     var curBatch = document.getElementById('sm-filter-batch')?.value;
     if (curBatch) batchSel.value = curBatch;
   }
   if (yearSel) {
     var curYear = document.getElementById('sm-filter-year')?.value;
     if (curYear) yearSel.value = curYear;
+    if (!yearSel.dataset.semSyncBound) {
+      yearSel.dataset.semSyncBound = '1';
+      yearSel.addEventListener('change', function () {
+        syncSmYearSemPair('sm-new-year', 'sm-new-semester');
+        updateNewSetPreview();
+      });
+    }
   }
-  if (semSel) {
-    var curSem = document.getElementById('sm-filter-sem')?.value;
-    if (curSem) semSel.value = curSem;
-  }
+  var curSem = document.getElementById('sm-filter-sem')?.value;
+  syncSmYearSemPair('sm-new-year', 'sm-new-semester', curSem);
+  initSmModalDropdowns();
+  updateNewSetPreview();
   openModal('modal-sm-new-set');
+}
+
+function initSmDropdownList(configs) {
+  if (typeof SearchableDropdown === 'undefined') return;
+  configs.forEach(function (cfg) {
+    var el = document.getElementById(cfg.id);
+    if (!el) return;
+    var inst = SearchableDropdown.get(el);
+    if (!inst) {
+      SearchableDropdown.attach(el, {
+        kind: cfg.kind,
+        search: cfg.search,
+        placeholder: cfg.placeholder,
+        searchPlaceholder: cfg.searchPlaceholder,
+        width: '100%'
+      });
+    } else {
+      inst.rebuild();
+    }
+    SearchableDropdown.sync(cfg.id);
+  });
+}
+
+function initSmModalDropdowns() {
+  initSmDropdownList([
+    { id: 'sm-new-reg', kind: 'reg', search: false, placeholder: 'Select Regulation' },
+    { id: 'sm-new-dept', kind: 'dept', search: true, placeholder: 'Select Department', searchPlaceholder: 'Search department name, code…' },
+    { id: 'sm-new-batch', kind: 'batch', search: true, placeholder: 'Select Batch', searchPlaceholder: 'Search batch, year…' },
+    { id: 'sm-new-year', kind: 'year', search: false, placeholder: 'Select Year level' },
+    { id: 'sm-new-semester', kind: 'sem', search: false, placeholder: 'Select Semester' }
+  ]);
 }
 
 async function submitCreateNewSet() {
@@ -3381,44 +3754,175 @@ async function submitCreateNewSet() {
     return;
   }
 
-  dbToast('Creating semester set…', 'saving');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitCreateNewSet"]');
+
   try {
-    var tok = getToken();
-    var res = await fetch('/api/semester-sets', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + tok
-      },
-      body: JSON.stringify({ regulation: regulation, deptId: deptId, batch: batch, year: year, semester: semester })
-    });
-    var data = await res.json();
-    if (data.error) throw new Error(data.error);
-
-    dbToast('Semester subject set created', 'success');
-    closeModal('modal-sm-new-set');
-
-    // Update filter selectors and load active set
-    if (document.getElementById('sm-filter-reg')) document.getElementById('sm-filter-reg').value = regulation;
-    if (document.getElementById('sm-filter-dept')) document.getElementById('sm-filter-dept').value = deptId;
-    if (document.getElementById('sm-filter-batch')) document.getElementById('sm-filter-batch').value = batch;
-    if (document.getElementById('sm-filter-year')) document.getElementById('sm-filter-year').value = year;
-    if (document.getElementById('sm-filter-sem')) document.getElementById('sm-filter-sem').value = semester;
-
-    if (typeof SearchableDropdown !== 'undefined') {
-      ['sm-filter-reg', 'sm-filter-dept', 'sm-filter-batch', 'sm-filter-year', 'sm-filter-sem'].forEach(function(id) {
-        SearchableDropdown.sync(id);
+    await withBtn(btn, {
+      busy: 'Creating Set…',
+      done: 'Created Set'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + tok
+        },
+        body: JSON.stringify({ regulation: regulation, deptId: deptId, batch: batch, year: year, semester: semester })
       });
-    }
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
 
-    await fetchActiveSemesterSet();
+      closeModal('modal-sm-new-set');
+
+      // Update filter selectors and load active set
+      if (document.getElementById('sm-filter-reg')) document.getElementById('sm-filter-reg').value = regulation;
+      if (document.getElementById('sm-filter-dept')) document.getElementById('sm-filter-dept').value = deptId;
+      if (document.getElementById('sm-filter-batch')) document.getElementById('sm-filter-batch').value = batch;
+      if (document.getElementById('sm-filter-year')) document.getElementById('sm-filter-year').value = year;
+      if (document.getElementById('sm-filter-sem')) document.getElementById('sm-filter-sem').value = semester;
+
+      if (typeof SearchableDropdown !== 'undefined') {
+        ['sm-filter-reg', 'sm-filter-dept', 'sm-filter-batch', 'sm-filter-year', 'sm-filter-sem'].forEach(function(id) {
+          SearchableDropdown.sync(id);
+        });
+      }
+
+      await fetchActiveSemesterSet();
+      return data;
+    });
   } catch (err) {
-    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    dbToast('Couldn’t create the subject set. Give it another try.', 'error');
   }
 }
 
+var _smAddModalMode = 'single';
+var _smBulkSelectedIds = new Set();
+
 function isSmBlendFeatureEnabled() {
   return Boolean(window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelBlendSubjects === true);
+}
+
+function switchSmAddTab(mode) {
+  _smAddModalMode = mode === 'all' ? 'all' : 'single';
+  var tSingle = document.getElementById('sm-add-tab-single');
+  var tAll = document.getElementById('sm-add-tab-all');
+  var pSingle = document.getElementById('sm-add-pane-single');
+  var pAll = document.getElementById('sm-add-pane-all');
+  if (tSingle) {
+    tSingle.classList.toggle('active', _smAddModalMode === 'single');
+    tSingle.setAttribute('aria-selected', String(_smAddModalMode === 'single'));
+  }
+  if (tAll) {
+    tAll.classList.toggle('active', _smAddModalMode === 'all');
+    tAll.setAttribute('aria-selected', String(_smAddModalMode === 'all'));
+  }
+  if (pSingle) pSingle.style.display = _smAddModalMode === 'single' ? '' : 'none';
+  if (pAll) pAll.style.display = _smAddModalMode === 'all' ? '' : 'none';
+  updateSmAddSubmitBtn();
+}
+
+function updateSmAddSubmitBtn() {
+  var btn = document.getElementById('sm-add-submit-btn');
+  var countPill = document.getElementById('sm-add-all-selected-count');
+  if (countPill) countPill.textContent = _smBulkSelectedIds.size + ' selected';
+  if (!btn) return;
+  if (_smAddModalMode === 'all') {
+    btn.innerHTML = '<re-icon icon="plus" size="14"></re-icon> Add Selected (' + _smBulkSelectedIds.size + ')';
+    btn.disabled = _smBulkSelectedIds.size === 0;
+  } else {
+    btn.innerHTML = '<re-icon icon="plus" size="14"></re-icon> Add to set';
+    btn.disabled = false;
+  }
+}
+
+function renderSmAddAllCards() {
+  var grid = document.getElementById('sm-add-all-cards-grid');
+  if (!grid) return;
+  var q = (document.getElementById('sm-add-all-search')?.value || '').trim().toLowerCase();
+  var existingIds = new Set((_smData.currentSet?.subjects || []).map(function(s) {
+    return String(s.subjectId?._id || s.subjectId || '');
+  }));
+
+  var items = (_smData.catalogSubjects || []).filter(function(s) {
+    if (!q) return true;
+    var c = (s.courseCode || s.code || '').toLowerCase();
+    var sh = (s.shortForm || s.shortName || '').toLowerCase();
+    var nm = (s.name || '').toLowerCase();
+    return c.includes(q) || sh.includes(q) || nm.includes(q);
+  });
+
+  if (!items.length) {
+    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--tmu);font-size:12.5px;">No matching catalog subjects found.</div>';
+    updateSmAddSubmitBtn();
+    return;
+  }
+
+  grid.innerHTML = items.map(function(s) {
+    var id = String(s._id);
+    var c = s.courseCode || s.code || '—';
+    var isExisting = existingIds.has(id);
+    var isSel = !isExisting && _smBulkSelectedIds.has(id);
+    var typeStr = s.type || 'Theory';
+    var isLab = typeStr === 'Lab';
+    var isBlend = isSmBlendFeatureEnabled() && !!s.isBlend;
+    var typeCls = isBlend ? 'sm-bulk-type is-blend' : (isLab ? 'sm-bulk-type is-lab' : 'sm-bulk-type');
+    var typeLabel = isBlend ? 'Blend' : typeStr;
+    var cr = s.credits ?? 3;
+    var tgt = s.slotsTarget || 5;
+    var blk = s.blockLength || 1;
+    var cls = 'sm-bulk-card' + (isExisting ? ' is-existing' : (isSel ? ' is-selected' : ''));
+    return '<div class="' + cls + '" onclick="toggleSmBulkCard(\'' + escapeHtml(id) + '\')">' +
+      '<div class="sm-bulk-card-top">' +
+        '<div class="sm-bulk-card-left">' +
+          '<input type="checkbox" class="sm-bulk-chk" ' + (isExisting || isSel ? 'checked' : '') + (isExisting ? ' disabled' : '') + ' onclick="event.stopPropagation();toggleSmBulkCard(\'' + escapeHtml(id) + '\')">' +
+          '<span class="sm-bulk-code">' + escapeHtml(c) + '</span>' +
+        '</div>' +
+        '<span class="' + typeCls + '">' + escapeHtml(isExisting ? 'Added' : typeLabel) + '</span>' +
+      '</div>' +
+      '<div class="sm-bulk-name">' + escapeHtml(s.name || 'Untitled') + '</div>' +
+      '<div class="sm-bulk-meta">' +
+        '<span>' + cr + ' Cr</span>' +
+        '<span>' + tgt + ' slots/wk</span>' +
+        '<span>Blk ' + blk + '</span>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+
+  updateSmAddSubmitBtn();
+}
+
+function toggleSmBulkCard(subjId) {
+  var id = String(subjId);
+  var existingIds = new Set((_smData.currentSet?.subjects || []).map(function(s) {
+    return String(s.subjectId?._id || s.subjectId || '');
+  }));
+  if (existingIds.has(id)) return;
+  if (_smBulkSelectedIds.has(id)) _smBulkSelectedIds.delete(id);
+  else _smBulkSelectedIds.add(id);
+  renderSmAddAllCards();
+}
+
+function selectAllSmBulkCards(selectAll) {
+  var existingIds = new Set((_smData.currentSet?.subjects || []).map(function(s) {
+    return String(s.subjectId?._id || s.subjectId || '');
+  }));
+  if (!selectAll) {
+    _smBulkSelectedIds.clear();
+  } else {
+    (_smData.catalogSubjects || []).forEach(function(s) {
+      var id = String(s._id);
+      if (!existingIds.has(id)) _smBulkSelectedIds.add(id);
+    });
+  }
+  renderSmAddAllCards();
+}
+
+function handleSmAddModalSubmit() {
+  if (_smAddModalMode === 'all') {
+    return submitAddBulkSubjectsToSet();
+  }
+  return submitAddSubjectToSet();
 }
 
 function openAddSubjectModal() {
@@ -3435,16 +3939,62 @@ function openAddSubjectModal() {
     sel.innerHTML = '<option value="">Select subject to add…</option>' +
       _smData.catalogSubjects.map(function(s) {
         var c = s.courseCode || s.code || '';
-        return '<option value="' + s._id + '">' + escapeHtml(c ? c + ' - ' : '') + escapeHtml(s.name) + '</option>';
+        return '<option value="' + escapeHtml(s._id) + '" data-badge="' + escapeHtml(c) + '">' + escapeHtml(s.name) + '</option>';
       }).join('');
+
+    if (typeof SearchableDropdown !== 'undefined') {
+      var sInst = SearchableDropdown.get(sel);
+      if (!sInst) {
+        SearchableDropdown.attach(sel, {
+          kind: 'subject',
+          search: true,
+          placeholder: 'Select subject to add…',
+          searchPlaceholder: 'Search subject name, code…',
+          width: '100%'
+        });
+      } else {
+        sInst.rebuild();
+      }
+    }
   }
 
   if (teachSel) {
     teachSel.innerHTML = '<option value="">Home Department</option>' +
       _smData.departments.map(function(d) {
-        return '<option value="' + escapeHtml(d._id) + '">' + escapeHtml(d.name || d.code) + '</option>';
+        return '<option value="' + escapeHtml(d._id) + '" data-badge="' + escapeHtml(d.code || '') + '">' + escapeHtml(d.name || d.code) + '</option>';
       }).join('');
+
+    if (typeof SearchableDropdown !== 'undefined') {
+      var tInst = SearchableDropdown.get(teachSel);
+      if (!tInst) {
+        SearchableDropdown.attach(teachSel, {
+          kind: 'dept',
+          search: true,
+          placeholder: 'Home Department',
+          searchPlaceholder: 'Search department…',
+          width: '100%'
+        });
+      } else {
+        tInst.rebuild();
+      }
+    }
   }
+
+  var existingIds = new Set((_smData.currentSet?.subjects || []).map(function(s) {
+    return String(s.subjectId?._id || s.subjectId || '');
+  }));
+  _smBulkSelectedIds = new Set();
+  (_smData.catalogSubjects || []).forEach(function(s) {
+    var id = String(s._id);
+    if (!existingIds.has(id)) _smBulkSelectedIds.add(id);
+  });
+
+  var badgeEl = document.getElementById('sm-add-all-badge');
+  if (badgeEl) badgeEl.textContent = String((_smData.catalogSubjects || []).length);
+  var searchEl = document.getElementById('sm-add-all-search');
+  if (searchEl) searchEl.value = '';
+  renderSmAddAllCards();
+  switchSmAddTab('single');
 
   openModal('modal-sm-add-subj');
 }
@@ -3510,107 +4060,210 @@ async function submitAddSubjectToSet() {
     blendLabSlots: blendLabSlots
   });
 
-  dbToast('Adding subject to set…', 'saving');
-  try {
-    var tok = getToken();
-    var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body: JSON.stringify({ subjects: existing })
-    });
-    var data = await res.json();
-    if (data.error) throw new Error(data.error);
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitAddSubjectToSet"]');
 
-    dbToast('Subject added to set', 'success');
-    closeModal('modal-sm-add-subj');
-    await fetchActiveSemesterSet();
+  try {
+    await withBtn(btn, {
+      busy: 'Adding to Set…',
+      done: 'Added to Set'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+        body: JSON.stringify({ subjects: existing })
+      });
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
+
+      closeModal('modal-sm-add-subj');
+      await fetchActiveSemesterSet();
+      return data;
+    });
   } catch (err) {
-    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    dbToast('We couldn’t update the subject set just now. Wait a few seconds and try again.', 'error');
+  }
+}
+
+async function submitAddBulkSubjectsToSet() {
+  if (!_smData.currentSet || _smBulkSelectedIds.size === 0) {
+    return showToast('Please select at least one subject to add', 'warn');
+  }
+
+  var existing = (_smData.currentSet.subjects || []).slice();
+  var existingIds = new Set(existing.map(function(s) {
+    return String(s.subjectId?._id || s.subjectId || '');
+  }));
+  var blendEnabled = isSmBlendFeatureEnabled();
+
+  (_smData.catalogSubjects || []).forEach(function(sub) {
+    var id = String(sub._id);
+    if (!_smBulkSelectedIds.has(id) || existingIds.has(id)) return;
+    var isBlend = blendEnabled && !!sub.isBlend;
+    existing.push({
+      subjectId: id,
+      teachingDeptId: null,
+      teachingDeptName: '',
+      slotsMin: sub.slotsMin || 5,
+      slotsTarget: sub.slotsTarget || 5,
+      slotsMax: sub.slotsMax || 7,
+      blockLength: sub.blockLength || 1,
+      category: sub.category || 'easy',
+      isBlend: isBlend,
+      blendTheorySlots: isBlend ? (sub.blendTheorySlots || 4) : 0,
+      blendLabSlots: isBlend ? (sub.blendLabSlots || 3) : 0
+    });
+  });
+
+  var btn = document.getElementById('sm-add-submit-btn');
+  try {
+    await withBtn(btn, {
+      busy: 'Adding Subjects…',
+      done: 'Subjects Added'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+        body: JSON.stringify({ subjects: existing })
+      });
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
+
+      closeModal('modal-sm-add-subj');
+      await fetchActiveSemesterSet();
+      return data;
+    });
+  } catch (err) {
+    dbToast('We couldn’t update the subject set just now. Please try again.', 'error');
   }
 }
 
 async function removeSubjectFromSet(subjId) {
   if (!_smData.currentSet) return;
-  var ok = await showConfirm('Remove this subject from the semester set?', 'Remove Subject', null, null, { danger: true, confirmText: 'Remove' });
+  var ok = await smConfirm({
+    icon: 'trash2',
+    title: 'Remove subject',
+    message: 'Remove this subject from the semester set?',
+    confirmText: 'Remove',
+    tone: 'dark'
+  });
   if (!ok) return;
 
   var updated = (_smData.currentSet.subjects || []).filter(function(s) {
     return String(s.subjectId?._id || s.subjectId) !== String(subjId);
   });
 
-  dbToast('Removing subject…', 'saving');
-  try {
-    var tok = getToken();
-    var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body: JSON.stringify({ subjects: updated })
-    });
-    var data = await res.json();
-    if (data.error) throw new Error(data.error);
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="removeSubjectFromSet"]');
 
-    dbToast('Subject removed', 'success');
-    await fetchActiveSemesterSet();
+  try {
+    await withBtn(btn, {
+      busy: 'Removing Subject…',
+      done: 'Removed Subject'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+        body: JSON.stringify({ subjects: updated })
+      });
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
+
+      await fetchActiveSemesterSet();
+      return data;
+    });
   } catch (err) {
-    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    dbToast('Submitting the set for approval didn’t work. Please try again in a moment.', 'error');
   }
 }
 
 async function submitSetForApproval(id) {
-  dbToast('Submitting for approval…', 'saving');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitSetForApproval"]');
+
   try {
-    var tok = getToken();
-    var res = await fetch('/api/semester-sets/' + id + '/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }
+    await withBtn(btn, {
+      busy: 'Submitting for HOD Approval…',
+      done: 'Submitted for HOD Approval'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets/' + id + '/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }
+      });
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
+      await fetchActiveSemesterSet();
+      return data;
     });
-    var data = await res.json();
-    if (data.error) throw new Error(data.error);
-    dbToast('Semester set submitted for HOD approval', 'success');
-    await fetchActiveSemesterSet();
   } catch (err) {
-    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    dbToast('Something went wrong while approving the subject set. Wait a few seconds and try again.', 'error');
   }
 }
 
 async function approveSet(id) {
-  dbToast('Approving semester set…', 'saving');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="approveSet"]');
+
   try {
-    var tok = getToken();
-    var res = await fetch('/api/semester-sets/' + id + '/approve', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }
+    await withBtn(btn, {
+      busy: 'HOD Approve Set…',
+      done: 'HOD Approve Set'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets/' + id + '/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }
+      });
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
+      await fetchActiveSemesterSet();
+      return data;
     });
-    var data = await res.json();
-    if (data.error) throw new Error(data.error);
-    dbToast('Semester set approved by HOD', 'success');
-    await fetchActiveSemesterSet();
   } catch (err) {
-    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    dbToast('Unable to lock the subject set right now. Try again, or reload the page if it keeps happening.', 'error');
   }
 }
 
 async function lockSet(id) {
-  var ok = await showConfirm('Lock this semester set? Once locked, timetable auto-generation can safely execute against these approved requirements.', 'Lock Semester Set', null, null, { confirmText: 'Lock Set' });
+  var ok = await smConfirm({
+    icon: 'lock',
+    title: 'Lock semester set',
+    message: 'Once locked, timetable auto-generation can safely run against these approved requirements.',
+    confirmText: 'Lock set',
+    tone: 'green'
+  });
   if (!ok) return;
-  dbToast('Locking semester set…', 'saving');
+
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="lockSet"]');
+
   try {
-    var tok = getToken();
-    var res = await fetch('/api/semester-sets/' + id + '/lock', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }
+    await withBtn(btn, {
+      busy: 'Locking Set for Auto Gen…',
+      done: 'Locked Set for Auto Gen'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets/' + id + '/lock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }
+      });
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
+      await fetchActiveSemesterSet();
+      return data;
     });
-    var data = await res.json();
-    if (data.error) throw new Error(data.error);
-    dbToast('Semester set locked', 'success');
-    await fetchActiveSemesterSet();
   } catch (err) {
-    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    dbToast('Unlocking the set for changes didn’t work. Try again, or reload the page if it keeps happening.', 'error');
   }
 }
 
 function openAmendSetModal() {
-  document.getElementById('sm-amend-reason').value = '';
+  var reasonEl = document.getElementById('sm-amend-reason');
+  if (reasonEl) reasonEl.value = '';
+  var titleEl = document.getElementById('sm-amend-title');
+  var subEl = document.getElementById('sm-amend-sub');
+  var isLocked = _smData.currentSet && _smData.currentSet.status === 'Locked';
+  if (titleEl) titleEl.textContent = isLocked ? 'Amend locked set' : 'Revert set to draft';
+  if (subEl) subEl.textContent = isLocked ? 'This set is locked for timetable generation' : 'This set is currently approved by HOD';
   openModal('modal-sm-amend');
 }
 
@@ -3619,22 +4272,28 @@ async function submitAmendSet() {
   var reason = document.getElementById('sm-amend-reason')?.value.trim();
   if (!reason) return showToast('Amendment reason is required', 'warn');
 
-  dbToast('Unlocking for amendment…', 'saving');
-  try {
-    var tok = getToken();
-    var res = await fetch('/api/semester-sets/' + _smData.currentSet._id + '/amend', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body: JSON.stringify({ reason: reason })
-    });
-    var data = await res.json();
-    if (data.error) throw new Error(data.error);
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitAmendSet"]');
 
-    dbToast('Set unlocked for amendment', 'success');
-    closeModal('modal-sm-amend');
-    await fetchActiveSemesterSet();
+  try {
+    await withBtn(btn, {
+      busy: 'Unlocking for Amendment…',
+      done: 'Unlocked for Amendment'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets/' + _smData.currentSet._id + '/amend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+        body: JSON.stringify({ reason: reason })
+      });
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
+
+      closeModal('modal-sm-amend');
+      await fetchActiveSemesterSet();
+      return data;
+    });
   } catch (err) {
-    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    dbToast('The subject set wasn’t copied. Check your connection and try again.', 'error');
   }
 }
 
@@ -3646,9 +4305,7 @@ async function openCloneSetModal() {
   var curDept = document.getElementById('sm-filter-dept')?.value;
 
   if (bSel) {
-    bSel.innerHTML = (_smData.batches || []).map(function(b) {
-      return '<option value="' + escapeHtml(b) + '">' + escapeHtml(b) + '</option>';
-    }).join('');
+    bSel.innerHTML = smBuildBatchOptions(_smData.batches);
   }
 
   // Pre-fill target values from current ribbon filters
@@ -3657,7 +4314,13 @@ async function openCloneSetModal() {
   var curSem = document.getElementById('sm-filter-sem')?.value;
   if (curBatch && bSel) bSel.value = curBatch;
   if (curYear && ySel) ySel.value = curYear;
-  if (curSem && sSel) sSel.value = curSem;
+  if (ySel && !ySel.dataset.semSyncBound) {
+    ySel.dataset.semSyncBound = '1';
+    ySel.addEventListener('change', function () {
+      syncSmYearSemPair('sm-clone-year', 'sm-clone-sem');
+    });
+  }
+  syncSmYearSemPair('sm-clone-year', 'sm-clone-sem', curSem);
 
   // Fetch available sets for this department to offer as source
   if (srcSel) {
@@ -3677,7 +4340,9 @@ async function openCloneSetModal() {
         srcSel.innerHTML = allSets.map(function(s) {
           var isCur = _smData.currentSet && String(_smData.currentSet._id) === String(s._id);
           var subCount = Array.isArray(s.subjects) ? s.subjects.length : 0;
-          var label = (s.batch || 'Batch') + ' — Year ' + (s.year || '') + ' Sem ' + (s.semester || '') + ' (' + subCount + ' subjs, ' + (s.status || 'Draft') + ')' + (isCur ? ' [Current Active]' : '');
+          var dObj = _smData.departments.find(function (d) { return String(d._id) === String(s.deptId); });
+          var deptTag = smDeptShortLabel(dObj) || s.deptName || 'Dept';
+          var label = deptTag + ' \u00B7 ' + smFmtBatch(s.batch || 'Batch') + ' \u00B7 Year ' + (s.year || '') + ' \u00B7 Sem ' + (s.semester || '') + ' \u00B7 ' + subCount + ' ' + (subCount === 1 ? 'subject' : 'subjects');
           return '<option value="' + escapeHtml(s._id) + '"' + (isCur ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
         }).join('');
 
@@ -3695,6 +4360,12 @@ async function openCloneSetModal() {
     }
   }
 
+  initSmDropdownList([
+    { id: 'sm-clone-source-set', kind: 'default', search: false, placeholder: 'Select source set' },
+    { id: 'sm-clone-batch', kind: 'batch', search: true, placeholder: 'Select Batch', searchPlaceholder: 'Search batch, year…' },
+    { id: 'sm-clone-year', kind: 'year', search: false, placeholder: 'Select Year level' },
+    { id: 'sm-clone-sem', kind: 'sem', search: false, placeholder: 'Select Semester' }
+  ]);
   openModal('modal-sm-clone');
 }
 
@@ -3713,24 +4384,28 @@ async function submitCloneSet() {
     return showToast('Target batch, year, and semester are required', 'warn');
   }
 
-  dbToast('Cloning semester set…', 'saving');
-  try {
-    var tok = getToken();
-    var res = await fetch('/api/semester-sets/' + sourceId + '/clone', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body: JSON.stringify({ targetBatch: targetBatch, targetYear: targetYear, targetSemester: targetSemester })
-    });
-    var data = await res.json();
-    if (data.error) throw new Error(data.error);
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitCloneSet"]');
 
-    dbToast('Semester set cloned', 'success');
-    closeModal('modal-sm-clone');
+  try {
+    await withBtn(btn, {
+      busy: 'Cloning Set…',
+      done: 'Cloned Set'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets/' + sourceId + '/clone', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+        body: JSON.stringify({ targetBatch: targetBatch, targetYear: targetYear, targetSemester: targetSemester })
+      });
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
+
+      closeModal('modal-sm-clone');
 
     // Switch filters to target
     if (document.getElementById('sm-filter-batch')) document.getElementById('sm-filter-batch').value = targetBatch;
     if (document.getElementById('sm-filter-year')) document.getElementById('sm-filter-year').value = targetYear;
-    if (document.getElementById('sm-filter-sem')) document.getElementById('sm-filter-sem').value = targetSemester;
+    syncSmYearSemPair('sm-filter-year', 'sm-filter-sem', targetSemester);
 
     if (typeof SearchableDropdown !== 'undefined') {
       ['sm-filter-batch', 'sm-filter-year', 'sm-filter-sem'].forEach(function(id) {
@@ -3739,27 +4414,42 @@ async function submitCloneSet() {
     }
 
     await fetchActiveSemesterSet();
+    return data;
+    });
   } catch (err) {
-    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    dbToast('The subject set wasn’t deleted. Give it another try.', 'error');
   }
 }
 
 async function deleteSemesterSet(id) {
-  var ok = await showConfirm('Are you sure you want to delete this semester subject set?', 'Delete Semester Set', null, null, { danger: true, confirmText: 'Delete' });
+  var ok = await smConfirm({
+    icon: 'trash2',
+    title: 'Delete semester set',
+    message: 'Are you sure you want to delete this semester subject set?',
+    confirmText: 'Delete set',
+    tone: 'dark'
+  });
   if (!ok) return;
-  dbToast('Deleting semester set…', 'saving');
+
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="deleteSemesterSet"]');
+
   try {
-    var tok = getToken();
-    var res = await fetch('/api/semester-sets/' + id, {
-      method: 'DELETE',
-      headers: { 'Authorization': 'Bearer ' + tok }
+    await withBtn(btn, {
+      busy: 'Deleting…',
+      done: 'Deleted'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets/' + id, {
+        method: 'DELETE',
+        headers: { 'Authorization': 'Bearer ' + tok }
+      });
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
+      await fetchActiveSemesterSet();
+      return data;
     });
-    var data = await res.json();
-    if (data.error) throw new Error(data.error);
-    dbToast('Semester set deleted', 'success');
-    await fetchActiveSemesterSet();
   } catch (err) {
-    dbToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    showToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
   }
 }
 

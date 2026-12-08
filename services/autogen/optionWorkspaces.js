@@ -12,7 +12,7 @@ const mongoose = require('mongoose');
 const M = require('../../models');
 const TTBlocks = require('../../public/js/shared/ttBlocks.shared');
 const ttAccess = require('../ttAccess');
-const { getNextRequestId } = require('../../utils/requestIds');
+const { getNextTrackId } = require('../../utils/requestIds');
 
 function sanitizeGridSlotForDraft(slot) {
   if (!slot || typeof slot !== 'object' || !slot.day || slot.period === undefined) return null;
@@ -98,12 +98,12 @@ function deriveDraftAllocations(classResults, optionNumber) {
 async function generateWsTrackId(run, optionNumber) {
   try {
     if (ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) {
-      return await getNextRequestId('WS');
+      return await getNextTrackId('TR-WKSP');
     }
   } catch (_) {}
   const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
   const base = String(run.trackId || run._id || 'AG').replace(/[^A-Za-z0-9]/g, '').slice(-8);
-  return `WS-AG-${base}-O${optionNumber}-${suffix}`;
+  return `TR-WKSP-AG-${base}-O${optionNumber}-${suffix}`;
 }
 
 function canWriteWorkspaces() {

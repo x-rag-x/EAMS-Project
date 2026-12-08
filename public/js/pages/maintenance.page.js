@@ -165,6 +165,11 @@
     var d = state.data || {};
     var mode = d.phase === 'running-late' ? 'running-late' : (d.phase === 'closing' ? 'closing' : 'active');
     if (el('ms-stage')) el('ms-stage').setAttribute('data-state', mode);
+    var fav = document.querySelector('link[rel~="icon"]');
+    if (fav && fav.getAttribute('href') !== '/assets/MusterMaintenance.png') {
+      fav.setAttribute('type', 'image/png');
+      fav.setAttribute('href', '/assets/MusterMaintenance.png');
+    }
 
     if (mode === 'closing') {
       if (el('ms-pill-text')) el('ms-pill-text').textContent = 'Closing for maintenance';

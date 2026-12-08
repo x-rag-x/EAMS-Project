@@ -11,7 +11,7 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 const cfg = require('../../config');
 const M = require('../../models');
-const { getNextRequestId } = require('../../utils/requestIds');
+const { getNextTrackId } = require('../../utils/requestIds');
 
 function slugify(text) {
   return String(text || '')
@@ -57,7 +57,7 @@ async function runMigration() {
 
   for (const [deptIdStr, group] of deptDraftMap.entries()) {
     const name = `Legacy Drafts — ${group.deptName}`;
-    const trackId = isDryRun ? 'TR-WS-LEGACY-MOCK' : await getNextRequestId('WS');
+    const trackId = isDryRun ? 'TR-WKSP-LEGACY-MOCK' : await getNextTrackId('TR-WKSP');
     const slug = slugify(name);
     const classIds = group.templates.map(t => t.template.classId);
 

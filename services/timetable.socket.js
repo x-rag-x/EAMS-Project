@@ -12,7 +12,6 @@
 'use strict';
 
 const { WebSocketServer, WebSocket } = require('ws');
-const url = require('url');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const cfg = require('../config');
@@ -218,7 +217,12 @@ async function verifySocketAction(jwtUser, action, { workspaceIdHint, draftId, c
  * Handles HTTP Upgrade for /ws/timetable.
  */
 function handleTimetableUpgrade(req, socket, head) {
-  const pathname = url.parse(req.url).pathname;
+  let pathname = '';
+  try {
+    pathname = new URL(req.url || '/', 'http://localhost').pathname;
+  } catch (_) {
+    return;
+  }
   if (pathname !== '/ws/timetable') {
     return;
   }

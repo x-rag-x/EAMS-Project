@@ -134,14 +134,17 @@
       file: 'timetable.html',
       wired: true, // own address code (timetable.page.js ttSearch/ttUrlFor), no MusterRouter.start
       tabs: 'hub:hub dashboard:dashboard grid:grid workload:workload free:free rooms:rooms overview:overview exports:exports ' +
-        'autogen:autogen subjects:subjects approvals:approvals history:history attendance:attendance',
+        'autogen:autogen subjects:subjects approvals:approvals history:history attendance:attendance notifications:notifications',
       pops: 'mqq388:slot-modal:slot dkfm5s:comment-modal:slot qhjwfz:faculty-conflict-modal:teacher wxxvxt:tt-subject-modal:subject'
     },
     control: {
       file: 'control.html',
       wired: true,
-      tabs: 'overview:overview users:usergrid pages:pages maintenance:maintenance backup:backup ' +
-        'archive:archive recycle-bin:recycle-bin data:data broadcasts:broadcasts',
+      tabs: 'overview:overview users:usergrid pages:pages maintenance:maintenance ' +
+        'data-safety:data-safety backup:backup drive:drive archive:archive recycle-bin:recycle-bin data:data broadcasts:broadcasts',
+      subs: {
+        'data-safety': 'overview:overview backups:backups recover:recover export:export cleanup:cleanup'
+      },
       pops: '9wpptv:ug-edit-modal:user hpw6kp:ug-att-modal:user mwfq22:recycle-inspect-modal:record ' +
         '2jt7dh:m-attendance-date'
     },

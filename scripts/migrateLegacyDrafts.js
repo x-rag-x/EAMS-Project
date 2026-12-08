@@ -145,7 +145,7 @@ async function run() {
   const M = require('../models');
   const cfg = require('../config');
   const { normalizeYearRange } = require('../utils/yearFormat');
-  const { getNextRequestId } = require('../utils/requestIds');
+  const { getNextRequestId, getNextTrackId } = require('../utils/requestIds');
 
   const isApply = process.argv.includes('--apply');
   const includeInflight = process.argv.includes('--include-inflight');
@@ -210,7 +210,7 @@ async function run() {
       for (const w of plan.workspaces) {
         if (w.reuseId) { wsIdByDept.set(w.deptId, w.reuseId); continue; }
         const created = await M.TimetableWorkspace.create({
-          trackId: await getNextRequestId('WS'),
+          trackId: await getNextTrackId('TR-WKSP'),
           name: w.name,
           slug: w.slug,
           deptId: w.deptId,

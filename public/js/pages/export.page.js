@@ -603,40 +603,44 @@ async function handlePreviewClick() {
   }
 
   var btn = document.getElementById('btn-preview');
-  if (btn) { btn.disabled = true; btn.textContent = 'Calculating…'; }
 
   try {
-    var res = await apiCall('POST', '/export/preview', {
-      reportType: config.reportType,
-      config: {
-        dateRange: { start: config.dateFrom, end: config.dateTo },
-        filters: {
-          departmentId: config.department,
-          year: config.year,
-          section: config.section,
-          subjectId: config.subject
+    await withBtn(btn, {
+      busy: 'Counting…',
+      done: 'Counted',
+      doneMs: 400,
+      onDone: function () { openModal('modal-preview-counts'); }
+    }, async function () {
+      var res = await apiCall('POST', '/export/preview', {
+        reportType: config.reportType,
+        config: {
+          dateRange: { start: config.dateFrom, end: config.dateTo },
+          filters: {
+            departmentId: config.department,
+            year: config.year,
+            section: config.section,
+            subjectId: config.subject
+          }
         }
-      }
+      });
+
+      var preview = res.data?.preview || res.preview || {};
+
+      var previewTypeEl = document.getElementById('preview-type');
+      var previewRecordsEl = document.getElementById('preview-records');
+      var previewDaterangeEl = document.getElementById('preview-daterange');
+      var previewSizeEl = document.getElementById('preview-size');
+
+      if (previewTypeEl) previewTypeEl.textContent = formatReportName(config.reportType);
+      if (previewRecordsEl) previewRecordsEl.textContent = (preview.estimatedRecords ?? '—') + ' records';
+      if (previewDaterangeEl) previewDaterangeEl.textContent = (config.dateFrom || 'N/A') + ' to ' + (config.dateTo || 'N/A');
+      if (previewSizeEl) previewSizeEl.textContent = preview.estimatedSize || '~25 KB';
+
+      activeConfig = config;
+      return res;
     });
-
-    var preview = res.data?.preview || res.preview || {};
-
-    var previewTypeEl = document.getElementById('preview-type');
-    var previewRecordsEl = document.getElementById('preview-records');
-    var previewDaterangeEl = document.getElementById('preview-daterange');
-    var previewSizeEl = document.getElementById('preview-size');
-
-    if (previewTypeEl) previewTypeEl.textContent = formatReportName(config.reportType);
-    if (previewRecordsEl) previewRecordsEl.textContent = (preview.estimatedRecords ?? '—') + ' records';
-    if (previewDaterangeEl) previewDaterangeEl.textContent = (config.dateFrom || 'N/A') + ' to ' + (config.dateTo || 'N/A');
-    if (previewSizeEl) previewSizeEl.textContent = preview.estimatedSize || '~25 KB';
-
-    activeConfig = config;
-    openModal('modal-preview-counts');
   } catch (err) {
-    showToast('Preview calculation failed: ' + err.message, 'error');
-  } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = '<re-icon icon="eye"></re-icon> Preview Count'; }
+    if (typeof window.dbToast === 'function') window.dbToast('We couldn’t count the records for this report just now. Try again, or reload the page if it keeps happening.', 'error');
   }
 }
 window.handlePreviewClick = handlePreviewClick;
@@ -695,15 +699,11 @@ window.handleConfigFormSubmit = handleConfigFormSubmit;
 
 async function executeGenerate(config) {
   var genBtn = document.getElementById('btn-generate');
-  if (genBtn) { genBtn.disabled = true; genBtn.textContent = 'Generating…'; }
 
-  if (typeof window.dbToast === 'function') {
-    window.dbToast('Preparing ' + config.format.toUpperCase() + ' document…', 'saving');
-  } else {
-    showToast('Generating ' + config.format.toUpperCase() + ' document…', 'info');
-  }
-
-  try {
+  await withBtn(genBtn, {
+    busy: 'Generating ' + config.format.toUpperCase() + '…',
+    done: 'Generated'
+  }, async function() {
     var payload = {
       reportType: config.reportType,
       format: config.format,
@@ -721,12 +721,6 @@ async function executeGenerate(config) {
     var res = await apiCall('POST', '/export/generate', payload);
     var data = res.data || res;
 
-    if (typeof window.dbToast === 'function') {
-      window.dbToast('Report ready! Initiating download…', 'success');
-    } else {
-      showToast('Export successful! Starting download…', 'success');
-    }
-
     var downloadUrl = data.downloadUrl || ('/api/export/download/' + data.exportTrackId);
     var ext = config.format === 'excel' ? 'csv' : (config.format === 'csv' ? 'csv' : 'html');
     var filename = 'Muster_' + config.reportType + '_' + (data.exportTrackId || 'doc') + '.' + ext;
@@ -736,16 +730,12 @@ async function executeGenerate(config) {
     // Refresh history and stats
     await loadHistory(1);
     await loadDashboard();
-  } catch (err) {
+
+    return data;
+  }).catch(function(err) {
     console.error('Generation failed:', err);
-    if (typeof window.dbToast === 'function') {
-      window.dbToast('Export failed: ' + err.message, 'error');
-    } else {
-      showToast('Export generation failed: ' + err.message, 'error');
-    }
-  } finally {
-    if (genBtn) { genBtn.disabled = false; genBtn.innerHTML = '<re-icon icon="rocket"></re-icon> Generate & Download'; }
-  }
+    if (typeof window.dbToast === 'function') window.dbToast('Preparing the report didn’t work. Check your connection and try again.', 'error');
+  });
 }
 
 // ─── AUTHENTICATED FILE DOWNLOAD ─
@@ -784,11 +774,7 @@ async function triggerAuthenticatedDownload(url, defaultFilename) {
     }, 400);
   } catch (err) {
     console.error('Download error:', err);
-    if (typeof window.dbToast === 'function') {
-      window.dbToast('Download error: ' + err.message, 'error');
-    } else {
-      showToast('Download error: ' + err.message, 'error');
-    }
+    if (typeof window.dbToast === 'function') dbToast('The file wasn’t downloaded. Wait a few seconds and try again.', 'error');
   }
 }
 
@@ -855,13 +841,10 @@ function renderTemplates(templates) {
 
 async function saveTemplate(payload) {
   try {
-    if (typeof window.dbToast === 'function') window.dbToast('Saving custom template…', 'saving');
     await apiCall('POST', '/export/templates', payload);
-    if (typeof window.dbToast === 'function') window.dbToast('Template saved!', 'success');
-    showToast('Template "' + (payload.templateName || '') + '" saved successfully', 'success');
     await loadTemplates();
   } catch (e) {
-    showToast('Failed to save template: ' + e.message, 'error');
+    if (typeof window.dbToast === 'function') dbToast('Unable to save the template right now. Give it another try.', 'error');
   }
 }
 
@@ -935,28 +918,23 @@ async function confirmDeleteTemplateAction() {
   if (!pendingDeleteTemplateId) return;
   var id = pendingDeleteTemplateId;
   pendingDeleteTemplateId = null;
-  closeModal('modal-delete-template');
 
   var confirmBtn = document.getElementById('btn-confirm-delete-template');
-  if (confirmBtn) {
-    confirmBtn.disabled = true;
-    confirmBtn.textContent = 'Deleting…';
-  }
 
-  try {
-    if (typeof window.dbToast === 'function') window.dbToast('Deleting template…', 'saving');
+  await withBtn(confirmBtn, {
+    busy: 'Deleting Template…',
+    done: 'Template Deleted',
+    doneMs: 700,
+    onDone: function() { closeModal('modal-delete-template'); }
+  }, async function() {
     await apiCall('DELETE', '/export/templates/' + id);
-    if (typeof window.dbToast === 'function') window.dbToast('Template deleted', 'success');
-    showToast('Template deleted successfully', 'success');
+    savedTemplates = savedTemplates.filter(function (t) { return t._id !== id; });
+    renderTemplatesList();
     await loadTemplates();
-  } catch (err) {
-    showToast('Failed to delete template: ' + err.message, 'error');
-  } finally {
-    if (confirmBtn) {
-      confirmBtn.disabled = false;
-      confirmBtn.innerHTML = '<re-icon icon="trash2"></re-icon> Delete Template';
-    }
-  }
+    return { id: id };
+  }).catch(function() {
+    if (typeof window.dbToast === 'function') dbToast('The template wasn’t deleted. Please try again.', 'error');
+  });
 }
 window.confirmDeleteTemplateAction = confirmDeleteTemplateAction;
 
@@ -1114,9 +1092,7 @@ function formatDate(isoDate) {
 // Provide fallback if toast.js isn't loaded; do not shadow/recursively call window.showToast
 if (typeof window.showToast !== 'function') {
   window.showToast = function (msg, type) {
-    if (typeof window.dbToast === 'function') {
-      window.dbToast(msg, type);
-    } else if (typeof window.showPopup === 'function') {
+    if (typeof window.showPopup === 'function') {
       window.showPopup(msg, 'Export Center', type || 'info');
     } else {
       console.log('[' + (type || 'info') + '] ' + msg);
@@ -1439,9 +1415,8 @@ async function exportTTJSON() {
     };
     var jsonStr = JSON.stringify(snapshot, null, 2);
     downloadTTFile(jsonStr, 'Muster-Timetable-Snapshot-' + todayIST() + '.json', 'application/json');
-    showToast('Timetable raw JSON snapshot exported.', 'success');
   } catch (err) {
-    showToast('Failed to export JSON snapshot: ' + err.message, 'error');
+    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
   }
 }
 

@@ -369,7 +369,6 @@
         r.isVerified = true;
         r.verifiedBy = (S.me && (S.me.name || S.me.fullName)) || '';
         Object.assign(r.data, updated);
-        B.toast(approvedToast(b, d.fullName || d.name || 'the row', res));
         if (!step(1, true)) store.setPane({ mode: 'list', tab: 'todo', draftRow: null, draft: null });
         B.refreshBatch();
       });
@@ -381,10 +380,8 @@
     var nums = Object.keys(S.pane.picked).filter(function (k) { return S.pane.picked[k]; }).map(Number);
     if (!nums.length) return;
     B.busy(el, function () {
-      return api.verifyEntries(b._id, nums).then(function (res) {
+      return api.verifyEntries(b._id, nums).then(function () {
         store.setPane({ picked: {} });
-        B.toast(res.movedToFinal ? approvedToast(b, '', res)
-          : 'Approved ' + util.plural(res.approved || 0, b.type === 'student' ? 'student' : 'row') + '.' + (res.queued ? ' ' + util.plural(res.queued, 'login is', 'logins are') + ' waiting (mail is off).' : ''));
         return B.refreshBatch();
       });
     });

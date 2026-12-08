@@ -495,9 +495,8 @@
     var r = R();
     if (!r.undoArmed) { r.undoArmed = true; store.render(); return; }
     B.busy(el, function () {
-      return api.undo(el.getAttribute('data-id')).then(function (res) {
+      return api.undo(el.getAttribute('data-id')).then(function () {
         r.undoArmed = false;
-        B.toast(res.message || 'Undone.');
         loadHistory();
       });
     });

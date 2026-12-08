@@ -41,6 +41,52 @@
   }
   B.showError = showError;
 
+  var BULK_ERRORS = {
+    'open-chat': 'Couldn’t open the import. Please try again in a moment.',
+    'approve-initial': 'We couldn’t approve the import just now. Give it another try.',
+    'stop': 'Stopping the check didn’t work. Wait a few seconds and try again.',
+    'composer-send': 'Something went wrong while sending your message. Please try again.',
+    'win-create': 'Something went wrong while opening the upload window. Check your connection and try again.',
+    'pane-approve': 'Approving this row didn’t work. Wait a few seconds and try again.',
+    'retry': 'Couldn’t retry the check. Give it another try.',
+    'replace-file': 'We couldn’t upload the corrected file just now. Check it and try again.',
+    'finalize': 'Finalizing the import didn’t work. Try again, or reload the page if it keeps happening.',
+    'send-all-back': 'Couldn’t send the import back. Wait a few seconds and try again.',
+    'pane-approve-picked': 'Unable to approve the selected rows right now. Please try again in a moment.',
+    'mail-day': 'Couldn’t schedule the emails. Wait a few seconds and try again.',
+    'mail-now': 'Sending the emails didn’t work. Check your connection and try again.',
+    'mail-keep': 'Something went wrong while keeping the emails waiting. Please try again in a moment.',
+    'mq-send-all': 'We couldn’t send the emails just now. Give it another try.',
+    'mq-send': 'Something went wrong while sending the emails. Wait a few seconds and try again.',
+    'mq-unschedule': 'We couldn’t cancel the schedule just now. Check your connection and try again.',
+    'mq-schedule': 'Scheduling the emails didn’t work. Please try again.',
+    'mq-finalize': 'The emails weren’t scheduled. Please try again in a moment.',
+    'share-add': 'Something went wrong while sharing the import. Give it another try.',
+    'share-perm': 'Something went wrong while changing this person’s access. Try again, or reload the page if it keeps happening.',
+    'share-remove': 'Removing this person didn’t work. Please try again in a moment.',
+    'share-split': 'Splitting the rows between the helpers didn’t work. Please try again in a moment.',
+    'win-close': 'The upload window wasn’t updated. Give it another try.',
+    'win-save-close': 'Something went wrong while updating the upload window. Wait a few seconds and try again.',
+    'win-dept': 'Unable to update the upload window right now. Try again, or reload the page if it keeps happening.',
+    'win-remind-all': 'Sending the reminder didn’t work. Give it another try.',
+    'win-remind': 'We couldn’t send the reminder just now. Check your connection and try again.',
+    'start-type': 'The import wasn’t started. Wait a few seconds and try again.',
+    'rv-unfix': 'Something went wrong while changing the suggested fix. Try again, or reload the page if it keeps happening.',
+    'rv-fix': 'Unable to change the suggested fix right now. Check your connection and try again.',
+    'rv-skip': 'Unable to update this row right now. Try again, or reload the page if it keeps happening.',
+    'rv-unskip': 'We couldn’t update this row just now. Please try again.',
+    'rescan': 'Checking the file again didn’t work. Wait a few seconds and try again.',
+    'send-sudo': 'Couldn’t send the import to the Sudo Admin. Wait a few seconds and try again.',
+    'rs-inspect': 'Something went wrong while reading the backup file. Check it and try again.',
+    'rs-plan': 'Unable to check the restore plan right now. Please try again.',
+    'rs-fix': 'Couldn’t check the restore plan. Give it another try.',
+    'rs-dry': 'We couldn’t check the restore plan just now. Wait a few seconds and try again.',
+    'rs-run': 'Restoring the data didn’t work. Try again, or reload the page if it keeps happening.',
+    'rs-undo': 'The restore wasn’t undone. Check your connection and try again.',
+    'verify-all': 'Something went wrong while approving the remaining rows. Please try again.',
+    'withdraw': 'Unable to withdraw the import right now. Please try again in a moment.'
+  };
+
   B.busy = function (el, fn) {
     if (el && el.getAttribute && el.getAttribute('aria-busy') === 'true') return Promise.resolve();
     var old = null;
@@ -48,13 +94,17 @@
       el.setAttribute('aria-busy', 'true');
       el.disabled = true;
       old = el.innerHTML;
-      el.insertAdjacentHTML('afterbegin', '<span class="spin" aria-hidden="true"></span>');
+      el.insertAdjacentHTML('afterbegin', '<div class="db-spin" aria-hidden="true"></div>');
       var box = el.closest ? el.closest('.card, .sect, .dlg, .pane, .dock, .home, .page-in, .catch') : null;
       var line = box ? box.querySelector('.errline') : null;
       if (line) line.hidden = true;
     }
     return Promise.resolve().then(fn).catch(function (err) {
       showError(el, err);
+      var key = (el && el.getAttribute && el.getAttribute('data-act')) || (el && el.id) || '';
+      if (typeof window.dbToast === 'function') {
+        window.dbToast(BULK_ERRORS[key] || 'Something went wrong. Please try again in a moment.', 'error');
+      }
     }).then(function () {
       if (el && el.isConnected) {
         el.removeAttribute('aria-busy');

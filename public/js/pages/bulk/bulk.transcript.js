@@ -340,7 +340,7 @@
     });
   });
 
-  B.on('stop', function (el) { B.busy(el, function () { return after(api.stop(chatId())).then(function () { B.toast('Stopped. Attach the file again when you’re ready.'); }); }); });
+  B.on('stop', function (el) { B.busy(el, function () { return after(api.stop(chatId())); }); });
   B.on('rescan', function (el) { B.busy(el, function () { return after(api.rescan(chatId())); }); });
   B.on('retry', function (el) { B.busy(el, function () { return after(api.retry(chatId())); }); });
   B.on('replace-file', function (el) { B.busy(el, function () { return after(api.replaceFile(chatId())); }); });
@@ -363,19 +363,17 @@
     B.busy(el, function () { return after(api.resolveSkipped(b._id, (b.skippedRows || []).map(function (r) { return r.rowNumber; }))); });
   });
   B.on('send-sudo', function (el) {
-    var direct = S.chat.batch.flow === 'direct';
     B.busy(el, function () {
       return after(api.forwardSudo(chatId())).then(function () {
-        B.toast(direct ? 'Ready. Verification is open.' : 'Sent to Sudo Admin. You’ll be notified when it’s approved.');
         B.loadBatches();
       });
     });
   });
-  B.on('withdraw', function (el) { B.busy(el, function () { return after(api.withdraw(chatId())).then(function () { B.toast('Withdrawn. You can change it and send it again.'); }); }); });
+  B.on('withdraw', function (el) { B.busy(el, function () { return after(api.withdraw(chatId())); }); });
 
   B.on('approve-initial', function (el) {
     var b = S.chat.batch;
-    B.busy(el, function () { return after(api.approveInitial(b._id)).then(function () { B.toast('Approved. ' + H().ownerFirst(b) + ' can start verifying.'); B.loadBatches(); }); });
+    B.busy(el, function () { return after(api.approveInitial(b._id)).then(function () { B.loadBatches(); }); });
   });
   B.on('back-open', function () { store.setUi({ backOpen: true }); setTimeout(function () { var r = document.getElementById('reason-box'); if (r) r.focus(); }, 30); });
   B.on('back-close', function () { store.setUi({ backOpen: false, reason: '' }); });
@@ -419,12 +417,12 @@
 
   // mail-off card (Sudo Admin)
   B.on('mail-now', function (el) {
-    B.busy(el, function () { return api.sendMail([chatId()]).then(function (r) { B.toast(r.message || 'Sent.'); return B.refreshBatch(); }); });
+    B.busy(el, function () { return api.sendMail([chatId()]).then(function () { return B.refreshBatch(); }); });
   });
   B.on('mail-pick', function () { store.setUi({ mailPick: !S.ui.mailPick }); });
   B.on('mail-day', function (el) {
     var when = el.getAttribute('data-when');
-    B.busy(el, function () { return api.scheduleMail([chatId()], when).then(function (r) { store.setUi({ mailPick: false }); B.toast(r.message || 'Scheduled.'); return B.refreshBatch(); }); });
+    B.busy(el, function () { return api.scheduleMail([chatId()], when).then(function () { store.setUi({ mailPick: false }); return B.refreshBatch(); }); });
   });
   B.on('mail-keep', function (el) { B.busy(el, function () { return api.keepMail(chatId()).then(function () { return B.refreshBatch(); }); }); });
 
@@ -438,8 +436,7 @@
     var edits = Object.keys(S.ui.rej.edits).filter(function (k) { return S.ui.rej.edits[k]; });
     var body = { rejectRows: rows, rejectEdits: edits, reason: S.ui.reason.trim() };
     B.busy(el, function () {
-      return api.finalize(b._id, body).then(function (r) {
-        B.toast('Finalized. ' + util.plural(r.toCreate || 0, b.type === 'student' ? 'student' : 'record') + ' are being created' + (H().className(b) ? ' in ' + H().className(b) : '') + '.');
+      return api.finalize(b._id, body).then(function () {
         store.setUi({ rej: { rows: {}, edits: {} }, reason: '' });
         B.loadBatches();
         return B.refreshBatch();
@@ -452,7 +449,6 @@
     B.busy(el, function () {
       return after(api.sendBack(b._id, S.ui.reason.trim())).then(function () {
         store.setUi({ finBackOpen: false, reason: '' });
-        B.toast('Sent back to ' + H().ownerFirst(b) + ' for verification.');
         B.loadBatches();
       });
     });

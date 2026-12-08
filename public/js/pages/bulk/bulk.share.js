@@ -109,7 +109,6 @@
     var name = el.getAttribute('data-name');
     B.busy(el, function () {
       return api.addShare(batch()._id, el.getAttribute('data-id'), 'chat').then(function () {
-        B.toast(name + ' can now read and chat. Switch to “Can verify” to give them rows.');
         S.share.q = '';
         search('');
         return reload();

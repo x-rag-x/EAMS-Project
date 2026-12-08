@@ -195,12 +195,11 @@
           throw new Error(err.error || 'Restore failed');
         }
 
-        if (typeof showToast === 'function') showToast('Draft restored successfully', 'success');
         if (typeof render === 'function') render();
         await this.load({ lens: 'development', workspaceId: this.workspaceId });
       } catch (err) {
-        if (typeof showToast === 'function') showToast(err.message, 'error');
-        else alert(err.message);
+        if (typeof dbToast === 'function') dbToast('Couldn’t restore the version. Check your connection and try again.', 'error');
+        else if (typeof showToast === 'function') showToast(err.message, 'error');
       }
     }
 
@@ -436,13 +435,6 @@
         }
 
         const data = await res.json();
-        if (typeof showToast === 'function') {
-          showToast(`Commit ${trackId} restored into Development draft. Production remains unchanged.`, 'success');
-        } else if (typeof notify === 'function') {
-          notify(`Commit ${trackId} restored into Development draft.`, 'success');
-        } else {
-          alert(`Commit ${trackId} restored into Development draft.`);
-        }
 
         // Switch to development environment and load workspace
         if (window.state) {
@@ -460,9 +452,8 @@
           render();
         }
       } catch (err) {
-        if (typeof showToast === 'function') showToast(err.message, 'error');
-        else if (typeof notify === 'function') notify(err.message, 'error');
-        else alert(err.message);
+        if (typeof dbToast === 'function') dbToast('We couldn’t restore the version just now. Please try again.', 'error');
+        else if (typeof showToast === 'function') showToast(err.message, 'error');
       }
     }
 

@@ -30,6 +30,7 @@
   var CONFIG = {
     control: {
       nav: 'nav',
+      subs: { 'data-safety': 'dsLoadTab' },
       open: {
         'ug-edit-modal': { fn: 'openUGEdit', retry: true },
         'ug-att-modal': { fn: 'openUGAttEdit', retry: true },

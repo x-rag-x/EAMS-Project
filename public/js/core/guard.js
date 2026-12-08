@@ -225,8 +225,8 @@
       window.showToast(msg, type || 'info');
       return;
     }
-    if (typeof window.dbToast === 'function') {
-      window.dbToast(msg, type || 'info');
+    if (typeof window.showToast === 'function') {
+      window.showToast(msg, type || 'info');
       return;
     }
     // Fallback inline banner
@@ -670,11 +670,69 @@
       }
     },
 
+    isMaintenanceOn: function (pubOverride) {
+      var pub = pubOverride || this.publicSettings || window._pubSettings || {};
+      var acc = this.access || {};
+      var m = pub.maintenance || null;
+      var mp = pub.maintenancePhase || acc.maintenancePhase || this._lastMaintPhase || null;
+      if (m && m.active) return true;
+      return Boolean(mp && (mp.phase === 'closing' || mp.phase === 'active' || mp.phase === 'running-late'));
+    },
+
+    syncBrandMaintenanceLogo: function (isOn) {
+      var on = Boolean(isOn);
+      var maintLogo = '/assets/MusterMaintenance.png';
+      try {
+        if (document.documentElement) document.documentElement.classList.toggle('muster-maint-on', on);
+      } catch (_) {}
+
+      var icons = document.querySelectorAll('link[rel~="icon"]');
+      for (var i = 0; i < icons.length; i++) {
+        var ln = icons[i];
+        if (!ln.getAttribute('data-default-href')) {
+          ln.setAttribute('data-default-href', ln.getAttribute('href') || '/img/brand/muster-mark.svg');
+          ln.setAttribute('data-default-type', ln.getAttribute('type') || 'image/svg+xml');
+        }
+        var nextHref = on ? maintLogo : ln.getAttribute('data-default-href');
+        var nextType = on ? 'image/png' : ln.getAttribute('data-default-type');
+        if (ln.getAttribute('href') !== nextHref) {
+          ln.setAttribute('type', nextType);
+          ln.setAttribute('href', nextHref);
+        }
+      }
+
+      var rows = document.querySelectorAll('.msb .msb-brand-row');
+      for (var j = 0; j < rows.length; j++) {
+        var row = rows[j];
+        if (!row.querySelector('.msb-logo--maint')) {
+          var img = document.createElement('img');
+          img.className = 'msb-logo msb-logo--maint';
+          img.src = maintLogo;
+          img.alt = '';
+          img.setAttribute('aria-hidden', 'true');
+          var svgLogo = row.querySelector('svg.msb-logo');
+          if (svgLogo && svgLogo.nextSibling) row.insertBefore(img, svgLogo.nextSibling);
+          else row.insertBefore(img, row.firstChild);
+        }
+      }
+
+      var loginLogos = document.querySelectorAll('.ll img.lg');
+      for (var k = 0; k < loginLogos.length; k++) {
+        var lg = loginLogos[k];
+        if (!lg.getAttribute('data-default-src')) {
+          lg.setAttribute('data-default-src', lg.getAttribute('src') || '/assets/logo.png');
+        }
+        var nextSrc = on ? maintLogo : lg.getAttribute('data-default-src');
+        if (lg.getAttribute('src') !== nextSrc) lg.setAttribute('src', nextSrc);
+      }
+    },
+
     renderSystemMaintenancePhase: function (pubOverride) {
       var pub = pubOverride || this.publicSettings || window._pubSettings || {};
       var acc = this.access || {};
       var flags = acc.flags || {};
       var mp = pub.maintenancePhase || acc.maintenancePhase || null;
+      this.syncBrandMaintenanceLogo(this.isMaintenanceOn(pub));
       var path = String((window.location && window.location.pathname) || '').toLowerCase();
       if (path === '/' || path === '/index.html' || path.indexOf('/maintenance') !== -1) return;
 
@@ -990,6 +1048,9 @@
       if (!pub) return;
       this.publicSettings = pub;
       window._pubSettings = pub;
+      if (typeof this.syncBrandMaintenanceLogo === 'function') {
+        this.syncBrandMaintenanceLogo(this.isMaintenanceOn(pub));
+      }
       if (pub.settingsVersion !== undefined) {
         this.currentSettingsVersion = pub.settingsVersion;
       }

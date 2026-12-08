@@ -532,7 +532,6 @@ function nav(pageName) {
     'profile': function () { if (window.MusterProfile) window.MusterProfile.show('profile-content', { editName: true }); },
     'dash': initDash,
     'depts': function () {
-      dbToast('Fetching Data, please wait', 'saving');
       renderDepartments();
       var urlParams = new URLSearchParams(window.location.search);
       var rawDeptParam = urlParams.get('depts') || urlParams.get('dept');
@@ -544,14 +543,12 @@ function nav(pageName) {
       }
       ensureLoaded(['classes', 'subjects', 'users'], function () {
         renderDepartments();
-        dbToast('Fetched data successfully', 'success');
       }).catch(function (err) {
         console.error(err);
-        dbToast('Loaded with warnings', 'warn');
+        showToast('Loaded with warnings', 'warn');
       });
     },
     'struct': function () {
-      dbToast('Fetching Data, please wait', 'saving');
       if (isCurrentUserSuperAdmin()) {
         var dInfo = getCurrentUserDeptInfo();
         var myDeptId = dInfo.id;
@@ -575,10 +572,9 @@ function nav(pageName) {
             window._pendingStructureTab = null;
             sst(st);
           }
-          dbToast('Fetched data successfully', 'success');
         }).catch(function (err) {
           console.error(err);
-          dbToast('Loaded with warnings', 'warn');
+          showToast('Loaded with warnings', 'warn');
         });
         return;
       }
@@ -645,10 +641,9 @@ function nav(pageName) {
           showStructureView('dept');
         }
         renderDepartments();
-        dbToast('Fetched data successfully', 'success');
       }).catch(function (err) {
         console.error(err);
-        dbToast('Loaded with warnings', 'warn');
+        showToast('Loaded with warnings', 'warn');
       });
     },
     'students': function () {
@@ -656,7 +651,6 @@ function nav(pageName) {
         .catch(function (err) { console.error(err); window.initStudentsPage(); });
     },
     'teachers': function () {
-      dbToast('Fetching Data, please wait', 'saving');
       _teacherData = [];
       _teacherSearchQuery = '';
       _teacherDesigFilter = '';
@@ -684,25 +678,21 @@ function nav(pageName) {
       renderTeachers();
       ensureLoaded(['users'], function () {
         _refreshTeacherList();
-        dbToast('Fetched data successfully', 'success');
       }).catch(function (err) {
         console.error(err);
-        dbToast('Loaded with warnings', 'warn');
+        showToast('Loaded with warnings', 'warn');
       });
     },
     'reports': function () {
-      dbToast('Fetching Data, please wait', 'saving');
       initAdminReports();
       ensureLoaded(['classes'], function () {
         initAdminReports();
-        dbToast('Fetched data successfully', 'success');
       }).catch(function (err) {
         console.error(err);
-        dbToast('Loaded with warnings', 'warn');
+        showToast('Loaded with warnings', 'warn');
       });
     },
     'logs': function () {
-      dbToast('Fetching Data, please wait', 'saving');
       _logRoleFilter = '';
       _logData = [];
       _logCursor = null;
@@ -712,10 +702,9 @@ function nav(pageName) {
       _fetchLogsInitial().then(function () {
         _loaded.logs = true;
         setLogRole('');
-        dbToast('Fetched data successfully', 'success');
       }).catch(function (err) {
         console.error(err);
-        dbToast('Loaded with warnings', 'warn');
+        showToast('Loaded with warnings', 'warn');
       });
     },
     'roles': function () {
@@ -746,11 +735,20 @@ function nav(pageName) {
 
 function refreshAll() {
   var currentPage = window._currentPage || 'dash';
-  dbToast('Refreshing all data…', 'saving');
-  Object.keys(_loaded).forEach(function (k) { _loaded[k] = false; });
-  syncAllFromDB(function () {
-    nav(currentPage);
-    dbToast('Refreshed all data', 'success');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="refreshAll"]');
+  withBtn(btn, {
+    busy: 'Refreshing All Data…',
+    done: 'Refreshed All Data'
+  }, function() {
+    return new Promise(function(resolve) {
+      Object.keys(_loaded).forEach(function (k) { _loaded[k] = false; });
+      syncAllFromDB(function () {
+        nav(currentPage);
+        resolve();
+      });
+    });
+  }).catch(function(err) {
+    dbToast('Unable to refresh the data right now. Check your connection and try again.', 'error');
   });
 }
 
@@ -985,29 +983,36 @@ function clearAllLogs() {
       var tok = getToken();
       var headers = { 'Content-Type': 'application/json' };
       if (tok) headers['Authorization'] = 'Bearer ' + tok;
-      dbToast('Clearing logs from DB…', 'saving');
-      // Try bulk clear endpoint first
-      fetch('/api/logs/all', { method: 'DELETE', headers: headers })
-        .catch(function () {
-          return fetch('/api/logs', { method: 'GET', headers: headers })
-            .then(function (r) { return r.json(); })
-            .then(function (logs) {
-              return Promise.all((logs || []).map(function (l) {
-                return fetch('/api/logs/' + l._id, { method: 'DELETE', headers: headers });
-              }));
-            });
-        })
-        .finally(function () {
-          DB.set('logs', []);
-          _logData = [];
-          _logCursor = null;
-          _logHasMore = false;
-          _logTotal = 0;
-          renderLogs();
-          addLog('Logs Cleared', 'All logs cleared from DB');
-          closeModalBg('m-dc-confirm');
-          dbToast('All logs cleared', 'success', 'Removed from Database + cache');
-        });
+
+      var btn = event && event.target ? event.target : document.querySelector('[onclick*="clearAllLogs"]');
+      withBtn(btn, {
+        busy: 'Clearing Logs…',
+        done: 'Logs Cleared'
+      }, function() {
+        // Try bulk clear endpoint first
+        return fetch('/api/logs/all', { method: 'DELETE', headers: headers })
+          .catch(function () {
+            return fetch('/api/logs', { method: 'GET', headers: headers })
+              .then(function (r) { return r.json(); })
+              .then(function (logs) {
+                return Promise.all((logs || []).map(function (l) {
+                  return fetch('/api/logs/' + l._id, { method: 'DELETE', headers: headers });
+                }));
+              });
+          })
+          .finally(function () {
+            DB.set('logs', []);
+            _logData = [];
+            _logCursor = null;
+            _logHasMore = false;
+            _logTotal = 0;
+            renderLogs();
+            addLog('Logs Cleared', 'All logs cleared from DB');
+            closeModalBg('m-dc-confirm');
+          });
+      }).catch(function(err) {
+        dbToast('Couldn’t clear the logs. Give it another try.', 'error');
+      });
     });
   };
   openModal_('m-dc-confirm');
@@ -1401,7 +1406,6 @@ function expAdminRpt(type, format) {
 // ─── DASHBOARD ───
 function initDash() {
   // FAST PATH — runs immediately from cached data
-  dbToast('Fetching Data, please wait', 'saving');
   populateChartFilters();
   renderNotificationsMain();
   renderActivityFeed();
@@ -1413,11 +1417,8 @@ function initDash() {
   // DEFERRED PATH — runs after shell paints
   requestAnimationFrame(function () {
     setTimeout(function () {
-      renderDeferredDashboard().then(function () {
-        dbToast('Fetched data successfully', 'success');
-      }).catch(function (err) {
+      renderDeferredDashboard().catch(function (err) {
         console.error(err);
-        dbToast('Dashboard loaded', 'success');
       });
     }, 50);
   });
@@ -1934,7 +1935,7 @@ function approveRequest(id) {
       body: JSON.stringify({ read: true })
     }).catch(function () { });
   }
-  dbToast('Request approved!', 'success');
+  // success shown in UI; no success toast
 }
 
 function solveNotification(id) {
@@ -1950,7 +1951,7 @@ function solveNotification(id) {
     renderNotificationsAll();
   }
   persistNotificationOutcome(n);
-  dbToast('Marked as Solved — teacher portal updated', 'success');
+  // success shown in UI; no success toast
 }
 
 function cancelNotification(id) {
@@ -2054,7 +2055,7 @@ function sendNotification() {
 
   addLog('Notification Sent', 'Attendance reminder (' + priority + ') sent to ' + notifyTarget.tname);
   closeModalBg('m-notify');
-  dbToast('Reminder sent to ' + notifyTarget.tname + '!', 'success');
+  // success shown in UI; no success toast
   notifyTarget = null;
 }
 
@@ -3244,16 +3245,24 @@ function saveEditDept() {
   var category = document.getElementById('ed-category') ? document.getElementById('ed-category').value : 'programme';
   if (!name || !code) { showToast('Department name and code are required', 'warn'); return; }
   if (number && !/^\d{3}$/.test(number)) { showToast('Department Number must be exactly 3 digits', 'warn'); return; }
-  dbToast('Updating department…', 'saving', '"' + name + '"');
-  apiUpdateDept(id, name, code, number, category).then(function (d) {
-    if (!d) return;
-    addLog('Department Updated', '"' + name + '" (' + code + ')');
-    renderDepartments();
-    if (typeof window.loadExecutiveRolesOverview === 'function') {
-      window.loadExecutiveRolesOverview();
-    }
-    openDeptModal(id, 'overview');
-    dbToast('Department updated', 'success', '"' + name + '" <re-icon icon="arrow-right"></re-icon> Database');
+
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveEditDept"]');
+  withBtn(btn, {
+    busy: 'Saving Changes…',
+    done: 'Saved Changes'
+  }, function() {
+    return apiUpdateDept(id, name, code, number, category).then(function (d) {
+      if (!d) return;
+      addLog('Department Updated', '"' + name + '" (' + code + ')');
+      renderDepartments();
+      if (typeof window.loadExecutiveRolesOverview === 'function') {
+        window.loadExecutiveRolesOverview();
+      }
+      openDeptModal(id, 'overview');
+      return d;
+    });
+  }).catch(function(err) {
+    dbToast('Something went wrong while saving the department. Check your connection and try again.', 'error');
   });
 }
 window.saveEditDept = saveEditDept;
@@ -3268,16 +3277,25 @@ function addDept() {
   if (!twoLetterCode) { showToast('2-Letter code required (e.g. cs)', 'warn'); return; }
   if (!code) { showToast('3-Letter code required (e.g. CSE)', 'warn'); return; }
   if (!number || !/^\d{3}$/.test(number)) { showToast('3-digit register number required', 'warn'); return; }
-  dbToast('Adding department…', 'saving', '"' + name + '"');
-  apiAddDept(name, code, number, twoLetterCode, category).then(function (d) {
-    if (!d) return;
-    closeModalBg('m-add-dept');
-    renderDepartments();
-    populateAdminDropdowns();
-    syncBadgesFromAPI();
-    addLog('Department Added', '"' + name + '" (' + code + ') 2L=' + twoLetterCode + ' regCode=' + number);
-    dbToast('Department added', 'success', '"' + name + '" <re-icon icon="arrow-right"></re-icon> Database');
-    resetDeptForm();
+
+  var btn = document.getElementById('btn-add-dept');
+  withBtn(btn, {
+    busy: 'Adding Department…',
+    done: 'Added Department',
+    doneMs: 700,
+    onDone: function() { closeModalBg('m-add-dept'); }
+  }, function() {
+    return apiAddDept(name, code, number, twoLetterCode, category).then(function (d) {
+      if (!d) return;
+      renderDepartments();
+      populateAdminDropdowns();
+      syncBadgesFromAPI();
+      addLog('Department Added', '"' + name + '" (' + code + ') 2L=' + twoLetterCode + ' regCode=' + number);
+      resetDeptForm();
+      return d;
+    });
+  }).catch(function(err) {
+    dbToast('Adding the department didn’t work. Wait a few seconds and try again.', 'error');
   });
 }
 
@@ -3290,15 +3308,23 @@ function dDeptConfirmed(deptId, dept) {
   document.getElementById('dc-confirm-msg').textContent =
     'Delete department "' + (dept ? dept.name : '') + '"? All linked classes and subjects will be removed.';
   document.getElementById('dc-confirm-btn').onclick = function () {
-    dbToast('Deleting...', 'saving');
-    apiDeleteDept(deptId, dept ? dept.name : '').then(function () {
-      addLog('Department Deleted', '"' + (dept ? dept.name : '') + '"');
-      closeModalBg('m-dc-confirm');
-      renderDepartments();
-      syncBadgesFromAPI();
-      dbToast('Deleted', 'success');
-      window.location.reload();
-    }).catch(function () { dbToast('Delete failed', 'error'); });
+    var btn = document.getElementById('dc-confirm-btn');
+    withBtn(btn, {
+      busy: 'Deleting Department…',
+      done: 'Deleted Department'
+    }, function() {
+      return apiDeleteDept(deptId, dept ? dept.name : '').then(function () {
+        addLog('Department Deleted', '"' + (dept ? dept.name : '') + '"');
+        closeModalBg('m-dc-confirm');
+        renderDepartments();
+        syncBadgesFromAPI();
+        setTimeout(function() {
+          window.location.reload();
+        }, 800);
+      });
+    }).catch(function(err) {
+      dbToast('The department wasn’t deleted. Try again, or reload the page if it keeps happening.', 'error');
+    });
   };
   openModal_('m-dc-confirm');
 }
@@ -5624,16 +5650,20 @@ async function unifiedDeleteClass() {
   );
   if (!ok) return;
 
-  dbToast('Deleting class...', 'saving');
-  apiDeleteClass(currentClassId, cls.name).then(function () {
-    addLog('Class Deleted', '"' + cls.name + '"');
-    closeModalBg('m-cls-detail');
-    if (structureContext && structureContext.deptId) {
-      renderClassSubjectView(structureContext.deptId);
-    }
-    dbToast('Class deleted', 'success');
-  }).catch(function () {
-    dbToast('Delete failed', 'error');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="unifiedDeleteClass"]');
+  withBtn(btn, {
+    busy: 'Deleting Class…',
+    done: 'Deleted Class'
+  }, function() {
+    return apiDeleteClass(currentClassId, cls.name).then(function () {
+      addLog('Class Deleted', '"' + cls.name + '"');
+      closeModalBg('m-cls-detail');
+      if (structureContext && structureContext.deptId) {
+        renderClassSubjectView(structureContext.deptId);
+      }
+    });
+  }).catch(function(err) {
+    dbToast('We couldn’t delete the class just now. Wait a few seconds and try again.', 'error');
   });
 }
 window.unifiedDeleteClass = unifiedDeleteClass;
@@ -5937,7 +5967,7 @@ function saveEditCls() {
   var rep1Id = ecRep1 ? ecRep1.value : '';
   var rep2Id = ecRep2 ? ecRep2.value : '';
   if (rep1Id && rep2Id && String(rep1Id) === String(rep2Id)) {
-    dbToast('Representative 1 and Representative 2 must be different students', 'warn');
+    showToast('Representative 1 and Representative 2 must be different students', 'warn');
     return;
   }
 
@@ -5950,29 +5980,33 @@ function saveEditCls() {
     updatePayload.representative2Id = rep2Id || null;
   }
 
-  dbToast('Saving changes...', 'saving');
-  apiUpdateClass(currentClassId, updatePayload).then(function (d) {
-    if (!d || d.error) {
-      dbToast('Update failed: ' + (d && d.error ? d.error : 'Unknown'), 'error');
-      return;
-    }
-    if (cls) {
-      cls.section = section;
-      cls.batch = batch;
-      cls.name = name;
-      cls.deptId = deptId;
-      cls.deptName = deptName;
-      cls.year = year;
-      cls.sem = sem;
-      cls.roomId = roomId;
-      cls.hallNo = hallNo;
-    }
-    addLog('Class Updated', '"' + name + '"');
-    openClassModal(currentClassId, 'overview');
-    if (structureContext && structureContext.deptId) renderClassSubjectView(structureContext.deptId);
-    dbToast('Class updated successfully', 'success');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveEditCls"]');
+  withBtn(btn, {
+    busy: 'Saving Changes…',
+    done: 'Saved Changes'
+  }, function() {
+    return apiUpdateClass(currentClassId, updatePayload).then(function (d) {
+      if (!d || d.error) {
+        throw new Error(d && d.error ? d.error : 'Unknown');
+      }
+      if (cls) {
+        cls.section = section;
+        cls.batch = batch;
+        cls.name = name;
+        cls.deptId = deptId;
+        cls.deptName = deptName;
+        cls.year = year;
+        cls.sem = sem;
+        cls.roomId = roomId;
+        cls.hallNo = hallNo;
+      }
+      addLog('Class Updated', '"' + name + '"');
+      openClassModal(currentClassId, 'overview');
+      if (structureContext && structureContext.deptId) renderClassSubjectView(structureContext.deptId);
+      return d;
+    });
   }).catch(function (err) {
-    dbToast('Failed to update class: ' + (err.message || 'Network error'), 'error');
+    dbToast('Saving the class didn’t work. Try again, or reload the page if it keeps happening.', 'error');
   });
 }
 window.saveEditCls = saveEditCls;
@@ -6135,47 +6169,39 @@ function saveClassAdvisorFromModal() {
   var selectEl = document.getElementById('adv-modal-select');
   var teacherId = selectEl ? selectEl.value : '';
   var saveBtn = document.getElementById('adv-modal-save-btn');
-  if (saveBtn) {
-    saveBtn.disabled = true;
-    saveBtn.innerHTML = '<re-icon icon="hourglass" size="14"></re-icon> Saving…';
-  }
 
-  dbToast('Saving Class Advisor...', 'saving');
-  apiCall('PUT', '/classes/' + currentClassId + '/advisor', { teacherId: teacherId || null })
-    .then(function (res) {
-      if (res && res.class) {
-        cls.advisorTeacherId = res.class.advisorTeacherId;
-        cls.advisorTeacherName = res.class.advisorTeacherName;
-        cls.advisorTeacherTrackId = res.class.advisorTeacherTrackId;
-      } else if (!teacherId) {
-        cls.advisorTeacherId = null;
-        cls.advisorTeacherName = '';
-        cls.advisorTeacherTrackId = '';
-      }
+  withBtn(saveBtn, {
+    busy: 'Saving Advisor…',
+    done: 'Saved Advisor'
+  }, function() {
+    return apiCall('PUT', '/classes/' + currentClassId + '/advisor', { teacherId: teacherId || null })
+      .then(function (res) {
+        if (res && res.class) {
+          cls.advisorTeacherId = res.class.advisorTeacherId;
+          cls.advisorTeacherName = res.class.advisorTeacherName;
+          cls.advisorTeacherTrackId = res.class.advisorTeacherTrackId;
+        } else if (!teacherId) {
+          cls.advisorTeacherId = null;
+          cls.advisorTeacherName = '';
+          cls.advisorTeacherTrackId = '';
+        }
 
-      closeAdvisorModal(true);
-      _populateClassAdvisorSection(cls, _getAllTeachersList());
-      if (typeof renderClassSubjectView === 'function') renderClassSubjectView(structureContext && structureContext.deptId);
-      dbToast('Class Advisor saved successfully', 'success');
+        closeAdvisorModal(true);
+        _populateClassAdvisorSection(cls, _getAllTeachersList());
+        if (typeof renderClassSubjectView === 'function') renderClassSubjectView(structureContext && structureContext.deptId);
 
-      return syncUsersWithTeacherDetails().then(function () {
-        return apiCall('GET', '/teachers').then(function (list) {
-          if (Array.isArray(list)) _teacherData = list;
-          _populateClassAdvisorSection(cls, _getAllTeachersList());
-          if (typeof renderClassSubjectView === 'function') renderClassSubjectView(structureContext && structureContext.deptId);
+        return syncUsersWithTeacherDetails().then(function () {
+          return apiCall('GET', '/teachers').then(function (list) {
+            if (Array.isArray(list)) _teacherData = list;
+            _populateClassAdvisorSection(cls, _getAllTeachersList());
+            if (typeof renderClassSubjectView === 'function') renderClassSubjectView(structureContext && structureContext.deptId);
+          });
         });
       });
-    })
-    .catch(function (err) {
-      console.error('Failed to save advisor:', err);
-      dbToast(err.message || 'Failed to update advisor', 'error');
-    })
-    .finally(function () {
-      if (saveBtn) {
-        saveBtn.disabled = false;
-        saveBtn.innerHTML = '<re-icon icon="check" size="14"></re-icon> Save Advisor';
-      }
-    });
+  }).catch(function (err) {
+    console.error('Failed to save advisor:', err);
+    dbToast('The class advisor wasn’t saved. Check your connection and try again.', 'error');
+  });
 }
 
 function toggleAssignAdvisor() {
@@ -6346,14 +6372,14 @@ function closeRepresentativeModal(returnToDetail) {
 function saveClassRepresentativesFromModal() {
   var classIdToUse = window._currentRepClassId || currentClassId || (structureContext && structureContext.classId);
   if (!classIdToUse) {
-    dbToast('Active class not found', 'error');
+    showToast('Active class not found', 'error');
     return;
   }
   var cls = (DB.get('classes') || []).find(function (c) {
     return String(c._id) === String(classIdToUse) || (c.trackId && String(c.trackId) === String(classIdToUse));
   });
   if (!cls) {
-    dbToast('Active class not found in workspace', 'error');
+    showToast('Active class not found in workspace', 'error');
     return;
   }
 
@@ -6363,83 +6389,76 @@ function saveClassRepresentativesFromModal() {
   var rep2Id = s2 ? s2.value : '';
 
   if (!rep1Id) {
-    dbToast('Please select at least 1 Class Representative (Primary is required)', 'warn');
+    showToast('Please select at least 1 Class Representative (Primary is required)', 'warn');
     if (s1) s1.focus();
     return;
   }
 
   if (rep2Id && String(rep1Id) === String(rep2Id)) {
-    dbToast('Representative 1 and Representative 2 must be different students', 'warn');
+    showToast('Representative 1 and Representative 2 must be different students', 'warn');
     if (s2) s2.focus();
     return;
   }
 
   var saveBtn = document.getElementById('rep-modal-save-btn');
-  if (saveBtn) {
-    saveBtn.disabled = true;
-    saveBtn.innerHTML = '<re-icon icon="hourglass" size="14"></re-icon> Saving…';
-  }
 
-  dbToast('Saving Class Representatives...', 'saving');
-  var payload = { rep1Id: rep1Id };
-  if (rep2Id) payload.rep2Id = rep2Id;
+  withBtn(saveBtn, {
+    busy: 'Saving Representatives…',
+    done: 'Saved Representatives'
+  }, function() {
+    var payload = { rep1Id: rep1Id };
+    if (rep2Id) payload.rep2Id = rep2Id;
 
-  apiCall('PUT', '/classes/' + encodeURIComponent(cls._id || classIdToUse) + '/representatives', payload)
-    .then(function (res) {
-      if (res && res.error) {
-        dbToast(res.error, 'error');
-        return;
-      }
-      var updatedCls = (res && res.class) ? res.class : null;
-      var reps = (res && res.representatives) ? res.representatives : [];
-      if (updatedCls) {
-        Object.assign(cls, updatedCls);
-      }
-      if (reps && reps.length) {
-        cls.classRepresentatives = reps;
-      }
-
-      // Update in DB classes list
-      var classesList = DB.get('classes') || [];
-      var idx = classesList.findIndex(function (c) {
-        return String(c._id) === String(cls._id) || (cls.trackId && String(c.trackId) === String(cls.trackId));
-      });
-      if (idx !== -1) {
-        classesList[idx] = Object.assign({}, classesList[idx], cls);
-        DB.set('classes', classesList);
-      }
-
-      // Immediately refresh overview card (Image 1) and edit class dropdowns
-      closeRepresentativeModal(true);
-      _populateClassRepresentativesSection(cls);
-      if (typeof _populateEditClassRepDropdowns === 'function') {
-        _populateEditClassRepDropdowns(cls);
-      }
-      dbToast('Class Representatives saved successfully', 'success');
-
-      // Refresh classes list from server in background and re-verify
-      apiCall('GET', '/classes').then(function (clsList) {
-        if (Array.isArray(clsList)) {
-          DB.set('classes', clsList);
-          var freshCls = clsList.find(function (c) {
-            return String(c._id) === String(cls._id) || (cls.trackId && String(c.trackId) === String(cls.trackId));
-          });
-          if (freshCls) {
-            _populateClassRepresentativesSection(freshCls);
-          }
+    return apiCall('PUT', '/classes/' + encodeURIComponent(cls._id || classIdToUse) + '/representatives', payload)
+      .then(function (res) {
+        if (res && res.error) {
+          throw new Error(res.error);
         }
-      }).catch(function () {});
-    })
-    .catch(function (err) {
-      console.error('Failed to save class representatives:', err);
-      dbToast((err && err.message) || 'Failed to update representatives', 'error');
-    })
-    .finally(function () {
-      if (saveBtn) {
-        saveBtn.disabled = false;
-        saveBtn.innerHTML = '<re-icon icon="check" size="14"></re-icon> Save Representatives';
-      }
-    });
+        var updatedCls = (res && res.class) ? res.class : null;
+        var reps = (res && res.representatives) ? res.representatives : [];
+        if (updatedCls) {
+          Object.assign(cls, updatedCls);
+        }
+        if (reps && reps.length) {
+          cls.classRepresentatives = reps;
+        }
+
+        // Update in DB classes list
+        var classesList = DB.get('classes') || [];
+        var idx = classesList.findIndex(function (c) {
+          return String(c._id) === String(cls._id) || (cls.trackId && String(c.trackId) === String(cls.trackId));
+        });
+        if (idx !== -1) {
+          classesList[idx] = Object.assign({}, classesList[idx], cls);
+          DB.set('classes', classesList);
+        }
+
+        // Immediately refresh overview card (Image 1) and edit class dropdowns
+        closeRepresentativeModal(true);
+        _populateClassRepresentativesSection(cls);
+        if (typeof _populateEditClassRepDropdowns === 'function') {
+          _populateEditClassRepDropdowns(cls);
+        }
+
+        // Refresh classes list from server in background and re-verify
+        apiCall('GET', '/classes').then(function (clsList) {
+          if (Array.isArray(clsList)) {
+            DB.set('classes', clsList);
+            var freshCls = clsList.find(function (c) {
+              return String(c._id) === String(cls._id) || (cls.trackId && String(c.trackId) === String(cls.trackId));
+            });
+            if (freshCls) {
+              _populateClassRepresentativesSection(freshCls);
+            }
+          }
+        }).catch(function () {});
+
+        return res;
+      });
+  }).catch(function(err) {
+    console.error('Failed to save class representatives:', err);
+    dbToast('Something went wrong while saving the class representatives. Please try again.', 'error');
+  });
 }
 
 window.openAdvisorModal = openAdvisorModal;
@@ -6738,27 +6757,29 @@ function saveClassSubjAssignments() {
     return;
   }
 
-  dbToast('Saving to Database…', 'saving', assignments.length + ' subject(s)');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveClassSubjAssignments"]');
+  withBtn(btn, {
+    busy: 'Saving to DB…',
+    done: 'Saved to DB'
+  }, function() {
+    return apiCall('POST', '/assignments/bulk', { classId: currentClassId, assignments: assignments })
+      .then(function (d) {
+        if (!d || d.error) {
+          throw new Error('DB Error: ' + (d && d.error ? d.error : 'Unknown'));
+        }
 
-  apiCall('POST', '/assignments/bulk', { classId: currentClassId, assignments: assignments })
-    .then(function (d) {
-      if (!d || d.error) {
-        dbToast('DB Error: ' + (d && d.error ? d.error : 'Unknown'), 'error');
-        return;
-      }
-
-      return apiCall('GET', '/assignments').then(function (all) {
-        if (Array.isArray(all)) DB.set('assignments', all);
-        dbToast('Saved to Database', 'success', d.count + ' subject(s) written to DB');
-        closeModalBg('m-asgn-subj');
-        addLog('Assignments Bulk Saved', d.count + ' subjects <re-icon icon="arrow-right"></re-icon> ' + cls.name);
-        openCD(currentClassId);
+        return apiCall('GET', '/assignments').then(function (all) {
+          if (Array.isArray(all)) DB.set('assignments', all);
+          closeModalBg('m-asgn-subj');
+          addLog('Assignments Bulk Saved', d.count + ' subjects <re-icon icon="arrow-right"></re-icon> ' + cls.name);
+          openCD(currentClassId);
+          return d;
+        });
       });
-    })
-    .catch(function (err) {
-      console.error('[Muster Save Class Assignments Error]:', err);
-      dbToast('Save failed: ' + (err.message || 'Network error'), 'error');
-    });
+  }).catch(function(err) {
+    console.error('[Muster Save Class Assignments Error]:', err);
+    dbToast('Unable to save the subject assignments right now. Please try again in a moment.', 'error');
+  });
 }
 
 function openClassAssignModal(classId) {
@@ -6833,18 +6854,25 @@ window.removeClassAssignRow = removeClassAssignRow;
 window.saveClassSubjAssignments = saveClassSubjAssignments;
 
 function rmAsgn(assignmentId, fromView) {
-  dbToast('Removing...', 'saving');
-  apiCall('DELETE', '/assignments/' + assignmentId).then(function (d) {
-    if (d && d.error) { dbToast('Error: ' + d.error, 'error'); return; }
-    return apiCall('GET', '/assignments').then(function (all) {
-      if (Array.isArray(all)) DB.set('assignments', all);
-      addLog('Assignment Removed', '');
-      if (fromView === 'class') openCD(currentClassId);
-      else openTD(currentTeacherId);
-      dbToast('Removed', 'success');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="rmAsgn"]');
+  withBtn(btn, {
+    busy: 'Removing…',
+    done: 'Removed'
+  }, function() {
+    return apiCall('DELETE', '/assignments/' + assignmentId).then(function (d) {
+      if (d && d.error) {
+        throw new Error('Error: ' + d.error);
+      }
+      return apiCall('GET', '/assignments').then(function (all) {
+        if (Array.isArray(all)) DB.set('assignments', all);
+        addLog('Assignment Removed', '');
+        if (fromView === 'class') openCD(currentClassId);
+        else openTD(currentTeacherId);
+        return d;
+      });
     });
-  }).catch(function () {
-    dbToast('Network error removing assignment', 'error');
+  }).catch(function(err) {
+    dbToast('Couldn’t remove the assignment. Give it another try.', 'error');
   });
 }
 
@@ -7227,14 +7255,19 @@ async function unifiedDeleteSubject() {
   );
   if (!ok) return;
 
-  dbToast('Deleting subject...', 'saving');
-  apiDeleteSubject(currentSubjectId, subj.name).then(function () {
-    addLog('Subject Deleted', '"' + subj.name + '"');
-    closeModalBg('m-subj-unified');
-    if (structureContext && structureContext.deptId) renderClassSubjectView(structureContext.deptId);
-    dbToast('Subject deleted from DB, check Undo Menu for undo', 'success');
-  }).catch(function () {
-    dbToast('Delete failed', 'error');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="unifiedDeleteSubject"]');
+  withBtn(btn, {
+    busy: 'Deleting Subject…',
+    done: 'Deleted Subject'
+  }, function() {
+    return apiDeleteSubject(currentSubjectId, subj.name).then(function () {
+      addLog('Subject Deleted', '"' + subj.name + '"');
+      closeModalBg('m-subj-unified');
+      if (structureContext && structureContext.deptId) renderClassSubjectView(structureContext.deptId);
+      return {};
+    });
+  }).catch(function(err) {
+    dbToast('Couldn’t delete the subject. Wait a few seconds and try again.', 'error');
   });
 }
 
@@ -7589,95 +7622,99 @@ function saveEditSubj() {
     return;
   }
 
-  dbToast('Saving subject...', 'saving');
-  var existingSubj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(currentSubjectId); }) || {};
-  var category = existingSubj.category || 'easy';
-  var isLabType = type === 'Lab';
-  var blendEnabled = isBlendFeatureEnabled();
-  var isBlend = blendEnabled && !isLabType && (document.getElementById('es-blend-chk')?.checked === true);
-  var blendTheorySlots = parseInt(getFieldValue('es-blend-theory')) || 0;
-  var blendLabSlots = parseInt(getFieldValue('es-blend-lab')) || 0;
-  var blockLength = isLabType ? 3 : (existingSubj.type === 'Lab' ? 1 : Math.max(1, existingSubj.blockLength || 1));
-  var slotsMin, slotsTarget, slotsMax;
-  if (isLabType) {
-    slotsMin = (existingSubj.type === 'Lab' && existingSubj.slotsMin && existingSubj.slotsMin % 3 === 0) ? existingSubj.slotsMin : 3;
-    slotsTarget = (existingSubj.type === 'Lab' && existingSubj.slotsTarget && existingSubj.slotsTarget % 3 === 0) ? existingSubj.slotsTarget : 3;
-    slotsMax = (existingSubj.type === 'Lab' && existingSubj.slotsMax && existingSubj.slotsMax % 3 === 0) ? existingSubj.slotsMax : 3;
-  } else if (isBlend) {
-    var totalBlend = blendTheorySlots + 3;
-    slotsMin = Math.min(totalBlend, existingSubj.slotsMin ?? 4);
-    slotsTarget = totalBlend;
-    slotsMax = Math.max(totalBlend, existingSubj.slotsMax ?? 7);
-  } else {
-    slotsMin = existingSubj.slotsMin ?? 4;
-    slotsTarget = existingSubj.slotsTarget ?? 5;
-    slotsMax = existingSubj.slotsMax ?? 7;
-  }
-  var autoCreateLab = document.getElementById('es-blend-autolab-chk')?.checked === true;
-  var labShortCode = (getFieldValue('es-blend-lab-sc') || '').trim().toUpperCase();
-  var labName = (getFieldValue('es-blend-lab-nm') || '').trim();
-  var mappedLabId = document.getElementById('es-blend-mapped-lab-id')?.value || null;
-  var mappedTheoryId = document.getElementById('es-blend-mapped-theory-id')?.value || null;
-
-  if (blendEnabled && isBlend && (blendTheorySlots + blendLabSlots <= 0)) {
-    showToast('Blend subject must have at least 1 Theory or Lab class allocated', 'warn');
-    return;
-  }
-
-  var updatePayload = {
-    name: name,
-    deptId: deptId,
-    deptName: selectedDept ? selectedDept.name : '',
-    deptCode: selectedDept ? selectedDept.code : '',
-    courseCode: courseCode,
-    code: courseCode,
-    shortForm: shortForm,
-    shortName: shortForm,
-    credits: credits,
-    type: type,
-    subjectCode: subjectCode,
-    regulation: regulation,
-    category: category,
-    blockLength: blockLength,
-    slotsMin: slotsMin,
-    slotsTarget: slotsTarget,
-    slotsMax: slotsMax
-  };
-  if (blendEnabled) {
-    updatePayload.isBlend = isBlend;
-    updatePayload.blendTheorySlots = isBlend ? blendTheorySlots : 0;
-    updatePayload.blendLabSlots = isBlend ? blendLabSlots : 0;
-    updatePayload.autoCreateLab = isBlend && autoCreateLab;
-    if (isBlend && autoCreateLab && labShortCode) updatePayload.labShortCode = labShortCode;
-    if (isBlend && autoCreateLab && labName) updatePayload.labName = labName;
-    updatePayload.labComponentId = isBlend ? mappedLabId : null;
-    updatePayload.theoryComponentId = isBlend ? mappedTheoryId : null;
-  }
-
-  apiUpdateSubject(currentSubjectId, updatePayload).then(function (d) {
-    if (!d || d.error) {
-      dbToast('Update failed: ' + (d && d.error ? d.error : 'Unknown'), 'error');
-      return;
+  var btn = event && event.target ? event.target : document.getElementById('es-save-btn');
+  withBtn(btn, {
+    busy: 'Saving Subject…',
+    done: 'Saved Subject'
+  }, function() {
+    var existingSubj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(currentSubjectId); }) || {};
+    var category = existingSubj.category || 'easy';
+    var isLabType = type === 'Lab';
+    var blendEnabled = isBlendFeatureEnabled();
+    var isBlend = blendEnabled && !isLabType && (document.getElementById('es-blend-chk')?.checked === true);
+    var blendTheorySlots = parseInt(getFieldValue('es-blend-theory')) || 0;
+    var blendLabSlots = parseInt(getFieldValue('es-blend-lab')) || 0;
+    var blockLength = isLabType ? 3 : (existingSubj.type === 'Lab' ? 1 : Math.max(1, existingSubj.blockLength || 1));
+    var slotsMin, slotsTarget, slotsMax;
+    if (isLabType) {
+      slotsMin = (existingSubj.type === 'Lab' && existingSubj.slotsMin && existingSubj.slotsMin % 3 === 0) ? existingSubj.slotsMin : 3;
+      slotsTarget = (existingSubj.type === 'Lab' && existingSubj.slotsTarget && existingSubj.slotsTarget % 3 === 0) ? existingSubj.slotsTarget : 3;
+      slotsMax = (existingSubj.type === 'Lab' && existingSubj.slotsMax && existingSubj.slotsMax % 3 === 0) ? existingSubj.slotsMax : 3;
+    } else if (isBlend) {
+      var totalBlend = blendTheorySlots + 3;
+      slotsMin = Math.min(totalBlend, existingSubj.slotsMin ?? 4);
+      slotsTarget = totalBlend;
+      slotsMax = Math.max(totalBlend, existingSubj.slotsMax ?? 7);
+    } else {
+      slotsMin = existingSubj.slotsMin ?? 4;
+      slotsTarget = existingSubj.slotsTarget ?? 5;
+      slotsMax = existingSubj.slotsMax ?? 7;
     }
-    addLog('Subject Updated', '"' + name + '"');
+    var autoCreateLab = document.getElementById('es-blend-autolab-chk')?.checked === true;
+    var labShortCode = (getFieldValue('es-blend-lab-sc') || '').trim().toUpperCase();
+    var labName = (getFieldValue('es-blend-lab-nm') || '').trim();
+    var mappedLabId = document.getElementById('es-blend-mapped-lab-id')?.value || null;
+    var mappedTheoryId = document.getElementById('es-blend-mapped-theory-id')?.value || null;
 
-    var updatedSubj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(currentSubjectId); });
-    if (updatedSubj) {
-      if (selectedDept) {
-        updatedSubj.deptId = selectedDept._id;
-        updatedSubj.deptName = selectedDept.name;
-        updatedSubj.deptCode = selectedDept.code;
+    if (blendEnabled && isBlend && (blendTheorySlots + blendLabSlots <= 0)) {
+      showToast('Blend subject must have at least 1 Theory or Lab class allocated', 'warn');
+      throw new Error('Blend validation failed');
+    }
+
+    var updatePayload = {
+      name: name,
+      deptId: deptId,
+      deptName: selectedDept ? selectedDept.name : '',
+      deptCode: selectedDept ? selectedDept.code : '',
+      courseCode: courseCode,
+      code: courseCode,
+      shortForm: shortForm,
+      shortName: shortForm,
+      credits: credits,
+      type: type,
+      subjectCode: subjectCode,
+      regulation: regulation,
+      category: category,
+      blockLength: blockLength,
+      slotsMin: slotsMin,
+      slotsTarget: slotsTarget,
+      slotsMax: slotsMax
+    };
+    if (blendEnabled) {
+      updatePayload.isBlend = isBlend;
+      updatePayload.blendTheorySlots = isBlend ? blendTheorySlots : 0;
+      updatePayload.blendLabSlots = isBlend ? blendLabSlots : 0;
+      updatePayload.autoCreateLab = isBlend && autoCreateLab;
+      if (isBlend && autoCreateLab && labShortCode) updatePayload.labShortCode = labShortCode;
+      if (isBlend && autoCreateLab && labName) updatePayload.labName = labName;
+      updatePayload.labComponentId = isBlend ? mappedLabId : null;
+      updatePayload.theoryComponentId = isBlend ? mappedTheoryId : null;
+    }
+
+    return apiUpdateSubject(currentSubjectId, updatePayload).then(function (d) {
+      if (!d || d.error) {
+        throw new Error(d && d.error ? d.error : 'Unknown');
       }
-      _updateUnifiedModalHeader(updatedSubj);
-      _renderUnifiedOverview(updatedSubj);
-    }
+      addLog('Subject Updated', '"' + name + '"');
 
-    if (structureContext && structureContext.deptId) {
-      renderClassSubjectView(structureContext.deptId);
-    }
-    dbToast('Subject "' + name + '" updated', 'success');
+      var updatedSubj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(currentSubjectId); });
+      if (updatedSubj) {
+        if (selectedDept) {
+          updatedSubj.deptId = selectedDept._id;
+          updatedSubj.deptName = selectedDept.name;
+          updatedSubj.deptCode = selectedDept.code;
+        }
+        _updateUnifiedModalHeader(updatedSubj);
+        _renderUnifiedOverview(updatedSubj);
+      }
+
+      if (structureContext && structureContext.deptId) {
+        renderClassSubjectView(structureContext.deptId);
+      }
+      return d;
+    });
   }).catch(function (err) {
-    dbToast('Failed to update subject', 'error');
+    dbToast('We couldn’t save the subject just now. Try again, or reload the page if it keeps happening.', 'error');
   });
 }
 
@@ -7938,7 +7975,6 @@ function addCls() {
       }
       if (structureContext.deptId === deptId) renderClassSubjectView(deptId);
       addLog('Class Added', '"' + className + '"');
-      dbToast('Class "' + className + '" added to DB', 'success');
     })
     .catch(function () {
       _addingClass = false;
@@ -8162,7 +8198,6 @@ function addSubCtx() {
       closeModalBg('m-add-subj-ctx');
       renderClassSubjectView(structureContext.deptId);
       addLog('Subject Added', '"' + name + '" (' + courseCode + ')');
-      dbToast('Subject "' + name + '" added', 'success');
       clearInputs(['ns-nm', 'ns-cd', 'ns-ssc', 'ns-sc']);
       var warnEl = document.getElementById('ns-warn');
       if (warnEl) warnEl.style.display = 'none';
@@ -8362,7 +8397,7 @@ function apiBulkSaveAssignments(subjectId, assignments) {
   var users = DB.get('users') || [];
   var allTeachers = teachers.concat(users.filter(function (u) { return u.role === 'teacher'; }));
 
-  if (!subj) { dbToast('Subject not found in Database', 'error'); return; }
+  if (!subj) { showToast('Subject not found in Database', 'error'); return; }
 
   // Enrich rows with display names before sending to server
   var enriched = [];
@@ -8386,39 +8421,42 @@ function apiBulkSaveAssignments(subjectId, assignments) {
   }
   if (rowErr) { showToast(rowErr, 'warn'); return; }
 
-  dbToast('Saving to Database…', 'saving', enriched.length + ' section(s)');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveSubjAssignments"]');
+  withBtn(btn, {
+    busy: 'Saving to DB…',
+    done: 'Saved to DB'
+  }, function() {
+    return apiCall('POST', '/assignments/bulk', { subjectId: subjectId, assignments: enriched })
+      .then(function (d) {
+        if (!d || d.error) {
+          throw new Error('DB Error: ' + (d && d.error ? d.error : 'Unknown'));
+        }
 
-  apiCall('POST', '/assignments/bulk', { subjectId: subjectId, assignments: enriched })
-    .then(function (d) {
-      if (!d || d.error) {
-        dbToast('DB Error: ' + (d && d.error ? d.error : 'Unknown'), 'error');
-        return;
-      }
+        closeModalBg('m-subj-unified');
+        addLog('Assignments Bulk Saved', d.count + ' sections <re-icon icon="arrow-right"></re-icon> ' + subj.name);
 
-      dbToast('Saved to Database', 'success', d.count + ' section(s) written to DB');
-      closeModalBg('m-subj-unified');
-      addLog('Assignments Bulk Saved', d.count + ' sections <re-icon icon="arrow-right"></re-icon> ' + subj.name);
+        var asgnBadge = document.getElementById('sm-badge-asgn');
+        if (asgnBadge) asgnBadge.textContent = d.count;
+        var currentSubj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(subjectId); });
+        if (currentSubj) _renderUnifiedOverview(currentSubj, enriched);
 
-      var asgnBadge = document.getElementById('sm-badge-asgn');
-      if (asgnBadge) asgnBadge.textContent = d.count;
-      var currentSubj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(subjectId); });
-      if (currentSubj) _renderUnifiedOverview(currentSubj, enriched);
+        apiCall('GET', '/assignments')
+          .then(function (allAssignments) {
+            if (Array.isArray(allAssignments)) {
+              DB.set('assignments', allAssignments);
+            }
+            if (structureContext && structureContext.deptId) renderClassSubjectView(structureContext.deptId);
+          })
+          .catch(function () {
+            if (structureContext && structureContext.deptId) renderClassSubjectView(structureContext.deptId);
+          });
 
-      apiCall('GET', '/assignments')
-        .then(function (allAssignments) {
-          if (Array.isArray(allAssignments)) {
-            DB.set('assignments', allAssignments);
-          }
-          if (structureContext && structureContext.deptId) renderClassSubjectView(structureContext.deptId);
-        })
-        .catch(function () {
-          if (structureContext && structureContext.deptId) renderClassSubjectView(structureContext.deptId);
-        });
-    })
-    .catch(function (err) {
-      console.error('Bulk save error:', err);
-      dbToast('Failed to save assignments', 'error');
-    });
+        return d;
+      });
+  }).catch(function(err) {
+    console.error('Bulk save error:', err);
+    dbToast('Unable to save the subject assignments right now. Please try again in a moment.', 'error');
+  });
 }
 
 
@@ -8618,7 +8656,6 @@ function openStuEdit(studentId) {
   }
 
   // If not found in local memory or email/username missing, fetch directly from API
-  dbToast('Loading student…', 'saving');
   apiCall('GET', '/students/' + encodeURIComponent(studentId))
     .then(function (fetched) {
       if (fetched) {
@@ -8627,14 +8664,14 @@ function openStuEdit(studentId) {
       } else if (student) {
         _populateAndShowStuEditModal(student);
       } else {
-        dbToast('Student not found in database', 'warn');
+        showToast('Student not found in database', 'warn');
       }
     })
     .catch(function () {
       if (student) {
         _populateAndShowStuEditModal(student);
       } else {
-        dbToast('Failed to load student details', 'error');
+        dbToast('Loading the student didn’t work. Try again, or reload the page if it keeps happening.', 'error');
       }
     });
 }
@@ -8980,32 +9017,35 @@ function saveStuEdit() {
   var dept = depts.find(function (d) { return String(d._id) === String(deptId); });
   var cls = classes.find(function (c) { return String(c._id) === String(classId); });
 
-  dbToast('Saving', 'saving');
-  var updatePayload = {
-    name: name,
-    firstName: firstName, lastName: lastName, regNo: regNo,
-    rollNo: rollNo.trim(),
-    academicYear: year, courseType: ct, course: branch, branch: branch,
-    deptId: deptId, deptName: dept ? dept.name : '',
-    classId: classId, className: cls ? cls.name : '',
-    residency: residency,
-    gender: gender,
-    admissionType: admissionType,
-    batch: batch,
-    email: email
-  };
-  apiUpdateStudent(
-    studentId, updatePayload,
-    name
-  )
-    .then(function (d) {
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveStuEdit"]');
+  withBtn(btn, {
+    busy: 'Saving Changes…',
+    done: 'Saved Changes'
+  }, function() {
+    var updatePayload = {
+      name: name,
+      firstName: firstName, lastName: lastName, regNo: regNo,
+      rollNo: rollNo.trim(),
+      academicYear: year, courseType: ct, course: branch, branch: branch,
+      deptId: deptId, deptName: dept ? dept.name : '',
+      classId: classId, className: cls ? cls.name : '',
+      residency: residency,
+      gender: gender,
+      admissionType: admissionType,
+      batch: batch,
+      email: email
+    };
+    return apiUpdateStudent(studentId, updatePayload, name).then(function (d) {
       if (!d) return;
       addLog('Student Updated', '"' + name + '"');
       closeModalBg('m-stu-edit');
       _refreshStudentList();
       window.refreshStudentDrawer();
-      dbToast('Student updated', 'success');
+      return d;
     });
+  }).catch(function(err) {
+    dbToast('Unable to save the student right now. Give it another try.', 'error');
+  });
 }
 
 function dStuFromEdit() {
@@ -9017,14 +9057,22 @@ function dStuFromEdit() {
   document.getElementById('dc-confirm-id').value = studentId;
   document.getElementById('dc-confirm-msg').textContent = 'Delete student "' + (sName || '') + '"?';
   document.getElementById('dc-confirm-btn').onclick = function () {
-    apiDeleteStudent(studentId, sName).then(function () {
-      addLog('Student Deleted', '"' + sName + '"');
-      closeModalBg('m-dc-confirm');
-      closeModalBg('m-stu-edit');
-      _refreshStudentList();
-      syncBadgesFromAPI();
-      dbToast('Deleted', 'success');
-    }).catch(function () { dbToast('Delete failed', 'error'); });
+    var btn = document.getElementById('dc-confirm-btn');
+    withBtn(btn, {
+      busy: 'Deleting Student…',
+      done: 'Deleted Student',
+      doneMs: 600,
+      onDone: function() {
+        closeModalBg('m-dc-confirm');
+        closeModalBg('m-stu-edit');
+      }
+    }, function() {
+      return apiDeleteStudent(studentId, sName).then(function () {
+        addLog('Student Deleted', '"' + sName + '"');
+        _refreshStudentList();
+        syncBadgesFromAPI();
+      });
+    }).catch(function () { dbToast('Something went wrong while deleting the student. Please try again in a moment.', 'error'); });
   };
   openModal_('m-dc-confirm');
 }
@@ -11413,7 +11461,7 @@ function _confirmDeleteTeacher(tid, name, closeDetailModal) {
         _teacherData = _teacherData.filter(function (t) { return (t.trackId || t._id) !== tid; });
         _renderTeacherGrid(_teacherData);
       }).catch(function (err) {
-        dbToast('Delete failed: ' + (err.message || 'server error'), 'error');
+        dbToast('We couldn’t delete the teacher just now. Try again, or reload the page if it keeps happening.', 'error');
       }).finally(function () {
         btn.disabled = false;
         btn.textContent = 'Confirm Delete';
@@ -11787,17 +11835,16 @@ function openTeacherModal(teacherId, initialTab) {
   }
 
   if (!teacher) {
-    dbToast('Loading teacher details…', 'saving');
     apiCall('GET', '/teachers/' + teacherId).then(function (t) {
       if (t && (t._id || t.trackId)) {
         if (!_teacherData) _teacherData = [];
         _teacherData.push(t);
         openTeacherModal(t._id || teacherId, initialTab);
       } else {
-        dbToast('Teacher not found', 'warn');
+        showToast('Teacher not found', 'warn');
       }
     }).catch(function () {
-      dbToast('Could not load teacher details', 'error');
+      dbToast('Couldn’t load the teacher details. Give it another try.', 'error');
     });
     return;
   }
@@ -11867,14 +11914,21 @@ function saveTchEdit() {
   var updates = { name: name, firstName: firstName, lastName: lastName, empId: empId, dept: dept, deptId: deptId, deptCode: deptCode, desig: desig, email: email, username: username };
   if (password) updates.password = password;
 
-  dbToast('Saving profile…', 'saving');
-  apiUpdateTeacher(currentTeacherId, updates, name).then(function (d) {
-    if (!d) return;
-    addLog('Teacher Updated', '"' + name + '"');
-    openTeacherModal(currentTeacherId, 'overview');
-    _refreshTeacherList();
-    dbToast('Teacher updated', 'success');
-  }).catch(function (err) { dbToast('Failed to update: ' + (err.message || 'error'), 'error'); });
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveTchEdit"]');
+  withBtn(btn, {
+    busy: 'Saving Changes…',
+    done: 'Saved Changes'
+  }, function() {
+    return apiUpdateTeacher(currentTeacherId, updates, name).then(function (d) {
+      if (!d) return;
+      addLog('Teacher Updated', '"' + name + '"');
+      openTeacherModal(currentTeacherId, 'overview');
+      _refreshTeacherList();
+      return d;
+    });
+  }).catch(function (err) {
+    dbToast('We couldn’t save the teacher just now. Check your connection and try again.', 'error');
+  });
 }
 window.saveTchEdit = saveTchEdit;
 
@@ -11940,7 +11994,7 @@ function addTch() {
       closeModalBg('m-add-teacher');
       _refreshTeacherList();
       syncBadgesFromAPI();
-      dbToast('Teacher "' + fullName + '" added to Database — Password: ' + passwd, 'success');
+      showToast('Teacher "' + fullName + '" added to Database — Password: ' + passwd, 'success');
       resetTeacherForm();
     });
 }
@@ -12204,27 +12258,29 @@ function saveTeacherAssignments() {
     return;
   }
 
-  dbToast('Saving to Database…', 'saving', assignments.length + ' allocation(s)');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveTeacherAssignments"]');
+  withBtn(btn, {
+    busy: 'Saving to DB…',
+    done: 'Saved to DB'
+  }, function() {
+    return apiCall('POST', '/assignments/bulk', { teacherId: currentTeacherId, assignments: assignments })
+      .then(function (d) {
+        if (!d || d.error) {
+          throw new Error('DB Error: ' + (d && d.error ? d.error : 'Unknown'));
+        }
 
-  apiCall('POST', '/assignments/bulk', { teacherId: currentTeacherId, assignments: assignments })
-    .then(function (d) {
-      if (!d || d.error) {
-        dbToast('DB Error: ' + (d && d.error ? d.error : 'Unknown'), 'error');
-        return;
-      }
-
-      return apiCall('GET', '/assignments').then(function (all) {
-        if (Array.isArray(all)) DB.set('assignments', all);
-        dbToast('Saved to Database', 'success', d.count + ' allocation(s) written to DB');
-        closeModalBg('m-add-asgn-t');
-        addLog('Teacher Assignments Bulk Saved', d.count + ' allocations <re-icon icon="arrow-right"></re-icon> ' + (teacher.name || 'Teacher'));
-        openTeacherModal(currentTeacherId, 'allocations');
+        return apiCall('GET', '/assignments').then(function (all) {
+          if (Array.isArray(all)) DB.set('assignments', all);
+          closeModalBg('m-add-asgn-t');
+          addLog('Teacher Assignments Bulk Saved', d.count + ' allocations <re-icon icon="arrow-right"></re-icon> ' + (teacher.name || 'Teacher'));
+          openTeacherModal(currentTeacherId, 'allocations');
+          return d;
+        });
       });
-    })
-    .catch(function (err) {
-      console.error('[Muster Save Teacher Assignments Error]:', err);
-      dbToast('Save failed: ' + (err.message || 'Network error'), 'error');
-    });
+  }).catch(function(err) {
+    console.error('[Muster Save Teacher Assignments Error]:', err);
+    dbToast('Unable to save the subject assignments right now. Please try again in a moment.', 'error');
+  });
 }
 window.saveTeacherAssignments = saveTeacherAssignments;
 var savTA = saveTeacherAssignments; // legacy alias
@@ -12904,7 +12960,6 @@ function syncYearConfig() {
 
 // Sync initial eager data (counts, depts, notifications, yearConfig)
 function syncAllFromDB(cb, onProgress) {
-  dbToast('Fetching from Database…', 'saving');
   var syncStart = Date.now();
   var taskDefs = [
     { name: 'counts', p: syncCountsFromAPI() },
@@ -12932,11 +12987,10 @@ function syncAllFromDB(cb, onProgress) {
   });
 
   Promise.all(tracked).then(function (results) {
-    dbToast('Synced from Database', 'success');
     if (cb) cb();
   }).catch(function (err) {
     console.error('[Muster] syncAllFromDB failed:', err);
-    dbToast('Sync failed', 'error');
+    dbToast('Something went wrong while refreshing the data. Please try again.', 'error');
     if (cb) cb();
   });
 }
@@ -12948,12 +13002,11 @@ function apiAddDept(name, code, number, twoLetterCode, category, hodId, hodName)
   if (hodId) payload.hodId = hodId;
   return apiCall('POST', '/depts', payload)
     .then(function (d) {
-      if (d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
+      if (d.error) { throw new Error(d.error); }
       return syncFromAPI('depts', '/depts').then(function () {
         return d;
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+    });
 }
 
 function apiUpdateDept(id, name, code, number, category, hodId, hodName) {
@@ -12962,102 +13015,158 @@ function apiUpdateDept(id, name, code, number, category, hodId, hodName) {
   if (hodId) payload.hodId = hodId; // only include hodId when non-empty
   return apiCall('PUT', '/depts/' + id, payload)
     .then(function (d) {
-      if (d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
+      if (d.error) { throw new Error(d.error); }
       return syncFromAPI('depts', '/depts').then(function () {
         return d;
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+    });
 }
 
 function apiDeleteDept(id, name) {
-  dbToast('Deleting department…', 'saving', '"' + name + '"');
-  return apiCall('DELETE', '/depts/' + id)
-    .then(function (d) {
-      if (d && d.error) { dbToast('Error: ' + d.error, 'error'); throw new Error(d.error); }
-      return syncFromAPI('depts', '/depts').then(function () {
-        dbToast('Department deleted', 'success', '"' + name + '" removed from Database');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="apiDeleteDept"]');
+  return withBtn(btn, {
+    busy: 'Deleting Department…',
+    done: 'Department Deleted'
+  }, function() {
+    return apiCall('DELETE', '/depts/' + id)
+      .then(function (d) {
+        if (d && d.error) { throw new Error(d.error); }
+        return syncFromAPI('depts', '/depts').then(function () {
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); throw err; });
+  }).catch(function (err) {
+    showToast('Failed: ' + (err.message || 'error'), 'error');
+    throw err;
+  });
 }
 
 // ── CLASS OPERATIONS ─
 function apiAddClass(data) {
-  dbToast('Adding class…', 'saving', data.name);
-  return apiCall('POST', '/classes', data)
-    .then(function (d) {
-      if (d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
-      return syncFromAPI('classes', '/classes').then(function () {
-        dbToast('Class added', 'success', '"' + data.name + '" <re-icon icon="arrow-right"></re-icon> Database');
-        return d;
+  var btn = document.getElementById('nc-add-btn');
+  return withBtn(btn, {
+    busy: 'Adding Class…',
+    done: 'Added Class'
+  }, function() {
+    return apiCall('POST', '/classes', data)
+      .then(function (d) {
+        if (d.error) {
+          throw new Error('Error: ' + d.error);
+        }
+        return syncFromAPI('classes', '/classes').then(function () {
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+  }).catch(function(err) {
+    dbToast('Unable to add the class right now. Please try again.', 'error');
+    return null;
+  });
 }
 
 function apiDeleteClass(id, name) {
-  dbToast('Deleting class…', 'saving', '"' + name + '"');
-  return apiCall('DELETE', '/classes/' + id)
-    .then(function (d) {
-      if (d && d.error) { dbToast('Error: ' + d.error, 'error'); throw new Error(d.error); }
-      return syncFromAPI('classes', '/classes').then(function () {
-        dbToast('Class deleted', 'success', '"' + name + '" removed');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="apiDeleteClass"]');
+  return withBtn(btn, {
+    busy: 'Deleting Class…',
+    done: 'Deleted Class'
+  }, function() {
+    return apiCall('DELETE', '/classes/' + id)
+      .then(function (d) {
+        if (d && d.error) {
+          throw new Error(d.error);
+        }
+        return syncFromAPI('classes', '/classes').then(function () {
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); throw err; });
+  }).catch(function(err) {
+    dbToast('We couldn’t delete the class just now. Wait a few seconds and try again.', 'error');
+    throw err;
+  });
 }
 
 function apiUpdateClass(id, data) {
-  dbToast('Updating class…', 'saving', data.name);
-  return apiCall('PUT', '/classes/' + id, data)
-    .then(function (d) {
-      if (d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
-      return syncFromAPI('classes', '/classes').then(function () {
-        dbToast('Class updated', 'success', '"' + data.name + '" <re-icon icon="arrow-right"></re-icon> Database');
-        return d;
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveEditCls"]');
+  return withBtn(btn, {
+    busy: 'Updating Class…',
+    done: 'Updated Class'
+  }, function() {
+    return apiCall('PUT', '/classes/' + id, data)
+      .then(function (d) {
+        if (d.error) {
+          throw new Error('Error: ' + d.error);
+        }
+        return syncFromAPI('classes', '/classes').then(function () {
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+  }).catch(function(err) {
+    dbToast('Saving the class didn’t work. Try again, or reload the page if it keeps happening.', 'error');
+    return null;
+  });
 }
 
 // ── SUBJECT OPERATIONS ───
 function apiAddSubject(data) {
-  dbToast('Adding subject…', 'saving', data.name);
-  return apiCall('POST', '/subjects', data)
-    .then(function (d) {
-      if (d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
-      return syncFromAPI('subjects', '/subjects').then(function () {
-        dbToast('Subject added', 'success', '"' + data.name + '" <re-icon icon="arrow-right"></re-icon> Database');
-        return d;
+  var btn = document.getElementById('ns-add-btn');
+  return withBtn(btn, {
+    busy: 'Adding Subject…',
+    done: 'Added Subject'
+  }, function() {
+    return apiCall('POST', '/subjects', data)
+      .then(function (d) {
+        if (d.error) {
+          throw new Error('Error: ' + d.error);
+        }
+        return syncFromAPI('subjects', '/subjects').then(function () {
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+  }).catch(function(err) {
+    dbToast('Adding the subject didn’t work. Check your connection and try again.', 'error');
+    return null;
+  });
 }
 
 function apiUpdateSubject(id, data) {
-  dbToast('Updating subject…', 'saving', data.name);
-  return apiCall('PUT', '/subjects/' + id, data)
-    .then(function (d) {
-      if (d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
-      return syncFromAPI('subjects', '/subjects').then(function () {
-        dbToast('Subject updated', 'success', '"' + data.name + '" <re-icon icon="arrow-right"></re-icon> Database');
-        return d;
+  var btn = document.getElementById('es-save-btn');
+  return withBtn(btn, {
+    busy: 'Updating Subject…',
+    done: 'Updated Subject'
+  }, function() {
+    return apiCall('PUT', '/subjects/' + id, data)
+      .then(function (d) {
+        if (d.error) {
+          throw new Error('Error: ' + d.error);
+        }
+        return syncFromAPI('subjects', '/subjects').then(function () {
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+  }).catch(function(err) {
+    dbToast('We couldn’t save the subject just now. Try again, or reload the page if it keeps happening.', 'error');
+    return null;
+  });
 }
 
 function apiDeleteSubject(id, name) {
-  dbToast('Deleting subject…', 'saving', '"' + name + '"');
-  return apiCall('DELETE', '/subjects/' + id)
-    .then(function (d) {
-      if (d && d.error) { dbToast('Error: ' + d.error, 'error'); throw new Error(d.error); }
-      return syncFromAPI('subjects', '/subjects').then(function () {
-        dbToast('Subject deleted', 'success', '"' + name + '" removed');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="apiDeleteSubject"]');
+  return withBtn(btn, {
+    busy: 'Deleting Subject…',
+    done: 'Deleted Subject'
+  }, function() {
+    return apiCall('DELETE', '/subjects/' + id)
+      .then(function (d) {
+        if (d && d.error) {
+          throw new Error(d.error);
+        }
+        return syncFromAPI('subjects', '/subjects').then(function () {
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); throw err; });
+  }).catch(function(err) {
+    dbToast('Couldn’t delete the subject. Wait a few seconds and try again.', 'error');
+    throw err;
+  });
 }
 
 // ── TEACHER OPERATIONS ──
@@ -13079,83 +13188,133 @@ function _refreshTeacherList() {
 }
 
 function apiAddTeacher(data) {
-  dbToast('Adding teacher…', 'saving', data.name);
-  return apiCall('POST', '/teachers', data)
-    .then(function (d) {
-      if (d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
-      return syncUsersWithTeacherDetails().then(function () {
-        _refreshTeacherList();
-        dbToast('Teacher added', 'success', '"' + data.name + '" (' + data.username + ') <re-icon icon="arrow-right"></re-icon> Database\nPassword: ' + data.password);
-        return d;
+  var btn = document.getElementById('btn-add-tch');
+  return withBtn(btn, {
+    busy: 'Adding Teacher…',
+    done: 'Added Teacher'
+  }, function() {
+    return apiCall('POST', '/teachers', data)
+      .then(function (d) {
+        if (d.error) {
+          throw new Error('Error: ' + d.error);
+        }
+        return syncUsersWithTeacherDetails().then(function () {
+          _refreshTeacherList();
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+  }).catch(function(err) {
+    dbToast('Couldn’t add the teacher. Try again, or reload the page if it keeps happening.', 'error');
+    return null;
+  });
 }
 
 function apiDeleteTeacher(id, name) {
-  dbToast('Deleting teacher…', 'saving', '"' + name + '"');
-  return apiCall('DELETE', '/teachers/' + id)
-    .then(function (d) {
-      if (d && d.error) { dbToast('Error: ' + d.error, 'error'); throw new Error(d.error); }
-      return syncUsersWithTeacherDetails().then(function () {
-        _refreshTeacherList();
-        dbToast('Teacher deleted', 'success', '"' + name + '" removed from DB — undoable 10 days');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="apiDeleteTeacher"]');
+  return withBtn(btn, {
+    busy: 'Deleting Teacher…',
+    done: 'Deleted Teacher'
+  }, function() {
+    return apiCall('DELETE', '/teachers/' + id)
+      .then(function (d) {
+        if (d && d.error) {
+          throw new Error(d.error);
+        }
+        return syncUsersWithTeacherDetails().then(function () {
+          _refreshTeacherList();
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); throw err; });
+  }).catch(function(err) {
+    dbToast('We couldn’t delete the teacher just now. Try again, or reload the page if it keeps happening.', 'error');
+    throw err;
+  });
 }
 
 function apiUpdateTeacher(id, data, name) {
-  dbToast('Updating teacher…', 'saving', name);
-  return apiCall('PUT', '/teachers/' + id, data)
-    .then(function (d) {
-      if (d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
-      return syncUsersWithTeacherDetails().then(function () {
-        _refreshTeacherList();
-        dbToast('Teacher updated', 'success', '"' + name + '" <re-icon icon="arrow-right"></re-icon> Database');
-        return d;
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveTchEdit"]');
+  return withBtn(btn, {
+    busy: 'Updating Teacher…',
+    done: 'Updated Teacher'
+  }, function() {
+    return apiCall('PUT', '/teachers/' + id, data)
+      .then(function (d) {
+        if (d.error) {
+          throw new Error('Error: ' + d.error);
+        }
+        return syncUsersWithTeacherDetails().then(function () {
+          _refreshTeacherList();
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+  }).catch(function(err) {
+    dbToast('We couldn’t save the teacher just now. Check your connection and try again.', 'error');
+    return null;
+  });
 }
 
 // ── STUDENT OPERATIONS ──
 function apiAddStudent(data) {
-  dbToast('Adding student…', 'saving', data.name);
-  return apiCall('POST', '/students', data)
-    .then(function (d) {
-      if (d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
-      return syncFromAPI('students', '/students').then(function () {
-        dbToast('Student added', 'success', '"' + data.name + '" <re-icon icon="arrow-right"></re-icon> Database');
-        return d;
+  var btn = document.getElementById('btn-add-stu');
+  return withBtn(btn, {
+    busy: 'Adding Student…',
+    done: 'Added Student'
+  }, function() {
+    return apiCall('POST', '/students', data)
+      .then(function (d) {
+        if (d.error) {
+          throw new Error('Error: ' + d.error);
+        }
+        return syncFromAPI('students', '/students').then(function () {
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+  }).catch(function(err) {
+    dbToast('The student wasn’t added. Please try again.', 'error');
+    return null;
+  });
 }
 
 function apiDeleteStudent(id, name) {
-  dbToast('Deleting student…', 'saving', '"' + name + '"');
-  return apiCall('DELETE', '/students/' + id)
-    .then(function (d) {
-      if (d && d.error) { dbToast('Error: ' + d.error, 'error'); throw new Error(d.error); }
-      return syncFromAPI('students', '/students').then(function () {
-        dbToast('Student deleted', 'success', '"' + name + '" removed');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="dStuFromEdit"]');
+  return withBtn(btn, {
+    busy: 'Deleting Student…',
+    done: 'Deleted Student'
+  }, function() {
+    return apiCall('DELETE', '/students/' + id)
+      .then(function (d) {
+        if (d && d.error) {
+          throw new Error(d.error);
+        }
+        return syncFromAPI('students', '/students').then(function () {
+          return d;
+        });
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); throw err; });
+  }).catch(function(err) {
+    dbToast('Something went wrong while deleting the student. Please try again in a moment.', 'error');
+    throw err;
+  });
 }
 
 function apiUpdateStudent(id, data, name) {
-  dbToast('Updating student…', 'saving', name);
-  return apiCall('PUT', '/students/' + id, data)
-    .then(function (d) {
-      if (d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveStuEdit"]');
+  return withBtn(btn, {
+    busy: 'Saving Changes…',
+    done: 'Saved Changes'
+  }, function() {
+    return apiCall('PUT', '/students/' + id, data)
+      .then(function (d) {
+        if (d.error) {
+          throw new Error('Error: ' + d.error);
+        }
       return syncFromAPI('students', '/students').then(function () {
-        dbToast('Student updated', 'success', '"' + name + '" <re-icon icon="arrow-right"></re-icon> Database');
         return d;
       });
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+    });
+  }).catch(function(err) {
+    dbToast('Unable to save the student right now. Give it another try.', 'error');
+    return null;
+  });
 }
 
 // ── SETTINGS OPERATIONS (in-memory cache — DB server is source of truth) ──
@@ -13169,15 +13328,21 @@ function apiGetSettings() {
 }
 
 function apiSaveSetting(key, value, label) {
-  dbToast('Saving ' + (label || key) + '…', 'saving');
-  return apiCall('PUT', '/settings/' + key, { value: value })
-    .then(function (d) {
-      if (d && d.error) { dbToast('Error: ' + d.error, 'error'); return null; }
-      _memSettings[key] = value;
-      dbToast((label || key) + ' saved', 'success', 'Updated in Database');
-      return d;
-    })
-    .catch(function (err) { dbToast('Failed: ' + (err.message || 'error'), 'error'); return null; });
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="apiSaveSetting"]');
+  return withBtn(btn, {
+    busy: 'Saving ' + (label || key) + '…',
+    done: (label || key) + ' Saved'
+  }, function() {
+    return apiCall('PUT', '/settings/' + key, { value: value })
+      .then(function (d) {
+        if (d && d.error) { throw new Error(d.error); }
+        _memSettings[key] = value;
+        return d;
+      });
+  }).catch(function (err) {
+    dbToast('Unable to save the setting right now. Please try again in a moment.', 'error');
+    return null;
+  });
 }
 
 // ═══════════════════════════════════════════════════════
@@ -13198,23 +13363,29 @@ function verifySpecialPw() {
   var errEl = document.getElementById('sppw-err');
   errEl.style.display = 'none';
   if (!pw) { errEl.textContent = 'Enter password.'; errEl.style.display = 'block'; return; }
-  dbToast('Verifying password…', 'saving');
-  apiCall('POST', '/settings/verify-delete-password', { password: pw })
-    .then(function (d) {
-      if (d.valid) {
-        closeModalBg('m-special-pw');
-        dbToast('Verified', 'success');
-        if (_specialPwCallback) { _specialPwCallback(); _specialPwCallback = null; }
-      } else {
-        errEl.textContent = d.error || 'Incorrect password.';
-        errEl.style.display = 'block';
-        dbToast('Wrong password', 'error');
-      }
-    }).catch(function () {
-      dbToast('Server error', 'error');
-      errEl.textContent = 'Server error.';
-      errEl.style.display = 'block';
-    });
+
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="verifySpecialPw"]');
+  withBtn(btn, {
+    busy: 'Verifying…',
+    done: 'Verified'
+  }, function() {
+    return apiCall('POST', '/settings/verify-delete-password', { password: pw })
+      .then(function (d) {
+        if (d.valid) {
+          closeModalBg('m-special-pw');
+          if (_specialPwCallback) { _specialPwCallback(); _specialPwCallback = null; }
+          return d;
+        } else {
+          errEl.textContent = d.error || 'Incorrect password.';
+          errEl.style.display = 'block';
+          throw new Error('Wrong password');
+        }
+      });
+  }).catch(function(err) {
+    errEl.textContent = err.message || 'Server error.';
+    errEl.style.display = 'block';
+    dbToast('That wasn’t the right password. Give it another try.', 'error');
+  });
 }
 
 // Wrap confirm dialog to require special password for deletions
@@ -13247,40 +13418,49 @@ function confirmClearStorage() {
   var cleared = [];
   var loggedOut = false;
 
-  dbToast('Clearing…', 'saving');
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="confirmClearStorage"]');
+  withBtn(btn, {
+    busy: 'Clearing…',
+    done: 'Cache Cleared'
+  }, function() {
+    return new Promise(function(resolve) {
+      checked.forEach(function (key) {
+        if (key === 'settings') {
+          _memSettings = {};
+          cleared.push('Settings');
 
-  checked.forEach(function (key) {
-    if (key === 'settings') {
-      _memSettings = {};
-      cleared.push('Settings');
+        } else if (key === 'session_token') {
+          sessionStorage.removeItem('eams_token');
+          cleared.push('Auth Token');
+          loggedOut = true;
 
-    } else if (key === 'session_token') {
-      sessionStorage.removeItem('eams_token');
-      cleared.push('Auth Token');
-      loggedOut = true;
+        } else if (key === 'session_user') {
+          sessionStorage.removeItem('eams_user');
+          cleared.push('Session User');
 
-    } else if (key === 'session_user') {
-      sessionStorage.removeItem('eams_user');
-      cleared.push('Session User');
+        } else {
+          delete _memStore['ss3_' + key];
+          cleared.push(key.charAt(0).toUpperCase() + key.slice(1));
+        }
+      });
 
-    } else {
-      delete _memStore['ss3_' + key];
-      cleared.push(key.charAt(0).toUpperCase() + key.slice(1));
-    }
+      closeModalBg('m-clear-storage');
+
+      if (loggedOut) {
+        setTimeout(function () { doLogout(); }, 1200);
+        resolve();
+        return;
+      }
+      var allMain = ['depts', 'classes', 'subjects', 'students', 'users', 'assignments', 'attendance', 'notifications', 'logs'];
+      var clearedAllMain = allMain.every(function (k) { return checked.indexOf(k) !== -1; });
+      if (clearedAllMain) {
+        setTimeout(function () { syncAllFromDB(); }, 600);
+      }
+      resolve();
+    });
+  }).catch(function(err) {
+    dbToast('Couldn’t clear the saved data. Wait a few seconds and try again.', 'error');
   });
-
-  closeModalBg('m-clear-storage');
-  dbToast('Cache cleared', 'success', cleared.join(' · ') + ' removed — Database unaffected.');
-
-  if (loggedOut) {
-    setTimeout(function () { doLogout(); }, 1200);
-    return;
-  }
-  var allMain = ['depts', 'classes', 'subjects', 'students', 'users', 'assignments', 'attendance', 'notifications', 'logs'];
-  var clearedAllMain = allMain.every(function (k) { return checked.indexOf(k) !== -1; });
-  if (clearedAllMain) {
-    setTimeout(function () { syncAllFromDB(); }, 600);
-  }
 
 }
 
@@ -13517,27 +13697,27 @@ function submitBootstrapStep1() {
   if (curPw === newPw) return showBootstrapError('New password cannot be identical to current password.');
 
   var btn = document.getElementById('bw-btn-step1');
-  if (btn) { btn.disabled = true; btn.textContent = 'Updating Password…'; }
-
   var token = sessionStorage.getItem('eams_token');
-  fetch('/api/auth/change-password', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ currentPassword: curPw, newPassword: newPw })
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Next: Department Setup →'; }
-      if (res.error) {
-        return showBootstrapError(res.error);
-      }
-      showToast('Password updated successfully', 'success');
-      showBootstrapStep(2);
+  withBtn(btn, {
+    busy: 'Creating…',
+    done: 'Created',
+    doneMs: 600,
+    onDone: function () { showBootstrapStep(2); }
+  }, function () {
+    return fetch('/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ currentPassword: curPw, newPassword: newPw })
     })
-    .catch(function (err) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Next: Department Setup →'; }
-      showBootstrapError('Network error while updating password: ' + err.message);
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        return res;
+      });
+  }).catch(function (err) {
+    if (typeof dbToast === 'function') dbToast('Something went wrong while changing the password. Check your current password and try again.', 'error');
+    showBootstrapError(err && err.message ? err.message : 'Network error while updating password');
+  });
 }
 
 function submitBootstrapStep2() {
@@ -13549,28 +13729,28 @@ function submitBootstrapStep2() {
   if (!code) return showBootstrapError('Please enter department code.');
 
   var btn = document.getElementById('bw-btn-step2');
-  if (btn) { btn.disabled = true; btn.textContent = 'Creating Department…'; }
-
   var token = sessionStorage.getItem('eams_token');
-  fetch('/api/bootstrap/department', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ name: name, code: code, number: number })
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Next: Staff Profile →'; }
-      if (res.error) {
-        return showBootstrapError(res.error);
-      }
-      _bootstrapState.department = res.department;
-      showToast('Department created successfully', 'success');
-      showBootstrapStep(3);
+  withBtn(btn, {
+    busy: 'Creating…',
+    done: 'Created',
+    doneMs: 600,
+    onDone: function () { showBootstrapStep(3); }
+  }, function () {
+    return fetch('/api/bootstrap/department', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ name: name, code: code, number: number })
     })
-    .catch(function (err) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Next: Staff Profile →'; }
-      showBootstrapError('Network error while creating department: ' + err.message);
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        _bootstrapState.department = res.department;
+        return res;
+      });
+  }).catch(function (err) {
+    if (typeof dbToast === 'function') dbToast('Unable to create the department right now. Wait a few seconds and try again.', 'error');
+    showBootstrapError(err && err.message ? err.message : 'Network error while creating department');
+  });
 }
 
 function submitBootstrapStep3() {
@@ -13582,40 +13762,49 @@ function submitBootstrapStep3() {
   if (!fullName || fullName.length < 2) return showBootstrapError('Please enter a valid full name.');
 
   var btn = document.getElementById('bw-btn-step3');
-  if (btn) { btn.disabled = true; btn.textContent = 'Saving Profile…'; }
-
   var token = sessionStorage.getItem('eams_token');
-  fetch('/api/bootstrap/profile', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-    body: JSON.stringify({ fullName: fullName, employeeNo: employeeNo, designation: designation, email: email })
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Complete Bootstrap Setup →'; }
-      if (res.error) {
-        return showBootstrapError(res.error);
-      }
-      _bootstrapState.profile = { fullName: fullName, employeeNo: employeeNo, designation: designation, email: email };
-      try { sessionStorage.removeItem('eams_bootstrapPending'); } catch (e) { }
-      showToast('Bootstrap setup completed successfully', 'success');
-      showBootstrapStep(4);
+  withBtn(btn, {
+    busy: 'Creating…',
+    done: 'Created',
+    doneMs: 600,
+    onDone: function () { showBootstrapStep(4); }
+  }, function () {
+    return fetch('/api/bootstrap/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ fullName: fullName, employeeNo: employeeNo, designation: designation, email: email })
     })
-    .catch(function (err) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Complete Bootstrap Setup →'; }
-      showBootstrapError('Network error while saving profile: ' + err.message);
-    });
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        _bootstrapState.profile = { fullName: fullName, employeeNo: employeeNo, designation: designation, email: email };
+        try { sessionStorage.removeItem('eams_bootstrapPending'); } catch (e) { }
+        return res;
+      });
+  }).catch(function (err) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t finish the setup. Check your connection and try again.', 'error');
+    showBootstrapError(err && err.message ? err.message : 'Network error while saving profile');
+  });
 }
 
 function finishBootstrapAndLogout() {
   var token = sessionStorage.getItem('eams_token');
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="finishBootstrapAndLogout"]');
   try { sessionStorage.clear(); } catch (e) { }
 
   if (token) {
-    fetch('/api/auth/logout', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + token }
-    }).finally(function () {
+    withBtn(btn, {
+      busy: 'Signing in…',
+      done: 'Signed in',
+      doneMs: 500,
+      onDone: function () { window.location.replace('/signin?bootstrap=complete'); }
+    }, function () {
+      return fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Signing you out didn’t work. Please try again in a moment.', 'error');
       window.location.replace('/signin?bootstrap=complete');
     });
   } else {

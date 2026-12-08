@@ -14,18 +14,29 @@
 
 'use strict';
 
+const mongoose = require('mongoose');
 const M = require('../models');
 const TTBlocks = require('../utils/spanBlocks');
 const { blocksIn, isEmptyDraft, isPristineDraft } = require('./pristineDraft');
 const ttAccess = require('./ttAccess');
-const { getNextRequestId, getNextTrackIds } = require('../utils/requestIds');
+const { getNextTrackId, getNextTrackIds } = require('../utils/requestIds');
 const { applyGridToDraft } = require('./draftApply');
 
+const WORKSPACE_PREFIX = 'TR-WKSP';
 const DRAFT_PREFIX = 'TR-DDTT';
 const PROD_PREFIX = 'TR-PTT';
 const LOCKED_STATES = ['submitted', 'approved', 'committed'];
 const SYNC_TTL_MS = 60 * 1000;
 const _lastSync = new Map(); // deptId -> { at, wsId }
+const _inFlightSync = new Map(); // deptId -> Promise<ws|null>
+
+function isRealOrStubbedMethod(model, method) {
+  return Boolean(
+    model &&
+    typeof model[method] === 'function' &&
+    (Object.prototype.hasOwnProperty.call(model, method) || (mongoose.connection && mongoose.connection.readyState === 1))
+  );
+}
 
 class DraftError extends Error {
   constructor(status, code, message, details = null) {
@@ -43,6 +54,25 @@ async function lean(q) {
 }
 
 const isLockedDraft = draft => Boolean(draft && LOCKED_STATES.includes(draft.state));
+
+async function nextWorkspaceId() {
+  if (!ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) return null;
+  return getNextTrackId(WORKSPACE_PREFIX);
+}
+
+/** Upgrades legacy WS-YYYY-NNNNNN or missing workspace trackIds to TR-WKSP-XXXX. */
+async function ensureWorkspaceTrackId(ws) {
+  if (!ws || (ws.trackId && !/^WS-\d{4}-\d{6}$/i.test(ws.trackId))) return ws;
+  if (!ttAccess.isModelQueryable(M.TimetableWorkspace, 'updateOne')) return ws;
+  const newTrackId = await nextWorkspaceId();
+  if (!newTrackId) return ws;
+  const upd = await M.TimetableWorkspace.updateOne(
+    { _id: ws._id, trackId: ws.trackId ?? null },
+    { $set: { trackId: newTrackId } }
+  );
+  if (upd && upd.modifiedCount) return { ...ws, trackId: newTrackId };
+  return ws;
+}
 
 async function nextDraftIds(count) {
   if (!count || !ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) return new Array(count || 0).fill(null);
@@ -85,30 +115,46 @@ async function createEmptyDrafts({ workspaceId, classes, actor = {} }) {
   if (!missing.length) return 0;
 
   const trackIds = await nextDraftIds(missing.length);
-  let created = 0;
-  for (let i = 0; i < missing.length; i++) {
-    const cls = missing[i];
+  const docs = missing.map((cls, i) => {
     const head = headByClass.get(String(cls._id));
+    return {
+      workspaceId,
+      classId: cls._id,
+      className: cls.name || '',
+      ...(trackIds[i] ? { trackId: trackIds[i] } : {}),
+      startedEmpty: true,
+      grid: [],
+      baseTrackId: (head && head.headTrackId) || null,
+      baseSeq: (head && head.headSeq) || 0,
+      revision: 1,
+      state: 'editing',
+      updatedBy: actor._id || null,
+      updatedByName: actor.name || ''
+    };
+  });
+
+  if (isRealOrStubbedMethod(M.WorkspaceClassDraft, 'insertMany')) {
     try {
-      await M.WorkspaceClassDraft.create({
-        workspaceId,
-        classId: cls._id,
-        className: cls.name || '',
-        ...(trackIds[i] ? { trackId: trackIds[i] } : {}),
-        startedEmpty: true,
-        grid: [],
-        baseTrackId: (head && head.headTrackId) || null,
-        baseSeq: (head && head.headSeq) || 0,
-        revision: 1,
-        state: 'editing',
-        updatedBy: actor._id || null,
-        updatedByName: actor.name || ''
-      });
+      const inserted = await M.WorkspaceClassDraft.insertMany(docs, { ordered: false });
+      return Array.isArray(inserted) ? inserted.length : docs.length;
+    } catch (err) {
+      const isDup = err && (err.code === 11000 || (Array.isArray(err.writeErrors) && err.writeErrors.every(e => e && e.code === 11000)));
+      if (!isDup) throw err;
+      if (Array.isArray(err.insertedDocs)) return err.insertedDocs.length;
+      if (typeof err.result?.nInserted === 'number') return err.result.nInserted;
+      return 0;
+    }
+  }
+
+  let created = 0;
+  await Promise.all(docs.map(async (doc) => {
+    try {
+      await M.WorkspaceClassDraft.create(doc);
       created++;
     } catch (err) {
       if (!err || err.code !== 11000) throw err; // another request created it first
     }
-  }
+  }));
   return created;
 }
 
@@ -117,12 +163,28 @@ async function backfillDraftIds(workspaceId) {
   const without = await lean(M.WorkspaceClassDraft.find({ workspaceId, trackId: null }).select('_id'));
   if (!without || !without.length) return 0;
   const ids = await nextDraftIds(without.length);
-  let done = 0;
-  for (let i = 0; i < without.length; i++) {
-    if (!ids[i]) continue;
-    await M.WorkspaceClassDraft.updateOne({ _id: without[i]._id, trackId: null }, { $set: { trackId: ids[i] } });
-    done++;
+  if (isRealOrStubbedMethod(M.WorkspaceClassDraft, 'bulkWrite')) {
+    const ops = [];
+    for (let i = 0; i < without.length; i++) {
+      if (!ids[i]) continue;
+      ops.push({
+        updateOne: {
+          filter: { _id: without[i]._id, trackId: null },
+          update: { $set: { trackId: ids[i] } }
+        }
+      });
+    }
+    if (!ops.length) return 0;
+    const res = await M.WorkspaceClassDraft.bulkWrite(ops, { ordered: false });
+    return typeof res?.modifiedCount === 'number' ? res.modifiedCount : ops.length;
   }
+
+  let done = 0;
+  await Promise.all(without.map(async (row, i) => {
+    if (!ids[i]) return;
+    await M.WorkspaceClassDraft.updateOne({ _id: row._id, trackId: null }, { $set: { trackId: ids[i] } });
+    done++;
+  }));
   return done;
 }
 
@@ -155,51 +217,66 @@ async function ensureDefaultWorkspace({ deptId, deptName = '', ownerId = null, o
     if (cached && cached.isDefault && cached.status === 'open') return cached;
   }
 
-  let ws = await findDefaultWorkspace(deptId);
-  if (!ws) {
-    const legacy = await lean(M.TimetableWorkspace.findOne({
-      deptId, status: 'open', isAutogenOnly: { $ne: true }, name: /^Legacy drafts\b/i
-    }).sort({ lastActivityAt: -1 }));
-    try {
-      if (legacy) {
-        await M.TimetableWorkspace.updateOne({ _id: legacy._id }, { $set: { isDefault: true } });
-        ws = { ...legacy, isDefault: true };
-      } else {
-        const created = await M.TimetableWorkspace.create({
-          trackId: await getNextRequestId('WS'),
-          name: 'Development',
-          slug: await freeSlug(deptId, 'development'),
-          deptId,
-          deptName,
-          ownerId: ownerId || deptId,
-          ownerName,
-          status: 'open',
-          isDefault: true,
-          classIds: [],
-          forkedFrom: { kind: 'production' },
-          lastActivityAt: new Date(),
-          createdBy: actor._id || undefined
-        });
-        ws = typeof created.toObject === 'function' ? created.toObject() : created;
-      }
-    } catch (err) {
-      if (!err || err.code !== 11000) throw err;
-      ws = await findDefaultWorkspace(deptId);
-    }
+  if (!force && _inFlightSync.has(key)) {
+    return _inFlightSync.get(key);
   }
-  if (!ws) return null;
 
-  const classes = (await lean(M.Class.find({ deptId }).select('_id name'))) || [];
-  await createEmptyDrafts({ workspaceId: ws._id, classes, actor });
-  await backfillDraftIds(ws._id);
-  const known = new Set((ws.classIds || []).map(String));
-  const add = classes.map(c => c._id).filter(id => !known.has(String(id)));
-  if (add.length) {
-    await M.TimetableWorkspace.updateOne({ _id: ws._id }, { $addToSet: { classIds: { $each: add } } });
-    ws.classIds = [...(ws.classIds || []), ...add];
-  }
-  _lastSync.set(key, { at: Date.now(), wsId: ws._id });
-  return ws;
+  const runSync = async () => {
+    let ws = await findDefaultWorkspace(deptId);
+    if (!ws) {
+      const legacy = await lean(M.TimetableWorkspace.findOne({
+        deptId, status: 'open', isAutogenOnly: { $ne: true }, name: /^Legacy drafts\b/i
+      }).sort({ lastActivityAt: -1 }));
+      try {
+        if (legacy) {
+          await M.TimetableWorkspace.updateOne({ _id: legacy._id }, { $set: { isDefault: true } });
+          ws = { ...legacy, isDefault: true };
+        } else {
+          const created = await M.TimetableWorkspace.create({
+            trackId: (await nextWorkspaceId()) || `${WORKSPACE_PREFIX}-0001`,
+            name: 'Development',
+            slug: await freeSlug(deptId, 'development'),
+            deptId,
+            deptName,
+            ownerId: ownerId || deptId,
+            ownerName,
+            status: 'open',
+            isDefault: true,
+            classIds: [],
+            forkedFrom: { kind: 'production' },
+            lastActivityAt: new Date(),
+            createdBy: actor._id || undefined
+          });
+          ws = typeof created.toObject === 'function' ? created.toObject() : created;
+        }
+      } catch (err) {
+        if (!err || err.code !== 11000) throw err;
+        ws = await findDefaultWorkspace(deptId);
+      }
+    }
+    if (!ws) return null;
+
+    ws = await ensureWorkspaceTrackId(ws);
+
+    const classes = (await lean(M.Class.find({ deptId }).select('_id name'))) || [];
+    await createEmptyDrafts({ workspaceId: ws._id, classes, actor });
+    await backfillDraftIds(ws._id);
+    const known = new Set((ws.classIds || []).map(String));
+    const add = classes.map(c => c._id).filter(id => !known.has(String(id)));
+    if (add.length) {
+      await M.TimetableWorkspace.updateOne({ _id: ws._id }, { $addToSet: { classIds: { $each: add } } });
+      ws.classIds = [...(ws.classIds || []), ...add];
+    }
+    _lastSync.set(key, { at: Date.now(), wsId: ws._id });
+    return ws;
+  };
+
+  if (force) return runSync();
+  const promise = runSync().finally(() => {
+    if (_inFlightSync.get(key) === promise) _inFlightSync.delete(key);
+  });
+  _inFlightSync.set(key, promise);
+  return promise;
 }
 
 /** Class ids of the main drafts that were edited and can go to Production. */
@@ -404,10 +481,11 @@ module.exports = {
   backfillDraftIds,
   findDefaultWorkspace,
   ensureDefaultWorkspace,
+  ensureWorkspaceTrackId,
   editedClassIds,
   publishPlan,
   publishToDefault,
   listCopies,
   activateCopy,
-  _resetForTest: () => _lastSync.clear()
+  _resetForTest: () => { _lastSync.clear(); _inFlightSync.clear(); }
 };

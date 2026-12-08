@@ -763,20 +763,24 @@
         }
         const picked = idxVal !== '' && slots[Number(idxVal)] ? slots[Number(idxVal)] : null;
         const postBtn = bg.querySelector('#tt-pc-post');
-        postBtn.disabled = true;
         try {
-          await this.postSlotComment(commit.workspaceId, {
-            draftId: commit.workspaceId,
-            anchor: picked
-              ? { type: 'slot', classId: picked.classId, slotKey: picked.slotKey }
-              : { type: 'workspace', classId: commit.classIds?.[0] || null, slotKey: '' },
-            body: bodyText
+          await withBtn(postBtn, {
+            busy: 'Pinning Comment…',
+            done: 'Pinned Comment',
+            doneMs: 700,
+            onDone: () => close()
+          }, async () => {
+            await this.postSlotComment(commit.workspaceId, {
+              draftId: commit.workspaceId,
+              anchor: picked
+                ? { type: 'slot', classId: picked.classId, slotKey: picked.slotKey }
+                : { type: 'workspace', classId: commit.classIds?.[0] || null, slotKey: '' },
+              body: bodyText
+            });
+            if (typeof onUpdated === 'function') await onUpdated();
           });
-          notifyMsg('Comment pinned to slot.', 'success');
-          close();
-          if (typeof onUpdated === 'function') await onUpdated();
         } catch (err) {
-          postBtn.disabled = false;
+          if (typeof dbToast === 'function') dbToast('Posting the comment didn’t work. Try again, or reload the page if it keeps happening.', 'error');
           errEl.textContent = err.message || 'Failed to save comment';
           errEl.style.display = 'block';
         }
@@ -882,17 +886,22 @@
           return;
         }
         const submitBtn = bg.querySelector('#tt-bw-submit');
-        submitBtn.disabled = true;
         try {
-          const res = await this.bookMaintenanceWindow(trackId, {
-            startTime: new Date(startVal).toISOString(),
-            durationMinutes: durVal
+          await withBtn(submitBtn, {
+            busy: 'Booking…',
+            done: 'Booked',
+            doneMs: 700,
+            onDone: () => close()
+          }, async () => {
+            const res = await this.bookMaintenanceWindow(trackId, {
+              startTime: new Date(startVal).toISOString(),
+              durationMinutes: durVal
+            });
+            if (typeof onUpdated === 'function') await onUpdated();
+            return res;
           });
-          notifyMsg(res.message || 'Maintenance window booked successfully (Rule PUB-23).', 'success');
-          close();
-          if (typeof onUpdated === 'function') await onUpdated();
         } catch (err) {
-          submitBtn.disabled = false;
+          if (typeof dbToast === 'function') dbToast('We couldn’t book the maintenance window just now. Wait a few seconds and try again.', 'error');
           errEl.textContent = err.message || 'Failed to book maintenance window';
           errEl.style.display = 'block';
         }
@@ -982,18 +991,23 @@
           return;
         }
         const submitBtn = bg.querySelector('#tt-rw-submit');
-        submitBtn.disabled = true;
         try {
-          const res = await this.rescheduleMaintenanceWindow(windowId, {
-            startTime: new Date(startVal).toISOString(),
-            durationMinutes: durVal,
-            reason: reasonVal
+          await withBtn(submitBtn, {
+            busy: 'Saving Rescheduled Time…',
+            done: 'Saved Rescheduled Time',
+            doneMs: 700,
+            onDone: () => close()
+          }, async () => {
+            const res = await this.rescheduleMaintenanceWindow(windowId, {
+              startTime: new Date(startVal).toISOString(),
+              durationMinutes: durVal,
+              reason: reasonVal
+            });
+            if (typeof onUpdated === 'function') await onUpdated();
+            return res;
           });
-          notifyMsg(res.message || 'Maintenance window rescheduled successfully.', 'success');
-          close();
-          if (typeof onUpdated === 'function') await onUpdated();
         } catch (err) {
-          submitBtn.disabled = false;
+          if (typeof dbToast === 'function') dbToast('The maintenance window wasn’t rescheduled. Check your connection and try again.', 'error');
           errEl.textContent = err.message || 'Failed to reschedule window';
           errEl.style.display = 'block';
         }

@@ -937,32 +937,27 @@ function submitAccessRequest(event) {
   };
 
   var submitBtn = document.getElementById('btn-submit-access-req');
-  if (submitBtn) {
-    submitBtn.disabled = true;
-    submitBtn.innerHTML = '<re-icon icon="hourglass"></re-icon> Submitting...';
-  }
-
-  fetch('/api/access-requests', {
-    method: 'POST',
-    headers: {
-      'Authorization': 'Bearer ' + token,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(payload)
-  })
-  .then(function (res) {
-    closeRequestAccessModal();
-    showToast('<re-icon icon="check"></re-icon> Access request for ' + (cardTitle.split(' (')[0] || cardId) + ' submitted to Sudo Administrator.');
-  })
-  .catch(function () {
-    closeRequestAccessModal();
-    showToast('<re-icon icon="check"></re-icon> Access request for ' + (cardTitle.split(' (')[0] || cardId) + ' submitted to Sudo Administrator.');
-  })
-  .finally(function () {
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.innerHTML = '<re-icon icon="plane"></re-icon> Submit Request';
-    }
+  withBtn(submitBtn, {
+    busy: 'Submitting Request…',
+    done: 'Submitted Request',
+    doneMs: 700,
+    onDone: function() { closeRequestAccessModal(); }
+  }, function() {
+    return fetch('/api/access-requests', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(payload)
+    }).then(function(res) {
+      return res.json().catch(function() { return {}; }).then(function(data) {
+        if (!res.ok || data.error) throw new Error(data.error || 'Failed to submit access request');
+        return data;
+      });
+    });
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('Unable to send your access request right now. Wait a few seconds and try again.', 'error');
   });
 }
 

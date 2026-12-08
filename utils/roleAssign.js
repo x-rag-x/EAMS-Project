@@ -735,7 +735,7 @@ async function assignRole({
           toTeacherId: teacher._id,
           toTeacherTrackId: teacher.trackId,
           toTeacherName: teacher.fullName,
-          message: `You have been appointed as ${role} for ${scopeDoc?.name || 'the institution'}.`,
+          message: `You have been appointed as ${ROLE_LABELS[role] || role} for ${scopeDoc?.name || 'the institution'}.`,
           priority: 'Normal',
           status: 'Delivered',
           time: new Date()
@@ -750,7 +750,7 @@ async function assignRole({
             toTeacherId: currentAssignment.teacherId,
             toTeacherTrackId: currentAssignment.teacherTrackId,
             toTeacherName: currentAssignment.teacherName,
-            message: `Your appointment as ${role} for ${scopeDoc?.name || 'the institution'} has concluded.`,
+            message: `Your appointment as ${ROLE_LABELS[role] || role} for ${scopeDoc?.name || 'the institution'} has concluded.`,
             priority: 'Normal',
             status: 'Delivered',
             time: new Date()

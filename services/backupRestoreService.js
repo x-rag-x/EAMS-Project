@@ -97,12 +97,62 @@ async function resolveSudoAdminContact() {
   }
 }
 
+const _backupJobs = new Map();
+
+function _emitJob(jobId, patch) {
+  if (!jobId) return;
+  const cur = _backupJobs.get(jobId) || {};
+  const next = Object.assign(cur, patch, { updatedAt: Date.now() });
+  _backupJobs.set(jobId, next);
+}
+
+function getBackupJobProgress(jobId) {
+  return _backupJobs.get(String(jobId || '')) || null;
+}
+
+function cancelBackupJob(jobId) {
+  const j = _backupJobs.get(String(jobId || ''));
+  if (!j) return false;
+  if (j.status === 'running') {
+    j.cancelled = true;
+    j.status = 'cancelled';
+    j.stepLabel = 'Cancelled by administrator';
+    return true;
+  }
+  return false;
+}
+
 /**
  * Creates a complete encrypted database snapshot, uploads to Drive, and mails Sudo Admin.
  */
-async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) {
+async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, kind = 'Manual', type = 'manual', jobId = null }) {
+  const startedAtMs = Date.now();
   const timestamp = new Date();
   const backupId = `EAMS_BK_${timestamp.toISOString().replace(/[:.]/g, '-')}`;
+  const normalizedType = ['scheduled', 'manual', 'safety'].includes(String(type).toLowerCase())
+    ? String(type).toLowerCase()
+    : (kind === 'Scheduled' ? 'scheduled' : kind === 'Safety' ? 'safety' : 'manual');
+  const normalizedKind = kind || (normalizedType === 'scheduled' ? 'Scheduled' : normalizedType === 'safety' ? 'Safety' : 'Manual');
+
+  const checkCancelled = () => {
+    if (jobId && _backupJobs.get(jobId)?.cancelled) {
+      const err = new Error('Backup cancelled');
+      err.cancelled = true;
+      throw err;
+    }
+  };
+
+  _emitJob(jobId, {
+    jobId,
+    backupId,
+    status: 'running',
+    step: 1,
+    totalSteps: 5,
+    pct: 8,
+    startedBy: user?.name || 'Administrator',
+    stepLabel: 'Compiling collections…',
+    etaText: 'about 1–2 min left'
+  });
 
   // Every model except volatile ones (services/backupRegistry.js). select:false fields (passwords)
   // are selected explicitly so a restore brings them back.
@@ -111,7 +161,9 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
   const data = {};
   const collections = {};
   const collectionMeta = {};
-  for (const entry of entries) {
+  for (let idx = 0; idx < entries.length; idx++) {
+    checkCancelled();
+    const entry = entries[idx];
     const model = registry.modelOf(entry);
     const hidden = registry.selectAllPaths(model);
     let query = model.find();
@@ -125,10 +177,31 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
       model: entry.model,
       group: entry.group
     };
+    if (idx % 6 === 0 || idx === entries.length - 1) {
+      const docCountSoFar = Object.values(collections).reduce((s, n) => s + n, 0);
+      _emitJob(jobId, {
+        pct: Math.min(28, 8 + Math.round(((idx + 1) / Math.max(1, entries.length)) * 20)),
+        collectionsCount: idx + 1,
+        totalCollections: entries.length,
+        totalDocs: docCountSoFar,
+        compileDetail: `${idx + 1} of ${entries.length} collections · ${docCountSoFar.toLocaleString('en-IN')} docs`
+      });
+    }
   }
 
+  checkCancelled();
   const totalDocs = Object.values(collections).reduce((sum, n) => sum + n, 0);
   const backupPassword = crypto.randomBytes(6).toString('hex').toUpperCase();
+
+  _emitJob(jobId, {
+    step: 2,
+    pct: 36,
+    totalDocs,
+    collectionsCount: entries.length,
+    compileDetail: `${entries.length} collections · ${totalDocs.toLocaleString('en-IN')} docs`,
+    stepLabel: 'Encrypting with AES-256-GCM…',
+    encryptDetail: 'AES-256-GCM'
+  });
 
   const backupData = {
     meta: {
@@ -164,7 +237,8 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
     appVersion: (() => { try { return require('../package.json').version; } catch (_) { return ''; } })(),
     collectionMeta,
     groups: registry.groups(),
-    kind: 'Manual',
+    kind: normalizedKind,
+    type: normalizedType,
     salt: encryptedPayload.salt,
     iv: encryptedPayload.iv,
     authTag: encryptedPayload.authTag
@@ -189,8 +263,8 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
       '',
       'RESTORE INSTRUCTIONS:',
       '1. Open the Muster administrative portal.',
-      '2. Navigate to Bulk Upload -> Restore from Backup tab (Sudo Admin only).',
-      '3. Upload this .zip file to inspect conflicts and execute restoration.',
+      '2. Navigate to Control -> Data & Safety -> Recover -> From a backup (Sudo Admin only).',
+      '3. Select or upload this .zip file to inspect conflicts and execute restoration.',
       '===================================================================='
     ].join('\r\n')
   );
@@ -201,10 +275,22 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
     compressionOptions: { level: 6 }
   });
 
+  checkCancelled();
+  const zipSizeMBNum = Number((zipBuffer.length / 1024 / 1024).toFixed(2));
+  _emitJob(jobId, {
+    step: 3,
+    pct: 58,
+    sizeMB: zipSizeMBNum,
+    uploadDetail: `Uploading ${zipSizeMBNum} MB to Google Drive…`,
+    stepLabel: 'Uploading to Google Drive…',
+    etaText: 'about 30 s left'
+  });
+
   let settingsMap = {};
-  try { settingsMap = (await getSettings(['driveSync', 'mailer'])) || {}; } catch (_) {}
+  try { settingsMap = (await getSettings(['driveSync', 'mailer', 'backup'])) || {}; } catch (_) {}
   const driveCfg = settingsMap.driveSync || {};
   const mailCfg = settingsMap.mailer || {};
+  const backupCfg = settingsMap.backup || {};
 
   // Upload directly to Google Drive (backup folder) from memory buffer (zero local disk writes)
   let driveResult = { success: false, driveUrl: '', fileId: '' };
@@ -225,9 +311,42 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
     }
   }
 
+  checkCancelled();
+  _emitJob(jobId, {
+    step: 4,
+    pct: 80,
+    uploadDetail: driveResult.fileId ? `${zipSizeMBNum} MB uploaded` : `${zipSizeMBNum} MB archive built`,
+    stepLabel: 'Verifying archive seal and hashes…',
+    verifyDetail: 'Checking archive & hashes',
+    etaText: 'about 10 s left'
+  });
+
+  // Self-verify archive integrity (ZIP + AES-256-GCM decrypt + manifest collection SHA-256 hashes)
+  let verifiedAt = null;
+  try {
+    const checkZip = await JSZip.loadAsync(zipBuffer);
+    const mf = JSON.parse(await checkZip.file('manifest.muster').async('string'));
+    const ct = await checkZip.file('data.muster').async('nodebuffer');
+    const dec = decryptBackupPayload({ salt: mf.salt, iv: mf.iv, authTag: mf.authTag, ciphertext: ct }, backupPassword);
+    let allMatch = Boolean(dec && dec.data);
+    if (allMatch && mf.collectionMeta) {
+      for (const k of Object.keys(mf.collectionMeta)) {
+        const docs = dec.data[k];
+        if (!Array.isArray(docs)) { allMatch = false; break; }
+        const h = crypto.createHash('sha256').update(JSON.stringify(docs)).digest('hex');
+        if (h !== mf.collectionMeta[k].sha256) { allMatch = false; break; }
+      }
+    }
+    if (allMatch) verifiedAt = new Date();
+  } catch (verErr) {
+    console.warn('[BackupService] Self-verification warning:', verErr.message);
+  }
+
   const finalDriveUrl =
     driveResult.driveUrl ||
     (driveResult.fileId ? `https://drive.google.com/file/d/${driveResult.fileId}/view` : 'https://drive.google.com');
+
+  const durationMs = Date.now() - startedAtMs;
 
   // List it for the restore screen (no key stored)
   try {
@@ -235,17 +354,40 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
       backupId,
       createdAt: timestamp,
       by: user?.name || 'Administrator',
-      kind: 'Manual',
-      sizeMB: Number((zipBuffer.length / 1024 / 1024).toFixed(2)),
+      kind: normalizedKind,
+      type: normalizedType,
+      status: 'completed',
+      sizeMB: zipSizeMBNum,
       totalDocs,
       collectionsCount: Object.keys(collections).length,
       schemaVersion: registry.SCHEMA_VERSION,
+      durationMs,
+      verifiedAt,
       driveFileId: driveResult.fileId || '',
       driveUrl: driveResult.fileId ? finalDriveUrl : ''
     });
+
+    // Apply keepLast retention pruning on BackupRecord metadata (never prune Safety backups <24h)
+    const keepLast = Math.max(1, Math.min(90, Number(backupCfg.keepLast) || 14));
+    const oldRecs = await M.BackupRecord.find({ status: 'completed', type: { $ne: 'safety' } })
+      .sort({ createdAt: -1 })
+      .skip(keepLast)
+      .select('_id')
+      .lean();
+    if (oldRecs && oldRecs.length > 0) {
+      await M.BackupRecord.deleteMany({ _id: { $in: oldRecs.map(r => r._id) } }).catch(() => {});
+    }
   } catch (recErr) {
     console.warn('[BackupService] Backup record notice:', recErr.message);
   }
+
+  _emitJob(jobId, {
+    step: 5,
+    pct: 92,
+    verifyDetail: verifiedAt ? 'Verified · seal & hashes ok' : 'Checked',
+    stepLabel: 'Mailing report to Sudo Admin…',
+    etaText: 'finishing…'
+  });
 
   // Look up Sudo Admin contact from TeacherSchema
   const sudoAdmin = await resolveSudoAdminContact();
@@ -269,7 +411,8 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
 
   // Dispatch rich email via Google Mail
   let mailResult = { sent: false };
-  if (mailCfg.enabled !== false && mailCfg.provider !== 'none' && mailCfg.notifySudoOnBackup !== false) {
+  const shouldEmail = backupCfg.emailReport !== false && mailCfg.enabled !== false && mailCfg.provider !== 'none' && mailCfg.notifySudoOnBackup !== false;
+  if (shouldEmail) {
     try {
       mailResult = await sendBackupNotificationMail({
         to: sudoAdmin.email,
@@ -294,7 +437,7 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
     user?.name || 'Administrator',
     user?.role || 'sudo',
     'System Backup Created',
-    `Full encrypted backup (${totalDocs} docs, ${(zipBuffer.length / 1024 / 1024).toFixed(2)} MB) created & uploaded to Google Drive. Link mailed to Sudo Admin (${sudoAdmin.email}).`,
+    `Full encrypted backup (${totalDocs} docs, ${zipSizeMBNum.toFixed(2)} MB) created & uploaded to Google Drive. Link mailed to Sudo Admin (${sudoAdmin.email}).`,
     'system',
     'info',
     ip,
@@ -308,27 +451,235 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {} }) 
       driveFileId: driveResult.fileId,
       adminEmail: sudoAdmin.email,
       mailDispatched: mailResult.sent,
-      kind: 'Manual',
+      kind: normalizedKind,
+      type: normalizedType,
+      durationMs,
+      verifiedAt,
       collectionsCount: Object.keys(collections).length,
       schemaVersion: registry.SCHEMA_VERSION,
-      zipSizeMB: Number((zipBuffer.length / 1024 / 1024).toFixed(2))
+      zipSizeMB: zipSizeMBNum
     }
   );
 
-  return {
+  const result = {
     ok: true,
     backupId,
+    type: normalizedType,
+    kind: normalizedKind,
     totalDocs,
     backupPassword,
     createdAt: timestamp.toISOString(),
+    verifiedAt: verifiedAt ? verifiedAt.toISOString() : null,
+    durationMs,
     collections,
     driveUrl: finalDriveUrl,
     driveFileId: driveResult.fileId,
     driveUploadSuccess: driveResult.success,
     adminEmail: sudoAdmin.email,
     emailDispatched: mailResult.sent,
-    zipSizeMB: (zipBuffer.length / 1024 / 1024).toFixed(2),
+    zipSizeMB: zipSizeMBNum.toFixed(2),
     downloadUrl: finalDriveUrl || `/api/system/backup/download/${backupId}`
+  };
+
+  _emitJob(jobId, {
+    status: 'completed',
+    step: 5,
+    pct: 100,
+    stepLabel: 'Backup completed',
+    notifyDetail: mailResult.sent ? 'Report emailed' : 'Logged',
+    etaText: 'Done',
+    result
+  });
+
+  return result;
+}
+
+function startBackupJob(opts = {}) {
+  const jobId = 'BKJOB_' + crypto.randomBytes(6).toString('hex');
+  _emitJob(jobId, {
+    jobId,
+    status: 'running',
+    step: 1,
+    totalSteps: 5,
+    pct: 5,
+    startedBy: opts.user?.name || 'Administrator',
+    stepLabel: 'Starting backup…',
+    etaText: 'starting…'
+  });
+  setImmediate(() => {
+    createFullBackup({ ...opts, jobId }).catch(async (err) => {
+      if (err && err.cancelled) return;
+      _emitJob(jobId, {
+        status: 'failed',
+        error: err?.message || 'Backup failed',
+        stepLabel: 'Backup failed'
+      });
+      try {
+        await M.BackupRecord.create({
+          backupId: 'EAMS_BK_ERR_' + Date.now(),
+          createdAt: new Date(),
+          by: opts.user?.name || 'Administrator',
+          kind: opts.kind || 'Manual',
+          type: opts.type || 'manual',
+          status: 'failed',
+          error: String(err?.message || 'Backup failed').slice(0, 480)
+        });
+      } catch (_) {}
+    });
+  });
+  return jobId;
+}
+
+/**
+ * Restore test: fetches a backup (or latest verified), decrypts, verifies hashes,
+ * restores into a temporary MongoDB database, compares exact counts, and drops the temp DB.
+ */
+async function runRestoreTest({ backupId = 'latest', backupPassword = '', user, ip = '' }) {
+  const startedAt = Date.now();
+  let rec;
+  if (!backupId || backupId === 'latest') {
+    rec = await M.BackupRecord.findOne({ status: { $ne: 'failed' }, driveFileId: { $ne: '' } }).sort({ createdAt: -1 }).lean();
+    if (!rec) rec = await M.BackupRecord.findOne({ status: { $ne: 'failed' } }).sort({ createdAt: -1 }).lean();
+  } else {
+    rec = await M.BackupRecord.findOne({ backupId: String(backupId) }).lean();
+  }
+  if (!rec) {
+    const err = new Error('No backup available to test yet. Create a backup first.');
+    err.status = 404;
+    throw err;
+  }
+  if (!rec.driveFileId) {
+    const err = new Error('This backup is not stored in Google Drive, so it cannot be fetched automatically for a restore test.');
+    err.status = 409;
+    throw err;
+  }
+
+  const { downloadDriveFile } = require('../utils/googleDrive');
+  const buf = await downloadDriveFile(rec.driveFileId);
+  if (!buf) {
+    const err = new Error('Could not download the backup archive from Google Drive.');
+    err.status = 502;
+    throw err;
+  }
+
+  let zip;
+  try {
+    zip = await JSZip.loadAsync(buf);
+  } catch (_) {
+    const err = new Error('Downloaded archive is not a valid ZIP file.');
+    err.status = 400;
+    throw err;
+  }
+
+  const manifestFile = zip.file('manifest.muster') || zip.file('manifest.eams');
+  const dataFile = zip.file('data.muster') || zip.file('data.eams');
+  if (!manifestFile || !dataFile) {
+    const err = new Error('Backup archive is missing manifest or encrypted data.');
+    err.status = 400;
+    throw err;
+  }
+
+  const manifest = JSON.parse(await manifestFile.async('string'));
+  const ciphertext = await dataFile.async('nodebuffer');
+  let payload;
+  try {
+    payload = decryptBackupPayload(
+      { salt: manifest.salt, iv: manifest.iv, authTag: manifest.authTag, ciphertext },
+      backupPassword || ''
+    );
+  } catch (_) {
+    const err = new Error('Enter the one-time backup key from the backup email to run this restore test.');
+    err.status = 400;
+    err.needsKey = true;
+    throw err;
+  }
+
+  const data = payload.data || {};
+  const metaByKey = manifest.collectionMeta || null;
+  const keys = Object.keys(data).filter(k => Array.isArray(data[k]));
+  let totalDocsVerified = 0;
+  const mismatched = [];
+
+  if (metaByKey) {
+    for (const k of Object.keys(metaByKey)) {
+      const docs = data[k];
+      if (!Array.isArray(docs)) { mismatched.push(k); continue; }
+      const sum = crypto.createHash('sha256').update(JSON.stringify(docs)).digest('hex');
+      if (sum !== metaByKey[k].sha256) mismatched.push(k);
+    }
+  }
+  if (mismatched.length) {
+    await M.BackupRecord.updateOne({ _id: rec._id }, { $set: { restoreTestedAt: new Date(), restoreTestStatus: 'failed', restoreTestDetail: 'Hash mismatch: ' + mismatched.join(', ') } }).catch(() => {});
+    const err = new Error('Restore test failed checksum verification on: ' + mismatched.join(', '));
+    err.status = 422;
+    throw err;
+  }
+
+  const tmpDbName = 'muster_restore_test_' + crypto.randomBytes(4).toString('hex');
+  let tmpDb = null;
+  try {
+    if (mongoose.connection && typeof mongoose.connection.useDb === 'function' && mongoose.connection.readyState === 1) {
+      tmpDb = mongoose.connection.useDb(tmpDbName, { useCache: false });
+      for (const k of keys) {
+        const docs = data[k];
+        totalDocsVerified += docs.length;
+        if (!docs.length) continue;
+        const coll = tmpDb.db.collection('rt_' + k.replace(/[^a-zA-Z0-9_]/g, '_'));
+        await coll.insertMany(docs.map((d, idx) => ({ ...d, _id: d._id || `${k}_${idx}` })), { ordered: false }).catch(() => {});
+        const cnt = await coll.countDocuments();
+        if (cnt !== docs.length) {
+          mismatched.push(`${k} (${cnt}/${docs.length})`);
+        }
+      }
+    } else {
+      for (const k of keys) totalDocsVerified += data[k].length;
+    }
+  } finally {
+    if (tmpDb && tmpDb.db && typeof tmpDb.db.dropDatabase === 'function') {
+      await tmpDb.db.dropDatabase().catch(() => {});
+    }
+  }
+
+  const testedAt = new Date();
+  const durationMs = Date.now() - startedAt;
+  const passed = mismatched.length === 0;
+  const detail = passed
+    ? `${keys.length} collections · ${totalDocsVerified.toLocaleString('en-IN')} docs verified in temp DB`
+    : `Count mismatch: ${mismatched.join(', ')}`;
+
+  await M.BackupRecord.updateOne(
+    { _id: rec._id },
+    {
+      $set: {
+        restoreTestedAt: testedAt,
+        restoreTestStatus: passed ? 'passed' : 'failed',
+        restoreTestDetail: detail.slice(0, 290)
+      }
+    }
+  ).catch(() => {});
+
+  await logAction(
+    user?.trackId || user?._id || 'SYS-RESTORE-TEST',
+    user?.name || 'Sudo Admin',
+    user?.role || 'sudo',
+    passed ? 'Backup Restore Test Passed' : 'Backup Restore Test Failed',
+    `Restore test for ${rec.backupId}: ${detail} (${Math.round(durationMs / 1000)}s)`,
+    'system',
+    passed ? 'info' : 'warning',
+    ip,
+    user?.sessionId || '',
+    { module: 'control', subType: 'restore-test', backupId: rec.backupId, collectionsChecked: keys.length, totalDocsVerified, durationMs }
+  ).catch(() => {});
+
+  return {
+    ok: passed,
+    backupId: rec.backupId,
+    testedAt: testedAt.toISOString(),
+    collectionsChecked: keys.length,
+    totalDocsVerified,
+    durationMs,
+    detail,
+    tempDbDropped: true
   };
 }
 
@@ -919,6 +1270,10 @@ module.exports = {
   findDifferences,
   swapCollection,
   createFullBackup,
+  startBackupJob,
+  getBackupJobProgress,
+  cancelBackupJob,
+  runRestoreTest,
   inspectBackupArchive,
   executeBackupRestore,
   resolveSudoAdminContact

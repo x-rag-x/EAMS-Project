@@ -897,52 +897,55 @@ ws.onopen = function () {
       return;
     }
 
-    if (btn) { btn.disabled = true; btn.innerHTML = '<span>Testing Handshake…</span>'; }
     if (errBox) errBox.style.display = 'none';
 
     try {
-      const res = await fetch('/api/timetable/boards/auth/handshake', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          deviceId: inpId,
-          boardApiKey: inpKey,
-          clientInfo: { screenWidth: window.screen.width, screenHeight: window.screen.height }
-        })
+      await withBtn(btn, {
+        busy: 'Connecting…',
+        done: 'Connected',
+        doneMs: 600,
+        onDone: () => window.closeSetupModal()
+      }, async () => {
+        const res = await fetch('/api/timetable/boards/auth/handshake', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deviceId: inpId,
+            boardApiKey: inpKey,
+            clientInfo: { screenWidth: window.screen.width, screenHeight: window.screen.height }
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || (!data.ok && !data.success)) {
+          throw new Error(data.error || 'Invalid credentials. Device not recognized.');
+        }
+
+        localStorage.setItem('eams_board_deviceId', inpId);
+        localStorage.removeItem('eams_board_key');
+        if (data.token) {
+          localStorage.setItem('eams_board_token', data.token);
+          sessionStorage.setItem('eams_board_token', data.token);
+        }
+
+        deviceId = inpId;
+        boardApiKey = inpKey;
+        if (data.token) boardToken = data.token;
+
+        try {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        } catch (e) { /* ignore */ }
+
+        if (el.deviceTag) el.deviceTag.textContent = `DEV: ${deviceId}`;
+        if (el.diagDeviceId) el.diagDeviceId.textContent = deviceId;
+
+        logDiag(`Board paired successfully as ${deviceId}. Connecting...`);
+        checkBoardPairingStatus();
+        connectWebSocket();
+        return data;
       });
-      const data = await res.json();
-      if (!res.ok || (!data.ok && !data.success)) {
-        throw new Error(data.error || 'Invalid credentials. Device not recognized.');
-      }
-
-      // Success: Save device ID, key, and board token locally (Fix F15: never in URL)
-      localStorage.setItem('eams_board_deviceId', inpId);
-      localStorage.removeItem('eams_board_key'); // Scrub plain text key; use device token instead
-      if (data.token) {
-        localStorage.setItem('eams_board_token', data.token);
-        sessionStorage.setItem('eams_board_token', data.token);
-      }
-
-      deviceId = inpId;
-      boardApiKey = inpKey;
-      if (data.token) boardToken = data.token;
-
-      // Scrub URL query parameters
-      try {
-        window.history.replaceState({}, document.title, window.location.pathname);
-      } catch (e) { /* ignore */ }
-
-      if (el.deviceTag) el.deviceTag.textContent = `DEV: ${deviceId}`;
-      if (el.diagDeviceId) el.diagDeviceId.textContent = deviceId;
-
-      window.closeSetupModal();
-      logDiag(`Board paired successfully as ${deviceId}. Connecting...`);
-      checkBoardPairingStatus();
-      connectWebSocket();
     } catch (err) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t connect the display. Give it another try.', 'error');
       if (errBox) { errBox.textContent = err.message; errBox.style.display = 'block'; }
-    } finally {
-      if (btn) { btn.disabled = false; btn.innerHTML = '<span><re-icon icon="bolt"></re-icon> Connect &amp; Initialize Classroom Display</span>'; }
     }
   };
 

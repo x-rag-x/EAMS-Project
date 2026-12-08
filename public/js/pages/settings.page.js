@@ -1202,64 +1202,70 @@ function saveCard(cardKey, opts) {
   try {
     payload = getCardValues(cardKey);
   } catch (err) {
-    if (!isSilent && typeof dbToast === 'function') dbToast('Save failed', 'error', err.message || 'Error extracting ' + cardKey + ' values');
+    if (!isSilent && typeof dbToast === 'function') dbToast('Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
     return Promise.resolve(false);
   }
   var cardTitle = cardKey.charAt(0).toUpperCase() + cardKey.slice(1);
 
-  if (!isSilent && typeof dbToast === 'function') dbToast('Saving ' + cardTitle + ' to Database...', 'saving');
   setSettingStatus('saving', 'Saving');
 
-  return apiCall('PUT', '/settings/' + cardKey, { value: payload })
-    .then(function (res) {
-      if (res && res.error) {
-        setSettingStatus('error', 'Error');
-        if (!isSilent && typeof dbToast === 'function') dbToast('Save failed', 'error', res.error);
-        return false;
-      }
-      setSettingStatus('saved', 'Saved');
-      if (!isSilent && typeof dbToast === 'function') dbToast('Settings saved', 'success', cardTitle + ' settings saved & audited');
-      syncAfterSettingMutation(cardKey, payload);
-      try {
-        recordBaselineSnapshot(cardKey);
-        checkDirtyState();
-      } catch (snapErr) {
-        console.warn('[Snapshot Warning]:', snapErr);
-      }
-      return true;
-    })
+  var btn = (!isSilent && typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+  var task = function() {
+    return apiCall('PUT', '/settings/' + cardKey, { value: payload })
+      .then(function (res) {
+        if (res && res.error) {
+          throw new Error(res.error);
+        }
+        setSettingStatus('saved', 'Saved');
+        syncAfterSettingMutation(cardKey, payload);
+        try {
+          recordBaselineSnapshot(cardKey);
+          checkDirtyState();
+        } catch (snapErr) {
+          console.warn('[Snapshot Warning]:', snapErr);
+        }
+        return true;
+      });
+  };
+
+  return (btn ? withBtn(btn, { busy: 'Saving…', done: 'Saved' }, task) : task())
     .catch(function (err) {
       setSettingStatus('error', 'Error');
-      if (!isSilent && typeof dbToast === 'function') dbToast('Save failed', 'error', err.message || 'Failed to save ' + cardTitle + ' settings');
+      if (!isSilent && typeof dbToast === 'function') dbToast('Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
       return false;
     });
 }
 
 function saveCurrentTab() {
   var dirty = getDirtyCards();
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.getElementById('btn-save-settings');
   if (dirty.length === 0) {
     if (currentTab === 'trust') {
       saveCard('device');
       saveCard('trust');
     } else if (currentTab === 'workflows') {
-      Promise.all(
-        ['studentLeave', 'evidence', 'od', 'approvals', 'facultyLeave', 'substitution', 'grievances']
-          .map(function (c) { return saveCard(c, { silent: true }); })
-      ).then(function (results) {
-        if (results.every(Boolean)) {
-          setSettingStatus('saved', 'Saved');
-          if (typeof dbToast === 'function') dbToast('Workflow settings saved', 'success');
-        }
+      withBtn(btn, { busy: 'Saving…', done: 'Saved' }, function() {
+        return Promise.all(
+          ['studentLeave', 'evidence', 'od', 'approvals', 'facultyLeave', 'substitution', 'grievances']
+            .map(function (c) { return saveCard(c, { silent: true }); })
+        ).then(function (results) {
+          if (results.every(Boolean)) {
+            setSettingStatus('saved', 'Saved');
+          }
+          return results;
+        });
       });
     } else if (currentTab === 'operations') {
-      Promise.all(
-        ['controller', 'hostel', 'college_ips']
-          .map(function (c) { return saveCard(c, { silent: true }); })
-      ).then(function (results) {
-        if (results.every(Boolean)) {
-          setSettingStatus('saved', 'Saved');
-          if (typeof dbToast === 'function') dbToast('Operations settings saved', 'success');
-        }
+      withBtn(btn, { busy: 'Saving…', done: 'Saved' }, function() {
+        return Promise.all(
+          ['controller', 'hostel', 'college_ips']
+            .map(function (c) { return saveCard(c, { silent: true }); })
+        ).then(function (results) {
+          if (results.every(Boolean)) {
+            setSettingStatus('saved', 'Saved');
+          }
+          return results;
+        });
       });
     } else if (currentTab !== 'history') {
       saveCard(currentTab);
@@ -1267,27 +1273,27 @@ function saveCurrentTab() {
     return;
   }
   setSettingStatus('saving', 'Saving');
-  var promises = dirty.map(function (c) { return saveCard(c, { silent: true }); });
-  Promise.all(promises).then(function (results) {
-    var allSuccess = results.every(function (r) { return r === true; });
-    if (allSuccess) {
-      setSettingStatus('saved', 'Saved');
-      if (typeof dbToast === 'function') dbToast('All settings saved', 'success', dirty.length + ' configuration card(s) saved & audited');
-    } else {
-      setSettingStatus('error', 'Error');
-      if (typeof dbToast === 'function') dbToast('Partial save completed', 'warn', 'Some settings may not have saved cleanly');
-    }
-    checkDirtyState();
+  withBtn(btn, { busy: 'Saving…', done: 'Saved' }, function() {
+    var promises = dirty.map(function (c) { return saveCard(c, { silent: true }); });
+    return Promise.all(promises).then(function (results) {
+      var allSuccess = results.every(function (r) { return r === true; });
+      if (allSuccess) {
+        setSettingStatus('saved', 'Saved');
+      } else {
+        setSettingStatus('error', 'Error');
+        if (typeof showToast === 'function') showToast('Some settings may not have saved cleanly', 'warn');
+      }
+      checkDirtyState();
+      return results;
+    });
   }).catch(function (err) {
     setSettingStatus('error', 'Error');
-    if (typeof dbToast === 'function') dbToast('Save failed', 'error', err.message || 'Network error saving settings');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
   });
 }
 
 function discardChanges() {
-  loadAllSettings().then(function () {
-    if (typeof dbToast === 'function') dbToast('Changes discarded', 'info');
-  });
+  loadAllSettings();
 }
 
 // Dirty Form Tracker & Auto-Save Listener
@@ -1559,21 +1565,24 @@ function changeAdminPassword() {
     return;
   }
 
-  dbToast('Updating password…', 'saving');
-  apiCall('POST', '/auth/change-password', { currentPassword: cur, newPassword: nw })
-    .then(function (res) {
-      if (res && res.error) {
-        dbToast('Password update failed', 'error', res.error);
-        return;
-      }
-      document.getElementById('pw-cur').value = '';
-      document.getElementById('pw-new').value = '';
-      document.getElementById('pw-conf').value = '';
-      dbToast('Password updated', 'success', 'Your password has been changed successfully');
-    })
-    .catch(function (err) {
-      dbToast('Password update failed', 'error', err.message || 'Network error');
-    });
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitPasswordChange"]');
+  withBtn(btn, {
+    busy: 'Updating Password…',
+    done: 'Password Updated'
+  }, function() {
+    return apiCall('POST', '/auth/change-password', { currentPassword: cur, newPassword: nw })
+      .then(function (res) {
+        if (res && res.error) {
+          throw new Error(res.error);
+        }
+        document.getElementById('pw-cur').value = '';
+        document.getElementById('pw-new').value = '';
+        document.getElementById('pw-conf').value = '';
+        return res;
+      });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Changing the password didn’t work. Check your current password and try again.', 'error');
+  });
 }
 
 // Factory Reset
@@ -1596,23 +1605,26 @@ function executeResetSettings() {
     return;
   }
 
-  dbToast('Restoring factory defaults…', 'saving');
-  apiCall('POST', '/settings/reset', { password: pw })
-    .then(function (res) {
-      if (res && res.error) {
-        dbToast('Reset failed', 'error', res.error);
-        return;
-      }
-      closeResetModal();
-      dbToast('Factory reset complete', 'success', 'Settings restored to defaults');
-      syncAfterSettingMutation('all', null);
-      setTimeout(function () {
-        loadAllSettings();
-      }, 500);
-    })
-    .catch(function (err) {
-      dbToast('Reset failed', 'error', err.message || 'Network error');
-    });
+  var btn = event && event.target ? event.target : document.querySelector('[onclick*="executeResetSettings"]');
+  withBtn(btn, {
+    busy: 'Restoring Defaults…',
+    done: 'Factory Reset Complete'
+  }, function() {
+    return apiCall('POST', '/settings/reset', { password: pw })
+      .then(function (res) {
+        if (res && res.error) {
+          throw new Error(res.error);
+        }
+        closeResetModal();
+        syncAfterSettingMutation('all', null);
+        setTimeout(function () {
+          loadAllSettings();
+        }, 500);
+        return res;
+      });
+  }).catch(function () {
+    if (typeof dbToast === 'function') dbToast('Restoring the default settings didn’t work. Check your password and try again.', 'error');
+  });
 }
 
 function escapeHtml(str) {

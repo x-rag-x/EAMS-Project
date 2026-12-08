@@ -397,8 +397,14 @@
     var btn = document.getElementById('fpw-btn-submit');
     if (!btn) return;
     btn.disabled = busy;
-    btn.style.opacity = busy ? '0.7' : '1';
-    btn.textContent = busy ? 'Updating...' : 'Update Password';
+    btn.style.opacity = busy ? '0.85' : '1';
+    if (busy) {
+      btn.classList.add('is-busy');
+      btn.innerHTML = '<div class="db-spin"></div> Updating Password…';
+    } else {
+      btn.classList.remove('is-busy');
+      btn.textContent = 'Update Password';
+    }
   }
 
   function submitForcePw() {
@@ -465,6 +471,9 @@
         clearMustChangeFlag();
         showError('');
 
+        var btn = document.getElementById('fpw-btn-submit');
+        if (btn) { btn.classList.remove('is-busy'); btn.classList.add('is-done'); btn.textContent = 'Updated Password'; }
+
         var formWrap = document.getElementById('fpw-form-wrap');
         var successWrap = document.getElementById('fpw-success-wrap');
         var emailNote = document.getElementById('fpw-email-note');
@@ -473,12 +482,6 @@
         if (successWrap) successWrap.style.display = 'block';
         if (emailNote) {
           emailNote.style.display = (result.data && result.data.emailDispatched) ? 'block' : 'none';
-        }
-
-        if (typeof window.msgToast === 'function') {
-          window.msgToast('Password updated! Please sign in again with your new password.', 'success');
-        } else if (typeof window.showToast === 'function') {
-          window.showToast('Password updated! Please sign in again with your new password.', 'success');
         }
 
         clearAllTimers();
