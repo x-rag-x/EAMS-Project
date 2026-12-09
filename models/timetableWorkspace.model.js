@@ -14,6 +14,7 @@ const GridSlotSchema = new Schema({
   subject:            { type: String, default: '', maxlength: 120, trim: true },
   subjectId:          { type: Schema.Types.ObjectId, ref: 'Subject', default: null },
   subjectCode:        { type: String, default: '', maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
+  shortName:          { type: String, default: '', maxlength: 64, trim: true },
   teacher:            { type: String, default: '', maxlength: 120, trim: true },
   teacherId:          { type: Schema.Types.ObjectId, ref: 'Teacher', default: null },
   teacherTrackId:     { type: String, default: '', maxlength: 64, trim: true },

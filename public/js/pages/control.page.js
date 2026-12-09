@@ -268,7 +268,7 @@ function loadControlPages() {
   return apiCall("GET", "/settings")
     .then(function (data) {
       if (!data || data.error) {
-        if (typeof showToast === "function") showToast((data && data.error) || "Failed to load portal settings");
+        if (typeof dbToast === "function") dbToast("Couldn’t load the portal settings. Please try again.", "error");
         return;
       }
       var pages = data.pages || {};
@@ -279,8 +279,8 @@ function loadControlPages() {
       if (bulkChatChk) bulkChatChk.checked = pages.bulkChatUi !== false;
       syncControlPublishedPagesState(CONTROL_PAGES_STATE);
     })
-    .catch(function (err) {
-      if (typeof showToast === "function") showToast("Failed to load portal settings: " + (err && err.message ? err.message : ""));
+    .catch(function () {
+      if (typeof dbToast === "function") dbToast("Couldn’t load the portal settings. Please try again.", "error");
     });
 }
 
@@ -303,9 +303,9 @@ function setTriState(key, mode, btn) {
         syncControlPublishedPagesState(payload);
         return res;
       });
-  }).catch(function (err) {
+  }).catch(function () {
     applyTriStateUI(key, prevMode);
-    showToast("Error saving portal visibility: " + ((err && err.message) || ""), 'error');
+    if (typeof dbToast === "function") dbToast("Couldn’t save the portal visibility setting. Please try again.", "error");
   });
 }
 window.setTriState = setTriState;
@@ -323,10 +323,10 @@ function toggleBulkChatUi(enabled) {
         notifyControlSettingsChanged("pages");
         return res;
       });
-  }).catch(function (err) {
+  }).catch(function () {
     var chk = document.getElementById("chk-bulk-chat-ui");
     if (chk) chk.checked = !enabled;
-    showToast("Save failed: " + ((err && err.message) || "Failed to save bulkChatUi"), 'error');
+    if (typeof dbToast === "function") dbToast("Couldn’t save the chat setting. Please try again.", "error");
   });
 }
 window.toggleBulkChatUi = toggleBulkChatUi;
@@ -403,7 +403,9 @@ function loadOverview() {
         heroPill.classList.toggle("is-active", isOn);
       }
     })
-    .catch(function () { });
+    .catch(function () {
+      if (typeof dbToast === "function") dbToast("We couldn’t load the maintenance settings just now. Wait a few seconds and try again.", "error");
+    });
   var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
   var h = { Authorization: "Bearer " + tok };
   // Fetch real DB stats from server
@@ -602,12 +604,12 @@ function loadAllSettings() {
         logLine("Settings loaded from MongoDB", "success");
       } else {
         logLine("Settings could not be loaded: " + (d && d.error ? d.error : "unknown error"), "danger");
-        showToast("Could not load settings from database");
+        if (typeof dbToast === "function") dbToast("Could not load settings from the database. Please try again.", "error");
       }
     })
     .catch(function (e) {
       logLine("Settings load failed: " + (e.message || "network error"), "danger");
-      showToast("Could not reach the server to load settings");
+      if (typeof dbToast === "function") dbToast("Could not reach the server to load settings. Please try again.", "error");
     })
     .finally(function () {
       showLoadingOverlay(false);
@@ -707,13 +709,18 @@ function executeAction() {
     }
   }
   var btn = document.getElementById("m-confirm-btn");
-  if (btn) btn.disabled = true;
-  showProgress("Processing…", 10);
   if (
     currentAction === "__custom__" &&
     typeof window._customConfirmFn === "function"
   ) {
-    window._customConfirmFn();
+    showProgress("Processing…", 10);
+    withBtn(btn, { busy: 'Working…', done: 'Done', doneMs: 400 }, function () {
+      return Promise.resolve(window._customConfirmFn());
+    }).catch(function (err) {
+      if (!err || !err._handledToast) {
+        if (typeof dbToast === "function") dbToast("We couldn’t complete that action just now. Try again, or reload the page if it keeps happening.", "error");
+      }
+    });
     return;
   }
   if (currentAction === "resetSettings") {
@@ -724,24 +731,40 @@ function executeAction() {
       return;
     }
     showProgress("Restoring factory defaults…", 50);
-    apiCall("POST", "/settings/reset", { password: pw.trim() })
-      .then(function (r) {
-        if (r && r.error) throw new Error(r.error);
-        closeConfirm();
-        notifyControlSettingsChanged("all");
-        if (typeof loadControlPages === "function") loadControlPages();
-        if (typeof loadOverview === "function") loadOverview();
-        logLine("All settings reset to factory defaults in MongoDB", "warn");
-        showToast("Settings reset to factory defaults");
-      })
-      .catch(function (e) {
-        closeConfirm();
-        showToast("Reset failed: " + (e.message || "network error"));
-      });
+    withBtn(btn, {
+      busy: 'Resetting…',
+      done: 'Reset',
+      doneMs: 600,
+      onDone: function () { closeConfirm(); }
+    }, function () {
+      return apiCall("POST", "/settings/reset", { password: pw.trim() })
+        .then(function (r) {
+          if (r && r.error) throw new Error(r.error);
+          notifyControlSettingsChanged("all");
+          if (typeof loadControlPages === "function") loadControlPages();
+          if (typeof loadOverview === "function") loadOverview();
+          logLine("All settings reset to factory defaults in MongoDB", "warn");
+          return r;
+        });
+    }).catch(function () {
+      closeConfirm();
+      if (typeof dbToast === "function") dbToast("We couldn’t complete that action just now. Try again, or reload the page if it keeps happening.", "error");
+    });
     return;
   }
+  showProgress("Processing…", 10);
   var steps = getDeleteSteps(currentAction);
-  runSteps(steps, 0);
+  withBtn(btn, {
+    busy: 'Working…',
+    done: 'Done',
+    doneMs: 600,
+    onDone: function () { closeConfirm(); }
+  }, function () {
+    return runSteps(steps, 0);
+  }).catch(function () {
+    closeConfirm();
+    if (typeof dbToast === "function") dbToast("We couldn’t complete that action just now. Try again, or reload the page if it keeps happening.", "error");
+  });
 }
 function getDeleteSteps(action) {
   if (action === "teachers") {
@@ -909,32 +932,25 @@ function runSteps(steps, idx) {
   // Server-side UndoLog snapshots are saved automatically by delete API endpoints.
   if (idx >= steps.length) {
     showProgress("Done!", 100);
-    setTimeout(function () {
-      closeConfirm();
-      logLine(currentAction + " operation completed  — ", "success");
-      showToast("Operation completed successfully");
-      loadOverview();
-      document.getElementById("m-confirm-btn").disabled = false;
-    }, 600);
-    return;
+    logLine(currentAction + " operation completed  — ", "success");
+    loadOverview();
+    return Promise.resolve();
   }
   var step = steps[idx];
   var pct = Math.round(((idx + 1) / steps.length) * 90);
   showProgress(step.label, pct);
   logLine(step.label, "info");
-  step
+  return step
     .fn()
-    .then(function (result) {
-      runSteps(steps, idx + 1);
+    .then(function () {
+      return runSteps(steps, idx + 1);
     })
     .catch(function (err) {
       logLine(
         "Error: " + (err && err.message ? err.message : "Unknown error"),
         "danger",
       );
-      showToast("Error during operation. Check logs.", "danger");
-      closeConfirm();
-      document.getElementById("m-confirm-btn").disabled = false;
+      throw err;
     });
 }
 function showProgress(label, pct) {
@@ -1141,7 +1157,7 @@ function clearErrorLogs() {
     onConfirm: function () {
       showProgress("Fetching error log IDs…", 20);
       // Fetch all warning/critical/error logs then delete each by ID
-      apiCall("GET", "/logs?severity=warning&limit=100")
+      return apiCall("GET", "/logs?severity=warning&limit=100")
         .then(function (warnRes) {
           return apiCall("GET", "/logs?severity=critical&limit=100").then(
             function (critRes) {
@@ -1164,12 +1180,13 @@ function clearErrorLogs() {
         .then(function () {
           closeConfirm();
           logLine("All error/warning logs cleared", "warn");
-          showToast("Error logs cleared");
           loadHealth();
         })
         .catch(function (e) {
           closeConfirm();
-          showToast("Clear failed: " + (e.message || "network"));
+          if (typeof dbToast === "function") dbToast("Couldn’t clear the error logs. Please try again.", "error");
+          if (e) e._handledToast = true;
+          throw e;
         });
     },
   });
@@ -1752,8 +1769,10 @@ function ugGoToPage(p) {
 }
 
 function ugRefresh() {
-  ugLoadData();
-  showToast("Refreshing User Grid data…", "info");
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="ugRefresh"]');
+  withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function () {
+    return ugLoadData();
+  }).catch(function () {});
 }
 
 function ugLoadData() {
@@ -1799,7 +1818,7 @@ function ugLoadData() {
     url = "/api/users?" + uParams.join("&");
   }
 
-  fetch(url, { headers: { Authorization: "Bearer " + tok } })
+  return fetch(url, { headers: { Authorization: "Bearer " + tok } })
     .then(function (r) {
       if (!r.ok) throw new Error("HTTP error " + r.status);
       return r.json();
@@ -1829,14 +1848,15 @@ function ugLoadData() {
       ugUpdateStats();
       renderUGTable();
       ugUpdatePagination();
+      return res;
     })
-    .catch(function (err) {
+    .catch(function () {
       if (seq !== _ugState.loadSeq) return;
       if (loadingEl) loadingEl.style.display = "none";
       _ugState.data = [];
       ugUpdateStats(true);
       renderUGTable();
-      showToast("Error loading " + role + " data: " + (err.message || ""), "danger");
+      if (typeof dbToast === "function") dbToast("Couldn’t load the user grid data. Please try again.", "error");
     });
 }
 
@@ -1983,11 +2003,11 @@ function ugToggleActionMenu(triggerEl, evt) {
     items.push({ icon: "edit-3", label: "Edit Profile", run: function () { openUGEdit(id); } });
     items.push({ icon: "key", label: "Reset Password", run: function () { openUGPasswordReset(id); } });
     if (record.status === "locked") {
-      items.push({ icon: "lock-open", label: "Unlock Account", run: function () { ugUnlockAccount(id); } });
+      items.push({ icon: "lock-open", label: "Unlock Account", run: function () { ugUnlockAccount(id, triggerEl); } });
     } else if (record.status === "active") {
-      items.push({ icon: "pause", label: "Deactivate", run: function () { ugToggleStatus(id, record.status); } });
+      items.push({ icon: "pause", label: "Deactivate", run: function () { ugToggleStatus(id, record.status, triggerEl); } });
     } else {
-      items.push({ icon: "check-circle", label: "Activate", run: function () { ugToggleStatus(id, record.status); } });
+      items.push({ icon: "check-circle", label: "Activate", run: function () { ugToggleStatus(id, record.status, triggerEl); } });
     }
     items.push({ icon: "trash2", label: "Delete User", cls: "danger", run: function () { openUGDeleteModal(id); } });
   }
@@ -2686,9 +2706,9 @@ function ugSubmitPasswordReset() {
   });
 }
 
-function ugUnlockAccount(id) {
+function ugUnlockAccount(id, triggerBtn) {
   var tok = getToken();
-  var btn = document.querySelector('[onclick*="ugUnlockAccount(\'' + id + '\')"]');
+  var btn = triggerBtn || document.querySelector('[onclick*="ugUnlockAccount(\'' + id + '\')"]') || document.querySelector('.ug-ib[data-ug-id="' + id + '"]');
   withBtn(btn, { busy: 'Unlocking…', done: 'Unlocked' }, function () {
     return fetch("/api/users/" + id + "/unlock", {
       method: "POST",
@@ -2705,10 +2725,10 @@ function ugUnlockAccount(id) {
   });
 }
 
-function ugToggleStatus(id, currentStatus) {
+function ugToggleStatus(id, currentStatus, triggerBtn) {
   var newStatus = (currentStatus === "active") ? "inactive" : "active";
   var tok = getToken();
-  var btn = document.querySelector('[onclick*="ugToggleStatus(\'' + id + '\'"]');
+  var btn = triggerBtn || document.querySelector('[onclick*="ugToggleStatus(\'' + id + '\'"]') || document.querySelector('.ug-ib[data-ug-id="' + id + '"]');
   withBtn(btn, {
     busy: newStatus === "active" ? 'Activating Account…' : 'Deactivating…',
     done: newStatus === "active" ? 'Activated Account' : 'Deactivated'
@@ -2765,28 +2785,31 @@ function ugConfirmDeleteRecord() {
 
   var tok = getToken();
   var url = (role === "attendance") ? ("/api/attendance/" + id) : ("/api/users/" + id);
+  var btn = document.querySelector('[onclick*="ugConfirmDeleteRecord"]');
 
-  showToast("Deleting record…", "info");
-
-  fetch(url, {
-    method: "DELETE",
-    headers: { Authorization: "Bearer " + tok }
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (res.error) {
-        showToast("" + res.error, "danger");
-        return;
-      }
-      showToast("Record removed / snapshot saved to Undo Log");
-      ugCloseDeleteModal();
-      _ugState.selectedIds.delete(id);
-      ugUpdateBulkBar();
-      ugLoadData();
+  withBtn(btn, {
+    busy: 'Deleting…',
+    done: 'Deleted',
+    doneMs: 700,
+    onDone: function () { ugCloseDeleteModal(); }
+  }, function () {
+    return fetch(url, {
+      method: "DELETE",
+      headers: { Authorization: "Bearer " + tok }
     })
-    .catch(function (err) {
-      showToast("Delete failed: " + (err.message || ""), "danger");
-    });
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (res) {
+        if (!res.ok || (res.data && res.data.error)) {
+          throw new Error((res.data && res.data.error) || "Delete failed");
+        }
+        _ugState.selectedIds.delete(id);
+        ugUpdateBulkBar();
+        ugLoadData();
+        return res.data;
+      });
+  }).catch(function () {
+    if (typeof dbToast === "function") dbToast("Couldn’t delete the record. Please try again.", "error");
+  });
 }
 
 function openUGAttEdit(id) {
@@ -2886,12 +2909,9 @@ function confirmClearStorage() {
   closeModalBg("m-clear-storage");
 
   if (clearedToken) {
-    showToast("Session cleared — logging out");
     setTimeout(function () {
       window.location.href = "/signin";
     }, 600);
-  } else {
-    showToast("Cleared " + checked.length + " item(s)");
   }
 }
 async function requestDestructivePassword() {
@@ -2959,27 +2979,27 @@ async function confirmAttendanceDelete(mode) {
     var pwRange = await requestDestructivePassword();
     if (!pwRange) return;
 
-    fetch("/api/attendance/clear", {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + tok,
-      },
-      body: JSON.stringify({ from: from, to: to, password: pwRange }),
-    })
-      .then(function (r) {
-        if (r.ok) {
-          showToast("Attendance records cleared");
-          closeModalBg("m-attendance-date");
-        } else {
-          r.json().then(function (d) {
-            showToast(d.error || "Failed", "danger");
-          });
-        }
-      })
-      .catch(function () {
-        showToast("Network error", "danger");
+    var btnRange = document.querySelector('[onclick*="confirmAttendanceDelete(\'range\')"]');
+    withBtn(btnRange, {
+      busy: 'Deleting Range…',
+      done: 'Deleted Range',
+      doneMs: 700,
+      onDone: function () { closeModalBg("m-attendance-date"); }
+    }, function () {
+      return fetch("/api/attendance/clear", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + tok,
+        },
+        body: JSON.stringify({ from: from, to: to, password: pwRange }),
+      }).then(function (r) {
+        if (r.ok) return r;
+        return r.json().then(function (d) { throw new Error((d && d.error) || "Failed"); });
       });
+    }).catch(function () {
+      if (typeof dbToast === "function") dbToast("Something went wrong while deleting the attendance records. Please try again in a moment.", "error");
+    });
   }
 }
 
@@ -2995,21 +3015,19 @@ async function deleteAttendance(id) {
   );
   if (!ok) return;
 
-  fetch("/api/attendance/" + id, {
-    method: "DELETE",
-    headers: { Authorization: "Bearer " + tok },
-  })
-    .then(function (r) {
-      if (r.ok) {
-        showToast("Deleted");
-        ugApplyFilters();
-      } else {
-        showToast("Delete failed", "danger");
-      }
-    })
-    .catch(function () {
-      showToast("Network error", "danger");
+  var btn = document.querySelector('[onclick*="deleteAttendance(\'' + id + '\')"]');
+  withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, function () {
+    return fetch("/api/attendance/" + id, {
+      method: "DELETE",
+      headers: { Authorization: "Bearer " + tok },
+    }).then(function (r) {
+      if (!r.ok) throw new Error("Delete failed");
+      ugApplyFilters();
+      return r;
     });
+  }).catch(function () {
+    if (typeof dbToast === "function") dbToast("Couldn’t delete the attendance record. Please try again.", "error");
+  });
 }
 
 // Special Password
@@ -3029,32 +3047,39 @@ function verifySpecialPw() {
   }
 
   var tok = getToken();
+  var btn = document.getElementById("sppw-submit-btn");
 
-  fetch("/api/auth/verify-password", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + tok,
-    },
-    body: JSON.stringify({ password: pw }),
-  })
-    .then(function (r) {
-      return r.json();
-    })
-
-    .then(function (d) {
-      if (d.verified) {
-        showToast("Verified");
-        closeModalBg("m-special-pw");
-        if (onSuccess && typeof window[onSuccess] === "function")
-          window[onSuccess]();
-      } else {
-        showToast("" + (d.error || "Wrong password"), "danger");
+  withBtn(btn, {
+    busy: 'Verifying…',
+    done: 'Verified',
+    doneMs: 600,
+    onDone: function () {
+      closeModalBg("m-special-pw");
+      if (onSuccess && typeof window[onSuccess] === "function") {
+        window[onSuccess]();
       }
+    }
+  }, function () {
+    return fetch("/api/auth/verify-password", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + tok,
+      },
+      body: JSON.stringify({ password: pw }),
     })
-    .catch(function () {
-      showToast("Network error", "danger");
-    });
+      .then(function (r) {
+        return r.json().then(function (d) { return { ok: r.ok, data: d }; });
+      })
+      .then(function (res) {
+        if (!res.ok || !res.data || !res.data.verified) {
+          throw new Error("Password not accepted");
+        }
+        return res.data;
+      });
+  }).catch(function () {
+    if (typeof dbToast === "function") dbToast("Password not accepted. Please check it and try again.", "error");
+  });
 }
 
 // ── Page Loader Controller (Adapted from Admin Portal) ──
@@ -3846,13 +3871,17 @@ function loadBroadcastHistory() {
   fetch('/api/system/broadcast/history', {
     headers: { 'Authorization': 'Bearer ' + getToken() }
   })
-    .then(function (r) { return r.json(); })
+    .then(function (r) {
+      if (!r.ok) throw new Error('Request failed');
+      return r.json();
+    })
     .then(function (list) {
       _bcState.history = Array.isArray(list) ? list : [];
       _renderActiveLiveBanner();
       renderBroadcastHistoryTable();
     })
-    .catch(function (err) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:30px;color:#dc2626;">Error loading history: ' + escapeHtml(err.message || '') + '</td></tr>';
+    .catch(function () {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:30px;color:#dc2626;">Unable to load the announcement history right now. Please try again.</td></tr>';
+      if (typeof dbToast === 'function') dbToast('Unable to load the announcement history right now. Please try again.', 'error');
     });
 }

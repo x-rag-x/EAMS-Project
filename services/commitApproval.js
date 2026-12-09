@@ -441,7 +441,7 @@ async function applyAtomicApprove({ commit, row, req, comment, now: nowOpt }) {
         { $set: rowSetPayload },
         {
           arrayFilters: [{ 'row.deptId': row.deptId, 'row.status': 'pending' }],
-          new: true
+          returnDocument: 'after'
         }
       ));
 
@@ -487,7 +487,7 @@ async function applyAtomicApprove({ commit, row, req, comment, now: nowOpt }) {
             approvals: { $not: { $elemMatch: { status: { $ne: 'approved' } } } }
           },
           { $set: finalSet },
-          { new: true }
+          { returnDocument: 'after' }
         ));
         if (finalized) {
           resultCommit = finalized;
@@ -690,7 +690,7 @@ async function applyAtomicReject({ commit, row, req, reason }) {
         },
         {
           arrayFilters: [{ 'row.deptId': row.deptId, 'row.status': 'pending' }],
-          new: true
+          returnDocument: 'after'
         }
       ));
 
@@ -902,7 +902,7 @@ async function applyNewEffectiveDate({ commit, req, effectiveDate, now: nowOpt }
           lateApprovalReason: ''
         }
       },
-      { new: true }
+      { returnDocument: 'after' }
     ));
     if (!updatedCommit) {
       return { ok: false, status: 409, code: 'INVALID_STATE', error: 'Commit state changed concurrently while updating effective date' };
@@ -999,7 +999,7 @@ async function applyAtomicWithdraw({ commit, req, reason = '' }) {
           ...(cleanReason ? { notes: cleanReason } : {})
         }
       },
-      { new: true }
+      { returnDocument: 'after' }
     ));
     if (!updatedCommit) {
       const fresh = await findCommitByIdOrTrackId(commit.trackId);
@@ -1279,7 +1279,7 @@ async function applyAtomicCommit({ commit, req, now: nowOpt }) {
             lateApprovalReason: `Effective date ${passedCheck.effKey} has already passed (IST ${passedCheck.todayIstKey}); coordinator must choose a new date and re-run checks before committing (Rule PUB-12).`
           }
         },
-        { new: true }
+        { returnDocument: 'after' }
       ));
     }
     return {
@@ -1323,7 +1323,7 @@ async function applyAtomicCommit({ commit, req, now: nowOpt }) {
           windowBooking
         }
       },
-      { new: true }
+      { returnDocument: 'after' }
     ));
 
     if (!updatedCommit) {

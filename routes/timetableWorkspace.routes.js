@@ -955,7 +955,7 @@ router.post('/commits/:trackId/restore-to-draft', authMiddleware, validate(S['PO
             updatedByName: req.user?.name || 'Coordinator'
           }
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
       restoredCount++;
     }
@@ -1815,13 +1815,13 @@ router.put('/user-state', authMiddleware, validate(S['PUT /user-state']), asyncH
     }
     if (Array.isArray(req.body.openTabs)) {
       update.openTabs = req.body.openTabs.map(t => ({
-        id: String(t.id || ''),
-        title: sanitizeToString(t.title || ''),
-        sectionName: sanitizeToString(t.sectionName || ''),
-        viewType: String(t.viewType || 'section'),
+        id: String(t.id || '').slice(0, 64),
+        title: sanitizeToString(t.title || '').slice(0, 120),
+        sectionName: sanitizeToString(t.sectionName || '').slice(0, 120),
+        viewType: String(t.viewType || 'section').slice(0, 64),
         classId: t.classId ? (sanitizeToObjectId(t.classId) || sanitizeToString(t.classId)) : null,
         viewParams: t.viewParams && typeof t.viewParams === 'object' ? t.viewParams : {},
-        mode: String(t.mode || 'production')
+        mode: String(t.mode || 'production').slice(0, 64)
       }));
     }
     if (req.body.prefs && typeof req.body.prefs === 'object') {
@@ -1876,13 +1876,13 @@ router.put('/workspace-state/:id', authMiddleware, validate(S['PUT /workspace-st
     }
     if (Array.isArray(req.body.openTabs)) {
       update.openTabs = req.body.openTabs.map(t => ({
-        id: String(t.id || ''),
-        title: sanitizeToString(t.title || ''),
-        sectionName: sanitizeToString(t.sectionName || ''),
-        viewType: String(t.viewType || 'section'),
+        id: String(t.id || '').slice(0, 64),
+        title: sanitizeToString(t.title || '').slice(0, 120),
+        sectionName: sanitizeToString(t.sectionName || '').slice(0, 120),
+        viewType: String(t.viewType || 'section').slice(0, 64),
         classId: t.classId ? (sanitizeToObjectId(t.classId) || sanitizeToString(t.classId)) : null,
         viewParams: t.viewParams && typeof t.viewParams === 'object' ? t.viewParams : {},
-        mode: String(t.mode || 'production')
+        mode: String(t.mode || 'production').slice(0, 64)
       }));
     }
     if (req.body.prefs && typeof req.body.prefs === 'object') {
@@ -2551,6 +2551,56 @@ router.post('/workspaces/:id/unarchive', authMiddleware, validate(S['POST /works
     });
 
     res.json({ ok: true, workspace: ws });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+router.post('/workspaces/:id/clear-all', authMiddleware, validate(S['POST /workspaces/:id/clear-all']), denySudoAndPrincipal, requireManager, asyncHandler(async (req, res, next) => {
+  try {
+    const ws = await M.TimetableWorkspace.findById(req.params.id);
+    if (!ws) return res.status(404).json({ error: 'Workspace not found' });
+
+    const caller = await resolveCallerContext(req);
+    if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller }))) return;
+
+    if (ws.status !== 'open') {
+      return res.status(400).json({ error: 'An archived workspace cannot be cleared.', code: 'WORKSPACE_ARCHIVED' });
+    }
+
+    const upd = await M.WorkspaceClassDraft.updateMany(
+      { workspaceId: ws._id },
+      {
+        $set: {
+          grid: [],
+          startedEmpty: true,
+          revision: 1,
+          slotRevs: {},
+          state: 'editing',
+          submittedTrackId: null,
+          draftAllocations: [],
+          updatedBy: req.user._id,
+          updatedByName: req.user.name || ''
+        }
+      }
+    );
+
+    ws.lastActivityAt = new Date();
+    await ws.save();
+    invalidateEffectiveCache(ws._id);
+
+    const clearedCount = upd?.modifiedCount ?? upd?.nModified ?? 0;
+    await logAction({
+      req,
+      user: req.user,
+      action: 'workspace-clear-all',
+      details: `Cleared all drafts (${clearedCount} updated) in workspace ${ws.trackId} (${ws.name})`,
+      category: 'data',
+      module: 'timetable',
+      subType: 'workspace-clear-all'
+    });
+
+    res.json({ ok: true, message: 'All drafts reset to empty.', workspace: ws, clearedCount });
   } catch (err) {
     return next(err);
   }
@@ -5003,6 +5053,7 @@ const handleDraftOps = asyncHandler(async (req, res, next) => {
     await syncCombinedAfterActions(draftRef, ops.map(o => o.classId), req.user);
     if (result.results && result.results.length > 0) {
       await syncSupportingDeptShares(ws._id, { workspace: ws, actor: req.user, ip: req.ip }).catch(() => {});
+      invalidateEffectiveCache(ws._id);
     }
 
     const hasConflict = result.results.some(r => r.status === 'conflict');

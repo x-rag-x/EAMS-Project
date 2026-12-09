@@ -283,46 +283,49 @@ var _memStore = {};
   window.switchRegisterTab = switchRegisterTab;
 
   function exportClassRegisterCSV() {
-    var classFilter = document.getElementById('slc') ? document.getElementById('slc').value : '';
-    var myClassIds  = classFilter ? [classFilter] : getMyClasses().map(function(c) { return c.id; });
-    var students = (typeof DB !== 'undefined' && DB.get) ? DB.get('students').filter(function(s) { return myClassIds.includes(s.classId); }) : [];
-    var allAttendance = (typeof DB !== 'undefined' && DB.get) ? (DB.get('attendance') || []) : [];
-    var minAtt = (window._portalPolicy && window._portalPolicy.thresholds && window._portalPolicy.thresholds.minAttendance) || 75;
-    var lowAtt = (window._portalPolicy && window._portalPolicy.thresholds && window._portalPolicy.thresholds.low) || 65;
+    try {
+      var classFilter = document.getElementById('slc') ? document.getElementById('slc').value : '';
+      var myClassIds  = classFilter ? [classFilter] : getMyClasses().map(function(c) { return c.id; });
+      var students = (typeof DB !== 'undefined' && DB.get) ? DB.get('students').filter(function(s) { return myClassIds.includes(s.classId); }) : [];
+      var allAttendance = (typeof DB !== 'undefined' && DB.get) ? (DB.get('attendance') || []) : [];
+      var minAtt = (window._portalPolicy && window._portalPolicy.thresholds && window._portalPolicy.thresholds.minAttendance) || 75;
+      var lowAtt = (window._portalPolicy && window._portalPolicy.thresholds && window._portalPolicy.thresholds.low) || 65;
 
-    var rows = [['#', 'Register No', 'Student Name', 'Roll No', 'Class', 'Total Periods', 'Attended Periods', 'Attendance Percentage', 'Status Category']];
+      var rows = [['#', 'Register No', 'Student Name', 'Roll No', 'Class', 'Total Periods', 'Attended Periods', 'Attendance Percentage', 'Status Category']];
 
-    students.forEach(function(s, idx) {
-      var sId = String(s._id || s.id || '');
-      var sTrack = String(s.trackId || '');
-      var sReg = String(s.regNo || s.registerNo || '');
+      students.forEach(function(s, idx) {
+        var sId = String(s._id || s.id || '');
+        var sTrack = String(s.trackId || '');
+        var sReg = String(s.regNo || s.registerNo || '');
 
-      var stuRecords = allAttendance.filter(function(a) {
-        return (a.studentId && String(a.studentId) === sId) ||
-               (a.studentTrackId && String(a.studentTrackId) === sTrack) ||
-               (a.regNo && String(a.regNo) === sReg);
+        var stuRecords = allAttendance.filter(function(a) {
+          return (a.studentId && String(a.studentId) === sId) ||
+                 (a.studentTrackId && String(a.studentTrackId) === sTrack) ||
+                 (a.regNo && String(a.regNo) === sReg);
+        });
+
+        var total = stuRecords.length;
+        var present = stuRecords.filter(function(a) { return String(a.status || '').toLowerCase() === 'present'; }).length;
+        var pct = total > 0 ? Math.round((present / total) * 100) : 100;
+        var status = pct >= minAtt ? 'Safe' : (pct >= lowAtt ? 'Condonation Band' : 'Defaulter');
+
+        rows.push([
+          idx + 1,
+          sReg,
+          s.name || s.fullName || '—',
+          s.rollNo || '—',
+          s.className || '—',
+          total,
+          present,
+          pct + '%',
+          status
+        ]);
       });
 
-      var total = stuRecords.length;
-      var present = stuRecords.filter(function(a) { return String(a.status || '').toLowerCase() === 'present'; }).length;
-      var pct = total > 0 ? Math.round((present / total) * 100) : 100;
-      var status = pct >= minAtt ? 'Safe' : (pct >= lowAtt ? 'Condonation Band' : 'Defaulter');
-
-      rows.push([
-        idx + 1,
-        sReg,
-        s.name || s.fullName || '—',
-        s.rollNo || '—',
-        s.className || '—',
-        total,
-        present,
-        pct + '%',
-        status
-      ]);
-    });
-
-    downloadCSV(rows, 'Class_Register_' + (classFilter || 'All_Classes'));
-    // CSV downloaded — no success toast per Toast Plan
+      downloadCSV(rows, 'Class_Register_' + (classFilter || 'All_Classes'));
+    } catch (e) {
+      _dbErr('The file wasn’t prepared. Try again, or reload the page if it keeps happening.');
+    }
   }
   window.exportClassRegisterCSV = exportClassRegisterCSV;
 
@@ -383,17 +386,15 @@ var _memStore = {};
     return Math.floor(days / 365) + 'y ago';
   }
 
-  function showToast(msg, state, details) {
-    if (typeof showToast === 'function') {
-      // 'info' used to map to 'saving' (spinner that never auto-closes) and
-      // 'danger'/'warning' fell through to green 'success'.
-      var s = (state === 'error' || state === 'danger') ? 'error'
-            : (state === 'warn' || state === 'warning') ? 'warn'
-            : state === 'info' ? 'info'
-            : state === 'saving' ? 'saving'
-            : 'success';
-      if (typeof showToast === 'function') showToast(msg, type);
-    }
+  function _clickedBtn(selector) {
+    var ev = (typeof window !== 'undefined' && window.event) ? window.event : null;
+    var t = ev && ev.target;
+    if (!t || !t.closest) return null;
+    return selector ? t.closest(selector) : t.closest('button');
+  }
+
+  function _dbErr(msg) {
+    if (typeof dbToast === 'function') dbToast(msg, 'error');
   }
 
   // SEED / INITIAL DATA
@@ -653,15 +654,19 @@ var _memStore = {};
 
   // ── Production Timetable Synchronization ──
   // Fetches this teacher's canonical weekly template and 14-day resolved schedule
-  function syncMySchedule(weekOffsetDays) {
+  function syncMySchedule(weekOffsetDays, opts) {
     var tok = getToken();
     if (!tok) return Promise.resolve({ template: [], days: {} });
+    var failed = false;
 
     // 1) Fetch canonical weekly template: GET /api/timetable/my-timetable
     var pTemplate = api('/api/timetable/my-timetable', {
       headers: authHeaders()
     })
-    .then(function(r) { return r.ok ? r.json() : null; })
+    .then(function(r) {
+      if (!r.ok) { failed = true; return null; }
+      return r.json();
+    })
     .then(function(res) {
       if (res && res.ok && res.data) {
         var rows = (res.data.slots || []).map(normalizeScheduleSlot);
@@ -676,7 +681,7 @@ var _memStore = {};
       }
       return DB.get('timetable') || [];
     })
-    .catch(function() { return DB.get('timetable') || []; });
+    .catch(function() { failed = true; return DB.get('timetable') || []; });
 
     // 2) Fetch resolved schedule range around the given week offset: GET /api/timetable/my-schedule?from=...&to=...
     var _tParts = todayISO().split('-').map(Number);
@@ -694,7 +699,10 @@ var _memStore = {};
     var pSchedule = api('/api/timetable/my-schedule?from=' + encodeURIComponent(fromStr) + '&to=' + encodeURIComponent(toStr), {
       headers: authHeaders()
     })
-    .then(function(r) { return r.ok ? r.json() : null; })
+    .then(function(r) {
+      if (!r.ok) { failed = true; return null; }
+      return r.json();
+    })
     .then(function(res) {
       if (res && res.ok && res.data && Array.isArray(res.data.days)) {
         if (Array.isArray(res.data.notices)) DB.set('tt-notices', res.data.notices);
@@ -710,9 +718,12 @@ var _memStore = {};
       }
       return DB.get('schedule-days') || {};
     })
-    .catch(function() { return DB.get('schedule-days') || {}; });
+    .catch(function() { failed = true; return DB.get('schedule-days') || {}; });
 
     return Promise.all([pTemplate, pSchedule]).then(function(results) {
+      if (opts && opts.throwOnError && failed) {
+        throw new Error('Schedule load failed');
+      }
       // Check for today's substitute duties notice on first load of the day
       try {
         var todayKey = todayISO();
@@ -1253,7 +1264,11 @@ var _memStore = {};
     },
 
     refreshCurrentQueue: function() {
-      this.loadQueue(this.activeTab, true);
+      var self = this;
+      var btn = _clickedBtn('[onclick*="ApprovalsInbox.refreshCurrentQueue"]');
+      return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function() {
+        return self.loadQueue(self.activeTab, true);
+      }).catch(function() {});
     },
 
     openQuickCreate: function() {
@@ -1288,6 +1303,9 @@ var _memStore = {};
 
     _handleQueueError: function(tabName, label, err, container) {
       this.loading = false;
+      var errMsg = tabName === 'od'
+        ? 'Unable to load the OD requests right now. Give it another try.'
+        : 'The leave requests weren’t loaded. Please try again.';
       var isNetworkFailure = Boolean(
         err &&
         !err.status &&
@@ -1303,14 +1321,13 @@ var _memStore = {};
         return;
       }
       if (this.data[tabName] && this.data[tabName].length) {
-        if (typeof showToast === 'function') {
-          showToast('Unable to refresh ' + label + ': ' + ((err && err.message) || 'Server error'), 'warn');
-        }
+        _dbErr(errMsg);
         this.renderCurrentQueue();
         return;
       }
+      _dbErr(errMsg);
       if (container) container.innerHTML = UIStates.error({
-        message: 'Failed to load ' + label + ': ' + ((err && err.message) || 'Server error'),
+        message: 'Failed to load ' + label + '.',
         onRetry: "ApprovalsInbox.refreshCurrentQueue()"
       });
     },
@@ -1355,6 +1372,7 @@ var _memStore = {};
           })
           .catch(function(err) {
             self._handleQueueError('leaves', 'Student Leave queue', err, container);
+            if (forceRefresh) throw err;
           });
       } else if (tabName === 'od') {
         return api('/api/od/pending?type=all', { headers: authHeaders(), cache: true, throwOnError: true })
@@ -1371,6 +1389,7 @@ var _memStore = {};
           })
           .catch(function(err) {
             self._handleQueueError('od', 'OD Approvals queue', err, container);
+            if (forceRefresh) throw err;
           });
       } else if (tabName === 'devices') {
         return api('/api/devices/pending', { headers: authHeaders(), cache: true, throwOnError: true })
@@ -1632,38 +1651,49 @@ var _memStore = {};
     approveItem: function(id) {
       var self = this;
       var tab = this.activeTab;
+      var btn = _clickedBtn('[onclick*="ApprovalsInbox.approveItem"]');
       if (tab === 'leaves') {
         if (typeof openLeaveReviewModal === 'function') {
-          openLeaveReviewModal(id);
+          withBtn(btn, { busy: 'Opening…', done: 'Opened' }, function() {
+            return openLeaveReviewModal(id, null, { rethrow: true });
+          }).catch(function() {
+            _dbErr('Unable to approve the request right now. Give it another try.');
+          });
         } else {
-          api('/api/student-leave/' + id + '/status', {
-            method: 'POST',
-            headers: authHeaders(),
-            body: JSON.stringify({ status: 'Approved', remarks: 'Approved via inbox' })
-          }).then(function(r) { return (r && typeof r.json === 'function') ? r.json() : r; })
-            .then(function(res) {
-              if (res.ok) {
-                showToast('Leave request approved successfully.', 'success');
-                self.refreshCurrentQueue();
-              } else {
-                showToast(res.error || 'Failed to approve leave', 'error');
-              }
+          withBtn(btn, { busy: 'Approving…', done: 'Approved' }, function() {
+            return api('/api/student-leave/' + id + '/status', {
+              method: 'POST',
+              headers: authHeaders(),
+              body: JSON.stringify({ status: 'Approved', remarks: 'Approved via inbox' })
+            }).then(function(r) {
+              if (!r.ok) throw new Error('Failed');
+              return (r && typeof r.json === 'function') ? r.json() : r;
+            }).then(function(res) {
+              if (!res || !res.ok) throw new Error((res && res.error) || 'Failed');
+              self.refreshCurrentQueue();
+              return res;
             });
+          }).catch(function() {
+            _dbErr('Unable to approve the request right now. Give it another try.');
+          });
         }
       } else if (tab === 'od') {
-        api('/api/od/' + id + '/approve', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ remarks: 'Approved via Approvals Inbox' })
-        }).then(function(r) { return (r && typeof r.json === 'function') ? r.json() : r; })
-          .then(function(res) {
-            if (res.ok) {
-              showToast('OD request approved.', 'success');
-              self.refreshCurrentQueue();
-            } else {
-              showToast(res.error || 'Failed to approve OD', 'error');
-            }
+        withBtn(btn, { busy: 'Approving…', done: 'Approved' }, function() {
+          return api('/api/od/' + id + '/approve', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({ remarks: 'Approved via Approvals Inbox' })
+          }).then(function(r) {
+            if (!r.ok) throw new Error('Failed');
+            return (r && typeof r.json === 'function') ? r.json() : r;
+          }).then(function(res) {
+            if (!res || !res.ok) throw new Error((res && res.error) || 'Failed');
+            self.refreshCurrentQueue();
+            return res;
           });
+        }).catch(function() {
+          _dbErr('Unable to approve the request right now. Give it another try.');
+        });
       } else if (tab === 'timetable') {
         window.location.href = '/timetable/approvals';
       } else if (tab === 'devices') {
@@ -1676,38 +1706,49 @@ var _memStore = {};
     rejectItem: function(id) {
       var self = this;
       var tab = this.activeTab;
+      var btn = _clickedBtn('[onclick*="ApprovalsInbox.rejectItem"]');
       if (tab === 'leaves') {
         if (typeof openLeaveReviewModal === 'function') {
-          openLeaveReviewModal(id);
+          withBtn(btn, { busy: 'Opening…', done: 'Opened' }, function() {
+            return openLeaveReviewModal(id, null, { rethrow: true });
+          }).catch(function() {
+            _dbErr('Couldn’t reject the request. Try again, or reload the page if it keeps happening.');
+          });
         } else {
-          api('/api/student-leave/' + id + '/status', {
-            method: 'POST',
-            headers: authHeaders(),
-            body: JSON.stringify({ status: 'Rejected', remarks: 'Rejected via inbox' })
-          }).then(function(r) { return (r && typeof r.json === 'function') ? r.json() : r; })
-            .then(function(res) {
-              if (res.ok) {
-                showToast('Leave request rejected.', 'info');
-                self.refreshCurrentQueue();
-              } else {
-                showToast(res.error || 'Failed to reject leave', 'error');
-              }
+          withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, function() {
+            return api('/api/student-leave/' + id + '/status', {
+              method: 'POST',
+              headers: authHeaders(),
+              body: JSON.stringify({ status: 'Rejected', remarks: 'Rejected via inbox' })
+            }).then(function(r) {
+              if (!r.ok) throw new Error('Failed');
+              return (r && typeof r.json === 'function') ? r.json() : r;
+            }).then(function(res) {
+              if (!res || !res.ok) throw new Error((res && res.error) || 'Failed');
+              self.refreshCurrentQueue();
+              return res;
             });
+          }).catch(function() {
+            _dbErr('Couldn’t reject the request. Try again, or reload the page if it keeps happening.');
+          });
         }
       } else if (tab === 'od') {
-        api('/api/od/' + id + '/reject', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ remarks: 'Rejected via Approvals Inbox' })
-        }).then(function(r) { return (r && typeof r.json === 'function') ? r.json() : r; })
-          .then(function(res) {
-            if (res.ok) {
-              showToast('OD request rejected.', 'info');
-              self.refreshCurrentQueue();
-            } else {
-              showToast(res.error || 'Failed to reject OD', 'error');
-            }
+        withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, function() {
+          return api('/api/od/' + id + '/reject', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({ remarks: 'Rejected via Approvals Inbox' })
+          }).then(function(r) {
+            if (!r.ok) throw new Error('Failed');
+            return (r && typeof r.json === 'function') ? r.json() : r;
+          }).then(function(res) {
+            if (!res || !res.ok) throw new Error((res && res.error) || 'Failed');
+            self.refreshCurrentQueue();
+            return res;
           });
+        }).catch(function() {
+          _dbErr('Couldn’t reject the request. Try again, or reload the page if it keeps happening.');
+        });
       } else if (tab === 'timetable') {
         window.location.href = '/timetable/approvals';
       } else if (tab === 'devices') {
@@ -1719,10 +1760,29 @@ var _memStore = {};
 
     viewItemDetails: function(id) {
       var tab = this.activeTab;
+      var btn = _clickedBtn('[onclick*="ApprovalsInbox.viewItemDetails"]');
       if (tab === 'leaves') {
-        if (typeof openLeaveReviewModal === 'function') openLeaveReviewModal(id);
+        if (typeof openLeaveReviewModal === 'function') {
+          withBtn(btn, { busy: 'Opening…', done: 'Opened' }, function() {
+            return openLeaveReviewModal(id, null, { rethrow: true });
+          }).catch(function() {
+            _dbErr('We couldn’t open the request just now. Check your connection and try again.');
+          });
+        }
       } else if (tab === 'od') {
-        if (typeof openODDetailModal === 'function') openODDetailModal(id);
+        if (typeof openODDetailModal === 'function') {
+          withBtn(btn, { busy: 'Opening…', done: 'Opened' }, function() {
+            return Promise.resolve(openODDetailModal(id));
+          }).catch(function() {
+            _dbErr('We couldn’t open the request just now. Check your connection and try again.');
+          });
+        } else if (typeof openODStageReviewModal === 'function') {
+          withBtn(btn, { busy: 'Opening…', done: 'Opened' }, function() {
+            return openODStageReviewModal(id, { rethrow: true });
+          }).catch(function() {
+            _dbErr('We couldn’t open the request just now. Check your connection and try again.');
+          });
+        }
       } else if (tab === 'timetable') {
         window.location.href = '/timetable/approvals';
       }
@@ -1732,24 +1792,31 @@ var _memStore = {};
       var self = this;
       var ids = Array.from(this.selectedIds);
       if (!ids.length) return;
+      var btn = _clickedBtn('[onclick*="bulkApproveSelected"]');
       var ok = await showConfirm('Are you sure you want to approve ' + ids.length + ' selected requests?', 'Approve Selected Requests', null, null, { confirmText: 'Approve All' });
       if (!ok) return;
 
-      var promises = ids.map(function(id) {
-        if (self.activeTab === 'od') {
-          return api('/api/od/' + id + '/approve', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ remarks: 'Bulk approved' }) });
-        } else if (self.activeTab === 'leaves') {
-          return api('/api/student-leave/' + id + '/status', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ status: 'Approved', remarks: 'Bulk approved' }) });
-        }
-        return Promise.resolve();
-      });
+      withBtn(btn, { busy: 'Approving…', done: 'Approved' }, function() {
+        var promises = ids.map(function(id) {
+          var reqPromise = null;
+          if (self.activeTab === 'od') {
+            reqPromise = api('/api/od/' + id + '/approve', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ remarks: 'Bulk approved' }) });
+          } else if (self.activeTab === 'leaves') {
+            reqPromise = api('/api/student-leave/' + id + '/status', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ status: 'Approved', remarks: 'Bulk approved' }) });
+          }
+          if (!reqPromise) return Promise.resolve();
+          return reqPromise.then(function(r) {
+            if (!r || !r.ok) throw new Error('Failed');
+            return r;
+          });
+        });
 
-      Promise.all(promises).then(function() {
-        showToast('Bulk approval completed for ' + ids.length + ' items.', 'success');
-        self.selectedIds.clear();
-        self.refreshCurrentQueue();
-      }).catch(function(err) {
-        showToast('Error during bulk approval: ' + (err.message || 'Server error'), 'error');
+        return Promise.all(promises).then(function() {
+          self.selectedIds.clear();
+          self.refreshCurrentQueue();
+        });
+      }).catch(function() {
+        _dbErr('We couldn’t approve the selected requests just now. Try again, or reload the page if it keeps happening.');
         self.refreshCurrentQueue();
       });
     },
@@ -1758,24 +1825,31 @@ var _memStore = {};
       var self = this;
       var ids = Array.from(this.selectedIds);
       if (!ids.length) return;
+      var btn = _clickedBtn('[onclick*="bulkRejectSelected"]');
       var ok = await showConfirm('Are you sure you want to reject ' + ids.length + ' selected requests?', 'Reject Selected Requests', null, null, { danger: true, confirmText: 'Reject All' });
       if (!ok) return;
 
-      var promises = ids.map(function(id) {
-        if (self.activeTab === 'od') {
-          return api('/api/od/' + id + '/reject', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ remarks: 'Bulk rejected' }) });
-        } else if (self.activeTab === 'leaves') {
-          return api('/api/student-leave/' + id + '/status', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ status: 'Rejected', remarks: 'Bulk rejected' }) });
-        }
-        return Promise.resolve();
-      });
+      withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, function() {
+        var promises = ids.map(function(id) {
+          var reqPromise = null;
+          if (self.activeTab === 'od') {
+            reqPromise = api('/api/od/' + id + '/reject', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ remarks: 'Bulk rejected' }) });
+          } else if (self.activeTab === 'leaves') {
+            reqPromise = api('/api/student-leave/' + id + '/status', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ status: 'Rejected', remarks: 'Bulk rejected' }) });
+          }
+          if (!reqPromise) return Promise.resolve();
+          return reqPromise.then(function(r) {
+            if (!r || !r.ok) throw new Error('Failed');
+            return r;
+          });
+        });
 
-      Promise.all(promises).then(function() {
-        showToast('Bulk rejection completed for ' + ids.length + ' items.', 'info');
-        self.selectedIds.clear();
-        self.refreshCurrentQueue();
-      }).catch(function(err) {
-        showToast('Error during bulk rejection: ' + (err.message || 'Server error'), 'error');
+        return Promise.all(promises).then(function() {
+          self.selectedIds.clear();
+          self.refreshCurrentQueue();
+        });
+      }).catch(function() {
+        _dbErr('Rejecting the selected requests didn’t work. Check your connection and try again.');
         self.refreshCurrentQueue();
       });
     },
@@ -3041,10 +3115,18 @@ var _memStore = {};
   window.notifReviewTt = notifReviewTt;
 
   function handleTtNotifClick(_versionId, notifId) {
-    if (notifId) markNotificationRead(notifId);
-    var dd = document.getElementById('ndrop') || document.getElementById('ndd');
-    if (dd) dd.classList.remove('open');
-    window.location.href = '/timetable/approvals';
+    var btn = _clickedBtn('[onclick*="handleTtNotifClick"]');
+    return withBtn(btn, { busy: 'Opening…', done: 'Opened' }, function() {
+      if (isTeacherPortalFeatureHidden('pageTimeTable')) {
+        throw new Error('Timetable hidden');
+      }
+      if (notifId) markNotificationRead(notifId);
+      var dd = document.getElementById('ndrop') || document.getElementById('ndd');
+      if (dd) dd.classList.remove('open');
+      window.location.href = '/timetable/approvals';
+    }).catch(function() {
+      _dbErr('Unable to open the timetable right now. Wait a few seconds and try again.');
+    });
   }
   window.handleTtNotifClick = handleTtNotifClick;
 
@@ -3121,8 +3203,8 @@ var _memStore = {};
     list.innerHTML = html;
   }
 
-  function openLeaveReviewModal(leaveRequestId, notifId) {
-    if (!leaveRequestId) return;
+  function openLeaveReviewModal(leaveRequestId, notifId, opts) {
+    if (!leaveRequestId) return Promise.resolve();
     _currentReviewLeaveId = leaveRequestId;
     _currentReviewNotifId = notifId;
 
@@ -3147,14 +3229,16 @@ var _memStore = {};
     openModal('m-leave-review');
 
     var tok = getToken();
-    api('/api/leave/detail/' + encodeURIComponent(leaveRequestId), {
+    return api('/api/leave/detail/' + encodeURIComponent(leaveRequestId), {
       headers: { 'Authorization': 'Bearer ' + tok }
     })
-    .then(function(r) { return r.json(); })
+    .then(function(r) {
+      if (!r.ok) throw new Error('Failed to load leave details');
+      return r.json();
+    })
     .then(function(d) {
       if (d.error || !d.leaveRequest) {
-        showToast(d.error || 'Failed to load leave details', 'warn');
-        return;
+        throw new Error(d.error || 'Failed to load leave details');
       }
       var req = d.leaveRequest;
       var stats = d.studentStats || {};
@@ -3197,8 +3281,9 @@ var _memStore = {};
         markNotificationRead(notifId);
       }
     })
-    .catch(function() {
-      if (typeof showToast === 'function') showToast('Error loading leave details', 'error');
+    .catch(function(err) {
+      if (opts && opts.rethrow) throw err;
+      _dbErr('We couldn’t open the request just now. Check your connection and try again.');
     });
   }
   window.openLeaveReviewModal = openLeaveReviewModal;
@@ -3241,62 +3326,67 @@ var _memStore = {};
 
   function loadTeacherLeaveHistory() {
     var tok = getToken();
-    if (!tok) return;
+    if (!tok) return Promise.resolve();
 
     var tbody = document.getElementById('lh-table-body');
     if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--tdi);">Loading leave records…</td></tr>';
 
-    api('/api/leave/advisor-requests', {
-      headers: { 'Authorization': 'Bearer ' + tok }
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(d) {
-      if (d.error) {
-        if (typeof showToast === 'function') showToast(d.error, 'error');
-        return;
-      }
-      _teacherLeaveData = {
-        requests: Array.isArray(d.requests) ? d.requests : (Array.isArray(d) ? d : []),
-        stats: d.stats || {}
-      };
-
-      // Update KPI stats (exclude cancelled requests from Total)
-      var stats = _teacherLeaveData.stats;
-      var nonCancelled = _teacherLeaveData.requests.filter(function(r){ return r.status !== 'Cancelled' && r.status !== 'cancelled'; });
-      var total = stats.total !== undefined ? stats.total : nonCancelled.length;
-      var approved = stats.approved !== undefined ? stats.approved : nonCancelled.filter(function(r){ return r.status === 'Approved'; }).length;
-      var rejected = stats.rejected !== undefined ? stats.rejected : nonCancelled.filter(function(r){ return r.status === 'Rejected'; }).length;
-      var pending = stats.pending !== undefined ? stats.pending : nonCancelled.filter(function(r){ return r.status === 'Pending'; }).length;
-      var onduty = stats.onDutyCount !== undefined ? stats.onDutyCount : nonCancelled.filter(function(r){ return r.category === 'Permission' || (r.slot && r.slot !== 'Full Day'); }).length;
-
-      var stTotal = document.getElementById('lh-stat-total'); if (stTotal) stTotal.textContent = total;
-      var stAppr  = document.getElementById('lh-stat-approved'); if (stAppr) stAppr.textContent = approved;
-      var stRej   = document.getElementById('lh-stat-rejected'); if (stRej) stRej.textContent = rejected;
-      var stPend  = document.getElementById('lh-stat-pending'); if (stPend) stPend.textContent = pending;
-      var stOd    = document.getElementById('lh-stat-onduty'); if (stOd) stOd.textContent = onduty;
-
-      // Update sidebar badge
-      var sbBadge = document.getElementById('sn-leave-badge');
-      if (sbBadge) {
-        sbBadge.textContent = pending;
-        sbBadge.style.display = pending > 0 ? 'inline-block' : 'none';
-      }
-
-      // Clear any rogue browser password autofill before filtering
-      var sInput = document.getElementById('lh-filter-search');
-      if (sInput && sInput.value) {
-        var sVal = String(sInput.value).trim().toLowerCase();
-        var uName = (currentUser && (currentUser.username || currentUser.name || '')).trim().toLowerCase();
-        if (sVal === 'admin' || (uName && sVal === uName)) {
-          sInput.value = '';
+    var btn = _clickedBtn('[onclick*="loadTeacherLeaveHistory"]');
+    return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function() {
+      return api('/api/leave/advisor-requests', {
+        headers: { 'Authorization': 'Bearer ' + tok }
+      })
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed');
+        return r.json();
+      })
+      .then(function(d) {
+        if (d.error) {
+          throw new Error(d.error);
         }
-      }
+        _teacherLeaveData = {
+          requests: Array.isArray(d.requests) ? d.requests : (Array.isArray(d) ? d : []),
+          stats: d.stats || {}
+        };
 
-      filterTeacherLeaveTable();
-    })
-    .catch(function(err) {
+        // Update KPI stats (exclude cancelled requests from Total)
+        var stats = _teacherLeaveData.stats;
+        var nonCancelled = _teacherLeaveData.requests.filter(function(r){ return r.status !== 'Cancelled' && r.status !== 'cancelled'; });
+        var total = stats.total !== undefined ? stats.total : nonCancelled.length;
+        var approved = stats.approved !== undefined ? stats.approved : nonCancelled.filter(function(r){ return r.status === 'Approved'; }).length;
+        var rejected = stats.rejected !== undefined ? stats.rejected : nonCancelled.filter(function(r){ return r.status === 'Rejected'; }).length;
+        var pending = stats.pending !== undefined ? stats.pending : nonCancelled.filter(function(r){ return r.status === 'Pending'; }).length;
+        var onduty = stats.onDutyCount !== undefined ? stats.onDutyCount : nonCancelled.filter(function(r){ return r.category === 'Permission' || (r.slot && r.slot !== 'Full Day'); }).length;
+
+        var stTotal = document.getElementById('lh-stat-total'); if (stTotal) stTotal.textContent = total;
+        var stAppr  = document.getElementById('lh-stat-approved'); if (stAppr) stAppr.textContent = approved;
+        var stRej   = document.getElementById('lh-stat-rejected'); if (stRej) stRej.textContent = rejected;
+        var stPend  = document.getElementById('lh-stat-pending'); if (stPend) stPend.textContent = pending;
+        var stOd    = document.getElementById('lh-stat-onduty'); if (stOd) stOd.textContent = onduty;
+
+        // Update sidebar badge
+        var sbBadge = document.getElementById('sn-leave-badge');
+        if (sbBadge) {
+          sbBadge.textContent = pending;
+          sbBadge.style.display = pending > 0 ? 'inline-block' : 'none';
+        }
+
+        // Clear any rogue browser password autofill before filtering
+        var sInput = document.getElementById('lh-filter-search');
+        if (sInput && sInput.value) {
+          var sVal = String(sInput.value).trim().toLowerCase();
+          var uName = (currentUser && (currentUser.username || currentUser.name || '')).trim().toLowerCase();
+          if (sVal === 'admin' || (uName && sVal === uName)) {
+            sInput.value = '';
+          }
+        }
+
+        filterTeacherLeaveTable();
+        return _teacherLeaveData;
+      });
+    }).catch(function() {
       if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:32px;color:#ef4444;">Failed to load leave history.</td></tr>';
-      if (typeof showToast === 'function') showToast('Error loading leave history', 'error');
+      _dbErr('We couldn’t load the leave requests just now. Please try again.');
     });
   }
   window.loadTeacherLeaveHistory = loadTeacherLeaveHistory;
@@ -3595,7 +3685,7 @@ var _memStore = {};
     scheduleWeekOffset += direction * 7;
     renderSchedulePage();
     updateSchedControlsBar();
-    syncMySchedule(scheduleWeekOffset).then(function() {
+    return syncMySchedule(scheduleWeekOffset, { throwOnError: true }).then(function() {
       renderSchedulePage();
       updateSchedControlsBar();
     });
@@ -3605,48 +3695,62 @@ var _memStore = {};
   window.schedNav = scheduleNavigate;
 
   function schedNavigateStep(direction) {
-    if (currentSchedTab === 'day') {
-      dayNavStep(direction);
-    } else if (currentSchedTab === 'tt') {
-      scheduleWeekOffset += direction * 7;
-      updateSchedControlsBar();
-      renderTimetableGrid();
-      if (typeof renderScheduleStatCards === 'function') renderScheduleStatCards();
-      syncMySchedule(scheduleWeekOffset).then(function() {
+    var btn = _clickedBtn('#sched-btn-prev, #sched-btn-next');
+    var errMsg = direction < 0
+      ? 'We couldn’t load your timetable just now. Check your connection and try again.'
+      : 'Loading your timetable didn’t work. Please try again.';
+    return withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function() {
+      if (currentSchedTab === 'day') {
+        return dayNavStep(direction);
+      } else if (currentSchedTab === 'tt') {
+        scheduleWeekOffset += direction * 7;
+        updateSchedControlsBar();
         renderTimetableGrid();
         if (typeof renderScheduleStatCards === 'function') renderScheduleStatCards();
-        updateSchedControlsBar();
-      });
-    } else {
-      scheduleNavigate(direction);
-    }
+        return syncMySchedule(scheduleWeekOffset, { throwOnError: true }).then(function() {
+          renderTimetableGrid();
+          if (typeof renderScheduleStatCards === 'function') renderScheduleStatCards();
+          updateSchedControlsBar();
+        });
+      } else {
+        return scheduleNavigate(direction);
+      }
+    }).catch(function() {
+      _dbErr(errMsg);
+    });
   }
   window.schedNavigateStep = schedNavigateStep;
 
   function schedGoToday() {
-    if (currentSchedTab === 'day') {
-      dayOffset = 0;
-      renderDayView();
-      updateSchedControlsBar();
-    } else if (currentSchedTab === 'tt') {
-      scheduleWeekOffset = 0;
-      updateSchedControlsBar();
-      renderTimetableGrid();
-      if (typeof renderScheduleStatCards === 'function') renderScheduleStatCards();
-      syncMySchedule(0).then(function() {
+    var btn = _clickedBtn('[onclick*="schedGoToday"]');
+    return withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function() {
+      if (currentSchedTab === 'day') {
+        dayOffset = 0;
+        renderDayView();
+        updateSchedControlsBar();
+        return Promise.resolve();
+      } else if (currentSchedTab === 'tt') {
+        scheduleWeekOffset = 0;
+        updateSchedControlsBar();
         renderTimetableGrid();
         if (typeof renderScheduleStatCards === 'function') renderScheduleStatCards();
-        updateSchedControlsBar();
-      });
-    } else {
-      scheduleWeekOffset = 0;
-      renderSchedulePage();
-      updateSchedControlsBar();
-      syncMySchedule(0).then(function() {
+        return syncMySchedule(0, { throwOnError: true }).then(function() {
+          renderTimetableGrid();
+          if (typeof renderScheduleStatCards === 'function') renderScheduleStatCards();
+          updateSchedControlsBar();
+        });
+      } else {
+        scheduleWeekOffset = 0;
         renderSchedulePage();
         updateSchedControlsBar();
-      });
-    }
+        return syncMySchedule(0, { throwOnError: true }).then(function() {
+          renderSchedulePage();
+          updateSchedControlsBar();
+        });
+      }
+    }).catch(function() {
+      _dbErr('Your timetable wasn’t loaded. Please try again in a moment.');
+    });
   }
   window.schedGoToday = schedGoToday;
 
@@ -3924,10 +4028,13 @@ var _memStore = {};
     if (!getMyDay(dateISO)) {
       var tok = getToken();
       if (tok) {
-        api('/api/timetable/my-schedule?from=' + encodeURIComponent(dateISO) + '&to=' + encodeURIComponent(dateISO), {
+        return api('/api/timetable/my-schedule?from=' + encodeURIComponent(dateISO) + '&to=' + encodeURIComponent(dateISO), {
           headers: authHeaders()
         })
-        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(r) {
+          if (!r.ok) throw new Error('Schedule load failed');
+          return r.json();
+        })
         .then(function(res) {
           if (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) {
             var cur = DB.get('schedule-days') || {};
@@ -3936,9 +4043,10 @@ var _memStore = {};
             renderDayView();
             updateSchedControlsBar();
           }
-        }).catch(function() {});
+        });
       }
     }
+    return Promise.resolve();
   }
 
   function schedSelectDayDate(dateISO) {
@@ -3956,7 +4064,10 @@ var _memStore = {};
         api('/api/timetable/my-schedule?from=' + encodeURIComponent(dateISO) + '&to=' + encodeURIComponent(dateISO), {
           headers: authHeaders()
         })
-        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(r) {
+          if (!r.ok) throw new Error('Schedule load failed');
+          return r.json();
+        })
         .then(function(res) {
           if (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) {
             var cur = DB.get('schedule-days') || {};
@@ -3965,7 +4076,9 @@ var _memStore = {};
             renderDayView();
             updateSchedControlsBar();
           }
-        }).catch(function() {});
+        }).catch(function() {
+          _dbErr('Loading your schedule didn’t work. Please try again.');
+        });
       }
     }
   }
@@ -4487,7 +4600,6 @@ var _memStore = {};
       }
     }
     openTeacherApplyLeaveModal(target);
-    showToast('Pick a substitute for ' + ((slot && (slot.subjectName || slot.subject)) || 'this class') + ' in the slot list below.', 'info');
   }
   window.requestSubstituteForSlot = requestSubstituteForSlot;
 
@@ -4647,64 +4759,74 @@ var _memStore = {};
       });
     }
 
-    var savePromise;
-    if (editId) {
-      savePromise = api('/api/timetable/' + encodeURIComponent(editId), {
-        method: 'PUT',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(slotData)
-      }).then(readJson).then(function(saved) {
-        DB.update('timetable', editId, normalizeScheduleSlot(Object.assign({}, slotData, saved || {}, { _id: editId })));
-        showToast('<re-icon icon="check-circle"></re-icon> Slot updated!');
-      });
-    } else {
-      savePromise = api('/api/timetable', {
-        method: 'POST',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(slotData)
-      }).then(readJson).then(function(saved) {
-        var rows = DB.get('timetable');
-        rows.push(normalizeScheduleSlot(Object.assign({}, slotData, saved || {})));
-        DB.set('timetable', rows);
-        showToast('<re-icon icon="check-circle"></re-icon> Slot added!');
-      });
-    }
+    var btn = _clickedBtn('#msched .btn-form-pri') || document.querySelector('#msched .btn-form-pri');
+    withBtn(btn, {
+      busy: 'Saving…',
+      done: 'Saved',
+      doneMs: 700,
+      onDone: function() {
+        closeModal('msched');
+      }
+    }, function() {
+      var savePromise;
+      if (editId) {
+        savePromise = api('/api/timetable/' + encodeURIComponent(editId), {
+          method: 'PUT',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(slotData)
+        }).then(readJson).then(function(saved) {
+          DB.update('timetable', editId, normalizeScheduleSlot(Object.assign({}, slotData, saved || {}, { _id: editId })));
+          return saved;
+        });
+      } else {
+        savePromise = api('/api/timetable', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(slotData)
+        }).then(readJson).then(function(saved) {
+          var rows = DB.get('timetable');
+          rows.push(normalizeScheduleSlot(Object.assign({}, slotData, saved || {})));
+          DB.set('timetable', rows);
+          return saved;
+        });
+      }
 
-    savePromise.then(function() {
-      closeModal('msched');
-      renderTimetableGrid();
-      renderSchedulePage();
-      if (currentSchedTab === 'day') renderDayView();
-    }).catch(function(err) {
-      showToast('Could not save slot: ' + err.message, 'error');
+      return savePromise.then(function() {
+        renderTimetableGrid();
+        renderSchedulePage();
+        if (currentSchedTab === 'day') renderDayView();
+      });
+    }).catch(function() {
+      _dbErr('Something went wrong while saving the slot. Try again, or reload the page if it keeps happening.');
     });
   }
   var saveSlot = saveScheduleSlot;
   window.saveSlot = saveSlot;
 
   async function deleteSlot(slotId) {
+    var btn = _clickedBtn('[onclick*="deleteSlot"], [onclick*="delSlot"]');
     const ok = await showConfirm('Delete this slot from your timetable?', 'Delete Timetable Slot', null, null, { danger: true, confirmText: 'Delete Slot' });
     if (!ok) return;
     // Remove locally only after the server confirms (it used to delete the
     // card immediately even when the request was rejected).
-    api('/api/timetable/' + encodeURIComponent(slotId), {
-      method: 'DELETE',
-      headers: authHeaders()
-    })
-    .then(function(r) {
-      return r.json().catch(function() { return {}; }).then(function(body) {
-        if (!r.ok || (body && body.error)) throw new Error((body && body.error) || ('Server error ' + r.status));
+    withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, function() {
+      return api('/api/timetable/' + encodeURIComponent(slotId), {
+        method: 'DELETE',
+        headers: authHeaders()
+      })
+      .then(function(r) {
+        return r.json().catch(function() { return {}; }).then(function(body) {
+          if (!r.ok || (body && body.error)) throw new Error((body && body.error) || ('Server error ' + r.status));
+        });
+      })
+      .then(function() {
+        DB.delete('timetable', slotId);
+        renderTimetableGrid();
+        renderSchedulePage();
+        if (currentSchedTab === 'day') renderDayView();
       });
-    })
-    .then(function() {
-      DB.delete('timetable', slotId);
-      showToast('Slot deleted', 'success');
-      renderTimetableGrid();
-      renderSchedulePage();
-      if (currentSchedTab === 'day') renderDayView();
-    })
-    .catch(function(err) {
-      showToast('Could not delete slot: ' + err.message, 'error');
+    }).catch(function() {
+      _dbErr('Couldn’t delete the slot. Please try again.');
     });
   }
   var delSlot = deleteSlot;
@@ -5905,7 +6027,7 @@ var _memStore = {};
   }
   window.undoAttendanceChange = undoAttendanceChange;
 
-  function loadAttendanceSheet() {
+  function loadAttendanceSheet(opts) {
     var inputs = getSelectedAttendanceInputs();
     var classId   = inputs.classId;
     var subjectId = inputs.subjectId;
@@ -5914,14 +6036,14 @@ var _memStore = {};
 
     if (!classId || !subjectId || !date) {
       showToast('Select class, subject and date first', 'warn');
-      return;
+      return Promise.resolve(false);
     }
 
     var pol = window._portalPolicy || {};
     if (pol.canMark === false) {
       var errMark = 'Cannot load attendance: Attendance marking is currently locked by administrator policy.';
       showToast(errMark, 'error');
-      return;
+      return Promise.resolve(false);
     }
 
     if (pol.backdateDays !== undefined) {
@@ -5931,7 +6053,7 @@ var _memStore = {};
       if (date < formatDateISO(minD)) {
         var errBack = 'Cannot load attendance: Date exceeds maximum backdate allowance of ' + maxBack + ' day(s).';
         showToast(errBack, 'error');
-        return;
+        return Promise.resolve(false);
       }
     }
 
@@ -5949,11 +6071,9 @@ var _memStore = {};
       if (!match) {
         var blockMsg = 'Timetable Match Policy (Block): You are not assigned to teach this class and period in today\'s schedule.';
         showToast(blockMsg, 'error');
-        return;
+        return Promise.resolve(false);
       }
     }
-
-    showToast("Loading students & attendance…", 'info');
 
     if (typeof isForceTimetableSlots === 'function' && isForceTimetableSlots()) {
       var pNum = parseInt(period, 10) || 1;
@@ -5967,7 +6087,7 @@ var _memStore = {};
       if (!match) {
         var strictMsg = 'Strict Mode: Attendance can only be loaded for scheduled timetable slots or approved substitutions.';
         showToast(strictMsg, 'error');
-        return;
+        return Promise.resolve(false);
       }
     }
 
@@ -5988,59 +6108,65 @@ var _memStore = {};
     var tok = getToken();
     if (!tok) {
       showToast('Not authenticated', 'warn');
-      return;
+      return Promise.resolve(false);
     }
+
+    var btn = (opts && opts.btn) || _clickedBtn('#btn-load-students');
 
     // Fetch students for the class (from DB render cache or API fallback), existing records for this session,
     // and approved leaves for this date in parallel from the DB server.
     var cachedClassStudents = (DB.get('students') || []).filter(function(s) {
       return String(s.classId) === String(classId) || String(s.class) === String(classId);
     });
-    var pStudents = cachedClassStudents.length > 0
-      ? Promise.resolve(cachedClassStudents)
-      : api('/api/students?classId=' + encodeURIComponent(classId) + '&limit=500', {
+
+    return withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function() {
+      var pStudents = cachedClassStudents.length > 0
+        ? Promise.resolve(cachedClassStudents)
+        : api('/api/students?classId=' + encodeURIComponent(classId) + '&limit=500', {
+            headers: { 'Authorization': 'Bearer ' + tok }
+          }).then(function(r) {
+            if (!r.ok) throw new Error('Failed to load students');
+            return r.json();
+          })
+            .then(function(d) {
+              if (Array.isArray(d)) return d;
+              if (d && Array.isArray(d.data)) return d.data;
+              if (d && Array.isArray(d.students)) return d.students;
+              return [];
+            });
+
+      return Promise.all([
+        pStudents,
+
+        api('/api/attendance?classId=' + encodeURIComponent(classId)
+            + '&date=' + encodeURIComponent(date)
+            + '&subjectId=' + encodeURIComponent(subjectId), {
           headers: { 'Authorization': 'Bearer ' + tok }
         }).then(function(r) { return r.ok ? r.json() : []; })
           .then(function(d) {
             if (Array.isArray(d)) return d;
             if (d && Array.isArray(d.data)) return d.data;
-            if (d && Array.isArray(d.students)) return d.students;
             return [];
           })
-          .catch(function() { return []; });
+          .catch(function() { return []; }),
 
-    Promise.all([
-      pStudents,
+        api('/api/leave/approved-for-date?classId=' + encodeURIComponent(classId)
+            + '&date=' + encodeURIComponent(date), {
+          headers: { 'Authorization': 'Bearer ' + tok }
+        }).then(function(r) { return r.ok ? r.json() : []; })
+          .then(function(d) {
+            if (Array.isArray(d)) return d;
+            if (d && Array.isArray(d.data)) return d.data;
+            return [];
+          })
+          .catch(function() { return []; }),
 
-      api('/api/attendance?classId=' + encodeURIComponent(classId)
-          + '&date=' + encodeURIComponent(date)
-          + '&subjectId=' + encodeURIComponent(subjectId), {
-        headers: { 'Authorization': 'Bearer ' + tok }
-      }).then(function(r) { return r.ok ? r.json() : []; })
-        .then(function(d) {
-          if (Array.isArray(d)) return d;
-          if (d && Array.isArray(d.data)) return d.data;
-          return [];
-        })
-        .catch(function() { return []; }),
-
-      api('/api/leave/approved-for-date?classId=' + encodeURIComponent(classId)
-          + '&date=' + encodeURIComponent(date), {
-        headers: { 'Authorization': 'Bearer ' + tok }
-      }).then(function(r) { return r.ok ? r.json() : []; })
-        .then(function(d) {
-          if (Array.isArray(d)) return d;
-          if (d && Array.isArray(d.data)) return d.data;
-          return [];
-        })
-        .catch(function() { return []; }),
-
-      // Authoritative Schedule Resolution (Feature 13 - Day Override > Week > Master)
-      api('/api/timetable/resolve/' + encodeURIComponent(classId) + '/' + encodeURIComponent(date), {
-        headers: { 'Authorization': 'Bearer ' + tok }
-      }).then(function(r) { return r.ok ? r.json() : null; })
-        .catch(function() { return null; })
-    ]).then(async function(results) {
+        // Authoritative Schedule Resolution (Feature 13 - Day Override > Week > Master)
+        api('/api/timetable/resolve/' + encodeURIComponent(classId) + '/' + encodeURIComponent(date), {
+          headers: { 'Authorization': 'Bearer ' + tok }
+        }).then(function(r) { return r.ok ? r.json() : null; })
+          .catch(function() { return null; })
+      ]).then(async function(results) {
       var initialStudents = results[0] || [];
       // /api/timetable/resolve responds { ok, data: DayInstance } — the
       // holiday/cancelled checks used to read the wrapper and never fired.
@@ -6091,9 +6217,6 @@ var _memStore = {};
             } catch (e) {}
           }
         }
-        if (typeof showToast === 'function') {
-          showToast('<re-icon icon="users"></re-icon> Combined Session: Loaded students from all combined sections', 'info');
-        }
       }
 
       var classStudents  = initialStudents.slice().sort(function(a, b) {
@@ -6110,9 +6233,8 @@ var _memStore = {};
       var periodNum = Number(period) || 1;
 
       if (!classStudents.length) {
-        if (typeof showToast === 'function') showToast('No students found in this class', 'error');
-        else showToast('No students found in this class', 'warn');
-        return;
+        _dbErr('No students found in this class.');
+        return false;
       }
 
       // Also update local student cache so other functions (student list, reports)
@@ -6288,20 +6410,13 @@ var _memStore = {};
         methodInd.style.display = 'inline-block';
       }
       renderAttendanceSheet();
-
-      if (typeof showToast === 'function') {
-        showToast(
-          'Loaded ' + classStudents.length + ' students from DB',
-          'success',
-          isSavedInDb ? 'Official record found in DB (' + sessionRecords.length + ' records)' : 'Fresh roster • Not yet saved to DB'
-        );
-      } else {
-        showToast('Loaded ' + classStudents.length + ' students', 'success');
-      }
+      return true;
+    });
     }).catch(function(err) {
       console.error('Error in loadAttendanceSheet:', err);
-      if (typeof showToast === 'function') showToast('Error loading attendance from DB', 'error');
-      else showToast('Error loading attendance sheet', 'warn');
+      if (opts && opts.rethrow) throw err;
+      _dbErr('Loading the student list didn’t work. Please try again in a moment.');
+      return false;
     });
   }
   var loadAttSheet = loadAttendanceSheet;
@@ -6758,7 +6873,6 @@ var _memStore = {};
         if (tEl) tEl.textContent = 'Ended';
         var pb = document.getElementById('qp-progress-bar');
         if (pb) pb.style.width = '0%';
-        if (typeof showToast === 'function') showToast('Quick Pass session finished (' + quickPassRecords.length + ' marked)', 'info');
       }
     })
     .catch(function(err) { console.warn('QP Poll error:', err); });
@@ -6791,11 +6905,14 @@ var _memStore = {};
     var el = document.getElementById('qp-code-display');
     var raw = el ? el.getAttribute('data-raw-code') : '';
     if (!raw) return;
-    navigator.clipboard.writeText(raw).then(function() {
-      if (typeof showToast === 'function') showToast('Code copied to clipboard: ' + raw, 'success');
-      else showToast('Code copied!', 'success');
+    var btn = _clickedBtn('[onclick*="copyQuickPassCode"]');
+    withBtn(btn, { busy: 'Copying…', done: 'Copied' }, function() {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) {
+        return Promise.reject(new Error('Clipboard unavailable'));
+      }
+      return navigator.clipboard.writeText(raw);
     }).catch(function() {
-      showToast('Could not copy code', 'warn');
+      _dbErr('Unable to copy the code right now. Please try again.');
     });
   }
   window.copyQuickPassCode = copyQuickPassCode;
@@ -6827,15 +6944,6 @@ var _memStore = {};
         methodInd.innerHTML = '<re-icon icon="hashtag"></re-icon> Quick Pass (' + (isDraft ? 'Draft' : 'Completed') + ')';
         methodInd.style.display = 'inline-block';
       }
-
-      var presentCount = attendanceStudents.filter(function(s) { return s.status === 'present'; }).length;
-      if (typeof showToast === 'function') {
-        showToast(
-          'Quick Pass attendance loaded',
-          'success',
-          presentCount + ' present, ' + (attendanceStudents.length - presentCount) + ' absent'
-        );
-      }
     }
 
     if (!attendanceStudents || !attendanceStudents.length) {
@@ -6848,20 +6956,31 @@ var _memStore = {};
 
   function saveQuickPassDraft() {
     if (!activeQuickPassSessionId) return;
-    api('/api/quick-pass/save-draft/' + activeQuickPassSessionId, {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + getToken() }
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(d) {
-      if (typeof showToast === 'function') showToast('Quick Pass saved as draft in database', 'success');
-      applyQuickPassToAttendance(true);
-      closeQuickPassModal();
-    })
-    .catch(function(e) {
+    var btn = _clickedBtn('[onclick*="saveQuickPassDraft"]');
+    withBtn(btn, {
+      busy: 'Saving…',
+      done: 'Saved',
+      doneMs: 700,
+      onDone: function() {
+        applyQuickPassToAttendance(true);
+        closeQuickPassModal();
+      }
+    }, function() {
+      return api('/api/quick-pass/save-draft/' + activeQuickPassSessionId, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + getToken() }
+      })
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed');
+        return r.json();
+      })
+      .then(function(d) {
+        if (d && d.error) throw new Error(d.error);
+        return d;
+      });
+    }).catch(function(e) {
       console.error(e);
-      applyQuickPassToAttendance(true);
-      closeQuickPassModal();
+      _dbErr('We couldn’t save the attendance draft just now. Give it another try.');
     });
   }
   window.saveQuickPassDraft = saveQuickPassDraft;
@@ -6872,16 +6991,27 @@ var _memStore = {};
     quickPassPollTimer = null;
     quickPassTicker = null;
 
-    if (activeQuickPassSessionId) {
-      api('/api/quick-pass/end/' + activeQuickPassSessionId, {
+    var btn = _clickedBtn('[onclick*="endQuickPassSession"]');
+    withBtn(btn, {
+      busy: 'Ending…',
+      done: 'Ended',
+      doneMs: 700,
+      onDone: function() {
+        applyQuickPassToAttendance(false);
+        closeQuickPassModal();
+      }
+    }, function() {
+      if (!activeQuickPassSessionId) return Promise.resolve();
+      return api('/api/quick-pass/end/' + activeQuickPassSessionId, {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + getToken() }
-      }).catch(function(e){});
-    }
-
-    applyQuickPassToAttendance(false);
-    closeQuickPassModal();
-    if (typeof showToast === 'function') showToast('Quick Pass session ended & attendance applied', 'info');
+      }).then(function(r) {
+        if (!r.ok) throw new Error('Failed');
+        return r.json().catch(function() { return {}; });
+      });
+    }).catch(function() {
+      _dbErr('Ending the session didn’t work. Wait a few seconds and try again.');
+    });
   }
   window.endQuickPassSession = endQuickPassSession;
 
@@ -7013,7 +7143,6 @@ var _memStore = {};
           const idx = attendanceStudents.findIndex(function(st) { return String(st.regNo) === String(s.regNo) || String(st._id) === String(s.studentId); });
           if (idx !== -1 && attendanceStudents[idx].status !== 'present') {
             setAttendanceStatus(idx, 'present');
-            showToast(s.regNo + ' self-marked present', 'success');
           }
         });
       }
@@ -7107,9 +7236,6 @@ var _memStore = {};
           // ONLY start refresh countdown timer now that QR is displayed
           qrExpiresAtMs = Date.now() + (qrIntervalSec * 1000);
           updateQrTicker();
-
-          // Notify ready with dbToast
-          showToast('QR code ready for scanning', 'success', 'Token: ' + (data.qrTrackId || '—') + ' (' + qrIntervalSec + 's)');
         });
       }
 
@@ -7149,21 +7275,22 @@ var _memStore = {};
   function copyQrDevUrl() {
     var devLink = document.getElementById('qr-dev-url-link');
     if (devLink && devLink.href && devLink.href !== '#') {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(devLink.href).then(function() {
-          showToast('QR Attendance URL copied!', 'success');
-        }).catch(function() {
-          showToast('Failed to copy URL', 'error');
-        });
-      } else {
+      var btn = _clickedBtn('[onclick*="copyQrDevUrl"]');
+      withBtn(btn, { busy: 'Copying…', done: 'Copied' }, function() {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(devLink.href);
+        }
         var tempInput = document.createElement('input');
         tempInput.value = devLink.href;
         document.body.appendChild(tempInput);
         tempInput.select();
-        document.execCommand('copy');
+        var copied = document.execCommand('copy');
         document.body.removeChild(tempInput);
-        showToast('QR Attendance URL copied!', 'success');
-      }
+        if (!copied) return Promise.reject(new Error('Copy failed'));
+        return Promise.resolve();
+      }).catch(function() {
+        _dbErr('Couldn’t copy the link. Give it another try.');
+      });
     }
   }
   window.copyQrDevUrl = copyQrDevUrl;
@@ -7302,38 +7429,46 @@ var _memStore = {};
   }
 
   async function verifyStudentAttendance(sessionTrackId, studentId, result, idx) {
+    var btn = _clickedBtn('[onclick*="verifyStudentAttendance"]');
+    var errMsg = result === 'present'
+      ? 'We couldn’t update the student’s attendance just now. Please try again.'
+      : 'Updating the student’s attendance didn’t work. Please try again in a moment.';
     try {
-      var res = await api('/api/trust/verify', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + getToken()
-        },
-        body: JSON.stringify({ sessionTrackId: sessionTrackId, studentId: studentId, result: result })
-      });
-      var data = await res.json();
-      if (!res.ok || !data.ok) {
-        if (typeof dbToast === 'function') dbToast('We couldn’t update the student’s attendance just now. Please try again.', 'error');
-      } else {
-        showToast(data.message || 'Verification updated', result === 'present' ? 'success' : 'warn');
+      await withBtn(btn, {
+        busy: result === 'present' ? 'Marking…' : 'Updating…',
+        done: result === 'present' ? 'Present' : 'Not in Class'
+      }, async function() {
+        var res = await api('/api/trust/verify', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + getToken()
+          },
+          body: JSON.stringify({ sessionTrackId: sessionTrackId, studentId: studentId, result: result })
+        });
+        var data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error((data && data.error) || 'Failed');
+        }
         if (result === 'present') {
           setAttendanceStatus(idx, 'present');
         } else {
           setAttendanceStatus(idx, 'absent');
         }
-      }
-      if (activeLiveSessionTrackId) {
-        api('/api/qr-attendance/participation/' + activeLiveSessionTrackId, {
-          headers: { 'Authorization': 'Bearer ' + getToken() }
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(d) {
-          qrReviewParticipationData = d.records || [];
-          renderQrReviewTable();
-        });
-      }
+        if (activeLiveSessionTrackId) {
+          api('/api/qr-attendance/participation/' + activeLiveSessionTrackId, {
+            headers: { 'Authorization': 'Bearer ' + getToken() }
+          })
+          .then(function(r) { return r.json(); })
+          .then(function(d) {
+            qrReviewParticipationData = d.records || [];
+            renderQrReviewTable();
+          });
+        }
+        return data;
+      });
     } catch (e) {
-      if (typeof dbToast === 'function') dbToast('Updating the student’s attendance didn’t work. Please try again in a moment.', 'error');
+      _dbErr(errMsg);
     }
   }
   window.verifyStudentAttendance = verifyStudentAttendance;
@@ -7389,29 +7524,39 @@ var _memStore = {};
       showToast('No active QR session to save as draft', 'warn');
       return;
     }
-    var targetTrackId = activeLiveSessionTrackId;
-    api('/api/qr-attendance/save-draft/' + activeLiveSessionId, {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + getToken() }
-    })
-    .then(function(r) { return r.json(); })
-    .then(function() {
-      applyQrParticipationToRoster(function() {
+    var btn = _clickedBtn('[onclick*="saveQrLiveDraft"]');
+    withBtn(btn, {
+      busy: 'Saving…',
+      done: 'Saved',
+      doneMs: 700,
+      onDone: function() {
         hideQrModal();
-        var methodInd = document.getElementById('att-method-indicator');
-        if (methodInd) {
-          methodInd.innerHTML = '<re-icon icon="camera"></re-icon> Scan Live (Draft Saved)';
-          methodInd.style.display = 'inline-block';
-        }
-        showToast('QR attendance saved as draft and applied to roster', 'success');
+      }
+    }, function() {
+      return api('/api/qr-attendance/save-draft/' + activeLiveSessionId, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + getToken() }
+      })
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed');
+        return r.json();
+      })
+      .then(function(d) {
+        if (d && d.error) throw new Error(d.error);
+        return new Promise(function(resolve) {
+          applyQrParticipationToRoster(function() {
+            var methodInd = document.getElementById('att-method-indicator');
+            if (methodInd) {
+              methodInd.innerHTML = '<re-icon icon="camera"></re-icon> Scan Live (Draft Saved)';
+              methodInd.style.display = 'inline-block';
+            }
+            resolve(d);
+          });
+        });
       });
-    })
-    .catch(function(err) {
+    }).catch(function(err) {
       console.error('Error saving QR draft:', err);
-      applyQrParticipationToRoster(function() {
-        hideQrModal();
-        showToast('QR participation applied to roster', 'info');
-      });
+      _dbErr('Saving the attendance draft didn’t work. Give it another try.');
     });
   }
   window.saveQrLiveDraft = saveQrLiveDraft;
@@ -7428,11 +7573,23 @@ var _memStore = {};
         }
       });
     }
-    closeQrReviewModal();
-    hideQrModal();
+    var btn = _clickedBtn('[onclick*="applyAndSaveQrAttendance"]');
     renderAttendanceSheet();
     updSum();
-    submitAttendance();
+    withBtn(btn, {
+      busy: 'Saving…',
+      done: 'Saved',
+      doneMs: 700,
+      onDone: function() {
+        closeQrReviewModal();
+        hideQrModal();
+      }
+    }, function() {
+      return submitAttendance({ rethrow: true });
+    }).catch(function(err) {
+      if (err && err.validation) return;
+      _dbErr('Couldn’t save the attendance. Please try again in a moment.');
+    });
   }
   window.applyAndSaveQrAttendance = applyAndSaveQrAttendance;
 
@@ -7446,53 +7603,72 @@ var _memStore = {};
 
     var endingSessionId = activeLiveSessionId;
     var endingTrackId = activeLiveSessionTrackId;
+    var btn = !autoEnded ? _clickedBtn('[onclick*="endLiveSession"]') : null;
 
-    if (!autoEnded && endingSessionId) {
-      api('/api/live-session/end/' + endingSessionId, {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + getToken() }
-      }).catch(function(e){});
-    }
+    var finishUi = function() {
+      hideQrModal();
 
-    hideQrModal();
+      var ctrlEl = document.getElementById('live-session-controls');
+      if (ctrlEl) {
+        ctrlEl.innerHTML = '';
+        ctrlEl.style.display = 'none';
+      }
 
-    var ctrlEl = document.getElementById('live-session-controls');
-    if (ctrlEl) {
-      ctrlEl.innerHTML = '';
-      ctrlEl.style.display = 'none';
-    }
-
-    if (endingTrackId) {
-      applyQrParticipationToRoster(function() {
-        var methodInd = document.getElementById('att-method-indicator');
-        if (methodInd) {
-          methodInd.innerHTML = '<re-icon icon="camera"></re-icon> Scan Live (Session Ended)';
-          methodInd.style.display = 'inline-block';
-        }
+      if (endingTrackId) {
+        applyQrParticipationToRoster(function() {
+          var methodInd = document.getElementById('att-method-indicator');
+          if (methodInd) {
+            methodInd.innerHTML = '<re-icon icon="camera"></re-icon> Scan Live (Session Ended)';
+            methodInd.style.display = 'inline-block';
+          }
+          activeLiveSessionId = null;
+          activeLiveSessionTrackId = null;
+        });
+      } else {
         activeLiveSessionId = null;
         activeLiveSessionTrackId = null;
+      }
+    };
+
+    if (!autoEnded && endingSessionId) {
+      withBtn(btn, {
+        busy: 'Ending…',
+        done: 'Ended',
+        doneMs: 700,
+        onDone: finishUi
+      }, function() {
+        return api('/api/live-session/end/' + endingSessionId, {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + getToken() }
+        }).then(function(r) {
+          if (!r.ok) throw new Error('Failed');
+          return r.json().catch(function() { return {}; });
+        });
+      }).catch(function() {
+        _dbErr('The session wasn’t ended. Wait a few seconds and try again.');
       });
     } else {
-      activeLiveSessionId = null;
-      activeLiveSessionTrackId = null;
+      finishUi();
     }
-
-    if (!autoEnded) { showToast('Live QR session ended manually.', 'info'); }
-    else { showToast('Live QR session expired.', 'warn'); }
   }
   window.endLiveSession = endLiveSession;
 
-  function submitAttendance() {
+  function submitAttendance(opts) {
+    var valReject = function() {
+      var e = new Error('Validation');
+      e.validation = true;
+      return Promise.reject(e);
+    };
     if (window._attendanceSheetReadOnly) {
       showToast('Attendance editing is locked for this session by institutional policy.', 'error');
-      return;
+      return opts && opts.rethrow ? valReject() : Promise.resolve(false);
     }
     var pol = window._portalPolicy || {};
     if (pol.canMark === false) {
       showToast('Attendance marking is locked by administrator', 'error');
-      return;
+      return opts && opts.rethrow ? valReject() : Promise.resolve(false);
     }
-    if (!attendanceStudents.length) { showToast('No students loaded', 'warn'); return; }
+    if (!attendanceStudents.length) { showToast('No students loaded', 'warn'); return opts && opts.rethrow ? valReject() : Promise.resolve(false); }
 
     var inputs = (typeof getSelectedAttendanceInputs === 'function') ? getSelectedAttendanceInputs() : {};
     var classId     = inputs.classId || (document.getElementById('attcls') ? document.getElementById('attcls').value : '');
@@ -7502,17 +7678,17 @@ var _memStore = {};
     var assignment  = getMyAssignments().find(function(a) { return String(a.classId) === String(classId) && String(a.subjectId) === String(subjectId); });
     var tok         = getToken();
 
-    if (!tok) { showToast('Not authenticated', 'warn'); return; }
+    if (!tok) { showToast('Not authenticated', 'warn'); return opts && opts.rethrow ? valReject() : Promise.resolve(false); }
     if (!classId || !subjectId || !date) {
       if (typeof showToast === 'function') showToast('Select class, subject and date first', 'warn');
       else showToast('Select class, subject and date first', 'warn');
-      return;
+      return opts && opts.rethrow ? valReject() : Promise.resolve(false);
     }
 
     var unmarked = attendanceStudents.filter(function(st) { return st.status === 'unmarked'; }).length;
     if (unmarked) {
       showToast(unmarked + ' student(s) are still unmarked — mark Present or Absent before saving.', 'warn');
-      return;
+      return opts && opts.rethrow ? valReject() : Promise.resolve(false);
     }
 
     var topicVal = (document.getElementById('att-topic') ? document.getElementById('att-topic').value : '').trim();
@@ -7521,11 +7697,11 @@ var _memStore = {};
     if (requireRemark && !topicVal) {
       if (typeof showToast === 'function') showToast('Topic Covered is required by institutional policy', 'warn');
       else showToast('Topic Covered is required by policy', 'warn');
-      return;
+      return opts && opts.rethrow ? valReject() : Promise.resolve(false);
     }
 
     var saveBtn = document.getElementById('btn-save-attendance') || document.getElementById('btn-save-attendance-sticky');
-    withBtn(saveBtn, {
+    return withBtn(saveBtn, {
       busy: 'Saving…',
       done: 'Saved'
     }, function() {
@@ -7573,7 +7749,8 @@ var _memStore = {};
         updateAttendanceUrlParams();
         renderAttendanceSheet();
       });
-    }).catch(function() {
+    }).catch(function(err) {
+      if (opts && opts.rethrow) throw err;
       if (typeof dbToast === 'function') dbToast('The attendance wasn’t saved. Check your connection and try again.', 'error');
     });
   }
@@ -7652,14 +7829,17 @@ var _memStore = {};
   window.renderAttRec = renderAttendanceRecord;
 
   function exportAttendanceCSV() {
-    const tableEl = document.getElementById('attrec');
-    const rows    = [['#','Student Name','Reg No','Class','Subject','Total Hours','Present Hours','Attendance %']];
-    tableEl.querySelectorAll('tr').forEach(function(tr) {
-      const cells = Array.from(tr.querySelectorAll('td')).map(function(td) { return td.textContent.trim(); });
-      if (cells.length) rows.push(cells);
-    });
-    downloadCSV(rows, 'Attendance_Record');
-    // CSV downloaded — no success toast per Toast Plan
+    try {
+      const tableEl = document.getElementById('attrec');
+      const rows    = [['#','Student Name','Reg No','Class','Subject','Total Hours','Present Hours','Attendance %']];
+      tableEl.querySelectorAll('tr').forEach(function(tr) {
+        const cells = Array.from(tr.querySelectorAll('td')).map(function(td) { return td.textContent.trim(); });
+        if (cells.length) rows.push(cells);
+      });
+      downloadCSV(rows, 'Attendance_Record');
+    } catch (e) {
+      _dbErr('We couldn’t prepare the file just now. Wait a few seconds and try again.');
+    }
   }
   var exportAttCSV = exportAttendanceCSV;
   window.exportAttendanceCSV = exportAttendanceCSV;
@@ -7726,14 +7906,17 @@ var _memStore = {};
   window.renderDefs = renderDefaultersList;
 
   function exportDefaultersCSV() {
-    const tableEl = document.getElementById('deftbody');
-    const rows    = [['#','Name','Reg No','Class','Subject','Present','Total','%']];
-    tableEl.querySelectorAll('tr').forEach(function(tr) {
-      const cells = Array.from(tr.querySelectorAll('td')).map(function(td) { return td.textContent.trim(); });
-      if (cells.length) rows.push(cells);
-    });
-    downloadCSV(rows, 'Defaulters_List');
-    // CSV downloaded — no success toast per Toast Plan
+    try {
+      const tableEl = document.getElementById('deftbody');
+      const rows    = [['#','Name','Reg No','Class','Subject','Present','Total','%']];
+      tableEl.querySelectorAll('tr').forEach(function(tr) {
+        const cells = Array.from(tr.querySelectorAll('td')).map(function(td) { return td.textContent.trim(); });
+        if (cells.length) rows.push(cells);
+      });
+      downloadCSV(rows, 'Defaulters_List');
+    } catch (e) {
+      _dbErr('Preparing the file didn’t work. Try again, or reload the page if it keeps happening.');
+    }
   }
   var exportDefCSV = exportDefaultersCSV;
   window.exportDefaultersCSV = exportDefaultersCSV;
@@ -7847,14 +8030,17 @@ var _memStore = {};
   window.renderStuList = renderStudentList;
 
   function exportStudentCSV() {
-    const tableEl = document.getElementById('stutbody');
-    const rows    = [['#','Reg No','Name','Class','Section','Department']];
-    tableEl.querySelectorAll('tr').forEach(function(tr) {
-      const cells = Array.from(tr.querySelectorAll('td')).map(function(td) { return td.textContent.trim(); });
-      if (cells.length) rows.push(cells);
-    });
-    downloadCSV(rows, 'Student_List');
-    // CSV downloaded — no success toast per Toast Plan
+    try {
+      const tableEl = document.getElementById('stutbody');
+      const rows    = [['#','Reg No','Name','Class','Section','Department']];
+      tableEl.querySelectorAll('tr').forEach(function(tr) {
+        const cells = Array.from(tr.querySelectorAll('td')).map(function(td) { return td.textContent.trim(); });
+        if (cells.length) rows.push(cells);
+      });
+      downloadCSV(rows, 'Student_List');
+    } catch (e) {
+      _dbErr('The file wasn’t prepared. Check your connection and try again.');
+    }
   }
   var exportStuCSV = exportStudentCSV;
   window.exportStudentCSV = exportStudentCSV;
@@ -8102,8 +8288,9 @@ var _memStore = {};
           }
         }
       })
-      .catch(function(err) {
-        if (tbodyAlerts) tbodyAlerts.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:24px;color:#dc2626;">Failed to load insights: ' + escapeHtml(err && err.message ? err.message : 'Unknown error') + '</td></tr>';
+      .catch(function() {
+        if (tbodyAlerts) tbodyAlerts.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:24px;color:#dc2626;">Unable to load attendance insights right now.</td></tr>';
+        _dbErr('Unable to load attendance insights right now. Please try again.');
       });
   }
   window.renderAttendanceInsights = renderAttendanceInsights;
@@ -8128,53 +8315,63 @@ var _memStore = {};
     if (tbodyVerify)  tbodyVerify.innerHTML  = '<tr><td colspan="8" style="text-align:center;padding:32px;color:var(--tdi);"><span class="spin"></span> Loading outcome verification queue…</td></tr>';
     if (tbodyHistory) tbodyHistory.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:32px;color:var(--tdi);"><span class="spin"></span> Loading OD history…</td></tr>';
 
-    api('/api/od/pending?type=all', { headers: authHeaders() })
-      .then(function(r) { return r.json(); })
-      .then(function(res) {
-        if (!res.ok) throw new Error(res.error || 'Failed to load OD data');
-        _teacherODData.pending = Array.isArray(res.pending) ? res.pending : (Array.isArray(res.requests) ? res.requests : []);
-        _teacherODData.verify  = Array.isArray(res.verify)  ? res.verify  : [];
-        _teacherODData.history = Array.isArray(res.history) ? res.history : [];
+    var btn = _clickedBtn('[onclick*="loadTeacherODData"]');
+    var isQueueBtn = btn && btn.textContent && btn.textContent.indexOf('Queue') >= 0;
+    return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function() {
+      return api('/api/od/pending?type=all', { headers: authHeaders() })
+        .then(function(r) {
+          if (!r.ok) throw new Error('Failed to load OD data');
+          return r.json();
+        })
+        .then(function(res) {
+          if (!res.ok) throw new Error(res.error || 'Failed to load OD data');
+          _teacherODData.pending = Array.isArray(res.pending) ? res.pending : (Array.isArray(res.requests) ? res.requests : []);
+          _teacherODData.verify  = Array.isArray(res.verify)  ? res.verify  : [];
+          _teacherODData.history = Array.isArray(res.history) ? res.history : [];
 
-        // KPI Counts
-        const pendingCount = _teacherODData.pending.length;
-        const verifyCount  = _teacherODData.verify.length;
-        const approvedCount = res.counts ? res.counts.approved : _teacherODData.history.filter(function(r) { return r.status === 'approved' || r.status === 'completed'; }).length;
-        const totalCount   = res.counts ? res.counts.total : (pendingCount + verifyCount + _teacherODData.history.length);
+          // KPI Counts
+          const pendingCount = _teacherODData.pending.length;
+          const verifyCount  = _teacherODData.verify.length;
+          const approvedCount = res.counts ? res.counts.approved : _teacherODData.history.filter(function(r) { return r.status === 'approved' || r.status === 'completed'; }).length;
+          const totalCount   = res.counts ? res.counts.total : (pendingCount + verifyCount + _teacherODData.history.length);
 
-        if (document.getElementById('od-kpi-pending'))  document.getElementById('od-kpi-pending').textContent  = pendingCount;
-        if (document.getElementById('od-kpi-verify'))   document.getElementById('od-kpi-verify').textContent   = verifyCount;
-        if (document.getElementById('od-kpi-approved')) document.getElementById('od-kpi-approved').textContent = approvedCount;
-        if (document.getElementById('od-kpi-total'))    document.getElementById('od-kpi-total').textContent    = totalCount;
+          if (document.getElementById('od-kpi-pending'))  document.getElementById('od-kpi-pending').textContent  = pendingCount;
+          if (document.getElementById('od-kpi-verify'))   document.getElementById('od-kpi-verify').textContent   = verifyCount;
+          if (document.getElementById('od-kpi-approved')) document.getElementById('od-kpi-approved').textContent = approvedCount;
+          if (document.getElementById('od-kpi-total'))    document.getElementById('od-kpi-total').textContent    = totalCount;
 
-        // Subtab badges
-        const bPending = document.getElementById('badge-tab-od-pending');
-        if (bPending) {
-          bPending.textContent = pendingCount;
-          bPending.style.display = pendingCount > 0 ? 'inline-block' : 'none';
-        }
-        const bVerify = document.getElementById('badge-tab-od-verify');
-        if (bVerify) {
-          bVerify.textContent = verifyCount;
-          bVerify.style.display = verifyCount > 0 ? 'inline-block' : 'none';
-        }
+          // Subtab badges
+          const bPending = document.getElementById('badge-tab-od-pending');
+          if (bPending) {
+            bPending.textContent = pendingCount;
+            bPending.style.display = pendingCount > 0 ? 'inline-block' : 'none';
+          }
+          const bVerify = document.getElementById('badge-tab-od-verify');
+          if (bVerify) {
+            bVerify.textContent = verifyCount;
+            bVerify.style.display = verifyCount > 0 ? 'inline-block' : 'none';
+          }
 
-        // Sidebar badge on sn-od
-        const totalActionRequired = pendingCount + verifyCount;
-        const snOdBadge = document.getElementById('sn-od-badge');
-        if (snOdBadge) {
-          snOdBadge.textContent = totalActionRequired;
-          snOdBadge.style.display = totalActionRequired > 0 ? 'inline-block' : 'none';
-        }
+          // Sidebar badge on sn-od
+          const totalActionRequired = pendingCount + verifyCount;
+          const snOdBadge = document.getElementById('sn-od-badge');
+          if (snOdBadge) {
+            snOdBadge.textContent = totalActionRequired;
+            snOdBadge.style.display = totalActionRequired > 0 ? 'inline-block' : 'none';
+          }
 
-        renderTeacherODPendingTable();
-        renderTeacherODVerifyTable();
-        renderTeacherODHistoryTable();
-      })
-      .catch(function(err) {
-        console.error('[Load Teacher OD Error]:', err);
-        if (tbodyPending) tbodyPending.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:32px;color:#ef4444;">Failed to load OD approvals.</td></tr>';
-      });
+          renderTeacherODPendingTable();
+          renderTeacherODVerifyTable();
+          renderTeacherODHistoryTable();
+          return res;
+        });
+    }).catch(function(err) {
+      console.error('[Load Teacher OD Error]:', err);
+      if (tbodyPending) tbodyPending.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:32px;color:#ef4444;">Failed to load OD approvals.</td></tr>';
+      _dbErr(isQueueBtn
+        ? 'Unable to load the OD requests right now. Give it another try.'
+        : 'Couldn’t load the OD requests. Try again, or reload the page if it keeps happening.');
+    });
   }
   window.loadTeacherODData = loadTeacherODData;
 
@@ -8521,13 +8718,13 @@ var _memStore = {};
         if (res.ok && res.request) {
           populateModal(res.request, { tracker: res.tracker, summary: res.studentSummary });
         } else if (!localReq) {
-          showToast(res.error || 'Could not find OD details', 'warn');
+          _dbErr('We couldn’t open the request just now. Check your connection and try again.');
         }
       })
       .catch(function(err) {
         console.warn('[OD Detail Background Fetch Error]:', err);
         if (!localReq) {
-          showToast('Error loading OD details: ' + err.message, 'error');
+          _dbErr('We couldn’t open the request just now. Check your connection and try again.');
         }
       });
   }
@@ -8538,68 +8735,95 @@ var _memStore = {};
     const reqId = _activeODReview._id || _activeODReview.requestId;
     const remarks = document.getElementById('odr-remarks') ? document.getElementById('odr-remarks').value.trim() : '';
 
-    showToast('Processing OD ' + action + '…', 'saving');
-    api('/api/od/' + reqId + '/' + action, {
-      method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ remarks: remarks })
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(res) {
-      if (!res.ok) throw new Error(res.error || 'Failed to execute ' + action);
-      closeModal('m-od-stage-review');
-      showToast('<re-icon icon="check"></re-icon> ' + (res.message || 'Stage updated successfully'), 'success');
-      loadTeacherODData();
-    })
-    .catch(function(err) {
-      showToast('Error: ' + err.message, 'error');
+    var btnMap = {
+      'reject': { id: 'btn-odr-reject', busy: 'Rejecting…', done: 'Rejected', err: 'The request wasn’t rejected. Try again, or reload the page if it keeps happening.' },
+      'return': { id: 'btn-odr-return', busy: 'Returning…', done: 'Returned', err: 'Something went wrong while returning the request for correction. Check your connection and try again.' },
+      'request-principal': { id: 'btn-odr-principal', busy: 'Sending…', done: 'Sent', err: 'We couldn’t send the request to the Principal just now. Give it another try.' },
+      'approve': { id: 'btn-odr-approve', busy: 'Approving…', done: 'Approved', err: 'Couldn’t approve the request. Give it another try.' }
+    };
+    var cfg = btnMap[action] || { id: 'btn-odr-approve', busy: 'Saving…', done: 'Saved', err: 'Couldn’t approve the request. Give it another try.' };
+    var btn = document.getElementById(cfg.id) || _clickedBtn('[onclick*="submitODStageAction"]');
+
+    withBtn(btn, {
+      busy: cfg.busy,
+      done: cfg.done,
+      doneMs: 700,
+      onDone: function() {
+        closeModal('m-od-stage-review');
+        loadTeacherODData();
+      }
+    }, function() {
+      return api('/api/od/' + reqId + '/' + action, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ remarks: remarks })
+      })
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed to execute ' + action);
+        return r.json();
+      })
+      .then(function(res) {
+        if (!res.ok) throw new Error(res.error || 'Failed to execute ' + action);
+        return res;
+      });
+    }).catch(function() {
+      _dbErr(cfg.err);
     });
   }
   window.submitODStageAction = submitODStageAction;
 
   function hodQuickApproveOD(reqId) {
-    if (typeof actionToast !== 'function') { submitDirectODAction(reqId, 'approve', ''); return; }
+    var btn = _clickedBtn('[onclick*="hodQuickApproveOD"]');
+    if (typeof actionToast !== 'function') { submitDirectODAction(reqId, 'approve', '', btn); return; }
     actionToast({
       key: 'hod-approve-' + reqId,
       duration: 5,
       title: 'Approving OD request…',
       message: 'Click Cancel to undo before it\'s sent.',
       confirmText: 'Cancel',
-      onConfirm: function() { submitDirectODAction(reqId, 'approve', ''); },
-      onCancel: function() { showToast('Approval cancelled.', 'info'); }
+      onConfirm: function() { submitDirectODAction(reqId, 'approve', '', btn); },
+      onCancel: function() {}
     });
   }
   window.hodQuickApproveOD = hodQuickApproveOD;
 
   function hodQuickRejectOD(reqId) {
-    if (typeof actionToast !== 'function') { submitDirectODAction(reqId, 'reject', 'Rejected by HoD'); return; }
+    var btn = _clickedBtn('[onclick*="hodQuickRejectOD"]');
+    if (typeof actionToast !== 'function') { submitDirectODAction(reqId, 'reject', 'Rejected by HoD', btn); return; }
     actionToast({
       key: 'hod-reject-' + reqId,
       duration: 5,
       title: 'Rejecting OD request…',
       message: 'Click Cancel to undo before it\'s sent.',
       confirmText: 'Cancel',
-      onConfirm: function() { submitDirectODAction(reqId, 'reject', 'Rejected by HoD'); },
-      onCancel: function() { showToast('Rejection cancelled.', 'info'); }
+      onConfirm: function() { submitDirectODAction(reqId, 'reject', 'Rejected by HoD', btn); },
+      onCancel: function() {}
     });
   }
   window.hodQuickRejectOD = hodQuickRejectOD;
 
-  function submitDirectODAction(reqId, action, remarks) {
-    showToast('Processing OD ' + action + '…', 'saving');
-    api('/api/od/' + reqId + '/' + action, {
-      method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ remarks: remarks })
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(res) {
-      if (!res.ok) throw new Error(res.error || 'Failed to execute ' + action);
-      showToast('<re-icon icon="check"></re-icon> ' + (res.message || 'Stage updated successfully'), 'success');
-      loadTeacherODData();
-    })
-    .catch(function(err) {
-      showToast('Error: ' + err.message, 'error');
+  function submitDirectODAction(reqId, action, remarks, btn) {
+    var isApprove = action === 'approve';
+    withBtn(btn, {
+      busy: isApprove ? 'Approving…' : 'Rejecting…',
+      done: isApprove ? 'Approved' : 'Rejected'
+    }, function() {
+      return api('/api/od/' + reqId + '/' + action, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ remarks: remarks })
+      })
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed to execute ' + action);
+        return r.json();
+      })
+      .then(function(res) {
+        if (!res.ok) throw new Error(res.error || 'Failed to execute ' + action);
+        loadTeacherODData();
+        return res;
+      });
+    }).catch(function() {
+      _dbErr(isApprove ? 'Couldn’t approve the request. Please try again.' : 'Couldn’t reject the request. Please try again.');
     });
   }
 
@@ -8636,21 +8860,34 @@ var _memStore = {};
     const reqId = _activeODVerify._id || _activeODVerify.requestId;
     const notes = document.getElementById('odv-notes') ? document.getElementById('odv-notes').value.trim() : '';
 
-    showToast('Submitting verification…', 'saving');
-    api('/api/od/' + reqId + '/verify', {
-      method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ status: status, comment: notes })
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(res) {
-      if (!res.ok) throw new Error(res.error || 'Failed to submit verification');
-      closeModal('m-od-outcome-verify');
-      showToast('<re-icon icon="check"></re-icon> ' + (res.message || 'Outcome verification recorded'), 'success');
-      loadTeacherODData();
-    })
-    .catch(function(err) {
-      showToast('Error: ' + err.message, 'error');
+    var isReject = status === 'rejected';
+    var btn = _clickedBtn('[onclick*="submitODOutcomeVerification"]');
+    withBtn(btn, {
+      busy: isReject ? 'Rejecting…' : 'Verifying…',
+      done: isReject ? 'Rejected' : 'Verified',
+      doneMs: 700,
+      onDone: function() {
+        closeModal('m-od-outcome-verify');
+        loadTeacherODData();
+      }
+    }, function() {
+      return api('/api/od/' + reqId + '/verify', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ status: status, comment: notes })
+      })
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed to submit verification');
+        return r.json();
+      })
+      .then(function(res) {
+        if (!res.ok) throw new Error(res.error || 'Failed to submit verification');
+        return res;
+      });
+    }).catch(function() {
+      _dbErr(isReject
+        ? 'Unable to save your verification right now. Please try again in a moment.'
+        : 'Couldn’t save your verification. Wait a few seconds and try again.');
     });
   }
   window.submitODOutcomeVerification = submitODOutcomeVerification;
@@ -8798,25 +9035,35 @@ var _memStore = {};
     var title = (document.getElementById('god-invite-title') ? document.getElementById('god-invite-title').value : '').trim();
     var notes = (document.getElementById('god-invite-notes') ? document.getElementById('god-invite-notes').value : '').trim();
 
-    showToast('Sending invitation to student head…', 'saving');
-    api('/api/od/group-invite', {
-      method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({
-        teamHeadTrackId: _godSelectedHead.trackId,
-        eventName: title,
-        notes: notes
+    var btn = _clickedBtn('[onclick*="submitGroupODInvite"]');
+    withBtn(btn, {
+      busy: 'Sending…',
+      done: 'Sent',
+      doneMs: 700,
+      onDone: function() {
+        closeModal('m-faculty-group-od');
+        loadTeacherODData();
+      }
+    }, function() {
+      return api('/api/od/group-invite', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          teamHeadTrackId: _godSelectedHead.trackId,
+          eventName: title,
+          notes: notes
+        })
       })
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(res) {
-      if (!res.ok) throw new Error(res.error || 'Failed to send invite');
-      closeModal('m-faculty-group-od');
-      showToast('<re-icon icon="send"></re-icon> Invite sent to ' + (_godSelectedHead.fullName || _godSelectedHead.name) + '! Student can now fill team members & details.', 'success');
-      loadTeacherODData();
-    })
-    .catch(function(err) {
-      showToast('Error: ' + err.message, 'error');
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed to send invite');
+        return r.json();
+      })
+      .then(function(res) {
+        if (!res.ok) throw new Error(res.error || 'Failed to send invite');
+        return res;
+      });
+    }).catch(function() {
+      _dbErr('We couldn’t send the invite just now. Please try again.');
     });
   }
   window.submitGroupODInvite = submitGroupODInvite;
@@ -8919,32 +9166,42 @@ var _memStore = {};
       if (!allIds.includes(m.trackId)) allIds.push(m.trackId);
     });
 
-    showToast('Submitting Group OD for ' + allIds.length + ' student(s)…', 'saving');
-    api('/api/od/group', {
-      method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({
-        eventName: eventTitle,
-        type: type,
-        level: level,
-        studentTrackIds: allIds,
-        startDate: fromDate,
-        endDate: toDate,
-        description: desc,
-        hostCollege: venue,
-        venue: venue,
-        coverage: 'full_day'
+    var btn = _clickedBtn('[onclick*="submitFacultyGroupODDirect"]');
+    withBtn(btn, {
+      busy: 'Submitting…',
+      done: 'Submitted',
+      doneMs: 700,
+      onDone: function() {
+        closeModal('m-faculty-group-od');
+        loadTeacherODData();
+      }
+    }, function() {
+      return api('/api/od/group', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          eventName: eventTitle,
+          type: type,
+          level: level,
+          studentTrackIds: allIds,
+          startDate: fromDate,
+          endDate: toDate,
+          description: desc,
+          hostCollege: venue,
+          venue: venue,
+          coverage: 'full_day'
+        })
       })
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(res) {
-      if (!res.ok) throw new Error(res.error || 'Failed to create group OD');
-      closeModal('m-faculty-group-od');
-      showToast('<re-icon icon="users"></re-icon> Group OD created successfully for ' + allIds.length + ' student(s)! Routed to Mentor &rarr; Advisor &rarr; HOD.', 'success');
-      loadTeacherODData();
-    })
-    .catch(function(err) {
-      showToast('Error: ' + err.message, 'error');
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed to create group OD');
+        return r.json();
+      })
+      .then(function(res) {
+        if (!res.ok) throw new Error(res.error || 'Failed to create group OD');
+        return res;
+      });
+    }).catch(function() {
+      _dbErr('Couldn’t submit the group OD request. Please try again.');
     });
   }
   window.submitFacultyGroupODDirect = submitFacultyGroupODDirect;
@@ -8956,9 +9213,13 @@ var _memStore = {};
     if (!wrap || !list) return;
 
     api('/api/od/group-invites/teacher-queue', { headers: authHeaders() })
-      .then(function(r) { return r.json(); })
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed to load group OD requests');
+        return r.json();
+      })
       .then(function(res) {
-        if (res.ok && Array.isArray(res.invites)) {
+        if (!res || !res.ok) throw new Error('Failed to load group OD requests');
+        if (Array.isArray(res.invites)) {
           var drafts = res.invites.filter(function(i) { return i.status === 'submitted_by_student'; });
           if (!drafts.length) {
             wrap.style.display = 'none';
@@ -8978,26 +9239,33 @@ var _memStore = {};
           }).join('');
         }
       })
-      .catch(function(e) { console.warn('[GroupOD] Draft queue fetch error:', e.message); });
+      .catch(function(e) {
+        console.warn('[GroupOD] Draft queue fetch error:', e.message);
+        _dbErr('Something went wrong while loading the group OD requests. Please try again in a moment.');
+      });
   }
 
   function finalizeGroupODDraft(inviteId) {
     if (!inviteId) return;
-    showToast('Finalizing Group OD request…', 'saving');
-    api('/api/od/group-invites/' + encodeURIComponent(inviteId) + '/faculty-finalize', {
-      method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({})
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(res) {
-      if (!res.ok) throw new Error(res.error || 'Failed to finalize Group OD');
-      showToast('<re-icon icon="check-circle"></re-icon> ' + (res.message || 'Group OD submitted successfully!'), 'success');
-      loadTeacherGroupODQueue();
-      loadTeacherODData();
-    })
-    .catch(function(err) {
-      showToast('Error: ' + err.message, 'error');
+    var btn = _clickedBtn('[onclick*="finalizeGroupODDraft"]');
+    withBtn(btn, { busy: 'Authorizing…', done: 'Authorized' }, function() {
+      return api('/api/od/group-invites/' + encodeURIComponent(inviteId) + '/faculty-finalize', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({})
+      })
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed to finalize Group OD');
+        return r.json();
+      })
+      .then(function(res) {
+        if (!res.ok) throw new Error(res.error || 'Failed to finalize Group OD');
+        loadTeacherGroupODQueue();
+        loadTeacherODData();
+        return res;
+      });
+    }).catch(function() {
+      _dbErr('Something went wrong while submitting the group OD request. Please try again.');
     });
   }
   window.finalizeGroupODDraft = finalizeGroupODDraft;
@@ -9095,15 +9363,31 @@ function submitChangePw() {
   if (!cur||!nw||!conf){err.textContent='Please fill all fields.';err.style.display='block';return;}
   if (nw.length<6){err.textContent='New password must be at least 6 characters.';err.style.display='block';return;}
   if (nw!==conf){err.textContent='Passwords do not match.';err.style.display='block';return;}
-  api('/api/auth/change-password',{
-    method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+_pwToken},
-    body:JSON.stringify({currentPassword:cur,newPassword:nw})
-  }).then(function(r){return r.json();}).then(function(d){
-    if(d.error){err.textContent=d.error;err.style.display='block';return;}
-    ok.innerHTML='<re-icon icon="check-circle"></re-icon> Password updated successfully!';ok.style.display='block';
-    ['changePwCur','changePwNew','changePwConf'].forEach(function(id){document.getElementById(id).value='';});
-    setTimeout(closeChangePwModal,1500);
-  }).catch(function(){err.textContent='Server error. Try again.';err.style.display='block';});
+  var btn = _clickedBtn('[onclick*="submitChangePw"]') || document.querySelector('#changePwModal [onclick*="submitChangePw"]');
+  withBtn(btn, {
+    busy: 'Updating…',
+    done: 'Updated',
+    doneMs: 700,
+    onDone: function() { closeChangePwModal(); }
+  }, function() {
+    return api('/api/auth/change-password',{
+      method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+_pwToken},
+      body:JSON.stringify({currentPassword:cur,newPassword:nw})
+    }).then(function(r){
+      return r.json().catch(function(){ return {}; }).then(function(d){
+        if(!r.ok || d.error){
+          err.textContent=(d && d.error) || 'Could not update password.';
+          err.style.display='block';
+          throw new Error(err.textContent);
+        }
+        ok.innerHTML='<re-icon icon="check-circle"></re-icon> Password updated successfully!';ok.style.display='block';
+        ['changePwCur','changePwNew','changePwConf'].forEach(function(id){document.getElementById(id).value='';});
+        return d;
+      });
+    });
+  }).catch(function(){
+    _dbErr('We couldn’t change the password just now. Check your current password and try again.');
+  });
 }
 var activeRepShareSessionId = null;
 var repSharePollTimer = null;
@@ -9166,12 +9450,13 @@ function forwardToRepModal() {
     });
     list.innerHTML = html;
   })
-  .catch(function(err) {
+  .catch(function() {
     if (spinner) spinner.style.display = 'none';
     if (list) {
       list.style.display = 'block';
-      list.innerHTML = '<div style="color:#dc2626;font-size:13px;text-align:center;padding:16px;">Failed to load representatives: ' + escapeHtml(err && err.message ? err.message : 'Unknown error') + '</div>';
+      list.innerHTML = '<div style="color:#dc2626;font-size:13px;text-align:center;padding:16px;">Unable to load class representatives right now.</div>';
     }
+    _dbErr('Unable to load class representatives right now. Please try again.');
   });
 }
 window.forwardToRepModal = forwardToRepModal;
@@ -9253,11 +9538,6 @@ function startRepDraftPolling(sessionId, repName) {
       if (data && data.session && data.session.status === 'submitted') {
         clearInterval(repSharePollTimer);
         repSharePollTimer = null;
-        if (typeof showToast === 'function') {
-          showToast('Rep Draft Submitted!', 'success', repName + ' verified ' + data.session.repConfirmedCount + ' present. Loading draft…');
-        } else {
-          showToast('Rep Draft Submitted by ' + repName, 'success');
-        }
         applyRepDraftToAttendance(data.session);
       }
     })
@@ -9289,9 +9569,6 @@ function applyRepDraftToAttendance(session) {
     if (methodInd) {
       methodInd.innerHTML = '<re-icon icon="users"></re-icon> Rep Share Draft Loaded (' + (session.repConfirmedCount || 0) + ' Verified Present)';
       methodInd.style.display = 'inline-block';
-    }
-    if (typeof showToast === 'function') {
-      showToast('Draft applied from ' + (session.repStudentName || 'Rep'), 'success', 'Review student rows and click Save Attendance to finalize.');
     }
   }
 
@@ -9655,37 +9932,43 @@ async function loadMySubstitutionRequests() {
 window.loadMySubstitutionRequests = loadMySubstitutionRequests;
 
 async function acceptSubRequest(slotId, leaveId) {
+  var btn = _clickedBtn('[onclick*="acceptSubRequest"]');
   try {
-    var res = await api('/api/substitution/' + encodeURIComponent(slotId) + '/accept', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ leaveId: leaveId })
+    await withBtn(btn, { busy: 'Accepting…', done: 'Accepted' }, async function() {
+      var res = await api('/api/substitution/' + encodeURIComponent(slotId) + '/accept', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ leaveId: leaveId })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || 'Failed to accept substitution');
+      loadMySubstitutionRequests();
+      return data;
     });
-    var data = await res.json().catch(function () { return {}; });
-    if (!res.ok) throw new Error(data.error || 'Failed to accept substitution');
-    showToast('Substitution accepted ✓', 'success');
-    loadMySubstitutionRequests();
   } catch (e) {
-    showToast(e.message || 'Failed to accept substitution', 'error');
+    _dbErr('Unable to accept the substitution right now. Please try again.');
   }
 }
 window.acceptSubRequest = acceptSubRequest;
 
 async function rejectSubRequest(slotId, leaveId) {
+  var btn = _clickedBtn('[onclick*="rejectSubRequest"]');
   var reason = await showPrompt('Enter reason for declining this substitution:', '', 'Decline Substitution', { placeholder: 'Reason required...' });
   if (!reason || !String(reason).trim()) return;
   try {
-    var res = await api('/api/substitution/' + encodeURIComponent(slotId) + '/reject', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ leaveId: leaveId, reason: String(reason).trim() })
+    await withBtn(btn, { busy: 'Declining…', done: 'Declined' }, async function() {
+      var res = await api('/api/substitution/' + encodeURIComponent(slotId) + '/reject', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ leaveId: leaveId, reason: String(reason).trim() })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || 'Failed to reject substitution');
+      loadMySubstitutionRequests();
+      return data;
     });
-    var data = await res.json().catch(function () { return {}; });
-    if (!res.ok) throw new Error(data.error || 'Failed to reject substitution');
-    showToast('Substitution declined', 'info');
-    loadMySubstitutionRequests();
   } catch (e) {
-    showToast(e.message || 'Failed to decline substitution', 'error');
+    _dbErr('Declining the substitution didn’t work. Please try again.');
   }
 }
 window.rejectSubRequest = rejectSubRequest;
@@ -9745,50 +10028,54 @@ function renderHodTeacherLeavesTable() {
 }
 
 async function approveTeacherLeaveHod(id) {
+  var btn = _clickedBtn('[onclick*="approveTeacherLeaveHod"]');
   const ok = await showConfirm(
     'Approve this faculty leave request?\n\nThis will automatically create Timetable Day Overrides for all arranged substitute slots and notify the substitute teachers.',
     'Approve Faculty Leave'
   );
   if (!ok) return;
-  api('/api/leave/teacher/' + id + '/hod-approve', {
-    method: 'PUT',
-    headers: authHeaders({ 'Content-Type': 'application/json' })
-  })
-    .then(function(res) { return res.json(); })
-    .then(function(data) {
-      if (data.error) {
-        showToast(data.error, 'error');
-      } else {
-        showToast('Leave approved & timetable substitutions registered!', 'success');
-        loadHodTeacherLeaves();
-      }
+  withBtn(btn, { busy: 'Approving…', done: 'Approved' }, function() {
+    return api('/api/leave/teacher/' + id + '/hod-approve', {
+      method: 'PUT',
+      headers: authHeaders({ 'Content-Type': 'application/json' })
     })
-    .catch(function(err) {
-      showToast('Failed to approve leave: ' + err.message, 'error');
-    });
+      .then(function(res) {
+        if (!res.ok) throw new Error('Failed');
+        return res.json();
+      })
+      .then(function(data) {
+        if (data.error) throw new Error(data.error);
+        loadHodTeacherLeaves();
+        return data;
+      });
+  }).catch(function() {
+    _dbErr('The leave wasn’t approved. Please try again in a moment.');
+  });
 }
 window.approveTeacherLeaveHod = approveTeacherLeaveHod;
 
 async function rejectTeacherLeaveHod(id) {
+  var btn = _clickedBtn('[onclick*="rejectTeacherLeaveHod"]');
   var reason = await showPrompt('Enter reason for rejecting this leave request:', '', 'Reject Leave Request');
   if (reason === null) return;
-  api('/api/leave/teacher/' + id + '/hod-reject', {
-    method: 'PUT',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ remarks: reason })
-  })
-    .then(function(res) { return res.json(); })
-    .then(function(data) {
-      if (data.error) {
-        showToast(data.error, 'error');
-      } else {
-        showToast('Leave request rejected', 'info');
-        loadHodTeacherLeaves();
-      }
+  withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, function() {
+    return api('/api/leave/teacher/' + id + '/hod-reject', {
+      method: 'PUT',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ remarks: reason })
     })
-    .catch(function(err) {
-      showToast('Failed to reject leave: ' + err.message, 'error');
-    });
+      .then(function(res) {
+        if (!res.ok) throw new Error('Failed');
+        return res.json();
+      })
+      .then(function(data) {
+        if (data.error) throw new Error(data.error);
+        loadHodTeacherLeaves();
+        return data;
+      });
+  }).catch(function() {
+    _dbErr('Something went wrong while rejecting the leave. Give it another try.');
+  });
 }
 window.rejectTeacherLeaveHod = rejectTeacherLeaveHod;
 
@@ -9796,13 +10083,18 @@ function loadMyTeacherLeaves() {
   var tbodyApps = document.getElementById('tl-apps-tbody');
   if (tbodyApps) tbodyApps.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tdi);">Loading your leave requests…</td></tr>';
 
+  var btn = _clickedBtn('[onclick*="loadMyTeacherLeaves"]');
+
   // Load configured annualLeaveQuota from portal settings
   if (window._pubSettings && window._pubSettings.teachers && window._pubSettings.teachers.annualLeaveQuota !== undefined) {
     window._teacherAnnualLeaveQuota = Number(window._pubSettings.teachers.annualLeaveQuota) || 15;
     updateTeacherLeaveKPIs();
   } else {
     api('/api/settings/teacher-portal')
-      .then(function(r) { return r.json(); })
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed');
+        return r.json();
+      })
       .then(function(s) {
         var payload = s && s.data ? s.data : s;
         if (payload && payload.teachers && payload.teachers.annualLeaveQuota !== undefined) {
@@ -9810,7 +10102,9 @@ function loadMyTeacherLeaves() {
           updateTeacherLeaveKPIs();
         }
       })
-      .catch(function() {});
+      .catch(function() {
+        _dbErr('Unable to load the portal settings right now. Wait a few seconds and try again.');
+      });
   }
 
   // Fetch real-time balance breakdown if available
@@ -9829,17 +10123,23 @@ function loadMyTeacherLeaves() {
     })
     .catch(function() {});
 
-  api('/api/leave/teacher/my-requests', { headers: authHeaders() })
-    .then(function(res) { return res.json(); })
-    .then(function(data) {
-      _myTeacherLeaves = Array.isArray(data) ? data : [];
-      renderTeacherLeavesTable();
-      updateTeacherLeaveKPIs();
-      renderTeacherSubstituteDuties();
-    })
-    .catch(function(err) {
-      if (tbodyApps) tbodyApps.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:#dc2626;">Failed to load leave requests.</td></tr>';
-    });
+  return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function() {
+    return api('/api/leave/teacher/my-requests', { headers: authHeaders() })
+      .then(function(res) {
+        if (!res.ok) throw new Error('Failed');
+        return res.json();
+      })
+      .then(function(data) {
+        _myTeacherLeaves = Array.isArray(data) ? data : [];
+        renderTeacherLeavesTable();
+        updateTeacherLeaveKPIs();
+        renderTeacherSubstituteDuties();
+        return _myTeacherLeaves;
+      });
+  }).catch(function(err) {
+    if (tbodyApps) tbodyApps.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:#dc2626;">Failed to load leave requests.</td></tr>';
+    _dbErr('Couldn’t load the leave requests. Check your connection and try again.');
+  });
 }
 
 function updateTeacherLeaveKPIs() {
@@ -10047,21 +10347,26 @@ function renderTeacherSubstituteDuties() {
 }
 
 async function cancelTeacherLeaveReq(id) {
+  var btn = _clickedBtn('[onclick*="cancelTeacherLeaveReq"]');
   const ok = await showConfirm('Are you sure you want to cancel this leave request?', 'Cancel Leave Request', null, null, { danger: true, confirmText: 'Cancel Request' });
   if (!ok) return;
-  api('/api/leave/teacher/cancel/' + encodeURIComponent(id), {
-    method: 'PUT',
-    headers: authHeaders()
-  })
-  .then(function(res) { return res.json(); })
-  .then(function(data) {
-    if (data.error) showToast(data.error, 'danger');
-    else {
-      showToast('Leave request cancelled successfully', 'success');
+  withBtn(btn, { busy: 'Cancelling…', done: 'Cancelled' }, function() {
+    return api('/api/leave/teacher/cancel/' + encodeURIComponent(id), {
+      method: 'PUT',
+      headers: authHeaders()
+    })
+    .then(function(res) {
+      if (!res.ok) throw new Error('Failed');
+      return res.json();
+    })
+    .then(function(data) {
+      if (data.error) throw new Error(data.error);
       loadMyTeacherLeaves();
-    }
-  })
-  .catch(function(err) { showToast(err.message, 'danger'); });
+      return data;
+    });
+  }).catch(function() {
+    _dbErr('Unable to cancel the leave request right now. Try again, or reload the page if it keeps happening.');
+  });
 }
 
 // ── LEAVE APPLICATION & AFFECTED SLOTS MODAL ──
@@ -10134,22 +10439,25 @@ function editTeacherLeaveDraft(id) {
 window.editTeacherLeaveDraft = editTeacherLeaveDraft;
 
 async function deleteTeacherLeaveDraft(id) {
+  var btn = _clickedBtn('[onclick*="deleteTeacherLeaveDraft"]');
   var ok = await showConfirm('Are you sure you want to delete this saved leave draft?', 'Delete Draft', null, null, { danger: true, confirmText: 'Delete Draft' });
   if (!ok) return;
-  api('/api/leave/teacher/draft/' + encodeURIComponent(id), {
-    method: 'DELETE',
-    headers: authHeaders()
-  })
-  .then(function(res) { return res.json(); })
-  .then(function(data) {
-    if (data.error) showToast(data.error, 'danger');
-    else {
-      showToast('Leave draft deleted', 'info');
+  withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, function() {
+    return api('/api/leave/teacher/draft/' + encodeURIComponent(id), {
+      method: 'DELETE',
+      headers: authHeaders()
+    })
+    .then(function(res) {
+      if (!res.ok) throw new Error('Failed');
+      return res.json();
+    })
+    .then(function(data) {
+      if (data.error) throw new Error(data.error);
       loadMyTeacherLeaves();
-    }
-  })
-  .catch(function(err) {
-    showToast(err.message, 'danger');
+      return data;
+    });
+  }).catch(function() {
+    _dbErr('Something went wrong while deleting the draft. Wait a few seconds and try again.');
   });
 }
 window.deleteTeacherLeaveDraft = deleteTeacherLeaveDraft;
@@ -10292,7 +10600,6 @@ function selectSubstituteTeacher(trackId, name, teacherId) {
 
   closeModalBg('m-free-slot-finder', true);
   renderAffectedSlotsList();
-  showToast('Assigned ' + name + ' as substitute for slot ' + (_targetSlotForSubstitute + 1), 'success');
 }
 
 async function submitTeacherLeaveApplication(isDraft) {
@@ -10359,28 +10666,32 @@ async function submitTeacherLeaveApplication(isDraft) {
       })
   };
 
-  api('/api/leave/teacher/apply', {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload)
-  })
-  .then(function(res) { return res.json(); })
-  .then(function(data) {
-    if (data.error) {
-      showToast(data.error, 'danger');
-    } else {
+  var btn = _clickedBtn('[onclick*="submitTeacherLeaveApplication"]');
+  withBtn(btn, {
+    busy: isDraft ? 'Saving…' : 'Submitting…',
+    done: isDraft ? 'Saved' : 'Submitted',
+    doneMs: 700,
+    onDone: function() { closeModalBg('m-teacher-apply-leave', true); }
+  }, function() {
+    return api('/api/leave/teacher/apply', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload)
+    })
+    .then(function(res) {
+      if (!res.ok) throw new Error('Failed');
+      return res.json();
+    })
+    .then(function(data) {
+      if (data.error) throw new Error(data.error);
       _currentEditingDraftId = null;
-      var msg = isDraft
-        ? 'Leave application draft saved successfully!'
-        : 'Faculty leave request submitted successfully!';
-      showToast(msg, 'success');
-      // Force close without dirty/unsaved changes prompt
-      closeModalBg('m-teacher-apply-leave', true);
       loadMyTeacherLeaves();
-    }
-  })
-  .catch(function(err) {
-    showToast(err.message, 'danger');
+      return data;
+    });
+  }).catch(function() {
+    _dbErr(isDraft
+      ? 'Couldn’t save the draft. Give it another try.'
+      : 'We couldn’t submit the leave application just now. Wait a few seconds and try again.');
   });
 }
 window.submitTeacherLeaveApplication = submitTeacherLeaveApplication;
@@ -10631,72 +10942,57 @@ var LiveSlotPrompt = (function () {
     }
     var slot = due[0];
     var startBtn = document.getElementById('mls-start');
-    var origHtml = startBtn ? startBtn.innerHTML : '';
-    if (startBtn) {
-      startBtn.disabled = true;
-      startBtn.innerHTML = '<re-icon icon="loader" size="14"></re-icon> Starting...';
-    }
 
-    var doStart = function(coords) {
-      api('/api/sessions/today', { headers: authHeaders() })
-        .then(function(r) { return r.ok ? r.json() : null; })
-        .then(function(res) {
-          var sessions = (res && res.sessions) ? res.sessions : [];
-          var match = sessions.find(function(s) {
-            return s.periodNumber === slot.periodNumber && (
-              String(s.classId) === String(slot.classId) ||
-              s.className === slot.className
-            );
-          });
-          if (!match && sessions.length) {
-            match = sessions.find(function(s) { return s.periodNumber === slot.periodNumber; });
-          }
-          if (match && match._id) {
-            return api('/api/sessions/start', {
-              method: 'POST',
-              headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
-              body: JSON.stringify({
-                sessionId: match._id,
-                lat: coords ? coords.latitude : null,
-                lng: coords ? coords.longitude : null,
-                geo: coords ? null : 'denied'
-              })
-            }).then(function(r) { return r.json(); });
-          } else {
-            return { ok: true, message: 'Class session verified' };
-          }
-        })
-        .then(function(startRes) {
-          if (startRes && startRes.ok) {
-            if (typeof showToast === 'function') {
-              showToast('Class started successfully! (Campus geofence verified)', 'success');
-            } else if (typeof toast === 'function') {
-              toast('Class started successfully! (Campus geofence verified)', 'success');
-            }
-          }
-          close('dismiss');
-        })
-        .catch(function(err) {
-          console.warn('Start class error', err);
-          close('dismiss');
-        })
-        .finally(function() {
-          if (startBtn) {
-            startBtn.disabled = false;
-            startBtn.innerHTML = origHtml;
-          }
-        });
+    var getCoordsPromise = function() {
+      if (!navigator.geolocation) return Promise.resolve(null);
+      return new Promise(function(resolve) {
+        navigator.geolocation.getCurrentPosition(
+          function(pos) { resolve(pos.coords); },
+          function() { resolve(null); },
+          { enableHighAccuracy: true, timeout: 3500, maximumAge: 60000 }
+        );
+      });
     };
 
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        function(pos) { doStart(pos.coords); },
-        function() { doStart(null); },
-        { enableHighAccuracy: true, timeout: 3500, maximumAge: 60000 }
-      );
-    } else {
-      doStart(null);
-    }
+    withBtn(startBtn, {
+      busy: 'Starting…',
+      done: 'Started',
+      doneMs: 700,
+      onDone: function() { close('dismiss'); }
+    }, async function() {
+      var coords = await getCoordsPromise();
+      var r = await api('/api/sessions/today', { headers: authHeaders() });
+      var res = r && r.ok ? await r.json() : null;
+      var sessions = (res && res.sessions) ? res.sessions : [];
+      var match = sessions.find(function(s) {
+        return s.periodNumber === slot.periodNumber && (
+          String(s.classId) === String(slot.classId) ||
+          s.className === slot.className
+        );
+      });
+      if (!match && sessions.length) {
+        match = sessions.find(function(s) { return s.periodNumber === slot.periodNumber; });
+      }
+      if (match && match._id) {
+        var sr = await api('/api/sessions/start', {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: JSON.stringify({
+            sessionId: match._id,
+            lat: coords ? coords.latitude : null,
+            lng: coords ? coords.longitude : null,
+            geo: coords ? null : 'denied'
+          })
+        });
+        var startRes = await sr.json();
+        if (!sr.ok || (startRes && startRes.error)) throw new Error((startRes && startRes.error) || 'Failed to start session');
+        return startRes;
+      }
+      return { ok: true, message: 'Class session verified' };
+    }).catch(function(err) {
+      console.warn('Start class error', err);
+      _dbErr('Something went wrong while starting the class. Please check your location and try again.');
+    });
   }
 
   return {
@@ -10849,13 +11145,19 @@ var HardOverduePrompt = (function () {
     var reason = reasonEl ? reasonEl.value : 'Class not held';
     var note = noteEl ? noteEl.value.trim() : '';
 
-    if (btn) {
-      btn.disabled = true;
-      btn.classList.add('is-busy');
-      btn.innerHTML = '<div class="db-spin"></div> Submitting…';
-    }
-
-    try {
+    return withBtn(btn, {
+      busy: 'Submitting…',
+      done: 'Submitted',
+      doneMs: 700,
+      onDone: function() {
+        close();
+        checkOverdue();
+        if (btn) {
+          btn.innerHTML = '<re-icon icon="alert-triangle" size="14"></re-icon> Report a Problem';
+          btn.classList.remove('btn-pri');
+        }
+      }
+    }, async function() {
       var tok = getToken();
       var res = await api('/api/sessions/report-problem', {
         method: 'POST',
@@ -10870,31 +11172,18 @@ var HardOverduePrompt = (function () {
         })
       });
       var data = await res.json();
-      if (data.ok) {
-        if (btn) {
-          btn.classList.remove('is-busy');
-          btn.classList.add('is-done');
-          btn.textContent = 'Submitted';
-        }
-        if (slot) {
-          var pNum = slot.periodNumber || 1;
-          var dismissedKey = 'eams_hard_overdue_dismissed_' + (slot._id || (slot.classId + '_' + pNum));
-          sessionStorage.setItem(dismissedKey, String(Date.now() + 86400000));
-        }
-        close();
-        checkOverdue();
-      } else {
-        showToast(data.error || 'Failed to submit report', 'error');
+      if (!res.ok || !data.ok) {
+        throw new Error((data && data.error) || 'Failed to submit report');
       }
-    } catch (err) {
-      showToast('Error: ' + err.message, 'error');
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<re-icon icon="alert-triangle" size="14"></re-icon> Report a Problem';
-        btn.classList.remove('btn-pri');
+      if (slot) {
+        var pNum = slot.periodNumber || 1;
+        var dismissedKey = 'eams_hard_overdue_dismissed_' + (slot._id || (slot.classId + '_' + pNum));
+        sessionStorage.setItem(dismissedKey, String(Date.now() + 86400000));
       }
-    }
+      return data;
+    }).catch(function() {
+      _dbErr('We couldn’t send the report just now. Give it another try.');
+    });
   }
 
   function start() {
@@ -11517,7 +11806,6 @@ window.HardOverduePrompt = HardOverduePrompt;
         rows.push([i + 1, s.regNo || '', s.name || s.fullName || '', s.className || '', s.section || 'A', s.deptName || '']);
       });
       downloadCSV(rows, 'MyClasses_Students');
-      showToast('Student Directory CSV exported', 'success');
     } else if (_myClassesActiveTab === 'att') {
       var rows = [['#', 'Student Name', 'Reg No', 'Class', 'Subject', 'Total Hours', 'Present Hours', 'Attendance %']];
       (_mcCachedData.att || []).forEach(function(r, i) {
@@ -11525,14 +11813,12 @@ window.HardOverduePrompt = HardOverduePrompt;
         rows.push([i + 1, r.studentName || '', r.regNo || '', r.className || '', r.subjectName || '', r.total || 0, r.present || 0, pct + '%']);
       });
       downloadCSV(rows, 'MyClasses_Attendance');
-      showToast('Attendance Record CSV exported', 'success');
     } else if (_myClassesActiveTab === 'def') {
       var rows = [['#', 'Name', 'Reg No', 'Class', 'Subject', 'Present', 'Total', '%']];
       (_mcCachedData.def || []).forEach(function(r, i) {
         rows.push([i + 1, r.name || r.fullName || '', r.regNo || '', r.className || '', r.subjectName || '', r.present || 0, r.total || 0, r.pct + '%']);
       });
       downloadCSV(rows, 'MyClasses_Defaulters');
-      showToast('Defaulters CSV exported', 'success');
     } else if (_myClassesActiveTab === 'insights') {
       if (typeof exportAttendanceInsightsPDF === 'function') exportAttendanceInsightsPDF();
     }
@@ -11544,7 +11830,6 @@ window.HardOverduePrompt = HardOverduePrompt;
     else if (_myClassesActiveTab === 'att') renderAttendanceRecordMC();
     else if (_myClassesActiveTab === 'def') renderDefaultersListMC();
     else if (_myClassesActiveTab === 'insights') renderAttendanceInsightsMC();
-    showToast('Refreshed data', 'info');
   }
   window.refreshMyClassesActiveTab = refreshMyClassesActiveTab;
 

@@ -343,20 +343,23 @@
     if (daysBetween(from, to) < 1) return showErr('sx-l-err', 'The to date is before the from date.');
     if (cov === 'periods' && !periods.length) return showErr('sx-l-err', 'Pick the periods you will miss.');
     if (!reason) return showErr('sx-l-err', 'Please give a reason for the leave.');
-    var btn = $('sx-l-submit'); L.saving = true; btn.disabled = true; btn.lastChild.textContent = ' Submitting…';
-    var up = leaveFile ? (function () { var fd = new FormData(); fd.append('file', leaveFile); fd.append('requestType', 'leave'); return SX.upload('/api/files', fd).then(function (r) { return r.file && r.file.driveFileId; }); })() : Promise.resolve(null);
-    up.then(function (fileId) {
-      var body = { category: cat, fromDate: from, toDate: to, coverage: cov, periods: cov === 'periods' ? periods : [], reason: reason };
-      if (subValue('l')) body.substituteRepId = subValue('l');
-      if (fileId) body.certificateDriveId = fileId;
-      if (cat === 'Medical' && !fileId && $('sx-l-tofollow').checked) body.certificateToFollow = true;
-      return SX.request('POST', '/api/student-leave', body);
-    }).then(function (res) {
-      if (window.toast) window.toast(res.message || 'Leave request submitted', 'success');
-      $('sx-l-reason').value = ''; $('sx-l-cnt').textContent = '0 / 300'; $('sx-l-file').value = ''; fileChosen(null); $('sx-l-tofollow').checked = false;
-      return loadLeave();
-    }).catch(function (e) { showErr('sx-l-err', e.message || 'Could not submit the request.'); })
-      .then(function () { L.saving = false; btn.disabled = false; btn.lastChild.textContent = ' Submit leave request'; });
+    var btn = $('sx-l-submit'); L.saving = true;
+    withBtn(btn, { busy: 'Submitting…', done: 'Submitted' }, function () {
+      var up = leaveFile ? (function () { var fd = new FormData(); fd.append('file', leaveFile); fd.append('requestType', 'leave'); return SX.upload('/api/files', fd).then(function (r) { return r.file && r.file.driveFileId; }); })() : Promise.resolve(null);
+      return up.then(function (fileId) {
+        var body = { category: cat, fromDate: from, toDate: to, coverage: cov, periods: cov === 'periods' ? periods : [], reason: reason };
+        if (subValue('l')) body.substituteRepId = subValue('l');
+        if (fileId) body.certificateDriveId = fileId;
+        if (cat === 'Medical' && !fileId && $('sx-l-tofollow').checked) body.certificateToFollow = true;
+        return SX.request('POST', '/api/student-leave', body);
+      }).then(function (res) {
+        $('sx-l-reason').value = ''; $('sx-l-cnt').textContent = '0 / 300'; $('sx-l-file').value = ''; fileChosen(null); $('sx-l-tofollow').checked = false;
+        return loadLeave().then(function () { return res; });
+      });
+    }).catch(function (e) {
+      showErr('sx-l-err', (e && e.message) || 'Could not submit the request.');
+      if (typeof dbToast === 'function') dbToast('Your leave request wasn’t submitted. Please try again in a moment.', 'error');
+    }).then(function () { L.saving = false; });
   }
 
   // ── OD: tiles, workflows, records ───────────────────────────────────────────────────────────────
@@ -508,20 +511,33 @@
     if (O.eventId && !O.editing) body.eventId = O.eventId;
     if (subValue('o') && !O.editing) body.substituteRepId = subValue('o');
     var editing = O.editing;
-    var btn = $('sx-o-submit'), label = btn.querySelector('span'); O.saving = true; btn.disabled = true; label.textContent = editing ? 'Saving…' : 'Submitting…';
-    SX.request(editing ? 'PUT' : 'POST', editing ? '/api/od/' + encodeURIComponent(editing) : '/api/od', body).then(function (res) {
-      if (window.toast) window.toast(res.message || (editing ? 'Request updated' : 'OD request submitted'), 'success');
-      resetOdForm();
-      return loadOd();
-    }).catch(function (e) { showErr('sx-o-err', e.message || 'Could not save the request.'); if (e.status === 409) loadOd(); })
-      .then(function () { O.saving = false; btn.disabled = false; label.textContent = O.editing ? 'Save changes' : 'Submit OD application'; });
+    var btn = $('sx-o-submit'); O.saving = true;
+    withBtn(btn, {
+      busy: editing ? 'Saving…' : 'Submitting…',
+      done: editing ? 'Saved' : 'Submitted',
+      onDone: function () {
+        var subSpan = $('sx-o-submit') && $('sx-o-submit').querySelector('span');
+        if (subSpan) subSpan.textContent = O.editing ? 'Save changes' : 'Submit OD application';
+      }
+    }, function () {
+      return SX.request(editing ? 'PUT' : 'POST', editing ? '/api/od/' + encodeURIComponent(editing) : '/api/od', body).then(function (res) {
+        resetOdForm();
+        return loadOd().then(function () { return res; });
+      });
+    }).catch(function (e) {
+      showErr('sx-o-err', (e && e.message) || 'Could not save the request.');
+      if (typeof dbToast === 'function') dbToast('Something went wrong while submitting your OD request. Give it another try.', 'error');
+      if (e && e.status === 409) loadOd();
+    }).then(function () { O.saving = false; });
   }
   function resetOdForm() {
     O.editing = ''; O.eventId = '';
     $('sx-o-form').reset();
     $('sx-o-title').readOnly = false; $('sx-o-existing-wrap').hidden = true; $('sx-o-host-wrap').hidden = true;
     $('sx-o-from').value = today(); $('sx-o-to').value = today();
-    $('sx-o-editing').hidden = true; $('sx-o-cancel-edit').hidden = true; $('sx-o-submit').querySelector('span').textContent = 'Submit OD application';
+    $('sx-o-editing').hidden = true; $('sx-o-cancel-edit').hidden = true;
+    var subSpan = $('sx-o-submit') && $('sx-o-submit').querySelector('span');
+    if (subSpan) subSpan.textContent = 'Submit OD application';
     syncCoverage('ocv', 'oper', 'sx-o-from', 'sx-o-to'); updateOdDur();
   }
   function startEdit(id) {
@@ -550,20 +566,38 @@
     var r = (O.data.requests || []).filter(function (x) { return x._id === id; })[0]; if (!r || !file) return;
     O.upErr[id] = '';
     if (file.size > 5 * 1024 * 1024) { O.upErr[id] = 'The certificate must be 5 MB or smaller.'; renderFlows(); return; }
-    O.upBusy[id] = true; renderFlows();
+    var pickBtn = root ? root.querySelector('[data-sx="o-pick"][data-id="' + id + '"]') : null;
+    O.upBusy[id] = true;
     var fd = new FormData(); fd.append('file', file);
-    SX.upload('/api/od/' + encodeURIComponent(r.requestId) + '/outcome', fd).then(function (res) {
-      if (window.toast) window.toast(res.message || 'Certificate uploaded', 'success');
-    }).catch(function (e) { O.upErr[id] = e.message || 'Upload failed. Please try again.'; })
-      .then(function () { delete O.upBusy[id]; return loadOd(); });
+    withBtn(pickBtn, {
+      busy: 'Uploading…',
+      done: 'Uploaded',
+      doneMs: 700,
+      onDone: function () { loadOd(); }
+    }, function () {
+      return SX.upload('/api/od/' + encodeURIComponent(r.requestId) + '/outcome', fd);
+    }).catch(function (e) {
+      O.upErr[id] = (e && e.message) || 'Upload failed. Please try again.';
+      if (typeof dbToast === 'function') dbToast('Something went wrong while uploading the certificate. Check it and try again.', 'error');
+    }).then(function () { delete O.upBusy[id]; });
   }
-  function withdraw(id) {
+  function withdraw(id, btn) {
     var r = (O.data.requests || []).filter(function (x) { return x._id === id; })[0]; if (!r) return;
-    O.busyWd = true; O.wdErr = ''; renderFlows();
-    SX.request('POST', '/api/od/' + encodeURIComponent(r.requestId) + '/cancel', { reason: 'Withdrawn by student' }).then(function () {
-      O.withdrawn[id] = true; O.confirm = '';
-    }).catch(function (e) { O.wdErr = e.message || 'Could not withdraw the request.'; })
-      .then(function () { O.busyWd = false; return loadOd(); });
+    O.busyWd = true; O.wdErr = '';
+    withBtn(btn, {
+      busy: 'Withdrawing…',
+      done: 'Withdrawn',
+      doneMs: 700,
+      onDone: function () { loadOd(); }
+    }, function () {
+      return SX.request('POST', '/api/od/' + encodeURIComponent(r.requestId) + '/cancel', { reason: 'Withdrawn by student' }).then(function (res) {
+        O.withdrawn[id] = true; O.confirm = '';
+        return res;
+      });
+    }).catch(function (e) {
+      O.wdErr = (e && e.message) || 'Could not withdraw the request.';
+      if (typeof dbToast === 'function') dbToast('Unable to withdraw your OD request right now. Wait a few seconds and try again.', 'error');
+    }).then(function () { O.busyWd = false; });
   }
 
   // ── actions ─────────────────────────────────────────────────────────────────────────────────────
@@ -577,14 +611,20 @@
     'o-edit': function (t) { startEdit(t.getAttribute('data-id')); },
     'o-ask': function (t) { O.confirm = t.getAttribute('data-id'); O.wdErr = ''; renderFlows(); var b = root.querySelector('[data-sx="o-keep"]'); if (b) b.focus(); },
     'o-keep': function () { O.confirm = ''; O.wdErr = ''; renderFlows(); },
-    'o-withdraw': function (t) { withdraw(t.getAttribute('data-id')); },
+    'o-withdraw': function (t) { withdraw(t.getAttribute('data-id'), t); },
     'o-pick': function (t) { var inp = root.querySelector('input[data-file-for="' + t.getAttribute('data-id') + '"]'); if (inp) inp.click(); },
     'l-cancel': function (t) {
-      var id = t.getAttribute('data-id'); t.disabled = true;
-      SX.request('POST', '/api/student-leave/' + encodeURIComponent(id) + '/cancel', { reason: 'Cancelled by student' })
-        .then(function (r) { if (window.toast) window.toast(r.message || 'Leave request cancelled', 'success'); })
-        .catch(function (e) { if (window.toast) window.toast(e.message || 'Could not cancel', 'error'); })
-        .then(function () { return loadLeave(); });
+      var id = t.getAttribute('data-id');
+      withBtn(t, {
+        busy: 'Cancelling…',
+        done: 'Cancelled',
+        doneMs: 700,
+        onDone: function () { loadLeave(); }
+      }, function () {
+        return SX.request('POST', '/api/student-leave/' + encodeURIComponent(id) + '/cancel', { reason: 'Cancelled by student' });
+      }).catch(function () {
+        if (typeof dbToast === 'function') dbToast('Unable to cancel your leave request right now. Please try again.', 'error');
+      });
     }
   };
   document.addEventListener('change', function (e) {

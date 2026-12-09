@@ -842,7 +842,7 @@ async function setWindowRunFinished(windowIdOrTrackId, finishedAt = new Date()) 
   const doc = await M.MaintenanceWindow.findOneAndUpdate(
     filter,
     { $set: { runFinishedAt: finishedAt } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   clearActiveWindowCache();
 
@@ -1033,7 +1033,7 @@ async function endWindowEarly({ windowId, endedBy, reason = 'Ended early by admi
         }
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   clearActiveWindowCache();
 
@@ -1109,7 +1109,7 @@ async function updateWindowStatus(windowIdOrTrackId, status, extra = {}) {
   const doc = await M.MaintenanceWindow.findOneAndUpdate(
     filter,
     { $set: { status, ...extra } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   clearActiveWindowCache();
 

@@ -1252,6 +1252,28 @@
     }
 
     this.menuEl.style.display = 'block';
+    if (modalEl) {
+      var menuW = Math.min(Math.max(rect.width, self.hasSearch ? 340 : 220), 440, window.innerWidth - 24);
+      this.menuEl.style.position = 'fixed';
+      this.menuEl.style.zIndex = '10050';
+      this.menuEl.style.width = menuW + 'px';
+      this.menuEl.style.minWidth = menuW + 'px';
+      this.menuEl.style.maxWidth = 'min(92vw, 440px)';
+      if (shouldDropUp) {
+        this.menuEl.style.top = 'auto';
+        this.menuEl.style.bottom = (window.innerHeight - rect.top + 5) + 'px';
+      } else {
+        this.menuEl.style.top = (rect.bottom + 5) + 'px';
+        this.menuEl.style.bottom = 'auto';
+      }
+      if (shouldDropRight) {
+        this.menuEl.style.left = 'auto';
+        this.menuEl.style.right = Math.max(12, window.innerWidth - rect.right) + 'px';
+      } else {
+        this.menuEl.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - menuW - 12)) + 'px';
+        this.menuEl.style.right = 'auto';
+      }
+    }
 
     // Reset search query and focus search box, or scroll to selected item
     if (this.hasSearch && this.searchInput) {
@@ -1279,6 +1301,15 @@
     }
     if (this.menuEl) {
       this.menuEl.style.display = 'none';
+      this.menuEl.style.position = '';
+      this.menuEl.style.zIndex = '';
+      this.menuEl.style.width = '';
+      this.menuEl.style.minWidth = '';
+      this.menuEl.style.maxWidth = '';
+      this.menuEl.style.top = '';
+      this.menuEl.style.bottom = '';
+      this.menuEl.style.left = '';
+      this.menuEl.style.right = '';
     }
 
     var parentCard = this.wrapper ? this.wrapper.closest('.card, .panel, .asel, .att-selector-zone, .sa-table-wrap, .ca-table-wrap, .subj-modal-body, .modal-box, .modal-box-md') : null;

@@ -1,3 +1,32 @@
+## 🔹 `v3.4` — 09 December 2026 *(AutoGen Engine & Portal Polish)*
+
+This update upgrades Timetable AutoGen with primary classrooms, strict department staff locks, a multi-tier clash resolver, a redesigned Rule Book, 5-minute search, and `TR-TTAG` track IDs, redesigns Timetable Dashboard (`Desk`/`Brief`/`Floor`) and Faculty Workload with a unified Slot Hover Inspector, makes Room Allocations read-only, adds Workspace *Clear All* and pre-HOD *Subjects Manager* edits, completes button/toast standardization, and hardens MongoDB/Mongoose stability following `v3.3`.
+
+### **Timetable AutoGen Engine & Studio**
+- **Primary Classrooms & Department Staff Locks**: Added 1-to-1 primary classroom setup (`POST /api/autogen/primary-rooms`) with room-isolation locks in `solver.js` and restricted teacher selection strictly to the subject's department.
+- **Batch Solver & Preflight Warnings**: Fixed Year/Semester normalization (`"II Year"` to `"II"`) in `snapshot.js`, hoisted batch-wide teacher load tracking, exempted isolated 3-period labs under `maxInRow: 2`, implemented cross-class `combinedGroups`, and added upfront classroom capacity checks in `certify.js`.
+- **5-Minute Search, `TIM-10` Rule & Short Names**: Scaled `runner.js` up to 5-minute (`200` restart) runs with top-32 candidate retention and live unplaced telemetry, added rule `TIM-10` (`slotsMax`-bounded fill), and displayed subject `shortName`/`shortForm` inside generated slot cards.
+- **Read-Only Matrix, *Best* Option & Track IDs**: Added 9-period `Day / Time` option matrices with automatic *Best* badges, horizontal class selector bar, sequential `?runId=TR-TTAG-XXXX` and `TR-AGOP-XXXXX` URLs across page refreshes, and `Mode 2` Saturday 6-day support.
+- **Multi-Tier Clash Resolver & Direct Workspace Save**: Added `POST /api/autogen/runs/:runId/resolve-clashes` (`move`, `swap`, free `room`, and same-dept `restaff`) with *Test run to fix clashes* preview/apply, blocked same-day/adjacent Theory `single` + `double` clashes in `clashResolver.js` and `solver.js`, and added `confirmStale` saving directly into the run's selected workspace draft alongside scrollable unplaced error recovery.
+- **AutoGen Rule Book Workbench Redesign**: Redesigned the *Rule book* into a wider two-column workbench with horizontal category filter pills, scroll preservation, a forest-green inspector header, *Prev / Next* navigation, and inline optional-rule switches.
+
+### **Timetable Dashboard, Workload, Rooms & Workspaces**
+- **Timetable Dashboard Redesign (`Desk`, `Brief`, `Floor`)**: Rebuilt the Dashboard tabs with live coral `now` class timelines in *Desk*, dark period hero stats in *Brief*, and interactive hall tiles plus a draggable `Time` thread scrubber in *Floor*.
+- **Workspaces Hub & Workspace *Clear All***: Embedded Workspaces Hub inside `Timetable Matrix → Select Class` (with *Live Production Timetables* in Production mode), added `POST /workspaces/:id/clear-all` (`Clear All`), and fixed `409` *Clear Draft* conflicts, tab-state length validation, coordinator dept resolution, drag mode sync, and combined double preservation.
+- **Distinct Matrix Palettes & Unified Slot Hover Card**: Expanded main Matrix (`12` tones) and AutoGen (`10` colors) subject palettes to prevent color collisions, and added the floating `TTSlotHover` inspector card (`base.css`, `teacherTimetable.module.js`) displaying full subject, faculty, venue, class, and alert details across all timetable grids.
+- **Faculty Workload & Schedule Redesign**: Rebuilt *Workload distribution* and *Weekly schedule* (`timetableWorkload.module.js`) with a sliding tab glider, 3-tier *Total / Theory / Lab* range bars, inline course breakdowns, top-bar faculty filter, hover-to-highlight matrix slots, highlighted class badges (`.faculty-slot-cls`), removed `#tt-workspace-draft-banner`, TTC/HoD *Settings* tab (`PUT /api/workload-policy/:deptId`), and removed *Subjects and ratio*.
+- **Read-Only Room Allocations & Free Slots Removal**: Switched *Room Allocations* (`TeacherTimetable.renderRoomMatrixHtml`) to a strictly read-only matrix with deepened green headers and a top-bar selector, and removed *Free Slots Finder* completely (`timetable.html`, `route.shared.js`, `ttViews.css`, `sidebar-baseline.json`).
+
+### **Manage, Admin, Rooms & Core Stability**
+- **Pre-HOD Edits in Subjects Manager**: Enabled `PUT /api/semester-sets/:id` edits during *Draft* and *Submitted* stages before HOD approval alongside per-row *Edit* modals, combined-class chips, and *Edit set* regulation controls (`?v=3.3.0-sm4`).
+- **Rooms Block Creation & API JSON Headers**: Auto-set `Content-Type: application/json` for stringified JSON payloads in `api()`, switched `rooms.page.js` calls to `throwOnError: true`, and removed the unsupported `Archived` block status option.
+- **Teacher Duplicate Email & Modal Dropdown Fixes**: Added duplicate email checks in `POST /api/teachers` with real server toast feedback in Admin, and switched in-modal `SearchableDropdown` menus to bounded fixed overlays so options never clip.
+- **Button States, Toast Cleanup & DB Hardening**: Made `withBtn` inline errors opt-in, added global `.is-done`/`.is-error` styles in `base.css`, finished portal-wide busy/done and `dbToast` standardization, added idle TLS socket recycling (`maxIdleTimeMS: 60000`) and transient `ECONNRESET` `503` handling, and replaced all remaining `{ new: true }` Mongoose options with `{ returnDocument: 'after' }`.
+
+### `Total 94 Files changed and updated in v3.4`
+
+---
+
 ## 🔹 `v3.3` — 08 December 2026 *(Portal Upgrades)*
 
 This update introduces redesigned Control Data & Safety and Overview workspaces, an in-app Google Drive Manager, Timetable Workspaces Hub and AutoGen studio upgrades, Manage Years and Subjects Manager redesigns, unified button progress states across portals, and routing/runtime fixes following `v3.2`.

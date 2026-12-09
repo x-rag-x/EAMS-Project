@@ -202,12 +202,13 @@ function renderStatusCards() {
 
 // SECTION SWITCHING
 function switchSection(sectionKey) {
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('.sb-item[data-section="' + sectionKey + '"]');
   currentSection = sectionKey;
   currentSubType = 'all';
 
   // Update Sidebar Active state
-  document.querySelectorAll('.sb-item').forEach(function (btn) {
-    btn.classList.toggle('act', btn.getAttribute('data-section') === sectionKey);
+  document.querySelectorAll('.sb-item').forEach(function (b) {
+    b.classList.toggle('act', b.getAttribute('data-section') === sectionKey);
   });
 
   // Update Topbar metadata
@@ -221,8 +222,18 @@ function switchSection(sectionKey) {
   // Render Sub-filter chips
   renderSubfilterChips();
 
-  // Fetch Logs
-  fetchLogs(true);
+  var errMap = {
+    overview: 'Couldn’t load the activity logs. Try again, or reload the page if it keeps happening.',
+    admin: 'We couldn’t load the activity logs just now. Check your connection and try again.',
+    teacher: 'Loading the activity logs didn’t work. Please try again.',
+    student: 'The activity logs weren’t loaded. Please try again in a moment.',
+    system: 'Something went wrong while loading the activity logs. Give it another try.'
+  };
+  var runFetch = function () { return fetchLogs(true, { silentError: true }); };
+  (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, runFetch) : runFetch())
+    .catch(function () {
+      if (typeof dbToast === 'function') dbToast(errMap[sectionKey] || errMap.overview, 'error');
+    });
 }
 
 function renderSubfilterChips() {
@@ -237,9 +248,14 @@ function renderSubfilterChips() {
 }
 
 function setSubType(subType) {
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
   currentSubType = subType;
   renderSubfilterChips();
-  fetchLogs(true);
+  var runFetch = function () { return fetchLogs(true, { silentError: true }); };
+  (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Filtering…', done: 'Filtered' }, runFetch) : runFetch())
+    .catch(function () {
+      if (typeof dbToast === 'function') dbToast('Something went wrong while loading the activity logs. Wait a few seconds and try again.', 'error');
+    });
 }
 
 // EVENT LISTENERS & FILTERING
@@ -269,15 +285,20 @@ function onFilterChange() {
 }
 
 function refreshCurrentLogs() {
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="refreshCurrentLogs"]');
   loadStats();
-  fetchLogs(true);
-  showToast('<re-icon icon="refresh"></re-icon> Audit logs refreshed', 'info');
+  var runFetch = function () { return fetchLogs(true, { silentError: true }); };
+  (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, runFetch) : runFetch())
+    .catch(function () {
+      if (typeof dbToast === 'function') dbToast('Unable to load the activity logs right now. Wait a few seconds and try again.', 'error');
+    });
 }
 
 // LOG FETCHING & RENDERING
-function fetchLogs(reset) {
-  if (isLoading) return;
+function fetchLogs(reset, opts) {
+  if (isLoading) return Promise.resolve();
   isLoading = true;
+  var silentError = opts && opts.silentError;
 
   if (reset) {
     currentCursor = null;
@@ -307,15 +328,14 @@ function fetchLogs(reset) {
   if (toDate) params.set('to', toDate);
   if (currentCursor) params.set('before', currentCursor);
 
-  fetch('/api/logs?' + params.toString(), {
+  return fetch('/api/logs?' + params.toString(), {
     headers: { 'Authorization': 'Bearer ' + TOKEN }
   })
     .then(function (r) { return r.json(); })
     .then(function (data) {
       isLoading = false;
       if (data.error) {
-        showToast('' + data.error, 'error');
-        return;
+        throw new Error(data.error);
       }
 
       var incoming = data.logs || [];
@@ -336,16 +356,23 @@ function fetchLogs(reset) {
       if (loadMoreWrap) {
         loadMoreWrap.style.display = hasMoreLogs ? 'block' : 'none';
       }
+      return data;
     })
     .catch(function (err) {
       isLoading = false;
-      showToast('Failed to fetch logs: ' + err.message, 'error');
+      if (silentError) throw err;
+      if (typeof dbToast === 'function') dbToast('Unable to load the activity logs right now. Wait a few seconds and try again.', 'error');
     });
 }
 
 function loadMoreLogs() {
   if (hasMoreLogs && !isLoading) {
-    fetchLogs(false);
+    var btn = document.getElementById('btn-load-more');
+    var runFetch = function () { return fetchLogs(false, { silentError: true }); };
+    (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, runFetch) : runFetch())
+      .catch(function () {
+        if (typeof dbToast === 'function') dbToast('We couldn’t load the activity logs just now. Please try again.', 'error');
+      });
   }
 }
 
@@ -589,13 +616,15 @@ function openLogDetail(idOrTrackId) {
     .then(function (r) { return r.json(); })
     .then(function (log) {
       if (log.error) {
-        body.innerHTML = '<div style="color:var(--danger);padding:20px;">' + escapeHtml(log.error) + '</div>';
+        if (typeof dbToast === 'function') dbToast('The log details weren’t loaded. Give it another try.', 'error');
+        body.innerHTML = '<div style="color:var(--danger);padding:20px;">The log details weren’t loaded. Give it another try.</div>';
         return;
       }
       renderModalDetailContent(log);
     })
-    .catch(function (err) {
-      body.innerHTML = '<div style="color:var(--danger);padding:20px;">Failed to load detail: ' + escapeHtml(err && err.message ? err.message : 'Error') + '</div>';
+    .catch(function () {
+      if (typeof dbToast === 'function') dbToast('The log details weren’t loaded. Give it another try.', 'error');
+      body.innerHTML = '<div style="color:var(--danger);padding:20px;">The log details weren’t loaded. Give it another try.</div>';
     });
 }
 

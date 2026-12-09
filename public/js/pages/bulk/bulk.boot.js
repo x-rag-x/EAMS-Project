@@ -27,7 +27,7 @@
     toastTimer = setTimeout(function () { t.hidden = true; }, 4500);
   };
 
-  // ── busy buttons: disabled + spinner while the request runs; server error shown inline ──
+  // ── busy buttons: disabled + spinner + Busy/Done label while the request runs ──
   function showError(el, err) {
     var msg = (err && err.message) || 'Something went wrong. Please try again.';
     var box = el && el.closest ? el.closest('.card, .sect, .dlg, .pane, .dock, .home, .page-in, .catch') : null;
@@ -35,8 +35,6 @@
     if (line) {
       line.textContent = msg;
       line.hidden = false;
-    } else {
-      B.toast(msg);
     }
   }
   B.showError = showError;
@@ -90,16 +88,31 @@
   B.busy = function (el, fn) {
     if (el && el.getAttribute && el.getAttribute('aria-busy') === 'true') return Promise.resolve();
     var old = null;
+    var hasText = false;
+    var failed = false;
+    var busyLabel = (el && el.getAttribute && el.getAttribute('data-busy')) || 'Working…';
+    var doneLabel = (el && el.getAttribute && el.getAttribute('data-done')) || 'Done';
     if (el && el.setAttribute) {
       el.setAttribute('aria-busy', 'true');
       el.disabled = true;
+      el.classList.add('is-busy');
       old = el.innerHTML;
-      el.insertAdjacentHTML('afterbegin', '<div class="db-spin" aria-hidden="true"></div>');
+      hasText = Boolean((el.textContent || '').trim());
+      if (hasText) {
+        var sp = document.createElement('div');
+        sp.className = 'db-spin';
+        sp.setAttribute('aria-hidden', 'true');
+        el.textContent = ' ' + busyLabel;
+        el.insertBefore(sp, el.firstChild);
+      } else {
+        el.insertAdjacentHTML('afterbegin', '<div class="db-spin" aria-hidden="true"></div>');
+      }
       var box = el.closest ? el.closest('.card, .sect, .dlg, .pane, .dock, .home, .page-in, .catch') : null;
       var line = box ? box.querySelector('.errline') : null;
       if (line) line.hidden = true;
     }
     return Promise.resolve().then(fn).catch(function (err) {
+      failed = true;
       showError(el, err);
       var key = (el && el.getAttribute && el.getAttribute('data-act')) || (el && el.id) || '';
       if (typeof window.dbToast === 'function') {
@@ -108,8 +121,21 @@
     }).then(function () {
       if (el && el.isConnected) {
         el.removeAttribute('aria-busy');
-        el.disabled = false;
-        if (old !== null) el.innerHTML = old;
+        el.classList.remove('is-busy');
+        if (!failed) {
+          el.classList.add('is-done');
+          if (hasText) el.textContent = doneLabel;
+          setTimeout(function () {
+            if (el && el.isConnected) {
+              el.classList.remove('is-done');
+              el.disabled = false;
+              if (old !== null) el.innerHTML = old;
+            }
+          }, 700);
+        } else {
+          el.disabled = false;
+          if (old !== null) el.innerHTML = old;
+        }
       }
     });
   };
@@ -570,10 +596,10 @@
           show(firstView(), { noRoute: true });
         }
       });
-    }).catch(function (err) {
+    }).catch(function () {
       S.view = 'noaccess';
       store.render();
-      B.toast(err.message || 'Bulk imports could not be loaded.');
+      if (typeof window.dbToast === 'function') window.dbToast('Unable to load bulk imports right now. Please try again.', 'error');
     });
     // Keep the chat list fresh (status, unread dots) without a reload.
     setInterval(function () {

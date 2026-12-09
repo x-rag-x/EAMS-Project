@@ -213,15 +213,15 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
   }
 }));
 
-// PUT /api/semester-sets/:id — update set (only allowed if not Locked)
+// PUT /api/semester-sets/:id — update set (allowed before HOD approval: Draft or Submitted)
 router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
   try {
     const set = await M.SemesterSubjectSet.findById(req.params.id);
     if (!set) return res.status(404).json({ error: 'Semester subject set not found' });
 
-    if (set.status !== 'Draft') {
+    if (set.status !== 'Draft' && set.status !== 'Submitted') {
       return res.status(400).json({
-        error: `Cannot edit a "${set.status}" semester subject set. Only Draft sets can be edited; use the amend endpoint to unlock an approved or locked set first.`
+        error: `Cannot edit a "${set.status}" semester subject set. Sets can only be edited before HOD approval; use the amend endpoint to unlock an approved or locked set first.`
       });
     }
 

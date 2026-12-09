@@ -80,11 +80,11 @@
       S.share.candidates = res.candidates || [];
       S.share.loading = false;
       store.render();
-    }).catch(function (err) {
+    }).catch(function () {
       S.share.loading = false;
       S.share.candidates = [];
       store.render();
-      B.toast(err.message);
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while searching staff. Please try again.', 'error');
     });
   }
 

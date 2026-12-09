@@ -113,6 +113,9 @@ const AutoGenRunSchema = new mongoose.Schema({
   telemetry: {
     phase:          { type: String, enum: ['queued', 'snapshotting', 'fixing', 'placing', 'checking', 'reassigning', 'diversifying', 'finalizing', 'done', 'stopped', 'failed'], default: 'queued', maxlength: 32, trim: true },
     iteration:      { type: Number, default: 0 },
+    maxAttempts:    { type: Number, default: 12 },
+    bestIteration:  { type: Number, default: 0 },
+    bestUnplacedPeriods: { type: Number, default: 0 },
     totalPlaced:    { type: Number, default: 0 },
     totalTarget:    { type: Number, default: 0 },
     hardViolations: { type: Number, default: 0 },

@@ -623,6 +623,14 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers
       return res.status(400).json({ error: "Username prefixes 'SB-' and 'TR-' are reserved for smart board device IDs" });
     }
 
+    const normalizedEmail = String(email || '').replace(/\s+/g, '').toLowerCase();
+    const emailClash = normalizedEmail
+      ? await M.Teacher.findOne({ email: { $regex: new RegExp('^' + normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') } }).select('fullName').lean()
+      : null;
+    if (emailClash) {
+      return res.status(400).json({ error: `Email "${normalizedEmail}" is already registered to ${emailClash.fullName || 'another teacher'}. Please use a different email.` });
+    }
+
     const [usernameClash, shadowClash] = await Promise.all([
       M.Teacher.findOne({ username: { $regex: new RegExp('^' + String(normalizedUsername).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') } }),
       M.User.findOne({ username: { $regex: new RegExp('^' + String(normalizedUsername).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') } })
@@ -713,7 +721,7 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers
     if (err.code === 11000) {
       const field = Object.keys(err.keyPattern || err.keyValue || {})[0] || 'field';
       const val = err.keyValue ? err.keyValue[field] : '';
-      return res.status(400).json({ error: `${field === 'username' ? 'Username' : (field === 'trackId' ? 'Employee / Track ID' : field)} "${val}" is already registered. Please choose another.` });
+      return res.status(400).json({ error: `${field === 'email' ? 'Email' : (field === 'username' ? 'Username' : (field === 'trackId' ? 'Employee / Track ID' : field))} "${val}" is already registered. Please choose another.` });
     }
     return next(err);
   }

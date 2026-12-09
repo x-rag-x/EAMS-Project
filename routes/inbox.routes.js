@@ -152,7 +152,7 @@ router.put('/prefs', authMiddleware, writeLimit, validate(S['PUT /prefs']), staf
   }
   if (quietHours) set.quietHours = quietHours;
   if (digest) set.digest = digest;
-  const doc = await M.NotificationPref.findOneAndUpdate(owner(req), { $set: set }, { new: true, upsert: true }).lean();
+  const doc = await M.NotificationPref.findOneAndUpdate(owner(req), { $set: set }, { returnDocument: 'after', upsert: true }).lean();
   res.json({ ok: true, data: prefView(doc) });
 }));
 

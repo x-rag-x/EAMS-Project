@@ -279,45 +279,51 @@
   // ── OVERVIEW & CARDS ──
 
   function loadExecutiveRolesOverview() {
+    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+      ? event.target.closest('button[onclick*="loadExecutiveRolesOverview"]')
+      : null;
     updateExecutiveRolesTabVisibility();
     var gridEl = document.getElementById('roles-dept-grid');
     if (gridEl) {
       gridEl.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--tmu);"><re-icon icon="refresh-cw" size="20" class="spin"></re-icon> Loading executive roles…</div>';
     }
 
-    return apiCall('/api/roles/overview')
-      .then(function (data) {
-        _rolesState.departments = Array.isArray(data) ? data : [];
-        renderDepartmentCards();
-        setTimeout(function () { updateExecutiveTabIndicator(false); }, 30);
+    return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function () {
+      return apiCall('/api/roles/overview')
+        .then(function (data) {
+          _rolesState.departments = Array.isArray(data) ? data : [];
+          renderDepartmentCards();
+          setTimeout(function () { updateExecutiveTabIndicator(false); }, 30);
 
-        // ── SYNC HOD STATE INTO LOCAL DEPTS FOR DEPARTMENT CARDS ──
-        if (Array.isArray(data) && typeof DB !== 'undefined') {
-          var localDepts = DB.get('depts') || [];
-          var changed = false;
-          data.forEach(function (rd) {
-            var ld = localDepts.find(function (x) { return String(x._id) === String(rd._id); });
-            if (ld) {
-              var newHodName = rd.hod ? rd.hod.name : '';
-              var newHodId = rd.hod ? rd.hod.teacherId : null;
-              if (ld.hodName !== newHodName || String(ld.hodId || '') !== String(newHodId || '')) {
-                ld.hodName = newHodName;
-                ld.hodId = newHodId;
-                changed = true;
+          // ── SYNC HOD STATE INTO LOCAL DEPTS FOR DEPARTMENT CARDS ──
+          if (Array.isArray(data) && typeof DB !== 'undefined') {
+            var localDepts = DB.get('depts') || [];
+            var changed = false;
+            data.forEach(function (rd) {
+              var ld = localDepts.find(function (x) { return String(x._id) === String(rd._id); });
+              if (ld) {
+                var newHodName = rd.hod ? rd.hod.name : '';
+                var newHodId = rd.hod ? rd.hod.teacherId : null;
+                if (ld.hodName !== newHodName || String(ld.hodId || '') !== String(newHodId || '')) {
+                  ld.hodName = newHodName;
+                  ld.hodId = newHodId;
+                  changed = true;
+                }
               }
+            });
+            if (changed && window._currentPage === 'depts' && typeof renderDepartments === 'function') {
+              renderDepartments();
             }
-          });
-          if (changed && window._currentPage === 'depts' && typeof renderDepartments === 'function') {
-            renderDepartments();
           }
-        }
-      })
-      .catch(function (err) {
-        console.error('[loadExecutiveRolesOverview error]:', err);
-        if (gridEl) {
-          gridEl.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:#ef4444;"><re-icon icon="alert-circle" size="24"></re-icon><div style="margin-top:8px;">Failed to load executive overview: ' + escapeHtml(err.message) + '</div></div>';
-        }
-      });
+          return data;
+        });
+    }).catch(function (err) {
+      console.error('[loadExecutiveRolesOverview error]:', err);
+      if (gridEl) {
+        gridEl.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:#ef4444;"><re-icon icon="alert-circle" size="24"></re-icon><div style="margin-top:8px;">Unable to load roles and access right now.</div></div>';
+      }
+      if (typeof window.dbToast === 'function') window.dbToast('Loading roles and access didn’t work. Give it another try.', 'error');
+    });
   }
 
     function getInitials(name) {
@@ -612,23 +618,29 @@
 
   function loadExecutivePortalAdmins() {
     initPortalAdminsBindings();
+    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+      ? event.target.closest('#pa-refresh-btn')
+      : null;
     var container = document.getElementById('exec-portal-admins-list');
     if (container) {
       container.innerHTML = '<div class="pa-empty"><re-icon icon="refresh-cw" size="16" class="spin"></re-icon> Loading Manage Portal Admins…</div>';
     }
     populatePortalAdminDeptFilter();
 
-    return apiCall('/api/manage-admins?_t=' + Date.now())
-      .then(function (data) {
-        _portalAdminsCache = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : []);
-        renderPortalAdminsList();
-      })
-      .catch(function (err) {
-        console.error('[loadExecutivePortalAdmins error]:', err);
-        if (container) {
-          container.innerHTML = '<div class="pa-empty" style="color:var(--danger);border-color:#fecaca;background:#fef2f2;">Failed to load portal admins: ' + escapeHtml(err.message || 'Server error') + '</div>';
-        }
-      });
+    return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function () {
+      return apiCall('/api/manage-admins?_t=' + Date.now())
+        .then(function (data) {
+          _portalAdminsCache = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : []);
+          renderPortalAdminsList();
+          return data;
+        });
+    }).catch(function (err) {
+      console.error('[loadExecutivePortalAdmins error]:', err);
+      if (container) {
+        container.innerHTML = '<div class="pa-empty" style="color:var(--danger);border-color:#fecaca;background:#fef2f2;">Unable to load portal admins right now.</div>';
+      }
+      if (typeof window.dbToast === 'function') window.dbToast('Unable to load portal admins right now. Please try again.', 'error');
+    });
   }
 
   function filterPortalAdminsList() {
@@ -789,19 +801,21 @@
           closePortalAdminModal();
           loadExecutivePortalAdmins();
         });
-    }).catch(function (err) {
-      showToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    }).catch(function () {
+      if (typeof window.dbToast === 'function') window.dbToast('Saving portal access didn’t work. Please try again.', 'error');
     });
   }
 
   async function revokePortalAdminDirect(id, name) {
     if (!id) return;
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="revokePortalAdminDirect"]');
     var ok = typeof showConfirm === 'function'
       ? await showConfirm('Remove Manage portal access for ' + (name || 'this user') + '?', 'Revoke Portal Access', null, null, { danger: true, confirmText: 'Revoke Access' })
       : false;
     if (!ok) return;
 
-    var btn = event && event.target ? event.target : document.querySelector('[onclick*="revokePortalAdminDirect"]');
     withBtn(btn, {
       busy: 'Revoking Access…',
       done: 'Access Revoked'
@@ -811,8 +825,8 @@
           closePortalAdminModal();
           loadExecutivePortalAdmins();
         });
-    }).catch(function (err) {
-      showToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    }).catch(function () {
+      if (typeof window.dbToast === 'function') window.dbToast('Revoking portal access didn’t work. Please try again.', 'error');
     });
   }
 
@@ -1315,10 +1329,10 @@
           listEl.innerHTML =
             '<div class="dadv-error-box" role="alert">' +
               '<re-icon icon="alert-circle" size="18"></re-icon>' +
-              '<span>Failed to load class advisors: ' + escapeHtml(err.message) + '</span>' +
+              '<span>Unable to load class advisors right now.</span>' +
             '</div>';
         }
-        showToast('Failed to load class advisors: ' + err.message, 'error');
+        if (typeof window.dbToast === 'function') window.dbToast('Couldn’t load the class advisors. Please try again.', 'error');
       });
   }
 
@@ -1847,11 +1861,14 @@
         console.error('[staff picker error]:', err);
         var listEl = document.getElementById('rsp-staff-list');
         if (listEl) listEl.innerHTML = '<div class="rsp-state-empty" style="color:var(--danger);">Failed to load faculty list.</div>';
-        notifyDb('Failed to load faculty', 'error', escapeHtml(err.message || 'Please try again'));
+        if (typeof window.dbToast === 'function') window.dbToast('We couldn’t load the staff list just now. Please try again.', 'error');
       });
   }
 
   function openStaffPickerForClassAdvisor(classId, currentTeacherId, currentTeacherName) {
+    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+      ? event.target.closest('button[onclick*="openStaffPickerForClassAdvisor"]')
+      : document.querySelector('[onclick*="openStaffPickerForClassAdvisor(\'' + classId + '\'"]');
     var cls = (_rolesState.activeAdvisorsClasses || []).find(function (c) { return String(c._id) === String(classId); });
     var dept = _rolesState.activeAdvisorsDept || getActiveDeptSummary();
     var clsName = cls ? cls.name : 'Selected Class';
@@ -1867,20 +1884,29 @@
     });
     if (!seq) return;
 
-    apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/staff?role=classAdvisor')
-      .then(function (staff) {
-        if (seq !== _rolesState.pickerRequestSeq) return;
-        _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
-        renderStaffPickerList(_rolesState.eligibleStaff);
-      })
-      .catch(function (err) {
-        if (seq !== _rolesState.pickerRequestSeq) return;
-        console.error('[staff picker error]:', err);
-        notifyDb('Failed to load faculty', 'error', escapeHtml(err.message || 'Please try again'));
-      });
+    withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function () {
+      return apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/staff?role=classAdvisor')
+        .then(function (staff) {
+          if (seq !== _rolesState.pickerRequestSeq) return;
+          _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
+          renderStaffPickerList(_rolesState.eligibleStaff);
+          return staff;
+        });
+    }).catch(function (err) {
+      if (seq !== _rolesState.pickerRequestSeq) return;
+      console.error('[staff picker error]:', err);
+      if (typeof window.dbToast === 'function') {
+        window.dbToast(currentTeacherId
+          ? 'Unable to load the staff list right now. Wait a few seconds and try again.'
+          : 'We couldn’t load the staff list just now. Please try again.', 'error');
+      }
+    });
   }
 
   function openStaffPickerForSecondaryClassAdvisor(classId, currentTeacherId, currentTeacherName) {
+    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+      ? event.target.closest('button[onclick*="openStaffPickerForSecondaryClassAdvisor"]')
+      : document.querySelector('[onclick*="openStaffPickerForSecondaryClassAdvisor(\'' + classId + '\'"]');
     var cls = (_rolesState.activeAdvisorsClasses || []).find(function (c) { return String(c._id) === String(classId); });
     var dept = _rolesState.activeAdvisorsDept || getActiveDeptSummary();
     var clsName = cls ? cls.name : 'Selected Class';
@@ -1896,17 +1922,23 @@
     });
     if (!seq) return;
 
-    apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/staff?role=secondaryClassAdvisor')
-      .then(function (staff) {
-        if (seq !== _rolesState.pickerRequestSeq) return;
-        _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
-        renderStaffPickerList(_rolesState.eligibleStaff);
-      })
-      .catch(function (err) {
-        if (seq !== _rolesState.pickerRequestSeq) return;
-        console.error('[staff picker error]:', err);
-        notifyDb('Failed to load faculty', 'error', escapeHtml(err.message || 'Please try again'));
-      });
+    withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function () {
+      return apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/staff?role=secondaryClassAdvisor')
+        .then(function (staff) {
+          if (seq !== _rolesState.pickerRequestSeq) return;
+          _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
+          renderStaffPickerList(_rolesState.eligibleStaff);
+          return staff;
+        });
+    }).catch(function (err) {
+      if (seq !== _rolesState.pickerRequestSeq) return;
+      console.error('[staff picker error]:', err);
+      if (typeof window.dbToast === 'function') {
+        window.dbToast(currentTeacherId
+          ? 'Unable to load the staff list right now. Wait a few seconds and try again.'
+          : 'We couldn’t load the staff list just now. Please try again.', 'error');
+      }
+    });
   }
 
   function isHodPickerRole(roleKey) {
@@ -2171,15 +2203,6 @@
     _rolesState.pickerSubmitting = true;
     updateStaffPickerPreview();
 
-    var safeTeacher = escapeHtml(teacher.fullName);
-    var safePrev = escapeHtml(prevName);
-    var safeScope = escapeHtml(scopeShort);
-    var savingTitle = (isReplacing ? 'Updating ' : 'Assigning ') + cfg.toastRole + '…';
-    var savingDetail = isReplacing && prevName
-      ? (safeTeacher + ' replacing ' + safePrev + (safeScope ? ' \u00b7 ' + safeScope : ''))
-      : (safeTeacher + (safeScope ? ' \u00b7 ' + safeScope : ''));
-    notifyDb(savingTitle, 'saving', savingDetail);
-
     return apiCall(url, {
       method: 'PUT',
       body: {
@@ -2190,19 +2213,6 @@
     })
     .then(function () {
       closeStaffPicker();
-
-      var successTitle = cfg.toastRole + (isReplacing ? ' updated' : ' assigned');
-      var successDetail;
-      if (isReplacing && prevName) {
-        successDetail = safeTeacher + ' replaced ' + safePrev + (safeScope ? ' in ' + safeScope : '');
-      } else if (role === 'principal') {
-        successDetail = safeTeacher + ' is now College Principal';
-      } else if (safeScope) {
-        successDetail = safeTeacher + ' is now ' + escapeHtml(cfg.toastShort) + ' of ' + safeScope;
-      } else {
-        successDetail = safeTeacher + ' assigned as ' + escapeHtml(cfg.toastShort);
-      }
-      notifyDb(successTitle, 'success', successDetail);
 
       // Refresh active drawer & cards
       if (role === 'classAdvisor' || role === 'secondaryClassAdvisor') {
@@ -2248,7 +2258,6 @@
 
       if (err.status === 409) {
         closeStaffPicker();
-        notifyDb('Role slot updated elsewhere', 'warn', 'Refreshing latest assignments…');
         showPopup('Conflict: This role slot was recently updated by another administrator. Reloading current state...', 'Role Conflict Detected', 'warn');
         if (role === 'classAdvisor' || role === 'secondaryClassAdvisor') {
           openManageAdvisorsDrawer(_rolesState.activeDeptId);
@@ -2260,12 +2269,15 @@
           openManagePrivilegesDrawer(_rolesState.activeDeptId);
         }
       } else {
-        notifyDb('Role assignment failed', 'error', escapeHtml(err.message || 'Could not save role assignment'));
+        if (typeof window.dbToast === 'function') window.dbToast('Couldn’t save that role assignment. Please try again.', 'error');
       }
     });
   }
 
   async function removeDepartmentRole(roleKey) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="removeDepartmentRole(\'' + roleKey + '\')"]');
     var cfg = getRolePickerConfig(roleKey);
     const ok = await showConfirm('Are you sure you want to remove the ' + cfg.toastRole + ' assignment?', 'Remove Role Assignment', null, null, { danger: true });
     if (!ok) return;
@@ -2273,138 +2285,130 @@
     var reason = await showPrompt('Please enter reason for removing this role:', 'Ended by administrator', 'Reason for Removal');
     if (reason === null) return;
 
-    var deptShort = getDeptShortLabel(getActiveDeptSummary());
-    notifyDb('Removing ' + cfg.toastRole + '…', 'saving', escapeHtml(deptShort || 'Department role'));
+    return withBtn(btn, { busy: 'Removing…', done: 'Removed' }, function () {
+      return apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/' + roleKey, {
+        method: 'DELETE',
+        body: { reason: reason }
+      })
+      .then(function () {
+        openManagePrivilegesDrawer(_rolesState.activeDeptId);
+        loadExecutiveRolesOverview();
 
-    apiCall('/api/roles/departments/' + _rolesState.activeDeptId + '/' + roleKey, {
-      method: 'DELETE',
-      body: { reason: reason }
-    })
-    .then(function () {
-      notifyDb(cfg.toastRole + ' removed', 'success', deptShort ? ('Cleared in ' + escapeHtml(deptShort) + ' Privileges') : 'Role slot cleared');
-      openManagePrivilegesDrawer(_rolesState.activeDeptId);
-      loadExecutiveRolesOverview();
-
-      // ── LINK WITH DEPARTMENT CARDS ──
-      if (roleKey === 'hod' || roleKey === 'secondaryHod') {
-        var localDepts = (typeof DB !== 'undefined' && DB.get('depts')) || [];
-        var targetDept = localDepts.find(function (d) { return String(d._id) === String(_rolesState.activeDeptId); });
-        if (targetDept) {
-          if (roleKey === 'hod') {
-            targetDept.hodId = null;
-            targetDept.hodName = '';
-          } else {
-            targetDept.secondaryHodId = null;
-            targetDept.secondaryHodName = '';
+        // ── LINK WITH DEPARTMENT CARDS ──
+        if (roleKey === 'hod' || roleKey === 'secondaryHod') {
+          var localDepts = (typeof DB !== 'undefined' && DB.get('depts')) || [];
+          var targetDept = localDepts.find(function (d) { return String(d._id) === String(_rolesState.activeDeptId); });
+          if (targetDept) {
+            if (roleKey === 'hod') {
+              targetDept.hodId = null;
+              targetDept.hodName = '';
+            } else {
+              targetDept.secondaryHodId = null;
+              targetDept.secondaryHodName = '';
+            }
+          }
+          if (typeof renderDepartments === 'function') {
+            renderDepartments();
+          }
+          if (typeof syncFromAPI === 'function') {
+            syncFromAPI('depts', '/depts').then(function () {
+              if (typeof renderDepartments === 'function') {
+                renderDepartments();
+              }
+            });
           }
         }
-        if (typeof renderDepartments === 'function') {
-          renderDepartments();
-        }
-        if (typeof syncFromAPI === 'function') {
-          syncFromAPI('depts', '/depts').then(function () {
-            if (typeof renderDepartments === 'function') {
-              renderDepartments();
-            }
-          });
-        }
-      }
-    })
-    .catch(function (err) {
+      });
+    }).catch(function (err) {
       console.error('[remove role error]:', err);
-      notifyDb('Something went wrong while removing the role. Try again, or reload the page if it keeps happening.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while removing the role. Try again, or reload the page if it keeps happening.', 'error');
     });
   }
 
   async function removeClassAdvisor(classId) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="removeClassAdvisor(\'' + classId + '\')"]');
     const ok = await showConfirm('Are you sure you want to remove this class advisor assignment?', 'Remove Class Advisor', null, null, { danger: true });
     if (!ok) return;
 
     var reason = await showPrompt('Please enter reason for removal:', 'Advisor reassignment', 'Reason for Removal');
     if (reason === null) return;
 
-    var cls = (_rolesState.activeAdvisorsClasses || []).find(function (c) { return String(c._id) === String(classId); });
-    var clsName = cls ? cls.name : '';
-    notifyDb('Removing Class Advisor…', 'saving', escapeHtml(clsName || 'Class slot'));
-
-    apiCall('/api/roles/classes/' + classId + '/advisor', {
-      method: 'DELETE',
-      body: { reason: reason }
-    })
-    .then(function () {
-      notifyDb('Class Advisor removed', 'success', clsName ? ('Cleared for ' + escapeHtml(clsName)) : 'Advisor slot cleared');
-      openManageAdvisorsDrawer(_rolesState.activeDeptId);
-      loadExecutiveRolesOverview();
-    })
-    .catch(function (err) {
+    return withBtn(btn, { busy: 'Removing…', done: 'Removed' }, function () {
+      return apiCall('/api/roles/classes/' + classId + '/advisor', {
+        method: 'DELETE',
+        body: { reason: reason }
+      })
+      .then(function () {
+        openManageAdvisorsDrawer(_rolesState.activeDeptId);
+        loadExecutiveRolesOverview();
+      });
+    }).catch(function (err) {
       console.error('[remove advisor error]:', err);
-      notifyDb('Couldn’t remove the class advisor. Check your connection and try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t remove the class advisor. Check your connection and try again.', 'error');
     });
   }
 
   async function removeSecondaryClassAdvisor(classId) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="removeSecondaryClassAdvisor(\'' + classId + '\')"]');
     const ok = await showConfirm('Are you sure you want to remove this secondary class advisor?', 'Remove Secondary Advisor', null, null, { danger: true });
     if (!ok) return;
 
     var reason = await showPrompt('Please enter reason for removal:', 'Ended by administrator', 'Reason for Removal');
     if (reason === null) return;
 
-    var cls = (_rolesState.activeAdvisorsClasses || []).find(function (c) { return String(c._id) === String(classId); });
-    var clsName = cls ? cls.name : '';
-    notifyDb('Removing Secondary Advisor…', 'saving', escapeHtml(clsName || 'Class slot'));
-
-    apiCall('/api/roles/classes/' + classId + '/secondary-advisor', {
-      method: 'DELETE',
-      body: { reason: reason }
-    })
-    .then(function () {
-      notifyDb('Secondary Advisor removed', 'success', clsName ? ('Cleared for ' + escapeHtml(clsName)) : 'Secondary slot cleared');
-      openManageAdvisorsDrawer(_rolesState.activeDeptId);
-      loadExecutiveRolesOverview();
-    })
-    .catch(function (err) {
+    return withBtn(btn, { busy: 'Removing…', done: 'Removed' }, function () {
+      return apiCall('/api/roles/classes/' + classId + '/secondary-advisor', {
+        method: 'DELETE',
+        body: { reason: reason }
+      })
+      .then(function () {
+        openManageAdvisorsDrawer(_rolesState.activeDeptId);
+        loadExecutiveRolesOverview();
+      });
+    }).catch(function (err) {
       console.error('[remove secondary advisor error]:', err);
-      notifyDb('Removing the secondary class advisor didn’t work. Please try again in a moment.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Removing the secondary class advisor didn’t work. Please try again in a moment.', 'error');
     });
   }
 
   async function revokeStaffGrant(teacherId, grantId) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="revokeStaffGrant(\'' + teacherId + '\', \'' + grantId + '\')"]');
     const ok = await showConfirm('Revoke this delegated grant from faculty member?', 'Revoke Delegated Grant', null, null, { danger: true });
     if (!ok) return;
 
-    notifyDb('Revoking delegated grant…', 'saving');
-    apiCall('/api/roles/grants/' + teacherId + '/' + grantId, {
-      method: 'DELETE'
-    })
-    .then(function () {
-      notifyDb('Delegated access revoked', 'success', 'Sub-admin permissions updated');
-      openManagePrivilegesDrawer(_rolesState.activeDeptId);
-    })
-    .catch(function (err) {
+    return withBtn(btn, { busy: 'Revoking…', done: 'Revoked' }, function () {
+      return apiCall('/api/roles/grants/' + teacherId + '/' + grantId, {
+        method: 'DELETE'
+      })
+      .then(function () {
+        openManagePrivilegesDrawer(_rolesState.activeDeptId);
+      });
+    }).catch(function (err) {
       console.error('[revoke grant error]:', err);
-      notifyDb('Revoking the access didn’t work. Give it another try.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Revoking the access didn’t work. Give it another try.', 'error');
     });
   }
 
   function toggleSuperAdminBulk(teacherId, enabled) {
     if (!teacherId) return;
     var want = Boolean(enabled);
-    var deptShort = getDeptShortLabel(getActiveDeptSummary());
-    notifyDb('Updating bulk upload permission…', 'saving', escapeHtml(deptShort || 'Super Admin'));
 
     apiCall('/api/roles/super-admin/bulk-toggle', {
       method: 'PUT',
       body: { teacherId: teacherId, enabled: want }
     })
-    .then(function (res) {
-      var title = want ? 'Bulk upload enabled' : 'Bulk upload disabled';
-      var detail = (res && res.message) ? escapeHtml(res.message) : (deptShort ? ('Updated for ' + escapeHtml(deptShort)) : 'Permission updated');
-      notifyDb(title, 'success', detail);
+    .then(function () {
       if (_rolesState.activeDeptId) openManagePrivilegesDrawer(_rolesState.activeDeptId);
     })
     .catch(function (err) {
       console.error('[toggleSuperAdminBulk error]:', err);
-      notifyDb('Something went wrong while changing bulk access for the Super Admin. Give it another try.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while changing bulk access for the Super Admin. Give it another try.', 'error');
     });
   }
 
@@ -2412,24 +2416,17 @@
     if (!deptId || !chk) return;
     var want = Boolean(chk.checked);
     chk.disabled = true;
-    var deptShort = getDeptShortLabel(getActiveDeptSummary());
-    notifyDb('Updating advisor bulk access…', 'saving', escapeHtml(deptShort || 'Department'));
 
     apiCall('/api/roles/departments/' + encodeURIComponent(deptId) + '/bulk-advisor-access', {
       method: 'PUT',
       body: { enabled: want }
     })
     .then(function () {
-      notifyDb(
-        want ? 'Advisor bulk imports enabled' : 'Advisor bulk imports disabled',
-        'success',
-        deptShort ? ('Applied to ' + escapeHtml(deptShort) + ' advisors') : 'Permission updated'
-      );
       if (_rolesState.activeDeptId) openManagePrivilegesDrawer(_rolesState.activeDeptId);
     })
-    .catch(function (err) {
+    .catch(function () {
       chk.checked = !want;
-      notifyDb('Could not update advisor access', 'error', escapeHtml((err && err.message) || 'Please try again'));
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t update advisor bulk access. Please try again.', 'error');
     })
     .finally(function () { chk.disabled = false; });
   }
@@ -2456,8 +2453,9 @@
       .catch(function (err) {
         console.error('[loadWardensOverview error]:', err);
         if (container) {
-          container.innerHTML = '<div style="padding:24px;text-align:center;color:#ef4444;">Failed to load wardens: ' + escapeHtml(err.message) + '</div>';
+          container.innerHTML = '<div style="padding:24px;text-align:center;color:#ef4444;">Unable to load wardens right now.</div>';
         }
+        if (typeof window.dbToast === 'function') window.dbToast('Unable to load the wardens right now. Please try again.', 'error');
       });
   }
 
@@ -2514,6 +2512,9 @@
   }
 
   async function openWardenPicker(blockId, currentTeacherId, hostelGender) {
+    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+      ? event.target.closest('button[onclick*="openWardenPicker"]')
+      : document.querySelector('[onclick*="openWardenPicker(\'' + blockId + '\'"]');
     var matchedHostel = null;
     var matchedBlock = null;
     (_rolesState.wardens || []).forEach(function (h) {
@@ -2540,17 +2541,23 @@
     if (!seq) return;
 
     var staffUrl = '/api/roles/staff?role=warden' + (hostelGender === 'girls' ? '&gender=female' : '');
-    apiCall(staffUrl)
-      .then(function (staff) {
-        if (seq !== _rolesState.pickerRequestSeq) return;
-        _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
-        renderStaffPickerList(_rolesState.eligibleStaff);
-      })
-      .catch(function (err) {
-        if (seq !== _rolesState.pickerRequestSeq) return;
-        console.error('[warden picker error]:', err);
-        notifyDb('Failed to load faculty', 'error', escapeHtml(err.message || 'Please try again'));
-      });
+    return withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function () {
+      return apiCall(staffUrl)
+        .then(function (staff) {
+          if (seq !== _rolesState.pickerRequestSeq) return;
+          _rolesState.eligibleStaff = sortStaffPickerRowsForRole(Array.isArray(staff) ? staff : [], _rolesState.targetRole);
+          renderStaffPickerList(_rolesState.eligibleStaff);
+          return staff;
+        });
+    }).catch(function (err) {
+      if (seq !== _rolesState.pickerRequestSeq) return;
+      console.error('[warden picker error]:', err);
+      if (typeof window.dbToast === 'function') {
+        window.dbToast(currentTeacherId
+          ? 'Assigning the warden didn’t work. Wait a few seconds and try again.'
+          : 'Something went wrong while assigning the warden. Check your connection and try again.', 'error');
+      }
+    });
   }
 
   function openStaffPickerForPrincipal(currentTeacherId, currentTeacherName) {
@@ -2573,29 +2580,31 @@
       .catch(function (err) {
         if (seq !== _rolesState.pickerRequestSeq) return;
         console.error('[principal picker error]:', err);
-        notifyDb('Failed to load faculty', 'error', escapeHtml(err.message || 'Please try again'));
+        if (typeof window.dbToast === 'function') window.dbToast('We couldn’t load the staff list just now. Please try again.', 'error');
       });
   }
 
   async function removeWarden(blockId) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="removeWarden(\'' + blockId + '\')"]');
     const ok = await showConfirm('Are you sure you want to remove this block warden?', 'Remove Warden', null, null, { danger: true });
     if (!ok) return;
 
     var reason = await showPrompt('Reason for removal:', 'Ended warden assignment', 'Reason for Removal');
     if (reason === null) return;
 
-    notifyDb('Removing Hostel Warden…', 'saving');
-    apiCall('/api/roles/blocks/' + blockId + '/warden', {
-      method: 'DELETE',
-      body: { reason: reason || '' }
-    })
-    .then(function () {
-      notifyDb('Hostel Warden removed', 'success', 'Block warden assignment cleared');
-      loadWardensOverview();
-    })
-    .catch(function (err) {
+    return withBtn(btn, { busy: 'Removing…', done: 'Removed' }, function () {
+      return apiCall('/api/roles/blocks/' + blockId + '/warden', {
+        method: 'DELETE',
+        body: { reason: reason || '' }
+      })
+      .then(function () {
+        loadWardensOverview();
+      });
+    }).catch(function (err) {
       console.error('[remove warden error]:', err);
-      notifyDb('The warden wasn’t removed. Try again, or reload the page if it keeps happening.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('The warden wasn’t removed. Try again, or reload the page if it keeps happening.', 'error');
     });
   }
 
@@ -2730,31 +2739,37 @@
   }
 
   function loadAccessRequests() {
+    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+      ? event.target.closest('button[onclick*="loadAccessRequests"]')
+      : null;
     var container = document.getElementById('roles-requests-container');
     if (container) {
       container.innerHTML = '<div style="text-align:center;padding:40px;color:var(--tmu);"><div class="spin" style="margin:0 auto 10px;"></div>Loading access requests…</div>';
     }
 
-    apiCall('/api/access-requests')
-      .then(function (res) {
-        var reqs = res.requests || [];
-        _rolesState.allRequests = reqs;
-        var pendingCount = reqs.filter(function (r) {
-          return r.status === 'pending_hod' || r.status === 'pending_sudo' || r.status === 'pending';
-        }).length;
-        var badge = document.getElementById('badge-pending-requests');
-        if (badge) {
-          badge.textContent = pendingCount;
-          badge.style.display = pendingCount > 0 ? 'inline-block' : 'none';
-        }
-        renderAccessRequests();
-      })
-      .catch(function (err) {
-        console.error('[loadAccessRequests error]:', err);
-        if (container) {
-          container.innerHTML = '<div style="text-align:center;padding:40px;color:var(--tmu);">Failed to load access requests: ' + escapeHtml(err.message) + '</div>';
-        }
-      });
+    return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function () {
+      return apiCall('/api/access-requests')
+        .then(function (res) {
+          var reqs = res.requests || [];
+          _rolesState.allRequests = reqs;
+          var pendingCount = reqs.filter(function (r) {
+            return r.status === 'pending_hod' || r.status === 'pending_sudo' || r.status === 'pending';
+          }).length;
+          var badge = document.getElementById('badge-pending-requests');
+          if (badge) {
+            badge.textContent = pendingCount;
+            badge.style.display = pendingCount > 0 ? 'inline-block' : 'none';
+          }
+          renderAccessRequests();
+          return res;
+        });
+    }).catch(function (err) {
+      console.error('[loadAccessRequests error]:', err);
+      if (container) {
+        container.innerHTML = '<div style="text-align:center;padding:40px;color:var(--tmu);">Unable to load access requests right now.</div>';
+      }
+      if (typeof window.dbToast === 'function') window.dbToast('Loading the access requests didn’t work. Give it another try.', 'error');
+    });
   }
 
   function filterAccessRequestsByStatus(status) {
@@ -2883,48 +2898,60 @@
   }
 
   async function hodApproveAccessRequest(requestId) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="hodApproveAccessRequest(\'' + requestId + '\')"]');
     const ok = await showConfirm('Endorse sub-admin access request ' + requestId + ' as Department HOD and forward for Sudo Admin confirmation?', 'HOD Approval');
     if (!ok) return;
-    apiCall('/api/access-requests/' + requestId + '/hod-approve', { method: 'POST' })
-      .then(function () {
-        loadAccessRequests();
-      })
-      .catch(function (err) {
-        console.error('[hodApproveAccessRequest err]:', err);
-        if (typeof window.dbToast === 'function') window.dbToast('Couldn’t approve the access request. Try again, or reload the page if it keeps happening.', 'error');
-      });
+    return withBtn(btn, { busy: 'Approving…', done: 'Approved' }, function () {
+      return apiCall('/api/access-requests/' + requestId + '/hod-approve', { method: 'POST' })
+        .then(function () {
+          loadAccessRequests();
+        });
+    }).catch(function (err) {
+      console.error('[hodApproveAccessRequest err]:', err);
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t approve the access request. Try again, or reload the page if it keeps happening.', 'error');
+    });
   }
 
   async function hodDenyAccessRequest(requestId) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="hodDenyAccessRequest(\'' + requestId + '\')"]');
     var reason = await showPrompt('Enter reason for denying access request ' + requestId + ':', '', 'HOD Denial Reason');
     if (!reason || !reason.trim()) return;
-    apiCall('/api/access-requests/' + requestId + '/hod-deny', {
-      method: 'POST',
-      body: { reason: reason.trim() }
-    })
-    .then(function () {
-      loadAccessRequests();
-    })
-    .catch(function (err) {
+    return withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, function () {
+      return apiCall('/api/access-requests/' + requestId + '/hod-deny', {
+        method: 'POST',
+        body: { reason: reason.trim() }
+      })
+      .then(function () {
+        loadAccessRequests();
+      });
+    }).catch(function (err) {
       console.error('[hodDenyAccessRequest err]:', err);
       if (typeof window.dbToast === 'function') window.dbToast('We couldn’t reject the access request just now. Check your connection and try again.', 'error');
     });
   }
 
   async function approveAccessRequest(requestId) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="approveAccessRequest(\'' + requestId + '\')"]');
     const ok = await showConfirm('Confirm and provision sub-admin access privileges for ' + requestId + '?', 'Sudo Admin Confirmation');
     if (!ok) return;
-    apiCall('/api/access-requests/' + requestId + '/approve', { method: 'POST' })
-      .then(function () {
-        loadAccessRequests();
-        if (_rolesState.activeDeptId && typeof openManagePrivilegesDrawer === 'function') {
-          openManagePrivilegesDrawer(_rolesState.activeDeptId);
-        }
-      })
-      .catch(function (err) {
-        console.error('[approve request err]:', err);
-        if (typeof window.dbToast === 'function') window.dbToast('The access request wasn’t approved. Please try again in a moment.', 'error');
-      });
+    return withBtn(btn, { busy: 'Confirming…', done: 'Confirmed' }, function () {
+      return apiCall('/api/access-requests/' + requestId + '/approve', { method: 'POST' })
+        .then(function () {
+          loadAccessRequests();
+          if (_rolesState.activeDeptId && typeof openManagePrivilegesDrawer === 'function') {
+            openManagePrivilegesDrawer(_rolesState.activeDeptId);
+          }
+        });
+    }).catch(function (err) {
+      console.error('[approve request err]:', err);
+      if (typeof window.dbToast === 'function') window.dbToast('The access request wasn’t approved. Please try again in a moment.', 'error');
+    });
   }
 
   function openApproveWithChangesModal(requestId) {
@@ -3006,59 +3033,80 @@
           enabled: true
         }];
 
-    apiCall('/api/access-requests/' + _activeApproveRequestId + '/approve-with-changes', {
-      method: 'POST',
-      body: {
-        approvedGrants: approvedGrants,
-        decisionNote: noteInput.value.trim()
-      }
-    })
-    .then(function (res) {
-      closeApproveChangesModal();
-      loadAccessRequests();
-      if (_rolesState.activeDeptId && typeof openManagePrivilegesDrawer === 'function') {
-        openManagePrivilegesDrawer(_rolesState.activeDeptId);
-      }
-    })
-    .catch(function (err) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="submitApproveWithChanges"]');
+
+    return withBtn(btn, {
+      busy: 'Authorizing…',
+      done: 'Authorized',
+      doneMs: 700,
+      onDone: function () { closeApproveChangesModal(); }
+    }, function () {
+      return apiCall('/api/access-requests/' + _activeApproveRequestId + '/approve-with-changes', {
+        method: 'POST',
+        body: {
+          approvedGrants: approvedGrants,
+          decisionNote: noteInput.value.trim()
+        }
+      })
+      .then(function (res) {
+        loadAccessRequests();
+        if (_rolesState.activeDeptId && typeof openManagePrivilegesDrawer === 'function') {
+          openManagePrivilegesDrawer(_rolesState.activeDeptId);
+        }
+        return res;
+      });
+    }).catch(function (err) {
       console.error('[approve with changes err]:', err);
       if (typeof window.dbToast === 'function') window.dbToast('Approving the access request didn’t work. Please try again in a moment.', 'error');
     });
   }
 
   async function denyAccessRequest(requestId) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="denyAccessRequest(\'' + requestId + '\')"]');
     var reason = await showPrompt('Enter business reason for denying access request ' + requestId + ':', '', 'Deny Access Request');
     if (!reason || !reason.trim()) return;
 
-    apiCall('/api/access-requests/' + requestId + '/deny', {
-      method: 'POST',
-      body: { reason: reason.trim() }
-    })
-    .then(function () {
-      loadAccessRequests();
-    })
-    .catch(function (err) {
+    return withBtn(btn, { busy: 'Denying…', done: 'Denied' }, function () {
+      return apiCall('/api/access-requests/' + requestId + '/deny', {
+        method: 'POST',
+        body: { reason: reason.trim() }
+      })
+      .then(function () {
+        loadAccessRequests();
+      });
+    }).catch(function (err) {
       console.error('[deny request err]:', err);
       if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while denying the access request. Give it another try.', 'error');
     });
   }
 
   async function withdrawAccessRequest(requestId) {
+    var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
+      ? event.target.closest('button')
+      : document.querySelector('[onclick*="withdrawAccessRequest(\'' + requestId + '\')"]');
     const ok = await showConfirm('Withdraw access request ' + requestId + '?', 'Withdraw Request');
     if (!ok) return;
 
-    apiCall('/api/access-requests/' + requestId + '/withdraw', { method: 'POST' })
-      .then(function () {
-        loadAccessRequests();
-      })
-      .catch(function (err) {
-        console.error('[withdraw request err]:', err);
-        if (typeof window.dbToast === 'function') window.dbToast('Withdrawing the request didn’t work. Please try again.', 'error');
-      });
+    return withBtn(btn, { busy: 'Withdrawing…', done: 'Withdrawn' }, function () {
+      return apiCall('/api/access-requests/' + requestId + '/withdraw', { method: 'POST' })
+        .then(function () {
+          loadAccessRequests();
+        });
+    }).catch(function (err) {
+      console.error('[withdraw request err]:', err);
+      if (typeof window.dbToast === 'function') window.dbToast('Withdrawing the request didn’t work. Please try again.', 'error');
+    });
   }
 
   // ── DIRECT DELEGATION MODAL
   function openGrantModal(targetTeacherId) {
+    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+      ? event.target.closest('button[onclick*="openGrantModal"]')
+      : null;
     var isSudo = isSudoAdmin();
     var modal = document.getElementById('modal-delegate-grant');
     if (!modal) return;
@@ -3104,50 +3152,57 @@
         ? '/api/roles/departments/' + _rolesState.activeDeptId + '/staff?role=ttCoordinator'
         : '/api/roles/staff';
 
-      apiCall(deptUrl)
-        .then(function (res) {
-          var staff = Array.isArray(res) ? res : (res.staff || []);
-          if (staff.length === 0) {
-            teacherSel.innerHTML = '<option value="">No faculty members available</option>';
-            if (typeof SearchableDropdown !== 'undefined') {
-              SearchableDropdown.sync(teacherSel);
+      withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function () {
+        return apiCall(deptUrl)
+          .then(function (res) {
+            var staff = Array.isArray(res) ? res : (res.staff || []);
+            if (staff.length === 0) {
+              teacherSel.innerHTML = '<option value="">No faculty members available</option>';
+              if (typeof SearchableDropdown !== 'undefined') {
+                SearchableDropdown.sync(teacherSel);
+              }
+              return res;
             }
-            return;
-          }
-          teacherSel.innerHTML = '<option value="">Select faculty member…</option>' +
-            staff.map(function (s) {
-              var selected = targetTeacherId && String(s._id) === String(targetTeacherId) ? ' selected' : '';
-              var deptTag = s.department ? ' · ' + escapeHtml(s.department) : '';
-              var subTag = s.employeeNo || s.designation || 'Faculty';
-              var badgeText = s.deptCode || s.department || '';
-              return '<option value="' + s._id + '"' + selected +
-                ' data-name="' + escapeHtml(s.fullName) + '"' +
-                ' data-badge="' + escapeHtml(badgeText) + '"' +
-                ' data-sub="' + escapeHtml(s.employeeNo || '') + '"' +
-                '>' + escapeHtml(s.fullName) + ' (' + escapeHtml(subTag) + deptTag + ')</option>';
-            }).join('');
+            teacherSel.innerHTML = '<option value="">Select faculty member…</option>' +
+              staff.map(function (s) {
+                var selected = targetTeacherId && String(s._id) === String(targetTeacherId) ? ' selected' : '';
+                var deptTag = s.department ? ' · ' + escapeHtml(s.department) : '';
+                var subTag = s.employeeNo || s.designation || 'Faculty';
+                var badgeText = s.deptCode || s.department || '';
+                return '<option value="' + s._id + '"' + selected +
+                  ' data-name="' + escapeHtml(s.fullName) + '"' +
+                  ' data-badge="' + escapeHtml(badgeText) + '"' +
+                  ' data-sub="' + escapeHtml(s.employeeNo || '') + '"' +
+                  '>' + escapeHtml(s.fullName) + ' (' + escapeHtml(subTag) + deptTag + ')</option>';
+              }).join('');
 
-          if (typeof SearchableDropdown !== 'undefined') {
-            if (!SearchableDropdown.get(teacherSel)) {
-              SearchableDropdown.attach(teacherSel, {
-                kind: 'teacher',
-                placeholder: 'Select faculty member…',
-                searchPlaceholder: 'Search faculty by name, ID, or dept…',
-                search: true,
-                showIcon: true,
-                display: 'block'
-              });
-            } else {
-              SearchableDropdown.sync(teacherSel);
+            if (typeof SearchableDropdown !== 'undefined') {
+              if (!SearchableDropdown.get(teacherSel)) {
+                SearchableDropdown.attach(teacherSel, {
+                  kind: 'teacher',
+                  placeholder: 'Select faculty member…',
+                  searchPlaceholder: 'Search faculty by name, ID, or dept…',
+                  search: true,
+                  showIcon: true,
+                  display: 'block'
+                });
+              } else {
+                SearchableDropdown.sync(teacherSel);
+              }
             }
-          }
-        })
-        .catch(function () {
-          teacherSel.innerHTML = '<option value="">Failed to load staff list</option>';
-          if (typeof SearchableDropdown !== 'undefined') {
-            SearchableDropdown.sync(teacherSel);
-          }
-        });
+            return res;
+          });
+      }).catch(function () {
+        teacherSel.innerHTML = '<option value="">Failed to load staff list</option>';
+        if (typeof SearchableDropdown !== 'undefined') {
+          SearchableDropdown.sync(teacherSel);
+        }
+        if (typeof window.dbToast === 'function') {
+          window.dbToast((btn && btn.classList.contains('dpriv-btn-green'))
+            ? 'Something went wrong while loading the department staff. Check your connection and try again.'
+            : 'We couldn’t load the department staff just now. Please try again in a moment.', 'error');
+        }
+      });
     }
 
     // Preset 7 days by default
@@ -3208,35 +3263,37 @@
     });
 
     var submitBtn = document.getElementById('mdg-submit-btn');
-    if (submitBtn) submitBtn.disabled = true;
 
     // Both Super Admin and Sudo Admin create sub-admin access requests
-    apiCall('/api/access-requests', {
-      method: 'POST',
-      body: {
-        forTeacherId: teacherId,
-        pages: selectedPages,
-        page: selectedPages[0],
-        scope: isSudo ? scope : 'department',
-        actions: actions,
-        validFrom: new Date(),
-        validTo: new Date(validTo),
-        reason: reason
-      }
-    })
-    .then(function () {
-      closeGrantModal();
-      loadAccessRequests();
-      if (_rolesState.activeDeptId && typeof openManagePrivilegesDrawer === 'function') {
-        openManagePrivilegesDrawer(_rolesState.activeDeptId);
-      }
-    })
-    .catch(function (err) {
+    return withBtn(submitBtn, {
+      busy: 'Sending…',
+      done: 'Sent',
+      doneMs: 700,
+      onDone: function () { closeGrantModal(); }
+    }, function () {
+      return apiCall('/api/access-requests', {
+        method: 'POST',
+        body: {
+          forTeacherId: teacherId,
+          pages: selectedPages,
+          page: selectedPages[0],
+          scope: isSudo ? scope : 'department',
+          actions: actions,
+          validFrom: new Date(),
+          validTo: new Date(validTo),
+          reason: reason
+        }
+      })
+      .then(function (res) {
+        loadAccessRequests();
+        if (_rolesState.activeDeptId && typeof openManagePrivilegesDrawer === 'function') {
+          openManagePrivilegesDrawer(_rolesState.activeDeptId);
+        }
+        return res;
+      });
+    }).catch(function (err) {
       console.error('[submitGrantOrRequest err]:', err);
       if (typeof window.dbToast === 'function') window.dbToast('Sending your access request didn’t work. Please try again in a moment.', 'error');
-    })
-    .finally(function () {
-      if (submitBtn) submitBtn.disabled = false;
     });
   }
 

@@ -171,7 +171,7 @@
         (window.dsLoadTab || dsLoadTab)('recover', { mode: 'backup' });
       });
       el('ds-hdr-backup-btn').addEventListener('click', function () {
-        dsStartBackup();
+        dsStartBackup(this);
       });
     } else if (cfg.mode === 'recover') {
       var hasBin = S.recycleItems.length > 0 && S.recoverMode === 'deleted';
@@ -252,9 +252,9 @@
       var d = res.data || {};
       S.overview = d;
       renderOverview(d);
-    }).catch(function (err) {
+    }).catch(function () {
       var box = el('ds-ov-checks');
-      if (box) box.innerHTML = '<div style="color:#fecaca;font-size:13px;padding:16px 0;">' + escapeHtml(err.message) + '</div>';
+      if (box) box.innerHTML = '<div style="color:#fecaca;font-size:13px;padding:16px 0;">Unable to load Data &amp; Safety overview right now. Please try again.</div>';
     });
   }
 
@@ -432,19 +432,33 @@
   }
 
   // ── TAB 2: BACKUPS ──
-  function loadBackupsTab() {
-    Promise.all([
-      req('GET', '/api/system/backup/schedule').catch(function () { return { data: {} }; }),
-      req('GET', '/api/system/backups/records?type=' + encodeURIComponent(S.backupFilter)).catch(function () { return { data: { records: [] } }; }),
-      req('GET', '/api/system/data-safety/overview').catch(function () { return { data: {} }; })
-    ]).then(function (arr) {
-      S.schedule = arr[0].data || {};
-      S.backupRecords = (arr[1].data && arr[1].data.records) || [];
-      var ov = arr[2].data || {};
-      renderScheduleForm(S.schedule);
-      renderBackupSecurityCard(ov);
-      renderBackupHistory(S.backupRecords);
-    });
+  function loadBackupsTab(triggerBtn) {
+    var recordsFailed = false;
+    var run = function () {
+      return Promise.all([
+        req('GET', '/api/system/backup/schedule').catch(function () { return { data: {} }; }),
+        req('GET', '/api/system/backups/records?type=' + encodeURIComponent(S.backupFilter)).catch(function () {
+          recordsFailed = true;
+          return { data: { records: [] } };
+        }),
+        req('GET', '/api/system/data-safety/overview').catch(function () { return { data: {} }; })
+      ]).then(function (arr) {
+        S.schedule = arr[0].data || {};
+        S.backupRecords = (arr[1].data && arr[1].data.records) || [];
+        var ov = arr[2].data || {};
+        renderScheduleForm(S.schedule);
+        renderBackupSecurityCard(ov);
+        renderBackupHistory(S.backupRecords);
+        if (recordsFailed) throw new Error('Backup history failed');
+      });
+    };
+    var onErr = function () {
+      if (typeof window.dbToast === 'function') window.dbToast('Unable to load the backup history right now. Wait a few seconds and try again.', 'error');
+    };
+    if (triggerBtn && typeof window.withBtn === 'function') {
+      return withBtn(triggerBtn, { busy: 'Refreshing…', done: 'Refreshed' }, run).catch(onErr);
+    }
+    return run().catch(onErr);
   }
 
   function renderScheduleForm(cfg) {
@@ -466,7 +480,7 @@
   }
 
   function saveSchedulePatch(patch) {
-    var btn = event && event.target ? event.target : document.querySelector('[data-action*="save"]');
+    var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
     withBtn(btn, {
       busy: 'Saving Schedule…',
       done: 'Schedule Saved'
@@ -477,8 +491,8 @@
         if (S.activeTab === 'overview') loadOverviewTab();
         return res;
       });
-    }).catch(function (err) {
-      showToast('Failed to save schedule: ' + (err.message || 'Error'), 'error');
+    }).catch(function () {
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t save the backup schedule. Please try again.', 'error');
     });
   }
 
@@ -555,7 +569,7 @@
     }).join('');
 
     body.querySelectorAll('[data-bk-retry]').forEach(function (b) {
-      b.addEventListener('click', function () { dsStartBackup(); });
+      b.addEventListener('click', function () { dsStartBackup(b); });
     });
     body.querySelectorAll('[data-bk-restore]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -605,7 +619,7 @@
     if (el('ds-bk-run-eta')) el('ds-bk-run-eta').textContent = p.etaText || '';
   }
 
-  function dsStartBackup() {
+  function dsStartBackup(triggerBtn) {
     if (S.activeTab !== 'backups') dsLoadTab('backups');
     var runCard = el('ds-bk-running-card');
     var resCard = el('ds-bk-result-card');
@@ -618,13 +632,17 @@
       os: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '',
       browser: navigator.userAgent || ''
     };
-    req('POST', '/api/system/backup/run', { clientDeviceInfo: clientDeviceInfo }).then(function (res) {
-      S.backupJobId = res.jobId || (res.data && res.data.jobId);
-      if (S.backupPollTimer) clearInterval(S.backupPollTimer);
-      S.backupPollTimer = setInterval(pollBackupJob, 700);
-    }).catch(function (err) {
+    var btn = triggerBtn || ((typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null);
+    withBtn(btn, { busy: 'Starting…', done: 'Started' }, function () {
+      return req('POST', '/api/system/backup/run', { clientDeviceInfo: clientDeviceInfo }).then(function (res) {
+        S.backupJobId = res.jobId || (res.data && res.data.jobId);
+        if (S.backupPollTimer) clearInterval(S.backupPollTimer);
+        S.backupPollTimer = setInterval(pollBackupJob, 700);
+        return res;
+      });
+    }).catch(function () {
       if (runCard) runCard.style.display = 'none';
-      say(err.message || 'Backup failed', 'danger');
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while creating the backup. Give it another try.', 'error');
     });
   }
 
@@ -650,7 +668,6 @@
           if (el('ds-bk-res-restore')) {
             el('ds-bk-res-restore').onclick = function () { dsLoadTab('recover', { mode: 'backup', backupId: r.backupId }); };
           }
-          say('Backup created & verified (' + Number(r.totalDocs || 0).toLocaleString('en-IN') + ' docs)', 'success');
           loadBackupsTab();
           if (S.activeTab === 'overview') loadOverviewTab();
         }, 450);
@@ -658,7 +675,9 @@
         clearInterval(S.backupPollTimer);
         S.backupPollTimer = null;
         if (el('ds-bk-running-card')) el('ds-bk-running-card').style.display = 'none';
-        say(p.error || 'Backup stopped', p.status === 'cancelled' ? 'warn' : 'danger');
+        if (p.status !== 'cancelled' && typeof window.dbToast === 'function') {
+          window.dbToast('Something went wrong while creating the backup. Give it another try.', 'error');
+        }
         loadBackupsTab();
       }
     }).catch(function () {});
@@ -667,14 +686,13 @@
   var _pendingRestoreTestId = 'latest';
   function triggerRestoreTest(backupId, password) {
     _pendingRestoreTestId = backupId || 'latest';
-    var btn = event && event.target ? event.target : document.querySelector('[data-bk-test]');
+    var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[data-bk-test]');
     withBtn(btn, {
       busy: 'Testing Restore…',
       done: 'Test Passed'
     }, function() {
       return req('POST', '/api/system/backups/' + encodeURIComponent(_pendingRestoreTestId) + '/restore-test', password ? { backupPassword: password } : {})
         .then(function (res) {
-          var d = res.data || {};
           var km = el('ds-restore-key-modal');
           if (km && typeof window.closeModal === 'function') window.closeModal(km);
           loadOverviewTab();
@@ -683,17 +701,16 @@
         });
     }).catch(function (err) {
       if (err && err.payload && err.payload.needsKey) {
-        showToast('Backup key required to run restore test', 'info');
         var km = el('ds-restore-key-modal');
         if (el('ds-rk-input')) el('ds-rk-input').value = '';
         if (el('ds-rk-err')) el('ds-rk-err').style.display = 'none';
         if (km && typeof window.openModal === 'function') window.openModal(km);
         return;
       }
-      showToast(err.message || 'Restore test failed', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('The restore test couldn’t be completed. Please try again.', 'error');
       var errBox = el('ds-rk-err');
       if (errBox && el('ds-restore-key-modal') && el('ds-restore-key-modal').classList.contains('open')) {
-        errBox.textContent = err.message || 'Invalid backup key';
+        errBox.textContent = 'The backup key wasn’t accepted. Check it and try again.';
         errBox.style.display = 'block';
       }
     });
@@ -752,8 +769,9 @@
       updateRecycleBadges(S.recycleStats ? S.recycleStats.total : S.recycleItems.length);
       renderRecycleView();
       updateHeader('recover');
-    }).catch(function (err) {
-      if (list) list.innerHTML = '<div style="color:var(--ds-rd);font-size:13px;text-align:center;padding:24px 0;">' + escapeHtml(err.message) + '</div>';
+    }).catch(function () {
+      if (list) list.innerHTML = '<div style="color:var(--ds-rd);font-size:13px;text-align:center;padding:24px 0;">We couldn’t load the recycle bin just now. Give it another try.</div>';
+      if (typeof window.dbToast === 'function') window.dbToast('We couldn’t load the recycle bin just now. Give it another try.', 'error');
     });
   }
 
@@ -997,16 +1015,17 @@
       requireText: false,
       onConfirm: function () {
         if (typeof window.showProgress === 'function') window.showProgress('Restoring record…', 45);
-        req('POST', '/api/recycle-bin/' + encodeURIComponent(id) + '/restore', {}).then(function (d) {
+        return req('POST', '/api/recycle-bin/' + encodeURIComponent(id) + '/restore', {}).then(function () {
           if (typeof window.showProgress === 'function') window.showProgress('Done!', 100);
           setTimeout(function () {
             if (typeof window.closeConfirm === 'function') window.closeConfirm();
-            say('Successfully restored: ' + (d.label || label), 'success');
             loadRecycleBinPage();
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          say(err.message || 'Restore failed', 'danger');
+          if (typeof window.dbToast === 'function') window.dbToast('Restoring the record didn’t work. Please try again.', 'error');
+          if (err) err._handledToast = true;
+          throw err;
         });
       }
     });
@@ -1023,16 +1042,17 @@
       requireText: false,
       onConfirm: function () {
         if (typeof window.showProgress === 'function') window.showProgress('Permanently deleting…', 55);
-        req('DELETE', '/api/recycle-bin/' + encodeURIComponent(id)).then(function () {
+        return req('DELETE', '/api/recycle-bin/' + encodeURIComponent(id)).then(function () {
           if (typeof window.showProgress === 'function') window.showProgress('Done!', 100);
           setTimeout(function () {
             if (typeof window.closeConfirm === 'function') window.closeConfirm();
-            say('Permanently purged: ' + (label || 'Record'), 'success');
             loadRecycleBinPage();
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          say(err.message || 'Delete failed', 'danger');
+          if (typeof window.dbToast === 'function') window.dbToast('The record wasn’t deleted. Please try again in a moment.', 'error');
+          if (err) err._handledToast = true;
+          throw err;
         });
       }
     });
@@ -1050,16 +1070,17 @@
       requireText: false,
       onConfirm: function () {
         if (typeof window.showProgress === 'function') window.showProgress('Restoring records…', 40);
-        req('POST', '/api/recycle-bin/bulk-restore', { ids: ids }).then(function (d) {
+        return req('POST', '/api/recycle-bin/bulk-restore', { ids: ids }).then(function () {
           if (typeof window.showProgress === 'function') window.showProgress('Done!', 100);
           setTimeout(function () {
             if (typeof window.closeConfirm === 'function') window.closeConfirm();
-            say('Restored ' + (d.restoredCount || 0) + ' record(s)', 'success');
             loadRecycleBinPage();
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          say(err.message || 'Bulk restore failed', 'danger');
+          if (typeof window.dbToast === 'function') window.dbToast('Unable to restore the records right now. Check your connection and try again.', 'error');
+          if (err) err._handledToast = true;
+          throw err;
         });
       }
     });
@@ -1077,16 +1098,17 @@
       requireText: false,
       onConfirm: function () {
         if (typeof window.showProgress === 'function') window.showProgress('Purging records…', 45);
-        req('POST', '/api/recycle-bin/bulk-delete', { ids: ids }).then(function (d) {
+        return req('POST', '/api/recycle-bin/bulk-delete', { ids: ids }).then(function () {
           if (typeof window.showProgress === 'function') window.showProgress('Done!', 100);
           setTimeout(function () {
             if (typeof window.closeConfirm === 'function') window.closeConfirm();
-            say('Permanently purged ' + (d.deletedCount || 0) + ' record(s)', 'success');
             loadRecycleBinPage();
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          say(err.message || 'Bulk delete failed', 'danger');
+          if (typeof window.dbToast === 'function') window.dbToast('Couldn’t delete the records. Please try again in a moment.', 'error');
+          if (err) err._handledToast = true;
+          throw err;
         });
       }
     });
@@ -1105,16 +1127,17 @@
       requireText: false,
       onConfirm: function () {
         if (typeof window.showProgress === 'function') window.showProgress('Restoring all…', 40);
-        req('POST', '/api/recycle-bin/bulk-restore', { ids: ids }).then(function (d) {
+        return req('POST', '/api/recycle-bin/bulk-restore', { ids: ids }).then(function () {
           if (typeof window.showProgress === 'function') window.showProgress('Done!', 100);
           setTimeout(function () {
             if (typeof window.closeConfirm === 'function') window.closeConfirm();
-            say('Restored ' + (d.restoredCount || 0) + ' record(s)', 'success');
             loadRecycleBinPage();
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          say(err.message || 'Restore failed', 'danger');
+          if (typeof window.dbToast === 'function') window.dbToast('The records weren’t restored. Wait a few seconds and try again.', 'error');
+          if (err) err._handledToast = true;
+          throw err;
         });
       }
     });
@@ -1132,16 +1155,17 @@
       requireText: true,
       onConfirm: function () {
         if (typeof window.showProgress === 'function') window.showProgress('Emptying Recycle Bin…', 45);
-        req('DELETE', '/api/recycle-bin/empty').then(function (d) {
+        return req('DELETE', '/api/recycle-bin/empty').then(function () {
           if (typeof window.showProgress === 'function') window.showProgress('Done!', 100);
           setTimeout(function () {
             if (typeof window.closeConfirm === 'function') window.closeConfirm();
-            say('Recycle bin emptied (' + (d.purgedCount || 0) + ' removed)', 'success');
             loadRecycleBinPage();
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          say(err.message || 'Failed to empty bin', 'danger');
+          if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while emptying the recycle bin. Try again, or reload the page if it keeps happening.', 'error');
+          if (err) err._handledToast = true;
+          throw err;
         });
       }
     });
@@ -1200,9 +1224,9 @@
           if (firstDrive) S.restore.selectedId = firstDrive.id;
         }
         renderRestoreWizard();
-      }).catch(function (err) {
+      }).catch(function () {
         S.restore.backups = [];
-        S.restore.err = err.message;
+        S.restore.err = 'Unable to load backups right now. Please try again.';
         renderRestoreWizard();
       });
     }
@@ -1382,32 +1406,35 @@
     var r = S.restore;
     r.err = '';
     var btn = el('ds-rs-inspect-btn');
-    if (btn) btn.disabled = true;
-    var p;
-    if (r.file) {
-      var fd = new FormData();
-      fd.append('backupFile', r.file);
-      if (r.key.trim()) fd.append('backupPassword', r.key.trim());
-      p = fetch('/api/system/restore/inspect', { method: 'POST', headers: { Authorization: 'Bearer ' + tok() }, body: fd }).then(function (resp) {
-        return resp.json().then(function (d) { if (!resp.ok || d.error) throw new Error(d.error || 'Inspect failed'); return d; });
+    withBtn(btn, { busy: 'Comparing…', done: 'Ready' }, function () {
+      var p;
+      if (r.file) {
+        var fd = new FormData();
+        fd.append('backupFile', r.file);
+        if (r.key.trim()) fd.append('backupPassword', r.key.trim());
+        p = fetch('/api/system/restore/inspect', { method: 'POST', headers: { Authorization: 'Bearer ' + tok() }, body: fd }).then(function (resp) {
+          return resp.json().then(function (d) { if (!resp.ok || d.error) throw new Error(d.error || 'Inspect failed'); return d; });
+        });
+      } else {
+        p = req('POST', '/api/system/restore/inspect', { backupId: r.selectedId, backupPassword: r.key.trim() || undefined });
+      }
+      return p.then(function (res) {
+        r.session = res.data || res;
+        r.sessionId = r.session.sessionId;
+        r.cols = {};
+        (r.session.collections || []).forEach(function (c) {
+          if (c.inBackup !== null && (c.differ || c.onlyBackup)) {
+            r.cols[c.key] = { on: true, strategy: 'overwrite' };
+          }
+        });
+        r.step = 2;
+        renderRestoreWizard();
+        return res;
       });
-    } else {
-      p = req('POST', '/api/system/restore/inspect', { backupId: r.selectedId, backupPassword: r.key.trim() || undefined });
-    }
-    p.then(function (res) {
-      r.session = res.data || res;
-      r.sessionId = r.session.sessionId;
-      r.cols = {};
-      (r.session.collections || []).forEach(function (c) {
-        if (c.inBackup !== null && (c.differ || c.onlyBackup)) {
-          r.cols[c.key] = { on: true, strategy: 'overwrite' };
-        }
-      });
-      r.step = 2;
+    }).catch(function () {
+      r.err = 'Could not open that backup. Check the backup key and try again.';
       renderRestoreWizard();
-    }).catch(function (err) {
-      r.err = err.message || 'Could not open backup';
-      renderRestoreWizard();
+      if (typeof window.dbToast === 'function') window.dbToast('Could not open that backup. Check the backup key and try again.', 'error');
     });
   }
 
@@ -1417,41 +1444,51 @@
     Object.keys(r.cols).forEach(function (k) {
       if (r.cols[k] && r.cols[k].on) collections[k] = { strategy: r.cols[k].strategy || 'overwrite', recordChoices: {} };
     });
-    req('POST', '/api/system/restore/' + encodeURIComponent(r.sessionId) + '/plan', { collections: collections }).then(function (res) {
-      r.plan = res.data || res;
-      r.step = 3;
-      r.err = '';
+    var btn = el('ds-rs-plan-btn');
+    withBtn(btn, { busy: 'Checking…', done: 'Checked' }, function () {
+      return req('POST', '/api/system/restore/' + encodeURIComponent(r.sessionId) + '/plan', { collections: collections }).then(function (res) {
+        r.plan = res.data || res;
+        r.step = 3;
+        r.err = '';
+        renderRestoreWizard();
+        return res;
+      });
+    }).catch(function () {
+      r.err = 'Unable to check the restore plan right now. Please try again.';
       renderRestoreWizard();
-    }).catch(function (err) {
-      r.err = err.message || 'Plan check failed';
-      renderRestoreWizard();
+      if (typeof window.dbToast === 'function') window.dbToast('Unable to check the restore plan right now. Please try again.', 'error');
     });
   }
 
   function executeRestoreBackup() {
     var r = S.restore;
-    req('POST', '/api/system/restore/' + encodeURIComponent(r.sessionId) + '/execute', {
-      maintenance: true,
-      notify: true,
-      typed: r.typed.trim()
-    }).then(function () {
-      r.step = 4;
-      r.run = { status: 'running', pct: 5 };
+    var btn = el('ds-rs-exec-btn');
+    withBtn(btn, { busy: 'Starting…', done: 'Started' }, function () {
+      return req('POST', '/api/system/restore/' + encodeURIComponent(r.sessionId) + '/execute', {
+        maintenance: true,
+        notify: true,
+        typed: r.typed.trim()
+      }).then(function (res) {
+        r.step = 4;
+        r.run = { status: 'running', pct: 5 };
+        renderRestoreWizard();
+        if (r.pollTimer) clearInterval(r.pollTimer);
+        r.pollTimer = setInterval(function () {
+          req('GET', '/api/system/restore/' + encodeURIComponent(r.sessionId) + '/progress').then(function (p) {
+            r.run = p;
+            renderRestoreWizard();
+            if (p.status === 'done' || p.status === 'failed') {
+              clearInterval(r.pollTimer);
+              r.pollTimer = null;
+            }
+          }).catch(function () {});
+        }, 1200);
+        return res;
+      });
+    }).catch(function () {
+      r.err = 'Unable to start the restore right now. Please try again.';
       renderRestoreWizard();
-      if (r.pollTimer) clearInterval(r.pollTimer);
-      r.pollTimer = setInterval(function () {
-        req('GET', '/api/system/restore/' + encodeURIComponent(r.sessionId) + '/progress').then(function (p) {
-          r.run = p;
-          renderRestoreWizard();
-          if (p.status === 'done' || p.status === 'failed') {
-            clearInterval(r.pollTimer);
-            r.pollTimer = null;
-          }
-        }).catch(function () {});
-      }, 1200);
-    }).catch(function (err) {
-      r.err = err.message || 'Failed to start restore';
-      renderRestoreWizard();
+      if (typeof window.dbToast === 'function') window.dbToast('Unable to start the restore right now. Please try again.', 'error');
     });
   }
 
@@ -1474,7 +1511,9 @@
       fillSelect(el('ds-exp-att-class'), 'All classes', (f.classes || []).map(function (x) { return [x.id, x.name]; }));
 
       renderExportHistory(d.recentExports || []);
-    }).catch(function () {});
+    }).catch(function () {
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t count the students. Check your connection and try again.', 'error');
+    });
   }
 
   function fillSelect(sel, allLabel, pairs) {
@@ -1521,7 +1560,7 @@
       if (el('ds-exp-att-class') && el('ds-exp-att-class').value) body.classId = el('ds-exp-att-class').value;
     }
 
-    var btn = event && event.target ? event.target : document.querySelector('[data-action*="export"]');
+    var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[data-exp-run="' + type + '"]');
     withBtn(btn, {
       busy: 'Preparing Export…',
       done: 'Export Downloaded'
@@ -1538,8 +1577,14 @@
         loadExportTab();
         return d;
       });
-    }).catch(function (err) {
-      showToast(err.message || 'Export failed', 'error');
+    }).catch(function () {
+      var errMap = {
+        students: 'We couldn’t prepare the export just now. Please try again.',
+        teachers: 'Preparing the export didn’t work. Please try again in a moment.',
+        attendance: 'The export wasn’t prepared. Give it another try.',
+        all: 'Something went wrong while preparing the export. Wait a few seconds and try again.'
+      };
+      if (typeof window.dbToast === 'function') window.dbToast(errMap[type] || 'Something went wrong while preparing the export. Wait a few seconds and try again.', 'error');
     });
   }
 
@@ -1816,22 +1861,20 @@
           var sbtn = el('ds-cm-run-safety-btn');
           if (sbtn) {
             sbtn.addEventListener('click', function () {
-              sbtn.disabled = true;
-              sbtn.textContent = 'Running…';
-              req('POST', '/api/system/cleanup/safety-backup', {}).then(function () {
-                say('Safety backup verified', 'success');
-                refreshCleanupImpact();
-              }).catch(function (err) {
-                sbtn.disabled = false;
-                sbtn.textContent = 'Back up now';
-                say(err.message || 'Safety backup failed', 'danger');
+              withBtn(sbtn, { busy: 'Running…', done: 'Verified' }, function () {
+                return req('POST', '/api/system/cleanup/safety-backup', {}).then(function (res) {
+                  refreshCleanupImpact();
+                  return res;
+                });
+              }).catch(function () {
+                if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while creating the safety backup. Please try again.', 'error');
               });
             });
           }
         }
       }
-    }).catch(function (err) {
-      if (impactBox) impactBox.textContent = err.message || 'Could not preview impact.';
+    }).catch(function () {
+      if (impactBox) impactBox.textContent = 'Could not preview impact right now.';
     });
   }
 
@@ -1850,18 +1893,17 @@
     if (phrase !== cfg.phrase) return showErr('Type "' + cfg.phrase + '" exactly to continue.');
 
     var btn = el('ds-cm-submit');
-    if (btn) btn.disabled = true;
-
-    var reqPromise;
-    if (action === 'deleteByType') {
-      var cols = Array.from(S.confirm.collections);
-      if (!cols.length) {
-        if (btn) btn.disabled = false;
-        return showErr('Select at least one type to delete.');
+    var task = function () {
+      if (action === 'deleteByType') {
+        var cols = Array.from(S.confirm.collections);
+        if (!cols.length) {
+          var vErr = new Error('Select at least one type to delete.');
+          vErr._validationMsg = 'Select at least one type to delete.';
+          return Promise.reject(vErr);
+        }
+        return req('POST', '/api/system/delete-adder', { collections: cols, password: pw });
       }
-      reqPromise = req('POST', '/api/system/delete-adder', { collections: cols, password: pw });
-    } else {
-      reqPromise = req('POST', '/api/system/cleanup/execute', {
+      return req('POST', '/api/system/cleanup/execute', {
         action: action,
         scope: S.confirm.scope,
         from: S.confirm.from || undefined,
@@ -1869,19 +1911,29 @@
         password: pw,
         typedPhrase: phrase
       });
-    }
+    };
 
-    reqPromise.then(function (d) {
-      if (btn) btn.disabled = false;
-      var modal = el('ds-confirm-modal');
-      if (modal && typeof window.closeModal === 'function') window.closeModal(modal);
-      var cnt = d.deleted !== undefined ? d.deleted : 0;
-      say(action === 'deleteByType' ? ('Moved ' + cnt + ' records to Recycle Bin') : ('Completed · ' + cnt + ' records removed'), 'success');
-      loadCleanupTab();
-      updateRecycleCountBadgeOnly();
+    withBtn(btn, {
+      busy: 'Working…',
+      done: 'Done',
+      doneMs: 600,
+      onDone: function () {
+        var modal = el('ds-confirm-modal');
+        if (modal && typeof window.closeModal === 'function') window.closeModal(modal);
+      }
+    }, function () {
+      return task().then(function (d) {
+        loadCleanupTab();
+        updateRecycleCountBadgeOnly();
+        return d;
+      });
     }).catch(function (err) {
-      if (btn) btn.disabled = false;
-      showErr(err.message || 'Operation failed');
+      if (err && err._validationMsg) {
+        showErr(err._validationMsg);
+        return;
+      }
+      showErr('We couldn’t complete that cleanup action. Please try again.');
+      if (typeof window.dbToast === 'function') window.dbToast('We couldn’t complete that cleanup action. Please try again.', 'error');
     });
   }
 
@@ -1915,15 +1967,19 @@
       });
     });
 
-    if (el('ds-ov-backup-btn')) el('ds-ov-backup-btn').addEventListener('click', dsStartBackup);
+    if (el('ds-ov-backup-btn')) el('ds-ov-backup-btn').addEventListener('click', function () { dsStartBackup(this); });
     if (el('ds-bk-run-cancel')) {
       el('ds-bk-run-cancel').addEventListener('click', function () {
         if (!S.backupJobId) return;
-        req('POST', '/api/system/backup/cancel/' + encodeURIComponent(S.backupJobId), {}).then(function () {
-          if (S.backupPollTimer) clearInterval(S.backupPollTimer);
-          if (el('ds-bk-running-card')) el('ds-bk-running-card').style.display = 'none';
-          say('Backup cancelled', 'warn');
-        }).catch(function () {});
+        withBtn(this, { busy: 'Cancelling…', done: 'Cancelled' }, function () {
+          return req('POST', '/api/system/backup/cancel/' + encodeURIComponent(S.backupJobId), {}).then(function (res) {
+            if (S.backupPollTimer) clearInterval(S.backupPollTimer);
+            if (el('ds-bk-running-card')) el('ds-bk-running-card').style.display = 'none';
+            return res;
+          });
+        }).catch(function () {
+          if (typeof window.dbToast === 'function') window.dbToast('Couldn’t cancel the backup. Please try again.', 'error');
+        });
       });
     }
 
@@ -1949,7 +2005,7 @@
       if (typeof window.nav === 'function') window.nav('drive');
     });
     if (el('ds-bk-rtest-btn')) el('ds-bk-rtest-btn').addEventListener('click', function () { triggerRestoreTest('latest'); });
-    if (el('ds-bk-hist-refresh')) el('ds-bk-hist-refresh').addEventListener('click', loadBackupsTab);
+    if (el('ds-bk-hist-refresh')) el('ds-bk-hist-refresh').addEventListener('click', function () { loadBackupsTab(this); });
 
     document.querySelectorAll('#ds-bk-filter-chips [data-bk-type]').forEach(function (chip) {
       chip.addEventListener('click', function () {

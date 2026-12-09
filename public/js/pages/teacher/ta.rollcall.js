@@ -167,7 +167,7 @@
       S.saving = true; S.saveErr = ''; paint();
       TA.saveAttendance(S.rows, S.extra).then(function () {
         S.saved = true; S.savedAt = new Date().toISOString(); S.undo = []; S.msg = ''; var p = TA.policy; S.editUntil = Number(p.lockHours) > 0 ? Date.now() + Number(p.lockHours) * 3600000 : null;
-      }).catch(function (e) { S.saveErr = e.message || 'Could not save attendance.'; TA.toast(S.saveErr, 'error'); })
+      }).catch(function (e) { S.saveErr = (e && e.message) || 'Could not save attendance.'; TA.toast('The attendance wasn’t saved. Check your connection and try again.', 'error'); })
         .then(function () { S.saving = false; paint(); });
     }
   };

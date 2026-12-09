@@ -77,8 +77,8 @@ async function withBtn(btn, options, task) {
     btn.disabled = false;
     btn.removeAttribute('aria-busy');
 
-    // Show error message if available
-    if (err && err.message) {
+    // Show inline error message only when explicitly opted in
+    if (opts.inlineError && err && err.message) {
       showInlineError(btn, err.message);
     }
 

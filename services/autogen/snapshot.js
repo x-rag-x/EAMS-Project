@@ -13,6 +13,7 @@ const TTTime = require('../../public/js/shared/ttTime.shared');
 const { computeSeniorityScore } = require('../workload');
 const { isPristineDraft } = require('../pristineDraft');
 const { timingSetCodeForYear } = require('../../utils/timingSet');
+const { normalizeYearRange } = require('../../utils/yearFormat');
 
 const WEEKDAYS_5 = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 const WEEKDAYS_6 = [...WEEKDAYS_5, 'Saturday'];
@@ -49,6 +50,64 @@ function normalizeHallType(type) {
   if (t.toLowerCase() === 'lab') return 'Lab';
   if (t.toLowerCase() === 'theory' || t.toLowerCase() === 'classroom') return 'Classroom';
   return t;
+}
+
+const ROMAN_TOKENS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+function normalizeRomanToken(val, stripWordsRegex) {
+  const raw = String(val || '').replace(stripWordsRegex, ' ').trim().toUpperCase();
+  if (!raw) return '';
+  const numMatch = raw.match(/\b(10|[1-9])\b/);
+  if (numMatch) return ROMAN_TOKENS[Number(numMatch[1]) - 1] || raw;
+  const romanMatch = raw.match(/\b(VIII|VII|III|IV|IX|VI|II|I|V|X)\b/);
+  return romanMatch ? romanMatch[1] : raw;
+}
+
+function normalizeYearToken(val) {
+  return normalizeRomanToken(val, /\b(year|yr|st|nd|rd|th)\b/gi);
+}
+
+function normalizeSemesterToken(val) {
+  return normalizeRomanToken(val, /\b(semester|sem|st|nd|rd|th)\b/gi);
+}
+
+function normalizeBatchRange(val) {
+  const cleaned = String(val || '').replace(/[\u2012\u2013\u2014\u2015]/g, '-').trim();
+  return normalizeYearRange(cleaned);
+}
+
+const SEM_TO_YEAR_TOKEN = {
+  I: 'I', II: 'I',
+  III: 'II', IV: 'II',
+  V: 'III', VI: 'III',
+  VII: 'IV', VIII: 'IV'
+};
+
+function inferYearFromSemester(semVal) {
+  const s = normalizeSemesterToken(semVal);
+  return SEM_TO_YEAR_TOKEN[s] || '';
+}
+
+function resolveCanonicalTimingSetCode(cls, { batchYearMap, semSetsDocs = [] } = {}) {
+  const explicitYear = cls?.year || '';
+  const clsBatch = normalizeBatchRange(cls?.batch);
+  const clsDept = String(cls?.deptId || cls?.departmentId || '');
+  const batchYear = clsBatch && batchYearMap ? (batchYearMap.get(`${clsDept}|${clsBatch}`) || batchYearMap.get(clsBatch) || '') : '';
+  let semSetYear = '';
+  if (!explicitYear && !batchYear && clsBatch && semSetsDocs.length) {
+    const matched = semSetsDocs.find(s =>
+      (!s.deptId || !clsDept || String(s.deptId) === clsDept)
+      && s.batch && normalizeBatchRange(s.batch) === clsBatch && s.year
+    );
+    if (matched) semSetYear = matched.year;
+  }
+  const semDerivedYear = inferYearFromSemester(cls?.sem || cls?.semester);
+  const resolvedYear = explicitYear || batchYear || semSetYear || semDerivedYear || '';
+  const byYear = timingSetCodeForYear(resolvedYear);
+  const rawExplicit = cls?.timingSetCode || cls?.timingSet || '';
+  return {
+    timingSetCode: byYear || rawExplicit || 'SET_1',
+    resolvedYear
+  };
 }
 
 function normalizeSlot(raw, fallbackClassId = '') {
@@ -108,9 +167,15 @@ function maxPeriodForTimingSet(timingSetCode) {
   return TTBlocks.DEFAULT_MAX_PERIOD || 9;
 }
 
-function buildWorkloadPolicyMap(policiesDocs, responsibilitiesDocs) {
+function buildWorkloadPolicyMap(policiesDocs, responsibilitiesDocs, deptId = '') {
   const policyMap = {};
-  for (const pol of policiesDocs || []) {
+  const targetDept = String(deptId || '');
+  const orderedPolicies = [...(policiesDocs || [])].sort((a, b) => {
+    const aMatch = targetDept && String(a?.deptId || '') === targetDept ? 1 : 0;
+    const bMatch = targetDept && String(b?.deptId || '') === targetDept ? 1 : 0;
+    return aMatch - bMatch; // Matching dept runs last so it cleanly overrides generic/other policies
+  });
+  for (const pol of orderedPolicies) {
     if (!Array.isArray(pol.designationRules)) continue;
     for (const r of pol.designationRules) {
       if (!r || !r.designation) continue;
@@ -126,31 +191,45 @@ function buildWorkloadPolicyMap(policiesDocs, responsibilitiesDocs) {
     }
   }
   const respLoadByTeacher = {};
+  const responsibilitiesByTeacher = {};
   for (const resp of responsibilitiesDocs || []) {
     const hrs = Number(resp.workloadPeriodsPerWeek) || 0;
     for (const tid of resp.assignedTeachers || []) {
       const k = String(tid);
       respLoadByTeacher[k] = (respLoadByTeacher[k] || 0) + hrs;
+      if (!responsibilitiesByTeacher[k]) responsibilitiesByTeacher[k] = [];
+      responsibilitiesByTeacher[k].push({
+        _id: resp._id,
+        name: resp.name || '',
+        workloadPeriodsPerWeek: hrs
+      });
     }
   }
-  return { workloadPolicy: policyMap, responsibilityLoadByTeacher: respLoadByTeacher };
+  return { workloadPolicy: policyMap, responsibilityLoadByTeacher: respLoadByTeacher, responsibilitiesByTeacher };
 }
 
 function buildSubjectEntry(subj, overrides = {}) {
   const id = String(subj._id || subj.id);
   const isLab = subj.type === 'Lab';
-  const isBlend = Boolean(subj.isBlend);
+  const isBlend = overrides.isBlend !== undefined ? Boolean(overrides.isBlend) : Boolean(subj.isBlend);
+  const effectiveDeptId = overrides.teachingDeptId
+    ? String(overrides.teachingDeptId)
+    : (subj.deptId ? String(subj.deptId) : String(subj.departmentId || ''));
   const extractedShort = subj.subjectCode
     ? (String(subj.subjectCode).includes('-') ? String(subj.subjectCode).replace(/^[^-]+-/, '') : String(subj.subjectCode))
     : '';
+  const shortForm = String(subj.shortForm || subj.shortName || extractedShort || '').trim();
+  const shortLabel = shortForm || String(subj.courseCode || subj.code || subj.name || id).trim();
   return {
     id,
     _id: id,
-    name: subj.name || subj.shortForm || extractedShort || subj.code || id,
-    code: subj.shortForm || subj.shortName || extractedShort || subj.courseCode || subj.code || subj.name || id,
+    name: subj.name || shortLabel || id,
+    shortForm: shortLabel,
+    shortName: String(subj.shortName || subj.shortForm || shortLabel).trim(),
+    code: shortLabel,
     courseCode: subj.courseCode || subj.code || '',
-    departmentId: subj.deptId ? String(subj.deptId) : String(subj.departmentId || ''),
-    deptId: subj.deptId ? String(subj.deptId) : '',
+    departmentId: effectiveDeptId,
+    deptId: effectiveDeptId,
     type: subj.type || (isLab ? 'Lab' : 'Theory'),
     isBlend,
     blendTheorySlots: Number(overrides.blendTheorySlots ?? subj.blendTheorySlots) || 0,
@@ -175,6 +254,26 @@ function resolveClassCurriculum(cls, context) {
   const classSubjectsMap = new Map();
   const classStaffLinks = [];
 
+  const clsDept = String(cls.deptId || cls.departmentId || '');
+  const clsBatch = normalizeBatchRange(cls.batch);
+  const clsYear = normalizeYearToken(cls.year);
+  const clsSem = normalizeSemesterToken(cls.sem || cls.semester);
+  const semSetRank = (s) => (s.status === 'Locked' ? 3 : (s.status === 'HOD_Approved' ? 2 : 1));
+  const semSetsForClass = (semesterSubjectSets || []).filter(s => {
+    const linked = Array.isArray(s.classIds) && s.classIds.some(id => String(id) === cid);
+    if (linked) return true;
+    if (s.deptId && clsDept && String(s.deptId) !== clsDept) return false;
+    if (s.batch && clsBatch && normalizeBatchRange(s.batch) !== clsBatch) return false;
+    if (s.year && clsYear && normalizeYearToken(s.year) !== clsYear) return false;
+    if (s.semester && clsSem && normalizeSemesterToken(s.semester) !== clsSem) return false;
+    return true;
+  }).sort((a, b) => {
+    const aLink = Array.isArray(a.classIds) && a.classIds.some(id => String(id) === cid) ? 1 : 0;
+    const bLink = Array.isArray(b.classIds) && b.classIds.some(id => String(id) === cid) ? 1 : 0;
+    return (bLink - aLink) || (semSetRank(b) - semSetRank(a));
+  });
+  const matchingSemSet = semSetsForClass[0] || null;
+
   if (css && Array.isArray(css.items) && css.items.length) {
     for (const item of css.items) {
       const sid = String(item.subjectId || '');
@@ -196,12 +295,6 @@ function resolveClassCurriculum(cls, context) {
       }
     }
   } else {
-    const matchingSemSet = (semesterSubjectSets || []).find(s =>
-      String(s.deptId) === String(cls.deptId || cls.departmentId || '')
-      && (!s.batch || s.batch === cls.batch)
-      && (!s.year || s.year === cls.year)
-      && (!s.semester || s.semester === cls.sem)
-    );
     if (matchingSemSet && Array.isArray(matchingSemSet.subjects)) {
       const overrideBySubj = new Map((matchingSemSet.perClassOverrides || [])
         .filter(o => String(o.classId) === cid)
@@ -216,8 +309,10 @@ function resolveClassCurriculum(cls, context) {
           slotsTarget: ov.slotsTarget ?? entry.slotsTarget,
           slotsMax: ov.slotsMax ?? entry.slotsMax,
           blockLength: entry.blockLength,
+          isBlend: entry.isBlend,
           blendTheorySlots: entry.blendTheorySlots,
-          blendLabSlots: entry.blendLabSlots
+          blendLabSlots: entry.blendLabSlots,
+          teachingDeptId: entry.teachingDeptId
         }));
       }
     }
@@ -244,7 +339,7 @@ function resolveClassCurriculum(cls, context) {
     if (classSubjectsMap.size === 0 && !matchingSemSet) {
       // Fallback: dept subjects only when neither assignments nor subject sets exist
       for (const s of allSubjects) {
-        if (String(s.deptId || '') === String(cls.deptId || cls.departmentId || '')) {
+        if (String(s.deptId || '') === clsDept) {
           classSubjectsMap.set(String(s._id), buildSubjectEntry(s));
         }
       }
@@ -253,9 +348,7 @@ function resolveClassCurriculum(cls, context) {
 
   const now = Date.now();
   const hasConfirm = Boolean(confirmationsByClass.get(cid)?.some(c => !c.expiresAt || new Date(c.expiresAt).getTime() > now));
-  const semApproved = Boolean((semesterSubjectSets || []).some(s =>
-    String(s.deptId) === String(cls.deptId || '') && (s.status === 'HOD_Approved' || s.status === 'Locked')
-  ));
+  const semApproved = Boolean(matchingSemSet && (matchingSemSet.status === 'HOD_Approved' || matchingSemSet.status === 'Locked'));
 
   return {
     subjects: [...classSubjectsMap.values()],
@@ -376,7 +469,7 @@ async function buildWorkspaceSnapshot(params = {}) {
     if (c.advisorTeacherId) advisorMap.set(String(c.advisorTeacherId), String(c._id));
   }
 
-  const { workloadPolicy, responsibilityLoadByTeacher } = buildWorkloadPolicyMap(policiesDocs, responsibilitiesDocs);
+  const { workloadPolicy, responsibilityLoadByTeacher, responsibilitiesByTeacher } = buildWorkloadPolicyMap(policiesDocs, responsibilitiesDocs, deptIdStr);
   const availByTeacher = new Map(availDocs.map(a => [String(a.teacherId), a]));
 
   const teacherSeniority = {};
@@ -393,22 +486,46 @@ async function buildWorkspaceSnapshot(params = {}) {
       isAdvisorOf: advisorMap.get(id) || t.isAdvisorOf || null,
       unavailableSlots: (avail && Array.isArray(avail.unavailable) ? avail.unavailable : t.unavailableSlots) || [],
       preferredSlots: (avail && Array.isArray(avail.preferred) ? avail.preferred : []) || [],
-      responsibilityLoad: responsibilityLoadByTeacher[id] || 0
+      responsibilityLoad: responsibilityLoadByTeacher[id] || 0,
+      responsibilities: responsibilitiesByTeacher[id] || []
     };
   });
 
+  const roomIdByHallNo = new Map();
+  for (const r of allRoomsDocs) {
+    const rid = String(r._id);
+    for (const label of [r.hallNo, r.name]) {
+      const norm = String(label || '').trim().toLowerCase();
+      if (norm && !roomIdByHallNo.has(norm)) roomIdByHallNo.set(norm, rid);
+    }
+  }
+
+  const batchYearMap = new Map();
+  for (const c of allClassesDocs) {
+    const b = normalizeBatchRange(c.batch);
+    if (b && c.year) {
+      const d = String(c.deptId || '');
+      if (d && !batchYearMap.has(`${d}|${b}`)) batchYearMap.set(`${d}|${b}`, c.year);
+      if (!batchYearMap.has(b)) batchYearMap.set(b, c.year);
+    }
+  }
+
   const classes = allClassesDocs.map(c => {
     const id = String(c._id);
-    const tsCode = c.timingSetCode || timingSetCodeForYear(c.year) || 'SET_1';
+    const { timingSetCode: tsCode, resolvedYear } = resolveCanonicalTimingSetCode(c, { batchYearMap, semSetsDocs });
+    const resolvedRoomId = c.roomId
+      ? String(c.roomId)
+      : (roomIdByHallNo.get(String(c.hallNo || '').trim().toLowerCase()) || '');
     return {
       ...c,
       id,
       _id: id,
       name: c.name || id,
+      year: c.year || resolvedYear || '',
       departmentId: c.deptId ? String(c.deptId) : '',
       timingSetCode: tsCode,
-      roomId: c.roomId ? String(c.roomId) : '',
-      hallId: c.roomId ? String(c.roomId) : ''
+      roomId: resolvedRoomId,
+      hallId: resolvedRoomId
     };
   });
 
@@ -477,8 +594,8 @@ async function buildWorkspaceSnapshot(params = {}) {
 
   for (const cls of targetClassDocs) {
     const cid = String(cls._id);
-    const tsCode = cls.timingSetCode || timingSetCodeForYear(cls.year) || 'SET_1';
-    const workingDays = saturdayMode === 'separate' ? WEEKDAYS_6 : WEEKDAYS_5;
+    const { timingSetCode: tsCode } = resolveCanonicalTimingSetCode(cls, { batchYearMap, semSetsDocs });
+    const workingDays = (saturdayMode === 'separate' || saturdayMode === 'Mode 2') ? WEEKDAYS_6 : WEEKDAYS_5;
     const maxPeriod = maxPeriodForTimingSet(tsCode);
     const draftDoc = draftByClassId.get(cid);
     const prodDoc = prodByClassId.get(cid);

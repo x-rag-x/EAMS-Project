@@ -260,7 +260,8 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
     }
 
     draftClass.slotRevs = draftClass.slotRevs || {};
-    const currentRev = Number(draftClass.slotRevs[slotKey]) || 1;
+    const rawRev = draftClass.slotRevs[slotKey];
+    const currentRev = (rawRev !== undefined && rawRev !== null && Number.isFinite(Number(rawRev))) ? Number(rawRev) : 1;
 
     // Per-Cell Concurrency Control (baseRev validation, bypassed on force push)
     if (!op.force && baseRev !== undefined && baseRev !== null && Number(baseRev) !== currentRev) {

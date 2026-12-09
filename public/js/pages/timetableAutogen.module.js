@@ -43,7 +43,18 @@
     { key: 'coordination', title: 'Other departments', desc: 'Open draft clashes' }
   ];
 
-  var THEORY_COLORS = ['ags-cell-lavender', 'ags-cell-mint', 'ags-cell-periwinkle', 'ags-cell-peach', 'ags-cell-teal'];
+  var THEORY_COLORS = [
+    'ags-cell-lavender',
+    'ags-cell-mint',
+    'ags-cell-periwinkle',
+    'ags-cell-peach',
+    'ags-cell-teal',
+    'ags-cell-rose',
+    'ags-cell-amber',
+    'ags-cell-sky',
+    'ags-cell-sage',
+    'ags-cell-indigo'
+  ];
   var LAB_COLORS = ['ags-cell-lab-green', 'ags-cell-lab-teal', 'ags-cell-lab-indigo'];
 
   var _mountEl = null;
@@ -63,6 +74,9 @@
     newBatch: '',
     newName: '',
     selectedClassIds: [],
+    primaryRoomDrafts: {},
+    savingRooms: false,
+    roomSaveError: '',
     creating: false,
     createError: '',
     scope: 'batch',
@@ -105,6 +119,9 @@
     matrixView: null,
     editedClasses: [],
     validationResult: null,
+    clashPlan: null,
+    clashTestLoading: false,
+    clashApplyLoading: false,
     confirmMixedClashes: false,
     applying: false,
     applyResult: null,
@@ -183,8 +200,16 @@
     return false;
   }
 
+  function preferredRunUrlKey(run, fallbackId) {
+    return (run && run.trackId) ? String(run.trackId) : String(fallbackId || '');
+  }
+
   function getUrlRunId() {
     try {
+      if (root.MusterRoute && typeof root.MusterRoute.legacyParams === 'function') {
+        var lp = root.MusterRoute.legacyParams();
+        if (lp && lp.get('runId')) return lp.get('runId') || '';
+      }
       var sp = new URLSearchParams(root.location ? root.location.search : '');
       return sp.get('runId') || '';
     } catch (_) {
@@ -310,10 +335,117 @@
     return r ? (r.hallNo || r.name || '') : '';
   }
 
+  var FALLBACK_SET_1_YEARS = { '1': 1, '1ST': 1, I: 1, FIRST: 1, '4': 1, '4TH': 1, IV: 1, FOURTH: 1 };
+  var FALLBACK_SET_2_YEARS = { '2': 1, '2ND': 1, II: 1, SECOND: 1, '3': 1, '3RD': 1, III: 1, THIRD: 1 };
+  var FALLBACK_SEM_TO_YEAR = { '1': 'I', I: 'I', '2': 'I', II: 'I', '3': 'II', III: 'II', '4': 'II', IV: 'II', '5': 'III', V: 'III', '6': 'III', VI: 'III', '7': 'IV', VII: 'IV', '8': 'IV', VIII: 'IV' };
+  var CANONICAL_TIMING_PERIODS = {
+    SET_1: [
+      { number: 1, start: '08:30', end: '09:15', isBreak: false, label: 'P1' },
+      { number: 2, start: '09:15', end: '10:00', isBreak: false, label: 'P2' },
+      { number: 0, start: '10:00', end: '10:15', isBreak: true, type: 'break', label: 'Break' },
+      { number: 3, start: '10:15', end: '11:00', isBreak: false, label: 'P3' },
+      { number: 4, start: '11:00', end: '11:45', isBreak: false, label: 'P4' },
+      { number: 5, start: '11:45', end: '12:30', isBreak: false, label: 'P5' },
+      { number: 0, start: '12:30', end: '13:15', isBreak: true, type: 'lunch', label: 'Lunch' },
+      { number: 6, start: '13:15', end: '14:00', isBreak: false, label: 'P6' },
+      { number: 7, start: '14:00', end: '14:45', isBreak: false, label: 'P7' },
+      { number: 0, start: '14:45', end: '15:00', isBreak: true, type: 'tea', label: 'Tea' },
+      { number: 8, start: '15:00', end: '15:45', isBreak: false, label: 'P8' },
+      { number: 9, start: '15:45', end: '16:30', isBreak: false, label: 'P9' }
+    ],
+    SET_2: [
+      { number: 1, start: '08:30', end: '09:15', isBreak: false, label: 'P1' },
+      { number: 2, start: '09:15', end: '10:00', isBreak: false, label: 'P2' },
+      { number: 3, start: '10:00', end: '10:45', isBreak: false, label: 'P3' },
+      { number: 0, start: '10:45', end: '11:00', isBreak: true, type: 'break', label: 'Break' },
+      { number: 4, start: '11:00', end: '11:45', isBreak: false, label: 'P4' },
+      { number: 5, start: '11:45', end: '12:30', isBreak: false, label: 'P5' },
+      { number: 6, start: '12:30', end: '13:15', isBreak: false, label: 'P6' },
+      { number: 0, start: '13:15', end: '14:00', isBreak: true, type: 'lunch', label: 'Lunch' },
+      { number: 7, start: '14:00', end: '14:45', isBreak: false, label: 'P7' },
+      { number: 8, start: '14:45', end: '15:30', isBreak: false, label: 'P8' },
+      { number: 0, start: '15:30', end: '15:45', isBreak: true, type: 'tea', label: 'Tea' },
+      { number: 9, start: '15:45', end: '16:30', isBreak: false, label: 'P9' }
+    ]
+  };
+
+  function timingSetForYearValue(year) {
+    if (root.TTTime && typeof root.TTTime.timingSetForYear === 'function') {
+      return root.TTTime.timingSetForYear(year);
+    }
+    if (year === null || year === undefined) return null;
+    var tokens = String(year).trim().toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+    for (var i = 0; i < tokens.length; i++) {
+      if (FALLBACK_SET_1_YEARS[tokens[i]]) return 'SET_1';
+      if (FALLBACK_SET_2_YEARS[tokens[i]]) return 'SET_2';
+    }
+    return null;
+  }
+
+  function resolveYearForClass(c) {
+    if (c && c.year) return String(c.year).trim();
+    var all = getMasterData().classes || [];
+    var batch = classBatchValue(c) || _st.newBatch || (activeWorkspace() && activeWorkspace().academicYear) || '';
+    if (batch) {
+      var peer = all.find(function (x) { return x && x.year && classBatchValue(x) === batch; });
+      if (peer && peer.year) return String(peer.year).trim();
+    }
+    var semRaw = c && (c.sem || c.semester);
+    if (semRaw) {
+      var semTok = String(semRaw).replace(/\b(semester|sem)\b/gi, '').trim().toUpperCase();
+      if (FALLBACK_SEM_TO_YEAR[semTok]) return FALLBACK_SEM_TO_YEAR[semTok];
+    }
+    return '';
+  }
+
+  function resolveTimingCode(c) {
+    var yr = resolveYearForClass(c);
+    var byYear = yr ? timingSetForYearValue(yr) : null;
+    if (byYear) return byYear;
+    var explicit = (c && (c.timingSetCode || c.timingSet)) || '';
+    if (explicit) {
+      var up = String(explicit).trim().toUpperCase();
+      if (up === '2' || up === 'SET_2' || up === 'SET2') return 'SET_2';
+      if (up === '1' || up === 'SET_1' || up === 'SET1') return 'SET_1';
+    }
+    return 'SET_1';
+  }
+
+  function formatShortTime12(hhmm) {
+    var parts = String(hhmm || '').split(':');
+    var h = parseInt(parts[0], 10);
+    var m = parts[1] || '00';
+    if (isNaN(h)) return String(hhmm || '');
+    var h12 = ((h + 11) % 12) + 1;
+    return h12 + ':' + m;
+  }
+
+  function resolveTimingSchedule(c) {
+    var code = resolveTimingCode(c);
+    var sharedSet = (root.TTTime && root.TTTime.TIMING_SETS && root.TTTime.TIMING_SETS[code]) || null;
+    var rawPeriods = (sharedSet && Array.isArray(sharedSet.periods) && sharedSet.periods.length)
+      ? sharedSet.periods
+      : (CANONICAL_TIMING_PERIODS[code] || CANONICAL_TIMING_PERIODS.SET_1);
+    return {
+      code: code,
+      cols: rawPeriods.map(function (item) {
+        var num = Number(item.periodNumber !== undefined ? item.periodNumber : (item.number || 0));
+        var isBrk = Boolean(item.isBreak || item.type === 'break' || item.type === 'lunch' || item.type === 'tea' || num === 0);
+        var range = formatShortTime12(item.start) + '\u2013' + formatShortTime12(item.end);
+        if (isBrk) {
+          var brkName = item.type === 'lunch' || /lunch/i.test(item.label || '')
+            ? 'Lunch'
+            : (item.type === 'tea' || /tea/i.test(item.label || '') ? 'Tea' : 'Break');
+          return { brk: brkName, range: range };
+        }
+        return { p: num, time: formatShortTime12(item.start), range: range };
+      })
+    };
+  }
+
   function resolveTimingLabel(c) {
-    var code = (c && (c.timingSetCode || c.timingSet)) || '';
-    if (!code) return 'Set 1';
-    return String(code).replace(/^SET_?/i, 'Set ');
+    var code = resolveTimingCode(c);
+    return code === 'SET_2' ? 'Set 2' : 'Set 1';
   }
 
   function isSubjectSetConfirmedForClass(c) {
@@ -389,6 +521,126 @@
     }
   }
 
+  function availableTheoryRooms() {
+    var md = getMasterData();
+    return (md.rooms || []).filter(function (r) {
+      return r && r.type !== 'Lab' && r.rawType !== 'Lab' && (!r.status || r.status === 'Available');
+    });
+  }
+
+  function effectivePrimaryRoomId(cls) {
+    if (!cls) return '';
+    var cid = String(cls._id || cls.id);
+    if (Object.prototype.hasOwnProperty.call(_st.primaryRoomDrafts, cid)) {
+      return String(_st.primaryRoomDrafts[cid] || '');
+    }
+    var rid = cls.roomId && (cls.roomId._id || cls.roomId);
+    if (rid) return String(rid);
+    if (cls.hallNo) {
+      var rm = (getMasterData().rooms || []).find(function (r) {
+        return String(r.hallNo || r.name || '').trim().toLowerCase() === String(cls.hallNo).trim().toLowerCase();
+      });
+      if (rm) return String(rm._id || rm.id);
+    }
+    return '';
+  }
+
+  function primaryRoomAssignmentsState() {
+    var picked = selectedScopeClasses();
+    var usage = {};
+    picked.forEach(function (c) {
+      var rid = effectivePrimaryRoomId(c);
+      if (rid) {
+        if (!usage[rid]) usage[rid] = [];
+        usage[rid].push(c.name || c.code || String(c._id || c.id));
+      }
+    });
+    var rows = picked.map(function (c) {
+      var cid = String(c._id || c.id);
+      var rid = effectivePrimaryRoomId(c);
+      var dupes = rid && usage[rid] && usage[rid].length > 1
+        ? usage[rid].filter(function (n) { return n !== (c.name || c.code || cid); })
+        : [];
+      return {
+        cid: cid,
+        className: c.name || c.code || cid,
+        roomId: rid,
+        duplicateWith: dupes,
+        missing: !rid
+      };
+    });
+    var hasDirty = Object.keys(_st.primaryRoomDrafts).length > 0;
+    var hasIssues = rows.some(function (r) { return r.missing || r.duplicateWith.length > 0; });
+    return { rows: rows, usage: usage, hasDirty: hasDirty, hasIssues: hasIssues };
+  }
+
+  function autoFillPrimaryRooms() {
+    var rooms = availableTheoryRooms();
+    var stateInfo = primaryRoomAssignmentsState();
+    var used = {};
+    stateInfo.rows.forEach(function (r) {
+      if (r.roomId && !r.duplicateWith.length) used[r.roomId] = true;
+    });
+    var seenKeep = {};
+    stateInfo.rows.forEach(function (r) {
+      if (r.roomId && !seenKeep[r.roomId]) {
+        seenKeep[r.roomId] = true;
+        used[r.roomId] = true;
+        return;
+      }
+      var free = rooms.find(function (rm) { return !used[String(rm._id || rm.id)]; });
+      if (free) {
+        var fid = String(free._id || free.id);
+        _st.primaryRoomDrafts[r.cid] = fid;
+        used[fid] = true;
+      }
+    });
+    _st.roomSaveError = '';
+    _st.testResult = null;
+    renderAndBind();
+  }
+
+  async function savePrimaryRooms(silent) {
+    if (_st.savingRooms) return false;
+    var stateInfo = primaryRoomAssignmentsState();
+    if (!stateInfo.rows.length) return false;
+    _st.savingRooms = true;
+    _st.roomSaveError = '';
+    if (!silent) renderAndBind();
+    try {
+      var wsId = await ensureWorkspaceProvisioned();
+      if (!wsId) {
+        _st.roomSaveError = _st.createError || 'Select or create a workspace first.';
+        return false;
+      }
+      var res = await apiReq('POST', '/autogen/primary-rooms', {
+        workspaceId: wsId,
+        assignments: stateInfo.rows.map(function (r) {
+          return { classId: r.cid, roomId: r.roomId || null };
+        })
+      });
+      var updated = (res && res.data && Array.isArray(res.data.updated)) ? res.data.updated : [];
+      var md = getMasterData();
+      updated.forEach(function (u) {
+        var cls = (md.classes || []).find(function (c) { return String(c._id || c.id) === String(u.classId); });
+        if (cls) {
+          cls.roomId = u.roomId || null;
+          cls.hallNo = u.hallNo || '';
+        }
+      });
+      _st.primaryRoomDrafts = {};
+      _st.testResult = null;
+      if (!silent) showMsg('Primary classrooms saved.', 'success');
+      return true;
+    } catch (err) {
+      _st.roomSaveError = (err && err.message) || 'Could not save primary classrooms.';
+      return false;
+    } finally {
+      _st.savingRooms = false;
+      renderAndBind();
+    }
+  }
+
   function isTerminalStatus(status) {
     return ['completed', 'partial', 'stopped', 'failed'].indexOf(String(status || '')) !== -1;
   }
@@ -427,18 +679,89 @@
 
   function lookupSubjectCode(slot) {
     if (!slot) return '';
-    if (slot.subjectCode) return String(slot.subjectCode);
+    if (slot.subjectShortName || slot.shortName || slot.shortForm) {
+      return String(slot.subjectShortName || slot.shortName || slot.shortForm);
+    }
     var md = getMasterData();
     var found = (md.subjects || []).find(function (s) { return String(s._id) === String(slot.subjectId || ''); });
+    if (found && (found.shortForm || found.shortName)) return String(found.shortForm || found.shortName);
+    if (slot.subjectCode) return String(slot.subjectCode);
     return found ? (found.code || found.courseCode || found.name || '') : (slot.subjectName || slot.subject || '');
   }
 
   function lookupSubjectLabel(slot) {
     if (!slot) return '';
+    if (slot.subjectShortName || slot.shortName || slot.shortForm) {
+      return String(slot.subjectShortName || slot.shortName || slot.shortForm);
+    }
     var md = getMasterData();
     var found = (md.subjects || []).find(function (s) { return String(s._id) === String(slot.subjectId || ''); });
-    if (found) return found.code || found.name || '';
+    if (found) return found.shortForm || found.shortName || found.code || found.name || '';
     return slot.subjectCode || slot.subjectName || slot.subject || 'Subject';
+  }
+
+  function lookupSubjectDisplay(slot) {
+    if (!slot) return '';
+    var md = getMasterData();
+    var found = (md.subjects || []).find(function (s) { return String(s._id) === String(slot.subjectId || ''); });
+    var shortForm = String(
+      slot.subjectShortName || slot.shortName || slot.shortForm ||
+      (found && (found.shortForm || found.shortName)) || ''
+    ).trim();
+    var courseCode = String(
+      (found && (found.courseCode || (found.code && found.code !== shortForm ? found.code : ''))) ||
+      slot.courseCode ||
+      (slot.subjectCode && slot.subjectCode !== shortForm ? slot.subjectCode : '') || ''
+    ).trim();
+    if (courseCode && shortForm && courseCode.toUpperCase() !== shortForm.toUpperCase()) {
+      return courseCode + ' ' + shortForm;
+    }
+    return shortForm || courseCode || String(slot.subjectCode || slot.subjectName || slot.subject || 'Subject');
+  }
+
+  function optionPlacedPeriods(opt) {
+    if (!opt || !Array.isArray(opt.grid)) return 0;
+    return opt.grid.reduce(function (acc, s) { return acc + Math.max(1, Number((s && s.span) || 1)); }, 0);
+  }
+
+  function optionUnplacedPeriods(opt) {
+    if (!opt) return 9999;
+    if (Array.isArray(opt.unplaced) && opt.unplaced.length) {
+      return opt.unplaced.reduce(function (acc, u) { return acc + Math.max(1, Number((u && (u.shortfall || u.periods || u.count)) || 1)); }, 0);
+    }
+    return Number(opt.unplacedCount || 0);
+  }
+
+  function compareOptionQuality(a, b) {
+    var failA = (!a || a.state === 'failed') ? 1 : 0;
+    var failB = (!b || b.state === 'failed') ? 1 : 0;
+    if (failA !== failB) return failA - failB;
+    var hardA = Number((a && a.hardViolationCount) || 0);
+    var hardB = Number((b && b.hardViolationCount) || 0);
+    if (hardA !== hardB) return hardA - hardB;
+    var unpA = optionUnplacedPeriods(a);
+    var unpB = optionUnplacedPeriods(b);
+    if (unpA !== unpB) return unpA - unpB;
+    var plA = optionPlacedPeriods(a);
+    var plB = optionPlacedPeriods(b);
+    if (plA !== plB) return plB - plA;
+    var warnA = (a && Array.isArray(a.warnings)) ? a.warnings.length : 0;
+    var warnB = (b && Array.isArray(b.warnings)) ? b.warnings.length : 0;
+    if (warnA !== warnB) return warnA - warnB;
+    var prefA = Number((a && a.prefScore) || 0);
+    var prefB = Number((b && b.prefScore) || 0);
+    if (prefA !== prefB) return prefB - prefA;
+    return Number((a && a.option) || 1) - Number((b && b.option) || 1);
+  }
+
+  function pickBestOptionForClass(cr) {
+    var opts = (cr && Array.isArray(cr.options)) ? cr.options : [];
+    var opt1 = opts.find(function (o) { return Number(o.option) === 1; }) || null;
+    var opt2 = opts.find(function (o) { return Number(o.option) === 2; }) || null;
+    if (!opt1 && !opt2) return 1;
+    if (!opt2 || opt2.state === 'failed') return (opt1 && opt1.state !== 'failed') ? 1 : 2;
+    if (!opt1 || opt1.state === 'failed') return 2;
+    return compareOptionQuality(opt1, opt2) <= 0 ? 1 : 2;
   }
 
   function seedDefaultSelectionsFromRun(run) {
@@ -447,11 +770,9 @@
       var cr = run.classResults[i];
       var cid = String(cr.classId);
       if (!_st.selections[cid]) {
-        var opt1 = (cr.options || []).find(function (o) { return Number(o.option) === 1; });
-        var opt2 = (cr.options || []).find(function (o) { return Number(o.option) === 2; });
         var defaultPick = (cr.chosenOption === 1 || cr.chosenOption === 2)
           ? cr.chosenOption
-          : ((opt1 && opt1.state !== 'failed') ? 1 : ((opt2 && opt2.state !== 'failed') ? 2 : 1));
+          : pickBestOptionForClass(cr);
         _st.selections[cid] = defaultPick;
       }
     }
@@ -636,26 +957,43 @@
     }
   }
 
-  async function runPreflightTest() {
+  async function runPreflightTest(btn) {
+    var targetBtn = btn || (typeof document !== 'undefined' ? document.getElementById('ags-run-test-btn') : null);
     _st.maintenanceBlocked = false;
     _st.testLoading = true;
     _st.testError = '';
     renderAndBind();
-    try {
+    var validationOnly = false;
+    var task = async function () {
       var wsId = await ensureWorkspaceProvisioned();
       if (!wsId) {
-        _st.testLoading = false;
-        renderAndBind();
-        return null;
+        if (_st.createError === 'Pick at least one class first.') {
+          validationOnly = true;
+          return null;
+        }
+        throw new Error(_st.createError || 'Workspace setup failed.');
+      }
+      if (Object.keys(_st.primaryRoomDrafts).length > 0) {
+        var savedRooms = await savePrimaryRooms(true);
+        if (!savedRooms && _st.roomSaveError) throw new Error(_st.roomSaveError);
       }
       var res = await apiReq('POST', '/autogen/test', normalizedPayload(), { timeout: 120000 });
       _st.testResult = (res && res.data) ? res.data : null;
       return _st.testResult;
+    };
+    try {
+      if (typeof root.withBtn === 'function') {
+        return await root.withBtn(targetBtn, { busy: 'Checking…', done: 'Checked' }, task);
+      }
+      return await task();
     } catch (err) {
       if (err && (err.status === 503 || (err.data && err.data.code === 'PUB-23'))) {
         _st.maintenanceBlocked = true;
       }
-      _st.testError = (err && err.message) || 'Pre-flight check failed.';
+      if (!validationOnly) {
+        _st.testError = (err && err.message) || 'Pre-flight check failed.';
+        if (typeof dbToast === 'function') dbToast('Couldn’t run the check. Give it another try.', 'error');
+      }
       return null;
     } finally {
       _st.testLoading = false;
@@ -680,6 +1018,14 @@
         _st.runStarting = false;
         renderAndBind();
         return;
+      }
+      if (Object.keys(_st.primaryRoomDrafts).length > 0) {
+        var saved = await savePrimaryRooms(true);
+        if (!saved && _st.roomSaveError) {
+          _st.runStarting = false;
+          renderAndBind();
+          return;
+        }
       }
       if (!_st.testResult) {
         var checkRes = await apiReq('POST', '/autogen/test', normalizedPayload(), { timeout: 120000 });
@@ -724,7 +1070,7 @@
       _st.viewMode = 'studio';
       _st.ruleBookOpen = false;
       _st.step = 'generate';
-      syncRunIdToUrl(_st.runId);
+      syncRunIdToUrl(preferredRunUrlKey(_st.run, _st.runId));
       loadDraftWorkspaces({ silent: true });
       loadRunHistory({ silent: true });
       renderAndBind();
@@ -736,7 +1082,7 @@
       } else if (err && (err.status === 503 || code === 'PUB-23')) {
         _st.maintenanceBlocked = true;
       } else {
-        showMsg((err && err.message) || 'Could not start AutoGen.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t start AutoGen right now. Please try again.', 'error');
       }
     } finally {
       _st.runStarting = false;
@@ -754,7 +1100,7 @@
       schedulePoll(_st.runId);
     } catch (err) {
       _st.stopPending = false;
-      showMsg((err && err.message) || 'Failed to stop run.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t stop the AutoGen run. Please try again.', 'error');
       renderAndBind();
     }
   }
@@ -762,13 +1108,14 @@
   async function openRun(runId) {
     if (!runId) return;
     _st.runId = String(runId);
-    syncRunIdToUrl(_st.runId);
     stopPolling();
     try {
       var res = await apiReq('GET', '/autogen/runs/' + encodeURIComponent(_st.runId));
       var run = res && res.data ? res.data : null;
       if (!run) return;
       _st.run = run;
+      if (run._id) _st.runId = String(run._id);
+      syncRunIdToUrl(preferredRunUrlKey(run, _st.runId));
       if (run.workspaceId) {
         _st.workspaceId = String(run.workspaceId);
         _st.wsMode = 'existing';
@@ -783,11 +1130,15 @@
       _st.applyResult = null;
       _st.editedClasses = [];
       _st.validationResult = null;
+      _st.clashPlan = null;
       if (run.scope) _st.scope = run.scope;
       if (run.targetClassId) _st.targetClassId = String(run.targetClassId);
       if (run.strategy) _st.strategy = run.strategy;
       if (run.staffingMode) _st.staffingMode = run.staffingMode;
       if (run.timeBudget) _st.timeBudget = run.timeBudget;
+      if (Array.isArray(run.conditions) && run.conditions.length) {
+        _st.selectedConditions = run.conditions.filter(function (c) { return LOCKED_DEFAULTS.indexOf(c) === -1; });
+      }
       seedDefaultSelectionsFromRun(run);
       _st.viewMode = 'studio';
       _st.step = (Array.isArray(run.classResults) && run.classResults.length && isTerminalStatus(run.status) && run.status !== 'failed')
@@ -798,7 +1149,7 @@
         schedulePoll(_st.runId);
       }
     } catch (err) {
-      showMsg((err && err.message) || 'Failed to load AutoGen run.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t load the AutoGen run. Please try again.', 'error');
     }
   }
 
@@ -858,14 +1209,21 @@
     renderAndBind();
   }
 
-  async function archiveDraftWorkspace(wsId) {
+  async function archiveDraftWorkspace(wsId, btn) {
     if (!wsId) return;
-    try {
+    var targetBtn = btn || (typeof document !== 'undefined' ? document.querySelector('.ags-draft-archive-btn[data-ws-id="' + String(wsId).replace(/"/g, '\\"') + '"]') : null);
+    var task = async function () {
       await apiReq('POST', '/autogen/draft-workspaces/' + encodeURIComponent(wsId) + '/archive', {});
-      showMsg('Kept option archived.', 'info');
       await loadDraftWorkspaces();
+    };
+    try {
+      if (typeof root.withBtn === 'function') {
+        await root.withBtn(targetBtn, { busy: 'Archiving…', done: 'Archived' }, task);
+      } else {
+        await task();
+      }
     } catch (err) {
-      showMsg((err && err.message) || 'Archive failed.', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to archive the draft right now. Please try again.', 'error');
     }
   }
 
@@ -898,7 +1256,7 @@
     return results.some(function (cr) { return Number(_st.selections[String(cr.classId)] || 1) !== Number(cr.chosenOption || 0); });
   }
 
-  async function applySelectedOptions(forceConfirmMixed, confirmReplaceEdits) {
+  async function applySelectedOptions(forceConfirmMixed, confirmReplaceEdits, confirmStale) {
     if (!_st.runId || _st.applying) return;
     _st.applying = true;
     _st.applyError = '';
@@ -913,6 +1271,7 @@
         confirmMixedClashes: Boolean(_st.confirmMixedClashes),
         replace: isApplied(),
         confirmReplaceEdits: Boolean(confirmReplaceEdits),
+        confirmStale: confirmStale !== undefined ? Boolean(confirmStale) : true,
         label: 'autogen'
       }, { timeout: 120000 });
       _st.applyResult = (res && res.data) ? res.data : { ok: true };
@@ -928,12 +1287,14 @@
         });
       }
       _st.wsIsNew = false;
+      if (_st.workspaceId) _st.wsMode = 'existing';
       _st.validationResult = null;
       _st.confirmMixedClashes = false;
       if (typeof root.invalidateTimetableCaches === 'function') root.invalidateTimetableCaches();
       showMsg('Saved as workspace drafts.', 'success');
       loadDraftWorkspaces({ silent: true });
       loadRunHistory({ silent: true });
+      return true;
     } catch (err) {
       var d = (err && err.data) || {};
       var details = d.details || {};
@@ -962,6 +1323,134 @@
       _st.applying = false;
       renderAndBind();
     }
+    return false;
+  }
+
+  async function relaxRulesAndRerun(ruleCsv) {
+    if (_st.runStarting) return;
+    var toRemove = String(ruleCsv || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    if (toRemove.length) {
+      _st.selectedConditions = _st.selectedConditions.filter(function (id) { return toRemove.indexOf(id) === -1; });
+    }
+    _st.timeBudget = '5m';
+    _st.testResult = null;
+    await startAutoGenRun();
+  }
+
+  async function repairAndCompletePartialRun() {
+    if (_st.runStarting || _st.applying) return;
+    if (!isApplied() || selectionChanged()) {
+      var saved = await applySelectedOptions(true, false);
+      if (!saved) return;
+    }
+    if (_st.workspaceId) _st.wsMode = 'existing';
+    _st.strategy = 'fix';
+    _st.timeBudget = '5m';
+    _st.testResult = null;
+    await startAutoGenRun();
+  }
+
+  async function rerunFullBudgetSearch() {
+    if (_st.runStarting) return;
+    _st.timeBudget = '5m';
+    _st.testResult = null;
+    await startAutoGenRun();
+  }
+
+  async function saveAndOpenMatrix() {
+    if (!isApplied() || selectionChanged()) {
+      var saved = await applySelectedOptions(false, false);
+      if (!saved) return;
+    }
+    var openWs = (_st.run && _st.run.workspaceId) || _st.workspaceId;
+    if (openWs && typeof root.openWorkspacePage === 'function') {
+      root.openWorkspacePage(String(openWs));
+      return;
+    }
+    if (typeof root.switchTab === 'function') {
+      root.switchTab('grid');
+    }
+  }
+
+  async function testResolveClashes() {
+    if (!_st.runId || _st.clashTestLoading) return;
+    _st.clashTestLoading = true;
+    _st.applyError = '';
+    renderAndBind();
+    try {
+      var res = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/resolve-clashes', {
+        selections: buildSelectionsArray(),
+        previewOnly: true
+      }, { timeout: 120000 });
+      _st.clashPlan = (res && res.data) ? res.data : null;
+      if (_st.clashPlan && _st.clashPlan.resolvedCount > 0) {
+        showMsg('Test run found fixes for ' + _st.clashPlan.resolvedCount + ' clash(es). Review and apply below.', 'success');
+      }
+    } catch (err) {
+      _st.applyError = (err && err.message) || 'Could not test-run clash resolution.';
+    } finally {
+      _st.clashTestLoading = false;
+      renderAndBind();
+    }
+  }
+
+  async function applyResolvedClashes() {
+    if (!_st.runId || _st.clashApplyLoading) return;
+    _st.clashApplyLoading = true;
+    _st.applyError = '';
+    renderAndBind();
+    try {
+      var res = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/resolve-clashes', {
+        selections: buildSelectionsArray(),
+        previewOnly: false
+      }, { timeout: 120000 });
+      var data = (res && res.data) ? res.data : null;
+      _st.clashPlan = null;
+      _st.validationResult = null;
+      var savedSelections = Object.assign({}, _st.selections);
+      await openRun(_st.runId);
+      _st.selections = savedSelections;
+      await validateCurrentSelection();
+      if (data && data.ok && (!_st.validationResult || _st.validationResult.ok)) {
+        _st.validationResult = null;
+        _st.clashPlan = null;
+        showMsg('All clashes resolved! You can now save cleanly.', 'success');
+      }
+    } catch (err) {
+      _st.applyError = (err && err.message) || 'Could not apply clash fixes.';
+    } finally {
+      _st.clashApplyLoading = false;
+      renderAndBind();
+    }
+  }
+
+  async function autoAlignMixedClashes() {
+    var results = (_st.run && _st.run.classResults) || [];
+    if (!results.length) return;
+    var vote1 = 0;
+    var vote2 = 0;
+    results.forEach(function (cr) {
+      var cur = Number(_st.selections[String(cr.classId)] || pickBestOptionForClass(cr) || 1);
+      if (cur === 2) vote2++;
+      else vote1++;
+    });
+    var alignedOpt = vote2 > vote1 ? 2 : 1;
+    results.forEach(function (cr) {
+      var avail = (cr.options || []).find(function (o) { return Number(o.option) === alignedOpt && o.state !== 'failed'; });
+      if (avail) _st.selections[String(cr.classId)] = alignedOpt;
+    });
+    await validateCurrentSelection();
+  }
+
+  async function fixAllClashesInOneRepairRun() {
+    if (_st.runStarting || _st.applying) return;
+    var saved = await applySelectedOptions(true, false);
+    if (!saved) return;
+    if (_st.workspaceId) _st.wsMode = 'existing';
+    _st.strategy = 'fix';
+    _st.timeBudget = '5m';
+    _st.testResult = null;
+    await startAutoGenRun();
   }
 
   function resetToSetup() {
@@ -1034,12 +1523,15 @@
   // ── Edge State Card Builders (12 states matching Edge states.png) ──────────────
   function renderEdgeCard(opts) {
     var boxRows = Array.isArray(opts.rows) && opts.rows.length
-      ? '<div class="ags-edge-box">' + opts.rows.map(function (r) {
-          return '<div class="ags-edge-box-row">' +
-            '<span>' + r.left + '</span>' +
-            '<span>' + r.right + '</span>' +
-          '</div>';
-        }).join('') + '</div>'
+      ? '<div class="ags-edge-box' + (opts.scrollable ? ' is-scroll' : '') + '">' +
+          (opts.summaryHtml ? '<div class="ags-edge-summary">' + opts.summaryHtml + '</div>' : '') +
+          opts.rows.map(function (r) {
+            return '<div class="ags-edge-box-row">' +
+              '<span>' + r.left + '</span>' +
+              '<span>' + r.right + '</span>' +
+            '</div>';
+          }).join('') +
+        '</div>'
       : '';
     var actionsHtml = (opts.actions && opts.actions.length)
       ? '<div class="ags-edge-actions">' + opts.actions.join('') + '</div>'
@@ -1263,7 +1755,8 @@
             var checked = isClassChecked(c);
             var confirmed = isSubjectSetConfirmedForClass(c);
             var metaParts = [];
-            if (c.semester) metaParts.push('Sem ' + c.semester);
+            var semVal = c.semester || c.sem;
+            if (semVal) metaParts.push('Sem ' + semVal);
             metaParts.push(resolveTimingLabel(c));
             var hall = resolveHallLabel(c);
             if (hall) metaParts.push(hall);
@@ -1280,6 +1773,59 @@
           }).join('')
         : '<div style="grid-column:1/-1;font-size:12.5px;color:#6b7280;padding:8px 0;">No classes available for this selection.</div>') +
     '</div>';
+
+    var proomState = primaryRoomAssignmentsState();
+    var theoryRooms = availableTheoryRooms();
+    var assignedUniqueCount = proomState.rows.filter(function (r) { return !r.missing && !r.duplicateWith.length; }).length;
+    var hasDuplicates = proomState.rows.some(function (r) { return r.duplicateWith.length > 0; });
+    var proomBadgeCls = hasDuplicates ? 'ags-badge-danger' : (!proomState.hasIssues ? 'ags-badge-ok' : 'ags-badge-neutral');
+    var proomBadgeText = hasDuplicates
+      ? 'Duplicate room'
+      : (!proomState.hasIssues ? 'All unique' : (assignedUniqueCount + ' of ' + proomState.rows.length + ' set'));
+    var primaryRoomsHtml = proomState.rows.length
+      ? '<div class="ags-prooms-box">' +
+          '<div class="ags-prooms-hd">' +
+            '<div class="ags-prooms-title">' +
+              '<div class="ags-prooms-title-row">' +
+                '<span>Primary classrooms (1 per class)</span>' +
+                '<span class="ags-badge ' + proomBadgeCls + '">' + esc(proomBadgeText) + '</span>' +
+              '</div>' +
+              '<span class="ags-prooms-sub">Each class keeps its own dedicated Theory classroom</span>' +
+            '</div>' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-autofill-rooms-btn">Auto-fill free rooms</button>' +
+              (proomState.hasDirty
+                ? '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-save-rooms-btn" ' + (_st.savingRooms ? 'disabled' : '') + '>' + (_st.savingRooms ? 'Saving\u2026' : 'Save rooms') + '</button>'
+                : '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-save-rooms-btn" disabled>Saved</button>') +
+            '</div>' +
+          '</div>' +
+          (_st.roomSaveError ? '<div class="ags-badge ags-badge-danger" style="margin-bottom:10px;">' + esc(_st.roomSaveError) + '</div>' : '') +
+          '<div class="ags-prooms-grid">' +
+            proomState.rows.map(function (r) {
+              var clsState = r.duplicateWith.length ? ' is-bad' : (!r.missing ? ' is-assigned' : '');
+              var tagText = r.duplicateWith.length
+                ? ('Shared with ' + r.duplicateWith.join(', '))
+                : (r.missing ? 'Unassigned' : 'Unique');
+              return '<div class="ags-proom-item' + clsState + '">' +
+                '<div class="ags-proom-top">' +
+                  '<span class="ags-proom-cls">' + esc(r.className) + '</span>' +
+                  '<span class="ags-proom-tag">' + esc(tagText) + '</span>' +
+                '</div>' +
+                '<select class="ags-proom-sel" data-ags-proom-class="' + esc(r.cid) + '" aria-label="Primary classroom for ' + esc(r.className) + '">' +
+                  '<option value="">Choose classroom\u2026</option>' +
+                  theoryRooms.map(function (rm) {
+                    var rid = String(rm._id || rm.id);
+                    var rmLabel = rm.hallNo || rm.name || rid;
+                    var usedBy = (proomState.usage[rid] || []).filter(function (n) { return n !== r.className; });
+                    var optTxt = rmLabel + (usedBy.length ? (' (in use: ' + usedBy.join(', ') + ')') : '');
+                    return '<option value="' + esc(rid) + '" ' + (rid === r.roomId ? 'selected' : '') + '>' + esc(optTxt) + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>'
+      : '';
 
     var bottomMetaHtml = '<div class="ags-setup-meta-row">' +
       (_st.wsMode === 'new'
@@ -1351,6 +1897,7 @@
           '</div>' +
           classSelectorHtml +
           classesGridHtml +
+          primaryRoomsHtml +
           (_st.createError ? '<div class="ags-badge ags-badge-danger" style="margin-bottom:10px;">' + esc(_st.createError) + '</div>' : '') +
           bottomMetaHtml +
         '</div>' +
@@ -1379,21 +1926,21 @@
           '</div>' +
           '<div class="ags-inline-opts">' +
             '<div class="ags-inline-grp">' +
-              '<span class="ags-inline-lbl">Staff</span>' +
+              '<span class="ags-inline-lbl">Staff:</span>' +
               '<div class="ags-seg">' +
                 '<button type="button" class="ags-seg-btn ' + (_st.staffingMode === 'keep' ? 'is-active' : '') + '" data-ags-staff="keep">Keep assigned</button>' +
                 '<button type="button" class="ags-seg-btn ' + (_st.staffingMode === 'restaff' ? 'is-active' : '') + '" data-ags-staff="restaff">Auto-assign</button>' +
               '</div>' +
             '</div>' +
             '<div class="ags-inline-grp">' +
-              '<span class="ags-inline-lbl">Saturday</span>' +
+              '<span class="ags-inline-lbl">Day Order:</span>' +
               '<div class="ags-seg">' +
                 '<button type="button" class="ags-seg-btn ' + (_st.saturdayMode === 'Mode 1' ? 'is-active' : '') + '" data-ags-sat="Mode 1">Mon\u2013Fri</button>' +
-                '<button type="button" class="ags-seg-btn ' + (_st.saturdayMode === 'Mode 2' ? 'is-active' : '') + '" data-ags-sat="Mode 2">Separate Saturday</button>' +
+                '<button type="button" class="ags-seg-btn ' + (_st.saturdayMode === 'Mode 2' ? 'is-active' : '') + '" data-ags-sat="Mode 2">Mon\u2013Sat</button>' +
               '</div>' +
             '</div>' +
             '<div class="ags-inline-grp">' +
-              '<span class="ags-inline-lbl">Time budget</span>' +
+              '<span class="ags-inline-lbl">Time budget:</span>' +
               '<div class="ags-seg">' +
                 [
                   { k: 'auto', l: 'Auto' },
@@ -1418,7 +1965,7 @@
     '</div>';
   }
 
-  // ── Rule Book Sub-View (Rule book.png) ────────────────────────────────────────
+  // ── Rule Book Sub-View (Redesigned Master-Detail Workbench) ──────────────────
   function renderRuleBook() {
     var allEntries = fullRuleEntries();
     var allSelectable = allEntries.filter(function (r) { return !r.locked; });
@@ -1431,12 +1978,16 @@
     var filtered = bucketItems.filter(function (r) {
       if (_st.ruleBookFilter === 'core' && !r.isCore) return false;
       if (!q) return true;
-      var hay = (r.id + ' ' + (r.name || '') + ' ' + (r.summary || '') + ' ' + (r.details || '')).toLowerCase();
+      var hay = (r.id + ' ' + (r.name || '') + ' ' + (r.summary || '') + ' ' + (r.details || '') + ' ' + (r.categoryLabel || '')).toLowerCase();
       return hay.indexOf(q) !== -1;
     });
 
-    var selectedRule = filtered.find(function (r) { return r.id === _st.ruleBookSelectedId; }) || filtered[0] || allEntries[0] || null;
-    if (selectedRule) _st.ruleBookSelectedId = selectedRule.id;
+    var selectedIdx = filtered.findIndex(function (r) { return r.id === _st.ruleBookSelectedId; });
+    var selectedRule = (selectedIdx >= 0 ? filtered[selectedIdx] : filtered[0]) || allEntries[0] || null;
+    if (selectedRule) {
+      _st.ruleBookSelectedId = selectedRule.id;
+      if (selectedIdx < 0) selectedIdx = filtered.indexOf(selectedRule);
+    }
 
     var lvlClass = function (lvl) {
       var l = String(lvl || 'Hard').toLowerCase();
@@ -1445,27 +1996,83 @@
       return 'is-hard';
     };
 
+    var whenLabel = function (w) {
+      var k = String(w || 'both').toLowerCase();
+      if (k === 'assign') return 'Setup & Teacher Assignment';
+      if (k === 'run' || k === 'place') return 'Timetable Generation';
+      return 'Setup & Engine Run';
+    };
+
+    var prevRule = (selectedIdx > 0) ? filtered[selectedIdx - 1] : null;
+    var nextRule = (selectedIdx >= 0 && selectedIdx + 1 < filtered.length) ? filtered[selectedIdx + 1] : null;
+    var selectedIsOn = selectedRule ? (selectedRule.locked || _st.selectedConditions.indexOf(selectedRule.id) !== -1) : false;
+    var summaryText = selectedRule ? String(selectedRule.summary || '') : '';
+    var detailText = selectedRule ? String(selectedRule.details || selectedRule.summary || '') : '';
+    var hasDistinctSummary = summaryText && detailText && summaryText.trim() !== detailText.trim();
+
     var inspectorHtml = selectedRule
       ? '<div class="ags-rb-inspector">' +
-          '<div class="ags-rb-insp-top">' +
-            '<span class="ags-rb-insp-id">' + esc(selectedRule.id) + '</span>' +
-            '<span class="ags-lvl-tag ' + lvlClass(selectedRule.level) + '">' + esc(selectedRule.level || 'Hard') + '</span>' +
+          '<div class="ags-rb-insp-hero">' +
+            '<div class="ags-rb-insp-top">' +
+              '<div class="ags-rb-insp-badges">' +
+                '<span class="ags-rb-insp-id">' + esc(selectedRule.id) + '</span>' +
+                (selectedRule.categoryLabel
+                  ? '<span class="ags-rb-insp-cat">' + esc(selectedRule.categoryLabel) + '</span>'
+                  : '') +
+                '<span class="ags-lvl-tag ' + lvlClass(selectedRule.level) + '">' + esc(selectedRule.level || 'Hard') + '</span>' +
+              '</div>' +
+              (filtered.length > 1
+                ? '<div class="ags-rb-insp-pager">' +
+                    '<button type="button" class="ags-rb-nav-btn" ' + (prevRule ? 'data-ags-rb-jump="' + esc(prevRule.id) + '" title="Previous rule (' + esc(prevRule.id) + ')"' : 'disabled') + '><re-icon icon="chevron-left" size="14"></re-icon></button>' +
+                    '<span class="ags-rb-nav-cnt ags-num">' + esc(selectedIdx + 1) + ' / ' + esc(filtered.length) + '</span>' +
+                    '<button type="button" class="ags-rb-nav-btn" ' + (nextRule ? 'data-ags-rb-jump="' + esc(nextRule.id) + '" title="Next rule (' + esc(nextRule.id) + ')"' : 'disabled') + '><re-icon icon="chevron-right" size="14"></re-icon></button>' +
+                  '</div>'
+                : '') +
+            '</div>' +
+            '<h3 class="ags-rb-insp-title">' + esc(selectedRule.name || selectedRule.id) + '</h3>' +
+            (hasDistinctSummary
+              ? '<p class="ags-rb-insp-summary">' + esc(summaryText) + '</p>'
+              : '') +
+            '<div class="ags-rb-insp-status">' +
+              (selectedRule.locked
+                ? '<span class="ags-rb-insp-lockpill"><re-icon icon="lock" size="13"></re-icon> Always active \u00B7 ' + esc(selectedRule.enforcement || 'Core engine check') + '</span>'
+                : '<label class="ags-rb-insp-toggle">' +
+                    '<span class="ags-switch">' +
+                      '<input type="checkbox" class="ags-cond-cb" value="' + esc(selectedRule.id) + '" ' + (selectedIsOn ? 'checked' : '') + '>' +
+                      '<span class="ags-switch-track"></span>' +
+                    '</span>' +
+                    '<span class="ags-rb-insp-toggle-lbl">' + (selectedIsOn ? 'Active for this AutoGen run' : 'Turned off for this run') + '</span>' +
+                  '</label>') +
+            '</div>' +
           '</div>' +
-          '<h3 class="ags-rb-insp-title">' + esc(selectedRule.name || selectedRule.id) + '</h3>' +
-          '<p class="ags-rb-insp-body">' + esc(selectedRule.details || selectedRule.summary || '') + '</p>' +
-          (selectedRule.example
-            ? '<div class="ags-rb-insp-ex">' +
-                '<div class="ags-rb-insp-ex-lbl">Example</div>' +
-                '<div class="ags-rb-insp-ex-txt">' + esc(selectedRule.example) + '</div>' +
-              '</div>'
-            : '') +
-          '<div class="ags-rb-insp-foot">' +
-            (selectedRule.locked
-              ? 'Always on \u00B7 core engine check.'
-              : (_st.selectedConditions.indexOf(selectedRule.id) !== -1 ? 'On for this run.' : 'Off for this run.')) +
+          '<div class="ags-rb-insp-content">' +
+            '<div class="ags-rb-insp-section">' +
+              '<div class="ags-rb-insp-lbl">How this rule works</div>' +
+              '<p class="ags-rb-insp-body">' + esc(detailText) + '</p>' +
+            '</div>' +
+            (selectedRule.example
+              ? '<div class="ags-rb-insp-ex">' +
+                  '<div class="ags-rb-insp-ex-lbl"><re-icon icon="sparkles" size="13"></re-icon> Real Example</div>' +
+                  '<div class="ags-rb-insp-ex-txt">' + esc(selectedRule.example) + '</div>' +
+                '</div>'
+              : '') +
+            '<div class="ags-rb-insp-meta">' +
+              '<div class="ags-rb-meta-tile">' +
+                '<span class="ags-rb-meta-k">Category</span>' +
+                '<span class="ags-rb-meta-v">' + esc(selectedRule.categoryLabel || selectedRule.section || 'General') + '</span>' +
+              '</div>' +
+              '<div class="ags-rb-meta-tile">' +
+                '<span class="ags-rb-meta-k">Severity</span>' +
+                '<span class="ags-rb-meta-v">' + esc(selectedRule.level || 'Hard') + '</span>' +
+              '</div>' +
+              '<div class="ags-rb-meta-tile">' +
+                '<span class="ags-rb-meta-k">Enforcement</span>' +
+                '<span class="ags-rb-meta-v">' + esc(selectedRule.enforcement || whenLabel(selectedRule.when)) + '</span>' +
+              '</div>' +
+            '</div>' +
           '</div>' +
         '</div>'
-      : '<div class="ags-rb-inspector"><div class="ags-rb-insp-body">Select a rule to inspect details and examples.</div></div>';
+      : '<div class="ags-rb-inspector"><div class="ags-rb-insp-content"><p class="ags-rb-insp-body">Select a rule from the list to inspect full explanation, examples, and enforcement details.</p></div></div>';
 
     return '<div class="ags-rb-hd">' +
         '<div>' +
@@ -1482,21 +2089,23 @@
           '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-close-rulebook-btn">Done</button>' +
         '</div>' +
       '</div>' +
+      '<div class="ags-rb-cats" role="tablist" aria-label="Rule categories">' +
+        RULE_CATS.map(function (cat) {
+          var cnt = ruleBookBucketCounts(cat.key);
+          return '<button type="button" role="tab" aria-selected="' + (_st.ruleBookCat === cat.key ? 'true' : 'false') + '" class="ags-rb-cat-btn ' + (_st.ruleBookCat === cat.key ? 'is-active' : '') + '" data-ags-rb-cat="' + esc(cat.key) + '">' +
+            '<span>' + esc(cat.label) + '</span>' +
+            '<span class="ags-rb-cat-cnt ags-num">' + esc(cnt.on) + '/' + esc(cnt.total) + '</span>' +
+          '</button>';
+        }).join('') +
+      '</div>' +
       '<div class="ags-rb-grid">' +
-        '<div class="ags-rb-cats">' +
-          RULE_CATS.map(function (cat) {
-            var cnt = ruleBookBucketCounts(cat.key);
-            return '<button type="button" class="ags-rb-cat-btn ' + (_st.ruleBookCat === cat.key ? 'is-active' : '') + '" data-ags-rb-cat="' + esc(cat.key) + '">' +
-              '<span>' + esc(cat.label) + '</span>' +
-              '<span class="ags-rb-cat-cnt ags-num">' + esc(cnt.on) + '/' + esc(cnt.total) + '</span>' +
-            '</button>';
-          }).join('') +
-        '</div>' +
-        '<div class="ags-rb-table-card">' +
+        '<div class="ags-rb-table-card" id="ags-rb-list">' +
           (filtered.length
             ? filtered.map(function (r) {
                 var isSel = selectedRule && selectedRule.id === r.id;
                 var checked = r.locked || _st.selectedConditions.indexOf(r.id) !== -1;
+                var rowTitle = r.name && r.name !== r.id ? r.name : (r.summary || r.id);
+                var rowSummary = (r.summary && r.summary !== rowTitle) ? r.summary : '';
                 return '<div class="ags-rb-row ' + (isSel ? 'is-selected' : '') + '" data-ags-rb-row="' + esc(r.id) + '" tabindex="0">' +
                   (r.locked
                     ? '<span class="ags-rb-lock" title="Always on"><re-icon icon="lock" size="15"></re-icon></span>'
@@ -1505,11 +2114,14 @@
                         '<span class="ags-switch-track"></span>' +
                       '</label>') +
                   '<span class="ags-rb-id">' + esc(r.id) + '</span>' +
-                  '<span class="ags-rb-name">' + esc(r.summary || r.name || r.id) + '</span>' +
+                  '<div class="ags-rb-row-copy">' +
+                    '<span class="ags-rb-name">' + esc(rowTitle) + '</span>' +
+                    (rowSummary ? '<span class="ags-rb-row-sum">' + esc(rowSummary) + '</span>' : '') +
+                  '</div>' +
                   '<span class="ags-lvl-tag ' + lvlClass(r.level) + '">' + esc(r.level || 'Hard') + '</span>' +
                 '</div>';
               }).join('')
-            : '<div style="padding:28px;text-align:center;color:#6b7280;font-size:13px;">No rules match that filter.</div>') +
+            : '<div style="padding:36px 24px;text-align:center;color:#6b7280;font-size:13px;">No rules match that filter.</div>') +
         '</div>' +
         inspectorHtml +
       '</div>';
@@ -1524,7 +2136,10 @@
     var totalTarget = Number(tel.totalTarget || 0);
     var totalPlaced = Number(tel.totalPlaced || 0);
     var iter = Number(tel.iteration || run.attempts || 0);
-    var maxAttempts = 12;
+    var defaultMaxAttempts = (run.timeBudget === '5m' || run.timeBudget === 'auto')
+      ? 200
+      : (run.timeBudget === '3m' ? 120 : (run.timeBudget === '1m' ? 45 : 12));
+    var maxAttempts = Number(tel.maxAttempts || 0) || defaultMaxAttempts;
     var hardViol = Number(tel.hardViolations || 0);
     var prefScore = Number(tel.prefScore || run.bestScore || 0);
     var bestIter = Number(tel.bestIteration || (iter > 0 ? Math.min(iter, maxAttempts) : 0));
@@ -1532,7 +2147,7 @@
     var isFailed = status === 'failed';
     var isActive = !isTerminalStatus(status);
 
-    var budgetLabel = (run.timeBudget && run.timeBudget !== 'auto') ? (run.timeBudget === '1m' ? '01:00' : (run.timeBudget === '3m' ? '03:00' : '05:00')) : 'auto budget';
+    var budgetLabel = (run.timeBudget && run.timeBudget !== 'auto') ? (run.timeBudget === '1m' ? '01:00' : (run.timeBudget === '3m' ? '03:00' : '05:00')) : '05:00 max';
     var classNamesText = (run.classResults && run.classResults.length)
       ? run.classResults.map(function (c) { return c.className || c.classId; }).join(', ')
       : selectedScopeClasses().map(function (c) { return c.name || c.code; }).join(', ');
@@ -1544,12 +2159,17 @@
     var statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
     var badgeCls = isFailed ? 'ags-badge-danger' : (status === 'partial' ? 'ags-badge-warn' : 'ags-badge-dark');
 
+    var segTotal = Math.min(maxAttempts, 12);
+    var filledSegs = maxAttempts > 0 ? Math.round((Math.min(iter, maxAttempts) / maxAttempts) * segTotal) : 0;
+    var bestSeg = (bestIter > 0 && maxAttempts > 0)
+      ? Math.max(1, Math.min(segTotal, Math.round((Math.min(bestIter, maxAttempts) / maxAttempts) * segTotal)))
+      : 0;
     var attemptSegs = '';
-    for (var i = 1; i <= maxAttempts; i++) {
+    for (var i = 1; i <= segTotal; i++) {
       var segCls = 'ags-attempt-seg';
-      if (i === bestIter && !isActive && bestIter > 0) segCls += ' is-best';
-      else if (i <= iter) segCls += ' is-done';
-      else if (isActive && i === iter + 1) segCls += ' is-now';
+      if (i === bestSeg && !isActive && bestIter > 0) segCls += ' is-best';
+      else if (i <= filledSegs) segCls += ' is-done';
+      else if (isActive && i === filledSegs + 1) segCls += ' is-now';
       attemptSegs += '<span class="' + segCls + '"></span>';
     }
 
@@ -1627,7 +2247,7 @@
             '</div>' +
             '<div class="ags-gen-stat">' +
               '<div class="ags-gen-stat-lbl">Best attempt so far</div>' +
-              '<div class="ags-gen-stat-val is-sm ags-num">Attempt ' + esc(bestIter || 1) + ' \u00B7 ' + esc(hardViol) + ' gaps \u00B7 score ' + esc(prefScore) + '</div>' +
+              '<div class="ags-gen-stat-val is-sm ags-num">Attempt ' + esc(bestIter || 1) + ' \u00B7 ' + esc(hardViol) + ' gaps' + (tel.bestUnplacedPeriods != null ? (' \u00B7 ' + esc(tel.bestUnplacedPeriods) + ' unplaced') : '') + ' \u00B7 score ' + esc(prefScore) + '</div>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -1688,25 +2308,13 @@
     var isDiffMode = modeKey === 'diff';
 
     var days = (_st.saturdayMode === 'Mode 2' || slots.some(function (s) { return s && s.day === 'Saturday'; }))
-      ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-      : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-    var dayFull = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday' };
+      ? ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+      : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 
-    var defaultTimes = ['08:30', '09:15', '10:00', '11:00', '11:45', '12:30', '14:00', '14:45', '15:45'];
-    var colSeq = [
-      { p: 1, time: defaultTimes[0] },
-      { p: 2, time: defaultTimes[1] },
-      { p: 3, time: defaultTimes[2] },
-      { brk: 'Break' },
-      { p: 4, time: defaultTimes[3] },
-      { p: 5, time: defaultTimes[4] },
-      { p: 6, time: defaultTimes[5] },
-      { brk: 'Lunch 13:15' },
-      { p: 7, time: defaultTimes[6] },
-      { p: 8, time: defaultTimes[7] },
-      { brk: 'Tea' },
-      { p: 9, time: defaultTimes[8] }
-    ];
+    var schedule = resolveTimingSchedule(classObj);
+    var colSeq = schedule.cols;
+    var periodCols = colSeq.filter(function (c) { return !c.brk && c.p; });
+    var clsNameLabel = (classObj && (classObj.name || classObj.className || classObj.code)) || '';
 
     var colorMap = {};
     var thIdx = 0;
@@ -1723,53 +2331,91 @@
       return colorMap[code];
     }
 
-    var headHtml = '<tr><th class="ags-week-day"></th>' + colSeq.map(function (c) {
-      if (c.brk) return '<th style="width:24px;"></th>';
-      return '<th>P' + c.p + '<small>' + c.time + '</small></th>';
+    var headHtml = '<tr><th class="ags-week-day"><div class="ags-mx-day-hd"><span>Day / Time</span></div></th>' + periodCols.map(function (c) {
+      return '<th>Period ' + c.p + '<small>' + esc(c.range) + '</small></th>';
     }).join('') + '</tr>';
 
-    var bodyHtml = days.map(function (dShort, rIdx) {
-      var full = dayFull[dShort];
+    var bodyHtml = days.map(function (full) {
       var daySlots = slots.filter(function (s) { return s && s.day === full; });
       var cmpDaySlots = otherSlots.filter(function (s) { return s && s.day === full; });
-      var tds = '<td class="ags-week-day">' + dShort + '</td>';
+      var tds = '<td class="ags-week-day">' +
+        '<div class="ags-mx-day-name">' + esc(full) + '</div>' +
+        (clsNameLabel ? '<div class="ags-mx-day-cls">' + esc(clsNameLabel) + '</div>' : '') +
+      '</td>';
 
-      for (var i = 0; i < colSeq.length; i++) {
-        var col = colSeq[i];
-        if (col.brk) {
-          if (rIdx === 0) {
-            tds += '<td class="ags-week-brk-col" rowspan="' + days.length + '">' + esc(col.brk) + '</td>';
-          }
-          continue;
-        }
+      for (var i = 0; i < periodCols.length; i++) {
+        var col = periodCols[i];
         var p = col.p;
-        var covered = daySlots.find(function (s) {
-          var sp = Math.max(1, Number(s.span || 1));
-          return Number(s.period) < p && (Number(s.period) + sp - 1) >= p;
-        });
-        if (covered) continue;
-
         var found = daySlots.find(function (s) { return Number(s.period) === p; });
         if (found) {
           var span = Math.max(1, Number(found.span || 1));
+          var colSpanCount = Math.min(span, periodCols.length - i);
+          var endCol = periodCols[i + colSpanCount - 1] || col;
+          i += colSpanCount - 1;
+
           var tone = cellTone(found);
-          var code = lookupSubjectLabel(found);
+          var subjText = lookupSubjectDisplay(found);
           var tName = lookupTeacherName(found);
           var rName = lookupRoomLabel(found);
-          var isLab = Boolean(found.isLab || span >= 3);
-          var subLine = found.pinned
-            ? ((rName ? rName + ' \u00B7 ' : '') + 'pinned')
-            : (isLab ? ((tName ? tName + ' \u00B7 ' : '') + (rName || 'Lab')) : tName);
+          var isCombined = Boolean(found.combinedGroupId || (Array.isArray(found.combinedWith) && found.combinedWith.length));
+          var roomMeta = (isCombined ? '<span class="ags-mx-comb">C \u00B7 </span>' : '') + esc(rName || (found.pinned ? 'Pinned' : '\u2014'));
 
           var diffCls = '';
+          var diffState = '';
           if (isDiffMode) {
             var cmpSlot = cmpDaySlots.find(function (s) { return Number(s.period) === p; });
-            diffCls = buildSlotSignature(found) === buildSlotSignature(cmpSlot) ? ' is-same' : ' is-diff';
+            var isSame = buildSlotSignature(found) === buildSlotSignature(cmpSlot);
+            diffCls = isSame ? ' is-same' : ' is-diff';
+            diffState = isSame ? 'same' : 'diff';
           }
-          tds += '<td colspan="' + span + '">' +
-            '<div class="ags-week-cell ' + tone + diffCls + '" title="' + esc(code + (subLine ? ' \u2014 ' + subLine : '')) + '">' +
-              '<div class="ags-week-code">' + esc(code) + '</div>' +
-              (subLine ? '<div class="ags-week-sub">' + esc(subLine) + '</div>' : '') +
+          var startPart = String(col.range || '').split(/\s*[–-]\s*/)[0] || '';
+          var endParts = String(endCol.range || '').split(/\s*[–-]\s*/);
+          var endPart = endParts.length > 1 ? endParts[1] : (endParts[0] || '');
+          var agClock = (startPart && endPart) ? (startPart + ' \u2013 ' + endPart) : (col.range || '');
+          var optLabel = modeKey === '2' ? 'AutoGen \u00B7 Option 2' : (modeKey === '1' ? 'AutoGen \u00B7 Option 1' : 'AutoGen Candidate');
+          var hoverApi = root.TTSlotHover || (root.TeacherTimetable && root.TeacherTimetable.SlotHover);
+          var agHoverId = (hoverApi && typeof hoverApi.register === 'function')
+            ? hoverApi.register({
+                subjectId: found.subjectId,
+                courseCode: found.subjectCode || found.courseCode || '',
+                shortName: found.subjectShortName || found.shortName || found.shortForm || '',
+                subjectFull: found.subjectName || '',
+                subject: subjText,
+                teacherId: found.teacherId,
+                teacherName: tName,
+                roomId: found.hallId || found.roomId,
+                room: rName,
+                classId: classObj && (classObj._id || classObj.id || classObj.classId),
+                className: clsNameLabel || '',
+                day: full,
+                period: p,
+                span: span,
+                clockRange: agClock,
+                timingSetCode: found.timingSetCode || schedule.setCode || '',
+                isLab: Boolean(found.isLab || span >= 3),
+                isDouble: Boolean(!found.isLab && span === 2),
+                isCombined: isCombined,
+                combinedWith: found.combinedWith,
+                combinedGroupId: found.combinedGroupId,
+                pinned: Boolean(found.pinned),
+                kind: found.kind || '',
+                activityId: found.activityId,
+                activityLabel: found.activityLabel,
+                blendTeachersLabel: found.blendTeachersLabel || '',
+                diffState: diffState,
+                sourceLabel: optLabel,
+                actionHint: 'AutoGen Matrix Preview',
+                masters: getMasterData()
+              })
+            : '';
+          var agHoverAttr = agHoverId ? (' data-slot-hover="' + esc(agHoverId) + '"') : '';
+          var fullSubjName = found.subjectName && String(found.subjectName) !== String(subjText) ? String(found.subjectName) : '';
+          var titleText = subjText + (fullSubjName ? ' (' + fullSubjName + ')' : '') + (tName ? ' \u2014 ' + tName : '') + (rName ? ' \u00B7 ' + rName : '');
+          tds += '<td colspan="' + colSpanCount + '">' +
+            '<div class="ags-week-cell ' + tone + diffCls + '"' + agHoverAttr + ' title="' + esc(titleText) + '">' +
+              '<div class="ags-week-code">' + esc(subjText) + '</div>' +
+              '<div class="ags-week-teacher">' + esc(tName || '\u2014') + '</div>' +
+              '<div class="ags-week-meta">' + roomMeta + '</div>' +
             '</div>' +
           '</td>';
         } else {
@@ -1779,12 +2425,17 @@
       return '<tr>' + tds + '</tr>';
     }).join('');
 
-    return '<div class="ags-week-scroll"><table class="ags-week-tbl"><thead>' + headHtml + '</thead><tbody>' + bodyHtml + '</tbody></table></div>';
+    var breakSummary = colSeq.filter(function (c) { return c.brk; }).map(function (b) {
+      return esc(b.brk + ' ' + b.range);
+    }).join(' \u00B7 ');
+
+    return '<div class="ags-week-scroll"><table class="ags-week-tbl"><thead>' + headHtml + '</thead><tbody>' + bodyHtml + '</tbody></table></div>' +
+      (breakSummary ? '<div class="ags-week-brk-note" style="font-size:11px;color:#6b7280;margin-top:6px;">Breaks: ' + breakSummary + '</div>' : '');
   }
 
-  function renderMiniGrid(gridSlots) {
+  function renderMiniGrid(gridSlots, classObj) {
     var slots = Array.isArray(gridSlots) ? gridSlots : [];
-    return renderRichWeekGrid(null, { grid: slots }, null, '1');
+    return renderRichWeekGrid(classObj || null, { grid: slots }, null, '1');
   }
 
   function renderEdgeFeedbackStack() {
@@ -1803,28 +2454,98 @@
       }));
     }
 
-    // Partial result unplaced notice
-    var unplacedRows = [];
+    // Partial result unplaced notice (list ALL errors with scroll + 1-click fix & rerun actions)
+    var groupedUnplaced = [];
+    var groupIndex = {};
+    var unplacedTotalPeriods = 0;
+    var hasRoomShortage = false;
+    var hasStaffShortage = false;
+    var relaxableSet = {};
+    var RELAXABLE_RULES = ['PER-9', 'PER-5', 'STF-14', 'HALL-3', 'HALL-5', 'HALL-6'];
+    var activeSelectablePool = Array.isArray(run.conditions) && run.conditions.length
+      ? run.conditions
+      : _st.selectedConditions;
+
     (run.classResults || []).forEach(function (cr) {
       var chosen = Number(_st.selections[String(cr.classId)] || 1);
       var opt = (cr.options || []).find(function (o) { return Number(o.option) === chosen; });
       if (opt && Array.isArray(opt.unplaced) && opt.unplaced.length) {
         opt.unplaced.forEach(function (u) {
-          unplacedRows.push({
-            left: esc((cr.className || 'Class') + ' \u00B7 ' + (u.subjectCode || u.subjectName || 'Subject')),
-            right: '<strong style="color:#166534;">' + esc((u.periods || u.count || 1) + ' period') + '</strong>'
+          var pCount = Math.max(1, Number(u.shortfall || u.periods || u.count || 1) || 1);
+          unplacedTotalPeriods += pCount;
+          var rawReason = String(u.reason || '').replace(/^GEN-7:\s*/i, '').trim();
+          var subjLabel = u.subjectShortName || u.shortName || u.subjectCode || u.subjectName || 'Subject';
+          var clsLabel = cr.className || 'Class';
+          if (/\b(?:HALL-2|HALL-3|HALL-5|HALL-6)\b|room|hall/i.test(rawReason)) hasRoomShortage = true;
+          if (/\b(?:STF-2|STF-4|STF-5|STF-8|STF-14)\b|teacher|faculty/i.test(rawReason)) hasStaffShortage = true;
+          RELAXABLE_RULES.forEach(function (rid) {
+            if (rawReason.indexOf(rid) !== -1 && activeSelectablePool.indexOf(rid) !== -1) {
+              relaxableSet[rid] = true;
+            }
           });
+          var key = String(cr.classId || clsLabel) + '|' + String(u.subjectId || subjLabel) + '|' + String(u.part || '') + '|' + rawReason;
+          if (Object.prototype.hasOwnProperty.call(groupIndex, key)) {
+            groupedUnplaced[groupIndex[key]].count += pCount;
+          } else {
+            groupIndex[key] = groupedUnplaced.length;
+            groupedUnplaced.push({
+              clsLabel: clsLabel,
+              subjLabel: subjLabel,
+              reason: rawReason,
+              count: pCount
+            });
+          }
         });
       }
     });
-    if (unplacedRows.length) {
+    if (groupedUnplaced.length) {
+      var unplacedRows = groupedUnplaced.map(function (g) {
+        var reasonShort = g.reason ? ' \u00B7 ' + g.reason : '';
+        return {
+          left: esc(g.clsLabel + ' \u00B7 ' + g.subjLabel + reasonShort),
+          right: '<strong style="color:#166534;">' + esc(g.count + ' ' + (g.count === 1 ? 'period' : 'periods')) + '</strong>'
+        };
+      });
+      var relaxRules = Object.keys(relaxableSet);
+      var partialActions = [];
+      if (relaxRules.length) {
+        partialActions.push(
+          '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-relax-rerun-btn" data-relax-rules="' + esc(relaxRules.join(',')) + '" ' + (_st.runStarting ? 'disabled' : '') + '>' +
+            'Relax ' + esc(relaxRules.join(', ')) + ' &amp; Re-run (5m max)' +
+          '</button>'
+        );
+      }
+      partialActions.push(
+        '<button type="button" class="ags-pill ' + (relaxRules.length ? 'ags-pill-out' : 'ags-pill-pri') + ' ags-pill-sm" id="ags-repair-complete-btn" ' + (_st.runStarting || _st.applying ? 'disabled' : '') + '>' +
+          (_st.runStarting || _st.applying ? 'Starting Repair\u2026' : 'Complete gaps (Repair \u00B7 5m)') +
+        '</button>'
+      );
+      partialActions.push(
+        '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-rerun-5m-btn" ' + (_st.runStarting ? 'disabled' : '') + '>' +
+          'Re-run Full Search (5m max)' +
+        '</button>'
+      );
+      if (hasRoomShortage) {
+        partialActions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm ags-goto-view-btn" data-view="rooms">Manage Rooms</button>');
+      }
+      if (hasStaffShortage) {
+        partialActions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm ags-goto-view-btn" data-view="workload">Check Faculty Load</button>');
+      }
+      partialActions.push(
+        '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-save-and-open-matrix-btn" ' + (_st.applying ? 'disabled' : '') + '>' +
+          'Save &amp; Place Manually' +
+        '</button>'
+      );
       blocks.push(renderEdgeCard({
         badge: 'Partial result',
         badgeCls: 'ags-badge-warn',
-        title: unplacedRows.length + ' ' + (unplacedRows.length === 1 ? 'period' : 'periods') + ' could not be placed',
-        body: 'Both options are usable. Place the rest by hand after saving.',
-        rows: unplacedRows.slice(0, 6),
-        actions: []
+        title: unplacedTotalPeriods + ' ' + (unplacedTotalPeriods === 1 ? 'period' : 'periods') + ' could not be placed',
+        body: 'Both options are usable. Review all ' + unplacedTotalPeriods + ' unplaced periods below, or use a 1-click fix to re-run and complete them.',
+        scrollable: true,
+        summaryHtml: '<span>Showing all ' + groupedUnplaced.length + ' unplaced ' + (groupedUnplaced.length === 1 ? 'entry' : 'entries') + '</span>' +
+          '<strong style="color:#b45309;">' + esc(unplacedTotalPeriods) + ' ' + (unplacedTotalPeriods === 1 ? 'period' : 'periods') + ' total</strong>',
+        rows: unplacedRows,
+        actions: partialActions
       }));
     }
 
@@ -1835,29 +2556,113 @@
           badge: 'Drafts changed',
           badgeCls: 'ags-badge-warn',
           title: 'These options are now out of date',
-          body: 'The drafts changed after this run took its snapshot. Run again so newer work is not overwritten.',
+          body: 'The drafts changed after this run took its snapshot. Save to overwrite the selected workspace draft with your edited options, or run again.',
           actions: [
-            '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-run-again-btn">Run again</button>',
+            '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-force-stale-apply-btn">Save to selected workspace draft</button>',
+            '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-run-again-btn">Run again</button>',
             '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-dismiss-val-btn">View options</button>'
           ]
         }));
       }
-      if (val.mixedClashes && val.mixedClashes.length) {
+      if (val.externalClashes && val.externalClashes.length) {
         blocks.push(renderEdgeCard({
-          badge: 'Clash on save',
+          badge: 'External clash',
           badgeCls: 'ags-badge-danger',
-          title: 'Your mixed choices share a teacher',
-          body: 'Choose the same option number for both classes, or save and fix the slot in the matrix.',
-          rows: val.mixedClashes.slice(0, 4).map(function (m) {
+          title: 'Clashes with current Production or another draft',
+          body: 'These generated slots conflict with an already published timetable or sibling workspace.',
+          scrollable: true,
+          rows: val.externalClashes.map(function (c) {
             return {
-              left: esc((m.teacherName || m.ruleId || 'Teacher') + ' \u00B7 ' + (m.day || '') + ' P' + (m.periodA || '')),
-              right: '<strong style="color:#166534;">' + esc((m.classA || '') + ', ' + (m.classB || '')) + '</strong>'
+              left: esc((c.className || c.classA || 'Class') + ' \u00B7 ' + (c.teacherName || c.room || c.ruleId || 'Resource') + ' \u00B7 ' + (c.day || '') + ' P' + (c.period || c.periodA || '')),
+              right: '<strong style="color:#b91c1c;">' + esc(c.source || c.conflictClass || 'External clash') + '</strong>'
             };
           }),
           actions: [
             '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-dismiss-val-btn">Change choices</button>',
-            '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-force-mixed-apply-btn">Save with clash</button>'
+            '<button type="button" class="ags-pill ags-pill-out ags-pill-sm ags-goto-view-btn" data-view="grid">Open Matrix</button>'
           ]
+        }));
+      }
+      if (val.mixedClashes && val.mixedClashes.length) {
+        var mdTeachers = getMasterData().teachers || [];
+        var mdRooms = getMasterData().rooms || [];
+        var hasTeacherClash = val.mixedClashes.some(function (m) { return m.type === 'teacher' || m.ruleId === 'STF-4'; });
+        var hasHallClash = val.mixedClashes.some(function (m) { return m.type === 'hall' || m.ruleId === 'HALL-2'; });
+        var clashTitle = hasTeacherClash && hasHallClash
+          ? 'Your mixed choices have teacher & classroom clashes'
+          : (hasHallClash ? 'Your mixed choices share a classroom' : 'Your mixed choices share a teacher');
+        var plan = _st.clashPlan;
+        var planList = (plan && Array.isArray(plan.resolutions)) ? plan.resolutions : [];
+
+        var clashRows = planList.length
+          ? planList.map(function (resItem) {
+              var m = resItem.clash || {};
+              var isHall = m.type === 'hall' || m.ruleId === 'HALL-2';
+              var resName = isHall
+                ? (m.hallName || (mdRooms.find(function (r) { return String(r._id || r.id) === String(m.hallId || ''); }) || {}).hallNo || 'Classroom')
+                : (m.teacherName || (mdTeachers.find(function (t) { return String(t._id || t.id) === String(m.teacherId || ''); }) || {}).fullName || 'Teacher');
+              var detailLine = m.reason || ((isHall ? ('Room ' + resName) : resName) + ' overlaps on ' + (m.day || ''));
+              var badgeHtml = resItem.resolved
+                ? '<span class="ags-badge ags-badge-ok">' + esc(resItem.label || 'Solved') + '</span>'
+                : '<span class="ags-badge ags-badge-danger">' + esc(resItem.label || 'Unresolved') + '</span>';
+              return {
+                left: '<div><strong>' + esc((m.ruleId || (isHall ? 'HALL-2' : 'STF-4')) + ' \u00B7 ' + (isHall ? ('Room ' + resName) : resName) + ' \u00B7 ' + (m.day || '') + ' P' + (m.periodA || '')) + '</strong></div>' +
+                  '<div style="font-size:11.5px;color:#4b5563;margin-top:2px;">' + esc(detailLine) + '</div>' +
+                  '<div style="font-size:11.5px;color:' + (resItem.resolved ? '#166534' : '#b91c1c') + ';margin-top:4px;font-weight:600;">\u21B3 ' + esc(resItem.summary || '') + '</div>',
+                right: badgeHtml
+              };
+            })
+          : val.mixedClashes.map(function (m) {
+              var isHall = m.type === 'hall' || m.ruleId === 'HALL-2';
+              var resName = isHall
+                ? (m.hallName || (mdRooms.find(function (r) { return String(r._id || r.id) === String(m.hallId || ''); }) || {}).hallNo || 'Classroom')
+                : (m.teacherName || (mdTeachers.find(function (t) { return String(t._id || t.id) === String(m.teacherId || ''); }) || {}).fullName || 'Teacher');
+              var optA = Number(m.optionA || 1);
+              var optB = Number(m.optionB || 1);
+              var detailLine = m.reason
+                ? m.reason
+                : ((isHall ? ('Room ' + resName) : resName) + ' is double-booked on ' + (m.day || '') + ' (' + (m.classA || 'Class A') + ' P' + (m.periodA || '') + (m.subjectA ? (' \u00B7 ' + m.subjectA) : '') + ', Opt ' + optA + ' vs ' + (m.classB || 'Class B') + ' P' + (m.periodB || '') + (m.subjectB ? (' \u00B7 ' + m.subjectB) : '') + ', Opt ' + optB + ').');
+              return {
+                left: '<div><strong>' + esc((m.ruleId || (isHall ? 'HALL-2' : 'STF-4')) + ' \u00B7 ' + (isHall ? ('Room ' + resName) : resName) + ' \u00B7 ' + (m.day || '') + ' P' + (m.periodA || '')) + '</strong></div>' +
+                  '<div style="font-size:11.5px;color:#4b5563;margin-top:2px;">' + esc(detailLine) + '</div>',
+                right: '<span class="ags-badge ags-badge-neutral">' + esc((m.classA || '') + ' & ' + (m.classB || '')) + '</span>'
+              };
+            });
+
+        var clashActions = [];
+        if (plan && plan.resolvedCount > 0) {
+          clashActions.push(
+            '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-apply-clash-fixes-btn" ' + (_st.clashApplyLoading ? 'disabled' : '') + '>' +
+              (_st.clashApplyLoading ? 'Applying fixes\u2026' : ('Apply ' + plan.resolvedCount + ' alternate fix(es)')) +
+            '</button>'
+          );
+        }
+        clashActions.push(
+          '<button type="button" class="ags-pill ' + ((plan && plan.resolvedCount > 0) ? 'ags-pill-out' : 'ags-pill-pri') + ' ags-pill-sm" id="ags-test-clash-fix-btn" ' + (_st.clashTestLoading ? 'disabled' : '') + '>' +
+            (_st.clashTestLoading ? 'Testing alternate slots\u2026' : (plan ? 'Re-test alternate fixes' : 'Test run to fix clashes')) +
+          '</button>'
+        );
+        clashActions.push(
+          '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-fix-all-clashes-run-btn" ' + (_st.runStarting || _st.applying ? 'disabled' : '') + '>' +
+            (_st.runStarting || _st.applying ? 'Starting Repair\u2026' : 'Fix all in 1 Repair run (5m)') +
+          '</button>'
+        );
+        clashActions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-auto-align-clashes-btn">Align all to matching option</button>');
+        clashActions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-force-mixed-apply-btn">Save with clash</button>');
+        clashActions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-dismiss-val-btn">Dismiss</button>');
+
+        blocks.push(renderEdgeCard({
+          badge: 'Clash on save',
+          badgeCls: 'ags-badge-danger',
+          title: clashTitle,
+          body: plan
+            ? ('Test run checked ' + (plan.totalInitialClashes || val.mixedClashes.length) + ' clash(es): ' + (plan.resolvedCount || 0) + ' solved automatically' + (plan.remainingClashes && plan.remainingClashes.length ? (', ' + plan.remainingClashes.length + ' remaining.') : '.'))
+            : ('Mixing Option 1 and Option 2 caused ' + val.mixedClashes.length + ' overlap' + (val.mixedClashes.length === 1 ? '' : 's') + '. Run Test run to find slot swaps, free-slot moves, or teacher replacements.'),
+          scrollable: true,
+          summaryHtml: '<span>Showing all ' + clashRows.length + ' ' + (plan ? 'resolution step' : 'clash') + (clashRows.length === 1 ? '' : 's') + '</span>' +
+            '<strong style="color:#b91c1c;">' + esc(hasTeacherClash ? 'STF-4 Teacher' : '') + (hasTeacherClash && hasHallClash ? ' + ' : '') + (hasHallClash ? 'HALL-2 Room' : '') + '</strong>',
+          rows: clashRows,
+          actions: clashActions
         }));
       }
     }
@@ -1898,9 +2703,10 @@
     var opt = (cr && cr.options || []).find(function (o) { return Number(o.option) === Number(v.option); }) || null;
     var label = (cr && cr.className) || 'Class';
     var slots = (opt && Array.isArray(opt.grid)) ? opt.grid : [];
+    var matrixClassObj = (getMasterData().classes || []).find(function (c) { return String(c._id || c.id) === String(cr && cr.classId); }) || null;
     var matrix = !slots.length
       ? '<div class="ags-card-sub">This option has no timetable for this class.</div>'
-      : (typeof root.renderReadOnlyMatrix === 'function' ? root.renderReadOnlyMatrix(label, slots) : renderMiniGrid(slots));
+      : (typeof root.renderReadOnlyMatrix === 'function' ? root.renderReadOnlyMatrix(label, slots) : renderMiniGrid(slots, matrixClassObj));
 
     return '<div class="ags-card">' +
       '<div class="ags-card-hd">' +
@@ -1940,7 +2746,8 @@
 
     var activeCr = classResults.find(function (c) { return String(c.classId) === String(_st.activePickClassId); }) || classResults[0];
     var activeCid = String(activeCr.classId);
-    var activeOptNum = Number(_st.selections[activeCid] || 1);
+    var activeBestNum = pickBestOptionForClass(activeCr);
+    var activeOptNum = Number(_st.selections[activeCid] || activeBestNum || 1);
     var opt1 = (activeCr.options || []).find(function (o) { return Number(o.option) === 1; }) || null;
     var opt2 = (activeCr.options || []).find(function (o) { return Number(o.option) === 2; }) || null;
 
@@ -1954,10 +2761,11 @@
 
     var chosenCount = classResults.filter(function (c) { return Boolean(_st.selections[String(c.classId)]); }).length;
     var mdClasses = getMasterData().classes || [];
-    var activeClassObj = mdClasses.find(function (c) { return String(c._id || c.id) === activeCid; }) || {};
+    var activeClassObj = Object.assign({ name: activeCr.className || '' }, mdClasses.find(function (c) { return String(c._id || c.id) === activeCid; }) || {});
 
     var renderCmpCard = function (optObj, num) {
       var isPicked = activeOptNum === num;
+      var isBest = num === activeBestNum && Boolean(optObj && optObj.state !== 'failed');
       var isFailed = !optObj || optObj.state === 'failed';
       var gaps = optObj ? Number(optObj.hardViolationCount || 0) : 0;
       var warns = optObj ? Number((optObj.warnings && optObj.warnings.length) || 0) : 0;
@@ -1969,7 +2777,10 @@
 
       return '<div class="ags-cmp-card ' + (isPicked ? 'is-chosen' : '') + '">' +
         '<div class="ags-cmp-hd">' +
-          '<span class="ags-cmp-title">Option ' + num + (isShowing ? ' \u00B7 showing' : '') + '</span>' +
+          '<div class="ags-cmp-title-wrap">' +
+            '<span class="ags-cmp-title">Option ' + num + (isShowing ? ' \u00B7 showing' : '') + '</span>' +
+            (isBest ? '<span class="ags-badge ags-badge-best">Best</span>' : '') +
+          '</div>' +
           '<button type="button" class="ags-pill ' + (isPicked ? 'ags-pill-pri' : 'ags-pill-out') + ' ags-pill-sm ags-pick-opt-btn" data-class-id="' + esc(activeCid) + '" data-option="' + num + '" ' + (isFailed ? 'disabled' : '') + '>' +
             (isPicked ? '\u2713 Chosen' : 'Choose') +
           '</button>' +
@@ -1987,29 +2798,55 @@
     };
 
     var choiceSummary = classResults.map(function (cr) {
-      return (cr.className || cr.classId) + ': ' + (_st.selections[String(cr.classId)] || 1);
+      return (cr.className || cr.classId) + ': ' + (_st.selections[String(cr.classId)] || pickBestOptionForClass(cr));
     }).join(' \u00B7 ');
+
+    var diffBannerHtml = '';
+    if (previewKey === 'diff') {
+      var g1 = (opt1 && Array.isArray(opt1.grid)) ? opt1.grid : [];
+      var g2 = (opt2 && Array.isArray(opt2.grid)) ? opt2.grid : [];
+      var diffSlots = 0;
+      var g2Map = {};
+      g2.forEach(function (s) { if (s && s.day && s.period) g2Map[s.day + ':' + s.period] = buildSlotSignature(s); });
+      g1.forEach(function (s) { if (s && s.day && s.period && g2Map[s.day + ':' + s.period] !== buildSlotSignature(s)) diffSlots++; });
+      var divPct = opt2 && opt2.diversityPct != null ? Number(opt2.diversityPct) : 0;
+      var isIdent = Boolean(opt2 && (opt2.identicalToOption1 || opt2.state === 'identical')) || (diffSlots === 0 && g1.length === g2.length);
+      diffBannerHtml = '<div style="margin:8px 0 2px;padding:7px 11px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;font-size:12px;color:#14532d;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+        '<span>' + (isIdent
+          ? '<strong>Options 1 &amp; 2 are identical</strong> — no conflicting alternatives changed.'
+          : '<strong>' + esc(diffSlots) + ' slot(s) differ</strong> between Option 1 and Option 2 (' + esc(divPct) + '% schedule difference). Outlined cells differ; faded cells are identical.') +
+        '</span>' +
+      '</div>';
+    }
 
     return renderEdgeFeedbackStack() +
       '<div class="ags-choose-grid">' +
         '<div class="ags-choose-rail">' +
-          '<div class="ags-choose-cnt ags-num">' + esc(chosenCount) + ' of ' + esc(classResults.length) + ' classes chosen</div>' +
-          classResults.map(function (cr) {
-            var cid = String(cr.classId);
-            var pickedNum = _st.selections[cid] || 1;
-            var isAct = cid === activeCid;
-            var clsObj = mdClasses.find(function (c) { return String(c._id || c.id) === cid; });
-            var hall = resolveHallLabel(clsObj);
-            return '<button type="button" class="ags-cls-rail-btn ' + (isAct ? 'is-active' : '') + '" data-ags-pick-class="' + esc(cid) + '">' +
-              '<div>' +
-                '<div class="ags-cls-rail-name">' + esc(cr.className || cid) + '</div>' +
-                '<div class="ags-cls-rail-sub">' + (hall ? esc(hall) + ' \u00B7 ' : '') + 'Option ' + esc(pickedNum) + '</div>' +
-              '</div>' +
-              '<span class="ags-cls-rail-num ags-num">' + esc(pickedNum) + '</span>' +
-            '</button>';
-          }).join('') +
-          '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-pick-all-1-btn">Option 1 for all</button>' +
-          '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-pick-all-2-btn">Option 2 for all</button>' +
+          '<div class="ags-choose-rail-top">' +
+            '<div class="ags-choose-cnt ags-num">' + esc(chosenCount) + ' of ' + esc(classResults.length) + ' classes chosen</div>' +
+            '<div class="ags-choose-bulk-actions">' +
+              '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-pick-best-all-btn">Best for all</button>' +
+              '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-pick-all-1-btn">Option 1 for all</button>' +
+              '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-pick-all-2-btn">Option 2 for all</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ags-choose-rail-list">' +
+            classResults.map(function (cr) {
+              var cid = String(cr.classId);
+              var bestNum = pickBestOptionForClass(cr);
+              var pickedNum = _st.selections[cid] || bestNum;
+              var isAct = cid === activeCid;
+              var clsObj = mdClasses.find(function (c) { return String(c._id || c.id) === cid; });
+              var hall = resolveHallLabel(clsObj);
+              return '<button type="button" class="ags-cls-rail-btn ' + (isAct ? 'is-active' : '') + '" data-ags-pick-class="' + esc(cid) + '">' +
+                '<div>' +
+                  '<div class="ags-cls-rail-name">' + esc(cr.className || cid) + '</div>' +
+                  '<div class="ags-cls-rail-sub">' + (hall ? esc(hall) + ' \u00B7 ' : '') + 'Option ' + esc(pickedNum) + (pickedNum === bestNum ? ' \u00B7 Best' : '') + '</div>' +
+                '</div>' +
+                '<span class="ags-cls-rail-num ags-num">' + esc(pickedNum) + '</span>' +
+              '</button>';
+            }).join('') +
+          '</div>' +
         '</div>' +
 
         '<div class="ags-choose-main">' +
@@ -2027,10 +2864,11 @@
                 '<button type="button" class="ags-seg-btn ' + (previewKey === 'diff' ? 'is-active' : '') + '" data-ags-preview-tab="diff">What differs</button>' +
               '</div>' +
             '</div>' +
+            diffBannerHtml +
             renderRichWeekGrid(activeClassObj, opt1, opt2, previewKey) +
             '<div class="ags-week-foot">' +
               '<span>Solid blocks are labs. Pinned slots stay in both options.</span>' +
-              '<span>Timing ' + esc(resolveTimingLabel(activeClassObj)) + (activeClassObj.year ? ' \u00B7 Year ' + esc(activeClassObj.year) : '') + '</span>' +
+              '<span>Timing ' + esc(resolveTimingLabel(activeClassObj)) + (resolveYearForClass(activeClassObj) ? ' \u00B7 Year ' + esc(resolveYearForClass(activeClassObj)) : '') + '</span>' +
             '</div>' +
           '</div>' +
 
@@ -2264,7 +3102,7 @@
         loadRunHistory({ silent: true });
         loadDraftWorkspaces({ silent: true });
       } else if (_st.runId) {
-        syncRunIdToUrl(_st.runId);
+        syncRunIdToUrl(preferredRunUrlKey(_st.run, _st.runId));
       }
       renderAndBind();
       return;
@@ -2427,6 +3265,17 @@
       return;
     }
 
+    var rbJump = target.closest('[data-ags-rb-jump]');
+    if (rbJump) {
+      _st.ruleBookSelectedId = rbJump.getAttribute('data-ags-rb-jump') || '';
+      renderAndBind();
+      var jumpedRow = _mountEl && _mountEl.querySelector('.ags-rb-row.is-selected');
+      if (jumpedRow && typeof jumpedRow.scrollIntoView === 'function') {
+        jumpedRow.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
+
     var rbRow = target.closest('[data-ags-rb-row]');
     if (rbRow && !target.closest('.ags-switch')) {
       _st.ruleBookSelectedId = rbRow.getAttribute('data-ags-rb-row') || '';
@@ -2434,8 +3283,9 @@
       return;
     }
 
-    if (target.closest('#ags-run-test-btn')) {
-      runPreflightTest();
+    var testBtn = target.closest('#ags-run-test-btn');
+    if (testBtn) {
+      runPreflightTest(testBtn);
       return;
     }
     if (target.closest('#ags-start-run-btn')) {
@@ -2494,6 +3344,15 @@
         _st.applyError = '';
         renderAndBind();
       }
+      return;
+    }
+
+    if (target.closest('#ags-pick-best-all-btn')) {
+      ((_st.run && _st.run.classResults) || []).forEach(function (cr) {
+        _st.selections[String(cr.classId)] = pickBestOptionForClass(cr);
+      });
+      _st.validationResult = null;
+      renderAndBind();
       return;
     }
 
@@ -2570,7 +3429,24 @@
 
     var draftArchiveBtn = target.closest('.ags-draft-archive-btn');
     if (draftArchiveBtn) {
-      archiveDraftWorkspace(draftArchiveBtn.getAttribute('data-ws-id') || '');
+      archiveDraftWorkspace(draftArchiveBtn.getAttribute('data-ws-id') || '', draftArchiveBtn);
+      return;
+    }
+
+    if (target.closest('#ags-test-clash-fix-btn')) {
+      testResolveClashes();
+      return;
+    }
+    if (target.closest('#ags-apply-clash-fixes-btn')) {
+      applyResolvedClashes();
+      return;
+    }
+    if (target.closest('#ags-auto-align-clashes-btn')) {
+      autoAlignMixedClashes();
+      return;
+    }
+    if (target.closest('#ags-fix-all-clashes-run-btn')) {
+      fixAllClashesInOneRepairRun();
       return;
     }
 
@@ -2579,7 +3455,11 @@
       return;
     }
     if (target.closest('#ags-apply-btn')) {
-      applySelectedOptions(false, false);
+      applySelectedOptions(false, false, true);
+      return;
+    }
+    if (target.closest('#ags-force-stale-apply-btn')) {
+      applySelectedOptions(false, true, true);
       return;
     }
     if (target.closest('#ags-force-mixed-apply-btn')) {
@@ -2593,6 +3473,35 @@
     if (target.closest('#ags-open-ws-btn')) {
       var openWs = (_st.run && _st.run.workspaceId) || _st.workspaceId;
       if (openWs && typeof root.openWorkspacePage === 'function') root.openWorkspacePage(String(openWs));
+      return;
+    }
+
+    if (target.closest('#ags-autofill-rooms-btn')) {
+      autoFillPrimaryRooms();
+      return;
+    }
+    if (target.closest('#ags-save-rooms-btn')) {
+      savePrimaryRooms(false).then(function (ok) {
+        if (ok) runPreflightTest();
+      });
+      return;
+    }
+
+    var relaxBtn = target.closest('#ags-relax-rerun-btn');
+    if (relaxBtn) {
+      relaxRulesAndRerun(relaxBtn.getAttribute('data-relax-rules') || '');
+      return;
+    }
+    if (target.closest('#ags-repair-complete-btn')) {
+      repairAndCompletePartialRun();
+      return;
+    }
+    if (target.closest('#ags-rerun-5m-btn')) {
+      rerunFullBudgetSearch();
+      return;
+    }
+    if (target.closest('#ags-save-and-open-matrix-btn')) {
+      saveAndOpenMatrix();
       return;
     }
 
@@ -2614,6 +3523,16 @@
   function onRootChange(e) {
     var target = e.target;
     if (!target) return;
+    if (target.classList && target.classList.contains('ags-proom-sel')) {
+      var pcid = target.getAttribute('data-ags-proom-class');
+      if (pcid) {
+        _st.primaryRoomDrafts[pcid] = target.value || '';
+        _st.roomSaveError = '';
+        _st.testResult = null;
+        renderAndBind();
+      }
+      return;
+    }
     if (target.id === 'ags-confirm-subjset-cb') {
       _st.subjectSetConfirmed = Boolean(target.checked);
       return;
@@ -2678,8 +3597,14 @@
 
   function renderAndBind() {
     if (!_mountEl) return;
+    var prevRbList = _mountEl.querySelector('#ags-rb-list');
+    var savedRbScroll = prevRbList ? prevRbList.scrollTop : 0;
     _mountEl.innerHTML = render();
     attachListeners(_mountEl);
+    if (savedRbScroll > 0) {
+      var nextRbList = _mountEl.querySelector('#ags-rb-list');
+      if (nextRbList) nextRbList.scrollTop = savedRbScroll;
+    }
   }
 
   function mount(containerEl, opts) {
@@ -2733,7 +3658,7 @@
     document.addEventListener('visibilitychange', onVisibilityChange);
   }
   if (typeof root.addEventListener === 'function') {
-    root.addEventListener('pagehide', unmount);
+    root.addEventListener('pagehide', stopPolling);
   }
 
   var api = {

@@ -505,7 +505,7 @@ function loadAllSettings() {
     .then(function (data) {
       if (!data || data.error) {
         setSettingStatus('error', 'Error');
-        showToast('Could not load settings from server');
+        if (typeof dbToast === 'function') dbToast('Loading your settings didn’t work. Check your connection and try again.', 'error');
         return;
       }
 
@@ -762,9 +762,9 @@ function loadAllSettings() {
       checkDirtyState();
       if (data.pages) syncPublishedPagesState(data.pages);
     })
-    .catch(function (err) {
+    .catch(function () {
       setSettingStatus('error', 'Error');
-      showToast('Network error loading settings: ' + (err.message || ''));
+      if (typeof dbToast === 'function') dbToast('We couldn’t load your settings just now. Wait a few seconds and try again.', 'error');
     });
 }
 
@@ -1168,8 +1168,8 @@ function commitAutoSave() {
       isAutoSaving = false;
       console.error('[commitAutoSave Error]:', err);
       setSettingStatus('error', 'Error');
-      if (typeof showToast === 'function') {
-        showToast('Error saving settings: ' + (err.message || ''));
+      if (typeof dbToast === 'function') {
+        dbToast('Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
       }
     });
 }
@@ -1229,7 +1229,7 @@ function saveCard(cardKey, opts) {
   };
 
   return (btn ? withBtn(btn, { busy: 'Saving…', done: 'Saved' }, task) : task())
-    .catch(function (err) {
+    .catch(function () {
       setSettingStatus('error', 'Error');
       if (!isSilent && typeof dbToast === 'function') dbToast('Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
       return false;
@@ -1239,6 +1239,10 @@ function saveCard(cardKey, opts) {
 function saveCurrentTab() {
   var dirty = getDirtyCards();
   var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.getElementById('btn-save-settings');
+  var onTabSaveError = function () {
+    setSettingStatus('error', 'Error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
+  };
   if (dirty.length === 0) {
     if (currentTab === 'trust') {
       saveCard('device');
@@ -1249,24 +1253,26 @@ function saveCurrentTab() {
           ['studentLeave', 'evidence', 'od', 'approvals', 'facultyLeave', 'substitution', 'grievances']
             .map(function (c) { return saveCard(c, { silent: true }); })
         ).then(function (results) {
-          if (results.every(Boolean)) {
-            setSettingStatus('saved', 'Saved');
+          if (!results.every(Boolean)) {
+            throw new Error('save_failed');
           }
+          setSettingStatus('saved', 'Saved');
           return results;
         });
-      });
+      }).catch(onTabSaveError);
     } else if (currentTab === 'operations') {
       withBtn(btn, { busy: 'Saving…', done: 'Saved' }, function() {
         return Promise.all(
           ['controller', 'hostel', 'college_ips']
             .map(function (c) { return saveCard(c, { silent: true }); })
         ).then(function (results) {
-          if (results.every(Boolean)) {
-            setSettingStatus('saved', 'Saved');
+          if (!results.every(Boolean)) {
+            throw new Error('save_failed');
           }
+          setSettingStatus('saved', 'Saved');
           return results;
         });
-      });
+      }).catch(onTabSaveError);
     } else if (currentTab !== 'history') {
       saveCard(currentTab);
     }
@@ -1277,19 +1283,15 @@ function saveCurrentTab() {
     var promises = dirty.map(function (c) { return saveCard(c, { silent: true }); });
     return Promise.all(promises).then(function (results) {
       var allSuccess = results.every(function (r) { return r === true; });
-      if (allSuccess) {
-        setSettingStatus('saved', 'Saved');
-      } else {
-        setSettingStatus('error', 'Error');
-        if (typeof showToast === 'function') showToast('Some settings may not have saved cleanly', 'warn');
+      if (!allSuccess) {
+        checkDirtyState();
+        throw new Error('save_failed');
       }
+      setSettingStatus('saved', 'Saved');
       checkDirtyState();
       return results;
     });
-  }).catch(function (err) {
-    setSettingStatus('error', 'Error');
-    if (typeof dbToast === 'function') dbToast('Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
-  });
+  }).catch(onTabSaveError);
 }
 
 function discardChanges() {
@@ -1518,9 +1520,12 @@ function loadHistory(page) {
       if (container) container.innerHTML = html;
       updatePagination(data.total, data.pages);
     })
-    .catch(function (err) {
+    .catch(function () {
+      if (typeof dbToast === 'function') {
+        dbToast('Something went wrong while loading the change history. Try again, or reload the page if it keeps happening.', 'error');
+      }
       if (container) {
-        container.innerHTML = '<div style="text-align:center;padding:30px;color:#dc2626;"><re-icon icon="x-circle"></re-icon> Error loading history: ' + escapeHtml(err.message || '') + '</div>';
+        container.innerHTML = '<div style="text-align:center;padding:30px;color:#dc2626;"><re-icon icon="x-circle"></re-icon> Could not load change history.</div>';
       }
     });
 }

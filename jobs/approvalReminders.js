@@ -151,7 +151,7 @@ async function sendPendingApprovalReminders(now = new Date(), opts = {}) {
                 'row.status': 'pending',
                 'row.lastRemindedDateKey': { $ne: dateKey }
               }],
-              new: true
+              returnDocument: 'after'
             }
           ));
 

@@ -788,39 +788,27 @@
 
   function handleNotifyLiveAttendance() {
     var btn = el('mt-notify-att-btn');
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Notifying…';
-    }
-    apiCall('POST', '/system/maintenance/notify-live-attendance', {}).then(function (d) {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Notify them';
-      }
-      if (!d || d.error) {
-        return say((d && d.error) || 'Failed to notify teachers.', 'danger');
-      }
-      say(d.message || 'Teachers notified.', 'success');
-      loadActivityLog();
+    withBtn(btn, { busy: 'Notifying…', done: 'Notified' }, function () {
+      return apiCall('POST', '/system/maintenance/notify-live-attendance', {}).then(function (d) {
+        if (!d || d.error) throw new Error((d && d.error) || 'Failed to notify teachers.');
+        loadActivityLog();
+        return d;
+      });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Couldn’t notify the teachers. Please try again.', 'error');
     });
   }
 
   function handleRetryMail() {
     var btn = el('mt-retry-mail-btn');
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Retrying…';
-    }
-    apiCall('POST', '/system/maintenance/retry-mail', {}).then(function (d) {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Retry now';
-      }
-      if (!d || d.error) {
-        return say((d && d.error) || 'Mail retry failed.', 'danger');
-      }
-      say(d.message || 'Mail retry completed.', 'success');
-      fetchDiagnostics();
+    withBtn(btn, { busy: 'Retrying…', done: 'Retried' }, function () {
+      return apiCall('POST', '/system/maintenance/retry-mail', {}).then(function (d) {
+        if (!d || d.error) throw new Error((d && d.error) || 'Mail retry failed.');
+        fetchDiagnostics();
+        return d;
+      });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Retrying the failed emails didn’t work. Please try again.', 'error');
     });
   }
 
@@ -1099,23 +1087,22 @@
     };
 
     var btn = el('mt-sched-submit-btn');
-    if (btn) btn.disabled = true;
-
     var isEdit = Boolean(S.sched.editingTrackId);
-    var req = isEdit
-      ? apiCall('PUT', '/system/maintenance/schedule/' + encodeURIComponent(S.sched.editingTrackId), payload)
-      : apiCall('POST', '/system/maintenance/schedule', payload);
+    withBtn(btn, { busy: isEdit ? 'Saving…' : 'Scheduling…', done: isEdit ? 'Saved' : 'Scheduled' }, function () {
+      var req = isEdit
+        ? apiCall('PUT', '/system/maintenance/schedule/' + encodeURIComponent(S.sched.editingTrackId), payload)
+        : apiCall('POST', '/system/maintenance/schedule', payload);
 
-    req.then(function (d) {
-      if (btn) btn.disabled = false;
-      if (!d || d.error) {
-        return say((d && d.error) || 'Failed to schedule window.', 'danger');
-      }
-      say(isEdit ? 'Scheduled window updated.' : 'Maintenance window scheduled.', 'success');
-      initDefaultScheduleDraft();
-      loadScheduleSlots();
-      loadActivityLog();
-      fetchDiagnostics();
+      return req.then(function (d) {
+        if (!d || d.error) throw new Error((d && d.error) || 'Failed to schedule window.');
+        initDefaultScheduleDraft();
+        loadScheduleSlots();
+        loadActivityLog();
+        fetchDiagnostics();
+        return d;
+      });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Couldn’t schedule the maintenance window. Please try again.', 'error');
     });
   }
 
@@ -1370,19 +1357,22 @@
           }, 4000);
           return;
         }
-        btn.disabled = true;
-        btn.textContent = 'Cancelling…';
-        apiCall('DELETE', '/system/maintenance/schedule/' + encodeURIComponent(tid)).then(function (d) {
-          if (!d || d.error) {
-            btn.disabled = false;
-            btn.textContent = 'Cancel window';
-            return say((d && d.error) || 'Failed to cancel scheduled window.', 'danger');
-          }
-          if (S.sched.editingTrackId === tid) initDefaultScheduleDraft();
-          say('Scheduled maintenance window cancelled.', 'success');
-          loadScheduleSlots();
-          loadActivityLog();
-          fetchDiagnostics();
+        withBtn(btn, { busy: 'Cancelling…', done: 'Cancelled' }, function () {
+          return apiCall('DELETE', '/system/maintenance/schedule/' + encodeURIComponent(tid)).then(function (d) {
+            if (!d || d.error) throw new Error((d && d.error) || 'Failed to cancel scheduled window.');
+            if (S.sched.editingTrackId === tid) initDefaultScheduleDraft();
+            loadScheduleSlots();
+            loadActivityLog();
+            fetchDiagnostics();
+            return d;
+          });
+        }).catch(function () {
+          btn.removeAttribute('data-armed');
+          btn.textContent = 'Cancel window';
+          btn.style.background = '';
+          btn.style.color = 'var(--mt-rd)';
+          btn.style.borderColor = 'var(--mt-rdBr)';
+          if (typeof dbToast === 'function') dbToast('Couldn’t cancel the scheduled window. Please try again.', 'error');
         });
       });
     }
@@ -1416,7 +1406,8 @@
     apiCall('GET', '/system/maintenance/activity-log?limit=30').then(function (d) {
       if (!box) return;
       if (!d || d.error) {
-        box.innerHTML = '<div style="text-align:center;padding:24px;color:var(--mt-rd);font-size:13px;">' + esc((d && d.error) || 'Could not load activity log.') + '</div>';
+        box.innerHTML = '<div style="text-align:center;padding:24px;color:var(--mt-rd);font-size:13px;">Loading the activity logs didn’t work. Give it another try.</div>';
+        if (typeof dbToast === 'function') dbToast('Loading the activity logs didn’t work. Give it another try.', 'error');
         return;
       }
       var logs = (d.data && d.data.logs) || d.logs || [];
@@ -1449,6 +1440,9 @@
           + '</div>';
       }
       box.innerHTML = html;
+    }).catch(function () {
+      if (box) box.innerHTML = '<div style="text-align:center;padding:24px;color:var(--mt-rd);font-size:13px;">Loading the activity logs didn’t work. Give it another try.</div>';
+      if (typeof dbToast === 'function') dbToast('Loading the activity logs didn’t work. Give it another try.', 'error');
     });
   }
 
@@ -1470,7 +1464,7 @@
       var term = el('srv-log-terminal');
       if (!d || d.error) {
         if (term && !S.srvLogSince) {
-          term.innerHTML = '<div class="mt-term-line mt-term-err">[warn] ' + esc((d && d.error) || 'Could not load server logs.') + '</div>';
+          term.innerHTML = '<div class="mt-term-line mt-term-err">[warn] Could not load server logs.</div>';
         }
         return;
       }
@@ -1702,7 +1696,13 @@
         return upd;
       });
     }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Unable to save the maintenance settings right now. Give it another try.', 'error');
+      var errMap = {
+        1: 'Unable to save the maintenance settings right now. Give it another try.',
+        2: 'Couldn’t save the maintenance settings. Try again, or reload the page if it keeps happening.',
+        4: 'We couldn’t save the maintenance settings just now. Check your connection and try again.',
+        24: 'Saving the maintenance settings didn’t work. Please try again.'
+      };
+      if (typeof dbToast === 'function') dbToast(errMap[Number(hours)] || 'Unable to save the maintenance settings right now. Give it another try.', 'error');
     });
   }
 
@@ -1719,25 +1719,30 @@
       scheduledWindowTrackId: null
     };
 
-    apiCall('PUT', '/settings/maintenance', { value: payload }).then(function (upd) {
-      if (!upd || upd.error) {
-        return say((upd && upd.error) || 'Failed to disable maintenance mode.', 'danger');
-      }
-      S.data = upd;
-      S.expiryAutoShown = false;
-      S.expiryDismissedKey = '';
-      closeExpiryModal();
-      setSetupEndDate(null);
-      if (typeof window.notifyControlSettingsChanged === 'function') window.notifyControlSettingsChanged('maintenance');
-      syncTopBanner(upd);
-      stopLiveChecks();
-      renderWindowSetupState();
-      renderHero();
-      renderSignInGate();
-      fetchDiagnostics();
-      loadScheduleSlots();
-      loadActivityLog();
-      say('Maintenance disabled — system is back online.', 'success');
+    var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : (el('exp-disable-btn') || el('mt-disable-btn'));
+    withBtn(btn, { busy: 'Disabling…', done: 'System Online' }, function () {
+      return apiCall('PUT', '/settings/maintenance', { value: payload }).then(function (upd) {
+        if (!upd || upd.error) {
+          throw new Error((upd && upd.error) || 'Failed to disable maintenance mode.');
+        }
+        S.data = upd;
+        S.expiryAutoShown = false;
+        S.expiryDismissedKey = '';
+        closeExpiryModal();
+        setSetupEndDate(null);
+        if (typeof window.notifyControlSettingsChanged === 'function') window.notifyControlSettingsChanged('maintenance');
+        syncTopBanner(upd);
+        stopLiveChecks();
+        renderWindowSetupState();
+        renderHero();
+        renderSignInGate();
+        fetchDiagnostics();
+        loadScheduleSlots();
+        loadActivityLog();
+        return upd;
+      });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('The maintenance settings weren’t saved. Please try again in a moment.', 'error');
     });
   }
 
@@ -1878,18 +1883,19 @@
       var rmBtns = box.querySelectorAll('.mt-spec-rm');
       for (var r = 0; r < rmBtns.length; r++) {
         rmBtns[r].addEventListener('click', function () {
-          var tid = this.getAttribute('data-spec-track');
-          this.disabled = true;
-          apiCall('DELETE', '/system/maintenance/special-users/' + encodeURIComponent(tid)).then(function (d) {
-            if (!d || d.error) {
-              say((d && d.error) || 'Failed to remove special user.', 'danger');
+          var btn = this;
+          var tid = btn.getAttribute('data-spec-track');
+          withBtn(btn, { busy: 'Removing…', done: 'Removed' }, function () {
+            return apiCall('DELETE', '/system/maintenance/special-users/' + encodeURIComponent(tid)).then(function (d) {
+              if (!d || d.error) throw new Error((d && d.error) || 'Failed to remove special user.');
+              S.specialUsers = d.users || [];
               renderSpecialUsersCard();
-              return;
-            }
-            S.specialUsers = d.users || [];
+              loadActivityLog();
+              return d;
+            });
+          }).catch(function () {
+            if (typeof dbToast === 'function') dbToast('Couldn’t remove the special access user. Please try again.', 'error');
             renderSpecialUsersCard();
-            loadActivityLog();
-            say('Removed from special access.', 'info');
           });
         });
       }
@@ -1941,22 +1947,22 @@
       var addBtns = box.querySelectorAll('.mt-spec-add');
       for (var i = 0; i < addBtns.length; i++) {
         addBtns[i].addEventListener('click', function () {
-          var tid = this.getAttribute('data-add-track');
-          this.disabled = true;
-          this.textContent = 'Adding…';
-          apiCall('POST', '/system/maintenance/special-users', { trackId: tid }).then(function (resp) {
-            if (!resp || resp.error) {
-              say((resp && resp.error) || 'Could not add user.', 'danger');
-              runSpecialStaffSearch(el('mt-spec-search') ? el('mt-spec-search').value : '');
-              return;
-            }
-            S.specialUsers = resp.users || [];
-            if (el('mt-spec-search')) el('mt-spec-search').value = '';
-            renderSpecialUsersCard();
-            loadActivityLog();
-            say('Added to special access.', 'success');
-            if (S.specialUsers.length < 5) runSpecialStaffSearch('');
-            else if (el('mt-spec-results')) el('mt-spec-results').style.display = 'none';
+          var btn = this;
+          var tid = btn.getAttribute('data-add-track');
+          withBtn(btn, { busy: 'Adding…', done: 'Added' }, function () {
+            return apiCall('POST', '/system/maintenance/special-users', { trackId: tid }).then(function (resp) {
+              if (!resp || resp.error) throw new Error((resp && resp.error) || 'Could not add user.');
+              S.specialUsers = resp.users || [];
+              if (el('mt-spec-search')) el('mt-spec-search').value = '';
+              renderSpecialUsersCard();
+              loadActivityLog();
+              if (S.specialUsers.length < 5) runSpecialStaffSearch('');
+              else if (el('mt-spec-results')) el('mt-spec-results').style.display = 'none';
+              return resp;
+            });
+          }).catch(function () {
+            if (typeof dbToast === 'function') dbToast('Couldn’t add the special access user. Please try again.', 'error');
+            runSpecialStaffSearch(el('mt-spec-search') ? el('mt-spec-search').value : '');
           });
         });
       }
@@ -2058,44 +2064,53 @@
     updateMaintTabIndicator(animate !== false);
   }
 
-  function loadMaintenance() {
+  function loadMaintenance(triggerBtn) {
     bindEventsOnce();
     applySudoRoleLocks();
     setMaintSubTab(S.activeTab || 'overview', false);
     if (el('mt-start-btn')) el('mt-start-btn').disabled = true;
 
-    apiCall('GET', '/settings/maintenance').then(function (d) {
-      if (!d || d.error) {
-        say((d && d.error) || 'Could not load maintenance state.', 'danger');
-        return;
-      }
-      S.data = d;
-      if (Array.isArray(d.specialUsers)) S.specialUsers = d.specialUsers;
-      syncRolesFromArray(d.affectedRoles, S.roles);
-      if (!S.sched.userEditedRoles && !S.sched.editingTrackId) {
-        syncRolesFromArray(d.affectedRoles, S.sched.roles);
-      }
-      if (d.endTime) {
-        setSetupEndDate(new Date(d.endTime));
-      } else if (!el('mt-end-date').value) {
-        setSetupEndDate(null);
-      } else {
-        refreshSetupEndDisplay();
-      }
-      if (el('mt-msg-input')) {
-        el('mt-msg-input').value = d.message || DEFAULT_MSG;
-      }
-      renderWindowSetupState();
-      renderScheduleRolesState();
-      renderHero();
-      renderSignInGate();
-      renderSpecialUsersCard();
-      refreshScheduleDisplays();
-      syncTopBanner(d);
-      startOrSyncLiveCheckPoll();
-      fetchDiagnostics();
-      updateMaintTabIndicator(false);
-    });
+    var loadMaintTask = function () {
+      return apiCall('GET', '/settings/maintenance').then(function (d) {
+        if (!d || d.error) throw new Error((d && d.error) || 'Could not load maintenance state.');
+        S.data = d;
+        if (Array.isArray(d.specialUsers)) S.specialUsers = d.specialUsers;
+        syncRolesFromArray(d.affectedRoles, S.roles);
+        if (!S.sched.userEditedRoles && !S.sched.editingTrackId) {
+          syncRolesFromArray(d.affectedRoles, S.sched.roles);
+        }
+        if (d.endTime) {
+          setSetupEndDate(new Date(d.endTime));
+        } else if (!el('mt-end-date').value) {
+          setSetupEndDate(null);
+        } else {
+          refreshSetupEndDisplay();
+        }
+        if (el('mt-msg-input')) {
+          el('mt-msg-input').value = d.message || DEFAULT_MSG;
+        }
+        renderWindowSetupState();
+        renderScheduleRolesState();
+        renderHero();
+        renderSignInGate();
+        renderSpecialUsersCard();
+        refreshScheduleDisplays();
+        syncTopBanner(d);
+        startOrSyncLiveCheckPoll();
+        fetchDiagnostics();
+        updateMaintTabIndicator(false);
+        return d;
+      });
+    };
+
+    var onErr = function () {
+      if (typeof dbToast === 'function') dbToast('Unable to load the maintenance settings right now. Try again, or reload the page if it keeps happening.', 'error');
+    };
+    if (triggerBtn && typeof withBtn === 'function') {
+      withBtn(triggerBtn, { busy: 'Refreshing…', done: 'Refreshed' }, loadMaintTask).catch(onErr);
+    } else {
+      loadMaintTask().catch(onErr);
+    }
 
     if (!el('mt-sched-date').value) {
       initDefaultScheduleDraft();
@@ -2134,8 +2149,7 @@
     }
     if (el('mt-refresh-btn')) {
       el('mt-refresh-btn').addEventListener('click', function () {
-        loadMaintenance();
-        say('Refreshed maintenance state.', 'info');
+        loadMaintenance(this);
       });
     }
 

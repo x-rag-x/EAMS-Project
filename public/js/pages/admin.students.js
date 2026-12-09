@@ -203,6 +203,7 @@
   var drawer = { id: '', tab: 'overview', data: null };
 
   var toast = function (text, kind) { if (root.showToast) root.showToast(text, kind); };
+  var errToast = function (text) { if (root.dbToast) root.dbToast(text, 'error'); };
 
   function call(method, path, body) {
     return root.api('/api/students' + path, method === 'GET' ? {} : { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
@@ -427,8 +428,11 @@
       if (!target) return;
       if (target.hasAttribute('data-close')) return closeDialog();
       if (target.hasAttribute('data-ok')) {
-        target.disabled = true;
-        return opts.run(el).catch(function (err) { toast(err.message, 'error'); target.disabled = false; });
+        var runTask = function () { return opts.run(el); };
+        var p = typeof root.withBtn === 'function'
+          ? root.withBtn(target, { busy: 'Working…', done: 'Done' }, runTask)
+          : (target.disabled = true, runTask());
+        return p.catch(function () { errToast('Could not complete that action. Please try again.'); target.disabled = false; });
       }
       if (opts.click) opts.click(target, el);
     });
@@ -438,9 +442,8 @@
     return el;
   }
 
-  function after(message) {
+  function after() {
     closeDialog();
-    toast(message, 'success');
     state.selected = {};
     refresh();
     if (drawer.id) loadDrawer();
@@ -462,12 +465,24 @@
         (opts.added ? '<button type="button" class="stx-btn" data-profile>View profile</button><button type="button" class="stx-btn" data-another>Add another</button>' : ''),
       click: function (button) {
         if (button.hasAttribute('data-copy')) {
-          navigator.clipboard.writeText(opts.password).then(function () { toast('Copied', 'success'); }, function () { toast('Could not copy', 'warn'); });
+          var copyTask = function () {
+            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+              return Promise.reject(new Error('Clipboard unavailable'));
+            }
+            return navigator.clipboard.writeText(opts.password);
+          };
+          var copyP = typeof root.withBtn === 'function'
+            ? root.withBtn(button, { busy: 'Copying…', done: 'Copied' }, copyTask)
+            : copyTask();
+          copyP.catch(function () { toast('Could not copy', 'warn'); });
         } else if (button.hasAttribute('data-email')) {
-          button.disabled = true;
-          call('POST', '/' + opts.id + '/email-password', { password: opts.password })
-            .then(function () { toast('Emailed to ' + opts.email, 'success'); })
-            .catch(function (err) { button.disabled = false; toast(err.message, 'error'); });
+          var emailTask = function () {
+            return call('POST', '/' + opts.id + '/email-password', { password: opts.password });
+          };
+          var emailP = typeof root.withBtn === 'function'
+            ? root.withBtn(button, { busy: 'Emailing…', done: 'Emailed' }, emailTask)
+            : (button.disabled = true, emailTask());
+          emailP.catch(function () { button.disabled = false; errToast('Couldn’t send the email. Please try again.'); });
         } else if (button.hasAttribute('data-profile')) {
           closeDialog();
           openDrawer(opts.id);
@@ -565,10 +580,11 @@
       if (drawer.id !== id) return;
       drawer.data = r.data;
       paintDrawer();
-    }).catch(function (err) {
+    }).catch(function () {
       if (drawer.id !== id) return;
       var el = drawerBox();
-      if (el) el.innerHTML = '<div class="stx-empty"><b>Could not open this student</b><span>' + esc(err.message) + '</span><button type="button" class="stx-btn" data-act="close-drawer">Close</button></div>';
+      if (el) el.innerHTML = '<div class="stx-empty"><b>Could not open this student</b><span>Loading the student didn’t work. Try again, or reload the page if it keeps happening.</span><button type="button" class="stx-btn" data-act="close-drawer">Close</button></div>';
+      errToast('Loading the student didn’t work. Try again, or reload the page if it keeps happening.');
     });
   }
 

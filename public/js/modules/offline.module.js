@@ -200,7 +200,7 @@
       }
     },
 
-    async syncOutbox() {
+    async syncOutbox(btn = null) {
       if (_syncInProgress || _bgSyncCancelled) return;
       if (window.TimetableNet && !window.TimetableNet.isOnline()) return;
 
@@ -214,7 +214,7 @@
       _syncInProgress = true;
       this.updateStatusPill('syncing');
 
-      try {
+      const run = async () => {
         const items = await new Promise((resolve) => {
           const tx = db.transaction(OUTBOX_STORE, 'readonly');
           const req = tx.objectStore(OUTBOX_STORE).getAll();
@@ -226,6 +226,7 @@
         items.sort((a, b) => (a.id || 0) - (b.id || 0));
 
         const conflicts = [];
+        let hadError = false;
         const token = (typeof getToken === 'function' ? getToken() : null)
           || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null)
           || (window.localStorage ? (localStorage.getItem('eams_token') || localStorage.getItem('token')) : null)
@@ -263,8 +264,11 @@
                 opData,
                 reason: errJson.error || 'Concurrent edit conflict'
               });
+            } else {
+              hadError = true;
             }
           } catch (itemErr) {
+            hadError = true;
             console.error('[TimetableOffline sync error on item]:', itemErr);
           }
         }
@@ -272,6 +276,20 @@
         if (conflicts.length > 0 && !_bgSyncCancelled) {
           this.openSyncReviewDrawer(conflicts);
         }
+
+        if (hadError && !_bgSyncCancelled) {
+          throw new Error('Unable to sync all changes');
+        }
+      };
+
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(btn || null, { busy: 'Syncing…', done: 'Synced' }, run);
+        } else {
+          await run();
+        }
+      } catch (err) {
+        if (typeof dbToast === 'function') dbToast('Unable to sync your changes right now. Try again, or reload the page if it keeps happening.', 'error');
       } finally {
         _syncInProgress = false;
         this.updateStatusPill();
@@ -433,27 +451,42 @@
         const idx = parseInt(el.getAttribute('data-idx'), 10);
         const conflict = conflicts[idx];
 
-        el.querySelector('.tt-revert-btn').addEventListener('click', async () => {
-          // Revert: discard from outbox
-          const db = await openDb();
-          const tx = db.transaction(OUTBOX_STORE, 'readwrite');
-          tx.objectStore(OUTBOX_STORE).delete(conflict.item.id);
-          tx.oncomplete = () => {
+        const revertBtn = el.querySelector('.tt-revert-btn');
+        revertBtn.addEventListener('click', async () => {
+          const runRevert = async () => {
+            // Revert: discard from outbox
+            const db = await openDb();
+            await new Promise((resolve, reject) => {
+              const tx = db.transaction(OUTBOX_STORE, 'readwrite');
+              tx.objectStore(OUTBOX_STORE).delete(conflict.item.id);
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => reject(tx.error);
+            });
             el.remove();
             if (!drawer.querySelectorAll('.tt-conflict-item').length) close();
             TimetableOffline.updateStatusPill();
           };
+          try {
+            if (typeof withBtn === 'function') {
+              await withBtn(revertBtn, { busy: 'Reverting…', done: 'Reverted' }, runRevert);
+            } else {
+              await runRevert();
+            }
+          } catch (e) {
+            if (typeof dbToast === 'function') dbToast('Couldn’t sync your changes. Please try again.', 'error');
+          }
         });
 
-        el.querySelector('.tt-keep-btn').addEventListener('click', async () => {
+        const keepBtn = el.querySelector('.tt-keep-btn');
+        keepBtn.addEventListener('click', async () => {
           // Force apply: re-submit with latest baseRev
-          try {
+          const runKeep = async () => {
             const token = (typeof getToken === 'function' ? getToken() : null)
               || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null)
               || (window.localStorage ? (localStorage.getItem('eams_token') || localStorage.getItem('token')) : null)
               || '';
             const forceOp = { ...conflict.opData, force: true };
-            await fetch(`/api/timetable/workspaces/${conflict.item.workspaceId}/ops`, {
+            const res = await fetch(`/api/timetable/workspaces/${conflict.item.workspaceId}/ops`, {
               method: 'POST',
               headers: {
                 'Authorization': `Bearer ${token}`,
@@ -461,18 +494,27 @@
               },
               body: JSON.stringify(forceOp)
             });
+            if (!res.ok) throw new Error('Sync request failed');
 
             const db = await openDb();
-            const tx = db.transaction(OUTBOX_STORE, 'readwrite');
-            tx.objectStore(OUTBOX_STORE).delete(conflict.item.id);
-            tx.oncomplete = () => {
-              el.remove();
-              if (!drawer.querySelectorAll('.tt-conflict-item').length) close();
-              TimetableOffline.updateStatusPill();
-            };
+            await new Promise((resolve, reject) => {
+              const tx = db.transaction(OUTBOX_STORE, 'readwrite');
+              tx.objectStore(OUTBOX_STORE).delete(conflict.item.id);
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => reject(tx.error);
+            });
+            el.remove();
+            if (!drawer.querySelectorAll('.tt-conflict-item').length) close();
+            TimetableOffline.updateStatusPill();
+          };
+          try {
+            if (typeof withBtn === 'function') {
+              await withBtn(keepBtn, { busy: 'Syncing…', done: 'Synced' }, runKeep);
+            } else {
+              await runKeep();
+            }
           } catch (e) {
-            if (typeof showToast === 'function') showToast('Failed to re-submit: ' + e.message, 'error');
-            else if (typeof window.showModalAlert === 'function') window.showModalAlert('Failed to re-submit: ' + e.message, 'Offline Sync', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t sync your changes. Please try again.', 'error');
           }
         });
       });

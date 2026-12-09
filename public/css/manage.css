@@ -783,6 +783,13 @@ select.fc2 option,
 }
 .sm-comb-single { font-size: 12.5px; color: var(--tmu, #5f7264); }
 
+.sm-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.sm-edit-btn,
 .sm-trash-btn {
   width: 30px;
   height: 30px;
@@ -796,6 +803,7 @@ select.fc2 option,
   cursor: pointer;
   transition: background-color .15s ease, color .15s ease;
 }
+.sm-edit-btn:hover { background: #eaf5eb; color: var(--gD, #1b5e20); }
 .sm-trash-btn:hover { background: #fef2f2; color: #dc2626; }
 .sm-lock-tag { font-size: 11.5px; color: var(--tmu, #5f7264); display: inline-flex; align-items: center; gap: 4px; }
 
@@ -1933,4 +1941,56 @@ select.sm-m-ctrl {
   gap: 8px;
   font-size: 11px;
   color: #5b6d5f;
+}
+
+.sm-comb-lbl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sm-comb-hint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--tmu, #5f7264);
+}
+.sm-comb-search {
+  height: 36px !important;
+  font-size: 12.5px !important;
+}
+.sm-comb-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 124px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid #dce6da;
+  background: #fbfdfb;
+}
+.sm-comb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #d5e0d5;
+  background: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--td, #14281c);
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.sm-comb-chip:hover {
+  border-color: #9ec5a0;
+  background: #f4f8f4;
+}
+.sm-comb-chip.is-selected {
+  border-color: var(--gD, #1b5e20);
+  background: #e8f5e9;
+  color: var(--gD, #1b5e20);
+  font-weight: 600;
 }

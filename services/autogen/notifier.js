@@ -117,7 +117,7 @@ function createNotifier(deps = {}) {
     const claimed = await RunModel.findOneAndUpdate(
       { _id: runId, 'notifications.claimedAt': null },
       { $set: { 'notifications.claimedAt': new Date(), 'notifications.claimToken': claimToken } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!claimed) {
       return { ok: true, alreadyClaimed: true };

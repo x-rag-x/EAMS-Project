@@ -13,7 +13,7 @@
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/searchableDropdown.js?v=20261208"></script>
   <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/manage.css?v=3.2.0-sm3">
+  <link rel="stylesheet" href="/css/manage.css?v=3.3.0-sm4">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
@@ -1068,7 +1068,7 @@
 <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
 <script src="/js/pages/pages.routes.js"></script>
-<script src="/js/pages/manage.page.js?v=3.2.0-sm3"></script>
+<script src="/js/pages/manage.page.js?v=3.3.0-sm4"></script>
 
   
   <div class="modal-bg" id="modal-sm-new-set">
@@ -1134,15 +1134,15 @@
   <div class="modal-bg" id="modal-sm-add-subj">
     <div class="modal sm-modal sm-modal-wide" role="dialog" aria-modal="true" aria-labelledby="sm-add-subj-title">
       <div class="sm-m-hd">
-        <div class="sm-m-ic"><re-icon icon="plus" size="20"></re-icon></div>
+        <div class="sm-m-ic" id="sm-add-subj-ic"><re-icon icon="plus" size="20"></re-icon></div>
         <div class="sm-m-titlewrap">
           <h2 class="sm-m-title" id="sm-add-subj-title">Add subject to semester set</h2>
-          <p class="sm-m-sub">Configure weekly slots, category, block length, and blend split</p>
+          <p class="sm-m-sub" id="sm-add-subj-sub">Configure weekly slots, category, block length, and blend split</p>
         </div>
         <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-add-subj')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
       </div>
       <div class="sm-m-body">
-        <div class="sm-add-tabs" role="tablist" aria-label="Add subject mode">
+        <div class="sm-add-tabs" id="sm-add-tabs" role="tablist" aria-label="Add subject mode">
           <button type="button" class="sm-add-tab active" id="sm-add-tab-single" role="tab" aria-selected="true" onclick="switchSmAddTab('single')">
             <re-icon icon="plus-circle" size="14"></re-icon> Single Subject
           </button>
@@ -1204,6 +1204,14 @@
               <label class="sm-m-lbl" for="sm-add-blend-lab">Lab component slots</label>
               <input type="number" id="sm-add-blend-lab" class="sm-m-ctrl" value="3" min="0" max="12">
             </div>
+          </div>
+          <div class="sm-m-fg" id="sm-add-combined-fg">
+            <div class="sm-comb-lbl-row">
+              <label class="sm-m-lbl" for="sm-add-combined-search">Combined classes (optional)</label>
+              <span class="sm-comb-hint" id="sm-add-combined-count">Single class (none selected)</span>
+            </div>
+            <input type="text" id="sm-add-combined-search" class="sm-m-ctrl sm-comb-search" placeholder="Filter classes by name or section…" oninput="renderSmCombinedClassPills()">
+            <div id="sm-add-combined-list" class="sm-comb-grid" role="group" aria-label="Combined classes"></div>
           </div>
         </div>
 
@@ -1307,6 +1315,34 @@
       <div class="sm-m-ft">
         <button type="button" class="sm-pill-btn sm-pill-out" onclick="closeModal('modal-sm-clone')">Cancel</button>
         <button type="button" class="sm-pill-btn sm-pill-pri" onclick="submitCloneSet()"><re-icon icon="copy" size="14"></re-icon> Clone set</button>
+      </div>
+    </div>
+  </div>
+
+  
+  <div class="modal-bg" id="modal-sm-edit-set">
+    <div class="modal sm-modal" role="dialog" aria-modal="true" aria-labelledby="sm-edit-set-title">
+      <div class="sm-m-hd">
+        <div class="sm-m-ic"><re-icon icon="edit" size="19"></re-icon></div>
+        <div class="sm-m-titlewrap">
+          <h2 class="sm-m-title" id="sm-edit-set-title">Edit semester subject set</h2>
+          <p class="sm-m-sub" id="sm-edit-set-sub">Update set details before HOD approval</p>
+        </div>
+        <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-edit-set')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+      </div>
+      <div class="sm-m-body">
+        <div class="sm-m-fg">
+          <label class="sm-m-lbl" for="sm-edit-reg">Regulation *</label>
+          <select id="sm-edit-reg" class="sm-m-ctrl"></select>
+        </div>
+        <div class="sm-m-info">
+          <re-icon icon="info" size="15"></re-icon>
+          <span id="sm-edit-set-note">Changes apply directly while the set is pending HOD approval.</span>
+        </div>
+      </div>
+      <div class="sm-m-ft">
+        <button type="button" class="sm-pill-btn sm-pill-out" onclick="closeModal('modal-sm-edit-set')">Cancel</button>
+        <button type="button" class="sm-pill-btn sm-pill-pri" id="sm-edit-set-save-btn" onclick="submitEditSetMeta()"><re-icon icon="check" size="14"></re-icon> Save changes</button>
       </div>
     </div>
   </div>

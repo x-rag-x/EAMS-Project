@@ -164,17 +164,27 @@
     /**
      * Submit workspace/draft for HOD approval
      */
-    async submitForApproval(workspaceId, payload = {}) {
-      const res = await fetch(`/api/timetable/workspaces/${workspaceId}/submit`, {
-        method: 'POST',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw makeApiError(data, res.status, `Submit failed with HTTP ${res.status}`);
+    async submitForApproval(workspaceId, payload = {}, btn = null) {
+      const run = async () => {
+        const res = await fetch(`/api/timetable/workspaces/${workspaceId}/submit`, {
+          method: 'POST',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw makeApiError(data, res.status, `Submit failed with HTTP ${res.status}`);
+        }
+        return data;
+      };
+      try {
+        return typeof withBtn === 'function'
+          ? await withBtn(btn || null, { busy: 'Submitting…', done: 'Submitted' }, run)
+          : await run();
+      } catch (err) {
+        if (typeof dbToast === 'function') dbToast('Couldn’t submit for approval. Wait a few seconds and try again.', 'error');
+        throw err;
       }
-      return data;
     },
 
     async fetchCommitTracker() {
@@ -189,17 +199,27 @@
     /**
      * Approve caller's department row on a pending commit (PUB-4, PUB-12, PUB-22)
      */
-    async approveCommit(trackId, options = {}) {
-      const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/approve`, {
-        method: 'POST',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(options)
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw makeApiError(data, res.status, `Approval failed with HTTP ${res.status}`);
+    async approveCommit(trackId, options = {}, btn = null) {
+      const run = async () => {
+        const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/approve`, {
+          method: 'POST',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(options)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw makeApiError(data, res.status, `Approval failed with HTTP ${res.status}`);
+        }
+        return data;
+      };
+      try {
+        return typeof withBtn === 'function'
+          ? await withBtn(btn || null, { busy: 'Approving…', done: 'Approved' }, run)
+          : await run();
+      } catch (err) {
+        if (typeof dbToast === 'function') dbToast('Something went wrong while approving the version. Wait a few seconds and try again.', 'error');
+        throw err;
       }
-      return data;
     },
 
     /**
@@ -413,15 +433,19 @@
         </div>
       `;
 
-      banner.querySelector('#tt-stale-merge-btn').addEventListener('click', () => {
-        if (typeof onMergeClick === 'function') {
-          onMergeClick(draft);
-        } else {
-          this.openMergeDialog({
-            workspaceId: draft.workspaceId,
-            classId: draft.classId,
-            className: draft.className
-          });
+      banner.querySelector('#tt-stale-merge-btn').addEventListener('click', async () => {
+        try {
+          if (typeof onMergeClick === 'function') {
+            await onMergeClick(draft);
+          } else {
+            await this.openMergeDialog({
+              workspaceId: draft.workspaceId,
+              classId: draft.classId,
+              className: draft.className
+            });
+          }
+        } catch (err) {
+          if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes. Please try again.', 'error');
         }
       });
 
@@ -550,65 +574,87 @@
       modal.querySelector('#tt-merge-cancel').addEventListener('click', close);
       modal.querySelector('#tt-merge-reload-base')?.addEventListener('click', async () => {
         const reloadBtn = modal.querySelector('#tt-merge-reload-base');
-        reloadBtn.disabled = true;
-        reloadBtn.textContent = 'Reloading…';
         try {
-          const res = await TimetableApprovals.reloadBase(workspaceId, classId, {});
-          statusEl.style.display = 'block';
-          if (res.clean) {
-            statusEl.innerHTML = `<div style="padding:10px 14px;background:#dcfce7;color:#166534;border-radius:6px;font-size:12.5px;font-weight:600;">✓ Reloaded cleanly from Production while keeping your draft edits.</div>`;
-            setTimeout(() => {
-              close();
-              if (typeof onMerged === 'function') onMerged(res);
-              else if (window.location) window.location.reload();
-            }, 800);
+          let mergeRes = null;
+          const runReload = async () => {
+            mergeRes = await TimetableApprovals.reloadBase(workspaceId, classId, {});
+            statusEl.style.display = 'block';
+            if (mergeRes.clean) {
+              statusEl.innerHTML = `<div style="padding:10px 14px;background:#dcfce7;color:#166534;border-radius:6px;font-size:12.5px;font-weight:600;">✓ Reloaded cleanly from Production while keeping your draft edits.</div>`;
+              setTimeout(() => {
+                close();
+                if (typeof onMerged === 'function') onMerged(mergeRes);
+                else if (window.location) window.location.reload();
+              }, 800);
+            } else {
+              const list = (mergeRes.conflicts || []).map(c =>
+                `<li><b>${esc(c.day)} P${esc(c.period)}:</b> Mine: ${esc(c.mine?.subject || 'Cleared')} vs Prod: ${esc(c.theirs?.subject || 'Cleared')}</li>`
+              ).join('');
+              statusEl.innerHTML = `<div style="padding:10px 14px;background:#fef3c7;color:#92400e;border-radius:6px;font-size:12px;"><b>Your edits were kept. ${mergeRes.conflicts?.length || 0} slot(s) changed on both sides:</b><ul style="margin:6px 0 0 18px;padding:0;">${list}</ul></div>`;
+            }
+          };
+          if (typeof withBtn === 'function') {
+            await withBtn(reloadBtn, { busy: 'Reloading…', done: 'Reloaded' }, runReload);
           } else {
-            const list = (res.conflicts || []).map(c =>
-              `<li><b>${esc(c.day)} P${esc(c.period)}:</b> Mine: ${esc(c.mine?.subject || 'Cleared')} vs Prod: ${esc(c.theirs?.subject || 'Cleared')}</li>`
-            ).join('');
-            statusEl.innerHTML = `<div style="padding:10px 14px;background:#fef3c7;color:#92400e;border-radius:6px;font-size:12px;"><b>Your edits were kept. ${res.conflicts?.length || 0} slot(s) changed on both sides:</b><ul style="margin:6px 0 0 18px;padding:0;">${list}</ul></div>`;
-            reloadBtn.disabled = false;
-            reloadBtn.textContent = 'Reload Base (3-Way Keep Mine)';
+            reloadBtn.disabled = true;
+            reloadBtn.textContent = 'Reloading…';
+            await runReload();
+            if (!mergeRes?.clean) {
+              reloadBtn.disabled = false;
+              reloadBtn.textContent = 'Reload Base (3-Way Keep Mine)';
+            }
           }
         } catch (err) {
+          if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes. Please try again.', 'error');
           statusEl.style.display = 'block';
           statusEl.innerHTML = `<div style="padding:10px 14px;background:#fee2e2;color:#991b1b;border-radius:6px;font-size:12.5px;font-weight:600;">Error: ${esc(err.message)}</div>`;
-          reloadBtn.disabled = false;
-          reloadBtn.textContent = 'Reload Base (3-Way Keep Mine)';
         }
       });
 
       applyBtn.addEventListener('click', async () => {
         if (!selectedMode) return;
-        applyBtn.disabled = true;
-        applyBtn.textContent = 'Applying...';
+        const payload = { mode: selectedMode };
+        if (selectedMode === 'keep_mine') {
+          const reason = reasonInput.value.trim();
+          if (!reason) {
+            notifyMsg('Mandatory reason string is required for Keep Mine.', 'warn');
+            return;
+          }
+          payload.reason = reason;
+        }
         statusEl.style.display = 'none';
 
-        try {
-          const payload = { mode: selectedMode };
-          if (selectedMode === 'keep_mine') {
-            const reason = reasonInput.value.trim();
-            if (!reason) {
-              notifyMsg('Mandatory reason string is required for Keep Mine.', 'warn');
-              applyBtn.disabled = false;
-              applyBtn.textContent = 'Apply Resolution';
-              return;
-            }
-            payload.reason = reason;
-          }
-
+        const runApply = async () => {
           const res = await TimetableApprovals.mergeDraft(workspaceId, classId, payload);
           statusEl.style.display = 'block';
           statusEl.innerHTML = `<div style="padding:10px 14px;background:#dcfce7;color:#166534;border-radius:6px;font-size:12.5px;font-weight:600;">✓ Merge completed cleanly! Revision updated.</div>`;
+          return res;
+        };
 
-          setTimeout(() => {
-            close();
-            if (typeof onMerged === 'function') onMerged(res);
-            else if (window.location) window.location.reload();
-          }, 800);
+        try {
+          if (typeof withBtn === 'function') {
+            await withBtn(applyBtn, {
+              busy: 'Applying…',
+              done: 'Merged',
+              doneMs: 800,
+              onDone: (res) => {
+                close();
+                if (typeof onMerged === 'function') onMerged(res);
+                else if (window.location) window.location.reload();
+              }
+            }, runApply);
+          } else {
+            applyBtn.disabled = true;
+            applyBtn.textContent = 'Applying...';
+            const res = await runApply();
+            setTimeout(() => {
+              close();
+              if (typeof onMerged === 'function') onMerged(res);
+              else if (window.location) window.location.reload();
+            }, 800);
+          }
         } catch (err) {
-          applyBtn.disabled = false;
-          applyBtn.textContent = 'Apply Resolution';
+          if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes. Please try again.', 'error');
           statusEl.style.display = 'block';
           statusEl.innerHTML = `<div style="padding:10px 14px;background:#fee2e2;color:#991b1b;border-radius:6px;font-size:12.5px;font-weight:600;">Error: ${esc(err.message)}</div>`;
         }
@@ -683,16 +729,27 @@
 
       saveBtn.addEventListener('click', async () => {
         errEl.style.display = 'none';
-        saveBtn.disabled = true;
-        saveBtn.textContent = 'Validating & Saving…';
-        try {
+        const runSave = async () => {
           const res = await this.updateEffectiveDate(commit.trackId, chosenDate);
-          notifyMsg(`Effective date updated to ${res.effectiveDateKey} (all checks passed).`, 'success');
-          close();
           if (typeof onUpdated === 'function') await onUpdated(res);
+          return res;
+        };
+        try {
+          if (typeof withBtn === 'function') {
+            await withBtn(saveBtn, {
+              busy: 'Saving…',
+              done: 'Saved',
+              doneMs: 700,
+              onDone: () => close()
+            }, runSave);
+          } else {
+            saveBtn.disabled = true;
+            saveBtn.textContent = 'Validating & Saving…';
+            await runSave();
+            close();
+          }
         } catch (err) {
-          saveBtn.disabled = false;
-          saveBtn.textContent = 'Save New Effective Date & Re-check';
+          if (typeof dbToast === 'function') dbToast('Couldn’t update the effective date. Please try again.', 'error');
           errEl.textContent = err.message || 'Failed to update effective date';
           errEl.style.display = 'block';
         }
@@ -798,7 +855,7 @@
       try {
         winInfo = await this.fetchCommitWindow(trackId);
       } catch (err) {
-        notifyMsg(err.message || 'Failed to fetch window envelope', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t load the maintenance window details. Please try again.', 'error');
         return;
       }
 
@@ -919,7 +976,7 @@
       try {
         winInfo = await this.fetchCommitWindow(trackId);
       } catch (err) {
-        notifyMsg(err.message || 'Failed to fetch window details', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t load the maintenance window details. Please try again.', 'error');
         return;
       }
 
@@ -1231,15 +1288,13 @@
           });
           if (!dlg.confirmed) return;
           try {
-            const res = await this.approveCommit(trackId, { deptId, comment: dlg.value || 'Approved' });
+            const res = await this.approveCommit(trackId, { deptId, comment: dlg.value || 'Approved' }, btn);
             if (res.needsNewEffectiveDate) {
               notifyMsg('Approved. Effective date has passed — coordinator notified to pick a new date (Rule PUB-12).', 'warn');
-            } else {
-              notifyMsg(res.becameFullyApproved ? 'All HoD approvals complete. Coordinator may now commit (Rule PUB-22).' : 'Department approval recorded.', 'success');
             }
             await refresh();
           } catch (err) {
-            notifyMsg(err.message, 'error');
+            // dbToast already shown by approveCommit
           }
         });
       });
@@ -1260,11 +1315,17 @@
           });
           if (!dlg.confirmed) return;
           try {
-            await this.rejectCommit(trackId, dlg.value, { deptId });
-            notifyMsg('Push rejected and returned to Development (Rule PUB-5).', 'success');
-            await refresh();
+            const runReject = async () => {
+              await this.rejectCommit(trackId, dlg.value, { deptId });
+              await refresh();
+            };
+            if (typeof withBtn === 'function') {
+              await withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, runReject);
+            } else {
+              await runReject();
+            }
           } catch (err) {
-            notifyMsg(err.message, 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t reject the push. Please try again.', 'error');
           }
         });
       });
@@ -1282,14 +1343,19 @@
             requireInput: false
           });
           if (!dlg.confirmed) return;
-          btn.disabled = true;
           try {
-            await this.commitPush(trackId);
-            notifyMsg('Push committed. View run scheduled and maintenance window booking opened (Rule PUB-22).', 'success');
-            await refresh();
+            const runCommit = async () => {
+              await this.commitPush(trackId);
+              await refresh();
+            };
+            if (typeof withBtn === 'function') {
+              await withBtn(btn, { busy: 'Committing…', done: 'Committed' }, runCommit);
+            } else {
+              btn.disabled = true;
+              await runCommit();
+            }
           } catch (err) {
-            btn.disabled = false;
-            notifyMsg(err.message, 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t commit the push. Please try again.', 'error');
           }
         });
       });
@@ -1306,11 +1372,17 @@
           });
           if (!dlg.confirmed) return;
           try {
-            await this.withdrawCommit(trackId);
-            notifyMsg('Push withdrawn back to Development.', 'success');
-            await refresh();
+            const runWithdraw = async () => {
+              await this.withdrawCommit(trackId);
+              await refresh();
+            };
+            if (typeof withBtn === 'function') {
+              await withBtn(btn, { busy: 'Withdrawing…', done: 'Withdrawn' }, runWithdraw);
+            } else {
+              await runWithdraw();
+            }
           } catch (err) {
-            notifyMsg(err.message, 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t withdraw the push. Please try again.', 'error');
           }
         });
       });
@@ -1343,14 +1415,20 @@
         });
       });
 
-      containerEl.querySelectorAll('.tt-appr-comment-resolve-btn').forEach(btn => {
+        containerEl.querySelectorAll('.tt-appr-comment-resolve-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
           try {
-            await this.resolveSlotComment(btn.dataset.ws, btn.dataset.cid);
-            notifyMsg('Comment thread resolved.', 'success');
-            await refresh();
+            const runResolve = async () => {
+              await this.resolveSlotComment(btn.dataset.ws, btn.dataset.cid);
+              await refresh();
+            };
+            if (typeof withBtn === 'function') {
+              await withBtn(btn, { busy: 'Resolving…', done: 'Resolved' }, runResolve);
+            } else {
+              await runResolve();
+            }
           } catch (err) {
-            notifyMsg(err.message, 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t resolve the comment thread. Please try again.', 'error');
           }
         });
       });
@@ -1528,7 +1606,8 @@
           else if (window.location) window.location.reload();
         };
 
-        containerEl.querySelector('#tt-review-reject')?.addEventListener('click', async () => {
+        const reviewRejectBtn = containerEl.querySelector('#tt-review-reject');
+        reviewRejectBtn?.addEventListener('click', async () => {
           const dlg = await openActionDialog({
             eyebrow: 'REJECT PUSH (RULE PUB-5)',
             title: `Reject ${commitTrackId}`,
@@ -1540,15 +1619,22 @@
           });
           if (!dlg.confirmed) return;
           try {
-            await TimetableApprovals.rejectCommit(commitTrackId, dlg.value);
-            notifyMsg('Push rejected and returned to Development.', 'success');
-            await doneCallback();
+            const runReject = async () => {
+              await TimetableApprovals.rejectCommit(commitTrackId, dlg.value);
+              await doneCallback();
+            };
+            if (typeof withBtn === 'function') {
+              await withBtn(reviewRejectBtn, { busy: 'Rejecting…', done: 'Rejected' }, runReject);
+            } else {
+              await runReject();
+            }
           } catch (e) {
-            notifyMsg(e.message, 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t reject the push. Please try again.', 'error');
           }
         });
 
-        containerEl.querySelector('#tt-review-approve')?.addEventListener('click', async () => {
+        const reviewApproveBtn = containerEl.querySelector('#tt-review-approve');
+        reviewApproveBtn?.addEventListener('click', async () => {
           const dlg = await openActionDialog({
             eyebrow: 'APPROVE DEPARTMENT ROW (RULE PUB-4)',
             title: `Approve ${commitTrackId}`,
@@ -1558,11 +1644,10 @@
           });
           if (!dlg.confirmed) return;
           try {
-            await TimetableApprovals.approveCommit(commitTrackId, { comment: dlg.value || 'Approved' });
-            notifyMsg('Department row approved.', 'success');
+            await TimetableApprovals.approveCommit(commitTrackId, { comment: dlg.value || 'Approved' }, reviewApproveBtn);
             await doneCallback();
           } catch (e) {
-            notifyMsg(e.message, 'error');
+            // dbToast already shown by approveCommit
           }
         });
 
@@ -1575,18 +1660,24 @@
             confirmText: 'Commit Push'
           });
           if (!dlg.confirmed) return;
-          reviewCommitBtn.disabled = true;
           try {
-            await TimetableApprovals.commitPush(commitTrackId);
-            notifyMsg('Push committed (Rule PUB-22).', 'success');
-            await doneCallback();
+            const runCommit = async () => {
+              await TimetableApprovals.commitPush(commitTrackId);
+              await doneCallback();
+            };
+            if (typeof withBtn === 'function') {
+              await withBtn(reviewCommitBtn, { busy: 'Committing…', done: 'Committed' }, runCommit);
+            } else {
+              reviewCommitBtn.disabled = true;
+              await runCommit();
+            }
           } catch (e) {
-            reviewCommitBtn.disabled = false;
-            notifyMsg(e.message, 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t commit the push. Please try again.', 'error');
           }
         });
 
-        containerEl.querySelector('#tt-review-withdraw')?.addEventListener('click', async () => {
+        const reviewWithdrawBtn = containerEl.querySelector('#tt-review-withdraw');
+        reviewWithdrawBtn?.addEventListener('click', async () => {
           const dlg = await openActionDialog({
             eyebrow: 'WITHDRAW PUSH (RULE PUB-13)',
             title: `Withdraw ${commitTrackId}?`,
@@ -1595,11 +1686,17 @@
           });
           if (!dlg.confirmed) return;
           try {
-            await TimetableApprovals.withdrawCommit(commitTrackId);
-            notifyMsg('Push withdrawn.', 'success');
-            await doneCallback();
+            const runWithdraw = async () => {
+              await TimetableApprovals.withdrawCommit(commitTrackId);
+              await doneCallback();
+            };
+            if (typeof withBtn === 'function') {
+              await withBtn(reviewWithdrawBtn, { busy: 'Withdrawing…', done: 'Withdrawn' }, runWithdraw);
+            } else {
+              await runWithdraw();
+            }
           } catch (e) {
-            notifyMsg(e.message, 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t withdraw the push. Please try again.', 'error');
           }
         });
 

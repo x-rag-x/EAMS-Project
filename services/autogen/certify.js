@@ -147,8 +147,17 @@ function checkFeasibility(snapshot, policy) {
   const blockers = [];
   const warnings = [];
   const targetIds = (snapshot.targetClassIds || []).map(String);
+  const targetIdSet = new Set(targetIds);
+  const classById = new Map((snapshot.classes || []).map(c => [String(c.id || c._id), c]));
   const availableHalls = (snapshot.halls || []).filter(h => h.status === 'Available' || !h.status);
   const availableLabHalls = availableHalls.filter(h => h.type === 'Lab' || h.rawType === 'Lab');
+  const availableTheoryHalls = availableHalls.filter(h => h.type !== 'Lab' && h.rawType !== 'Lab');
+  const homeHallClasses = new Map();
+  let totalLabBlocksNeeded = 0;
+  let totalTheoryMinNeeded = 0;
+  let totalTheoryTargetNeeded = 0;
+  let maxWeekdayRoomCap = 45;
+  let maxWeekdayCount = 5;
 
   for (const cid of targetIds) {
     const cfg = snapshot.classConfigs[cid] || {};
@@ -184,6 +193,8 @@ function checkFeasibility(snapshot, policy) {
     let labBlockCount = 0;
     let minPeriodTotal = 0;
     let maxPeriodTotal = 0;
+    let theoryMinTotal = 0;
+    let theoryTargetTotal = 0;
     for (const s of subjects) {
       if (s.type === 'Lab') {
         const minP = Number(s.slotsMin ?? s.slotsTarget ?? 3) || 3;
@@ -198,11 +209,38 @@ function checkFeasibility(snapshot, policy) {
         labBlockCount += Math.ceil(bLab / 3);
         minPeriodTotal += bLab + bTheory;
         maxPeriodTotal += maxP;
+        theoryMinTotal += bTheory;
+        theoryTargetTotal += bTheory;
       } else {
         const minP = Number(s.slotsMin ?? s.slotsTarget ?? 1) || 0;
-        const maxP = Math.max(minP, Number(s.slotsMax ?? s.slotsTarget ?? minP) || minP);
+        const tgtP = Math.max(minP, Number(s.slotsTarget ?? minP) || minP);
+        const maxP = Math.max(tgtP, Number(s.slotsMax ?? tgtP) || tgtP);
         minPeriodTotal += minP;
         maxPeriodTotal += maxP;
+        theoryMinTotal += minP;
+        theoryTargetTotal += tgtP;
+      }
+    }
+    totalLabBlocksNeeded += labBlockCount;
+    totalTheoryMinNeeded += theoryMinTotal;
+    totalTheoryTargetNeeded += theoryTargetTotal;
+
+    const clsDoc = classById.get(cid);
+    const homeHallId = clsDoc?.roomId ? String(clsDoc.roomId) : '';
+    if (homeHallId) {
+      if (!homeHallClasses.has(homeHallId)) homeHallClasses.set(homeHallId, []);
+      homeHallClasses.get(homeHallId).push(cName);
+    }
+    if (policy.isEnabled('HALL-6') && homeHallId) {
+      const homeHall = (snapshot.halls || []).find(h => String(h.id || h._id) === homeHallId);
+      if (homeHall && homeHall.status && homeHall.status !== 'Available') {
+        warnings.push({
+          code: 'HOME_HALL_UNAVAILABLE',
+          ruleId: 'HALL-6',
+          classId: cid,
+          className: cName,
+          message: `Home classroom ${homeHall.hallNo || homeHall.name || homeHallId} for ${cName} is ${homeHall.status}; AutoGen will use another Available classroom.`
+        });
       }
     }
 
@@ -212,6 +250,8 @@ function checkFeasibility(snapshot, policy) {
 
     const weekdayCount = workingDays.filter(d => String(d).toLowerCase() !== 'saturday').length;
     const weekdayCapacity = weekdayCount * maxPeriod;
+    maxWeekdayCount = Math.max(maxWeekdayCount, weekdayCount);
+    maxWeekdayRoomCap = Math.max(maxWeekdayRoomCap, weekdayCapacity);
     if (policy.isEnabled('TIM-9') && subjects.length > 0 && (maxPeriodTotal + pinnedFixedPeriods) < weekdayCapacity) {
       warnings.push({
         code: 'TIM9_QUOTA_EXPANSION',
@@ -250,6 +290,60 @@ function checkFeasibility(snapshot, policy) {
         className: cName,
         message: `${cName} has lab sessions but zero Available lab halls are registered.`
       });
+    }
+  }
+
+  // Batch-wide room capacity vs aggregate demand diagnostics (HALL-2)
+  if (targetIds.length > 0 && policy.isEnabled('HALL-2')) {
+    let combinedTheorySavings = 0;
+    for (const cg of snapshot.combinedGroups || []) {
+      const members = (cg.classIds || []).map(String).filter(cid => targetIdSet.has(cid));
+      if (members.length < 2) continue;
+      const repSubj = (snapshot.classConfigs[members[0]]?.subjects || []).find(s => String(s.id) === String(cg.subjectId));
+      if (repSubj && repSubj.type !== 'Lab') {
+        const tgt = Number(repSubj.slotsTarget ?? repSubj.slotsMin ?? 3) || 3;
+        combinedTheorySavings += (members.length - 1) * tgt;
+      }
+    }
+    const netTheoryMin = Math.max(0, totalTheoryMinNeeded - combinedTheorySavings);
+    const netTheoryTarget = Math.max(netTheoryMin, totalTheoryTargetNeeded - combinedTheorySavings);
+    const theoryRoomCap = availableTheoryHalls.length * maxWeekdayRoomCap;
+
+    if (totalTheoryTargetNeeded > 0 && availableTheoryHalls.length === 0) {
+      blockers.push({
+        code: 'NO_THEORY_ROOMS_AVAILABLE',
+        ruleId: 'HALL-2',
+        message: `${targetIds.length} classes require ${netTheoryTarget} Theory periods/week, but zero Available Theory classrooms are registered.`
+      });
+    } else if (totalTheoryTargetNeeded > 0 && netTheoryTarget > theoryRoomCap) {
+      const avgCap = Math.floor(theoryRoomCap / Math.max(1, targetIds.length));
+      warnings.push({
+        code: 'THEORY_ROOM_CAPACITY_SHORTFALL',
+        ruleId: 'HALL-2',
+        message: `${targetIds.length} classes need ${netTheoryMin}–${netTheoryTarget} Theory periods/week, but ${availableTheoryHalls.length} Available Theory classroom(s) only provide ${theoryRoomCap} weekly slots (~${avgCap} Theory periods/class max). Add Theory classrooms or assign home rooms.`
+      });
+    }
+
+    const labRoomCap = availableLabHalls.length * maxWeekdayCount * 2;
+    if (totalLabBlocksNeeded > 0 && availableLabHalls.length > 0 && totalLabBlocksNeeded > labRoomCap) {
+      warnings.push({
+        code: 'LAB_ROOM_CAPACITY_SHORTFALL',
+        ruleId: 'HALL-2',
+        message: `${targetIds.length} classes require ${totalLabBlocksNeeded} 3-period Lab blocks/week, but ${availableLabHalls.length} Available Lab room(s) support at most ${labRoomCap} standard Lab windows/week.`
+      });
+    }
+    if (policy.isEnabled('HALL-6')) {
+      for (const [hhId, clsNames] of homeHallClasses.entries()) {
+        if (clsNames.length > 1) {
+          const hhObj = (snapshot.halls || []).find(h => String(h.id || h._id) === hhId);
+          const hhLabel = hhObj?.hallNo || hhObj?.name || hhId;
+          warnings.push({
+            code: 'SHARED_HOME_HALL',
+            ruleId: 'HALL-6',
+            message: `${clsNames.length} classes (${clsNames.join(', ')}) share home classroom ${hhLabel} while HALL-6 is active; assign distinct home rooms or disable HALL-6 to avoid HALL-2 bottlenecks.`
+          });
+        }
+      }
     }
   }
 

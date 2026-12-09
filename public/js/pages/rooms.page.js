@@ -50,6 +50,9 @@ function esc(str) {
 }
 
 // Core session.js and api.js provide getToken() and api() with session activity, 401/403/503 handling, and error formatting.
+function roomsApi(url, options = {}) {
+  return api(url, Object.assign({ throwOnError: true }, options));
+}
 
 // ── ZERO ALERT MODAL POPUP ENGINE ──
 function customAlert(message, title = 'Notification') {
@@ -94,12 +97,22 @@ function executeConfirmCallback() {
 }
 
 function notify(msg, type = 'info') {
+  if (type === 'error') {
+    if (typeof dbToast === 'function') {
+      dbToast(msg, 'error');
+    } else if (typeof dbtoast === 'function') {
+      dbtoast(msg, 'error');
+    } else if (typeof showToast === 'function') {
+      showToast(msg, 'error');
+    }
+    return;
+  }
   if (typeof showToast === 'function') {
     showToast(msg, type);
   } else if (typeof dbtoast === 'function') {
     dbtoast(msg, type);
   } else {
-    customAlert(msg, type === 'error' ? 'Error' : 'Notice');
+    customAlert(msg, 'Notice');
   }
 }
 
@@ -169,10 +182,10 @@ async function loadAllData() {
   const loader = document.getElementById('page-loader');
   try {
     const [blocksData, roomsData, deptsData, boardsData] = await Promise.all([
-      api('/api/timetable/buildings').catch(() => []),
-      api('/api/timetable/rooms').catch(() => []),
-      api('/api/departments').catch(() => []),
-      api('/api/timetable/boards').catch(() => [])
+      roomsApi('/api/timetable/buildings').catch(() => []),
+      roomsApi('/api/timetable/rooms').catch(() => []),
+      roomsApi('/api/departments').catch(() => []),
+      roomsApi('/api/timetable/boards').catch(() => [])
     ]);
 
     ALL_BLOCKS = Array.isArray(blocksData) ? blocksData : (blocksData.data || []);
@@ -216,7 +229,7 @@ async function loadAllData() {
     else if (CURRENT_MAIN_TAB === 'audit') renderAuditLogsTable();
   } catch (err) {
     console.error('Failed to load facility data:', err);
-    notify('Failed to load campus facilities: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to load the buildings right now. Try again, or reload the page if it keeps happening.', 'error');
   } finally {
     if (loader) {
       loader.classList.add('loader-fade');
@@ -843,6 +856,7 @@ function exploreFloor(floorNum) {
 }
 
 function confirmDeleteFloor(blockId, floorNum) {
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
   const block = ALL_BLOCKS.find(b => String(b._id) === String(blockId));
   if (!block) return;
 
@@ -861,12 +875,13 @@ function confirmDeleteFloor(blockId, floorNum) {
     'Delete Floor',
     async () => {
       try {
-        await api(`/api/timetable/buildings/${blockId}/floors/${floorNum}`, { method: 'DELETE' });
-        notify(`${floorLabel} deleted successfully`, 'success');
-        await loadAllData();
-        renderFloorsGrid(blockId);
+        await withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, async () => {
+          await roomsApi(`/api/timetable/buildings/${blockId}/floors/${floorNum}`, { method: 'DELETE' });
+          await loadAllData();
+          renderFloorsGrid(blockId);
+        });
       } catch (err) {
-        customAlert('Cannot delete floor: ' + err.message, 'Action Denied');
+        if (typeof dbToast === 'function') dbToast('We couldn’t delete the floor just now. Please try again in a moment.', 'error');
       }
     }
   );
@@ -1311,10 +1326,10 @@ async function saveBlockForm() {
       onDone: () => closeModal('modal-block')
     }, async () => {
       if (editId) {
-        await api(`/api/timetable/buildings/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        await roomsApi(`/api/timetable/buildings/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
         notify('Block updated successfully', 'success');
       } else {
-        await api('/api/timetable/buildings', { method: 'POST', body: JSON.stringify(payload) });
+        await roomsApi('/api/timetable/buildings', { method: 'POST', body: JSON.stringify(payload) });
         notify('Block created successfully', 'success');
       }
       await loadAllData();
@@ -1355,6 +1370,7 @@ function detectBlockLocation() {
 }
 
 function confirmDeleteBlock(blockId) {
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
   const block = ALL_BLOCKS.find(b => String(b._id) === String(blockId));
   if (!block) return;
 
@@ -1363,11 +1379,12 @@ function confirmDeleteBlock(blockId) {
     'Delete Campus Block',
     async () => {
       try {
-        await api(`/api/timetable/buildings/${blockId}`, { method: 'DELETE' });
-        notify('Block deleted successfully', 'success');
-        await loadAllData();
+        await withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, async () => {
+          await roomsApi(`/api/timetable/buildings/${blockId}`, { method: 'DELETE' });
+          await loadAllData();
+        });
       } catch (err) {
-        customAlert('Cannot delete block: ' + err.message, 'Action Denied');
+        if (typeof dbToast === 'function') dbToast('Couldn’t delete the building. Please try again.', 'error');
       }
     }
   );
@@ -1413,7 +1430,7 @@ async function saveFloorForm() {
       onDone: () => closeModal('modal-floor')
     }, async () => {
       const updatedFloors = Math.max(block.floors || 1, floorNum);
-      await api(`/api/timetable/buildings/${blockId}`, {
+      await roomsApi(`/api/timetable/buildings/${blockId}`, {
         method: 'PUT',
         body: JSON.stringify({ floors: updatedFloors })
       });
@@ -1712,11 +1729,9 @@ async function saveUnitForm() {
       onDone: () => closeModal('modal-unit')
     }, async () => {
       if (editId) {
-        await api(`/api/timetable/rooms/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
-        notify('Unit updated successfully', 'success');
+        await roomsApi(`/api/timetable/rooms/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
       } else {
-        await api('/api/timetable/rooms', { method: 'POST', body: JSON.stringify(payload) });
-        notify('Unit created successfully', 'success');
+        await roomsApi('/api/timetable/rooms', { method: 'POST', body: JSON.stringify(payload) });
       }
       await loadAllData();
       if (editId && EXPLORER_STATE.level === 3) {
@@ -1732,6 +1747,7 @@ async function saveUnitForm() {
 }
 
 function confirmDeleteUnit(unitId) {
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
   const room = ALL_ROOMS.find(r => String(r._id) === String(unitId));
   if (!room) return;
 
@@ -1740,12 +1756,13 @@ function confirmDeleteUnit(unitId) {
     'Delete Unit',
     async () => {
       try {
-        await api(`/api/timetable/rooms/${unitId}`, { method: 'DELETE' });
-        notify('Unit deleted successfully', 'success');
-        await loadAllData();
-        navExplorer(2, room.buildingId?._id || room.buildingId, room.floor || 0);
+        await withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, async () => {
+          await roomsApi(`/api/timetable/rooms/${unitId}`, { method: 'DELETE' });
+          await loadAllData();
+          navExplorer(2, room.buildingId?._id || room.buildingId, room.floor || 0);
+        });
       } catch (err) {
-        customAlert('Cannot delete unit: ' + err.message, 'Action Denied');
+        if (typeof dbToast === 'function') dbToast('Deleting the room didn’t work. Give it another try.', 'error');
       }
     }
   );
@@ -1790,7 +1807,7 @@ async function submitLinkBoard() {
         doneMs: 700,
         onDone: () => closeModal('modal-link-board')
       }, async () => {
-        const res = await api('/api/timetable/boards/pair', {
+        const res = await roomsApi('/api/timetable/boards/pair', {
           method: 'POST',
           body: JSON.stringify({ code: pairingCode, roomId, reason })
         });
@@ -1820,7 +1837,7 @@ async function submitLinkBoard() {
       doneMs: 700,
       onDone: () => closeModal('modal-link-board')
     }, async () => {
-      await api(`/api/timetable/boards/${boardId}`, {
+      await roomsApi(`/api/timetable/boards/${boardId}`, {
         method: 'PUT',
         body: JSON.stringify({ roomId, reason })
       });
@@ -1935,19 +1952,19 @@ async function submitRemoveBoard() {
     }, async () => {
       let res;
       if (isDelete) {
-        res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
+        res = await roomsApi(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
           method: 'DELETE',
           body: JSON.stringify({ reason })
         });
       } else {
         try {
-          res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}/unlink`, {
+          res = await roomsApi(`/api/timetable/boards/${encodeURIComponent(boardId)}/unlink`, {
             method: 'POST',
             body: JSON.stringify({ reason })
           });
         } catch (unlinkErr) {
           if (unlinkErr && /API route not found/i.test(unlinkErr.message || '')) {
-            res = await api(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
+            res = await roomsApi(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
               method: 'PUT',
               body: JSON.stringify({ roomId: null, reason })
             });
@@ -2025,7 +2042,7 @@ async function submitPreBookHall() {
       doneMs: 700,
       onDone: () => closeModal('modal-prebook-hall')
     }, async () => {
-      await api(`/api/timetable/rooms/${roomId}/bookings`, {
+      await roomsApi(`/api/timetable/rooms/${roomId}/bookings`, {
         method: 'POST',
         body: JSON.stringify({ title, organizer, date, startTime, endTime, notes })
       });
@@ -2042,19 +2059,21 @@ async function submitPreBookHall() {
 }
 
 function cancelPreBooking(roomId, bookingId) {
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
   customConfirm(
     'Are you sure you want to cancel this hall reservation? This action will be audited.',
     'Cancel Reservation',
     async () => {
       try {
-        await api(`/api/timetable/rooms/${roomId}/bookings/${bookingId}`, { method: 'DELETE' });
-        notify('Reservation cancelled', 'info');
-        await loadAllData();
-        if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId === roomId) {
-          renderUnitDetail(roomId);
-        }
+        await withBtn(btn, { busy: 'Cancelling…', done: 'Cancelled' }, async () => {
+          await roomsApi(`/api/timetable/rooms/${roomId}/bookings/${bookingId}`, { method: 'DELETE' });
+          await loadAllData();
+          if (EXPLORER_STATE.level === 3 && EXPLORER_STATE.unitId === roomId) {
+            renderUnitDetail(roomId);
+          }
+        });
       } catch (err) {
-        customAlert('Failed to cancel reservation: ' + err.message, 'Server Error');
+        if (typeof dbToast === 'function') dbToast('The booking wasn’t cancelled. Wait a few seconds and try again.', 'error');
       }
     }
   );
@@ -2134,16 +2153,21 @@ async function loadInitialData() {
 window.loadInitialData = loadInitialData;
 
 async function toggleBoardStatus(boardId, newStatus) {
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+  const busy = newStatus === 'Active' ? 'Enabling…' : 'Disabling…';
+  const done = newStatus === 'Active' ? 'Enabled' : 'Disabled';
   try {
-    const res = await api(`/api/timetable/boards/${boardId}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: newStatus })
+    await withBtn(btn, { busy, done }, async () => {
+      const res = await roomsApi(`/api/timetable/boards/${boardId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: newStatus })
+      });
+      if (res.error) throw new Error(res.error);
+      await loadInitialData();
+      return res;
     });
-    if (res.error) throw new Error(res.error);
-    notify(`Smart board successfully ${newStatus === 'Active' ? 'enabled' : 'disabled'}!`, 'success');
-    await loadInitialData();
   } catch (err) {
-    notify(err.message || 'Failed to update board status', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to change the board status right now. Check your connection and try again.', 'error');
   }
 }
 window.toggleBoardStatus = toggleBoardStatus;
@@ -2153,7 +2177,7 @@ async function renderAuditLogsTable() {
   if (!tbody) return;
 
   try {
-    const data = await api('/api/logs?module=facilities&limit=30').catch(() => []);
+    const data = await roomsApi('/api/logs?module=facilities&limit=30').catch(() => []);
     const logs = Array.isArray(data) ? data : (data.data || []);
 
     if (logs.length === 0) {
@@ -2375,7 +2399,7 @@ async function submitChangeBoardPassword() {
       doneMs: 700,
       onDone: () => closeModal('modal-change-board-pwd')
     }, async () => {
-      const res = await api(`/api/timetable/boards/${boardId}/password`, {
+      const res = await roomsApi(`/api/timetable/boards/${boardId}/password`, {
         method: 'PATCH',
         body: JSON.stringify({ password: newPassword })
       });
@@ -2797,10 +2821,10 @@ async function saveRegisterBoard() {
     }, async () => {
       let board;
       if (isEdit) {
-        board = await api(`/api/timetable/boards/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        board = await roomsApi(`/api/timetable/boards/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
         notify('Smart Board updated successfully', 'success');
       } else {
-        board = await api('/api/timetable/boards', { method: 'POST', body: JSON.stringify(payload) });
+        board = await roomsApi('/api/timetable/boards', { method: 'POST', body: JSON.stringify(payload) });
         notify('Smart Board registered successfully', 'success');
         currentRegisterBoardApiKey = board.boardApiKey;
         document.getElementById('register-board-api-key').value = board.boardApiKey;
@@ -2826,27 +2850,31 @@ function copyBoardApiKey() {
 }
 
 function confirmRegenerateBoardKey() {
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="confirmRegenerateBoardKey"]');
   customConfirm(
     'Regenerating the API key will invalidate the current key immediately. The board device will need to be reconfigured with the new key. Are you sure?',
     'Regenerate API Key',
     async () => {
-      await regenerateBoardApiKey();
+      await regenerateBoardApiKey(btn);
     }
   );
 }
 
-async function regenerateBoardApiKey() {
+async function regenerateBoardApiKey(btnArg) {
   const editId = document.getElementById('register-board-edit-id').value;
   if (!editId) return;
+  const btn = btnArg || document.querySelector('[onclick*="confirmRegenerateBoardKey"]');
 
   try {
-    const data = await api(`/api/timetable/boards/${editId}/token/regenerate`, { method: 'POST' });
-    currentRegisterBoardApiKey = data.boardApiKey;
-    document.getElementById('register-board-api-key').value = data.boardApiKey;
-    document.getElementById('register-board-key-warning').textContent = 'New key generated — copy now';
-    notify('API Key regenerated successfully', 'success');
+    await withBtn(btn, { busy: 'Regenerating…', done: 'Regenerated' }, async () => {
+      const data = await roomsApi(`/api/timetable/boards/${editId}/token/regenerate`, { method: 'POST' });
+      currentRegisterBoardApiKey = data.boardApiKey;
+      document.getElementById('register-board-api-key').value = data.boardApiKey;
+      document.getElementById('register-board-key-warning').textContent = 'New key generated — copy now';
+      return data;
+    });
   } catch (err) {
-    customAlert('Failed to regenerate key: ' + err.message, 'Server Error');
+    if (typeof dbToast === 'function') dbToast('Creating a new board key didn’t work. Check your connection and try again.', 'error');
   }
 }
 
@@ -2862,7 +2890,7 @@ async function testBoardConnection() {
   const btn = document.querySelector('[onclick*="testBoardConnection"]');
   try {
     await withBtn(btn, { busy: 'Testing…', done: 'Tested' }, async () => {
-      const data = await api(`/api/timetable/boards/${editId}/command`, {
+      const data = await roomsApi(`/api/timetable/boards/${editId}/command`, {
         method: 'POST',
         body: JSON.stringify({ command: 'ping' })
       });
@@ -2870,16 +2898,15 @@ async function testBoardConnection() {
       if (data.success) {
         resultEl.textContent = `✓ Connection test successful! Board responded in ${data.latencyMs || '?'}ms`;
         resultEl.style.color = 'var(--gD)';
-        notify('Board connection test passed', 'success');
       } else {
         resultEl.textContent = `✗ Test failed: ${data.reason || 'Board offline or unreachable'}`;
         resultEl.style.color = 'var(--red)';
-        notify('Board connection test failed', 'error');
+        if (typeof dbToast === 'function') dbToast('Something went wrong while reaching the board. Give it another try.', 'error');
       }
       return data;
     });
   } catch (err) {
-    resultEl.textContent = `✗ Test error: ${err.message}`;
+    resultEl.textContent = '✗ Connection test could not reach the board.';
     resultEl.style.color = 'var(--red)';
     if (typeof dbToast === 'function') dbToast('Something went wrong while reaching the board. Give it another try.', 'error');
   }
@@ -2888,37 +2915,41 @@ async function testBoardConnection() {
 function sendIdentifyCommand() {
   const editId = document.getElementById('register-board-edit-id').value;
   if (!editId) return;
-
-  sendBoardCommand(editId, 'identify');
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="sendIdentifyCommand"]');
+  sendBoardCommand(editId, 'identify', btn);
 }
 
 function sendReloadCommand() {
   const editId = document.getElementById('register-board-edit-id').value;
   if (!editId) return;
-
-  sendBoardCommand(editId, 'reload');
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="sendReloadCommand"]');
+  sendBoardCommand(editId, 'reload', btn);
 }
 
 function sendResyncCommand() {
   const editId = document.getElementById('register-board-edit-id').value;
   if (!editId) return;
-
-  sendBoardCommand(editId, 'resync');
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="sendResyncCommand"]');
+  sendBoardCommand(editId, 'resync', btn);
 }
 
-async function sendBoardCommand(boardId, command) {
+async function sendBoardCommand(boardId, command, btn) {
+  const cmdErrors = {
+    identify: 'We couldn’t send the command to the board just now. Give it another try.',
+    reload: 'Something went wrong while sending the command to the board. Wait a few seconds and try again.',
+    resync: 'Couldn’t send the command to the board. Check your connection and try again.'
+  };
   try {
-    const data = await api(`/api/timetable/boards/${boardId}/command`, {
-      method: 'POST',
-      body: JSON.stringify({ command })
+    await withBtn(btn, { busy: 'Sending…', done: 'Sent' }, async () => {
+      const data = await roomsApi(`/api/timetable/boards/${boardId}/command`, {
+        method: 'POST',
+        body: JSON.stringify({ command })
+      });
+      if (!data.success) throw new Error(data.reason || 'Command failed');
+      return data;
     });
-    if (data.success) {
-      notify(`Command "${command}" sent successfully`, 'success');
-    } else {
-      notify(`Command failed: ${escapeHtml(data.reason || '')}`, 'error');
-    }
   } catch (err) {
-    notify('Failed to send command: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast(cmdErrors[command] || 'Couldn’t send the command to the board. Check your connection and try again.', 'error');
   }
 }
 

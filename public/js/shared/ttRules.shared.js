@@ -46,6 +46,7 @@
     'TIM-7': { id: 'TIM-7', level: 'Hard', when: 'edit', section: 'periods', name: 'Fixed Activities Count in Class Total' },
     'TIM-8': { id: 'TIM-8', level: 'Hard', when: 'edit', section: 'periods', name: 'Weekday Grid Quota Only' },
     'TIM-9': { id: 'TIM-9', level: 'Hard', when: 'both', section: 'periods', name: 'No Empty Weekday Slots (AutoGen)' },
+    'TIM-10': { id: 'TIM-10', level: 'Warning', when: 'both', section: 'periods', name: 'Fill Remaining Slots Up to Subject Max (AutoGen)' },
     'PER-1': { id: 'PER-1', level: 'Hard', when: 'edit', section: 'periods', name: 'Double Is Two Back-to-Back Periods' },
     'PER-2': { id: 'PER-2', level: 'Hard', when: 'both', section: 'periods', name: 'Theory Exactly One Double a Week' },
     'PER-3': { id: 'PER-3', level: 'Hard', when: 'edit', section: 'periods', name: 'Lab Block Is Continuous 3 Periods' },

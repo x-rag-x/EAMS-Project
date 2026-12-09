@@ -54,12 +54,15 @@
     /**
      * Permit / Recommend a faculty leave request
      */
-    permitFacultyLeave: async function (leaveId, comment = '') {
+    permitFacultyLeave: async function (leaveId, comment = '', btn = null) {
+      const run = () => HodShared.apiFetch(`/api/leave/faculty/${leaveId}/hod-permit`, {
+        method: 'POST',
+        body: JSON.stringify({ comment })
+      });
       try {
-        return await HodShared.apiFetch(`/api/leave/faculty/${leaveId}/hod-permit`, {
-          method: 'POST',
-          body: JSON.stringify({ comment })
-        });
+        return typeof withBtn === 'function'
+          ? await withBtn(btn || null, { busy: 'Permitting…', done: 'Permitted' }, run)
+          : await run();
       } catch (err) {
         if (typeof dbToast === 'function') dbToast('Permitting the leave didn’t work. Please try again.', 'error');
         throw err;

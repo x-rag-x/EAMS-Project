@@ -145,21 +145,22 @@
     newOk.textContent = opts.okLabel || 'Confirm';
     oldOk.parentNode.replaceChild(newOk, oldOk);
 
-    newOk.addEventListener('click', async function () {
+    newOk.addEventListener('click', function () {
       var val = input.value.trim();
       if (!opts.hideInput && !opts.allowEmpty && !val) {
         say('Please enter a value.', 'warning');
         return;
       }
-      newOk.disabled = true;
-      try {
-        await opts.onConfirm(val);
-        overlay.style.display = 'none';
-      } catch (err) {
-        say((err && err.message) || 'Action failed', 'danger');
-      } finally {
-        newOk.disabled = false;
-      }
+      withBtn(newOk, {
+        busy: 'Working…',
+        done: 'Done',
+        doneMs: 500,
+        onDone: function () { overlay.style.display = 'none'; }
+      }, function () {
+        return Promise.resolve(opts.onConfirm(val));
+      }).catch(function () {
+        if (typeof dbToast === 'function') dbToast('We couldn’t complete that Drive action just now. Please try again.', 'error');
+      });
     });
 
     overlay.style.display = 'flex';
@@ -215,9 +216,9 @@
         el('drv-quota-label').textContent = fmtBytes(q.usage) + ' used (Unlimited quota)';
         el('drv-quota-bar').style.width = '15%';
       }
-    } catch (err) {
+    } catch (_) {
       if (pill) pill.textContent = 'Drive Error';
-      say((err && err.message) || 'Failed to load Drive storage', 'danger');
+      if (typeof dbToast === 'function') dbToast('Unable to load Google Drive storage info right now. Please try again.', 'error');
     }
   }
 
@@ -237,7 +238,6 @@
     var res = await apiCall('PUT', API + '/assignments', payload);
     state.assignments = (res && res.data) || [];
     renderAssignments();
-    say(res.message || 'Folder assignment saved', 'success');
   }
 
   function renderAssignments() {
@@ -354,7 +354,11 @@
         clearBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;color:#b45309;';
         clearBtn.textContent = 'Revert .env';
         clearBtn.addEventListener('click', function () {
-          saveAssignment(a.role, '');
+          withBtn(clearBtn, { busy: 'Reverting…', done: 'Reverted' }, function () {
+            return saveAssignment(a.role, '');
+          }).catch(function () {
+            if (typeof dbToast === 'function') dbToast('Couldn’t update the folder assignment. Please try again.', 'error');
+          });
         });
         actions.appendChild(clearBtn);
       }
@@ -372,9 +376,9 @@
       var res = await apiCall('GET', API + '/assignments', null, { cache: false });
       state.assignments = (res && res.data) || [];
       renderAssignments();
-    } catch (err) {
+    } catch (_) {
       var wrap = el('drv-assignments-list');
-      if (wrap) wrap.textContent = (err && err.message) || 'Failed to load assignments.';
+      if (wrap) wrap.textContent = 'Failed to load folder assignments.';
     }
   }
 
@@ -469,10 +473,15 @@
     }
 
     if (state.trashedOnly) {
-      addBtn('Restore', 'refresh', async function () {
-        await apiCall('PATCH', API + '/items/' + encodeURIComponent(item.id) + '/trash', { trashed: false });
-        say(['Restored "', item.name, '"'].join(''), 'success');
-        refreshExplorerAndStorage();
+      addBtn('Restore', 'refresh', function () {
+        withBtn(this, { busy: 'Restoring…', done: 'Restored' }, function () {
+          return apiCall('PATCH', API + '/items/' + encodeURIComponent(item.id) + '/trash', { trashed: false }).then(function (res) {
+            refreshExplorerAndStorage();
+            return res;
+          });
+        }).catch(function () {
+          if (typeof dbToast === 'function') dbToast('Restoring the Drive item didn’t work. Please try again.', 'error');
+        });
       });
       addBtn('Delete Forever', 'trash2', function () {
         openPromptModal({
@@ -483,14 +492,13 @@
           okLabel: 'Delete Forever',
           onConfirm: async function () {
             await apiCall('DELETE', API + '/items/' + encodeURIComponent(item.id));
-            say('Deleted permanently', 'success');
             refreshExplorerAndStorage();
           }
         });
       }, true);
     } else {
       if (!item.isFolder) {
-        addBtn('Download', 'download', function () { downloadDriveItem(item); });
+        addBtn('Download', 'download', function () { downloadDriveItem(item, this); });
       }
       addBtn('Rename', 'edit', function () {
         openPromptModal({
@@ -500,7 +508,6 @@
           okLabel: 'Rename',
           onConfirm: async function (newName) {
             await apiCall('PATCH', API + '/items/' + encodeURIComponent(item.id) + '/rename', { name: newName });
-            say('Renamed to "' + newName + '"', 'success');
             loadFolder(state.folderId);
             loadAssignments();
           }
@@ -515,7 +522,6 @@
           okLabel: 'Move Item',
           onConfirm: async function (targetParentId) {
             await apiCall('PATCH', API + '/items/' + encodeURIComponent(item.id) + '/move', { targetParentId: targetParentId });
-            say(['Moved "', item.name, '"'].join(''), 'success');
             loadFolder(state.folderId);
           }
         });
@@ -540,7 +546,6 @@
           okLabel: 'Move to Trash',
           onConfirm: async function () {
             await apiCall('PATCH', API + '/items/' + encodeURIComponent(item.id) + '/trash', { trashed: true });
-            say(['Moved "', item.name, '" to Trash'].join(''), 'success');
             refreshExplorerAndStorage();
           }
         });
@@ -607,15 +612,15 @@
         renderBreadcrumbs();
         renderFiles(false);
       }
-    } catch (err) {
+    } catch (_) {
       var errList = el('drv-files-list');
-      if (errList) errList.textContent = (err && err.message) || 'Failed to load Drive folder.';
+      if (errList) errList.textContent = 'Unable to load this Google Drive folder. Please try again.';
+      if (typeof dbToast === 'function') dbToast('Unable to load this Google Drive folder. Please try again.', 'error');
     }
   }
 
-  async function downloadDriveItem(item) {
-    try {
-      say(['Downloading "', item.name, '"…'].join(''), 'info');
+  function downloadDriveItem(item, btn) {
+    withBtn(btn, { busy: 'Downloading…', done: 'Downloaded' }, async function () {
       var res = await fetch(API + '/items/' + encodeURIComponent(item.id) + '/download', {
         headers: { Authorization: 'Bearer ' + getToken() }
       });
@@ -629,9 +634,9 @@
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    } catch (err) {
-      say((err && err.message) || 'Download failed', 'danger');
-    }
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Downloading the file didn’t work. Please try again.', 'error');
+    });
   }
 
   async function uploadSelectedFile(file) {
@@ -640,7 +645,6 @@
     fd.append('parentId', state.folderId || 'root');
     fd.append('file', file);
     try {
-      say('Uploading "' + file.name + '"…', 'info');
       var res = await fetch(API + '/upload', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + getToken() },
@@ -648,10 +652,9 @@
       });
       var payload = await res.json();
       if (!res.ok) throw new Error(payload.error || 'Upload failed');
-      say(payload.message || 'Uploaded successfully', 'success');
       refreshExplorerAndStorage();
-    } catch (err) {
-      say((err && err.message) || 'Upload failed', 'danger');
+    } catch (_) {
+      if (typeof dbToast === 'function') dbToast('Uploading the file didn’t work. Please try again.', 'error');
     }
   }
 
@@ -730,7 +733,6 @@
         okLabel: 'Create Folder',
         onConfirm: async function (name) {
           await apiCall('POST', API + '/folders', { name: name, parentId: state.folderId || 'root' });
-          say('Folder "' + name + '" created', 'success');
           loadFolder(state.folderId);
         }
       });

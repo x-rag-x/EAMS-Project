@@ -207,6 +207,7 @@ updateLiveSyncFromCurrentState();
   }
   if (type === 'error') {
     setLiveSyncStatus('error', 'Error');
+    if (typeof dbToast === 'function') return dbToast(message, 'error');
     if (typeof showToast === 'function') return showToast(message, 'error');
     return;
   }
@@ -302,7 +303,6 @@ function updateDocumentTitle() {
     editor: 'Draft Editor · Timetable | Muster',
     workload: 'Faculty Workload & Schedule · Timetable | Muster',
     faculty: 'Faculty Workload & Schedule · Timetable | Muster',
-    free: 'Free Slots Finder · Timetable | Muster',
     rooms: 'Room Allocations · Timetable | Muster',
     overview: 'Department Overview · Timetable | Muster',
     exports: 'Export Center · Timetable | Muster',
@@ -370,6 +370,13 @@ const state = {
   loadingDashboard: false,
   dashboardDate: todayIST(),
   dashboardDeptFilter: 'all',
+  dashboardTab: 'desk',
+  ignoredBoardIds: new Set(),
+  floorBlock: '',
+  floorLevel: '',
+  floorSelectedHall: '',
+  floorScrubTime: null,
+  floorScrubDragging: false,
   expandedPanel: null,
   cockpitCalMonth: new Date().getMonth(),
   cockpitCalYear: new Date().getFullYear(),
@@ -496,21 +503,40 @@ async function performHistoryStep(kind, e) {
       return notify(`Nothing to ${kind}.`, 'info');
     }
 
-    // Edits not yet saved are saved first, so the undo applies to the newest step.
-    const inFlight = _tabPersistPromises.get(tabId || '_default');
-    if (inFlight) await inFlight;
-    if (state.dirty) await persistState();
+    const btn = (e && e.target && typeof e.target.closest === 'function' ? e.target.closest('button') : null)
+      || document.getElementById(kind === 'undo' ? 'undo-btn' : 'redo-btn');
+    const runStep = async () => {
+      // Edits not yet saved are saved first, so the undo applies to the newest step.
+      const inFlight = _tabPersistPromises.get(tabId || '_default');
+      if (inFlight) await inFlight;
+      if (state.dirty) {
+        const saveRes = await persistState({ silentError: true });
+        if (saveRes && saveRes.ok === false) throw new Error(saveRes.error || 'Could not save pending changes.');
+      }
 
-    try {
       const res = await apiCall('POST', `/timetable/workspaces/${wsId}/history/${kind}`, { classId });
       state.devHistory = { canUndo: Boolean(res.canUndo), canRedo: Boolean(res.canRedo) };
       await loadState(classId, tabId, true);
       render();
       syncHistoryButtons();
-      notify(kind === 'undo' ? '↶ Undone' : '↷ Redone', 'info');
+    };
+
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(btn, {
+          busy: kind === 'undo' ? 'Undoing…' : 'Redoing…',
+          done: kind === 'undo' ? 'Undone' : 'Redone'
+        }, runStep);
+      } else {
+        await runStep();
+      }
     } catch (err) {
       // "Nothing to undo/redo" is a normal answer, not an error.
-      notify(err.message || `Could not ${kind}.`, /nothing to/i.test(err.message || '') ? 'info' : 'error');
+      if (/nothing to/i.test(err && err.message ? err.message : '')) {
+        notify(`Nothing to ${kind}.`, 'info');
+      } else if (typeof dbToast === 'function') {
+        dbToast('We couldn’t undo or redo that change just now. Check your connection and try again.', 'error');
+      }
       await refreshDevHistory(classId, tabCtx);
     }
   } finally {
@@ -529,7 +555,6 @@ const VALID_TABS = {
   draft: 'grid',
   workload: 'workload',
   faculty: 'workload',
-  free: 'free',
   rooms: 'rooms',
   overview: 'overview',
   exports: 'exports',
@@ -697,6 +722,11 @@ function updateWorkspaceMode(mode) {
     mode = 'production';
   }
   state.env = mode;
+  if (window.workspace && window.workspace.tabs) {
+    window.workspace.tabs.forEach(tab => {
+      if (tab && tab.viewType === 'section') tab.mode = mode;
+    });
+  }
   document.querySelectorAll('[data-tt-mode]').forEach(el => el.setAttribute('data-tt-mode', mode));
   document.querySelectorAll('.mode-toggle').forEach(toggle => {
     toggle.querySelectorAll('.mode').forEach(b => {
@@ -761,8 +791,8 @@ async function switchEnv(targetEnv) {
     return;
   }
 
-  // If in analytical slot-source views (workload, faculty, rooms, overview, free, hall-roster)
-  const isSlotSource = (state.view === 'faculty' || state.view === 'overview' || state.view === 'workload' || state.view === 'rooms' || state.view === 'free' || state.view === 'hall-roster');
+  // If in analytical slot-source views (workload, faculty, rooms, overview, hall-roster)
+  const isSlotSource = (state.view === 'faculty' || state.view === 'overview' || state.view === 'workload' || state.view === 'rooms' || state.view === 'hall-roster');
   if (isSlotSource) {
     setLiveSyncStatus('loading', 'Loading..');
     await loadSlotSource(true);
@@ -858,7 +888,7 @@ async function switchEnv(targetEnv) {
                 tabEntry.prodLoaded = true;
               }
             } catch (err) {
-              notify('Failed to load draft data: ' + err.message, 'error');
+              if (typeof dbToast === 'function') dbToast('Loading the timetable didn’t work. Wait a few seconds and try again.', 'error');
             }
           } else {
             try {
@@ -871,7 +901,7 @@ async function switchEnv(targetEnv) {
               tabEntry.production = prodEntries;
               tabEntry.prodLoaded = true;
             } catch (err) {
-              notify('Failed to load production data: ' + err.message, 'error');
+              if (typeof dbToast === 'function') dbToast('Loading the timetable didn’t work. Wait a few seconds and try again.', 'error');
             }
           }
         }
@@ -1091,7 +1121,6 @@ function switchTab(viewName) {
     editor: 'Draft Editor',
     workload: 'Faculty Workload & Schedule',
     faculty: 'Faculty Workload & Schedule',
-    free: 'Free Slots Finder',
     rooms: 'Room Allocations',
     overview: 'Department Overview',
     exports: 'Export Center',
@@ -1270,7 +1299,7 @@ function switchTab(viewName) {
     }
 
     // ── Check memory cache for analytical views ──
-    const isSlotSourceView = (viewName === 'faculty' || viewName === 'overview' || viewName === 'workload' || viewName === 'rooms' || viewName === 'free' || viewName === 'hall-roster');
+    const isSlotSourceView = (viewName === 'faculty' || viewName === 'overview' || viewName === 'workload' || viewName === 'rooms' || viewName === 'hall-roster');
     const cachedSlot = (typeof _slotSourceCache !== 'undefined' && _slotSourceCache) ? _slotSourceCache[state.env] : null;
     const hasCachedSlotSource = cachedSlot && !cachedSlot.wsKey && (Date.now() - cachedSlot.timestamp < 300000) && cachedSlot.data && cachedSlot.data.length;
 
@@ -1693,7 +1722,7 @@ async function initApp() {
       state._bootOpenHub = false;
       switchTab('grid', { sync: true, activateMainMatrix: true });
     } else if (!isMatrixInitial) {
-      const validFullTabs = ['dashboard', 'workload', 'faculty', 'free', 'rooms', 'overview', 'exports', 'approvals', 'presets', 'history', 'attendance', 'subjects', 'hall-roster', 'autogen', 'notifications'];
+      const validFullTabs = ['dashboard', 'workload', 'faculty', 'rooms', 'overview', 'exports', 'approvals', 'presets', 'history', 'attendance', 'subjects', 'hall-roster', 'autogen', 'notifications'];
       if (initialTab === 'dashboard' || initialTab === 'dash' || initialTab === 'cockpit') {
         switchTab('dashboard', { sync: true });
       } else if (validFullTabs.includes(initialTab)) {
@@ -1755,7 +1784,12 @@ async function checkActiveForceEditConsole() {
         ...(typeof getToken === 'function' && getToken() ? { 'Authorization': 'Bearer ' + getToken() } : {})
       }
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      if (res.status >= 500 && typeof dbToast === 'function') {
+        dbToast('The edit window wasn’t checked. Check your connection and try again.', 'error');
+      }
+      return;
+    }
     const body = await res.json();
     const win = body?.data?.window || body?.window;
     if (!win || win.status !== 'active' || !win.hasOpenErrors) {
@@ -1794,9 +1828,7 @@ async function checkActiveForceEditConsole() {
 
     document.getElementById('btn-force-edit-resolve')?.addEventListener('click', async () => {
       const btn = document.getElementById('btn-force-edit-resolve');
-      if (btn) btn.disabled = true;
-      try {
-        notify('Re-running checks and verifying no hard errors remain…', 'info');
+      const resolveTask = async () => {
         const token = typeof getToken === 'function' ? getToken() : '';
         const rRes = await fetch(`/api/timetable/maintenance-windows/${encodeURIComponent(windowId)}/force-edit-resolve`, {
           method: 'POST',
@@ -1810,16 +1842,31 @@ async function checkActiveForceEditConsole() {
         if (!rRes.ok) {
           throw new Error(rData.error || 'Failed to resolve force edit');
         }
-        notify(rData.message || 'No errors confirmed. Timetable is now live in Production!', 'success');
+        return rData;
+      };
+      const finishResolve = () => {
         mount.innerHTML = '';
         if (typeof render === 'function') render();
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(btn, {
+            busy: 'Verifying…',
+            done: 'Verified',
+            doneMs: 700,
+            onDone: finishResolve
+          }, resolveTask);
+        } else {
+          await resolveTask();
+          finishResolve();
+        }
       } catch (err) {
-        notify('Cannot mark "No errors": ' + err.message, 'error');
-        if (btn) btn.disabled = false;
+        if (typeof dbToast === 'function') dbToast('The edit window wasn’t checked. Check your connection and try again.', 'error');
       }
     });
   } catch (err) {
     console.warn('[checkActiveForceEditConsole] Error:', err.message);
+    if (typeof dbToast === 'function') dbToast('The edit window wasn’t checked. Check your connection and try again.', 'error');
   }
 }
 window.checkActiveForceEditConsole = checkActiveForceEditConsole;
@@ -2235,20 +2282,41 @@ function applyDevDraftMeta(tabCtx, res) {
 // Plan task 1.6: every Development publish or submit goes through the workspace Submit (the same
 // route the Hub uses). Saved edits are flushed first. The server refuses a class with no draft, hard
 // conflicts and stale classes, and answers with the reason, which the callers show as they did before.
-async function submitDevelopmentClass({ classId, message, notes, goLiveAt, effectiveDate }) {
+async function submitDevelopmentClass({ classId, message, notes, goLiveAt, effectiveDate, btn = null, silentToast = false }) {
   const tabId = window.workspace?.activeTabId;
   const tabCtx = (tabId && state.tabData && state.tabData[tabId]) || null;
   const wsId = tabCtx?.devWorkspaceId || state.devWorkspaceId;
-  if (!wsId) throw new Error('Your department has no Development workspace yet. Create one in the Workspaces Hub first.');
-  const inFlight = _tabPersistPromises.get(tabId || '_default');
-  if (inFlight) await inFlight;
-  if (state.dirty) await persistState();
-  const body = { classIds: [classId] };
-  if (message) body.message = message;
-  if (notes) body.notes = notes;
-  if (effectiveDate) body.effectiveDate = effectiveDate;
-  if (goLiveAt) body.goLiveAt = goLiveAt;
-  return apiCall('POST', `/timetable/workspaces/${wsId}/submit`, body);
+  if (!wsId) {
+    if (!silentToast && typeof dbToast === 'function') {
+      dbToast('Something went wrong while submitting the class. Please try again.', 'error');
+    }
+    throw new Error('Your department has no Development workspace yet. Create one in the Workspaces Hub first.');
+  }
+  const runSubmit = async () => {
+    const inFlight = _tabPersistPromises.get(tabId || '_default');
+    if (inFlight) await inFlight;
+    if (state.dirty) {
+      const saveRes = await persistState({ silentError: true });
+      if (saveRes && saveRes.ok === false) throw new Error(saveRes.error || 'Could not save draft.');
+    }
+    const body = { classIds: [classId] };
+    if (message) body.message = message;
+    if (notes) body.notes = notes;
+    if (effectiveDate) body.effectiveDate = effectiveDate;
+    if (goLiveAt) body.goLiveAt = goLiveAt;
+    return apiCall('POST', `/timetable/workspaces/${wsId}/submit`, body);
+  };
+  try {
+    if (typeof withBtn === 'function') {
+      return await withBtn(btn || null, { busy: 'Submitting…', done: 'Submitted' }, runSubmit);
+    }
+    return await runSubmit();
+  } catch (err) {
+    if (!silentToast && typeof dbToast === 'function') {
+      dbToast('Something went wrong while submitting the class. Please try again.', 'error');
+    }
+    throw err;
+  }
 }
 
 // Plan task 1.3: one choke point for every Development save. All edit paths (dialog, drag, swap,
@@ -2344,11 +2412,13 @@ function getAllClassesEntries() {
   if (cacheEntry.data && cacheEntry.data.length) {
     const list = [];
     cacheEntry.data.forEach(st => {
+      const stClassId = (st.classId && typeof st.classId === 'object') ? (st.classId._id || st.classId.id || '') : st.classId;
+      const stClassName = st.className || (st.classId && typeof st.classId === 'object' ? st.classId.name : '') || '';
       const clsDoc = (_masterData.classes || []).find(c =>
-        (st.classId && String(c._id || c.id) === String(st.classId)) ||
-        (st.className && c.name === st.className)
+        (stClassId && String(c._id || c.id) === String(stClassId)) ||
+        (stClassName && c.name === stClassName)
       );
-      const clsName = (clsDoc && clsDoc.name) || st.className || 'General';
+      const clsName = (clsDoc && clsDoc.name) || stClassName || 'General';
       const clsTimingSet = st.timingSetCode || (clsDoc ? timingSetForClassDoc(clsDoc) : 'SET_1');
       const slots = st.slots || {};
       Object.keys(slots).forEach(key => {
@@ -2371,7 +2441,8 @@ function getAllClassesEntries() {
           room: slot.room || '',
           roomId: slot.roomId || null,
           section: clsName,
-          classId: st.classId,
+          className: clsName,
+          classId: stClassId || st.classId,
           timingSetCode: slot.timingSetCode || clsTimingSet,
           combinedWith: Array.isArray(slot.combinedWith) ? slot.combinedWith : [],
           combinedGroupId: slot.combinedGroupId || null,
@@ -2398,13 +2469,14 @@ function getAllClassesEntries() {
       if (devClassMap.size > 0) {
         const cleanList = list.filter(e => !devClassMap.has(String(e.classId)));
         devClassMap.forEach((td, cid) => {
-          const clsName = td.className || td.section || 'General';
-          const clsDoc = (_masterData.classes || []).find(c => String(c._id || c.id) === String(cid) || c.name === clsName);
+          const clsDoc = (_masterData.classes || []).find(c => String(c._id || c.id) === String(cid) || (td.className && c.name === td.className) || (td.section && c.name === td.section));
+          const clsName = (clsDoc && clsDoc.name) || td.className || td.section || 'General';
           const clsTimingSet = clsDoc ? timingSetForClassDoc(clsDoc) : 'SET_1';
           (td.entries || []).forEach(e => {
             cleanList.push({
               ...e,
               section: clsName,
+              className: clsName,
               classId: cid,
               timingSetCode: e.timingSetCode || clsTimingSet,
               status: 'draft',
@@ -2552,7 +2624,7 @@ updateLiveSyncFromCurrentState();
       }) : Promise.resolve()
     ]).catch(err => console.warn('Background sync warning:', err.message));
   } catch (err) {
-    notify('Failed to load timetable: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t load the timetable. Please try again in a moment.', 'error');
     state.entries = [];
     state.production = [];
     state.loading = false;
@@ -2741,7 +2813,7 @@ function getSelectedClassId(tabId) {
 const _tabPersistPromises = new Map();
 const _tabPendingPersists = new Set();
 
-async function persistState() {
+async function persistState(opts = {}) {
   if (isReadOnlyMode()) return { ok: false, error: 'Read-only mode' };
   const currentTabId = window.workspace?.activeTabId || '_default';
 
@@ -2791,7 +2863,7 @@ async function persistState() {
         // Development saves go to the workspace class draft, the same place loadState reads from
         // (plan task 1.2). The server forks the draft from Production on a class's first save.
         const tabCtx = (currentTabId && state.tabData && state.tabData[currentTabId]) || null;
-        const sent = await sendDevGridChange({ classId, grid, tabCtx });
+        const sent = await sendDevGridChange({ classId, grid, tabCtx, force: Boolean(opts?.force) });
         if (sent.noWorkspace) {
           state.saving = false;
           updateLiveSyncFromCurrentState();
@@ -2823,7 +2895,17 @@ async function persistState() {
       } catch (err) {
         state.saving = false;
         setLiveSyncStatus('error', 'Error');
+        const isLocked = err && err.status === 409 && err.data && err.data.code === 'SCR-6';
         const isConflict = err && (err.status === 409 || err.code === 'REVISION_CONFLICT' || err.code === 'REVISION_MISMATCH');
+        if (isLocked) {
+          notify(err.data.error || 'Draft is locked after submission for HoD approval.', 'warn');
+          try {
+            await loadState(getSelectedClassId(currentTabId !== '_default' ? currentTabId : null), currentTabId !== '_default' ? currentTabId : undefined, true);
+            render();
+          } catch (_) {}
+          result = { ok: false, error: err.message, status: 409 };
+          break;
+        }
         if (isConflict) {
           notify('Concurrent edit detected (409): reloaded latest draft from server. Re-apply your change if needed.', 'warn');
           try {
@@ -2833,7 +2915,9 @@ async function persistState() {
           result = { ok: false, error: err.message, status: 409 };
           break;
         }
-        notify('Save failed: ' + err.message, 'error');
+        if (!opts?.silentError && typeof dbToast === 'function') {
+          dbToast('Couldn’t save your changes. Please try again.', 'error');
+        }
         // A 400 with a rule finding means the server refused the change. Its answer stands: show the
         // class as the server holds it, so the block goes back where it was.
         if (err && err.status === 400 && err.data && (err.data.code || err.data.findings)) {
@@ -2958,7 +3042,7 @@ async function forceSaveTimetable() {
     console.error('[forceSaveTimetable error]:', err);
     state.saving = false;
     setLiveSyncStatus('error', 'Force Push Failed');
-    notify('Force save failed: ' + (err.message || 'Server unreachable'), 'error');
+    if (typeof dbToast === 'function') dbToast('Force save failed. Please try again.', 'error');
   } finally {
     state.saving = false;
     if (window.TimetableNet?.resumeHeartbeat) {
@@ -3347,6 +3431,32 @@ function getCurrentUserDeptIds() {
       if (s && s.deptId) ids.push(String(s.deptId._id || s.deptId));
     });
   }
+  const depts = (typeof _masterData !== 'undefined' && _masterData && Array.isArray(_masterData.departments)) ? _masterData.departments : [];
+  if (depts.length) {
+    const nameCandidates = [u.TTdeptName, u.dept, u.department, u.deptName, u.deptCode]
+      .filter(v => typeof v === 'string' && v.trim())
+      .map(v => v.trim().toLowerCase());
+    if (Array.isArray(u.specials)) {
+      u.specials.forEach(s => {
+        if (!s || s.option !== 'isTimeTableCoordinator' || s.value === false) return;
+        if (typeof s.value === 'string' && s.value.trim() && s.value !== 'true') {
+          nameCandidates.push(s.value.trim().toLowerCase());
+        }
+        if (typeof s.key === 'string' && s.key.trim() && !s.key.startsWith('isTimeTableCoordinator') && s.key !== 'true') {
+          nameCandidates.push(s.key.trim().toLowerCase());
+        }
+      });
+    }
+    if (nameCandidates.length) {
+      depts.forEach(d => {
+        if (!d || !d._id) return;
+        const fields = [d.code, d.name, d.shortName].filter(Boolean).map(x => String(x).trim().toLowerCase());
+        if (fields.some(f => nameCandidates.includes(f))) {
+          ids.push(String(d._id));
+        }
+      });
+    }
+  }
   return [...new Set(ids.filter(Boolean))];
 }
 
@@ -3521,9 +3631,19 @@ function heading(kicker, title, sub, actions = '', showEnv = true) {
   </div>`;
 }
 
-function subjectTone(subject) {
+function subjectTone(subject, gridColorMap) {
+  const key = String(subject || '').trim().toLowerCase();
+  if (gridColorMap && gridColorMap.has(key)) {
+    return `subject-color-${gridColorMap.get(key) % 12}`;
+  }
   const index = SUBJECTS.indexOf(subject);
-  return `subject-color-${(index < 0 ? Math.abs([...String(subject)].reduce((a, c) => a + c.charCodeAt(0), 0)) : index) % 8}`;
+  if (index >= 0) return `subject-color-${index % 12}`;
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `subject-color-${(h >>> 0) % 12}`;
 }
 
 function statusPill() {
@@ -5813,6 +5933,8 @@ function grid(entries, editable) {
   const starts = new Map(entries.map(x => [`${x.day}:${x.period}`, x]));
   const occupied = new Set();
   const isFrozen = state.freezePanes !== false;
+  const uniqueSubjKeys = [...new Set((entries || []).map(x => String(x?.subject || '').trim().toLowerCase()).filter(Boolean))].sort();
+  const gridColorMap = new Map(uniqueSubjKeys.map((k, idx) => [k, idx]));
 
   let html = `<div class="timetable-wrap ${isFrozen ? 'frozen-panes' : ''}">
     <table class="tt-grid">
@@ -5889,7 +6011,7 @@ function grid(entries, editable) {
         const isSubstituted = Boolean(sub);
         const isSelected = Boolean(state.selectedId && (String(entry.id || entry._id) === String(state.selectedId) || (entryId && String(entryId) === String(state.selectedId))));
         const isPinned = Boolean(entry.pinned);
-        const classes = `${entry.type === 'Lab' ? 'lab' : ''} ${isCombined ? 'combined' : ''} ${isSubstituted ? 'substituted' : ''} ${teacherOnLeave ? 'on-leave' : ''} ${isPinned ? 'pinned-slot' : ''} ${subjectTone(entry.subject)} ${isSelected ? 'selected' : ''}`;
+        const classes = `${entry.type === 'Lab' ? 'lab' : ''} ${isCombined ? 'combined' : ''} ${isSubstituted ? 'substituted' : ''} ${teacherOnLeave ? 'on-leave' : ''} ${isPinned ? 'pinned-slot' : ''} ${subjectTone(entry.subject, gridColorMap)} ${isSelected ? 'selected' : ''}`;
         const displaySub = formatSubjectDisplay(entry.subject);
         const displayRoom = isSubstituted && sub.room ? sub.room : entry.room;
         const pinBadgeHtml = isPinned ? `<span class="slot-pin-badge" title="Pinned slot: locked against moves / autogen (Rule PER-12)"><re-icon icon="pin" size="11"></re-icon></span>` : '';
@@ -5949,15 +6071,81 @@ function grid(entries, editable) {
           }
         }
 
+        let attSummary = '';
+        let attTone = 'is-info';
+        if (attSession) {
+          if (attSession.state === 'marked') {
+            attSummary = `${attSession.present}/${attSession.total} (${attSession.percentage}%)`;
+            attTone = 'is-info';
+          } else if (attSession.state === 'pending') {
+            attSummary = 'Scheduled · Attendance Pending';
+            attTone = 'is-warn';
+          } else if (attSession.state === 'missed') {
+            attSummary = 'Missed (>30m elapsed)';
+            attTone = 'is-danger';
+          } else if (attSession.state === 'substituted') {
+            attSummary = `Substituted by ${attSession.substituteTeacher || 'Sub'}`;
+            attTone = 'is-warn';
+          } else {
+            attSummary = String(attSession.state || '');
+          }
+        }
+
+        let lastPeriodRow = period;
+        let seenPeriods = 0;
+        for (let k = index; k < PERIODS.length; k += 1) {
+          const cand = PERIODS[k];
+          if (!cand) continue;
+          if (!BREAK_PERIODS.has(cand[0])) {
+            lastPeriodRow = cand;
+            seenPeriods += 1;
+            if (seenPeriods >= span) break;
+          }
+        }
+        const slotClockRange = (period && period[1] && lastPeriodRow && lastPeriodRow[2])
+          ? `${format12h(period[1])} – ${format12h(lastPeriodRow[2])}`
+          : '';
+        const hoverId = (typeof TTSlotHover !== 'undefined' && TTSlotHover && typeof TTSlotHover.register === 'function')
+          ? TTSlotHover.register({
+              ...entry,
+              subject: entry.subject || displaySub,
+              shortName: entry.shortName || entry.subjectShortName || '',
+              teacher: entry.teacher || '',
+              room: displayRoom || '',
+              className: state.filterSection || entry.section || entry.className || '',
+              day,
+              period: period[0],
+              span,
+              clockRange: slotClockRange,
+              timingSetCode: entry.timingSetCode || state.timingSetCode || '',
+              isCombined,
+              pinned: isPinned,
+              isSub: isSubstituted || Boolean(subOverlaySlot && subOverlaySlot.status === 'has_substitute'),
+              substituteTeacher: (subOverlaySlot && subOverlaySlot.substituteTeacher) || (sub && sub.substituteTeacher) || '',
+              teacherOnLeave: Boolean(teacherOnLeave),
+              needsSubstitute: Boolean(teacherOnLeave || (subOverlaySlot && subOverlaySlot.status === 'needs_substitute')),
+              attendanceSummary: attSummary,
+              attendanceTone: attTone,
+              isExamOverlay: Boolean(examSessionMatch),
+              examTitle: examSessionMatch ? (examSessionMatch.exam && examSessionMatch.exam.title) : '',
+              examWindow: examSessionMatch ? `${examSessionMatch.session?.timing?.start || '09:30'}–${examSessionMatch.session?.timing?.end || '12:30'}` : '',
+              source: state.env,
+              sourceLabel: editable ? 'Development Draft' : (state.env === 'production' ? 'Production Live' : 'Read-Only Preview'),
+              actionHint: editable ? 'Click to edit · Drag to move' : 'Read-only view',
+              masters: _masterData
+            })
+          : '';
+        const hoverAttr = hoverId ? ` data-slot-hover="${esc(hoverId)}"` : '';
+
         html += `<td colspan="${span}">
           ${examSessionMatch ? `
-          <button type="button" class="slot exam-overlay-slot" style="background:#fee2e2;border:1.5px solid #ef4444;color:#991b1b;border-radius:8px;padding:6px;width:100%;height:100%;text-align:left;" title="Exam: ${esc(examSessionMatch.exam.title)} (${esc(examSessionMatch.session.timing?.start || '09:30')}–${esc(examSessionMatch.session.timing?.end || '12:30')})">
+          <button type="button" class="slot exam-overlay-slot"${hoverAttr} style="background:#fee2e2;border:1.5px solid #ef4444;color:#991b1b;border-radius:8px;padding:6px;width:100%;height:100%;text-align:left;" title="Exam: ${esc(examSessionMatch.exam.title)} (${esc(examSessionMatch.session.timing?.start || '09:30')}–${esc(examSessionMatch.session.timing?.end || '12:30')})">
             <div style="font-size:9px;font-weight:800;letter-spacing:0.5px;color:#b91c1c;">EXAM SESSION</div>
             <div style="font-size:11px;font-weight:700;margin:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(examSessionMatch.session.subjectName || examSessionMatch.exam.title)}</div>
             <div style="font-size:9px;opacity:0.85;">${esc(examSessionMatch.session.timing?.start || '')}–${esc(examSessionMatch.session.timing?.end || '')}</div>
           </button>
           ` : `
-          <button type="button" class="slot ${classes}" data-entry-id="${entryId}" data-session-id="${attSession ? attSession.sessionId : ''}" data-day="${day}" data-period="${period[0]}" data-slot-key="${day}_${period[0]}" draggable="${editable && !isPinned ? 'true' : 'false'}" aria-label="${esc(displaySub)} ${day}" aria-selected="${isSelected ? 'true' : 'false'}">
+          <button type="button" class="slot ${classes}"${hoverAttr} data-entry-id="${entryId}" data-session-id="${attSession ? attSession.sessionId : ''}" data-day="${day}" data-period="${period[0]}" data-slot-key="${day}_${period[0]}" draggable="${editable && !isPinned ? 'true' : 'false'}" aria-label="${esc(displaySub)} ${day}" aria-selected="${isSelected ? 'true' : 'false'}">
             ${pinBadgeHtml}
             <div>
               <div class="slot-subject">${esc(displaySub)}</div>
@@ -6355,16 +6543,7 @@ function editorView() {
       </div>`;
   }
 
-  if (tabWorkspaceId) {
-    bannerHtml = `
-      <div class="tt-banner" id="tt-workspace-draft-banner" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--gLt,#e8f5e9);border:1px solid #a5d6a7;color:var(--gD,#1b5e20);padding:10px 16px;border-radius:10px;margin-bottom:14px;font-size:12.5px;">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <re-icon icon="layers" size="16"></re-icon>
-          <span><b>${esc(state.devWorkspaceName || 'Workspace')}</b> · Edits stay inside this workspace until it is published.</span>
-        </div>
-        <button type="button" class="btn-out" id="tt-back-to-workspace-btn" data-workspace-id="${esc(tabWorkspaceId)}" style="padding:5px 12px;font-size:12px;background:#fff;"><re-icon icon="arrow-left" size="13"></re-icon> Back to workspace</button>
-      </div>` + bannerHtml;
-  }
+  // Workspace draft banner (#tt-workspace-draft-banner) intentionally omitted for a cleaner grid header.
 
   return `<div class="tt-editor-toolbar">
     ${!isViewOnlyShare ? `
@@ -6611,23 +6790,82 @@ function renderFacultySelectorCard(selectedTeacher, teachers, statPillsHtml = ''
 }
 
 function dashboardView() {
+  if (window.TTWorkloadView && typeof window.TTWorkloadView.render === 'function') {
+    const activeUser = state.user || (typeof getUser === 'function' ? getUser() : null) || {};
+    return window.TTWorkloadView.render({
+      env: state.env,
+      workloadTab: state.workloadTab,
+      selectedFaculty: state.selectedFaculty,
+      filterSection: state.filterSection,
+      TEACHERS,
+      getAllClassesEntries,
+      getAnnotatedTeacherViewEntries,
+      buildClientRuleContext: typeof buildClientRuleContext === 'function' ? buildClientRuleContext : null,
+      getTeacherSummaryData,
+      getTeacherPolicyLimits,
+      getTeacherDeptCode,
+      classes: (_masterData && _masterData.classes) || [],
+      timingSets: typeof TIMING_SETS !== 'undefined' ? TIMING_SETS : [],
+      renderTeacherWeeklyGrid,
+      heading,
+      button,
+      emptyState,
+      selectFaculty,
+      selectWorkloadTab,
+      filterFacultyDropdown,
+      canEditSettings: canAccessApprovals(activeUser),
+      departments: (_masterData && _masterData.departments) || [],
+      workloadPolicies: (_masterData && _masterData.workloadPolicies) || [],
+      userDeptId: (activeUser.deptId && (activeUser.deptId._id || activeUser.deptId)) || '',
+      saveWorkloadPolicy: async (deptId, designationRules) => {
+        if (typeof dbToast === 'function') dbToast('Saving workload policy…', 'saving');
+        try {
+          const res = await apiCall('PUT', `/workload-policy/${encodeURIComponent(deptId)}`, { designationRules });
+          const saved = (res && res.data) || res;
+          if (saved && saved.deptId) {
+            const dId = String(saved.deptId._id || saved.deptId);
+            const list = Array.isArray(_masterData.workloadPolicies) ? _masterData.workloadPolicies : [];
+            const idx = list.findIndex(p => String((p.deptId && (p.deptId._id || p.deptId)) || '') === dId);
+            if (idx >= 0) list[idx] = saved;
+            else list.push(saved);
+            _masterData.workloadPolicies = list;
+            if (!_masterData.workloadPolicyByDept) _masterData.workloadPolicyByDept = {};
+            const map = {};
+            (saved.designationRules || []).forEach(r => {
+              if (!r || !r.designation) return;
+              const rec = {
+                designation: r.designation,
+                weeklyMin: r.minPerWeek ?? null,
+                weeklyMax: r.maxPerWeek ?? null,
+                minPerWeek: r.minPerWeek ?? null,
+                maxPerWeek: r.maxPerWeek ?? null,
+                floor: r.floorLoad ?? 0,
+                floorLoad: r.floorLoad ?? 0
+              };
+              map[r.designation] = rec;
+              map[String(r.designation).toLowerCase()] = rec;
+            });
+            _masterData.workloadPolicyByDept[dId] = map;
+          }
+          if (typeof dbToast === 'function') dbToast('Workload policy saved.', 'success');
+          render();
+          return saved;
+        } catch (err) {
+          if (typeof dbToast === 'function') dbToast((err && err.message) || 'Failed to save workload policy.', 'error');
+          throw err;
+        }
+      }
+    });
+  }
+
   const entries = getAllClassesEntries();
-  const isSubjectTab = state.workloadTab === 'subject';
   const isScheduleTab = state.workloadTab === 'schedule';
-  const isWorkloadTab = !isSubjectTab && !isScheduleTab;
+  const isWorkloadTab = !isScheduleTab;
 
   const subNav = `<div class="report-sub-nav">
     <button type="button" class="report-sub-btn ${isWorkloadTab ? 'active' : ''}" id="tab-workload-fac"><re-icon icon="grid"></re-icon> Workload Distribution</button>
     <button type="button" class="report-sub-btn ${isScheduleTab ? 'active' : ''}" id="tab-workload-sch"><re-icon icon="calendar"></re-icon> Timetable Schedule</button>
-    <button type="button" class="report-sub-btn ${isSubjectTab ? 'active' : ''}" id="tab-workload-sub"><re-icon icon="book-open"></re-icon> Subject Distribution &amp; Ratio</button>
   </div>`;
-
-  if (isSubjectTab) {
-    return heading('Curriculum Analytics', 'Subject Distribution & Ratios', 'Breakdown of weekly hours, theory vs lab proportion, and section load', button('Export Subjects (CSV)', 'btn-out', 'export-subjects-btn')) +
-      renderClassSelectorBar() +
-      subNav +
-      subjectDistributionContent(entries);
-  }
 
   const annotatedAll = getAnnotatedTeacherViewEntries(entries);
   const rawTeachers = TEACHERS && TEACHERS.length ? TEACHERS : [...new Set((annotatedAll || []).map(e => e.teacher).filter(Boolean))];
@@ -6668,7 +6906,7 @@ function dashboardView() {
     return heading('Faculty Timetable Matrix', 'Faculty Weekly Schedule', 'Individual weekly teaching schedule, hall allocations, and load across all classes', button('Export Schedule (CSV)', 'btn-out', 'export-workload-btn')) +
       renderFacultySelectorCard(selectedTeacher, teachers, statPillsHtml) +
       subNav +
-      (isAll ? renderAllFacultyOverview(teachers, annotatedAll) : renderSingleFacultyPanel(selectedTeacher, teacherEntries));
+      (isAll ? emptyState('Select an instructor', 'Choose a faculty member to view their weekly schedule.') : renderSingleFacultyPanel(selectedTeacher, teacherEntries));
   }
 
   const statPillsHtml = isAll ? `
@@ -6987,102 +7225,6 @@ function facultyWorkloadContent(entries, selectedTeacher = 'all') {
           }).join('')}
         </tbody>
       </table>
-    </div>` +
-    renderAllFacultySlotsStream(facultyList, annotatedEntries, 'Faculty Timetable Slots Stream');
-}
-
-function subjectDistributionContent(entries) {
-  const subjectMap = new Map();
-  entries.forEach(e => {
-    const s = e.subject || 'Unassigned';
-    const dur = Number(e.duration || 1);
-    const isLab = isLabSubject(e, s);
-    if (!subjectMap.has(s)) subjectMap.set(s, { total: 0, theory: 0, lab: 0, teachers: new Set(), sections: new Set() });
-    const r = subjectMap.get(s);
-    r.total += dur;
-    if (isLab) r.lab += dur; else r.theory += dur;
-    if (e.teacher) r.teachers.add(e.teacher);
-    if (e.section) r.sections.add(e.section);
-  });
-
-  const totalSubjects = subjectMap.size;
-  const totalHours = Array.from(subjectMap.values()).reduce((sum, r) => sum + r.total, 0);
-  const totalTheory = Array.from(subjectMap.values()).reduce((sum, r) => sum + r.theory, 0);
-  const totalLab = Array.from(subjectMap.values()).reduce((sum, r) => sum + r.lab, 0);
-  const theoryRatio = totalHours ? Math.round((totalTheory / totalHours) * 100) : 0;
-  const labRatio = totalHours ? 100 - theoryRatio : 0;
-
-  const kpis = `<div class="kpi-grid">
-    <div class="kpi">
-      <div class="kpi-label">Active Subjects</div>
-      <div class="kpi-val">${totalSubjects}</div>
-      <div class="kpi-sub">Taught in active schedule</div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">Total Teaching Hours</div>
-      <div class="kpi-val">${totalHours} <span style="font-size:13px;font-weight:500">hrs</span></div>
-      <div class="kpi-sub">Across all scheduled sessions</div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">Curriculum Balance</div>
-      <div class="kpi-val" style="color:var(--gM,#388e3c)">${theoryRatio}% : ${labRatio}%</div>
-      <div class="kpi-sub">Theory to Practical Ratio</div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">Laboratory Sessions</div>
-      <div class="kpi-val" style="color:#d97706">${totalLab} <span style="font-size:13px;font-weight:500">hrs</span></div>
-      <div class="kpi-sub">${totalTheory} hrs Theory</div>
-    </div>
-  </div>`;
-
-  return kpis +
-    `<div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2>Subject Hours Distribution & Theory-Lab Proportion</h2>
-          <p>Curriculum volume and weekly allocation share per course.</p>
-        </div>
-      </div>
-      <table class="table">
-        <thead>
-          <tr>
-            <th>Course / Subject</th>
-            <th>Weekly Hours</th>
-            <th>Theory vs Lab Ratio</th>
-            <th style="min-width:160px">Schedule Share</th>
-            <th>Instructors</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${Array.from(subjectMap.entries()).sort((a, b) => b[1].total - a[1].total).map(([name, r]) => {
-            const sharePct = totalHours ? ((r.total / totalHours) * 100).toFixed(1) : '0.0';
-            const tPct = r.total ? Math.round((r.theory / r.total) * 100) : 100;
-            const lPct = 100 - tPct;
-            return `<tr>
-              <td>
-                <b>${esc(name)}</b>
-                <div style="font-size:11px;color:var(--tmu);margin-top:2px">
-                  ${Array.from(r.sections).join(', ') || state.filterSection}
-                </div>
-              </td>
-              <td><b style="font-size:15px;color:var(--td)">${r.total}</b> hrs/wk</td>
-              <td style="font-size:12px">
-                <span style="color:var(--gM);font-weight:600">${tPct}% Theory (${r.theory}h)</span> ·
-                <span style="color:#d97706;font-weight:600">${lPct}% Lab (${r.lab}h)</span>
-              </td>
-              <td>
-                <div style="display:flex;align-items:center;gap:8px">
-                  <div class="analytics-progress-wrap" style="flex:1">
-                    <div class="analytics-progress-bar purple" style="width:${sharePct}%"></div>
-                  </div>
-                  <b style="font-size:11.5px;color:var(--td);width:40px">${sharePct}%</b>
-                </div>
-              </td>
-              <td style="font-size:12px"><re-icon icon="user"></re-icon> ${esc(Array.from(r.teachers).join(', ') || 'Unassigned')}</td>
-            </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
     </div>`;
 }
 
@@ -7098,136 +7240,53 @@ function renderUnifiedClockHeaderHtml(segments, cornerTitle = 'Day / Clock Time'
           </button>` : ''}
         </div>
       </th>
-      ${(segments || []).map(seg => `
-        <th class="tt-timeline-head-th" title="${esc(seg.timeLabel12h)} · Set 1: ${esc(seg.set1.label)} · Set 2: ${esc(seg.set2.label)}">
-          <div class="tt-timeline-head-clock">${esc(seg.timeLabel24h)}</div>
-          <div class="tt-timeline-head-sets">
-            <span class="tt-set-badge set1 ${seg.set1.isBreak ? 'is-break' : ''}">S1 ${esc(seg.set1.shortLabel)}</span>
-            <span class="tt-set-badge set2 ${seg.set2.isBreak ? 'is-break' : ''}">S2 ${esc(seg.set2.shortLabel)}</span>
+      ${(segments || []).map(seg => {
+        const bothBreak = Boolean(seg.set1?.isBreak && seg.set2?.isBreak);
+        return `<th class="${bothBreak ? 'break-col' : ''}" title="${esc(seg.timeLabel12h)} · Set 1: ${esc(seg.set1.label)} · Set 2: ${esc(seg.set2.label)}">
+          <div class="period-head">
+            <span class="p-name">${esc(seg.timeLabel24h)}</span>
+            <span class="p-time">S1 ${esc(seg.set1.shortLabel)} · S2 ${esc(seg.set2.shortLabel)}</span>
           </div>
-        </th>`).join('')}
+        </th>`;
+      }).join('')}
     </tr>
   </thead>`;
 }
 
-function getEditableSelectedSlotForHall() {
-  if (!state.selectedId) return null;
-  const targetId = String(state.selectedId);
-  const entry = (activeEntries() || []).find(x => x && String(x.id || x._id) === targetId);
-  if (!entry) return null;
-  const clsDoc = (_masterData.classes || []).find(c =>
-    (entry.classId && String(c._id || c.id) === String(entry.classId)) ||
-    (entry.section && c.name === entry.section) ||
-    (state.filterSection && c.name === state.filterSection)
-  );
-  const timingSetCode = entry.timingSetCode || (clsDoc ? timingSetForClassDoc(clsDoc) : 'SET_1');
-  const interval = (window.TTViews && typeof window.TTViews.resolveEntryClockInterval === 'function')
-    ? window.TTViews.resolveEntryClockInterval({ ...entry, timingSetCode, classId: clsDoc ? (clsDoc._id || clsDoc.id) : entry.classId }, _masterData.classes)
-    : null;
-  if (!interval) return null;
-  return {
-    entry,
-    classDoc: clsDoc || null,
-    section: entry.section || state.filterSection || '',
-    timingSetCode,
-    interval,
-    canEdit: !isReadOnlyMode()
-  };
-}
-
 function renderRoomWeeklyGrid(roomName, entries) {
-  const isFrozen = state.freezePanes !== false;
-  const roMode = isReadOnlyMode();
-  const selectedSlot = getEditableSelectedSlotForHall();
-
-  if (!window.TTViews || typeof window.TTViews.buildRoomWeeklyTimeline !== 'function') {
-    return emptyState('Clock-time timeline module not loaded', 'Reload the page to inspect Set 1 + Set 2 occupancy.');
+  if (!window.TeacherTimetable || typeof window.TeacherTimetable.renderRoomMatrixHtml !== 'function') {
+    return emptyState('Unified timeline matrix module not loaded', 'Reload the page to inspect Set 1 + Set 2 occupancy.');
   }
 
-  const timeline = window.TTViews.buildRoomWeeklyTimeline(entries, roomName, _masterData.classes);
-  const headerHtml = renderUnifiedClockHeaderHtml(timeline.segments, 'Day / Clock Time', true);
+  const enriched = (entries || []).map(e => ({
+    ...e,
+    room: e.room || roomName,
+    subjectName: formatSubjectDisplay(e.subject) || e.subject
+  }));
 
-  let bodyHtml = '';
-  timeline.rows.forEach(row => {
-    bodyHtml += `<tr>
-      <td>
-        <div class="day-label">${esc(row.day)}</div>
-        <div class="day-date">Set 1 &amp; Set 2 Clock</div>
-      </td>`;
-
-    row.cells.forEach(cell => {
-      if (cell.kind === 'break') {
-        bodyHtml += `<td colspan="${cell.colspan}" class="tt-hall-cell-break">${esc(cell.label || 'Break')}</td>`;
-        return;
-      }
-      if (cell.kind === 'occupied' || cell.kind === 'clash') {
-        const primary = cell.primary || cell.conflicts?.[0] || {};
-        const isDraft = primary.source === 'development';
-        const clock24 = `${cell.startTime}–${cell.endTime}`;
-        const setLabel = (primary.timingSetCode || 'SET_1').replace('_', ' ');
-        const clsName = primary.section || '';
-        const extraConflicts = (cell.conflicts && cell.conflicts.length > 1)
-          ? `<div style="font-size:10px;font-weight:700;color:#7f1d1d;margin-top:2px;"><re-icon icon="alert-triangle"></re-icon> +${cell.conflicts.length - 1} overlap clash</div>`
-          : '';
-        bodyHtml += `<td colspan="${cell.colspan}" class="${cell.kind === 'clash' ? 'tt-hall-cell-clash' : 'tt-hall-cell-busy'} ${isDraft ? 'is-draft' : ''}" title="${esc(clock24)} · ${esc(setLabel)} ${esc(primary.periodCode || '')} · ${esc(clsName)}">
-          <div style="font-weight:700;color:inherit;">${esc(primary.subject || 'Booked')}</div>
-          <div style="font-size:10.5px;margin-top:2px;">
-            <span style="font-weight:600;">${esc(clsName)}</span>
-            ${primary.teacher ? ` · ${esc(primary.teacher)}` : ''}
-          </div>
-          <div style="font-size:9.5px;margin-top:2px;font-family:'DM Mono',monospace;opacity:0.88;">
-            ${esc(clock24)} · ${esc(setLabel)} ${esc(primary.periodCode || '')}${isDraft ? ' · Draft' : ''}
-          </div>
-          ${extraConflicts}
-        </td>`;
-        return;
-      }
-
-      const seg = cell.segment;
-      const matchesTargetWindow = Boolean(
-        selectedSlot &&
-        selectedSlot.entry.day === row.day &&
-        selectedSlot.interval.startMin < cell.endMin &&
-        selectedSlot.interval.endMin > cell.startMin
-      );
-      const mins = cell.endMin - cell.startMin;
-      const pS1 = window.TTViews.pickPeriodForSegment(seg, 'SET_1');
-      const pS2 = window.TTViews.pickPeriodForSegment(seg, 'SET_2');
-      bodyHtml += `<td class="tt-hall-cell-free ${matchesTargetWindow ? 'is-target-window' : ''}">
-        ${!roMode
-          ? `<button type="button" class="tt-hall-free-btn" data-hall="${esc(roomName)}" data-day="${esc(row.day)}" data-start-min="${cell.startMin}" data-end-min="${cell.endMin}" data-period-s1="${esc(pS1)}" data-period-s2="${esc(pS2)}" title="${esc(selectedSlot ? `Assign ${roomName} to ${selectedSlot.entry.subject || 'selected slot'}` : `Schedule in ${roomName} (${cell.startTime}–${cell.endTime})`)}">
-              <span><re-icon icon="check"></re-icon> Free</span>
-              <span style="font-size:9px;font-family:'DM Mono',monospace;opacity:0.85;">${mins}m</span>
-            </button>`
-          : `<div class="tt-hall-free-btn is-readonly">
-              <span><re-icon icon="check"></re-icon> Free</span>
-              <span style="font-size:9px;font-family:'DM Mono',monospace;opacity:0.75;">${mins}m</span>
-            </div>`}
-      </td>`;
-    });
-
-    bodyHtml += '</tr>';
+  const matrixHtml = window.TeacherTimetable.renderRoomMatrixHtml({
+    timingSets: TIMING_SETS,
+    slots: enriched,
+    days: getActiveDays().map(d => [d, d]),
+    roomName,
+    selectedSlot: null,
+    roMode: true,
+    timeFormat: '12h',
+    theme: 'light',
+    showLegend: true
   });
 
-  return `<div class="timetable-wrap ${isFrozen ? 'frozen-panes' : ''}">
-    <table class="tt-timeline-grid">
-      ${headerHtml}
-      <tbody>${bodyHtml}</tbody>
-    </table>
-  </div>`;
+  return `<div class="ttx-room-view">${matrixHtml}</div>`;
 }
 
 function renderHallOccupancyMapSection(allEntries, roomsList) {
-  if (!window.TTViews || typeof window.TTViews.buildHallOccupancyMap !== 'function') {
+  if (!window.TeacherTimetable || typeof window.TeacherTimetable.renderRoomMatrixHtml !== 'function') {
     return '';
   }
-  const selectedSlot = getEditableSelectedSlotForHall();
   const activeDays = getActiveDays();
   const activeDay = state.hallMapDay && activeDays.includes(state.hallMapDay)
     ? state.hallMapDay
-    : (selectedSlot && activeDays.includes(selectedSlot.entry.day) ? selectedSlot.entry.day : 'Monday');
-  const roMode = isReadOnlyMode();
-  const isFrozen = state.freezePanes !== false;
+    : 'Monday';
 
   const hallDocs = (roomsList || []).map(r => {
     const master = (_masterData.rooms || []).find(mr => (mr.hallNo || mr.name || '').toLowerCase() === (r.name || '').toLowerCase());
@@ -7241,102 +7300,112 @@ function renderHallOccupancyMapSection(allEntries, roomsList) {
     };
   }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
 
-  const mapData = window.TTViews.buildHallOccupancyMap(allEntries, hallDocs, activeDay, _masterData.classes);
-  const headerHtml = renderUnifiedClockHeaderHtml(mapData.segments, 'Hall / Clock Time', true);
-
   const dayTabsHtml = activeDays.map(d => `
     <button type="button" class="tt-hall-day-tab ${d === activeDay ? 'active' : ''}" data-day="${esc(d)}">${esc(d.slice(0, 3))}</button>
   `).join('');
 
-  const slotBanner = selectedSlot
-    ? `<div class="tt-selected-slot-banner">
-        <div>
-          <re-icon icon="pin"></re-icon> Selected Slot: <b>${esc(selectedSlot.entry.subject || 'Session')}</b>
-          (${esc(selectedSlot.section)} · ${esc(selectedSlot.entry.day)} ${esc(selectedSlot.entry.period)} ·
-          <span style="font-family:'DM Mono',monospace">${esc(window.TTViews.formatRange12h(selectedSlot.interval.startMin, selectedSlot.interval.endMin))}</span> ·
-          ${esc(selectedSlot.timingSetCode.replace('_', ' '))}${selectedSlot.entry.room ? ` · Current Hall: ${esc(selectedSlot.entry.room)}` : ''})
-        </div>
-        <span class="pill pri">${selectedSlot.canEdit ? 'Click any green Free cell to take hall' : 'Read-only mode'}</span>
-      </div>`
-    : `<div style="font-size:11.5px;color:var(--tmu);margin-bottom:10px;">
-        <re-icon icon="clock"></re-icon> Set 1 &amp; Set 2 share this single clock-time timeline — <b>Busy</b> means any overlapping minute across either timing set.
-        ${!roMode ? 'Select a slot on the grid first and click a free cell here to take that hall, or click any green cell to add a slot.' : 'Switch to Development mode to assign halls.'}
-      </div>`;
+  const enrichedSlots = (allEntries || []).map(e => ({
+    ...e,
+    subjectName: formatSubjectDisplay(e.subject) || e.subject
+  }));
 
-  const rowsHtml = mapData.rows.map(row => {
-    const isUnavailable = row.status && String(row.status).toLowerCase() !== 'available' && String(row.status).toLowerCase() !== 'active';
-    const cellsHtml = row.cells.map(cell => {
-      if (cell.kind === 'break') {
-        return `<td colspan="${cell.colspan}" class="tt-hall-cell-break">${esc(cell.label || 'Break')}</td>`;
-      }
-      if (cell.kind === 'occupied' || cell.kind === 'clash') {
-        const p = cell.primary || cell.conflicts?.[0] || {};
-        const isDraft = p.source === 'development';
-        const clock24 = `${cell.startTime}–${cell.endTime}`;
-        const setTxt = (p.timingSetCode || 'SET_1').replace('_', ' ');
-        return `<td colspan="${cell.colspan}" class="${cell.kind === 'clash' ? 'tt-hall-cell-clash' : 'tt-hall-cell-busy'} ${isDraft ? 'is-draft' : ''}" title="${esc(`${clock24} · ${setTxt} ${p.periodCode || ''} · ${p.section || ''} · ${p.subject || ''}`)}">
-          <div style="font-weight:700;">${esc(p.section || p.subject || 'Busy')}</div>
-          <div style="font-size:10px;opacity:0.9;">${esc(p.subject || '')}${p.teacher ? ` · ${esc(p.teacher)}` : ''}</div>
-          <div style="font-size:9.5px;font-family:'DM Mono',monospace;opacity:0.85;">${esc(clock24)} · ${esc(setTxt)} ${esc(p.periodCode || '')}${isDraft ? ' · Draft' : ''}</div>
-        </td>`;
-      }
-      const seg = cell.segment;
-      const matchesTarget = Boolean(
-        selectedSlot &&
-        selectedSlot.entry.day === activeDay &&
-        selectedSlot.interval.startMin < cell.endMin &&
-        selectedSlot.interval.endMin > cell.startMin
-      );
-      const mins = cell.endMin - cell.startMin;
-      const pS1 = window.TTViews.pickPeriodForSegment(seg, 'SET_1');
-      const pS2 = window.TTViews.pickPeriodForSegment(seg, 'SET_2');
-      return `<td class="tt-hall-cell-free ${matchesTarget ? 'is-target-window' : ''}">
-        ${!roMode && !isUnavailable
-          ? `<button type="button" class="tt-hall-free-btn" data-hall="${esc(row.room)}" data-day="${esc(activeDay)}" data-start-min="${cell.startMin}" data-end-min="${cell.endMin}" data-period-s1="${esc(pS1)}" data-period-s2="${esc(pS2)}" title="${esc(selectedSlot ? `Assign ${row.room} to ${selectedSlot.entry.subject || 'selected slot'}` : `Schedule in ${row.room} (${cell.startTime}–${cell.endTime})`)}">
-              <span>${matchesTarget ? 'Take' : 'Free'}</span>
-              <span style="font-size:9px;font-family:'DM Mono',monospace;opacity:0.8;">${mins}m</span>
-            </button>`
-          : `<div class="tt-hall-free-btn is-readonly">
-              <span>${isUnavailable ? esc(row.status) : 'Free'}</span>
-              <span style="font-size:9px;font-family:'DM Mono',monospace;opacity:0.75;">${mins}m</span>
-            </div>`}
-      </td>`;
-    }).join('');
-
-    return `<tr>
-      <td class="tt-hall-row-label">
-        <div><re-icon icon="pin"></re-icon> ${esc(row.room)}</div>
-        <div class="tt-hall-row-meta">${esc(row.type)} · ${esc(row.capacity)} seats${isUnavailable ? ` · ${esc(row.status)}` : ''}</div>
-      </td>
-      ${cellsHtml}
-    </tr>`;
-  }).join('');
+  const matrixHtml = hallDocs.length
+    ? window.TeacherTimetable.renderRoomMatrixHtml({
+        timingSets: TIMING_SETS,
+        slots: enrichedSlots,
+        rooms: hallDocs,
+        day: activeDay,
+        selectedSlot: null,
+        roMode: true,
+        timeFormat: '12h',
+        theme: 'light',
+        showLegend: true
+      })
+    : '<div style="text-align:center;padding:24px;color:var(--tmu);">No rooms configured.</div>';
 
   return `<div class="panel" style="margin-bottom:18px;">
     <div class="panel-head">
       <div>
         <h2><re-icon icon="grid"></re-icon> Hall Occupancy Map — ${esc(activeDay)} (Unified Clock Timeline)</h2>
-        <p>Set 1 (Years I &amp; IV) and Set 2 (Years II &amp; III) mapped onto exact clock minutes (${state.env === 'development' ? 'Draft + other classes Production' : 'Live Production'}).</p>
+        <p>Read-only Set 1 (Years I &amp; IV) and Set 2 (Years II &amp; III) occupancy auto-populated from scheduled slots (${state.env === 'development' ? 'Draft + other classes Production' : 'Live Production'}).</p>
       </div>
       <div class="tt-hall-day-tabs">${dayTabsHtml}</div>
     </div>
     <div class="panel-body">
-      ${slotBanner}
-      <div class="timetable-wrap ${isFrozen ? 'frozen-panes' : ''}">
-        <table class="tt-timeline-grid">
-          ${headerHtml}
-          <tbody>${rowsHtml || '<tr><td colspan="15" style="text-align:center;padding:18px;">No rooms configured.</td></tr>'}</tbody>
-        </table>
-      </div>
+      <div class="ttx-room-view">${matrixHtml}</div>
     </div>
   </div>`;
 }
 
-function renderRoomSelectorCard(selectedRoom, rooms, statPillsHtml = '') {
+function renderRoomDropdownControl(selectedRoom, rooms, inline = false) {
   const isAll = !selectedRoom || selectedRoom === '__all__';
   const currentRoomLabel = isAll ? 'All Campus Classrooms & Laboratories' : selectedRoom;
   const currentRoomIsLab = !isAll && selectedRoom.toLowerCase().includes('lab');
 
+  return `
+    <div class="tt-custom-dropdown ${inline ? 'tt-room-header-dropdown' : ''}" id="tt-room-dropdown">
+
+      <div class="tt-dropdown-trigger" id="tt-room-dropdown-trigger" onclick="event.stopPropagation(); toggleRoomDropdown(this);" tabindex="0" role="combobox" aria-haspopup="listbox" aria-expanded="false" title="Click to search and select room or lab">
+        <div class="tt-dropdown-trigger-left">
+          <span class="tt-dropdown-trigger-icon">${isAll ? '<re-icon icon="building"></re-icon>' : (currentRoomIsLab ? '<re-icon icon="flask"></re-icon>' : '<re-icon icon="pin"></re-icon>')}</span>
+          <span class="tt-dropdown-trigger-text" id="tt-selected-room-label">${esc(currentRoomLabel)}</span>
+        </div>
+        <div class="tt-dropdown-trigger-right">
+          <span class="tt-dropdown-trigger-badge">${isAll ? `${rooms.length} Facilities` : (currentRoomIsLab ? 'Lab' : 'Hall')}</span>
+          <span class="tt-dropdown-trigger-arrow">▾</span>
+        </div>
+      </div>
+
+      <div class="tt-dropdown-menu" id="tt-room-dropdown-menu" role="listbox" style="display:none;">
+        <div class="tt-dropdown-search-box">
+          <span class="tt-dropdown-search-icon"><re-icon icon="search"></re-icon></span>
+          <input type="text" class="tt-dropdown-search-input" id="tt-room-search-input" oninput="filterRoomDropdown(this.value, this)" placeholder="Search room or lab… (e.g. Lab 2, Hall 101)" autocomplete="off" spellcheck="false">
+          <button type="button" class="tt-dropdown-search-clear" id="tt-room-search-clear" onclick="event.stopPropagation(); const si = this.closest('.tt-custom-dropdown').querySelector('.tt-dropdown-search-input'); if(si){ si.value=''; filterRoomDropdown('', si); si.focus(); }" style="display:none;" title="Clear search"><re-icon icon="x"></re-icon></button>
+        </div>
+
+        <div class="tt-dropdown-menu-header">
+          <span class="tt-dropdown-menu-header-title" id="tt-room-dropdown-count-text">Available Facilities (${rooms.length})</span>
+          <span class="tt-dropdown-menu-header-hint">Click or press Enter</span>
+        </div>
+
+        <div class="tt-dropdown-list" id="tt-room-options-list">
+          <div class="tt-dropdown-item ${isAll ? 'selected' : ''}" data-value="__all__" onclick="event.stopPropagation(); selectRoom('__all__');" role="option" aria-selected="${isAll ? 'true' : 'false'}">
+            <div class="tt-dropdown-item-left">
+              <span class="tt-dropdown-item-dot" style="${isAll ? 'background:var(--gD,#1b5e20);' : ''}"></span>
+              <span class="tt-dropdown-item-text" style="font-weight:700;"><re-icon icon="building"></re-icon> All Campus Classrooms &amp; Laboratories</span>
+            </div>
+            <div class="tt-dropdown-item-right">
+              <span class="tt-dropdown-item-badge">All</span>
+              <span class="tt-dropdown-item-check">${isAll ? '<re-icon icon="check"></re-icon>' : ''}</span>
+            </div>
+          </div>
+
+          ${rooms.map(r => {
+            const isSelected = !isAll && r.toLowerCase() === selectedRoom.toLowerCase();
+            const rIsLab = r.toLowerCase().includes('lab');
+            return `<div class="tt-dropdown-item ${isSelected ? 'selected' : ''}" data-value="${esc(r)}" onclick="event.stopPropagation(); selectRoom('${esc(r)}');" role="option" aria-selected="${isSelected ? 'true' : 'false'}">
+              <div class="tt-dropdown-item-left">
+                <span class="tt-dropdown-item-dot"></span>
+                <span class="tt-dropdown-item-text">${rIsLab ? '<re-icon icon="flask"></re-icon>' : '<re-icon icon="pin"></re-icon>'} ${esc(r)}</span>
+              </div>
+              <div class="tt-dropdown-item-right">
+                <span class="tt-dropdown-item-badge ${rIsLab ? 'warn' : ''}">${rIsLab ? 'Lab' : 'Hall'}</span>
+                <span class="tt-dropdown-item-check">${isSelected ? '<re-icon icon="check"></re-icon>' : ''}</span>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+
+        <div class="tt-dropdown-empty" id="tt-room-dropdown-empty" style="display:none;">
+          <span class="tt-dropdown-empty-icon"><re-icon icon="search"></re-icon></span>
+          <div class="tt-dropdown-empty-title">No matching facilities found</div>
+          <div class="tt-dropdown-empty-desc">No classroom or lab matches "<span id="tt-empty-room-query"></span>"</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderRoomSelectorCard(selectedRoom, rooms, statPillsHtml = '') {
   return `
     <div class="tt-class-selector-card" id="tt-room-selector-card">
       <div class="tt-class-selector-left" onclick="event.stopPropagation(); toggleRoomDropdown(this);" style="cursor:pointer;" title="Click to search and select classroom or lab">
@@ -7348,72 +7417,7 @@ function renderRoomSelectorCard(selectedRoom, rooms, statPillsHtml = '') {
       </div>
 
       <div class="tt-class-selector-right">
-        <!-- CUSTOM SEARCHABLE ROOM DROPDOWN -->
-        <div class="tt-custom-dropdown" id="tt-room-dropdown">
-          <input type="hidden" id="room-free-filter" value="${esc(selectedRoom)}">
-          
-          <div class="tt-dropdown-trigger" id="tt-room-dropdown-trigger" onclick="event.stopPropagation(); toggleRoomDropdown(this);" tabindex="0" role="combobox" aria-haspopup="listbox" aria-expanded="false" title="Click to search and select room or lab">
-            <div class="tt-dropdown-trigger-left">
-              <span class="tt-dropdown-trigger-icon">${isAll ? '<re-icon icon="building"></re-icon>' : (currentRoomIsLab ? '<re-icon icon="flask"></re-icon>' : '<re-icon icon="pin"></re-icon>')}</span>
-              <span class="tt-dropdown-trigger-text" id="tt-selected-room-label">${esc(currentRoomLabel)}</span>
-            </div>
-            <div class="tt-dropdown-trigger-right">
-              <span class="tt-dropdown-trigger-badge">${isAll ? `${rooms.length} Facilities` : (currentRoomIsLab ? 'Lab' : 'Hall')}</span>
-              <span class="tt-dropdown-trigger-arrow">▾</span>
-            </div>
-          </div>
-
-          <div class="tt-dropdown-menu" id="tt-room-dropdown-menu" role="listbox" style="display:none;">
-            <div class="tt-dropdown-search-box">
-              <span class="tt-dropdown-search-icon"><re-icon icon="search"></re-icon></span>
-              <input type="text" class="tt-dropdown-search-input" id="tt-room-search-input" oninput="filterRoomDropdown(this.value, this)" placeholder="Search room or lab… (e.g. Lab 2, Hall 101)" autocomplete="off" spellcheck="false">
-              <button type="button" class="tt-dropdown-search-clear" id="tt-room-search-clear" onclick="event.stopPropagation(); const si = this.closest('.tt-custom-dropdown').querySelector('.tt-dropdown-search-input'); if(si){ si.value=''; filterRoomDropdown('', si); si.focus(); }" style="display:none;" title="Clear search"><re-icon icon="x"></re-icon></button>
-            </div>
-
-            <div class="tt-dropdown-menu-header">
-              <span class="tt-dropdown-menu-header-title" id="tt-room-dropdown-count-text">Available Facilities (${rooms.length})</span>
-              <span class="tt-dropdown-menu-header-hint">Click or press Enter</span>
-            </div>
-
-            <div class="tt-dropdown-list" id="tt-room-options-list">
-              <!-- 'ALL' FEATURE OPTION -->
-              <div class="tt-dropdown-item ${isAll ? 'selected' : ''}" data-value="__all__" onclick="event.stopPropagation(); selectRoom('__all__');" role="option" aria-selected="${isAll ? 'true' : 'false'}">
-                <div class="tt-dropdown-item-left">
-                  <span class="tt-dropdown-item-dot" style="${isAll ? 'background:var(--gD,#1b5e20);' : ''}"></span>
-                  <span class="tt-dropdown-item-text" style="font-weight:700;"><re-icon icon="building"></re-icon> All Campus Classrooms &amp; Laboratories</span>
-                </div>
-                <div class="tt-dropdown-item-right">
-                  <span class="tt-dropdown-item-badge">All</span>
-                  <span class="tt-dropdown-item-check">${isAll ? '<re-icon icon="check"></re-icon>' : ''}</span>
-                </div>
-              </div>
-
-              <!-- INDIVIDUAL ROOMS -->
-              ${rooms.map(r => {
-                const isSelected = !isAll && r.toLowerCase() === selectedRoom.toLowerCase();
-                const rIsLab = r.toLowerCase().includes('lab');
-                return `<div class="tt-dropdown-item ${isSelected ? 'selected' : ''}" data-value="${esc(r)}" onclick="event.stopPropagation(); selectRoom('${esc(r)}');" role="option" aria-selected="${isSelected ? 'true' : 'false'}">
-                  <div class="tt-dropdown-item-left">
-                    <span class="tt-dropdown-item-dot"></span>
-                    <span class="tt-dropdown-item-text">${rIsLab ? '<re-icon icon="flask"></re-icon>' : '<re-icon icon="pin"></re-icon>'} ${esc(r)}</span>
-                  </div>
-                  <div class="tt-dropdown-item-right">
-                    <span class="tt-dropdown-item-badge ${rIsLab ? 'warn' : ''}">${rIsLab ? 'Lab' : 'Hall'}</span>
-                    <span class="tt-dropdown-item-check">${isSelected ? '<re-icon icon="check"></re-icon>' : ''}</span>
-                  </div>
-                </div>`;
-              }).join('')}
-            </div>
-
-            <div class="tt-dropdown-empty" id="tt-room-dropdown-empty" style="display:none;">
-              <span class="tt-dropdown-empty-icon"><re-icon icon="search"></re-icon></span>
-              <div class="tt-dropdown-empty-title">No matching facilities found</div>
-              <div class="tt-dropdown-empty-desc">No classroom or lab matches "<span id="tt-empty-room-query"></span>"</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- STAT PILLS -->
+        ${renderRoomDropdownControl(selectedRoom, rooms, false)}
         <div class="tt-faculty-stat-pills">
           ${statPillsHtml}
         </div>
@@ -7554,10 +7558,9 @@ function roomsView() {
   </div>`;
 
   const occupancyMapHtml = isAll ? renderHallOccupancyMapSection(allEntries, roomsList) : '';
+  const topActionsHtml = `${renderRoomDropdownControl(selectedRoom, allRoomNames, true)}${button('Export Room Report (CSV)', 'btn-out', 'export-rooms-btn')}`;
 
-  return heading('Facility Optimization', 'Room Allocations & Utilization', 'Clock-time occupancy across Set 1 & Set 2 academic lecture halls and laboratories', button('Export Room Report (CSV)', 'btn-out', 'export-rooms-btn')) +
-    renderRoomSelectorCard(selectedRoom, allRoomNames, statPillsHtml) +
-    kpis +
+  return heading('Facility Optimization', 'Room Allocations & Utilization', 'Clock-time occupancy across Set 1 & Set 2 academic lecture halls and laboratories', topActionsHtml, false) +
     occupancyMapHtml +
     (isAll ? `<div class="panel">
       <div class="panel-head">
@@ -7617,7 +7620,7 @@ function roomsView() {
       <div class="panel-head">
         <div>
           <h2>Weekly Clock-Time Allocation Schedule — <re-icon icon="pin"></re-icon> ${esc(targetRoom.name)}</h2>
-          <p>Unified Set 1 + Set 2 timeline for ${esc(targetRoom.name)} (${esc(targetRoom.type)}, ${esc(targetRoom.building)}). Click any green cell in Development to assign a hall.</p>
+          <p>Read-only Set 1 + Set 2 timeline for ${esc(targetRoom.name)} (${esc(targetRoom.type)}, ${esc(targetRoom.building)}) — auto-populated from scheduled slots.</p>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
           <span class="pill pri"><b>${targetRoomEntries.length}</b> Scheduled Class(es)</span>
@@ -7757,10 +7760,6 @@ function otherView() {
       </div>`;
   }
 
-  if (state.view === 'free') {
-    return roomFreeSlotsView();
-  }
-
   if (state.view === 'approvals') {
     return approvalsView();
   }
@@ -7822,210 +7821,6 @@ function otherView() {
 function facultyScheduleView() {
   state.workloadTab = 'schedule';
   return dashboardView();
-}
-
-function renderAllFacultySlotsStream(teachers, allSource, contextTitle = 'Weekly Timetable Slots by Faculty Member') {
-  const safeId = name => 'fac-slot-card-' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  const annotatedAll = getAnnotatedTeacherViewEntries(allSource);
-
-  const facultyData = teachers.map(teacherName => {
-    const s = getTeacherSummaryData(teacherName, annotatedAll);
-    return {
-      name: teacherName,
-      entries: s.entries,
-      workload: s.workload,
-      prepLoad: s.prepLoad,
-      totalLoad: s.totalLoad,
-      theory: s.theoryHours,
-      lab: s.labHours,
-      hasPolicy: s.hasPolicy,
-      allowedMax: s.allowedMax,
-      overLimit: s.overLimit,
-      belowMin: s.belowMin,
-      sections: Array.from(s.sections),
-      rooms: Array.from(s.rooms),
-      subjects: Array.from(s.subjects)
-    };
-  });
-
-  facultyData.sort((a, b) => b.totalLoad - a.totalLoad || a.name.localeCompare(b.name));
-  const totalSlotsCount = facultyData.reduce((acc, f) => acc + f.entries.length, 0);
-
-  return `
-    <div class="tt-faculty-stream-wrap">
-      <div class="panel-head" style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-        <div>
-          <h2 style="font-size:17px;font-weight:800;color:var(--td);display:flex;align-items:center;gap:8px;margin:0;">
-            <span><re-icon icon="calendar"></re-icon> ${esc(contextTitle)}</span>
-            <span class="pill pri" style="font-size:11px;padding:2px 7px;">${facultyData.length} Instructors</span>
-          </h2>
-          <p style="font-size:12px;color:var(--tmu);margin:3px 0 0 0;">
-            Sequential, scrollable view displaying all scheduled timetable slots and classroom allocations for each instructor one by one.
-          </p>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;font-weight:600;font-size:11.5px;">
-            ${totalSlotsCount} Scheduled Slot Periods
-          </span>
-        </div>
-      </div>
-
-      ${facultyData.length > 1 ? `
-        <!-- Sticky Quick Jump Bar -->
-        <div class="tt-faculty-quick-jump-bar">
-          <span style="font-size:11.5px;font-weight:700;color:var(--td);white-space:nowrap;">Jump to Instructor:</span>
-          ${facultyData.map(f => `
-            <button type="button" class="pill" onclick="document.getElementById('${safeId(f.name)}')?.scrollIntoView({ behavior:'smooth', block:'start' });" style="cursor:pointer;border:1px solid var(--br,rgba(27,94,32,0.18));background:#fff;font-size:11px;font-weight:600;white-space:nowrap;transition:all 0.15s ease;" onmouseover="this.style.background='var(--gP,#f4f7f4)';" onmouseout="this.style.background='#fff';">
-              <re-icon icon="user"></re-icon> ${esc(f.name)} <b style="color:var(--td);margin-left:3px">${f.totalLoad}/${esc((f.hasPolicy && f.allowedMax !== null) ? String(f.allowedMax) : '—')}</b>
-            </button>
-          `).join('')}
-        </div>
-      ` : ''}
-
-      <!-- Scrollable Stream of Individual Instructor Timetable Grids -->
-      <div class="tt-faculty-stream-scrollable" id="tt-faculty-stream-scroll-container">
-        ${facultyData.map(f => {
-          const capTxt = (f.hasPolicy && f.allowedMax !== null) ? String(f.allowedMax) : '—';
-          const pillCls = f.overLimit ? 'red' : (!f.hasPolicy ? '' : (!f.belowMin ? 'green' : ''));
-          return `
-            <div class="tt-faculty-stream-card" id="${safeId(f.name)}">
-              <div class="panel-head" style="padding:12px 18px;background:var(--gP,#f4f7f4);border-bottom:1px solid var(--br,rgba(27,94,32,0.12));display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                  <div style="font-size:15px;font-weight:800;color:var(--td);display:flex;align-items:center;gap:6px;">
-                    <span><re-icon icon="user"></re-icon> ${esc(f.name)}</span>
-                  </div>
-                  <span class="pill ${pillCls}" style="${f.hasPolicy && !f.overLimit && !f.belowMin ? 'background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;' : ''}font-weight:700;font-size:12px;">
-                    ${f.totalLoad} / ${esc(capTxt)} (${f.workload}h + ${f.prepLoad}p)
-                  </span>
-                  <span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;font-size:11px;">
-                    <b>${f.theory}h</b> Theory
-                  </span>
-                  <span class="pill warn" style="font-size:11px;">
-                    <b>${f.lab}h</b> Lab
-                  </span>
-                  <span class="pill pri" style="font-size:11px;">
-                    ${f.sections.length} Section(s): ${esc(f.sections.join(', ') || '—')}
-                  </span>
-                  ${f.subjects.length ? `
-                    <span style="font-size:11.5px;color:var(--tmu);">
-                      <re-icon icon="book-open"></re-icon> ${esc(f.subjects.slice(0, 3).join(', '))}${f.subjects.length > 3 ? '…' : ''}
-                    </span>
-                  ` : ''}
-                </div>
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <button type="button" class="btn-out" onclick="event.stopPropagation(); selectFaculty('${esc(f.name)}');" style="padding:4px 12px;font-size:11.5px">
-                    Inspect Single Load <re-icon icon="arrow-right"></re-icon>
-                  </button>
-                </div>
-              </div>
-              <div class="panel-body" style="padding:14px 16px;">
-                ${f.entries.length 
-                  ? renderTeacherWeeklyGrid(f.entries) 
-                  : `<div style="text-align:center;padding:24px;color:var(--tmu);font-size:12.5px;">No active timetable slots found for ${esc(f.name)}</div>`}
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    </div>
-  `;
-}
-
-function renderAllFacultyOverview(teachers, allSource) {
-  const annotatedAll = getAnnotatedTeacherViewEntries(allSource);
-  const ctxForWl = typeof buildClientRuleContext === 'function' ? buildClientRuleContext(annotatedAll) : null;
-  const stats = teachers.map(teacherName => {
-    const s = getTeacherSummaryData(teacherName, annotatedAll, ctxForWl);
-    const lim = getTeacherPolicyLimits(teacherName, ctxForWl);
-    return {
-      name: teacherName,
-      entriesCount: s.entries.length,
-      workload: s.workload,
-      prepLoad: s.prepLoad,
-      totalLoad: s.totalLoad,
-      hasPolicy: s.hasPolicy,
-      allowedMax: lim.allowedMax !== undefined ? lim.allowedMax : s.allowedMax,
-      overLimit: s.overLimit,
-      theory: s.theoryHours,
-      lab: s.labHours,
-      sections: Array.from(s.sections),
-      rooms: Array.from(s.rooms),
-      subjects: Array.from(s.subjects)
-    };
-  });
-
-  stats.sort((a, b) => b.totalLoad - a.totalLoad || a.name.localeCompare(b.name));
-
-  return `<div class="panel">
-    <div class="panel-head">
-      <div>
-        <h2>Institutional Teaching Directory — <re-icon icon="users"></re-icon> All Faculty</h2>
-        <p>Complete institutional master directory of teaching faculty schedules, prep load, and total load (${state.env === 'development' ? 'Draft + Other Production' : 'Live Production'}).</p>
-      </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span class="pill pri">${teachers.length} Active Instructors</span>
-        <span class="pill" style="background:#e8f5e9;color:#1b5e20;">${annotatedAll.length} Teaching Slots</span>
-      </div>
-    </div>
-    <div class="panel-body" style="padding:0;overflow-x:auto;">
-      <table class="tt-faculty-table">
-        <thead>
-          <tr>
-            <th>Faculty Member</th>
-            <th>Workload + Prep = Total</th>
-            <th>Theory / Lab Split</th>
-            <th>Assigned Classes</th>
-            <th>Allocated Rooms</th>
-            <th style="text-align:right;">Weekly Grid</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${stats.map(s => {
-            const capTxt = (s.hasPolicy && s.allowedMax !== null) ? String(s.allowedMax) : '—';
-            const totalColor = s.overLimit ? '#dc2626' : (s.totalLoad > 0 ? 'var(--gD,#1b5e20)' : 'var(--tmu,#5a7a5a)');
-            return `<tr>
-              <td>
-                <div style="font-weight:700;font-size:13.5px;color:var(--td,#1a2e1a);display:flex;align-items:center;gap:6px;">
-                  <span><re-icon icon="user"></re-icon> ${esc(s.name)}</span>
-                </div>
-                <div style="font-size:11.5px;color:var(--tmu,#5a7a5a);margin-top:2px;">
-                  ${s.subjects.length ? `${s.subjects.length} Subject(s): ${esc(s.subjects.slice(0, 3).join(', '))}${s.subjects.length > 3 ? '…' : ''}` : 'No subjects assigned yet'}
-                </div>
-              </td>
-              <td>
-                <span style="font-weight:800;font-size:14px;color:${totalColor};">
-                  ${s.totalLoad} <span style="font-size:11.5px;font-weight:500;color:var(--tmu)">/ ${esc(capTxt)}</span>
-                </span>
-                <div style="font-size:10.5px;color:var(--tmu);margin-top:2px;">${s.workload}h work + ${s.prepLoad} prep</div>
-              </td>
-              <td>
-                <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                  <span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;font-size:11px;padding:2px 7px;">${s.theory}h Theory</span>
-                  <span class="pill warn" style="font-size:11px;padding:2px 7px;">${s.lab}h Lab</span>
-                </div>
-              </td>
-              <td>
-                <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                  ${s.sections.length ? s.sections.map(sec => `<span class="pill pri" style="font-size:10.5px;padding:1px 6px;">${esc(sec)}</span>`).join('') : '<span style="color:var(--tmu);font-size:11.5px;">—</span>'}
-                </div>
-              </td>
-              <td>
-                <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                  ${s.rooms.length ? s.rooms.map(rm => `<span style="font-size:11px;color:var(--tmu);background:var(--gP,#f4f7f4);padding:2px 6px;border-radius:4px;border:1px solid var(--br,rgba(27,94,32,0.12));"><re-icon icon="pin"></re-icon> ${esc(rm)}</span>`).join('') : '<span style="color:var(--tmu);font-size:11.5px;">—</span>'}
-                </div>
-              </td>
-              <td style="text-align:right;">
-                <button type="button" class="tt-faculty-link-btn" onclick="selectFacultyMember('${esc(s.name)}')">
-                  <re-icon icon="calendar"></re-icon> View Schedule <re-icon icon="arrow-right"></re-icon>
-                </button>
-              </td>
-            </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
-    </div>
-  </div>` +
-  renderAllFacultySlotsStream(teachers, annotatedAll, 'Weekly Teaching Schedules by Faculty Member');
 }
 
 function renderSingleFacultyPanel(selectedTeacher, teacherEntries) {
@@ -8185,6 +7980,7 @@ function renderTeacherWeeklyGrid(entries) {
     return TeacherTimetable.renderHtml({
       timingSets: sets,
       slots: entries,
+      classes: (_masterData && _masterData.classes) || [],
       timeFormat: '12h',
       theme: 'light'
     });
@@ -8241,9 +8037,23 @@ function renderTeacherWeeklyGrid(entries) {
       if (entry) {
         const span = Math.max(1, Math.min(Number(entry.duration || 1), PERIODS.length - index));
         const isLab = entry.type === 'Lab' || (entry.subject || '').toLowerCase().includes('lab');
+        const endP = PERIODS[Math.min(PERIODS.length - 1, index + span - 1)] || period;
+        const fbClock = (period && period[1] && endP && endP[2]) ? `${format12h(period[1])} – ${format12h(endP[2])}` : '';
+        const fbHoverId = (typeof TTSlotHover !== 'undefined' && TTSlotHover && typeof TTSlotHover.register === 'function')
+          ? TTSlotHover.register({
+              ...entry,
+              className: entry.className || entry.section || '',
+              day,
+              period: period[0],
+              span,
+              clockRange: fbClock,
+              masters: _masterData
+            })
+          : '';
+        const fbHoverAttr = fbHoverId ? ` data-slot-hover="${esc(fbHoverId)}"` : '';
 
         html += `<td colspan="${span}">
-          <div class="faculty-slot-card" style="${isLab ? 'border-left:3px solid #d97706;' : 'border-left:3px solid var(--gM,#388e3c);'}">
+          <div class="faculty-slot-card"${fbHoverAttr} style="${isLab ? 'border-left:3px solid #d97706;' : 'border-left:3px solid var(--gM,#388e3c);'}">
             <div class="faculty-slot-sub"><b>${esc((() => {
               const s = entry.subject || entry.subjectName || 'Subject';
               if (/^[0-9a-fA-F]{24}$/.test(s)) {
@@ -8253,7 +8063,7 @@ function renderTeacherWeeklyGrid(entries) {
               return s;
             })())}</b></div>
             <div class="faculty-slot-meta">
-              <span style="font-size:11px;font-weight:600;color:var(--td);display:inline-flex;align-items:center;gap:3px;"><re-icon icon="chalkboard"></re-icon> ${esc(entry.section)}</span>
+              <span class="faculty-slot-cls" style="font-size:11px;font-weight:700;color:var(--gD,#1b5e20);background:var(--gLt,#e8f5e9);padding:1px 6px;border-radius:4px;display:inline-flex;align-items:center;gap:3px;"><re-icon icon="chalkboard"></re-icon> ${esc(entry.className || entry.section || '')}</span>
               <span style="font-size:11px;color:var(--tmu);"><re-icon icon="pin"></re-icon> ${esc(entry.room)}</span>
               ${span > 1 ? `<span class="pill warn" style="font-size:9.5px;padding:1px 4px;">${span}p</span>` : ''}
             </div>
@@ -8275,264 +8085,28 @@ function renderTeacherWeeklyGrid(entries) {
   return html;
 }
 
-// ── ROOM-WISE FREE SLOTS FINDER (Clock-Time Set 1 / Set 2 + ENV-8, FEAT-15) ──
-function roomFreeSlotsView() {
-  const allSource = getAllClassesEntries();
-  const masterRooms = (_masterData?.rooms || []).map(r => r.hallNo || r.name).filter(Boolean);
-  const sourceRooms = (allSource || []).map(e => e.room).filter(Boolean);
-  const staticRooms = (typeof ROOMS !== 'undefined' && Array.isArray(ROOMS)) ? ROOMS : [];
-  const rawRooms = [...masterRooms, ...sourceRooms, ...staticRooms];
-  const rooms = [...new Set(rawRooms)].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-
-  const selectedRoom = state.selectedRoom || '__all__';
-  const isAll = !selectedRoom || selectedRoom === '__all__';
-  const currentRoomIsLab = !isAll && selectedRoom.toLowerCase().includes('lab');
-  const labCount = rooms.filter(r => r.toLowerCase().includes('lab')).length;
-  const hallCount = rooms.length - labCount;
-
-  // Determine active Timing Set for checking period-level free slots (defaults to active class's set)
-  const activeClsDoc = state.filterSection
-    ? (_masterData.classes || []).find(c => c.name === state.filterSection || String(c._id || c.id) === String(state.filterSection))
-    : null;
-  const defaultSetCode = activeClsDoc ? timingSetForClassDoc(activeClsDoc) : 'SET_1';
-  const targetSetCode = (state.freeSlotsTimingSet === 'SET_1' || state.freeSlotsTimingSet === 'SET_2')
-    ? state.freeSlotsTimingSet
-    : defaultSetCode;
-
-  const hasTTViews = Boolean(window.TTViews && typeof window.TTViews.evaluateRoomPeriodMatrix === 'function');
-  const activeDays = getActiveDays();
-  const totalTeachingPeriods = activeDays.length * (PERIODS.filter(p => !BREAK_PERIODS.has(p[0])).length || 9);
-
-  // Compute clock-time stats across all rooms (across BOTH Set 1 and Set 2)
-  const roomStats = rooms.map(r => {
-    let occupiedCount = 0;
-    let freeForSetCount = 0;
-    if (hasTTViews) {
-      const clockStats = window.TTViews.computeRoomClockStats(allSource, r, _masterData.classes);
-      const setMatrix = window.TTViews.evaluateRoomPeriodMatrix(allSource, r, targetSetCode, _masterData.classes);
-      occupiedCount = clockStats.equivalentPeriods;
-      freeForSetCount = setMatrix.freeSlots.length;
-    } else {
-      activeDays.forEach(day => {
-        PERIODS.forEach(p => {
-          if (BREAK_PERIODS.has(p[0])) return;
-          if (allSource.some(e => e.room === r && e.day === day && slotCoversPeriod(e, p[0]))) {
-            occupiedCount++;
-          }
-        });
-      });
-      freeForSetCount = Math.max(0, totalTeachingPeriods - occupiedCount);
-    }
-    const freePeriods = Math.max(0, Math.round((totalTeachingPeriods - occupiedCount) * 10) / 10);
-    const isLab = r.toLowerCase().includes('lab');
-    return { room: r, occupied: occupiedCount, free: freePeriods, freeForSet: freeForSetCount, total: totalTeachingPeriods, isLab };
-  });
-
-  // Compute for Single Room view across clock time against BOTH timing sets
-  let freeSlots = [];
-  let occupiedSlots = [];
-  let singleOccupiedCount = 0;
-  if (!isAll) {
-    if (hasTTViews) {
-      const mat = window.TTViews.evaluateRoomPeriodMatrix(allSource, selectedRoom, targetSetCode, _masterData.classes);
-      freeSlots = mat.freeSlots || [];
-      occupiedSlots = mat.occupiedSlots || [];
-      singleOccupiedCount = occupiedSlots.length;
-    } else {
-      activeDays.forEach(day => {
-        PERIODS.forEach(p => {
-          if (BREAK_PERIODS.has(p[0])) return;
-          const occupied = allSource.some(e => e.room === selectedRoom && e.day === day && slotCoversPeriod(e, p[0]));
-          if (!occupied) {
-            freeSlots.push({ day, period: p[0], time12: `${format12h(p[1])} – ${format12h(p[2])}` });
-          } else {
-            singleOccupiedCount++;
-          }
-        });
-      });
-    }
-  }
-
-  const statPillsHtml = isAll ? `
-    <span class="pill pri"><b>${rooms.length}</b> Facilities Monitored</span>
-    <span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;"><b>${labCount}</b> Labs</span>
-    <span class="pill" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;"><b>${hallCount}</b> Lecture Halls</span>
-  ` : `
-    <span class="pill ${currentRoomIsLab ? 'warn' : ''}">${currentRoomIsLab ? '<re-icon icon="flask"></re-icon> Laboratory' : '<re-icon icon="pin"></re-icon> Lecture Hall'}</span>
-    <span class="pill pri"><b>${freeSlots.length}</b> Free (${esc(targetSetCode.replace('_', ' '))})</span>
-    <span class="pill" style="background:#fef2f2;color:#991b1b;border-color:#fca5a5;"><b>${singleOccupiedCount}</b> Busy / Overlap</span>
-  `;
-
-  const selectorBarHtml = renderRoomSelectorCard(selectedRoom, rooms, statPillsHtml);
-
-  const setSwitcherHtml = `
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span style="font-size:12px;font-weight:700;color:var(--td);"><re-icon icon="clock"></re-icon> Check Windows For:</span>
-        <button type="button" class="tt-hall-day-tab tt-free-set-tab ${targetSetCode === 'SET_1' ? 'active' : ''}" data-set="SET_1">Set 1 (Years I &amp; IV)</button>
-        <button type="button" class="tt-hall-day-tab tt-free-set-tab ${targetSetCode === 'SET_2' ? 'active' : ''}" data-set="SET_2">Set 2 (Years II &amp; III)</button>
-      </div>
-      <button type="button" class="btn-out" onclick="switchTab('rooms');" style="padding:5px 12px;font-size:12px">
-        <re-icon icon="grid"></re-icon> Open Unified Hall Occupancy Map
-      </button>
-    </div>
-  `;
-
-  if (isAll) {
-    const roomsListForMap = roomStats.map(s => {
-      const m = (_masterData.rooms || []).find(mr => (mr.hallNo || mr.name || '').toLowerCase() === s.room.toLowerCase());
-      return {
-        name: s.room,
-        capacity: m?.capacity || '—',
-        type: m?.type || (s.isLab ? 'Lab' : 'Lecture Hall'),
-        building: m?.buildingName || 'Academic Block',
-        status: m?.status || 'Available'
-      };
-    });
-
-    return heading('Facility & Hall Optimization', 'Free Slots Finder (Clock-Time · Set 1 & Set 2)', 'Clock-time unallocated periods across classrooms & labs — cross-set overlaps counted busy', '') +
-      selectorBarHtml +
-      setSwitcherHtml +
-      renderHallOccupancyMapSection(allSource, roomsListForMap) +
-      `<div class="panel">
-        <div class="panel-head">
-          <div>
-            <h2>Campus Facility Free Capacity Matrix</h2>
-            <p>Unallocated clock-time capacity across all registered rooms &amp; labs (${esc(targetSetCode.replace('_', ' '))} periods with zero overlap across sets).</p>
-          </div>
-          <span class="pill pri">${rooms.length} Facilities Monitored</span>
-        </div>
-        <table class="table">
-          <thead>
-            <tr>
-              <th>Room / Laboratory</th>
-              <th>Facility Type</th>
-              <th>Occupied Equiv. / Wk</th>
-              <th>Free (${esc(targetSetCode.replace('_', ' '))})</th>
-              <th>Availability Status</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${roomStats.map(s => `<tr>
-              <td><b><re-icon icon="pin"></re-icon> ${esc(s.room)}</b></td>
-              <td><span class="pill ${s.isLab ? 'warn' : ''}">${s.isLab ? 'Laboratory' : 'Lecture Hall'}</span></td>
-              <td><b style="font-size:14px">${s.occupied}</b> periods</td>
-              <td><span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;font-weight:700;font-size:13px">${s.freeForSet} free (${esc(targetSetCode.replace('_', ' '))})</span></td>
-              <td>
-                ${s.free > 20
-                  ? '<span class="pill" style="background:#e8f5e9;color:#1b5e20;"><span class="status-dot green"></span> High Availability (&gt;20h)</span>'
-                  : (s.free >= 8
-                    ? '<span class="pill" style="background:#fef3c7;color:#92400e;"><span class="status-dot amber"></span> Moderate Availability</span>'
-                    : '<span class="pill red"><span class="status-dot red"></span> Busy / High Occupancy</span>')}
-              </td>
-              <td>
-                <button type="button" class="btn-out view-room-slots-btn" data-room="${esc(s.room)}" onclick="event.stopPropagation(); selectRoom('${esc(s.room)}');" style="padding:4px 10px;font-size:11.5px">Inspect Free Slots <re-icon icon="arrow-right"></re-icon></button>
-              </td>
-            </tr>`).join('')}
-          </tbody>
-        </table>
-      </div>`;
-  }
-
-  // Specific room selected
-  const roMode = isReadOnlyMode();
-  return heading('Facility & Hall Optimization', 'Free Slots Finder (Clock-Time · Set 1 & Set 2)', 'Clock-time unallocated periods across classrooms & labs — cross-set overlaps counted busy', '') +
-    selectorBarHtml +
-    setSwitcherHtml +
-    (freeSlots.length ? `<div class="panel" style="margin-bottom:18px;">
-      <div class="panel-head">
-        <div>
-          <h2>Available Unallocated Windows — <re-icon icon="pin"></re-icon> ${esc(selectedRoom)} (${esc(targetSetCode.replace('_', ' '))})</h2>
-          <p>Periods where ${esc(selectedRoom)} has zero overlapping minutes across both Set 1 and Set 2.</p>
-        </div>
-        <span class="pill" style="background:#e8f5e9;color:#1b5e20;"><re-icon icon="check"></re-icon> ${freeSlots.length} Available Slots</span>
-      </div>
-      <table class="table">
-        <thead>
-          <tr>
-            <th>Day</th>
-            <th>Period (${esc(targetSetCode.replace('_', ' '))})</th>
-            <th>Time Window (12h)</th>
-            <th>Status</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${freeSlots.map(x => `<tr>
-            <td><b>${esc(x.day)}</b></td>
-            <td><span class="pill">${esc(x.period)}</span></td>
-            <td style="font-family:'DM Mono',monospace">${esc(x.time12)}</td>
-            <td><span class="pill" style="background:#e8f5e9;color:#1b5e20;">Free (Zero Overlap)</span></td>
-            <td>
-              ${!roMode
-                ? `<button type="button" class="btn-out schedule-in-room-btn" data-day="${esc(x.day)}" data-period="${esc(x.period)}" data-room="${esc(selectedRoom)}" style="padding:4px 10px;font-size:11.5px">+ Schedule Here</button>`
-                : '<span class="pill">Read-only in Production</span>'}
-            </td>
-          </tr>`).join('')}
-        </tbody>
-      </table>
-    </div>` : emptyState(`No free slots in ${esc(selectedRoom)} for ${esc(targetSetCode.replace('_', ' '))}`, 'Every period in this set overlaps a scheduled session across Set 1 or Set 2.')) +
-    (occupiedSlots.length ? `<div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2>Occupied &amp; Cross-Set Overlap Windows — <re-icon icon="pin"></re-icon> ${esc(selectedRoom)}</h2>
-          <p>Shows exact overlapping minutes when Set 1 vs Set 2 periods overlap (TIM-2).</p>
-        </div>
-        <span class="pill red">${occupiedSlots.length} Busy Window(s)</span>
-      </div>
-      <table class="table">
-        <thead>
-          <tr>
-            <th>Day</th>
-            <th>Period (${esc(targetSetCode.replace('_', ' '))})</th>
-            <th>Occupied By</th>
-            <th>Overlap Window</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${occupiedSlots.map(o => {
-            const ovRanges = (o.overlappingRanges || []).map(r => `${r.startTime}–${r.endTime} (${r.minutes}m)`).join(', ');
-            const freeTail = (o.freeSubRanges || []).map(r => `${r.startTime}–${r.endTime} free`).join(', ');
-            return `<tr>
-              <td><b>${esc(o.day)}</b></td>
-              <td><span class="pill">${esc(o.period)}</span> <span style="font-size:11px;color:var(--tmu);font-family:'DM Mono',monospace">${esc(o.time12)}</span></td>
-              <td>
-                <b>${esc(o.section || 'Class')}</b> · ${esc(o.subject || '')}
-                ${o.conflictTimingSetCode ? `<span class="pill ${o.isCrossSetOverlap ? 'warn' : ''}" style="font-size:10px;padding:1px 5px;margin-left:4px;">${esc(o.conflictTimingSetCode.replace('_', ' '))} ${esc(o.conflictPeriodCode || '')}</span>` : ''}
-              </td>
-              <td style="font-family:'DM Mono',monospace;font-size:11.5px;color:#991b1b;">
-                Busy ${esc(ovRanges || `${o.overlapMinutes}m`)}${freeTail ? `<div style="color:#15803d;font-size:10.5px;">Partial remainder: ${esc(freeTail)}</div>` : ''}
-              </td>
-            </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
-    </div>` : '');
-}
-
 // ── ROOM DROPDOWN HELPERS ──
 function getActiveRoomCard(triggerEl) {
   if (triggerEl) {
-    const card = triggerEl.closest('#tt-room-selector-card, .tt-class-selector-card');
+    const card = triggerEl.closest('#tt-room-selector-card, .tt-class-selector-card, #tt-room-dropdown');
     if (card) return card;
   }
   const fullPage = document.getElementById('tt-full-page-container');
   if (fullPage && fullPage.style.display !== 'none') {
-    const card = fullPage.querySelector('#tt-room-selector-card');
+    const card = fullPage.querySelector('#tt-room-selector-card') || fullPage.querySelector('#tt-room-dropdown');
     if (card) return card;
   }
   const activePane = document.querySelector('.tt-tab-pane:not([hidden])');
   if (activePane) {
-    const card = activePane.querySelector('#tt-room-selector-card');
+    const card = activePane.querySelector('#tt-room-selector-card') || activePane.querySelector('#tt-room-dropdown');
     if (card) return card;
   }
-  return document.getElementById('tt-room-selector-card');
+  return document.getElementById('tt-room-selector-card') || document.getElementById('tt-room-dropdown');
 }
 
 function openRoomDropdown(triggerEl) {
-  const card = getActiveRoomCard(triggerEl);
-  const dd = card ? card.querySelector('#tt-room-dropdown') : document.getElementById('tt-room-dropdown');
+  const host = getActiveRoomCard(triggerEl);
+  const dd = (host && host.id === 'tt-room-dropdown') ? host : (host ? host.querySelector('#tt-room-dropdown') : document.getElementById('tt-room-dropdown'));
   const menu = dd ? (dd.querySelector('.tt-dropdown-menu') || document.getElementById('tt-room-dropdown-menu')) : document.getElementById('tt-room-dropdown-menu');
   const trigger = dd ? (dd.querySelector('.tt-dropdown-trigger') || document.getElementById('tt-room-dropdown-trigger')) : document.getElementById('tt-room-dropdown-trigger');
   const searchInput = dd ? (dd.querySelector('.tt-dropdown-search-input') || document.getElementById('tt-room-search-input')) : document.getElementById('tt-room-search-input');
@@ -8542,7 +8116,7 @@ function openRoomDropdown(triggerEl) {
   if (typeof closeFacultyDropdown === 'function') closeFacultyDropdown();
 
   dd.classList.add('is-open');
-  if (card) card.classList.add('dropdown-active');
+  if (host && host !== dd) host.classList.add('dropdown-active');
   menu.style.display = 'block';
   if (trigger) trigger.setAttribute('aria-expanded', 'true');
 
@@ -8561,8 +8135,8 @@ function openRoomDropdown(triggerEl) {
 }
 
 function closeRoomDropdown(triggerEl) {
-  const card = getActiveRoomCard(triggerEl);
-  const dd = card ? card.querySelector('#tt-room-dropdown') : document.getElementById('tt-room-dropdown');
+  const host = getActiveRoomCard(triggerEl);
+  const dd = (host && host.id === 'tt-room-dropdown') ? host : (host ? host.querySelector('#tt-room-dropdown') : document.getElementById('tt-room-dropdown'));
   if (dd) {
     dd.classList.remove('is-open');
     const menu = dd.querySelector('.tt-dropdown-menu') || document.getElementById('tt-room-dropdown-menu');
@@ -8570,12 +8144,12 @@ function closeRoomDropdown(triggerEl) {
     const trigger = dd.querySelector('.tt-dropdown-trigger') || document.getElementById('tt-room-dropdown-trigger');
     if (trigger) trigger.setAttribute('aria-expanded', 'false');
   }
-  if (card) card.classList.remove('dropdown-active');
+  if (host && host !== dd) host.classList.remove('dropdown-active');
 }
 
 function toggleRoomDropdown(triggerEl) {
-  const card = getActiveRoomCard(triggerEl);
-  const dd = card ? card.querySelector('#tt-room-dropdown') : document.getElementById('tt-room-dropdown');
+  const host = getActiveRoomCard(triggerEl);
+  const dd = (host && host.id === 'tt-room-dropdown') ? host : (host ? host.querySelector('#tt-room-dropdown') : document.getElementById('tt-room-dropdown'));
   if (dd && dd.classList.contains('is-open')) {
     closeRoomDropdown(triggerEl);
   } else {
@@ -8585,8 +8159,8 @@ function toggleRoomDropdown(triggerEl) {
 
 function filterRoomDropdown(rawQuery, inputEl) {
   const q = String(rawQuery || '').trim().toLowerCase();
-  const card = inputEl ? inputEl.closest('#tt-room-selector-card, .tt-class-selector-card') : getActiveRoomCard();
-  const dd = card ? card.querySelector('#tt-room-dropdown') : document.getElementById('tt-room-dropdown');
+  const host = inputEl ? inputEl.closest('#tt-room-dropdown, #tt-room-selector-card, .tt-class-selector-card') : getActiveRoomCard();
+  const dd = (host && host.id === 'tt-room-dropdown') ? host : (host ? host.querySelector('#tt-room-dropdown') : document.getElementById('tt-room-dropdown'));
   if (!dd) return;
 
   const list = dd.querySelector('#tt-room-options-list');
@@ -9183,6 +8757,7 @@ async function loadSubjectsData() {
   } catch (err) {
     console.error('Failed to load subjects:', err);
     state.subjectsList = [];
+    if (typeof dbToast === 'function') dbToast('Unable to load the timetable right now. Check your connection and try again.', 'error');
   } finally {
     state.loadingSubjects = false;
     state.loading = false;
@@ -10351,7 +9926,7 @@ async function deleteTtSubject(id) {
       bindSubjectsView();
     }
   } catch (err) {
-    notify('Failed to delete subject: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t delete the subject. Please try again.', 'error');
   }
 }
 
@@ -10412,11 +9987,11 @@ async function loadDashboardCockpit(force = false) {
       // Prefetch opposite env in background
       prefetchCockpit(currentEnv === 'production' ? 'development' : 'production');
     } else {
-      notify(res?.error || 'Failed to load cockpit data', 'error');
+      if (typeof dbToast === 'function') dbToast('Loading the timetable didn’t work. Wait a few seconds and try again.', 'error');
     }
   } catch (err) {
     console.error('[loadDashboardCockpit error]:', err);
-    notify('Failed to load cockpit data: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Loading the timetable didn’t work. Wait a few seconds and try again.', 'error');
   } finally {
     state.loadingDashboard = false;
   }
@@ -10438,7 +10013,7 @@ function startCockpitPolling() {
             _cockpitCache.timestamp[currentEnv] = Date.now();
           }
           const fullPage = document.getElementById('tt-full-page-container');
-          if (fullPage && !document.getElementById('tt-slot-inspector-modal') && !document.getElementById('tt-reassign-room-modal')) {
+          if (fullPage && !state.floorScrubDragging && !document.getElementById('tt-slot-inspector-modal') && !document.getElementById('tt-reassign-room-modal')) {
             fullPage.innerHTML = timetableCockpitView();
             bindDashboardCockpit();
           }
@@ -10448,14 +10023,1207 @@ function startCockpitPolling() {
   }, 45000);
 }
 
+function dashParseMin(hhmm) {
+  if (!hhmm || typeof hhmm !== 'string') return null;
+  const m = hhmm.trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function dashFmtMin(totalMin) {
+  const m = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMin)));
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+function dashShortTime(hhmm) {
+  const m = dashParseMin(hhmm);
+  if (m === null) return '';
+  return dashFmtMin(m);
+}
+
+function dashShort12h(hhmm) {
+  const m = dashParseMin(hhmm);
+  if (m === null) return '';
+  let h = Math.floor(m / 60);
+  const min = String(m % 60).padStart(2, '0');
+  const ampm = h >= 12 ? 'pm' : 'am';
+  h = h % 12 || 12;
+  return `${h}:${min} ${ampm}`;
+}
+
+function dashFormatHeaderDate(isoDate) {
+  try {
+    const d = isoDate ? new Date(`${isoDate}T00:00:00`) : new Date();
+    if (isNaN(d.getTime())) return String(isoDate || '');
+    return d.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' });
+  } catch (_) {
+    return String(isoDate || '');
+  }
+}
+
+function dashInitials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'FA';
+  return parts.slice(0, 2).map(p => p[0].toUpperCase()).join('');
+}
+
+function dashRoomBlockLabel(room) {
+  const b = String(room?.buildingName || '').trim();
+  if (b) return b;
+  const h = String(room?.hallNo || '').trim();
+  const m = h.match(/^([A-Za-z]+)\s*[- ]/);
+  if (m) return `Block ${m[1].toUpperCase()}`;
+  return 'Main Block';
+}
+
+function dashRoomFloorNum(room) {
+  if (room && room.floor !== undefined && room.floor !== null && room.floor !== '') {
+    const n = Number(room.floor);
+    if (!Number.isNaN(n)) return Math.max(0, n);
+  }
+  const h = String(room?.hallNo || '').trim();
+  const m = h.match(/(\d{3})\b/);
+  if (m) return Math.floor(Number(m[1]) / 100);
+  return 0;
+}
+
+function dashFloorLabel(n) {
+  if (n <= 0) return 'Ground';
+  if (n === 1) return '1st';
+  if (n === 2) return '2nd';
+  if (n === 3) return '3rd';
+  return `${n}th`;
+}
+
+function dashNormalizedTimingSets() {
+  const rawSets = (Array.isArray(TIMING_SETS) && TIMING_SETS.length)
+    ? TIMING_SETS
+    : [{
+        code: 'SET_1',
+        name: 'Timing Set 1',
+        periods: (PERIODS || []).map((p, idx) => ({
+          periodNumber: idx + 1,
+          start: p[1],
+          end: p[2],
+          label: p[3] || `Period ${idx + 1}`,
+          isBreak: false
+        }))
+      }];
+  return rawSets.map((s, idx) => {
+    const code = String(s.code || `SET_${idx + 1}`);
+    const periods = (Array.isArray(s.periods) ? s.periods : [])
+      .map((p, pIdx) => {
+        const num = p.periodNumber !== undefined ? Number(p.periodNumber) : (p.number !== undefined ? Number(p.number) : (pIdx + 1));
+        const startMin = dashParseMin(p.start);
+        const endMin = dashParseMin(p.end);
+        const isBreak = Boolean(p.isBreak === true || p.type === 'break' || p.type === 'lunch' || p.type === 'tea' || p.type === 'Interval' || num === 0);
+        return {
+          number: num,
+          code: isBreak ? `BRK_${p.start || pIdx}` : `P${num}`,
+          label: p.label || (isBreak ? (p.breakType && p.breakType !== 'None' ? p.breakType : 'Break') : `Period ${num}`),
+          start: p.start || '',
+          end: p.end || '',
+          startMin: startMin ?? (8 * 60 + 30 + pIdx * 50),
+          endMin: endMin ?? (9 * 60 + 20 + pIdx * 50),
+          isBreak
+        };
+      })
+      .filter(p => p.endMin > p.startMin)
+      .sort((a, b) => a.startMin - b.startMin);
+    const shortName = code === 'SET_1' ? 'Set 1' : (code === 'SET_2' ? 'Set 2' : (s.name || code));
+    const years = Array.isArray(s.applicableYears) && s.applicableYears.length
+      ? `YEARS ${s.applicableYears.join(' AND ')}`
+      : (s.name || shortName);
+    return {
+      code,
+      shortName,
+      name: s.name || shortName,
+      groupLabel: `${s.name || shortName}${years && !String(s.name || '').toLowerCase().includes('year') ? ` · ${years}` : ''}`.toUpperCase(),
+      periods,
+      teachingPeriods: periods.filter(p => !p.isBreak),
+      breaks: periods.filter(p => p.isBreak)
+    };
+  });
+}
+
+function dashTimingSetForClass(classObj, sets) {
+  if (typeof resolveTimingSetForClass === 'function' && classObj) {
+    const picked = resolveTimingSetForClass(classObj.className || classObj.classId, sets);
+    if (picked) return picked;
+  }
+  return sets[0] || null;
+}
+
+function buildDashboardCockpitModel(d) {
+  const nowStr = dashShortTime(d.currentTimeStr) || '10:00';
+  const nowMin = dashParseMin(nowStr) ?? (10 * 60);
+  const sets = dashNormalizedTimingSets();
+
+  // Compute global timeline clock window
+  let minStart = 8 * 60 + 30;
+  let maxEnd = 16 * 60 + 30;
+  sets.forEach(s => {
+    s.periods.forEach(p => {
+      if (p.startMin < minStart) minStart = p.startMin;
+      if (p.endMin > maxEnd) maxEnd = p.endMin;
+    });
+  });
+  const spanMin = Math.max(60, maxEnd - minStart);
+  const toPct = m => Math.max(0, Math.min(100, ((m - minStart) / spanMin) * 100));
+
+  const hours = [];
+  const firstHour = Math.ceil(minStart / 60);
+  const lastHour = Math.floor(maxEnd / 60);
+  for (let h = firstHour; h <= lastHour; h++) {
+    hours.push({
+      label: String(h).padStart(2, '0'),
+      min: h * 60,
+      pct: toPct(h * 60)
+    });
+  }
+
+  // Per-set current period & status pill
+  const setStatusList = sets.map(s => {
+    const cur = s.teachingPeriods.find(p => nowMin >= p.startMin && nowMin < p.endMin) || null;
+    const curBreak = !cur ? (s.breaks.find(b => nowMin >= b.startMin && nowMin < b.endMin) || null) : null;
+    const next = s.teachingPeriods.find(p => p.startMin > nowMin) || null;
+    const left = cur ? Math.max(0, cur.endMin - nowMin) : (curBreak ? Math.max(0, curBreak.endMin - nowMin) : 0);
+    return { set: s, cur, curBreak, next, left };
+  });
+
+  const livePillsParts = setStatusList
+    .filter(st => st.cur || st.curBreak)
+    .map(st => st.cur
+      ? `${st.set.shortName} · ${st.cur.code} · ${st.left} min left`
+      : `${st.set.shortName} · ${st.curBreak.label} · ${st.left} min left`);
+  const headerStatusOnly = livePillsParts.length
+    ? livePillsParts.join(' · ')
+    : (setStatusList[0]?.next ? `Next ${setStatusList[0].set.shortName} · ${setStatusList[0].next.code} at ${setStatusList[0].next.start}` : 'Outside class hours');
+  const headerPillText = `${nowStr}  ${headerStatusOnly}`;
+
+  // Group liveGrid classes by timing set and build real-clock blocks
+  const uncoveredKeySet = new Set(
+    (d.disruptions?.uncoveredSlots || []).map(us => `${String(us.classId)}_P${Number(us.periodNumber || us.period || 0)}`)
+  );
+  const classes = Array.isArray(d.liveGrid?.classes) ? d.liveGrid.classes : [];
+  const groupsBySet = new Map();
+  sets.forEach(s => groupsBySet.set(s.code, { set: s, rows: [] }));
+
+  let endedSessions = 0;
+  let markedEnded = 0;
+  let runningTotal = 0;
+  let runningUncovered = 0;
+
+  classes.forEach(cls => {
+    const setObj = dashTimingSetForClass(cls, sets) || sets[0];
+    if (!setObj) return;
+    if (!groupsBySet.has(setObj.code)) groupsBySet.set(setObj.code, { set: setObj, rows: [] });
+    const periodMap = new Map(setObj.teachingPeriods.map(p => [p.code, p]));
+    const blocks = [];
+    const seenRoot = new Set();
+
+    setObj.teachingPeriods.forEach(tp => {
+      const slot = cls.periods ? cls.periods[tp.code] : null;
+      if (!slot || slot.status === 'free' || !slot.subject || slot.subject === 'Free') return;
+
+      const rootNum = Number(slot.spanRootPeriod || slot.period || tp.number);
+      const rootKey = `P${rootNum}`;
+      const isActiveNow = nowMin >= tp.startMin && nowMin < tp.endMin;
+      const isEnded = nowMin >= tp.endMin;
+      const isUncovered = uncoveredKeySet.has(`${String(cls.classId)}_P${tp.number}`);
+
+      if (isEnded) {
+        endedSessions++;
+        if (slot.status === 'marked' || slot.isMarked) markedEnded++;
+      }
+      if (isActiveNow) {
+        runningTotal++;
+        if (isUncovered) runningUncovered++;
+      }
+
+      if (seenRoot.has(rootKey)) return;
+      seenRoot.add(rootKey);
+
+      const spanCount = Math.max(1, Number(slot.span || 1));
+      const rootPeriod = periodMap.get(rootKey) || tp;
+      const endNum = rootNum + spanCount - 1;
+      const endPeriod = periodMap.get(`P${endNum}`) || rootPeriod;
+      const blockStart = rootPeriod.startMin;
+      const blockEnd = Math.max(blockStart + 15, endPeriod.endMin);
+      const blockRunning = nowMin >= blockStart && nowMin < blockEnd;
+      const blockEnded = nowMin >= blockEnd;
+
+      let blkUncovered = false;
+      for (let k = rootNum; k <= endNum; k++) {
+        if (uncoveredKeySet.has(`${String(cls.classId)}_P${k}`)) { blkUncovered = true; break; }
+      }
+
+      let tone = 'upcoming';
+      if (blkUncovered) tone = 'uncovered';
+      else if (slot.status === 'marked' || slot.isMarked) tone = 'marked';
+      else if (slot.isSubstituted || slot.status === 'substituted') tone = blockRunning ? 'running-sub' : 'sub';
+      else if (blockRunning) tone = 'running';
+      else if (blockEnded || slot.status === 'unmarked') tone = 'unmarked';
+      else if (slot.status === 'cancelled') tone = 'unmarked';
+
+      blocks.push({
+        classId: cls.classId,
+        className: cls.className,
+        periodCode: rootKey,
+        subject: slot.subject,
+        shortSubject: formatSubjectDisplay(slot.subject) || slot.subject,
+        teacher: slot.teacher || '',
+        subTeacher: slot.substituteTeacher || '',
+        room: slot.room || '',
+        status: slot.status,
+        isLab: Boolean(slot.isLab || spanCount > 1),
+        isSubstituted: Boolean(slot.isSubstituted || slot.status === 'substituted'),
+        isCombined: Boolean(slot.isCombined),
+        combinedWith: Array.isArray(slot.combinedWith) ? slot.combinedWith.join(', ') : '',
+        time: `${rootPeriod.start} - ${endPeriod.end}`,
+        leftPct: toPct(blockStart),
+        widthPct: Math.max(2.2, toPct(blockEnd) - toPct(blockStart)),
+        tone
+      });
+    });
+
+    groupsBySet.get(setObj.code).rows.push({
+      classId: cls.classId,
+      className: cls.className,
+      deptCode: cls.deptCode || '',
+      blocks
+    });
+  });
+
+  const timelineGroups = Array.from(groupsBySet.values()).filter(g => g.rows.length > 0);
+
+  // Merge _masterData.rooms + d.roomsMap into a full room catalog
+  const masterRooms = Array.isArray(_masterData?.rooms) ? _masterData.rooms.filter(r => r && r.status !== 'Inactive') : [];
+  const roomById = new Map();
+  const roomByHall = new Map();
+
+  const registerRoom = (raw, extra = {}) => {
+    const hallNo = String(raw.hallNo || raw.name || '').trim();
+    if (!hallNo) return;
+    const id = String(raw.roomId || raw._id || '');
+    const existing = (id && roomById.get(id)) || roomByHall.get(hallNo.toLowerCase());
+    const merged = {
+      ...(existing || {}),
+      roomId: id || existing?.roomId || hallNo,
+      hallNo,
+      name: raw.name || existing?.name || hallNo,
+      capacity: Number(raw.capacity || existing?.capacity || 60),
+      buildingName: raw.buildingName || existing?.buildingName || '',
+      floor: (raw.floor !== undefined && raw.floor !== null && raw.floor !== '') ? raw.floor : existing?.floor,
+      type: raw.type || existing?.type || 'Theory',
+      category: raw.category || existing?.category || 'Room',
+      status: raw.status || existing?.status || 'Available',
+      boardStatus: extra.boardStatus || raw.boardStatus || existing?.boardStatus || 'offline',
+      statusReason: extra.statusReason || raw.statusReason || existing?.statusReason || '',
+      affectedSlots: extra.affectedSlots ?? existing?.affectedSlots ?? 0,
+      liveState: extra.liveState || existing?.liveState || 'free',
+      liveClass: extra.liveClass || existing?.liveClass || '',
+      liveSubject: extra.liveSubject || existing?.liveSubject || '',
+      liveTeacher: extra.liveTeacher || existing?.liveTeacher || ''
+    };
+    merged.block = dashRoomBlockLabel(merged);
+    merged.floorNum = dashRoomFloorNum(merged);
+    merged.floorLabel = dashFloorLabel(merged.floorNum);
+    if (id) roomById.set(id, merged);
+    roomByHall.set(hallNo.toLowerCase(), merged);
+  };
+
+  masterRooms.forEach(r => registerRoom(r));
+  (d.roomsMap?.freeNow || []).forEach(r => registerRoom(r, { liveState: 'free', boardStatus: r.boardStatus }));
+  (d.roomsMap?.occupiedNow || []).forEach(r => registerRoom(r, { liveState: 'occupied', liveClass: r.className, liveSubject: r.subject, liveTeacher: r.teacher, boardStatus: r.boardStatus }));
+  (d.roomsMap?.maintenance || []).forEach(r => registerRoom(r, { liveState: 'maintenance', status: 'Maintenance', statusReason: r.statusReason, affectedSlots: r.affectedSlots, boardStatus: r.boardStatus }));
+
+  const allRooms = Array.from(roomByHall.values()).sort((a, b) => a.hallNo.localeCompare(b.hallNo, 'en', { numeric: true }));
+  const roomsInUseCount = (d.roomsMap?.occupiedNow || []).length;
+  const roomsFreeCount = (d.roomsMap?.freeNow || []).length;
+  const roomsMaintCount = (d.roomsMap?.maintenance || []).length;
+  const roomsTotalCount = Math.max(allRooms.length, roomsInUseCount + roomsFreeCount + roomsMaintCount);
+
+  // Smart boards summary
+  const ignoredSet = state.ignoredBoardIds instanceof Set ? state.ignoredBoardIds : new Set();
+  const visibleBoardErrors = (d.smartBoardErrors || []).filter(b => !ignoredSet.has(String(b.boardId)));
+  const errRoomSet = new Set((d.smartBoardErrors || []).map(b => String(b.roomHallNo || '').toLowerCase()));
+  const boardDots = allRooms.map(r => {
+    const hasErr = errRoomSet.has(r.hallNo.toLowerCase()) || r.boardStatus === 'offline';
+    return { hallNo: r.hallNo, online: !hasErr };
+  });
+  const boardsOnline = boardDots.filter(b => b.online).length;
+  const boardsOffline = boardDots.length - boardsOnline;
+
+  // Needs you counts
+  const uncoveredSlots = Array.isArray(d.disruptions?.uncoveredSlots) ? d.disruptions.uncoveredSlots : [];
+  const unmarkedAlerts = canViewUnmarkedAlerts() && Array.isArray(d.unmarkedAlerts) ? d.unmarkedAlerts : [];
+  const maintRooms = Array.isArray(d.roomsMap?.maintenance) ? d.roomsMap.maintenance : [];
+  const totalNeedsCount = uncoveredSlots.length + unmarkedAlerts.length + maintRooms.length + visibleBoardErrors.length;
+
+  // Candidate chips for uncovered slots from absentCoverage
+  const quickCandidates = [];
+  const seenCand = new Set();
+  (Array.isArray(d.absentCoverage) ? d.absentCoverage : []).forEach(ac => {
+    (ac.slots || []).forEach(sl => {
+      if (sl.hasSubstitute) return;
+      (sl.candidates || []).forEach(c => {
+        const key = `${sl.classId}_${sl.periodNumber}_${c.teacherId}`;
+        if (seenCand.has(key) || quickCandidates.length >= 3) return;
+        seenCand.add(key);
+        quickCandidates.push({
+          ...c,
+          classId: sl.classId,
+          className: sl.className,
+          periodNumber: sl.periodNumber,
+          period: sl.period,
+          subject: sl.subject,
+          room: sl.room,
+          origId: ac.teacherId,
+          origName: ac.teacherName
+        });
+      });
+    });
+  });
+
+  // Hero & KPI calculations
+  const activeHeroStatus = setStatusList.find(st => st.cur) || setStatusList.find(st => st.curBreak) || null;
+  const heroTitle = activeHeroStatus?.cur
+    ? activeHeroStatus.cur.label
+    : (activeHeroStatus?.curBreak ? activeHeroStatus.curBreak.label : (setStatusList[0]?.next ? `Before ${setStatusList[0].next.label}` : 'Outside hours'));
+  const heroSub = setStatusList
+    .filter(st => st.cur || st.curBreak)
+    .map(st => `${st.set.shortName} ends at ${st.cur ? st.cur.end : st.curBreak.end}`)
+    .join(' · ') || (setStatusList[0]?.next ? `First class starts at ${setStatusList[0].next.start}` : 'No active periods right now');
+
+  const attPct = endedSessions > 0 ? Math.round((markedEnded / endedSessions) * 100) : 100;
+  const effectiveRunningTotal = runningTotal || classes.length;
+  const coveredClassesCount = Math.max(0, effectiveRunningTotal - runningUncovered);
+
+  // Coming up (next 2 hours)
+  const upcomingEvents = [];
+  sets.forEach(s => {
+    s.periods.forEach(p => {
+      if (p.startMin > nowMin && p.startMin <= nowMin + 120) {
+        const existing = upcomingEvents.find(ev => ev.startMin === p.startMin && ev.isBreak === p.isBreak && ev.number === p.number);
+        if (existing) {
+          existing.sets.push(s.shortName);
+        } else {
+          upcomingEvents.push({
+            startMin: p.startMin,
+            time: p.start,
+            isBreak: p.isBreak,
+            number: p.number,
+            label: p.label,
+            durationMin: p.endMin - p.startMin,
+            sets: [s.shortName],
+            warnings: []
+          });
+        }
+      }
+    });
+  });
+  upcomingEvents.sort((a, b) => a.startMin - b.startMin);
+  upcomingEvents.forEach(ev => {
+    if (ev.isBreak) return;
+    const pCode = `P${ev.number}`;
+    const uncovHere = uncoveredSlots.filter(us => Number(us.period) === ev.number || us.period === pCode).map(us => [us.className, 'has no teacher'].join(' '));
+    const maintHallNames = new Set(maintRooms.map(mr => String(mr.hallNo || '').toLowerCase()));
+    const maintHere = classes.filter(c => {
+      const slot = c.periods && c.periods[pCode];
+      return slot && slot.room && maintHallNames.has(String(slot.room).toLowerCase());
+    });
+    if (uncovHere.length) ev.warnings.push(...uncovHere.slice(0, 2));
+    if (maintHere.length) ev.warnings.push(`Maintenance room hosts ${maintHere.length} class${maintHere.length === 1 ? '' : 'es'}`);
+  });
+
+  const depts = _masterData?.departments || [];
+  const activeDeptObj = state.dashboardDeptFilter && state.dashboardDeptFilter !== 'all'
+    ? depts.find(dp => String(dp._id) === String(state.dashboardDeptFilter))
+    : null;
+
+  return {
+    d,
+    nowStr,
+    nowMin,
+    headerDate: dashFormatHeaderDate(state.dashboardDate || d.targetDate || todayIST()),
+    deptLabel: activeDeptObj ? activeDeptObj.name : 'All Departments',
+    headerPillText,
+    headerStatusOnly,
+    sets,
+    setStatusList,
+    minStart,
+    maxEnd,
+    toPct,
+    hours,
+    timelineGroups,
+    allRooms,
+    roomsInUseCount,
+    roomsFreeCount,
+    roomsMaintCount,
+    roomsTotalCount,
+    boardDots,
+    boardsOnline,
+    boardsOffline,
+    uncoveredSlots,
+    unmarkedAlerts,
+    maintRooms,
+    visibleBoardErrors,
+    totalNeedsCount,
+    quickCandidates,
+    endedSessions,
+    markedEnded,
+    attPct,
+    effectiveRunningTotal,
+    coveredClassesCount,
+    runningUncovered,
+    activeHeroStatus,
+    heroTitle,
+    heroSub,
+    upcomingEvents: upcomingEvents.slice(0, 5)
+  };
+}
+
+function renderDashboardHeader(vm) {
+  const depts = _masterData?.departments || [];
+  const activeTab = state.dashboardTab || 'desk';
+  const isLive = Boolean(vm.activeHeroStatus && (vm.activeHeroStatus.cur || vm.activeHeroStatus.curBreak));
+  return `
+    <div class="tt-dash-hd">
+      <div class="tt-dash-hd-left">
+        <h1 class="tt-dash-title">Dashboard</h1>
+        <p class="tt-dash-sub">
+          <span>${esc(vm.headerDate)} &middot;</span>
+          <select id="cockpit-dept-select" class="tt-dash-ghost-sel" aria-label="Filter by department">
+            <option value="all" ${state.dashboardDeptFilter === 'all' ? 'selected' : ''}>All Departments</option>
+            ${depts.map(dp => `<option value="${esc(dp._id)}" ${String(state.dashboardDeptFilter) === String(dp._id) ? 'selected' : ''}>${esc(dp.name)}</option>`).join('')}
+          </select>
+        </p>
+      </div>
+
+      <div class="tt-dash-hd-right">
+        <span class="tt-dash-live-pill ${isLive ? '' : 'is-idle'}">
+          <i class="tt-dash-live-dot" aria-hidden="true"></i>
+          <b class="tt-dash-mono">${esc(vm.nowStr)}</b>
+          <span>${esc(vm.headerStatusOnly)}</span>
+        </span>
+        <div class="tt-dash-seg" role="tablist" aria-label="Dashboard view mode">
+          <button type="button" class="tt-dash-seg-btn ${activeTab === 'desk' ? 'is-active' : ''}" data-dash-tab="desk" role="tab" aria-selected="${activeTab === 'desk'}">Desk</button>
+          <button type="button" class="tt-dash-seg-btn ${activeTab === 'brief' ? 'is-active' : ''}" data-dash-tab="brief" role="tab" aria-selected="${activeTab === 'brief'}">Brief</button>
+          <button type="button" class="tt-dash-seg-btn ${activeTab === 'floor' ? 'is-active' : ''}" data-dash-tab="floor" role="tab" aria-selected="${activeTab === 'floor'}">Floor</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderDashboardDesk(vm) {
+  const ro = isUserAdminOrPrincipalReadOnly();
+  const d = vm.d;
+  const firstUncov = vm.uncoveredSlots[0] || null;
+  const firstMaint = vm.maintRooms[0] || null;
+  const firstBoard = vm.visibleBoardErrors[0] || null;
+  const nowPct = vm.toPct(vm.nowMin);
+
+  const uncovDesc = vm.uncoveredSlots.length
+    ? vm.uncoveredSlots.slice(0, 2).map(us => `<b>${esc(us.className)} &middot; P${esc(us.period)}</b> ${esc(us.subject || '')}${us.teacher ? `, ${esc(us.teacher)} is on leave` : ''}.`).join(' ')
+      + (vm.uncoveredSlots.length > 2 ? ` ${vm.uncoveredSlots.length - 2} more.` : '')
+    : 'All scheduled classes have assigned faculty.';
+
+  const attDesc = vm.unmarkedAlerts.length
+    ? vm.unmarkedAlerts.slice(0, 2).map(ua => `<b>${esc(ua.className)} &middot; ${esc(ua.period)}</b> ${ua.endedMinutesAgo} min over.`).join(' ')
+      + (vm.unmarkedAlerts.length > 2 ? ` ${vm.unmarkedAlerts.length - 2} more.` : '')
+    : (canViewUnmarkedAlerts() ? 'All concluded periods have attendance submitted.' : 'Controller / HoD view for attendance nudges.');
+
+  const maintDesc = firstMaint
+    ? `<b>${esc(firstMaint.hallNo)}</b> has ${firstMaint.affectedSlots || 0} slot${firstMaint.affectedSlots === 1 ? '' : 's'} at risk today. ${esc(firstMaint.statusReason || 'Maintenance.')}`
+    : 'All campus classrooms and labs are operational.';
+
+  const boardDesc = firstBoard
+    ? `<b>${esc(firstBoard.roomHallNo || firstBoard.boardName)}</b> ${esc(firstBoard.message || 'stopped reporting.')}`
+    : 'All smart board kiosks are reporting healthy heartbeats.';
+
+  const roomsTotal = Math.max(1, vm.roomsTotalCount);
+  const inUsePct = Math.round((vm.roomsInUseCount / roomsTotal) * 100);
+  const freePct = Math.round((vm.roomsFreeCount / roomsTotal) * 100);
+  const maintPct = Math.max(0, 100 - inUsePct - freePct);
+
+  const quickRooms = [
+    ...vm.maintRooms.slice(0, 1).map(r => ({ hallNo: r.hallNo, kind: 'maint' })),
+    ...vm.allRooms.filter(r => r.liveState !== 'maintenance').slice(0, 4).map(r => ({ hallNo: r.hallNo, kind: r.liveState }))
+  ].slice(0, 4);
+  const extraRoomsCount = Math.max(0, vm.allRooms.length - quickRooms.length);
+
+  return `
+    <div>
+      <div class="tt-dash-eyebrow">NEEDS YOU &middot; ${vm.totalNeedsCount}</div>
+      <div class="tt-dash-needs-grid">
+        <article class="tt-dash-need-card ${vm.uncoveredSlots.length ? 'is-has-alert' : ''}">
+          <div class="tt-dash-need-hd">
+            <span class="tt-dash-need-ico ${vm.uncoveredSlots.length ? 'is-alert' : ''}"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg></span>
+            <h3>Uncovered periods</h3>
+            <span class="tt-dash-cnt ${vm.uncoveredSlots.length ? 'is-alert' : ''}">${vm.uncoveredSlots.length}</span>
+          </div>
+          <p class="tt-dash-need-body">${uncovDesc}</p>
+          <div class="tt-dash-need-ft">
+            ${!ro ? vm.quickCandidates.slice(0, 2).map(c => `
+              <button type="button" class="tt-dash-cand-chip btn-quick-assign-sub" data-class-id="${esc(c.classId)}" data-class-name="${esc(c.className)}" data-period-number="${c.periodNumber}" data-orig-id="${esc(c.origId)}" data-orig-name="${esc(c.origName)}" data-sub-id="${esc(c.teacherId)}" data-sub-name="${esc(c.teacherName)}" data-subject="${esc(c.subject)}" data-room="${esc(c.room)}">
+                + ${esc(c.teacherName)}
+              </button>`).join('') : ''}
+            ${!ro ? `<button type="button" class="tt-dash-btn-pri ${firstUncov ? 'btn-open-sub-finder' : 'btn-expand-panel'}" ${firstUncov ? `data-class-id="${esc(firstUncov.classId)}" data-period="P${esc(firstUncov.period)}" data-day="${esc(d.currentDay)}" data-teacher="${esc(firstUncov.teacher)}" data-subject="${esc(firstUncov.subject)}"` : 'data-panel="absentCoverage"'}>Find substitute</button>` : ''}
+          </div>
+        </article>
+
+        <article class="tt-dash-need-card ${vm.unmarkedAlerts.length ? 'is-has-alert' : ''}">
+          <div class="tt-dash-need-hd">
+            <span class="tt-dash-need-ico ${vm.unmarkedAlerts.length ? 'is-alert' : ''}"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9 2h6"/></svg></span>
+            <h3>Attendance overdue</h3>
+            <span class="tt-dash-cnt ${vm.unmarkedAlerts.length ? 'is-alert' : ''}">${vm.unmarkedAlerts.length}</span>
+          </div>
+          <p class="tt-dash-need-body">${attDesc}</p>
+          <div class="tt-dash-need-ft">
+            <button type="button" class="tt-dash-btn-pri" id="dash-nudge-all-btn" ${vm.unmarkedAlerts.length ? '' : 'disabled'}>Nudge all ${vm.unmarkedAlerts.length || ''}</button>
+            <button type="button" class="tt-dash-btn-out btn-expand-panel" data-panel="unmarkedAlerts" ${canViewUnmarkedAlerts() ? '' : 'disabled'}>Review</button>
+          </div>
+        </article>
+
+        <article class="tt-dash-need-card ${vm.maintRooms.length ? 'is-has-alert' : ''}">
+          <div class="tt-dash-need-hd">
+            <span class="tt-dash-need-ico ${vm.maintRooms.length ? 'is-alert' : ''}"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7a4 4 0 1 1 3 3l-9 9a2 2 0 0 1-3-3z"/></svg></span>
+            <h3>Hall in maintenance</h3>
+            <span class="tt-dash-cnt ${vm.maintRooms.length ? 'is-alert' : ''}">${vm.maintRooms.length}</span>
+          </div>
+          <p class="tt-dash-need-body">${maintDesc}</p>
+          <div class="tt-dash-need-ft">
+            ${!ro ? `<button type="button" class="tt-dash-btn-pri" id="dash-reassign-maint-btn" ${vm.maintRooms.length ? `data-hall-no="${esc(firstMaint?.hallNo || '')}"` : ''}>${vm.maintRooms.length ? 'Reassign rooms' : 'View halls'}</button>` : ''}
+          </div>
+        </article>
+
+        <article class="tt-dash-need-card ${vm.visibleBoardErrors.length ? 'is-has-alert' : ''}">
+          <div class="tt-dash-need-hd">
+            <span class="tt-dash-need-ico ${vm.visibleBoardErrors.length ? 'is-alert' : ''}"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
+            <h3>Smart board offline</h3>
+            <span class="tt-dash-cnt ${vm.visibleBoardErrors.length ? 'is-alert' : ''}">${vm.visibleBoardErrors.length}</span>
+          </div>
+          <p class="tt-dash-need-body">${boardDesc}</p>
+          <div class="tt-dash-need-ft">
+            <button type="button" class="tt-dash-btn-pri btn-expand-panel" data-panel="boardErrors">Open board log</button>
+            <button type="button" class="tt-dash-btn-out" id="dash-ignore-boards-btn" ${vm.visibleBoardErrors.length ? '' : 'disabled'}>Ignore</button>
+          </div>
+        </article>
+      </div>
+    </div>
+
+    <div class="tt-dash-desk-grid">
+      <section class="tt-dash-card tt-dash-live-card">
+        <div class="tt-dash-card-hd">
+          <div class="tt-dash-card-title-grp">
+            <span class="tt-dash-card-ico"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+            <div>
+              <h2>Live class status</h2>
+              <p>Every class on the real clock, so timing sets line up under one thread</p>
+            </div>
+          </div>
+          <button type="button" class="tt-dash-btn-out btn-open-live-grid-modal" data-panel="liveGrid">Open full grid</button>
+        </div>
+
+        <div class="tt-dash-clock-wrap">
+          <div class="tt-dash-clock-axis">
+            <div class="tt-dash-cls-col"></div>
+            <div class="tt-dash-track-col">
+              ${vm.hours.map(h => `<span class="tt-dash-hr tt-dash-mono" style="left:${h.pct}%;">${esc(h.label)}</span>`).join('')}
+              <span class="tt-dash-now-tag tt-dash-mono" style="left:${nowPct}%;">${esc(vm.nowStr)}</span>
+            </div>
+          </div>
+
+          <div class="tt-dash-clock-body">
+            <div class="tt-dash-needle-layer">
+              <div class="tt-dash-cls-col"></div>
+              <div class="tt-dash-track-col">
+                ${vm.hours.map(h => `<span class="tt-dash-gridline" style="left:${h.pct}%;"></span>`).join('')}
+                <span class="tt-dash-needle" style="left:${nowPct}%;"></span>
+              </div>
+            </div>
+
+            ${vm.timelineGroups.length ? vm.timelineGroups.map(grp => `
+              <div class="tt-dash-tset-hd">${esc(grp.set.groupLabel)}</div>
+              ${grp.rows.map(row => `
+                <div class="tt-dash-clock-row">
+                  <button type="button" class="tt-dash-cls-name btn-open-class-matrix" data-class-id="${esc(row.classId)}" data-class-name="${esc(row.className)}" title="Open in Timetable Matrix">${esc(row.className)}</button>
+                  <div class="tt-dash-track">
+                    ${(grp.set.breaks || []).map(br => `<div class="tt-dash-brk" style="left:${vm.toPct(br.startMin)}%;width:${Math.max(0.8, vm.toPct(br.endMin) - vm.toPct(br.startMin))}%;" title="${esc(br.label || 'Break')}"></div>`).join('')}
+                    ${row.blocks.map(b => `
+                      <button type="button" class="tt-dash-blk is-${esc(b.tone)} btn-slot-inspect"
+                        style="left:${b.leftPct}%;width:calc(${b.widthPct}% - 2px);"
+                        data-class-id="${esc(b.classId)}"
+                        data-class-name="${esc(b.className)}"
+                        data-period="${esc(b.periodCode)}"
+                        data-subject="${esc(b.subject)}"
+                        data-teacher="${esc(b.teacher)}"
+                        data-sub-teacher="${esc(b.subTeacher)}"
+                        data-room="${esc(b.room)}"
+                        data-status="${esc(b.status)}"
+                        data-time="${esc(b.time)}"
+                        data-is-combined="${b.isCombined ? 'true' : 'false'}"
+                        data-combined-with="${esc(b.combinedWith)}"
+                        title="${esc(b.className)} · ${esc(b.shortSubject)} (${esc(b.time)})">
+                        <span class="tt-dash-blk-lbl">${esc(b.shortSubject)}</span>
+                        ${b.isLab ? '<span class="tt-dash-blk-tag">LAB</span>' : ''}
+                        ${b.isSubstituted ? '<span class="tt-dash-blk-tag is-sub">SUB</span>' : ''}
+                      </button>`).join('')}
+                  </div>
+                </div>`).join('')}
+            `).join('') : '<div class="tt-dash-empty">No class timetables found for the selected department.</div>'}
+          </div>
+        </div>
+
+        <div class="tt-dash-legend">
+          <span><i class="tt-lg is-marked"></i>Marked</span>
+          <span><i class="tt-lg is-running"></i>Running</span>
+          <span><i class="tt-lg is-unmarked"></i>Unmarked, overdue</span>
+          <span><i class="tt-lg is-uncovered"></i>No teacher</span>
+          <span><i class="tt-lg is-upcoming"></i>Upcoming</span>
+          <span><i class="tt-lg-sub">SUB</i>Substituted</span>
+        </div>
+      </section>
+
+      <aside class="tt-dash-rail">
+        <div class="tt-dash-card tt-dash-rail-card">
+          <div class="tt-dash-rail-hd">
+            <span class="tt-dash-rail-ico"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 21v-6h6v6"/></svg></span>
+            <b class="tt-dash-rail-title">Rooms now</b>
+            <span class="tt-dash-rail-meta">${vm.roomsTotalCount} halls</span>
+          </div>
+          <div class="tt-dash-meter">
+            <span class="is-use" style="flex:${Math.max(0, vm.roomsInUseCount)};"></span>
+            <span class="is-free" style="flex:${Math.max(0, vm.roomsFreeCount)};"></span>
+            <span class="is-maint" style="flex:${Math.max(0, vm.roomsMaintCount)};"></span>
+          </div>
+          <div class="tt-dash-meter-lbls">
+            <span><b>${vm.roomsInUseCount}</b> in use</span>
+            <span><b>${vm.roomsFreeCount}</b> free</span>
+            <span><b>${vm.roomsMaintCount}</b> maintenance</span>
+          </div>
+          <div class="tt-dash-chip-row">
+            ${quickRooms.map(r => `<button type="button" class="tt-dash-room-chip" data-jump-hall="${esc(r.hallNo)}">${esc(r.hallNo)}</button>`).join('')}
+            ${extraRoomsCount > 0 ? `<button type="button" class="tt-dash-room-chip" data-dash-goto="floor">+${extraRoomsCount}</button>` : ''}
+          </div>
+        </div>
+
+        <div class="tt-dash-card tt-dash-rail-card">
+          <div class="tt-dash-rail-hd">
+            <span class="tt-dash-rail-ico"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
+            <b class="tt-dash-rail-title">Smart boards</b>
+            <span class="tt-dash-rail-meta">${vm.boardDots.length} boards</span>
+          </div>
+          <div class="tt-dash-dots-row" aria-label="Smart board status overview">
+            ${vm.boardDots.slice(0, 20).map(b => `<span class="tt-dash-bdot ${b.online ? 'is-on' : 'is-off'}" title="${esc(b.hallNo)}: ${b.online ? 'Online' : 'Offline'}"></span>`).join('')}
+          </div>
+          <p class="tt-dash-rail-note">
+            <b>${vm.boardsOnline} online</b>, ${vm.boardsOffline} offline.${firstBoard ? ` ${esc(firstBoard.roomHallNo || firstBoard.boardName)}, ${esc(firstBoard.message || 'offline')}.` : ''}
+          </p>
+        </div>
+
+        <div class="tt-dash-card tt-dash-rail-card">
+          <div class="tt-dash-rail-hd">
+            <span class="tt-dash-rail-ico"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></svg></span>
+            <b class="tt-dash-rail-title">Today's events</b>
+            <span class="tt-dash-rail-meta">live</span>
+          </div>
+          <div class="tt-dash-events">
+            ${(d.eventTicker || []).length ? d.eventTicker.slice(0, 5).map(ev => `
+              <div class="tt-dash-ev-row">
+                <span class="tt-dash-ev-time tt-dash-mono">${esc(ev.time)}</span>
+                <span class="tt-dash-ev-txt"><b>${esc(ev.action)}</b> &middot; ${esc(ev.actor || ev.details || '')}</span>
+              </div>`).join('') : '<div class="tt-dash-rail-note">No recent events logged today.</div>'}
+          </div>
+        </div>
+      </aside>
+    </div>`;
+}
+
+function renderDashboardBrief(vm) {
+  const ro = isUserAdminOrPrincipalReadOnly();
+  const d = vm.d;
+  const firstUncov = vm.uncoveredSlots[0] || null;
+  const firstMaint = vm.maintRooms[0] || null;
+  const nowPct = vm.toPct(vm.nowMin);
+  const absentList = Array.isArray(d.absentCoverage) ? d.absentCoverage : [];
+  const totalSlotsSum = vm.endedSessions || 0;
+  const coveredPct = vm.effectiveRunningTotal > 0 ? Math.round((vm.coveredClassesCount / vm.effectiveRunningTotal) * 100) : 100;
+  const hallsPct = vm.roomsTotalCount > 0 ? Math.round((vm.roomsInUseCount / vm.roomsTotalCount) * 100) : 0;
+  const allRows = vm.timelineGroups.flatMap(g => g.rows || []);
+  const shownRows = allRows.slice(0, 14);
+  const moreRowsCount = Math.max(0, allRows.length - shownRows.length);
+
+  return `
+    <section class="tt-dash-brief-hero">
+      <div class="tt-dash-hero-left">
+        <div class="tt-dash-hero-live">
+          <span class="tt-dash-hero-dot" aria-hidden="true"></span>
+          <span>${vm.activeHeroStatus ? 'LIVE' : 'STATUS'} &middot; ${esc(dashShort12h(vm.nowStr))}</span>
+        </div>
+        <h2 class="tt-dash-hero-title">${esc(vm.heroTitle)}</h2>
+        <div class="tt-dash-hero-sub">${esc(vm.heroSub)}</div>
+
+        <div class="tt-dash-hero-track-wrap">
+          <div class="tt-dash-hero-track">
+            <div class="tt-dash-hero-fill" style="width:${nowPct}%;"></div>
+            ${vm.hours.map(h => `<span class="tt-dash-hero-tick" style="left:${h.pct}%;"></span>`).join('')}
+            <span class="tt-dash-hero-knob" style="left:${nowPct}%;"></span>
+          </div>
+          <div class="tt-dash-hero-times tt-dash-mono">
+            <span>${esc(dashFmtMin(vm.minStart))}</span>
+            <span>${esc(dashFmtMin(vm.maxEnd))}</span>
+          </div>
+        </div>
+
+        <p class="tt-dash-hero-summary">
+          <b>${vm.coveredClassesCount} of ${vm.effectiveRunningTotal} classes</b> are running.
+          ${vm.uncoveredSlots.length || vm.unmarkedAlerts.length
+            ? `<span class="is-coral">${vm.uncoveredSlots.length} period${vm.uncoveredSlots.length === 1 ? '' : 's'} have no teacher and ${vm.unmarkedAlerts.length} attendance sheet${vm.unmarkedAlerts.length === 1 ? ' is' : 's are'} overdue.</span>`
+            : 'All running classes are covered and attendance is up to date.'}
+        </p>
+      </div>
+
+      <div class="tt-dash-hero-kpis">
+        <div class="tt-dash-hkpi">
+          <div class="tt-dash-hkpi-val"><strong>${vm.attPct}%</strong><span>attendance marked</span></div>
+          <div class="tt-dash-hbar"><span style="width:${vm.attPct}%;"></span></div>
+          <div class="tt-dash-hkpi-sub">${vm.markedEnded} of ${totalSlotsSum} sessions that have ended</div>
+        </div>
+        <div class="tt-dash-hkpi">
+          <div class="tt-dash-hkpi-val"><strong>${vm.coveredClassesCount} / ${vm.effectiveRunningTotal}</strong><span>classes covered</span></div>
+          <div class="tt-dash-hbar"><span style="width:${coveredPct}%;"></span></div>
+          <div class="tt-dash-hkpi-sub">${vm.runningUncovered} have no teacher</div>
+        </div>
+        <div class="tt-dash-hkpi">
+          <div class="tt-dash-hkpi-val"><strong>${vm.roomsInUseCount} / ${vm.roomsTotalCount}</strong><span>halls in use</span></div>
+          <div class="tt-dash-hbar"><span style="width:${hallsPct}%;"></span></div>
+          <div class="tt-dash-hkpi-sub">${vm.roomsFreeCount} free, ${vm.roomsMaintCount} in maintenance</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="tt-dash-brief-cols">
+      <section class="tt-dash-card">
+        <div class="tt-dash-card-hd is-compact">
+          <h2>Needs you</h2>
+          <span class="tt-dash-cnt ${vm.totalNeedsCount ? 'is-alert' : ''}">${vm.totalNeedsCount}</span>
+        </div>
+        <div class="tt-dash-brief-needs">
+          <div class="tt-dash-bneed-row">
+            <span class="tt-dash-bdot ${vm.uncoveredSlots.length ? 'is-alert' : ''}"></span>
+            <div class="tt-dash-bneed-txt">
+              <b>${vm.uncoveredSlots.length} period${vm.uncoveredSlots.length === 1 ? '' : 's'} have no teacher</b>
+              <span>${vm.uncoveredSlots.length ? vm.uncoveredSlots.slice(0, 2).map(u => `${esc(u.className)} P${esc(u.period)}`).join(' · ') : 'All periods covered'}</span>
+            </div>
+            ${!ro ? `<button type="button" class="tt-dash-pill-btn is-pri ${firstUncov ? 'btn-open-sub-finder' : 'btn-expand-panel'}" ${firstUncov ? `data-class-id="${esc(firstUncov.classId)}" data-period="P${esc(firstUncov.period)}" data-day="${esc(d.currentDay)}" data-teacher="${esc(firstUncov.teacher)}" data-subject="${esc(firstUncov.subject)}"` : 'data-panel="absentCoverage"'}>Find substitute</button>` : ''}
+          </div>
+          <div class="tt-dash-bneed-row">
+            <span class="tt-dash-bdot ${vm.unmarkedAlerts.length ? 'is-alert' : ''}"></span>
+            <div class="tt-dash-bneed-txt">
+              <b>${vm.unmarkedAlerts.length} attendance sheet${vm.unmarkedAlerts.length === 1 ? '' : 's'} overdue</b>
+              <span>${vm.unmarkedAlerts[0] ? `Oldest is ${esc(vm.unmarkedAlerts[0].className)} ${esc(vm.unmarkedAlerts[0].period)}, ${vm.unmarkedAlerts[0].endedMinutesAgo} min over` : 'All submitted'}</span>
+            </div>
+            <button type="button" class="tt-dash-pill-btn is-pri" id="dash-nudge-all-btn" ${vm.unmarkedAlerts.length ? '' : 'disabled'}>Nudge all</button>
+          </div>
+          <div class="tt-dash-bneed-row">
+            <span class="tt-dash-bdot ${vm.maintRooms.length ? 'is-alert' : ''}"></span>
+            <div class="tt-dash-bneed-txt">
+              <b>${firstMaint ? `Hall ${esc(firstMaint.hallNo)} is in maintenance` : 'All halls operational'}</b>
+              <span>${firstMaint ? `${firstMaint.affectedSlots || 0} slots at risk` : '0 slots at risk'}</span>
+            </div>
+            ${!ro ? `<button type="button" class="tt-dash-pill-btn is-pri" id="dash-reassign-maint-btn" data-hall-no="${esc(firstMaint?.hallNo || '')}">${firstMaint ? 'Reassign' : 'Halls'}</button>` : ''}
+          </div>
+          <div class="tt-dash-bneed-row">
+            <span class="tt-dash-bdot ${vm.visibleBoardErrors.length ? 'is-alert' : ''}"></span>
+            <div class="tt-dash-bneed-txt">
+              <b>${vm.visibleBoardErrors.length ? 'Smart board offline' : 'Smart boards online'}</b>
+              <span>${vm.visibleBoardErrors[0] ? `${esc(vm.visibleBoardErrors[0].roomHallNo || vm.visibleBoardErrors[0].boardName)} · ${esc(vm.visibleBoardErrors[0].errorCode || 'Offline')}` : 'All kiosks healthy'}</span>
+            </div>
+            <button type="button" class="tt-dash-pill-btn is-out btn-expand-panel" data-panel="boardErrors">Open log</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="tt-dash-card">
+        <div class="tt-dash-card-hd is-compact">
+          <h2>Who's out today</h2>
+          <span class="tt-dash-rail-meta">${absentList.length} faculty</span>
+        </div>
+        <div class="tt-dash-out-list">
+          ${absentList.length ? absentList.slice(0, 5).map(ac => {
+            const slots = Array.isArray(ac.slots) ? ac.slots : [];
+            const covered = slots.filter(s => s.hasSubstitute).length;
+            return `
+              <div class="tt-dash-out-item">
+                <span class="tt-dash-out-av">${esc(dashInitials(ac.teacherName))}</span>
+                <div class="tt-dash-out-mid">
+                  <div class="tt-dash-out-info">
+                    <b>${esc(ac.teacherName)}</b>
+                    <span>${esc(ac.leaveType || 'Leave')} &middot; ${slots.length} period${slots.length === 1 ? '' : 's'}</span>
+                  </div>
+                  <div class="tt-dash-seg-bar">
+                    ${slots.length ? slots.map(sl => `<span class="${sl.hasSubstitute ? 'is-ok' : 'is-bad'}" title="${esc(sl.className)} ${esc(sl.period)}: ${sl.hasSubstitute ? 'Covered' : 'Uncovered'}"></span>`).join('') : '<span class="is-ok"></span>'}
+                  </div>
+                </div>
+                <span class="tt-dash-out-cnt ${covered < slots.length ? 'is-warn' : ''}">${covered} of ${slots.length}</span>
+              </div>`;
+          }).join('') : '<div class="tt-dash-rail-note">All faculty are present today.</div>'}
+        </div>
+        <div class="tt-dash-card-foot-note">The bar shows each period: green is covered, coral has no substitute yet.</div>
+      </section>
+
+      <section class="tt-dash-card">
+        <div class="tt-dash-card-hd is-compact">
+          <h2>Coming up</h2>
+          <span class="tt-dash-rail-meta">next 2 hours</span>
+        </div>
+        <div class="tt-dash-coming-list">
+          ${vm.upcomingEvents.length ? vm.upcomingEvents.map(ev => `
+            <div class="tt-dash-coming-item">
+              <span class="tt-dash-coming-node" aria-hidden="true"></span>
+              <div class="tt-dash-coming-body">
+                <div class="tt-dash-coming-row">
+                  <span class="tt-dash-coming-time tt-dash-mono">${esc(ev.time)}</span>
+                  <span class="tt-dash-coming-lbl">${esc(ev.isBreak ? `${ev.sets.join(' & ')} break, ${ev.durationMin} minutes` : `${ev.label} starts (${ev.sets.join(' & ')})`)}</span>
+                </div>
+                ${ev.warnings.length ? `<div class="tt-dash-coming-warn">${esc(ev.warnings.join(' · '))}</div>` : ''}
+              </div>
+            </div>`).join('') : '<div class="tt-dash-rail-note">No upcoming period transitions in the next 2 hours.</div>'}
+        </div>
+      </section>
+    </div>
+
+    ${allRows.length ? `
+      <section class="tt-dash-card tt-dash-allcls-card">
+        <div class="tt-dash-allcls-hd">
+          <b>All ${allRows.length} classes</b>
+          <span>Coral needs a look</span>
+        </div>
+        <div class="tt-dash-allcls-chips">
+          ${shownRows.map(r => {
+            const hasAlert = (r.blocks || []).some(b => b.tone === 'uncovered' || b.tone === 'unmarked');
+            return `<button type="button" class="tt-dash-cls-pill ${hasAlert ? 'is-alert' : ''} btn-open-class-matrix" data-class-id="${esc(r.classId)}" data-class-name="${esc(r.className)}"><i aria-hidden="true"></i>${esc(r.className)}</button>`;
+          }).join('')}
+          ${moreRowsCount > 0 ? `<button type="button" class="tt-dash-cls-pill" data-dash-goto="desk"><i aria-hidden="true"></i>+ ${moreRowsCount} more</button>` : ''}
+        </div>
+        <button type="button" class="tt-dash-btn-out" data-dash-goto="desk">Open the Desk</button>
+      </section>
+    ` : ''}`;
+}
+
+function computeFloorSnapshot(vm) {
+  const scrubStr = state.floorScrubTime || vm.nowStr;
+  const scrubMin = dashParseMin(scrubStr) ?? vm.nowMin;
+  const isNow = !state.floorScrubTime;
+  const classes = Array.isArray(vm.d.liveGrid?.classes) ? vm.d.liveGrid.classes : [];
+
+  // Index hall usage at scrubMin
+  const usedAtTime = new Map();
+  const hallScheduleMap = new Map();
+  classes.forEach(cls => {
+    const setObj = dashTimingSetForClass(cls, vm.sets) || vm.sets[0];
+    if (!setObj) return;
+    setObj.teachingPeriods.forEach(tp => {
+      const slot = cls.periods && cls.periods[tp.code];
+      if (!slot || slot.status === 'free' || !slot.subject || slot.subject === 'Free' || !slot.room) return;
+      const roomKey = String(slot.room).trim().toLowerCase();
+      if (!hallScheduleMap.has(roomKey)) hallScheduleMap.set(roomKey, []);
+      hallScheduleMap.get(roomKey).push({
+        time: tp.start,
+        endTime: tp.end,
+        startMin: tp.startMin,
+        endMin: tp.endMin,
+        period: tp.code,
+        periodNumber: tp.number,
+        classId: cls.classId,
+        className: cls.className,
+        subject: formatSubjectDisplay(slot.subject) || slot.subject,
+        teacher: slot.teacher || '',
+        isLab: Boolean(slot.isLab)
+      });
+      if (scrubMin >= tp.startMin && scrubMin < tp.endMin) {
+        usedAtTime.set(roomKey, {
+          className: cls.className,
+          subject: formatSubjectDisplay(slot.subject) || slot.subject,
+          teacher: slot.teacher || '',
+          isLab: Boolean(slot.isLab)
+        });
+      }
+    });
+  });
+
+  const halls = vm.allRooms.map(r => {
+    const k = r.hallNo.toLowerCase();
+    const isMaint = r.status === 'Maintenance' || r.status === 'Temporarily Unavailable';
+    const occ = usedAtTime.get(k) || null;
+    const sched = (hallScheduleMap.get(k) || []).slice().sort((a, b) => a.startMin - b.startMin);
+    let tileState = 'free';
+    if (isMaint) tileState = 'maintenance';
+    else if (occ) tileState = (occ.isLab || r.type === 'Lab') ? 'lab' : 'inuse';
+    return { ...r, tileState, occ, sched };
+  });
+
+  const blocks = Array.from(new Set(halls.map(h => h.block)));
+  if (!state.floorBlock || !blocks.includes(state.floorBlock)) {
+    const maintHall = halls.find(h => h.tileState === 'maintenance');
+    state.floorBlock = maintHall ? maintHall.block : (blocks[0] || '');
+  }
+  const blockHalls = halls.filter(h => h.block === state.floorBlock);
+  const floors = Array.from(new Set(blockHalls.map(h => h.floorNum))).sort((a, b) => a - b);
+  if (state.floorLevel === '' || !floors.includes(Number(state.floorLevel))) {
+    const maintFloor = blockHalls.find(h => h.tileState === 'maintenance');
+    state.floorLevel = maintFloor ? String(maintFloor.floorNum) : (floors.length ? String(floors[0]) : '0');
+  }
+  const visibleHalls = blockHalls.filter(h => String(h.floorNum) === String(state.floorLevel));
+
+  let selectedHall = halls.find(h => h.hallNo === state.floorSelectedHall) || null;
+  if (!selectedHall) {
+    selectedHall = visibleHalls.find(h => h.tileState === 'maintenance') || visibleHalls[0] || halls[0] || null;
+    if (selectedHall) state.floorSelectedHall = selectedHall.hallNo;
+  }
+
+  // Candidate rooms for reassigning a maintenance hall's slots at risk
+  let candidates = [];
+  if (selectedHall && selectedHall.tileState === 'maintenance' && selectedHall.sched.length) {
+    const riskSlots = selectedHall.sched;
+    candidates = halls
+      .filter(h => h.tileState !== 'maintenance' && h.hallNo !== selectedHall.hallNo)
+      .map(h => {
+        const freeSlots = riskSlots.filter(rs => !h.sched.some(hs => hs.startMin < rs.endMin && hs.endMin > rs.startMin));
+        const sameFloor = h.block === selectedHall.block && h.floorNum === selectedHall.floorNum;
+        const capOk = h.capacity >= selectedHall.capacity;
+        return {
+          ...h,
+          freeCount: freeSlots.length,
+          totalRisk: riskSlots.length,
+          allFree: freeSlots.length === riskSlots.length,
+          bestFit: freeSlots.length === riskSlots.length && capOk,
+          hint: `${h.capacity} seats · ${sameFloor ? 'same floor' : (h.block === selectedHall.block ? `${h.floorLabel} floor` : h.block)}`
+        };
+      })
+      .filter(c => c.freeCount > 0)
+      .sort((a, b) => (b.bestFit - a.bestFit) || (b.freeCount - a.freeCount) || (b.capacity - a.capacity))
+      .slice(0, 3);
+  }
+
+  return {
+    scrubStr,
+    scrubMin,
+    isNow,
+    halls,
+    blocks,
+    floors,
+    visibleHalls,
+    selectedHall,
+    candidates,
+    visibleInUse: visibleHalls.filter(h => h.tileState === 'inuse' || h.tileState === 'lab').length,
+    visibleFree: visibleHalls.filter(h => h.tileState === 'free').length,
+    visibleMaint: visibleHalls.filter(h => h.tileState === 'maintenance').length
+  };
+}
+
+function renderDashboardFloor(vm) {
+  const ro = isUserAdminOrPrincipalReadOnly();
+  const fl = computeFloorSnapshot(vm);
+  const sel = fl.selectedHall;
+  const scrubPct = vm.toPct(fl.scrubMin);
+  const firstUncov = vm.uncoveredSlots[0] || null;
+  const otherNeedsCount = vm.uncoveredSlots.length + vm.unmarkedAlerts.length + vm.visibleBoardErrors.length;
+  const topCand = fl.candidates[0] || null;
+
+  return `
+    <div class="tt-dash-floor-grid">
+      <div class="tt-dash-floor-left">
+        <section class="tt-dash-card">
+          <div class="tt-dash-floor-hd">
+            <div class="tt-dash-card-title-grp">
+              <span class="tt-dash-card-ico"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 21v-6h6v6"/></svg></span>
+              <div>
+                <h2>Halls</h2>
+                <p id="tt-floor-sub">${esc(state.floorBlock || 'Block')} &middot; ${esc(dashFloorLabel(Number(state.floorLevel || 0)))} floor &middot; at ${esc(fl.scrubStr)}</p>
+              </div>
+            </div>
+            <div class="tt-dash-floor-filters">
+              <div class="tt-dash-pill-grp" role="group" aria-label="Campus blocks">
+                ${fl.blocks.map(b => `<button type="button" class="tt-dash-fbtn ${state.floorBlock === b ? 'is-active' : ''}" data-floor-block="${esc(b)}">${esc(b)}</button>`).join('')}
+              </div>
+              <div class="tt-dash-pill-grp" role="group" aria-label="Building floors">
+                ${fl.floors.map(fn => `<button type="button" class="tt-dash-fbtn ${String(state.floorLevel) === String(fn) ? 'is-active' : ''}" data-floor-level="${fn}">${esc(dashFloorLabel(fn))}</button>`).join('')}
+              </div>
+            </div>
+          </div>
+
+          <div class="tt-dash-halls-grid" id="tt-floor-halls-grid">
+            ${fl.visibleHalls.length ? fl.visibleHalls.map(h => {
+              const isSel = sel && sel.hallNo === h.hallNo;
+              const topTag = h.tileState === 'maintenance' ? 'Out' : (h.tileState === 'lab' ? 'Lab' : (h.tileState === 'inuse' ? 'In use' : 'Free'));
+              const bottomTxt = h.tileState === 'maintenance'
+                ? 'Maintenance'
+                : (h.occ ? [h.occ.className, h.occ.subject].join(' · ') : `Free · ${h.capacity} seats`);
+              return `
+                <button type="button" class="tt-dash-hall-tile is-${h.tileState} ${isSel ? 'is-selected' : ''}" data-select-hall="${esc(h.hallNo)}">
+                  <div class="tt-dash-hall-top">
+                    <strong>${esc(h.hallNo)}</strong>
+                    <span>${esc(topTag)}</span>
+                  </div>
+                  <div class="tt-dash-hall-bot">${esc(bottomTxt)}</div>
+                </button>`;
+            }).join('') : '<div class="tt-dash-empty">No halls configured for this block and floor.</div>'}
+          </div>
+
+          <div class="tt-dash-floor-ft">
+            <div class="tt-dash-floor-counts">
+              <span><b>${fl.visibleInUse}</b> in use</span>
+              <span><b>${fl.visibleFree}</b> free</span>
+              <span><b>${fl.visibleMaint}</b> in maintenance</span>
+            </div>
+            <span class="tt-dash-rail-meta">Click a hall to see its day</span>
+          </div>
+        </section>
+
+        <section class="tt-dash-card">
+          <div class="tt-dash-card-hd">
+            <div class="tt-dash-card-title-grp">
+              <span class="tt-dash-card-ico"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+              <div>
+                <h2>Time</h2>
+                <p>Drag the thread to see the halls at another time</p>
+              </div>
+            </div>
+            <div class="tt-dash-time-ctrls">
+              <button type="button" class="tt-dash-btn-out" id="tt-floor-now-btn" ${fl.isNow ? 'disabled' : ''}>Back to now</button>
+              <button type="button" class="tt-dash-step-btn" id="tt-floor-prev-btn" aria-label="Previous period"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+              <button type="button" class="tt-dash-step-btn" id="tt-floor-next-btn" aria-label="Next period"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+            </div>
+          </div>
+
+          <div class="tt-dash-scrubber-wrap">
+            <div class="tt-dash-scrub-axis">
+              <div class="tt-dash-scrub-lblcol"></div>
+              <div class="tt-dash-scrub-trackcol">
+                ${vm.hours.map(h => `<span class="tt-dash-hr tt-dash-mono" style="left:${h.pct}%;">${esc(h.label)}</span>`).join('')}
+              </div>
+            </div>
+            <div class="tt-dash-scrub-body" id="tt-floor-scrub-area">
+              <div class="tt-dash-scrub-needle-layer">
+                <div class="tt-dash-scrub-lblcol"></div>
+                <div class="tt-dash-scrub-trackcol" id="tt-floor-scrub-track">
+                  <span class="tt-dash-scrub-knob" style="left:${scrubPct}%;" title="${esc(fl.scrubStr)}"></span>
+                  <span class="tt-dash-scrub-needle" style="left:${scrubPct}%;"></span>
+                </div>
+              </div>
+              ${vm.sets.map(s => `
+                <div class="tt-dash-scrub-row">
+                  <div class="tt-dash-scrub-lblcol">${esc(s.shortName)}</div>
+                  <div class="tt-dash-scrub-bars">
+                    ${s.teachingPeriods.map(p => {
+                      const active = fl.scrubMin >= p.startMin && fl.scrubMin < p.endMin;
+                      const past = p.endMin <= fl.scrubMin;
+                      return `<span class="tt-dash-sbar ${active ? 'is-now' : (past ? 'is-past' : '')}" style="left:${vm.toPct(p.startMin)}%;width:calc(${Math.max(1.5, vm.toPct(p.endMin) - vm.toPct(p.startMin))}% - 2px);" title="${esc(p.label)} (${esc(p.start)}–${esc(p.end)})"></span>`;
+                    }).join('')}
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <aside class="tt-dash-floor-rail" id="tt-floor-inspector">
+        <section class="tt-dash-card">
+          ${sel ? `
+            <div class="tt-dash-insp-eyebrow">SELECTED HALL</div>
+            <div class="tt-dash-insp-head">
+              <h2>${esc(sel.hallNo)}</h2>
+              <span class="tt-dash-insp-status is-${sel.tileState}">${sel.tileState === 'maintenance' ? 'Maintenance' : (sel.tileState === 'free' ? 'Free' : 'In use')}</span>
+            </div>
+            <div class="tt-dash-insp-sub">${esc(sel.block)} &middot; ${esc(sel.floorLabel)} floor &middot; ${sel.capacity} seats</div>
+
+            ${sel.tileState === 'maintenance' ? `
+              <div class="tt-dash-insp-warn">
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7a4 4 0 1 1 3 3l-9 9a2 2 0 0 1-3-3z"/></svg>
+                <span>${esc(sel.statusReason || 'Scheduled maintenance')}. <b>${sel.sched.length} slot${sel.sched.length === 1 ? '' : 's'} today</b> ${sel.sched.length === 1 ? 'is' : 'are'} in this hall.</span>
+              </div>
+              <div class="tt-dash-insp-sec">SLOTS AT RISK</div>
+              <div class="tt-dash-risk-list">
+                ${sel.sched.length ? sel.sched.map(rs => `
+                  <div class="tt-dash-risk-row">
+                    <span class="tt-dash-mono">${esc(rs.time)}</span>
+                    <b>${esc(rs.className)} &middot; ${esc(rs.subject)} &middot; ${esc(rs.period)}</b>
+                  </div>`).join('') : '<div class="tt-dash-rail-note">No classes scheduled in this hall today.</div>'}
+              </div>
+              ${fl.candidates.length ? `
+                <div class="tt-dash-insp-sec">MOVE THEM TO</div>
+                <div class="tt-dash-move-list">
+                  ${fl.candidates.map((c, idx) => `
+                    <button type="button" class="tt-dash-move-card ${idx === 0 ? 'is-best' : ''}" data-pick-move-hall="${esc(c.hallNo)}">
+                      <span class="tt-dash-move-hall">${esc(c.hallNo)}</span>
+                      <div class="tt-dash-move-info">
+                        <b>${c.allFree ? `Free for all ${c.totalRisk}` : `Free for ${c.freeCount} of ${c.totalRisk}`}</b>
+                        <span>${esc(c.hint)}</span>
+                      </div>
+                      ${c.bestFit ? '<span class="tt-dash-best-pill">Best fit</span>' : ''}
+                    </button>`).join('')}
+                </div>
+                ${!ro && topCand ? `
+                  <div class="tt-dash-insp-actions">
+                    <button type="button" class="tt-dash-btn-pri is-wide" id="tt-floor-reassign-all-btn" data-from-hall="${esc(sel.hallNo)}" data-to-hall="${esc(topCand.hallNo)}">Reassign all ${sel.sched.length} to ${esc(topCand.hallNo)}</button>
+                    <button type="button" class="tt-dash-btn-out" id="tt-floor-per-slot-btn" data-hall-no="${esc(topCand.hallNo)}">Per slot</button>
+                  </div>` : ''}
+              ` : ''}
+            ` : `
+              <div class="tt-dash-insp-sec">TODAY'S SCHEDULE</div>
+              <div class="tt-dash-risk-list">
+                ${sel.sched.length ? sel.sched.map(rs => `
+                  <div class="tt-dash-risk-row ${fl.scrubMin >= rs.startMin && fl.scrubMin < rs.endMin ? 'is-active' : ''}">
+                    <span>${esc(rs.time)}</span>
+                    <b>${esc(rs.className)} &middot; ${esc(rs.subject)} &middot; ${esc(rs.period)}</b>
+                  </div>`).join('') : '<div class="tt-dash-rail-note">No sessions scheduled in this hall today.</div>'}
+              </div>
+              ${!ro ? `
+                <div class="tt-dash-insp-actions">
+                  <button type="button" class="tt-dash-btn-pri is-wide" id="tt-floor-assign-here-btn" data-hall-no="${esc(sel.hallNo)}">Assign class to ${esc(sel.hallNo)}</button>
+                </div>` : ''}
+            `}
+          ` : '<div class="tt-dash-rail-note">Select a hall tile to inspect its schedule.</div>'}
+        </section>
+
+        <section class="tt-dash-card">
+          <div class="tt-dash-card-hd is-compact">
+            <h2>Also needs you</h2>
+            <span class="tt-dash-cnt ${otherNeedsCount ? 'is-alert' : ''}">${otherNeedsCount}</span>
+          </div>
+          <div class="tt-dash-also-list">
+            <div class="tt-dash-also-row">
+              <span class="tt-dash-bdot ${vm.uncoveredSlots.length ? 'is-alert' : ''}"></span>
+              <div><b>${vm.uncoveredSlots.length} periods have no teacher</b><span>${vm.uncoveredSlots[0] ? `${esc(vm.uncoveredSlots[0].className)} P${esc(vm.uncoveredSlots[0].period)}` : 'All covered'}</span></div>
+              ${!ro ? `<button type="button" class="tt-dash-pill-btn is-out ${firstUncov ? 'btn-open-sub-finder' : 'btn-expand-panel'}" ${firstUncov ? `data-class-id="${esc(firstUncov.classId)}" data-period="P${esc(firstUncov.period)}" data-day="${esc(vm.d.currentDay)}" data-teacher="${esc(firstUncov.teacher)}" data-subject="${esc(firstUncov.subject)}"` : 'data-panel="absentCoverage"'}>Open</button>` : ''}
+            </div>
+            <div class="tt-dash-also-row">
+              <span class="tt-dash-bdot ${vm.unmarkedAlerts.length ? 'is-alert' : ''}"></span>
+              <div><b>${vm.unmarkedAlerts.length} attendance sheets overdue</b><span>${vm.unmarkedAlerts[0] ? `Oldest ${vm.unmarkedAlerts[0].endedMinutesAgo} min` : 'Up to date'}</span></div>
+              <button type="button" class="tt-dash-pill-btn is-out" id="dash-nudge-all-btn" ${vm.unmarkedAlerts.length ? '' : 'disabled'}>Nudge</button>
+            </div>
+            <div class="tt-dash-also-row">
+              <span class="tt-dash-bdot ${vm.visibleBoardErrors.length ? 'is-alert' : ''}"></span>
+              <div><b>${vm.visibleBoardErrors.length ? 'Smart board offline' : 'Smart boards online'}</b><span>${vm.visibleBoardErrors[0] ? esc(vm.visibleBoardErrors[0].roomHallNo || vm.visibleBoardErrors[0].boardName) : 'All healthy'}</span></div>
+              <button type="button" class="tt-dash-pill-btn is-out btn-expand-panel" data-panel="boardErrors">Log</button>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>`;
+}
+
 function timetableCockpitView() {
   if (state.view !== 'dashboard') {
     return '';
   }
   if (state.loadingDashboard && !state.dashboardData) {
-    return `<div class="tt-cockpit-wrap" style="text-align:center;padding:80px 20px;">
+    return `<div class="tt-dash-wrap" style="text-align:center;padding:80px 20px;">
       <div style="font-size:32px;margin-bottom:12px;"><re-icon icon="bolt"></re-icon></div>
-      <h2 style="color:var(--gD,#1b5e20);margin:0 0 8px 0;">Loading Academic Operations Cockpit…</h2>
+      <h2 style="color:var(--gD,#1b5e20);margin:0 0 8px 0;">Loading Academic Operations Dashboard…</h2>
       <p style="color:var(--tmu,#5a7a5a);font-size:13px;margin:0;">Aggregating live schedules, attendance records, room telemetry, and disruptions</p>
     </div>`;
   }
@@ -10476,427 +11244,18 @@ function timetableCockpitView() {
     eventTicker: []
   };
 
-  const depts = _masterData.departments || [];
-  const curPeriod = d.currentPeriod;
-  const nextP = d.nextPeriod;
-
-  // Pulse badge label
-  let pulseHtml = `<span class="tt-pulse-dot"></span> <b>Recess / Outside Hours</b>`;
-  if (curPeriod) {
-    pulseHtml = `<span class="tt-pulse-dot"></span> <b>LIVE: ${esc(curPeriod.label)}</b> (${esc(curPeriod.start)} – ${esc(curPeriod.end)}) • ${curPeriod.timeRemainingMinutes}m left`;
-  } else if (nextP) {
-    pulseHtml = `<span class="tt-pulse-dot" style="background:#f59e0b;"></span> Next: <b>${esc(nextP.label)}</b> (${esc(nextP.start)})`;
-  }
-
-  const canViewAlerts = canViewUnmarkedAlerts();
+  const vm = buildDashboardCockpitModel(d);
+  const activeTab = state.dashboardTab || 'desk';
+  let bodyHtml = '';
+  if (activeTab === 'brief') bodyHtml = renderDashboardBrief(vm);
+  else if (activeTab === 'floor') bodyHtml = renderDashboardFloor(vm);
+  else bodyHtml = renderDashboardDesk(vm);
 
   return `
-    <div class="tt-cockpit-wrap">
-      <!-- TOP CONTROL & KPI BAR -->
-      <div class="tt-cockpit-topbar">
-        <div class="tt-cockpit-title-group">
-          <h1><re-icon icon="bolt"></re-icon> Academic Operations Cockpit <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:11.5px;font-weight:700;padding:3px 9px;vertical-align:middle;margin-left:8px;">${state.env === 'development' ? 'DRAFT PREVIEW' : 'LIVE PRODUCTION'}</span></h1>
-          <p>Real-time campus schedule tracking, attendance alerts, disruptions, and room availability</p>
-        </div>
-        <div class="tt-cockpit-controls">
-          <div class="tt-cockpit-live-pulse-badge">
-            ${pulseHtml}
-          </div>
-
-          <!-- Department Filter -->
-          <select id="cockpit-dept-select" class="tt-cockpit-ctrl-select">
-            <option value="all" ${state.dashboardDeptFilter === 'all' ? 'selected' : ''}>All Departments</option>
-            ${depts.map(dp => `<option value="${esc(dp._id)}" ${String(state.dashboardDeptFilter) === String(dp._id) ? 'selected' : ''}>${esc(dp.name)} (${esc(dp.code || '')})</option>`).join('')}
-          </select>
-
-          <!-- Date Picker -->
-          <div style="display:flex;align-items:center;gap:6px;">
-            <input type="date" id="cockpit-date-picker" class="tt-cockpit-ctrl-select" value="${esc(state.dashboardDate)}" title="Select target date">
-            <button type="button" class="tt-cockpit-action-btn" id="cockpit-today-btn" title="Jump to today">Today</button>
-          </div>
-
-          <button type="button" class="btn-pri" id="cockpit-refresh-btn" style="padding:6px 14px;font-size:12.5px;">↻ Refresh</button>
-        </div>
-      </div>
-
-      ${state.env === 'development' ? `
-        <div class="tt-view-only-ribbon" style="background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:10px 16px;border-radius:8px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
-          <div style="display:flex;align-items:center;gap:10px;">
-            <span style="font-size:16px;">⚠️</span>
-            <span style="font-size:13px;font-weight:600;">DRAFT COCKPIT PREVIEW — Simulating academic operations and room coverage under uncommitted Development drafts.</span>
-          </div>
-          <button type="button" class="btn-out" onclick="switchEnv('production')" style="padding:4px 12px;font-size:12px;background:#ffffff;border:1px solid #d97706;color:#92400e;border-radius:6px;cursor:pointer;">Switch to Live Production &rarr;</button>
-        </div>` : ''}
-
-      <!-- MAIN COCKPIT GRID (8 PANELS) -->
-      <div class="tt-cockpit-grid">
-
-        <!-- PANEL 1: TODAY'S DISRUPTIONS & AT-RISK SLOTS -->
-        <div class="tt-cockpit-card ${canViewAlerts ? 'tt-col-6' : 'tt-col-12'}" id="panel-disruptions">
-          <div class="tt-cockpit-card-head">
-            <div class="tt-cockpit-card-title">
-              <span><re-icon icon="alert-triangle"></re-icon></span> Today's Disruptions &amp; At-Risk Slots
-              <span class="pill warn" style="font-size:11px;">${(d.disruptions.cancelledCount || 0) + (d.disruptions.substitutedCount || 0) + (d.disruptions.roomChangedCount || 0) + (d.disruptions.uncoveredCount || 0)} Events</span>
-            </div>
-            <div class="tt-cockpit-card-actions">
-              <button type="button" class="tt-cockpit-action-btn btn-expand-panel" data-panel="disruptions" title="View Detailed Disruptions Workbench"><re-icon icon="maximize-2"></re-icon> View Details</button>
-            </div>
-          </div>
-          <div class="tt-cockpit-card-body">
-            <!-- Ribbon Counters -->
-            <div class="tt-disruption-ribbon">
-              <div class="tt-disruption-stat ${d.disruptions.uncoveredCount > 0 ? 'stat-danger' : ''}">
-                <div class="tt-disruption-stat-val">${d.disruptions.uncoveredCount || 0}</div>
-                <div class="tt-disruption-stat-lbl">Uncovered Periods</div>
-              </div>
-              <div class="tt-disruption-stat ${d.disruptions.slotsAtRiskCount > 0 ? 'stat-warning' : ''}">
-                <div class="tt-disruption-stat-val">${d.disruptions.slotsAtRiskCount || 0}</div>
-                <div class="tt-disruption-stat-lbl">Slots At Risk (Maint.)</div>
-              </div>
-              <div class="tt-disruption-stat">
-                <div class="tt-disruption-stat-val">${d.disruptions.substitutedCount || 0}</div>
-                <div class="tt-disruption-stat-lbl">Substituted</div>
-              </div>
-              <div class="tt-disruption-stat">
-                <div class="tt-disruption-stat-val">${d.disruptions.cancelledCount || 0}</div>
-                <div class="tt-disruption-stat-lbl">Cancelled</div>
-              </div>
-              <div class="tt-disruption-stat">
-                <div class="tt-disruption-stat-val">${d.disruptions.roomChangedCount || 0}</div>
-                <div class="tt-disruption-stat-lbl">Room Relocated</div>
-              </div>
-            </div>
-
-            <!-- Disrupted / Uncovered Slots List -->
-            <div class="tt-disruption-items-list">
-              ${(d.disruptions.uncoveredSlots || []).length === 0 && d.disruptions.slotsAtRiskCount === 0 ? `
-                <div style="padding:18px;text-align:center;color:var(--tmu,#5a7a5a);font-size:12.5px;">
-                  <re-icon icon="check"></re-icon> Zero uncovered periods or facility clashes today. All scheduled classes have verified instructors and available rooms.
-                </div>
-              ` : `
-                ${(d.disruptions.uncoveredSlots || []).map(us => `
-                  <div class="tt-disruption-item item-uncovered">
-                    <div>
-                      <b>${esc(us.className || 'Class')} • Period ${esc(us.period)}</b> — ${esc(us.subject || 'Subject')}
-                      <div style="font-size:11px;color:#991b1b;margin-top:2px;">
-                        <re-icon icon="siren"></re-icon> Instructor <b>${esc(us.teacher || 'Faculty')}</b> is absent. No substitute assigned yet!
-                      </div>
-                    </div>
-                    <button type="button" class="btn-pri btn-open-sub-finder" ${isUserAdminOrPrincipalReadOnly() ? 'style="display:none;"' : 'style="padding:4px 10px;font-size:11.5px;"'} data-class-id="${esc(us.classId)}" data-period="${esc(us.period)}" data-day="${esc(d.currentDay)}" data-teacher="${esc(us.teacher)}" data-subject="${esc(us.subject)}"><re-icon icon="bolt"></re-icon> Find Substitute</button>
-                  </div>
-                `).join('')}
-
-                ${(d.roomsMap.maintenance || []).filter(r => r.affectedSlots > 0).map(mr => `
-                  <div class="tt-disruption-item" style="border-left-color:#d97706;background:#fffbeb;">
-                    <div>
-                      <b>Facility ${esc(mr.hallNo)} in Maintenance</b> (${mr.affectedSlots} slots at risk)
-                      <div style="font-size:11px;color:#92400e;margin-top:2px;">Reason: ${esc(mr.statusReason || 'Scheduled repair')}</div>
-                    </div>
-                    ${!isUserAdminOrPrincipalReadOnly() ? `<button type="button" class="btn-out btn-emergency-reassign-trigger" data-room-from="${esc(mr.hallNo)}" style="padding:4px 10px;font-size:11.5px;"><re-icon icon="settings"></re-icon> Reassign</button>` : ''}
-                  </div>
-                `).join('')}
-              `}
-            </div>
-          </div>
-        </div>
-
-        ${canViewAlerts ? `
-        <!-- PANEL 4: UNMARKED-ATTENDANCE ALERTS & NUDGE TEACHER (Col 6) (Controller View Only) -->
-        <div class="tt-cockpit-card tt-col-6" id="panel-unmarked-alerts">
-          <div class="tt-cockpit-card-head">
-            <div class="tt-cockpit-card-title">
-              <span><re-icon icon="timer"></re-icon></span> Unmarked-Attendance Alerts
-              <span class="pill ${d.unmarkedAlerts.length > 0 ? 'alert' : ''}" style="font-size:11px;">${d.unmarkedAlerts.length} Overdue</span>
-            </div>
-            <div class="tt-cockpit-card-actions">
-              <button type="button" class="tt-cockpit-action-btn btn-expand-panel" data-panel="unmarkedAlerts" title="View Detailed Attendance Alerts"><re-icon icon="maximize-2"></re-icon> View Details</button>
-            </div>
-          </div>
-          <div class="tt-cockpit-card-body" style="max-height:290px;overflow-y:auto;">
-            ${d.unmarkedAlerts.length === 0 ? `
-              <div style="padding:32px 14px;text-align:center;color:var(--tmu,#5a7a5a);font-size:12.5px;">
-                <re-icon icon="check"></re-icon> Excellent! All concluded periods have attendance submitted and verified.
-              </div>
-            ` : d.unmarkedAlerts.map(ua => {
-              const alertKey = `${ua.classId}_${ua.periodNumber}_${ua.teacherTrackId}`;
-              const isNudged = state.nudgedAlerts && state.nudgedAlerts.has(alertKey);
-              return `
-                <div class="tt-alert-card ${ua.isSeverelyDelayed ? 'severe' : ''}">
-                  <div>
-                    <div style="font-weight:700;color:var(--td,#1a2e1a);">${esc(ua.className)} • ${esc(ua.periodLabel)} (${esc(ua.periodTime)})</div>
-                    <div style="color:var(--tmu,#6b7280);font-size:11.5px;margin-top:2px;">
-                      <b>${esc(ua.subject)}</b> in ${esc(ua.room || 'Room')} — Faculty: <b>${esc(ua.teacherName)}</b>
-                    </div>
-                    <div style="margin-top:4px;">
-                      <span class="pill ${ua.isSeverelyDelayed ? 'alert' : 'warn'}" style="font-size:10.5px;"><re-icon icon="alert-triangle"></re-icon> ${ua.endedMinutesAgo}m overdue</span>
-                    </div>
-                  </div>
-                  <div>
-                    <button type="button" class="tt-nudge-btn ${isNudged ? 'nudged' : ''}" data-class-name="${esc(ua.className)}" data-period="${esc(ua.period)}" data-track-id="${esc(ua.teacherTrackId)}" data-subject="${esc(ua.subject)}" data-teacher="${esc(ua.teacherName)}" data-alert-key="${alertKey}" ${isNudged ? 'disabled' : ''}>
-                      ${isNudged ? '<re-icon icon="check"></re-icon> Nudged' : '<re-icon icon="bolt"></re-icon> Nudge Teacher'}
-                    </button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </div>
-        ` : ''}
-
-        <!-- PANEL 2: LIVE CLASS STATUS GRID (Col 12 - High Density Command Matrix) -->
-        <div class="tt-cockpit-card tt-col-12" id="panel-live-grid">
-          <div class="tt-cockpit-card-head">
-            <div class="tt-cockpit-card-title">
-              <span>▦</span> Live Class Status Grid (Every Class vs Periods P1–P9)
-            </div>
-            <div class="tt-cockpit-card-actions">
-              <button type="button" class="tt-cockpit-action-btn btn-expand-panel btn-open-live-grid-modal" data-panel="liveGrid" title="Open Detailed Live Status Grid Popup Window"><re-icon icon="maximize-2"></re-icon> View Details</button>
-            </div>
-          </div>
-
-          <!-- Color Code Legend -->
-          <div class="tt-live-grid-legend">
-            <span class="tt-legend-item"><span class="tt-legend-dot" style="background:#1b5e20;"></span> <span class="status-dot green"></span> Marked</span>
-            <span class="tt-legend-item"><span class="tt-legend-dot" style="background:#d97706;"></span> <span class="status-dot amber"></span> Running / Unmarked</span>
-            <span class="tt-legend-item"><span class="tt-legend-dot" style="background:#7e22ce;"></span> <span class="status-dot purple"></span> Substituted</span>
-            <span class="tt-legend-item"><span class="tt-legend-dot" style="background:#dc2626;"></span> <span class="status-dot red"></span> Cancelled</span>
-            <span class="tt-legend-item"><span class="tt-legend-dot" style="background:#2563eb;"></span> <span class="status-dot blue"></span> Laboratory</span>
-            <span class="tt-legend-item"><span class="tt-legend-dot" style="background:#7c3aed;"></span> <span class="status-dot purple" style="background:#7c3aed;"></span> Combined Class</span>
-            <span class="tt-legend-item"><span class="tt-legend-dot" style="background:#9ca3af;"></span> <span class="status-dot gray"></span> Free / Upcoming</span>
-          </div>
-
-          <div class="tt-live-table-wrap">
-            <table class="tt-live-table">
-              <thead>
-                <tr>
-                  <th style="text-align:left;min-width:130px;">Class / Section</th>
-                  ${['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'].map(pCode => {
-                    const isColActive = curPeriod && curPeriod.code === pCode;
-                    return `<th class="${isColActive ? 'col-current-period' : ''}">
-                      ${pCode} ${isColActive ? '<span class="pill pri" style="font-size:9.5px;padding:2px 6px;margin-left:4px;">LIVE NOW</span>' : ''}
-                    </th>`;
-                  }).join('')}
-                </tr>
-              </thead>
-              <tbody>
-                ${(d.liveGrid.classes || []).length === 0 ? `
-                  <tr><td colspan="10" style="padding:30px;color:var(--tmu,#5a7a5a);">No published class schedules found for the active department.</td></tr>
-                ` : d.liveGrid.classes.map(cls => `
-                  <tr>
-                    <td class="col-class-name btn-open-class-matrix" data-class-id="${esc(cls.classId)}" data-class-name="${esc(cls.className)}" title="Click to open full timetable in Editor">
-                      ${esc(cls.className)}
-                      <span style="font-size:10px;color:var(--tmu,#6b7280);display:block;font-weight:normal;">${esc(cls.deptCode || '')}</span>
-                    </td>
-                    ${['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'].map(pCode => {
-                      const slot = cls.periods[pCode] || { status: 'free', subject: 'Free' };
-                      const isColActive = curPeriod && curPeriod.code === pCode;
-                      const pillClass = `status-pill-${slot.status || 'free'}`;
-                      const isCombined = Boolean(slot.isCombined || slot.type === 'Combined' || (Array.isArray(slot.combinedWith) && slot.combinedWith.length > 0));
-                      const combList = Array.isArray(slot.combinedWith) ? slot.combinedWith : [];
-                      const combListStr = combList.join(', ');
-                      const combTag = isCombined ? `<span class="slot-comb-tag" title="Combined Class: ${esc(combListStr || 'Multiple sections')}">Comb</span>` : '';
-                      return `
-                        <td class="${isColActive ? 'col-current-period' : ''}">
-                          <div class="tt-slot-cell-pill ${pillClass} ${isCombined ? 'is-combined' : ''} btn-slot-inspect" data-class-id="${esc(cls.classId)}" data-class-name="${esc(cls.className)}" data-period="${esc(pCode)}" data-subject="${esc(slot.subject)}" data-teacher="${esc(slot.teacher)}" data-sub-teacher="${esc(slot.substituteTeacher || '')}" data-room="${esc(slot.room)}" data-status="${esc(slot.status)}" data-time="${esc(slot.time || '')}" data-is-combined="${isCombined ? 'true' : 'false'}" data-combined-with="${esc(combListStr)}" title="Click to inspect period">
-                            <div style="display:flex;align-items:center;justify-content:center;gap:3px;max-width:100%;overflow:hidden;">
-                              <b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(formatSubjectDisplay(slot.subject) || slot.subject || 'Free')}</b>
-                              ${combTag}
-                            </div>
-                            <span style="font-size:10px;opacity:0.85;">${slot.room ? esc(slot.room) : ''}${slot.substituteTeacher ? ` (Sub)` : ''}</span>
-                          </div>
-                        </td>
-                      `;
-                    }).join('')}
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- PANEL 3: ABSENT-TEACHER COVERAGE BOARD (Col 6) -->
-        <div class="tt-cockpit-card tt-col-6" id="panel-absent-coverage">
-          <div class="tt-cockpit-card-head">
-            <div class="tt-cockpit-card-title">
-              <span><re-icon icon="user"></re-icon></span> Absent-Teacher Coverage Board
-              <span class="pill warn" style="font-size:11px;">${d.absentCoverage.length} Faculty on Leave</span>
-            </div>
-            <div class="tt-cockpit-card-actions">
-              <button type="button" class="tt-cockpit-action-btn btn-expand-panel" data-panel="absentCoverage" title="View Detailed Absent Coverage"><re-icon icon="maximize-2"></re-icon> View Details</button>
-            </div>
-          </div>
-          <div class="tt-cockpit-card-body" style="max-height:300px;overflow-y:auto;">
-            ${d.absentCoverage.length === 0 ? `
-              <div style="padding:28px 14px;text-align:center;color:var(--tmu,#5a7a5a);font-size:12.5px;">
-                <re-icon icon="check"></re-icon> 100% faculty attendance recorded for today. No substitute reassignments needed.
-              </div>
-            ` : d.absentCoverage.map(ac => `
-              <div class="tt-absent-item-card">
-                <div class="tt-absent-header">
-                  <span class="tt-absent-name">${esc(ac.teacherName)}</span>
-                  <span class="pill warn" style="font-size:11px;">${esc(ac.leaveType)}</span>
-                </div>
-                <div style="font-size:11px;color:var(--tmu,#6b7280);margin-bottom:6px;">
-                  Reason: ${esc(ac.reason || 'Leave')} • ${ac.uncoveredCount} uncovered period(s)
-                </div>
-
-                ${(ac.slots || []).map(sl => `
-                  <div class="tt-slot-assign-row">
-                    <div>
-                      <b>${esc(sl.className)} (${esc(sl.period)})</b>: ${esc(sl.subject)} in ${esc(sl.room || 'Room')}
-                    </div>
-                    <div>
-                      ${sl.hasSubstitute ? `
-                        <span class="pill pri" style="font-size:10.5px;"><re-icon icon="check"></re-icon> Sub: ${esc(sl.substituteTeacher)}</span>
-                      ` : `
-                        <div class="tt-candidate-chips">
-                          <span style="font-size:10.5px;color:#dc2626;font-weight:700;">Uncovered</span>
-                          ${!isUserAdminOrPrincipalReadOnly() ? `${(sl.candidates || []).slice(0, 2).map(c => `
-                            <button type="button" class="tt-candidate-chip btn-quick-assign-sub" data-class-id="${esc(sl.classId)}" data-class-name="${esc(sl.className)}" data-period-number="${sl.periodNumber}" data-orig-id="${esc(ac.teacherId)}" data-orig-name="${esc(ac.teacherName)}" data-sub-id="${esc(c.teacherId)}" data-sub-name="${esc(c.teacherName)}" data-subject="${esc(sl.subject)}" data-room="${esc(sl.room)}" title="1-Click Assign Substitute">
-                              + ${esc(c.teacherName)}
-                            </button>
-                          `).join('')}
-                          <button type="button" class="btn-out btn-open-sub-finder" data-class-id="${esc(sl.classId)}" data-period="${esc(sl.period)}" data-day="${esc(d.currentDay)}" data-teacher="${esc(ac.teacherName)}" data-subject="${esc(sl.subject)}" style="padding:2px 7px;font-size:10.5px;"><re-icon icon="bolt"></re-icon> Finder</button>` : ''}
-                        </div>
-                      `}
-                    </div>
-                  </div>
-                `).join('')}
-              </div>
-            `).join('')}
-          </div>
-        </div>
-
-        <!-- PANEL 5: LIVE ROOM & EMERGENCY MAP (Col 6) -->
-        <div class="tt-cockpit-card tt-col-6" id="panel-rooms-map">
-          <div class="tt-cockpit-card-head">
-            <div class="tt-cockpit-card-title">
-              <span><re-icon icon="building2"></re-icon></span> Live Room &amp; Emergency Map (${curPeriod ? esc(curPeriod.code) : 'Current'})
-              <span class="pill pri" style="font-size:11px;">${d.roomsMap.freeNow.length} Available</span>
-            </div>
-            <div class="tt-cockpit-card-actions">
-              <button type="button" class="tt-cockpit-action-btn btn-expand-panel" data-panel="roomsMap" title="View Detailed Room Telemetry"><re-icon icon="maximize-2"></re-icon> View Details</button>
-            </div>
-          </div>
-          <div class="tt-cockpit-card-body">
-            <div style="display:flex;gap:12px;margin-bottom:10px;font-size:11.5px;font-weight:600;">
-              <span style="color:#16a34a;"><span class="status-dot green"></span> ${d.roomsMap.freeNow.length} Free</span>
-              <span style="color:#dc2626;"><span class="status-dot red"></span> ${d.roomsMap.occupiedNow.length} Occupied</span>
-              <span style="color:#d97706;"><re-icon icon="settings"></re-icon> ${d.roomsMap.maintenance.length} Maintenance</span>
-            </div>
-
-            <div class="tt-room-pills-grid">
-              ${d.roomsMap.freeNow.map(r => `
-                <div class="tt-room-tile free btn-free-room-select" data-room-id="${esc(r.roomId)}" data-hall-no="${esc(r.hallNo)}" title="Click to Emergency Reassign a class here">
-                  <div style="display:flex;justify-content:space-between;align-items:center;">
-                    <b>${esc(r.hallNo)}</b>
-                    <span class="tt-sb-dot ${esc(r.boardStatus || 'offline')}" title="Smart Board: ${esc(r.boardStatus)}"></span>
-                  </div>
-                  <span style="color:#16a34a;font-weight:700;"><re-icon icon="check"></re-icon> Free Now</span>
-                  <span style="font-size:10px;color:var(--tmu,#6b7280);">${r.capacity} seats</span>
-                </div>
-              `).join('')}
-
-              ${d.roomsMap.occupiedNow.map(r => `
-                <div class="tt-room-tile occupied" title="${esc(r.className)}: ${esc(r.subject)} (${esc(r.teacher)})">
-                  <div style="display:flex;justify-content:space-between;align-items:center;">
-                    <b>${esc(r.hallNo)}</b>
-                    <span class="tt-sb-dot ${esc(r.boardStatus || 'offline')}" title="Smart Board: ${esc(r.boardStatus)}"></span>
-                  </div>
-                  <span style="color:#dc2626;font-weight:700;">${esc(r.className)}</span>
-                  <span style="font-size:10px;color:var(--tmu,#6b7280);">${esc(r.teacher)}</span>
-                </div>
-              `).join('')}
-
-              ${d.roomsMap.maintenance.map(r => `
-                <div class="tt-room-tile maintenance" title="${esc(r.statusReason)}">
-                  <div style="display:flex;justify-content:space-between;align-items:center;">
-                    <b>${esc(r.hallNo)}</b>
-                    <span class="tt-sb-dot ${esc(r.boardStatus || 'offline')}" title="Smart Board: ${esc(r.boardStatus)}"></span>
-                  </div>
-                  <span style="color:#d97706;font-weight:700;">Maintenance</span>
-                  <span style="font-size:10px;color:var(--tmu,#6b7280);">${r.affectedSlots} at risk</span>
-                </div>
-              `).join('')}
-            </div>
-
-        <!-- PANEL 6: LIVE SMART BOARD ERRORS STREAM (Col 6) -->
-        <div class="tt-cockpit-card tt-col-6" id="panel-board-errors">
-          <div class="tt-cockpit-card-head">
-            <div class="tt-cockpit-card-title">
-              <span><re-icon icon="monitor"></re-icon></span> Smart Board Real-Time Health &amp; Error Stream
-              <span class="pill ${d.smartBoardErrors.length > 0 ? 'alert' : 'pri'}" style="font-size:11px;">
-                ${d.smartBoardErrors.length > 0 ? `${d.smartBoardErrors.length} Alerts` : 'All Healthy'}
-              </span>
-            </div>
-            <div class="tt-cockpit-card-actions">
-              <button type="button" class="tt-cockpit-action-btn btn-expand-panel" data-panel="boardErrors" title="View Detailed Smart Board Errors"><re-icon icon="maximize-2"></re-icon> View Details</button>
-            </div>
-          </div>
-          <div class="tt-cockpit-card-body" style="max-height:260px;overflow-y:auto;">
-            ${d.smartBoardErrors.length === 0 ? `
-              <div style="padding:28px 14px;text-align:center;color:#16a34a;font-size:12.5px;">
-                <re-icon icon="check"></re-icon> All smart board kiosks are online and reporting healthy heartbeats.
-              </div>
-            ` : d.smartBoardErrors.map(sbe => `
-              <div class="tt-sb-err-item">
-                <div>
-                  <b style="color:#991b1b;">${esc(sbe.roomHallNo)} • ${esc(sbe.errorCode)}</b>
-                  <div style="color:var(--tmu,#6b7280);font-size:11px;margin-top:2px;">${esc(sbe.message)}</div>
-                </div>
-                <div style="display:flex;gap:6px;">
-                  <button type="button" class="btn-out btn-restart-board-cmd" data-board-id="${esc(sbe.boardId)}" style="padding:3px 8px;font-size:11px;">Restart</button>
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-
-        <!-- PANEL 7: LIVE ACADEMIC EVENT TICKER (Col 6) -->
-        <div class="tt-cockpit-card tt-col-6" id="panel-event-ticker">
-          <div class="tt-cockpit-card-head">
-            <div class="tt-cockpit-card-title">
-              <span><re-icon icon="scroll"></re-icon></span> Live Academic Event Ticker (Audit Stream)
-            </div>
-            <div class="tt-cockpit-card-actions">
-              <button type="button" class="tt-cockpit-action-btn btn-expand-panel" data-panel="eventTicker" title="View Detailed Audit Stream"><re-icon icon="maximize-2"></re-icon> View Details</button>
-            </div>
-          </div>
-          <div class="tt-cockpit-card-body">
-            <div class="tt-ticker-list">
-              ${(d.eventTicker || []).length === 0 ? `
-                <div style="padding:20px;text-align:center;color:var(--tmu,#6b7280);font-size:12px;">No recent events logged today.</div>
-              ` : d.eventTicker.map(ev => `
-                <div class="tt-ticker-item">
-                  <span class="tt-ticker-time">${esc(ev.time)}</span>
-                  <div>
-                    <b>${esc(ev.actor)}</b>: ${esc(ev.action)}
-                    <div style="font-size:11px;color:var(--tmu,#6b7280);">${esc(ev.details)}</div>
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        </div>
-
-        <!-- PANEL 8: INTERACTIVE CALENDAR VIEW (teacher.html Style) (Col 6) -->
-        <div class="tt-cockpit-card tt-col-6" id="panel-calendar-view">
-          <div class="tt-cockpit-card-head">
-            <div class="tt-cockpit-card-title">
-              <span><re-icon icon="calendar"></re-icon></span> Academic Calendar Date Navigator
-            </div>
-            <div class="tt-cockpit-card-actions">
-              <button type="button" class="tt-cockpit-action-btn btn-expand-panel" data-panel="calendar" title="View Academic Calendar Details"><re-icon icon="maximize-2"></re-icon> View Details</button>
-            </div>
-          </div>
-          <div class="tt-cockpit-card-body">
-            ${renderCockpitCalendarWidget()}
-          </div>
-        </div>
-
-      </div>
-    </div>
-  `;
+    <div class="tt-dash-wrap">
+      ${renderDashboardHeader(vm)}
+      ${bodyHtml}
+    </div>`;
 }
 
 function renderCockpitCalendarWidget() {
@@ -11682,9 +12041,7 @@ function openCockpitPanelModal(panelKey, d) {
     btn.addEventListener('click', async e => {
       e.stopPropagation();
       const ds = btn.dataset;
-      try {
-        btn.disabled = true;
-        btn.textContent = 'Assigning..';
+      const assignTask = async () => {
         const res = await apiCall('POST', '/timetable/dashboard/quick-assign-substitute', {
           date: state.dashboardDate,
           periodNumber: ds.periodNumber,
@@ -11697,17 +12054,18 @@ function openCockpitPanelModal(panelKey, d) {
           subject: ds.subject,
           room: ds.room
         });
-        if (res && res.ok) {
-          notify(res.message || `Substitute ${ds.subName} assigned successfully!`, 'success');
-          await loadDashboardCockpit();
-          openCockpitPanelModal(panelKey, state.dashboardData);
+        if (!res || !res.ok) throw new Error('Failed to assign substitute');
+        await loadDashboardCockpit();
+        openCockpitPanelModal(panelKey, state.dashboardData);
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(btn, { busy: 'Assigning…', done: 'Assigned' }, assignTask);
         } else {
-          notify(res?.error || 'Failed to assign substitute', 'error');
-          btn.disabled = false;
+          await assignTask();
         }
       } catch (err) {
-        notify('Error assigning substitute: ' + err.message, 'error');
-        btn.disabled = false;
+        if (typeof dbToast === 'function') dbToast('Unable to assign the substitute right now. Please try again in a moment.', 'error');
       }
     });
   });
@@ -11716,9 +12074,7 @@ function openCockpitPanelModal(panelKey, d) {
     btn.addEventListener('click', async e => {
       e.stopPropagation();
       const ds = btn.dataset;
-      try {
-        btn.disabled = true;
-        btn.textContent = 'Nudging..';
+      const nudgeTask = async () => {
         const res = await apiCall('POST', '/timetable/dashboard/nudge-attendance', {
           className: ds.className,
           period: ds.period,
@@ -11726,20 +12082,26 @@ function openCockpitPanelModal(panelKey, d) {
           subject: ds.subject,
           teacherName: ds.teacher
         });
-        if (res && res.ok) {
-          notify(res.message || 'Nudge alert sent to instructor!', 'success');
-          if (ds.alertKey) state.nudgedAlerts.add(ds.alertKey);
+        if (!res || !res.ok) throw new Error('Failed to send alert');
+        if (ds.alertKey) state.nudgedAlerts.add(ds.alertKey);
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(btn, {
+            busy: 'Nudging…',
+            done: 'Nudged',
+            onDone: () => {
+              btn.innerHTML = '<re-icon icon="check"></re-icon> Nudged';
+              btn.classList.add('nudged');
+            }
+          }, nudgeTask);
+        } else {
+          await nudgeTask();
           btn.innerHTML = '<re-icon icon="check"></re-icon> Nudged';
           btn.classList.add('nudged');
-        } else {
-          notify(res?.error || 'Failed to send alert', 'error');
-          btn.disabled = false;
-          btn.innerHTML = '<re-icon icon="bolt"></re-icon> Nudge Teacher';
         }
       } catch (err) {
-        notify('Failed to nudge: ' + err.message, 'error');
-        btn.disabled = false;
-        btn.innerHTML = '<re-icon icon="bolt"></re-icon> Nudge Teacher';
+        if (typeof dbToast === 'function') dbToast('Couldn’t send the attendance reminder. Please try again.', 'error');
       }
     });
   });
@@ -11770,19 +12132,38 @@ function openCockpitPanelModal(panelKey, d) {
   });
 }
 
+function rerenderDashboardCockpit() {
+  const fp = document.getElementById('tt-full-page-container');
+  if (fp && state.view === 'dashboard') {
+    fp.innerHTML = timetableCockpitView();
+    bindDashboardCockpit();
+  }
+}
+
 function bindDashboardCockpit() {
   startCockpitPolling();
+
+  // Mode switchers: Desk / Brief / Floor
+  document.querySelectorAll('[data-dash-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.dashTab;
+      if (!next || next === state.dashboardTab) return;
+      state.dashboardTab = next;
+      rerenderDashboardCockpit();
+    });
+  });
+
+  // Draft preview -> Switch to Live
+  $('#dash-switch-prod-btn')?.addEventListener('click', () => {
+    if (typeof switchEnv === 'function') switchEnv('production');
+  });
 
   // Date picker change
   $('#cockpit-date-picker')?.addEventListener('change', async e => {
     state.dashboardDate = e.target.value;
     setLiveSyncStatus('loading', 'Loading..');
-    await loadDashboardCockpit();
-    const fp = document.getElementById('tt-full-page-container');
-    if (fp && state.view === 'dashboard') {
-      fp.innerHTML = timetableCockpitView();
-      bindDashboardCockpit();
-    }
+    await loadDashboardCockpit(true);
+    rerenderDashboardCockpit();
     setLiveSyncStatus('saved', 'Saved');
   });
 
@@ -11790,12 +12171,8 @@ function bindDashboardCockpit() {
   $('#cockpit-today-btn')?.addEventListener('click', async () => {
     state.dashboardDate = todayIST();
     setLiveSyncStatus('loading', 'Loading..');
-    await loadDashboardCockpit();
-    const fp = document.getElementById('tt-full-page-container');
-    if (fp && state.view === 'dashboard') {
-      fp.innerHTML = timetableCockpitView();
-      bindDashboardCockpit();
-    }
+    await loadDashboardCockpit(true);
+    rerenderDashboardCockpit();
     setLiveSyncStatus('saved', 'Saved');
   });
 
@@ -11803,29 +12180,300 @@ function bindDashboardCockpit() {
   $('#cockpit-dept-select')?.addEventListener('change', async e => {
     state.dashboardDeptFilter = e.target.value;
     setLiveSyncStatus('loading', 'Loading..');
-    await loadDashboardCockpit();
-    const fp = document.getElementById('tt-full-page-container');
-    if (fp && state.view === 'dashboard') {
-      fp.innerHTML = timetableCockpitView();
-      bindDashboardCockpit();
-    }
+    await loadDashboardCockpit(true);
+    rerenderDashboardCockpit();
     setLiveSyncStatus('saved', 'Saved');
   });
 
   // Refresh button
   $('#cockpit-refresh-btn')?.addEventListener('click', async () => {
     setLiveSyncStatus('loading', 'Refreshing..');
-    await loadDashboardCockpit();
-    const fp = document.getElementById('tt-full-page-container');
-    if (fp && state.view === 'dashboard') {
-      fp.innerHTML = timetableCockpitView();
-      bindDashboardCockpit();
-    }
+    await loadDashboardCockpit(true);
+    rerenderDashboardCockpit();
     notify('Dashboard data refreshed.', 'success');
     setLiveSyncStatus('saved', 'Saved');
   });
 
-  // Calendar month navigation
+  // Nudge all overdue sheets
+  $('#dash-nudge-all-btn')?.addEventListener('click', async () => {
+    const btn = $('#dash-nudge-all-btn');
+    const alerts = (state.dashboardData?.unmarkedAlerts || []).filter(ua => {
+      const key = [ua.className, ua.period].join('_');
+      return !state.nudgedAlerts?.has(key);
+    });
+    if (!alerts.length) {
+      notify('All overdue sheets have already been nudged.', 'info');
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = 'Nudging..'; }
+    let sent = 0;
+    for (const ua of alerts) {
+      try {
+        const res = await apiCall('POST', '/timetable/dashboard/nudge-attendance', {
+          className: ua.className,
+          period: ua.period,
+          teacherTrackId: ua.teacherTrackId,
+          subject: ua.subject,
+          teacherName: ua.teacher
+        });
+        if (res && res.ok) {
+          sent++;
+          if (!state.nudgedAlerts) state.nudgedAlerts = new Set();
+          state.nudgedAlerts.add([ua.className, ua.period].join('_'));
+        }
+      } catch (_) {}
+    }
+    if (sent > 0) {
+      notify(`Sent ${sent} attendance reminder${sent === 1 ? '' : 's'}.`, 'success');
+    } else if (typeof dbToast === 'function') {
+      dbToast('Couldn’t send attendance reminders. Please try again.', 'error');
+    }
+    rerenderDashboardCockpit();
+  });
+
+  // Maintenance action -> open Floor inspector on that hall
+  $('#dash-reassign-maint-btn')?.addEventListener('click', () => {
+    const btn = $('#dash-reassign-maint-btn');
+    const hallNo = btn?.dataset.hallNo || '';
+    const vm = buildDashboardCockpitModel(state.dashboardData || {});
+    if (hallNo) {
+      const room = vm.allRooms.find(r => r.hallNo === hallNo);
+      if (room) {
+        state.floorBlock = room.block;
+        state.floorLevel = String(room.floorNum);
+      }
+      state.floorSelectedHall = hallNo;
+    }
+    state.dashboardTab = 'floor';
+    rerenderDashboardCockpit();
+  });
+
+  // Ignore offline board warnings in this session
+  $('#dash-ignore-boards-btn')?.addEventListener('click', () => {
+    if (!state.ignoredBoardIds) state.ignoredBoardIds = new Set();
+    (state.dashboardData?.smartBoardErrors || []).forEach(b => {
+      if (b.boardId) state.ignoredBoardIds.add(String(b.boardId));
+    });
+    notify('Ignored offline board alert for this session.', 'info');
+    rerenderDashboardCockpit();
+  });
+
+  // Jump from Rooms now chips to Floor view
+  document.querySelectorAll('[data-jump-hall]').forEach(el => {
+    el.addEventListener('click', () => {
+      const hallNo = el.dataset.jumpHall;
+      if (!hallNo) return;
+      const vm = buildDashboardCockpitModel(state.dashboardData || {});
+      const room = vm.allRooms.find(r => r.hallNo === hallNo);
+      if (room) {
+        state.floorBlock = room.block;
+        state.floorLevel = String(room.floorNum);
+      }
+      state.floorSelectedHall = hallNo;
+      state.dashboardTab = 'floor';
+      rerenderDashboardCockpit();
+    });
+  });
+
+  document.querySelectorAll('[data-dash-goto]').forEach(el => {
+    el.addEventListener('click', () => {
+      const targetTab = el.dataset.dashGoto;
+      if (!targetTab) return;
+      state.dashboardTab = targetTab;
+      rerenderDashboardCockpit();
+    });
+  });
+
+  // Floor view: Block & Floor filters
+  document.querySelectorAll('[data-floor-block]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.floorBlock = btn.dataset.floorBlock || '';
+      state.floorLevel = '';
+      state.floorSelectedHall = '';
+      rerenderDashboardCockpit();
+    });
+  });
+
+  document.querySelectorAll('[data-floor-level]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.floorLevel = btn.dataset.floorLevel ?? '';
+      state.floorSelectedHall = '';
+      rerenderDashboardCockpit();
+    });
+  });
+
+  // Floor view: Hall tile selection
+  document.querySelectorAll('[data-select-hall]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.floorSelectedHall = btn.dataset.selectHall || '';
+      rerenderDashboardCockpit();
+    });
+  });
+
+  // Floor view: Pick target candidate hall in inspector
+  document.querySelectorAll('[data-pick-move-hall]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const targetHall = btn.dataset.pickMoveHall;
+      if (!targetHall) return;
+      document.querySelectorAll('[data-pick-move-hall]').forEach(c => {
+        c.classList.toggle('is-best', c.dataset.pickMoveHall === targetHall);
+      });
+      const vm = buildDashboardCockpitModel(state.dashboardData || {});
+      const fl = computeFloorSnapshot(vm);
+      const cand = fl.candidates.find(c => c.hallNo === targetHall);
+      const reassignBtn = $('#tt-floor-reassign-all-btn');
+      if (reassignBtn) {
+        reassignBtn.dataset.toHall = targetHall;
+        const countLbl = cand && !cand.allFree ? `${cand.freeCount} matching` : `all ${fl.selectedHall?.sched?.length || 0}`;
+        reassignBtn.textContent = `Reassign ${countLbl} to ${targetHall}`;
+      }
+      const perSlotBtn = $('#tt-floor-per-slot-btn');
+      if (perSlotBtn) perSlotBtn.dataset.hallNo = targetHall;
+    });
+  });
+
+  // Floor view: Reassign all slots from maintenance hall to selected candidate hall
+  $('#tt-floor-reassign-all-btn')?.addEventListener('click', async () => {
+    const btn = $('#tt-floor-reassign-all-btn');
+    const fromHall = btn?.dataset.fromHall;
+    const toHall = btn?.dataset.toHall;
+    if (!fromHall || !toHall) return;
+    const vm = buildDashboardCockpitModel(state.dashboardData || {});
+    const fl = computeFloorSnapshot(vm);
+    const sourceRoom = fl.halls.find(h => h.hallNo === fromHall);
+    const targetRoom = fl.halls.find(h => h.hallNo === toHall);
+    const slots = (sourceRoom?.sched || []).filter(rs =>
+      !(targetRoom?.sched || []).some(hs => hs.startMin < rs.endMin && hs.endMin > rs.startMin)
+    );
+    if (!slots.length) {
+      notify(`No conflict-free slots can be moved from ${fromHall} to ${toHall}.`, 'error');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Reassigning..';
+    let moved = 0;
+    for (const sl of slots) {
+      try {
+        const res = await apiCall('POST', '/timetable/dashboard/emergency-reassign-room', {
+          date: state.dashboardDate || todayIST(),
+          classId: sl.classId,
+          className: sl.className,
+          periodNumber: sl.periodNumber || sl.period,
+          oldRoom: fromHall,
+          newRoom: toHall,
+          reason: `Hall ${fromHall} maintenance emergency reassignment`
+        });
+        if (res && res.ok) moved++;
+      } catch (_) {}
+    }
+    notify(
+      moved > 0 ? `Moved ${moved} slot${moved === 1 ? '' : 's'} from ${fromHall} to ${toHall}.` : 'Could not reassign slots.',
+      moved > 0 ? 'success' : 'error'
+    );
+    await loadDashboardCockpit(true);
+    rerenderDashboardCockpit();
+  });
+
+  // Floor view: Per slot / manual hall assignment modal triggers
+  $('#tt-floor-per-slot-btn')?.addEventListener('click', () => {
+    const hallNo = $('#tt-floor-per-slot-btn')?.dataset.hallNo;
+    if (hallNo) openEmergencyRoomReassignModal(hallNo);
+    else openCockpitPanelModal('disruptions', state.dashboardData);
+  });
+
+  $('#tt-floor-assign-here-btn')?.addEventListener('click', () => {
+    const hallNo = $('#tt-floor-assign-here-btn')?.dataset.hallNo;
+    if (hallNo) openEmergencyRoomReassignModal(hallNo);
+  });
+
+  // Floor view: Time scrubber controls
+  $('#tt-floor-now-btn')?.addEventListener('click', () => {
+    state.floorScrubTime = null;
+    rerenderDashboardCockpit();
+  });
+
+  function stepFloorPeriod(dir) {
+    const vm = buildDashboardCockpitModel(state.dashboardData || {});
+    const curMin = dashParseMin(state.floorScrubTime || vm.nowStr) ?? vm.nowMin;
+    const marks = Array.from(new Set(
+      vm.sets.flatMap(s => s.teachingPeriods.map(p => p.startMin))
+    )).sort((a, b) => a - b);
+    if (!marks.length) return;
+    let targetMin = marks[0];
+    if (dir < 0) {
+      const prev = marks.filter(m => m < curMin - 1);
+      targetMin = prev.length ? prev[prev.length - 1] : marks[0];
+    } else {
+      const next = marks.filter(m => m > curMin + 1);
+      targetMin = next.length ? next[0] : marks[marks.length - 1];
+    }
+    state.floorScrubTime = dashFmtMin(targetMin);
+    rerenderDashboardCockpit();
+  }
+
+  $('#tt-floor-prev-btn')?.addEventListener('click', () => stepFloorPeriod(-1));
+  $('#tt-floor-next-btn')?.addEventListener('click', () => stepFloorPeriod(1));
+
+  const scrubArea = $('#tt-floor-scrub-area');
+  const scrubTrack = $('#tt-floor-scrub-track');
+  if (scrubArea && scrubTrack) {
+    const applyScrubClientX = clientX => {
+      const rect = scrubTrack.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const vm = buildDashboardCockpitModel(state.dashboardData || {});
+      const targetMin = Math.round((vm.minStart + ratio * (vm.maxEnd - vm.minStart)) / 5) * 5;
+      const clampedMin = Math.max(vm.minStart, Math.min(vm.maxEnd - 1, targetMin));
+      state.floorScrubTime = dashFmtMin(clampedMin);
+
+      const pct = vm.toPct(clampedMin);
+      const knob = scrubTrack.querySelector('.tt-dash-scrub-knob');
+      const needle = scrubTrack.querySelector('.tt-dash-scrub-needle');
+      if (knob) {
+        knob.style.left = `${pct}%`;
+        knob.title = state.floorScrubTime;
+      }
+      if (needle) needle.style.left = `${pct}%`;
+
+      const nowBtn = $('#tt-floor-now-btn');
+      if (nowBtn) nowBtn.disabled = false;
+
+      const tmp = document.createElement('div');
+      tmp.innerHTML = renderDashboardFloor(buildDashboardCockpitModel(state.dashboardData || {}));
+      const nextSub = tmp.querySelector('#tt-floor-sub');
+      const curSub = $('#tt-floor-sub');
+      if (nextSub && curSub) curSub.textContent = nextSub.textContent;
+      const nextGrid = tmp.querySelector('#tt-floor-halls-grid');
+      const curGrid = $('#tt-floor-halls-grid');
+      if (nextGrid && curGrid) curGrid.innerHTML = nextGrid.innerHTML;
+      const nextCounts = tmp.querySelector('.tt-dash-floor-counts');
+      const curCounts = document.querySelector('.tt-dash-floor-counts');
+      if (nextCounts && curCounts) curCounts.innerHTML = nextCounts.innerHTML;
+      const nextInsp = tmp.querySelector('#tt-floor-inspector');
+      const curInsp = $('#tt-floor-inspector');
+      if (nextInsp && curInsp) curInsp.innerHTML = nextInsp.innerHTML;
+    };
+
+    scrubArea.addEventListener('pointerdown', e => {
+      state.floorScrubDragging = true;
+      try { scrubArea.setPointerCapture(e.pointerId); } catch (_) {}
+      applyScrubClientX(e.clientX);
+    });
+    scrubArea.addEventListener('pointermove', e => {
+      if (!state.floorScrubDragging) return;
+      applyScrubClientX(e.clientX);
+    });
+    const finishScrub = e => {
+      if (!state.floorScrubDragging) return;
+      state.floorScrubDragging = false;
+      try { scrubArea.releasePointerCapture(e.pointerId); } catch (_) {}
+      rerenderDashboardCockpit();
+    };
+    scrubArea.addEventListener('pointerup', finishScrub);
+    scrubArea.addEventListener('pointercancel', finishScrub);
+  }
+
+  // Calendar month navigation (retained for compatibility)
   $('#btn-cockpit-cal-prev')?.addEventListener('click', () => {
     let m = state.cockpitCalMonth !== undefined ? state.cockpitCalMonth : new Date().getMonth();
     let y = state.cockpitCalYear || new Date().getFullYear();
@@ -11833,11 +12481,7 @@ function bindDashboardCockpit() {
     if (m < 0) { m = 11; y--; }
     state.cockpitCalMonth = m;
     state.cockpitCalYear = y;
-    const fp = document.getElementById('tt-full-page-container');
-    if (fp && state.view === 'dashboard') {
-      fp.innerHTML = timetableCockpitView();
-      bindDashboardCockpit();
-    }
+    rerenderDashboardCockpit();
   });
 
   $('#btn-cockpit-cal-next')?.addEventListener('click', () => {
@@ -11847,26 +12491,17 @@ function bindDashboardCockpit() {
     if (m > 11) { m = 0; y++; }
     state.cockpitCalMonth = m;
     state.cockpitCalYear = y;
-    const fp = document.getElementById('tt-full-page-container');
-    if (fp && state.view === 'dashboard') {
-      fp.innerHTML = timetableCockpitView();
-      bindDashboardCockpit();
-    }
+    rerenderDashboardCockpit();
   });
 
-  // Calendar date click
   document.querySelectorAll('.btn-cockpit-cal-date').forEach(el => {
     el.addEventListener('click', async () => {
       const dt = el.dataset.date;
       if (!dt) return;
       state.dashboardDate = dt;
       setLiveSyncStatus('loading', 'Loading date..');
-      await loadDashboardCockpit();
-      const fp = document.getElementById('tt-full-page-container');
-      if (fp && state.view === 'dashboard') {
-        fp.innerHTML = timetableCockpitView();
-        bindDashboardCockpit();
-      }
+      await loadDashboardCockpit(true);
+      rerenderDashboardCockpit();
       setLiveSyncStatus('saved', 'Saved');
     });
   });
@@ -11884,7 +12519,7 @@ function bindDashboardCockpit() {
     });
   });
 
-  // Class name click in Live Grid -> open class in Matrix tab
+  // Class name click -> open class in Matrix tab
   document.querySelectorAll('.btn-open-class-matrix').forEach(el => {
     el.addEventListener('click', () => {
       const cId = el.dataset.classId;
@@ -11896,7 +12531,7 @@ function bindDashboardCockpit() {
     });
   });
 
-  // Slot cell click -> Slot Inspector Modal
+  // Slot block click -> Slot Inspector Modal
   document.querySelectorAll('.btn-slot-inspect').forEach(el => {
     el.addEventListener('click', () => {
       openCockpitSlotInspector(el.dataset);
@@ -11908,9 +12543,7 @@ function bindDashboardCockpit() {
     btn.addEventListener('click', async e => {
       e.stopPropagation();
       const ds = btn.dataset;
-      try {
-        btn.disabled = true;
-        btn.textContent = 'Nudging..';
+      const nudgeTask = async () => {
         const res = await apiCall('POST', '/timetable/dashboard/nudge-attendance', {
           className: ds.className,
           period: ds.period,
@@ -11918,20 +12551,26 @@ function bindDashboardCockpit() {
           subject: ds.subject,
           teacherName: ds.teacher
         });
-        if (res && res.ok) {
-          notify(res.message || 'Nudge alert sent to instructor!', 'success');
-          if (ds.alertKey) state.nudgedAlerts.add(ds.alertKey);
+        if (!res || !res.ok) throw new Error('Failed to send alert');
+        if (ds.alertKey) state.nudgedAlerts.add(ds.alertKey);
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(btn, {
+            busy: 'Nudging…',
+            done: 'Nudged',
+            onDone: () => {
+              btn.innerHTML = '<re-icon icon="check"></re-icon> Nudged';
+              btn.classList.add('nudged');
+            }
+          }, nudgeTask);
+        } else {
+          await nudgeTask();
           btn.innerHTML = '<re-icon icon="check"></re-icon> Nudged';
           btn.classList.add('nudged');
-        } else {
-          notify(res?.error || 'Failed to send alert', 'error');
-          btn.disabled = false;
-          btn.innerHTML = '<re-icon icon="bolt"></re-icon> Nudge Teacher';
         }
       } catch (err) {
-        notify('Failed to nudge: ' + err.message, 'error');
-        btn.disabled = false;
-        btn.innerHTML = '<re-icon icon="bolt"></re-icon> Nudge Teacher';
+        if (typeof dbToast === 'function') dbToast('Couldn’t send the attendance reminder. Please try again.', 'error');
       }
     });
   });
@@ -11941,9 +12580,7 @@ function bindDashboardCockpit() {
     btn.addEventListener('click', async e => {
       e.stopPropagation();
       const ds = btn.dataset;
-      try {
-        btn.disabled = true;
-        btn.textContent = 'Assigning..';
+      const assignTask = async () => {
         const res = await apiCall('POST', '/timetable/dashboard/quick-assign-substitute', {
           date: state.dashboardDate,
           periodNumber: ds.periodNumber,
@@ -11956,21 +12593,18 @@ function bindDashboardCockpit() {
           subject: ds.subject,
           room: ds.room
         });
-        if (res && res.ok) {
-          notify(res.message || `Substitute ${ds.subName} assigned successfully!`, 'success');
-          await loadDashboardCockpit();
-          const fp = document.getElementById('tt-full-page-container');
-          if (fp && state.view === 'dashboard') {
-            fp.innerHTML = timetableCockpitView();
-            bindDashboardCockpit();
-          }
+        if (!res || !res.ok) throw new Error('Failed to assign substitute');
+        await loadDashboardCockpit(true);
+        rerenderDashboardCockpit();
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(btn, { busy: 'Assigning…', done: 'Assigned' }, assignTask);
         } else {
-          notify(res?.error || 'Failed to assign substitute', 'error');
-          btn.disabled = false;
+          await assignTask();
         }
       } catch (err) {
-        notify('Error assigning substitute: ' + err.message, 'error');
-        btn.disabled = false;
+        if (typeof dbToast === 'function') dbToast('Unable to assign the substitute right now. Please try again in a moment.', 'error');
       }
     });
   });
@@ -12009,19 +12643,21 @@ function bindDashboardCockpit() {
     btn.addEventListener('click', async e => {
       e.stopPropagation();
       const boardId = btn.dataset.boardId;
-      try {
-        btn.disabled = true;
-        btn.textContent = 'Restarting..';
-        const res = await apiCall('POST', `/timetable/boards/${boardId}/command`, {
+      const restartTask = async () => {
+        await apiCall('POST', `/timetable/boards/${boardId}/command`, {
           command: 'restart_app',
           payload: { reason: 'Remote restart from dashboard' }
         });
-        notify(res.message || 'Restart command dispatched to Smart Board.', 'success');
-        btn.textContent = 'Dispatched';
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(btn, { busy: 'Restarting…', done: 'Dispatched' }, restartTask);
+        } else {
+          await restartTask();
+          btn.textContent = 'Dispatched';
+        }
       } catch (err) {
-        notify('Failed to dispatch command: ' + err.message, 'error');
-        btn.disabled = false;
-        btn.textContent = 'Restart';
+        if (typeof dbToast === 'function') dbToast('Couldn’t send the restart command to the board. Please try again.', 'error');
       }
     });
   });
@@ -12137,14 +12773,15 @@ function openEmergencyRoomReassignModal(targetHallNo) {
   document.body.appendChild(modal);
 
   modal.querySelector('#btn-submit-emergency-room')?.addEventListener('click', async () => {
+    const btn = modal.querySelector('#btn-submit-emergency-room');
     const sel = modal.querySelector('#reassign-class-select');
     const classId = sel?.value;
     const className = sel?.selectedOptions?.[0]?.dataset?.name || 'Class';
     const reason = modal.querySelector('#reassign-room-reason')?.value || 'Emergency reassignment';
 
-    try {
+    const reassignTask = async () => {
       const curP = state.dashboardData?.currentPeriod?.number || 1;
-      const res = await apiCall('POST', '/timetable/dashboard/emergency-reassign-room', {
+      await apiCall('POST', '/timetable/dashboard/emergency-reassign-room', {
         date: state.dashboardDate,
         periodNumber: curP,
         classId,
@@ -12153,7 +12790,8 @@ function openEmergencyRoomReassignModal(targetHallNo) {
         toRoom: targetHallNo,
         reason
       });
-      notify(res.message || `Class ${className} moved to ${targetHallNo}.`, 'success');
+    };
+    const afterReassign = async () => {
       modal.remove();
       await loadDashboardCockpit();
       const fp = document.getElementById('tt-full-page-container');
@@ -12161,8 +12799,21 @@ function openEmergencyRoomReassignModal(targetHallNo) {
         fp.innerHTML = timetableCockpitView();
         bindDashboardCockpit();
       }
+    };
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(btn, {
+          busy: 'Reassigning…',
+          done: 'Reassigned',
+          doneMs: 700,
+          onDone: afterReassign
+        }, reassignTask);
+      } else {
+        await reassignTask();
+        await afterReassign();
+      }
     } catch (err) {
-      notify('Failed to reassign room: ' + err.message, 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t reassign the room. Wait a few seconds and try again.', 'error');
     }
   });
 }
@@ -12240,7 +12891,6 @@ function render() {
     editor: 'Draft Editor',
     workload: 'Workload Analytics',
     faculty: 'Faculty Schedule',
-    free: 'Free Slots Finder',
     rooms: 'Room Allocations',
     overview: 'Department Overview',
     exports: 'Export Center',
@@ -12616,6 +13266,8 @@ function openOrActivateClassTab(className, ws = {}) {
   if (!className || !window.workspace) return;
   const cfg = classTabConfig(className, ws);
   if (window.workspace.tabs.has(cfg.id)) {
+    const existing = window.workspace.tabs.get(cfg.id);
+    if (existing) existing.mode = cfg.mode;
     window.workspace.activateTab(cfg.id);
   } else {
     window.workspace.openTab(cfg);
@@ -13332,6 +13984,9 @@ function showContextMenu(event, entry, target) {
 async function contextAction(action, menu, triggerEvent) {
   const day = menu.dataset.day, period = menu.dataset.period, id = menu.dataset.entryId;
   const entry = resolveSlotEntry(id, day, period) || state.entries.find(x => String(x.id || x._id) === String(id));
+  const actionBtn = (triggerEvent && triggerEvent.target && typeof triggerEvent.target.closest === 'function'
+    ? triggerEvent.target.closest('[data-action]')
+    : null) || (menu && typeof menu.querySelector === 'function' ? menu.querySelector(`[data-action="${action}"]`) : null);
 
   if (action === 'edit' && entry) {
     hideContextMenu();
@@ -13406,17 +14061,36 @@ async function contextAction(action, menu, triggerEvent) {
     return;
   }
   if (action === 'substitute' && entry) {
+    const runSub = async () => { openSubstituteFinderModal(entry, { day, period }); };
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(actionBtn, { busy: 'Opening…', done: 'Opened' }, runSub);
+      } else {
+        await runSub();
+      }
+    } catch (_) {
+      if (typeof dbToast === 'function') dbToast('Finding a substitute didn’t work. Give it another try.', 'error');
+    }
     hideContextMenu();
-    openSubstituteFinderModal(entry, { day, period });
     return;
   }
   if (action === 'copy' && entry) {
-    hideContextMenu();
-    state.clipboard = { ...entry, id: null };
-    if (window.TimetableScratchpad && typeof window.TimetableScratchpad.recordSlotCopy === 'function') {
-      window.TimetableScratchpad.recordSlotCopy(entry, state.filterSection || entry.section);
+    const runCopy = async () => {
+      state.clipboard = { ...entry, id: null };
+      if (window.TimetableScratchpad && typeof window.TimetableScratchpad.recordSlotCopy === 'function') {
+        window.TimetableScratchpad.recordSlotCopy(entry, state.filterSection || entry.section);
+      }
+    };
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(actionBtn, { busy: 'Copying…', done: 'Copied' }, runCopy);
+      } else {
+        await runCopy();
+      }
+    } catch (_) {
+      if (typeof dbToast === 'function') dbToast('Unable to copy the slot right now. Try again, or reload the page if it keeps happening.', 'error');
     }
-    notify(`Slot "${entry.subject}" copied to clipboard.`, 'success');
+    hideContextMenu();
     return;
   }
   if (action === 'cut' && entry) {
@@ -13447,25 +14121,37 @@ async function contextAction(action, menu, triggerEvent) {
     notify(`Slot "${entry.subject}" cut to clipboard.`, 'success');
   }
   if (action === 'stash' && entry) {
-    hideContextMenu();
-    if (window.TimetableScratchpad) {
-      window.TimetableScratchpad.saveSlotToStash(entry, state.filterSection || entry.section, {
-        sourceEvent: triggerEvent,
-        sourceMenu: menu,
-        day: day,
-        period: period,
-        id: id
-      });
+    const runStash = async () => {
+      if (window.TimetableScratchpad) {
+        window.TimetableScratchpad.saveSlotToStash(entry, state.filterSection || entry.section, {
+          sourceEvent: triggerEvent,
+          sourceMenu: menu,
+          day: day,
+          period: period,
+          id: id
+        });
+      }
+    };
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(actionBtn, { busy: 'Saving…', done: 'Saved' }, runStash);
+      } else {
+        await runStash();
+      }
+    } catch (_) {
+      if (typeof dbToast === 'function') dbToast('We couldn’t save the slot to your stash just now. Please try again in a moment.', 'error');
     }
+    hideContextMenu();
+    return;
   }
   if (action === 'clear' && entry) {
     hideContextMenu();
-    await deleteEntry(id || entry.id || entry._id);
+    await deleteEntry(id || entry.id || entry._id, actionBtn);
     return;
   }
   if (action === 'extend' && entry) {
     hideContextMenu();
-    await extendSlotDuration(entry.id || entry._id);
+    await extendSlotDuration(entry.id || entry._id, actionBtn);
     return;
   }
   if (action === 'comment') {
@@ -13492,14 +14178,15 @@ async function contextAction(action, menu, triggerEvent) {
         entry.comment = comment;
         markCurrentTabDirty();
         persistState();
-        notify('Comment saved.', 'success');
       }
     }
   }
   if (action === 'paste' && state.clipboard) {
     const currentSection = state.filterSection || state.clipboard.section;
     if (window.TimetableScratchpad && typeof window.TimetableScratchpad.executeCellPaste === 'function') {
-      await window.TimetableScratchpad.executeCellPaste(state.clipboard, day, period, currentSection);
+      await window.TimetableScratchpad.executeCellPaste(state.clipboard, day, period, currentSection, actionBtn, {
+        errorMessage: 'Couldn’t paste the slot. Please try again.'
+      });
       hideContextMenu();
       return;
     }
@@ -13533,16 +14220,36 @@ async function contextAction(action, menu, triggerEvent) {
       return notify('Cannot paste over a pinned slot (Rule PER-12).', 'error');
     }
     const remaining = state.entries.filter(x => !displaced.some(d => String(d.id || d._id) === String(x.id || x._id)));
-    recordHistory(`Paste ${pasteCand.subject}`);
-    state.entries = [...remaining, pasteCand];
+    const prevEntries = state.entries.slice();
     const currentTabId = window.workspace && window.workspace.activeTabId;
-    if (currentTabId && state.tabData && state.tabData[currentTabId]) {
-      state.tabData[currentTabId].entries = state.entries;
+    const prevTabEntries = (currentTabId && state.tabData && state.tabData[currentTabId] && Array.isArray(state.tabData[currentTabId].entries))
+      ? state.tabData[currentTabId].entries.slice()
+      : null;
+    const pasteTask = async () => {
+      recordHistory(`Paste ${pasteCand.subject}`);
+      state.entries = [...remaining, pasteCand];
+      if (currentTabId && state.tabData && state.tabData[currentTabId]) {
+        state.tabData[currentTabId].entries = state.entries;
+      }
+      markCurrentTabDirty();
+      render();
+      const saveRes = await persistState({ silentError: true });
+      if (saveRes && saveRes.ok === false) throw new Error(saveRes.error || 'Paste failed');
+    };
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(actionBtn, { busy: 'Pasting…', done: 'Pasted' }, pasteTask);
+      } else {
+        await pasteTask();
+      }
+    } catch (_) {
+      state.entries = prevEntries;
+      if (currentTabId && state.tabData && state.tabData[currentTabId] && prevTabEntries) {
+        state.tabData[currentTabId].entries = prevTabEntries;
+      }
+      render();
+      if (typeof dbToast === 'function') dbToast('Couldn’t paste the slot. Please try again.', 'error');
     }
-    markCurrentTabDirty();
-    render();
-    persistState();
-    notify('Entry pasted.', 'success');
   }
   hideContextMenu();
 }
@@ -13652,18 +14359,24 @@ function openSubstituteFinderModal(entry, target = {}) {
 
   // Revert action if substitution exists
   backdrop.querySelector('#revert-sub-btn')?.addEventListener('click', async () => {
+    const revertBtn = backdrop.querySelector('#revert-sub-btn');
     if (!existingSub || !existingSub.overrideId) {
       return notify('Substitution is linked to official leave workflow and cannot be removed here.', 'warn');
     }
-    try {
-      notify('Reverting substitution…', 'saving');
+    const revertTask = async () => {
       await apiCall('DELETE', `/timetable/assign-substitute/${existingSub.overrideId}`);
-      cleanup();
       await loadSubstitutionsAndLeaves();
       render();
-      notify('Substitution reverted successfully.', 'success');
-    } catch (err) {
-      notify('Failed to revert substitution: ' + err.message, 'error');
+    };
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(revertBtn, { busy: 'Reverting…', done: 'Reverted', doneMs: 700, onDone: cleanup }, revertTask);
+      } else {
+        await revertTask();
+        cleanup();
+      }
+    } catch (_) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t revert the substitution. Please try again.', 'error');
     }
   });
 
@@ -13739,9 +14452,7 @@ function openSubstituteFinderModal(entry, target = {}) {
           const subName = btn.dataset.teacher;
           const subId = btn.dataset.teacherId;
           const curDate = backdrop.querySelector('#sub-target-date')?.value || todayStr;
-
-          try {
-            notify(`Assigning ${subName} as substitute…`, 'saving');
+          const assignTask = async () => {
             await apiCall('POST', '/timetable/assign-substitute', {
               classId: getSelectedClassId(),
               className: targetSection,
@@ -13755,13 +14466,18 @@ function openSubstituteFinderModal(entry, target = {}) {
               room: entry.room,
               reason: `Substitution for ${originalTeacher}`
             });
-
-            cleanup();
             await loadSubstitutionsAndLeaves();
             render();
-            notify(`<re-icon icon="check"></re-icon> Assigned ${subName} as substitute for ${originalTeacher}.`, 'success');
-          } catch (err) {
-            notify('Failed to assign substitute: ' + err.message, 'error');
+          };
+          try {
+            if (typeof withBtn === 'function') {
+              await withBtn(btn, { busy: 'Assigning…', done: 'Assigned', doneMs: 700, onDone: cleanup }, assignTask);
+            } else {
+              await assignTask();
+              cleanup();
+            }
+          } catch (_) {
+            if (typeof dbToast === 'function') dbToast('Unable to assign the substitute right now. Please try again.', 'error');
           }
         });
       });
@@ -15716,7 +16432,7 @@ async function deletePreset(id) {
     render();
     notify('Preset deleted.', 'success');
   } catch (err) {
-    notify('Delete failed: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t delete the layout preset. Please try again.', 'error');
   }
 }
 
@@ -15739,7 +16455,8 @@ async function clearDraft() {
   state.entries = [];
   markCurrentTabDirty();
   render();
-  persistState();
+  const saveRes = await persistState({ force: true });
+  if (saveRes && saveRes.ok === false) return;
   notify('Draft cleared. Use Undo to restore if needed.', 'info');
 }
 
@@ -15867,25 +16584,34 @@ function openSavePublishModal() {
     const versionName = backdrop.querySelector('#dev-ver-name')?.value?.trim();
     const notes = backdrop.querySelector('#dev-ver-notes')?.value?.trim();
 
-    if (devBtn) { devBtn.disabled = true; devBtn.textContent = 'Saving Draft to DB…'; }
-    notify('Saving development draft to database…', 'saving');
-
-    try {
+    const saveVersionTask = async () => {
       // The draft is already in the workspace; saving it here pins a named version of it (task 1.6).
-      await persistState();
+      const saveRes = await persistState({ silentError: true });
+      if (saveRes && saveRes.ok === false) throw new Error(saveRes.error || 'Could not save draft.');
       const tabId = window.workspace?.activeTabId;
       const tabCtx = (tabId && state.tabData && state.tabData[tabId]) || null;
       const wsId = tabCtx?.devWorkspaceId || state.devWorkspaceId;
-      if (!wsId) throw new Error('Your department has no Development workspace yet. Create one in the Workspaces Hub first.');
+      if (!wsId) throw new Error('Your department has no Development workspace yet.');
       const label = [versionName || `Draft saved ${new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}`, notes].filter(Boolean).join(' — ');
       await apiCall('POST', `/timetable/workspaces/${wsId}/versions/save-named`, { name: label });
-      closeModal();
-      notify('<re-icon icon="check"></re-icon> Development draft saved as a named version.', 'success');
       invalidateSlotSourceCache('development');
       render();
-    } catch (err) {
-      notify('Failed to save development draft: ' + err.message, 'error');
-      if (devBtn) { devBtn.disabled = false; devBtn.innerHTML = '<re-icon icon="save"></re-icon> Save to Development DB'; }
+    };
+
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(devBtn, {
+          busy: 'Saving Version…',
+          done: 'Saved Version',
+          doneMs: 700,
+          onDone: () => closeModal()
+        }, saveVersionTask);
+      } else {
+        await saveVersionTask();
+        closeModal();
+      }
+    } catch (_) {
+      if (typeof dbToast === 'function') dbToast('Saving the version didn’t work. Check your connection and try again.', 'error');
     }
   });
 
@@ -15934,21 +16660,27 @@ function openSavePublishModal() {
     const versionName = backdrop.querySelector('#prod-ver-name')?.value?.trim();
     const notes = backdrop.querySelector('#prod-ver-notes')?.value?.trim();
 
-    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Submitting to HoD…'; }
-    notify('Submitting timetable to HoD for approval…', 'saving');
-
-    try {
-      const submitRes = await submitDevelopmentClass({ classId, message: versionName, notes, effectiveDate });
-      closeModal();
-      const addedList = Array.isArray(submitRes?.addedCombinedClasses) ? submitRes.addedCombinedClasses : [];
-      const addedNote = addedList.length ? ` Combined siblings auto-included: ${addedList.map(c => c.className || c.classId).join(', ')}.` : '';
-      notify(`<re-icon icon="clipboard-list"></re-icon> Timetable submitted to HoD for verification (effective ${esc(effectiveDate)}).${esc(addedNote)}`, 'success');
+    const submitTask = async () => {
+      await submitDevelopmentClass({ classId, message: versionName, notes, effectiveDate, silentToast: true });
       state.dirty = false;
       await loadState(classId, tabId, true);
       render();
-    } catch (err) {
-      notify('Failed to submit verification request: ' + err.message, 'error');
-      if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = '<re-icon icon="clipboard-list"></re-icon> Submit to HoD for Verification'; }
+    };
+
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(submitBtn, {
+          busy: 'Submitting…',
+          done: 'Submitted',
+          doneMs: 700,
+          onDone: () => closeModal()
+        }, submitTask);
+      } else {
+        await submitTask();
+        closeModal();
+      }
+    } catch (_) {
+      if (typeof dbToast === 'function') dbToast('Something went wrong while submitting the class. Please try again.', 'error');
     }
   });
 }
@@ -15998,9 +16730,15 @@ async function saveEntry() {
   }
 
   const targetId = String(candidate.id || state.selectedId);
+  const btn = document.getElementById('save-slot');
+  const prevEntries = state.entries.slice();
+  const currentTabId = window.workspace && window.workspace.activeTabId;
+  const prevTabEntries = (currentTabId && state.tabData && state.tabData[currentTabId] && Array.isArray(state.tabData[currentTabId].entries))
+    ? state.tabData[currentTabId].entries.slice()
+    : null;
 
   state.modalBusy = true;
-  try {
+  const saveTask = async () => {
     const classId = getSelectedClassId();
     const isOnline = window.TimetableNet ? window.TimetableNet.isOnline() : navigator.onLine;
 
@@ -16020,7 +16758,6 @@ async function saveEntry() {
     if (index >= 0) state.entries[index] = candidate;
     else state.entries.push(candidate);
 
-    const currentTabId = window.workspace && window.workspace.activeTabId;
     if (currentTabId && state.tabData && state.tabData[currentTabId]) {
       const tabEntries = state.tabData[currentTabId].entries || [];
       const tabIdx = tabEntries.findIndex(x => String(x.id || x._id) === targetId);
@@ -16030,17 +16767,31 @@ async function saveEntry() {
     }
     syncCombinedMemberTabs(candidate, prevEntry);
     markCurrentTabDirty();
-    closeModal();
     render();
-    persistState();
-    notify(index >= 0 ? 'Timetable entry updated.' : 'Timetable entry saved to draft.', 'success');
-  } catch (err) {
-    notify('Save failed: ' + err.message, 'error');
+    const saveRes = await persistState({ silentError: true });
+    if (saveRes && saveRes.ok === false) {
+      throw new Error(saveRes.error || 'Failed to update slot');
+    }
+  };
+  try {
+    if (typeof withBtn === 'function') {
+      await withBtn(btn, { busy: 'Saving…', done: 'Saved', doneMs: 700, onDone: () => closeModal() }, saveTask);
+    } else {
+      await saveTask();
+      closeModal();
+    }
+  } catch (_) {
+    state.entries = prevEntries;
+    if (currentTabId && state.tabData && state.tabData[currentTabId] && prevTabEntries) {
+      state.tabData[currentTabId].entries = prevTabEntries;
+    }
+    render();
+    if (typeof dbToast === 'function') dbToast('Something went wrong while updating the slot. Wait a few seconds and try again.', 'error');
   }
   state.modalBusy = false;
 }
 
-async function deleteEntry(id) {
+async function deleteEntry(id, triggerBtn = null) {
   const targetId = String(id);
   const entry = resolveSlotEntry(targetId) || state.entries.find(x => String(x.id || x._id) === targetId);
   if (!entry) return notify('Entry no longer exists.', 'warn');
@@ -16062,18 +16813,40 @@ async function deleteEntry(id) {
   });
   if (!confirmed) return;
 
-  recordHistory(`Delete ${entry.subject}`);
-  state.entries = state.entries.filter(x => String(x.id || x._id) !== targetId);
+  const btn = triggerBtn || document.getElementById('del-slot');
+  const prevEntries = state.entries.slice();
   const currentTabId = window.workspace && window.workspace.activeTabId;
-  if (currentTabId && state.tabData && state.tabData[currentTabId]) {
-    state.tabData[currentTabId].entries = (state.tabData[currentTabId].entries || []).filter(x => String(x.id || x._id) !== targetId);
+  const prevTabEntries = (currentTabId && state.tabData && state.tabData[currentTabId] && Array.isArray(state.tabData[currentTabId].entries))
+    ? state.tabData[currentTabId].entries.slice()
+    : null;
+
+  const clearTask = async () => {
+    recordHistory(`Delete ${entry.subject}`);
+    state.entries = state.entries.filter(x => String(x.id || x._id) !== targetId);
+    if (currentTabId && state.tabData && state.tabData[currentTabId]) {
+      state.tabData[currentTabId].entries = (state.tabData[currentTabId].entries || []).filter(x => String(x.id || x._id) !== targetId);
+    }
+    syncCombinedMemberTabs(null, entry);
+    markCurrentTabDirty();
+    closeModal();
+    render();
+    const saveRes = await persistState({ silentError: true });
+    if (saveRes && saveRes.ok === false) throw new Error(saveRes.error || 'Failed to clear slot');
+  };
+  try {
+    if (typeof withBtn === 'function') {
+      await withBtn(btn || null, { busy: 'Clearing…', done: 'Cleared' }, clearTask);
+    } else {
+      await clearTask();
+    }
+  } catch (_) {
+    state.entries = prevEntries;
+    if (currentTabId && state.tabData && state.tabData[currentTabId] && prevTabEntries) {
+      state.tabData[currentTabId].entries = prevTabEntries;
+    }
+    render();
+    if (typeof dbToast === 'function') dbToast('The slot wasn’t cleared. Wait a few seconds and try again.', 'error');
   }
-  syncCombinedMemberTabs(null, entry);
-  markCurrentTabDirty();
-  closeModal();
-  render();
-  persistState();
-  notify('Timetable entry deleted.', 'success');
 }
 
 function copyEntry(entry) {
@@ -16640,30 +17413,26 @@ function openPublishWorkflowModal(preview) {
   if (confirmBtn && !hasConflicts) {
     confirmBtn.addEventListener('click', async () => {
       const summaryInput = backdrop.querySelector('#publish-summary-input');
-      const fanoutChk = backdrop.querySelector('#publish-fanout-chk');
-
-      confirmBtn.disabled = true;
-      confirmBtn.textContent = 'Submitting…';
-      notify('Submitting timetable for approval…', 'saving');
-
-      try {
+      const publishTask = async () => {
         // Development no longer publishes straight to Production: the draft goes to the workspace
         // Submit, then approval and the push (task 1.6, rulebook ENV-2).
-        const result = await submitDevelopmentClass({
+        await submitDevelopmentClass({
           classId: getSelectedClassId(),
-          message: summaryInput?.value?.trim() || 'Submitted from Development Workspace'
+          message: summaryInput?.value?.trim() || 'Submitted from Development Workspace',
+          silentToast: true
         });
-
-        closeModal();
         await loadState();
         render();
-
-        const where = result && result.commit && result.commit.trackId ? ` (${result.commit.trackId})` : '';
-        notify(`<re-icon icon="rocket"></re-icon> Timetable submitted for approval${where}. Once approved, the coordinator commits it.`, 'success');
-      } catch (err) {
-        confirmBtn.disabled = false;
-        confirmBtn.innerHTML = 'Submit for Approval <re-icon icon="rocket"></re-icon>';
-        notify('Submit failed: ' + err.message, 'error');
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(confirmBtn, { busy: 'Submitting…', done: 'Submitted', doneMs: 700, onDone: closeModal }, publishTask);
+        } else {
+          await publishTask();
+          closeModal();
+        }
+      } catch (_) {
+        if (typeof dbToast === 'function') dbToast('Something went wrong while submitting the class. Please try again.', 'error');
       }
     });
   }
@@ -16684,8 +17453,9 @@ async function resetDraft() {
   recordHistory('Reset to Production');
   state.entries = state.production.map(x => ({ ...x, status: 'draft', id: uid() }));
   markCurrentTabDirty();
-  await persistState();
+  const saveRes = await persistState({ force: true });
   render();
+  if (saveRes && saveRes.ok === false) return;
   notify('Draft reset to production snapshot.', 'info');
 }
 
@@ -16779,13 +17549,14 @@ async function openVersionCompare(aId, bId) {
     backdrop.querySelector('.close-compare-modal')?.addEventListener('click', () => backdrop.remove());
     backdrop.addEventListener('click', e => { if (e.target === backdrop) backdrop.remove(); });
   } catch (err) {
-    notify('Could not compare: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t compare the versions. Please try again.', 'error');
   }
 }
 
-async function restoreVersion(vId) {
+async function restoreVersion(vId, btn = null) {
   const v = (state.versions || []).find(x => String(x._id) === String(vId));
   if (!v) return notify('Version record not found.', 'warn');
+  const targetBtn = btn || document.querySelector(`.restore-version-btn[data-version-id="${vId}"]`) || null;
 
   // Development versions live in the workspace: restoring puts that version of this class back
   // into the draft as logged actions, and Undo can take it back (task 1.5).
@@ -16804,11 +17575,18 @@ async function restoreVersion(vId) {
       confirmClass: 'btn-pri'
     });
     if (!ok) return;
-    try {
+    const restoreDevTask = async () => {
       await apiCall('POST', `/timetable/workspaces/${wsId}/versions/${vId}/restore`, { scope: 'class', classId });
       await loadState(classId, window.workspace?.activeTabId, true);
       await loadVersions();
       render();
+    };
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(targetBtn, { busy: 'Restoring…', done: 'Restored' }, restoreDevTask);
+      } else {
+        await restoreDevTask();
+      }
     } catch (err) {
       if (typeof dbToast === 'function') dbToast('The version wasn’t restored. Please try again.', 'error');
     }
@@ -16829,10 +17607,8 @@ async function restoreVersion(vId) {
   });
   if (!confirmed) return;
 
-  notify(`Restoring version ${verLabel}…`, 'saving');
-  try {
+  const restoreProdTask = async () => {
     await apiCall('POST', `/timetable/versions/${vId}/restore`);
-    notify(`Version ${verLabel} restored as new draft!`, 'success');
 
     // Switch to development mode & editor view
     updateWorkspaceMode('development');
@@ -16841,8 +17617,15 @@ async function restoreVersion(vId) {
     // Reload state and render
     await loadState();
     render();
+  };
+  try {
+    if (typeof withBtn === 'function') {
+      await withBtn(targetBtn, { busy: 'Restoring…', done: 'Restored' }, restoreProdTask);
+    } else {
+      await restoreProdTask();
+    }
   } catch (err) {
-    notify('Failed to restore version: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('The version wasn’t restored. Please try again.', 'error');
   }
 }
 
@@ -16934,9 +17717,12 @@ async function loadAttendanceInsights() {
         state.pedagogicalInsights = pedRes.data;
       }
     } catch (_) {}
+    return true;
   } catch (err) {
     console.error('Failed to load class attendance analytics:', err);
     state.attendanceInsights = null;
+    if (typeof dbToast === 'function') dbToast('The insights weren’t loaded. Give it another try.', 'error');
+    return false;
   } finally {
     state.loadingAttendance = false;
     state.loading = false;
@@ -17212,7 +17998,7 @@ function canMakeDoubleEntry(entry) {
   return !occupiedNext;
 }
 
-function extendSlotDuration(entryId) {
+async function extendSlotDuration(entryId, btn = null) {
   if (isReadOnlyMode()) {
     return notify('Timetable is currently read-only.', 'warn');
   }
@@ -17224,44 +18010,54 @@ function extendSlotDuration(entryId) {
   }
 
   const currentDuration = Number(entry.duration || 1);
+  if (currentDuration !== 1 && currentDuration !== 2) {
+    notify('Labs and multi-period blocks must be configured via the slot dialog.', 'info');
+    return;
+  }
+  if (currentDuration === 1 && !canMakeDoubleEntry(entry)) {
+    const startPeriod = parseInt(String(entry.period).replace(/\D/g, ''), 10) || 1;
+    return notify(`Cannot extend to double: P${startPeriod + 1} is already occupied or exceeds grid bounds.`, 'warn');
+  }
 
-  if (currentDuration === 1) {
-    if (!canMakeDoubleEntry(entry)) {
-      const startPeriod = parseInt(String(entry.period).replace(/\D/g, ''), 10) || 1;
-      return notify(`Cannot extend to double: P${startPeriod + 1} is already occupied or exceeds grid bounds.`, 'warn');
-    }
+  const nextDuration = currentDuration === 1 ? 2 : 1;
+  const isCombined = entry.kind === 'combined'
+    || entry.type === 'Combined'
+    || (Array.isArray(entry.combinedWith) && entry.combinedWith.length > 0)
+    || Boolean(entry.combinedGroupId);
+  const nextKind = isCombined ? 'combined' : (nextDuration === 2 ? 'double' : 'single');
+  const candidate = { ...entry, duration: nextDuration, span: nextDuration, kind: nextKind };
+  const prevEntries = state.entries.slice();
+  const currentTabId = window.workspace && window.workspace.activeTabId;
+  const prevTabEntries = (currentTabId && state.tabData && state.tabData[currentTabId] && Array.isArray(state.tabData[currentTabId].entries))
+    ? state.tabData[currentTabId].entries.slice()
+    : null;
 
-    const candidate = { ...entry, duration: 2, span: 2, kind: 'double' };
-    recordHistory(`Convert "${entry.subject}" single to double`);
+  const extendTask = async () => {
+    recordHistory(nextDuration === 2 ? `Convert "${entry.subject}" single to double` : `Reset double "${entry.subject}" to single period`);
     state.entries = state.entries.map(x => String(x.id || x._id) === targetId ? candidate : x);
-    const currentTabId = window.workspace && window.workspace.activeTabId;
     if (currentTabId && state.tabData && state.tabData[currentTabId]) {
       state.tabData[currentTabId].entries = (state.tabData[currentTabId].entries || []).map(x => String(x.id || x._id) === targetId ? candidate : x);
     }
     markCurrentTabDirty();
     render();
-    persistState();
-    notify(`Converted "${entry.subject}" to 2-period double (${spanTimeFor(entry.period, 2)}).`, 'success');
-    return;
-  }
+    const saveRes = await persistState({ silentError: true });
+    if (saveRes && saveRes.ok === false) throw new Error(saveRes.error || 'Extend failed');
+  };
 
-  if (currentDuration === 2) {
-    // Resetting double back to single
-    const candidate = { ...entry, duration: 1, span: 1, kind: 'single' };
-    recordHistory(`Reset double "${entry.subject}" to single period`);
-    state.entries = state.entries.map(x => String(x.id || x._id) === targetId ? candidate : x);
-    const currentTabId = window.workspace && window.workspace.activeTabId;
-    if (currentTabId && state.tabData && state.tabData[currentTabId]) {
-      state.tabData[currentTabId].entries = (state.tabData[currentTabId].entries || []).map(x => String(x.id || x._id) === targetId ? candidate : x);
+  try {
+    if (typeof withBtn === 'function') {
+      await withBtn(btn || null, { busy: 'Updating…', done: 'Updated' }, extendTask);
+    } else {
+      await extendTask();
     }
-    markCurrentTabDirty();
+  } catch (_) {
+    state.entries = prevEntries;
+    if (currentTabId && state.tabData && state.tabData[currentTabId] && prevTabEntries) {
+      state.tabData[currentTabId].entries = prevTabEntries;
+    }
     render();
-    persistState();
-    notify(`Reset "${entry.subject}" back to 1 period span.`, 'info');
-    return;
+    if (typeof dbToast === 'function') dbToast('Something went wrong while extending the slot to a double period. Try again, or reload the page if it keeps happening.', 'error');
   }
-
-  notify('Labs and multi-period blocks must be configured via the slot dialog.', 'info');
 }
 
 // TIM-1: the set a class follows. A class not yet given one follows its year (II and III are Set 2).
@@ -17356,7 +18152,7 @@ function bindDragDrop() {
       const targetTab = window.workspace?.getTab(targetTabId);
 
       // Block drops onto analytical projections or read-only views
-      if (targetTab && (targetTab.viewType !== 'section' || targetTab.mode !== 'development')) {
+      if (targetTab && (targetTab.viewType !== 'section' || (state.env || targetTab.mode) !== 'development')) {
         event.dataTransfer.dropEffect = 'none';
         return;
       }
@@ -17381,6 +18177,7 @@ function bindDragDrop() {
       if (rawData) {
         let scratchpadSlot = null;
         let traySubject = null;
+        let slotDragId = null;
         try {
           if (typeof rawData === 'string' && rawData.startsWith('{')) {
             const parsed = JSON.parse(rawData);
@@ -17388,6 +18185,8 @@ function bindDragDrop() {
               scratchpadSlot = parsed.slot || parsed;
             } else if (parsed && parsed.type === 'tt-tray-subject') {
               traySubject = parsed;
+            } else if (parsed && parsed.type === 'tt-slot' && parsed.entryId) {
+              slotDragId = parsed.entryId;
             }
           }
         } catch (e) {}
@@ -17439,7 +18238,7 @@ function bindDragDrop() {
           persistState();
           return;
         }
-        moveEntryTo(rawText || rawData, node.dataset.day, node.dataset.period, event.ctrlKey || event.metaKey);
+        moveEntryTo(slotDragId || rawText || rawData, node.dataset.day, node.dataset.period, event.ctrlKey || event.metaKey);
       }
     });
   });
@@ -17475,7 +18274,9 @@ async function onSectionChange(newSection) {
       if (classId) {
         apiCall('GET', '/timetable/section/' + classId).then(sec => {
           state.entries = flattenSlots(sec.slots || {});
-        }).catch(() => {});
+        }).catch(() => {
+          if (typeof dbToast === 'function') dbToast('Unable to load the timetable right now. Check your connection and try again.', 'error');
+        });
       }
       return;
     }
@@ -17620,11 +18421,7 @@ function openScheduleDeployModal(commitTrackId = null) {
     if (!val) return;
     const goLiveAt = new Date(val).toISOString();
 
-    confirmBtn.disabled = true;
-    confirmBtn.textContent = 'Scheduling…';
-    notify('Scheduling deployment…', 'saving');
-
-    try {
+    const scheduleTask = async () => {
       if (commitTrackId) {
         await apiCall('POST', `/timetable/commits/${commitTrackId}/schedule`, { goLiveAt });
       } else {
@@ -17632,19 +18429,31 @@ function openScheduleDeployModal(commitTrackId = null) {
         await submitDevelopmentClass({
           classId: getSelectedClassId(),
           message: 'Scheduled future deployment from Development Workspace',
-          goLiveAt
+          goLiveAt,
+          silentToast: true
         });
       }
-
-      closeModal();
       document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
       await loadState();
       render();
-      notify('🕒 Timetable deployment scheduled successfully!', 'success');
-    } catch (err) {
-      confirmBtn.disabled = false;
-      confirmBtn.textContent = '🕒 Confirm Scheduled Deploy';
-      notify('Scheduling failed: ' + err.message, 'error');
+    };
+
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(confirmBtn, { busy: 'Scheduling…', done: 'Scheduled', doneMs: 700, onDone: closeModal }, scheduleTask);
+      } else {
+        await scheduleTask();
+        closeModal();
+      }
+    } catch (_) {
+      if (typeof dbToast === 'function') {
+        dbToast(
+          commitTrackId
+            ? 'Something went wrong while scheduling the deployment. Please try again.'
+            : 'Something went wrong while submitting the class. Please try again.',
+          'error'
+        );
+      }
     }
   });
 }
@@ -17876,8 +18685,6 @@ function bindView() {
       }
     });
   }
-  $('#reset-draft')?.addEventListener('click', resetDraft);
-  $('#clear-draft-btn')?.addEventListener('click', clearDraft);
   $('#compare-draft')?.addEventListener('click', () => {
     switchEnv('development');
   });
@@ -17891,10 +18698,13 @@ function bindView() {
     state.workloadTab = 'schedule';
     render();
   });
-  $('#tab-workload-sub')?.addEventListener('click', () => {
-    state.workloadTab = 'subject';
+  $('#tab-workload-set')?.addEventListener('click', () => {
+    state.workloadTab = 'settings';
     render();
   });
+  if (window.TTWorkloadView && typeof window.TTWorkloadView.bind === 'function') {
+    window.TTWorkloadView.bind();
+  }
 
   // Report & analytics exports
   $('#export-workload-btn')?.addEventListener('click', exportWorkloadCSV);
@@ -17926,7 +18736,7 @@ function bindView() {
   document.querySelectorAll('.restore-version-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const vid = btn.dataset.versionId;
-      if (vid) restoreVersion(vid);
+      if (vid) restoreVersion(vid, btn);
     });
   });
   document.querySelectorAll('.inspect-version-btn').forEach(btn => {
@@ -17980,10 +18790,19 @@ function bindView() {
 
   $('#export-attendance-csv')?.addEventListener('click', exportAttendanceCSV);
   $('#refresh-attendance-btn')?.addEventListener('click', async () => {
-    notify('Syncing live attendance metrics…', 'saving');
-    await loadAttendanceInsights();
-    render();
-    notify('Attendance analytics refreshed.', 'success');
+    const btn = $('#refresh-attendance-btn');
+    const refreshTask = async () => {
+      const ok = await loadAttendanceInsights();
+      render();
+      if (!ok) throw new Error('Refresh failed');
+    };
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, refreshTask);
+      } else {
+        await refreshTask();
+      }
+    } catch (_) {}
   });
 
   // Faculty Schedule Filter (Item 8)
@@ -17992,104 +18811,11 @@ function bindView() {
     render();
   });
 
-  // Free Slots & Hall Occupancy Map Bindings (Task 7.2: FEAT-15, TIM-2, ENV-8)
-  $('#room-free-filter')?.addEventListener('change', e => {
-    state.selectedRoom = e.target.value;
-    render();
-  });
-  document.querySelectorAll('.view-room-slots-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.selectedRoom = btn.dataset.room;
-      render();
-    });
-  });
-  document.querySelectorAll('.schedule-in-room-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      openEntryModal(null, { day: btn.dataset.day, period: btn.dataset.period, room: btn.dataset.room || '' });
-    });
-  });
+  // Hall Occupancy Map Day Tab Binding
   document.querySelectorAll('.tt-hall-day-tab').forEach(btn => {
-    if (btn.classList.contains('tt-free-set-tab')) return;
     btn.addEventListener('click', () => {
       state.hallMapDay = btn.dataset.day;
       render();
-    });
-  });
-  document.querySelectorAll('.tt-free-set-tab').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.freeSlotsTimingSet = btn.dataset.set;
-      render();
-    });
-  });
-  document.querySelectorAll('.tt-hall-free-btn[data-hall]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const hallName = btn.dataset.hall;
-      const clickDay = btn.dataset.day || 'Monday';
-      if (isReadOnlyMode()) {
-        return notify('Timetable is read-only in Production or submitted draft mode. Switch to an editable Development draft to assign halls.', 'warn');
-      }
-      const sel = typeof getEditableSelectedSlotForHall === 'function' ? getEditableSelectedSlotForHall() : null;
-      if (!sel) {
-        const clsDoc = state.filterSection
-          ? (_masterData.classes || []).find(c => c.name === state.filterSection)
-          : null;
-        const targetSet = clsDoc ? timingSetForClassDoc(clsDoc) : 'SET_1';
-        const period = targetSet === 'SET_2' ? (btn.dataset.periodS2 || 'P1') : (btn.dataset.periodS1 || 'P1');
-        return openEntryModal(null, { day: clickDay, period, room: hallName });
-      }
-
-      if (!window.TTViews || typeof window.TTViews.evaluateRoomIntervalStatus !== 'function') {
-        return notify('Clock-time hall validation module unavailable.', 'error');
-      }
-
-      const selId = String(sel.entry.id || sel.entry._id || '');
-      const selCombGroup = sel.entry.combinedGroupId ? String(sel.entry.combinedGroupId) : null;
-      const otherEntries = getAllClassesEntries().filter(e => {
-        if (!e) return false;
-        if (String(e.id || e._id || '') === selId && String(e.classId || '') === String(sel.entry.classId || '')) return false;
-        if (selCombGroup && e.combinedGroupId && String(e.combinedGroupId) === selCombGroup) return false;
-        return true;
-      });
-
-      const roomObj = (_masterData.rooms || []).find(r => (r.hallNo || r.name || '').trim().toLowerCase() === hallName.toLowerCase());
-      const newRoomId = roomObj ? String(roomObj._id || roomObj.id || '') : null;
-
-      const currentTabId = window.workspace?.activeTabId;
-      const prevEntries = (state.entries || []).slice();
-      const prevTabEntries = (currentTabId && state.tabData?.[currentTabId]?.entries)
-        ? state.tabData[currentTabId].entries.slice()
-        : null;
-      const patchSlot = x => (x && String(x.id || x._id || '') === selId)
-        ? { ...x, room: hallName, roomId: newRoomId || x.roomId || null }
-        : x;
-
-      const candidateEntries = prevEntries.map(patchSlot);
-
-      btn.disabled = true;
-      state.entries = candidateEntries;
-      if (prevTabEntries && state.tabData[currentTabId]) {
-        state.tabData[currentTabId].entries = prevTabEntries.map(patchSlot);
-      }
-      recordHistory(`Assign hall ${hallName} to ${sel.entry.subject || sel.entry.period}`);
-      markCurrentTabDirty();
-
-      const saveRes = await persistState();
-      btn.disabled = false;
-      if (!saveRes || !saveRes.ok) {
-        state.entries = prevEntries;
-        if (prevTabEntries && state.tabData[currentTabId]) {
-          state.tabData[currentTabId].entries = prevTabEntries;
-        }
-        render();
-        return;
-      }
-
-      if (_slotSourceCache && _slotSourceCache.development) {
-        _slotSourceCache.development.timestamp = 0;
-      }
-      await loadSlotSource(true);
-      render();
-      notify(`Assigned hall ${hallName} to ${sel.entry.subject || 'selected slot'} (${sel.entry.day} ${sel.entry.period}).`, 'success');
     });
   });
 
@@ -19069,10 +19795,10 @@ window.renderReadOnlyMatrix = function renderReadOnlyMatrix(className, gridSlots
 
 // ── Database User State Synchronization ──
 let _userStateSyncTimer = null;
-function syncUserStateToDb(partialState = {}) {
+function syncUserStateToDb(partialState = {}, btn = null) {
   clearTimeout(_userStateSyncTimer);
   _userStateSyncTimer = setTimeout(async () => {
-    try {
+    const syncTask = async () => {
       const token = typeof getToken === 'function' ? getToken() : null;
       const safeWsId = state.activeWorkspaceId || null;
       const payload = {
@@ -19084,7 +19810,7 @@ function syncUserStateToDb(partialState = {}) {
       if (window.workspace && typeof window.workspace.serializeTabs === 'function') {
         payload.openTabs = window.workspace.serializeTabs();
       }
-      await fetch('/api/timetable/user-state', {
+      const res = await fetch('/api/timetable/user-state', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -19092,8 +19818,18 @@ function syncUserStateToDb(partialState = {}) {
         },
         body: JSON.stringify(payload)
       });
+      if (!res.ok) throw new Error('Failed to sync view settings');
+      return res;
+    };
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(btn || null, { busy: 'Saving…', done: 'Saved' }, syncTask);
+      } else {
+        await syncTask();
+      }
     } catch (err) {
       console.warn('[syncUserStateToDb] Warning:', err);
+      if (typeof dbToast === 'function') dbToast('Something went wrong while saving your view settings. Please try again in a moment.', 'error');
     }
   }, 1000);
 }

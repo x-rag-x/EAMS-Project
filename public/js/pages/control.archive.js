@@ -67,7 +67,7 @@
   /** A locked vault anywhere brings back the Locked screen (A-S6). */
   function failed(err) {
     if (err && err.status === 423) { closeDialog(); stopClock(); return renderLocked(); }
-    say((err && err.message) || 'Something went wrong', 'danger');
+    if (typeof dbToast === 'function') dbToast('Unable to complete that action right now. Please try again.', 'error');
   }
 
   // ── Address ──
@@ -110,7 +110,7 @@
         root().innerHTML = '<div class="arc-card arc-center"><h2>Archive</h2><p>The archive is for Sudo Admins.</p></div>';
         return;
       }
-      root().innerHTML = '<div class="arc-card arc-center"><h2>Archive could not load</h2><p>' + h(err && err.message) + '</p><button type="button" class="arc-btn" data-act="reload">Try again</button></div>';
+      root().innerHTML = '<div class="arc-card arc-center"><h2>Archive could not load</h2><p>Unable to load archive status. Please try again.</p><button type="button" class="arc-btn" data-act="reload">Try again</button></div>';
     });
   }
 
@@ -215,11 +215,16 @@
         : '<div class="arc-card arc-empty">Nothing has been archived yet.</div>');
   }
 
-  function startBatch(batch, readyReason) {
-    post('/jobs', readyReason ? { batch: batch, readyReason: readyReason } : { batch: batch }).then(data).then(function () {
-      closeDialog();
-      go({ view: 'wizard', batch: batch, step: 'pick' });
-    }).catch(failed);
+  function startBatch(batch, readyReason, button) {
+    var task = function () {
+      return post('/jobs', readyReason ? { batch: batch, readyReason: readyReason } : { batch: batch }).then(data).then(function () {
+        closeDialog();
+        go({ view: 'wizard', batch: batch, step: 'pick' });
+      });
+    };
+    return (typeof withBtn === 'function' && button)
+      ? withBtn(button, { busy: 'Starting…', done: 'Started' }, task).catch(failed)
+      : task().catch(failed);
   }
 
   function markByHand(batch) {
@@ -347,10 +352,20 @@
     });
   }
 
-  function toReview() {
+  function toReview(button) {
     var undecided = S.job.students.filter(function (s) { return !s.outcome; }).map(function (s) { return s.id; });
-    var first = undecided.length ? save(undecided, 'graduated') : Promise.resolve();
-    first.then(function () { go({ view: 'wizard', batch: S.job.batch, step: 'review' }); }).catch(failed);
+    var run = function () {
+      var first = undecided.length ? save(undecided, 'graduated') : Promise.resolve();
+      return first.then(function () { go({ view: 'wizard', batch: S.job.batch, step: 'review' }); });
+    };
+    var onFail = function (err) {
+      if (err && err.status === 423) { closeDialog(); stopClock(); return renderLocked(); }
+      if (typeof dbToast === 'function') dbToast('The changes weren’t saved. Give it another try.', 'error');
+    };
+    if (typeof withBtn === 'function' && button) {
+      return withBtn(button, { busy: 'Saving…', done: 'Saved', doneMs: 300 }, run).catch(onFail);
+    }
+    return run().catch(onFail);
   }
 
   function importList(file) {
@@ -360,8 +375,7 @@
     reader.onload = function () {
       var found = String(reader.result).split(/[\s,;"]+/).filter(function (x) { return x.length >= 5 && x.length <= 32 && /\d/.test(x); }).slice(0, 5000);
       if (!found.length) return say('No register numbers found in that file', 'danger');
-      post('/jobs/' + S.job.id + '/arrear-import', { registerNos: found }).then(data).then(function (r) {
-        say(plural(r.matched, 'student') + ' marked as arrear. ' + num(r.notFound) + ' not in this batch.', r.matched ? 'success' : 'warn');
+      post('/jobs/' + S.job.id + '/arrear-import', { registerNos: found }).then(data).then(function () {
         return get('/jobs/' + S.job.id).then(data).then(function (job) { S.job = job; renderPick(); });
       }).catch(failed);
     };
@@ -428,17 +442,26 @@
       '<input type="text" id="arc-code" class="arc-input arc-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••">' +
       '<p class="arc-error" id="arc-error" role="alert"></p></div>';
   }
-  function stepError(message) { var e = el('arc-error'); if (e) e.textContent = message || ''; else say(message, 'danger'); }
+  function stepError(message) {
+    var e = el('arc-error');
+    if (e) e.textContent = message || '';
+    else if (message && typeof dbToast === 'function') dbToast(message, 'error');
+  }
 
   function sendCode(button) {
     var purpose = button.closest('.arc-stepup').getAttribute('data-purpose');
-    button.disabled = true;
-    post('/step-up/start', { purpose: purpose }).then(data).then(function (r) {
-      stepError('');
-      el('arc-sent').textContent = 'sent to ' + r.sentTo + ', works for 5 minutes';
-      el('arc-code').focus();
-      button.textContent = 'Send again';
-    }).catch(function (err) { stepError(err.message); }).then(function () { button.disabled = false; });
+    withBtn(button, { busy: 'Sending…', done: 'Code sent' }, function () {
+      return post('/step-up/start', { purpose: purpose }).then(data).then(function (r) {
+        stepError('');
+        el('arc-sent').textContent = 'sent to ' + r.sentTo + ', works for 5 minutes';
+        el('arc-code').focus();
+        return r;
+      });
+    }).catch(function (err) {
+      if (err && err.status === 423) { closeDialog(); stopClock(); return renderLocked(); }
+      stepError('Unable to send the verification code right now. Please try again.');
+      if (typeof dbToast === 'function') dbToast('Unable to complete that action right now. Please try again.', 'error');
+    });
   }
 
   /** Verifies the two fields and hands the step-up id to `then`. */
@@ -448,10 +471,14 @@
     var code = el('arc-code').value.trim();
     if (!password) return stepError('Enter your password');
     if (!/^\d{6}$/.test(code)) return stepError('Enter the 6-digit code from your email');
-    button.disabled = true;
-    post('/step-up/verify', { purpose: purpose, password: password, code: code }).then(data)
-      .then(function (r) { return then(r.stepUpId); })
-      .catch(function (err) { stepError(err.message); button.disabled = false; });
+    withBtn(button, { busy: 'Verifying…', done: 'Done' }, function () {
+      return post('/step-up/verify', { purpose: purpose, password: password, code: code }).then(data)
+        .then(function (r) { return then(r.stepUpId); });
+    }).catch(function (err) {
+      if (err && err.status === 423) { closeDialog(); stopClock(); return renderLocked(); }
+      stepError('Verification failed. Please check your password and code and try again.');
+      if (typeof dbToast === 'function') dbToast('Unable to complete that action right now. Please try again.', 'error');
+    });
   }
 
   var PROTECTS = [
@@ -836,11 +863,11 @@
     if (act === 'home') return go({ view: 'home' });
     if (act === 'vault') return go({ view: 'vault' });
     if (act === 'close') return closeDialog();
-    if (act === 'start') return startBatch(d.batch);
+    if (act === 'start') return startBatch(d.batch, null, b);
     if (act === 'by-hand') return markByHand(d.batch);
     if (act === 'by-hand-go') {
       var reason = el('arc-reason').value.trim();
-      return reason ? startBatch(d.batch, reason) : say('Give a reason', 'danger');
+      return reason ? startBatch(d.batch, reason, b) : say('Give a reason', 'danger');
     }
     if (act === 'continue') return go({ view: 'wizard', batch: d.batch, step: d.status === 'running' || d.status === 'failed' ? 'run' : 'pick' });
     if (act === 'class') { S.classId = d.id; return renderPick(); }
@@ -848,40 +875,53 @@
     if (act === 'pick') { if (b.checked) S.selected[d.id] = true; else delete S.selected[d.id]; return renderPick(); }
     if (act === 'pick-all') { shownStudents().forEach(function (s) { if (b.checked) S.selected[s.id] = true; else delete S.selected[s.id]; }); return renderPick(); }
     if (act === 'clear') { S.selected = {}; return renderPick(); }
-    if (act === 'mark') return save([d.id], d.outcome).then(renderPick).catch(failed);
-    if (act === 'bulk') return save(Object.keys(S.selected), d.outcome).then(function () { S.selected = {}; renderPick(); }).catch(failed);
+    if (act === 'mark') {
+      return withBtn(b, { busy: 'Saving…', done: 'Saved', doneMs: 300 }, function () {
+        return save([d.id], d.outcome).then(renderPick);
+      }).catch(function (err) {
+        if (err && err.status === 423) { closeDialog(); stopClock(); return renderLocked(); }
+        if (typeof dbToast === 'function') dbToast('The changes weren’t saved. Give it another try.', 'error');
+      });
+    }
+    if (act === 'bulk') {
+      return withBtn(b, { busy: 'Saving…', done: 'Saved', doneMs: 300 }, function () {
+        return save(Object.keys(S.selected), d.outcome).then(function () { S.selected = {}; renderPick(); });
+      }).catch(function (err) {
+        if (err && err.status === 423) { closeDialog(); stopClock(); return renderLocked(); }
+        if (typeof dbToast === 'function') dbToast('The changes weren’t saved. Give it another try.', 'error');
+      });
+    }
     if (act === 'to-pick') return go({ view: 'wizard', batch: S.job.batch, step: 'pick' });
-    if (act === 'to-review') return toReview();
+    if (act === 'to-review') return toReview(b);
     if (act === 'to-review-back') return go({ view: 'wizard', batch: S.job.batch, step: 'review' });
     if (act === 'to-secure') return go({ view: 'wizard', batch: params().batch, step: 'secure' });
     if (act === 'send-code') return sendCode(b);
     if (act === 'run') return startRun(b);
     if (act === 'receipt-view') return go({ view: 'wizard', step: 'done', a: d.a });
-    if (act === 'receipt') return apiDownload(API + '/' + d.a + '/receipt.pdf', d.a + '-receipt.pdf').catch(failed);
+    if (act === 'receipt') return withBtn(b, { busy: 'Downloading…', done: 'Downloaded' }, function () { return apiDownload(API + '/' + d.a + '/receipt.pdf', d.a + '-receipt.pdf'); }).catch(failed);
     if (act === 'undo') return askUndo(d.a);
     if (act === 'undo-go') {
       return confirmSelf(b, function (stepUpId) {
-        return post('/' + d.a + '/undo', { stepUpId: stepUpId }).then(function () { say('Archive undone. Everything is back in Muster.', 'success'); go({ view: 'home' }); });
+        return post('/' + d.a + '/undo', { stepUpId: stepUpId }).then(function () { go({ view: 'home' }); });
       });
     }
     if (act === 'open-archive') return go({ view: 'vault', a: d.a });
     if (act === 'unlock') {
       return confirmSelf(b, function (stepUpId) { return post('/vault/unlock', { stepUpId: stepUpId }).then(function () { route(); }); });
     }
-    if (act === 'lock') return post('/vault/lock').then(function () { stopClock(); renderLocked(); }).catch(failed);
+    if (act === 'lock') return withBtn(b, { busy: 'Locking…', done: 'Locked' }, function () { return post('/vault/lock').then(function () { stopClock(); renderLocked(); }); }).catch(failed);
     if (act === 'pick-archive') return go({ view: 'vault', a: d.a });
     if (act === 'vtab') return go({ view: 'vault', a: S.vault.archive.archiveId, vtab: d.vtab });
     if (act === 'clear-search') { S.vault.results = null; S.vault.query = ''; return renderVault(); }
     if (act === 'record') return openRecord(d.a, d.ref, d.kind);
     if (act === 'rtab') { S.record.tab = d.rtab; return showRecord(); }
     if (act === 'class-view') return openClass(d.a, d.ref);
-    if (act === 'export') return apiDownload(API + '/vault/' + d.a + '/students/' + d.ref + '/export.pdf', d.a + '-record.pdf').catch(failed);
+    if (act === 'export') return withBtn(b, { busy: 'Exporting…', done: 'Exported' }, function () { return apiDownload(API + '/vault/' + d.a + '/students/' + d.ref + '/export.pdf', d.a + '-record.pdf'); }).catch(failed);
     if (act === 'restore') return askRestore(d.a, d.ref);
     if (act === 'restore-go') {
       return confirmSelf(b, function (stepUpId) {
         return post('/vault/' + d.a + '/students/' + d.ref + '/restore', { stepUpId: stepUpId }).then(function () {
           closeDialog();
-          say('Restored. Reset their password in the Students tab before they sign in.', 'success');
         });
       });
     }

@@ -41,6 +41,9 @@ if (parentPort) {
         parentPort.postMessage({
           type: 'progress',
           iteration: info.iteration,
+          maxAttempts: info.maxAttempts || workerData.maxRestarts || 12,
+          bestIteration: info.bestIteration || info.iteration || 0,
+          bestUnplacedPeriods: info.bestUnplacedPeriods ?? 0,
           phase: info.phase,
           totalPlaced: info.totalPlaced,
           totalTarget: info.totalTarget,

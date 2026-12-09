@@ -53,7 +53,13 @@
   TA.list = function (d) { return Array.isArray(d) ? d : (d && (d.data || d.students || d.reps || d.records)) || []; };
 
   // ── feedback ──
-  TA.toast = function (msg, type) { if (typeof window.showToast === 'function') window.showToast(msg, type || 'info'); };
+  TA.toast = function (msg, type) {
+    if (type === 'error' && typeof window.dbToast === 'function') {
+      window.dbToast(msg, 'error');
+      return;
+    }
+    if (typeof window.showToast === 'function') window.showToast(msg, type || 'info');
+  };
   TA.loading = function (label) { return '<div class="ta-state" role="status"><span class="ta-spin" aria-hidden="true"></span><span>' + esc(label || 'Loading…') + '</span></div>'; };
   TA.errorState = function (msg, action) {
     return '<div class="ta-state err" role="alert"><b>Something went wrong</b><span>' + esc(msg || 'Please try again.') + '</span>' +
@@ -66,7 +72,7 @@
   TA.busy = function (btn, work, onError) {
     if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
     return Promise.resolve().then(work).catch(function (e) {
-      if (onError) onError(e); else TA.toast((e && e.message) || 'Something went wrong', 'error');
+      if (onError) onError(e); else TA.toast('Something went wrong. Please try again.', 'error');
     }).then(function () { if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); } });
   };
 

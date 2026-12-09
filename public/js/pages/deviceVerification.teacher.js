@@ -247,6 +247,13 @@
   // ─
   //  ISSUE 12-CHAR CREDENTIAL MODAL
   // ─
+  function _clickedBtn(selector) {
+    var ev = (typeof window !== 'undefined' && window.event) ? window.event : null;
+    var t = ev && ev.target;
+    if (!t || !t.closest) return null;
+    return selector ? t.closest(selector) : t.closest('button');
+  }
+
   async function openRegisterModal(studentId, studentName, registerNo, username, kind) {
     var targetClass = currentClasses.find(function (c) { return String(c._id) === String(selectedClassId); });
     var windowOpen = targetClass ? targetClass.windowOpen : false;
@@ -254,36 +261,46 @@
     // Outside window check - access restricted
     if (!windowOpen) {
       if (typeof showToast === 'function') {
-        showToast('Device registration window is closed. Access denied.', 'warning');
+        showToast('Device registration window is closed. Access denied.', 'warn');
       }
       removeTabIfActive();
       return;
     }
 
+    var btn = _clickedBtn('[onclick*="openRegisterModal"]');
+    var isReplace = kind === 'replacement';
+    var errMsg = isReplace
+      ? 'We couldn’t create the registration ticket just now. Wait a few seconds and try again.'
+      : 'Creating the registration ticket didn’t work. Try again, or reload the page if it keeps happening.';
     try {
-      var res = await api('/api/devices/tickets', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ studentId: studentId, kind: kind || 'new' })
-      });
+      await withBtn(btn, {
+        busy: isReplace ? 'Opening…' : 'Registering…',
+        done: 'Ready'
+      }, async function () {
+        var res = await api('/api/devices/tickets', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ studentId: studentId, kind: kind || 'new' })
+        });
 
-      var data = await res.json();
-      if (!res.ok || !data.ok) {
-        if (data.code === 'WINDOW_CLOSED' || data.outsideWindow || (data.error && data.error.includes('window'))) {
-          if (typeof showToast === 'function') {
-            showToast('Device registration window is closed. Access denied.', 'warning');
+        var data = await res.json();
+        if (!res.ok || !data.ok) {
+          if (data.code === 'WINDOW_CLOSED' || data.outsideWindow || (data.error && data.error.includes('window'))) {
+            if (typeof showToast === 'function') {
+              showToast('Device registration window is closed. Access denied.', 'warn');
+            }
+            removeTabIfActive();
+            return null;
           }
-          removeTabIfActive();
-          return;
+          throw new Error(data.error || 'Failed to issue ticket');
         }
-        if (typeof showToast === 'function') showToast(data.error || 'Failed to issue ticket', 'error');
-        return;
-      }
 
-      activeTicketData = data;
-      renderActiveTicketModal(data, kind);
+        activeTicketData = data;
+        renderActiveTicketModal(data, kind);
+        return data;
+      });
     } catch (e) {
-      if (typeof showToast === 'function') showToast('Network error generating registration ticket', 'error');
+      if (typeof dbToast === 'function') dbToast(errMsg, 'error');
     }
   }
 
@@ -360,7 +377,7 @@
           <div style="font-size:11px;font-weight:600;color:var(--tmu);letter-spacing:1px;text-transform:uppercase;margin-bottom:6px;">12-Character Registration Code</div>
           <div style="display:flex;align-items:center;justify-content:center;gap:8px;">
             <span style="font-family:monospace;font-size:24px;font-weight:800;color:var(--gD,#15803d);letter-spacing:3px;">${escapeHtml(data.credential)}</span>
-            <button type="button" class="btn-out" style="padding:4px 8px;font-size:11px;" title="Copy Code" onclick="navigator.clipboard.writeText('${escapeHtml(data.rawCredential)}');if(typeof showToast==='function')showToast('Code copied!','info');">Copy</button>
+            <button type="button" class="btn-out" style="padding:4px 8px;font-size:11px;" title="Copy Code" onclick="var b=this;navigator.clipboard.writeText('${escapeHtml(data.rawCredential)}').then(function(){var old=b.textContent;b.textContent='Copied';setTimeout(function(){b.textContent=old;},1200);}).catch(function(){if(typeof dbToast==='function')dbToast('Unable to copy the code right now. Please try again.','error');});">Copy</button>
           </div>
           <div style="font-size:11px;color:var(--tdi);margin-top:6px;">
             Expires in: <b id="dv-tkt-timer" style="color:#b45309;">10:00</b> (5 attempts max)
@@ -450,15 +467,30 @@
 
   async function cancelTicket(ticketId) {
     if (currentTicketTimer) clearInterval(currentTicketTimer);
+    var btn = _clickedBtn('[onclick*="cancelTicket"]');
     try {
-      await api('/api/devices/tickets/' + ticketId + '/cancel', {
-        method: 'POST',
-        headers: authHeaders()
+      await withBtn(btn, {
+        busy: 'Cancelling…',
+        done: 'Cancelled',
+        doneMs: 700,
+        onDone: function () {
+          closeModal();
+          loadStudents(selectedClassId);
+        }
+      }, async function () {
+        var res = await api('/api/devices/tickets/' + ticketId + '/cancel', {
+          method: 'POST',
+          headers: authHeaders()
+        });
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok || data.error) {
+          throw new Error(data.error || 'Cancel failed');
+        }
+        return data;
       });
-    } catch (e) {}
-    closeModal();
-    if (typeof showToast === 'function') showToast('Registration ticket cancelled', 'info');
-    await loadStudents(selectedClassId);
+    } catch (e) {
+      if (typeof dbToast === 'function') dbToast('The ticket wasn’t cancelled. Please try again.', 'error');
+    }
   }
 
   function closeModal() {
@@ -561,18 +593,22 @@
       return;
     }
     var button = document.getElementById('dv-raise-submit');
-    if (button) button.disabled = true;
     try {
-      var res = await api('/api/trust/disputes', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ eventId: eventId, reason: reason }) });
-      var data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to raise the dispute');
-      if (typeof showToast === 'function') showToast('Dispute raised ✓', 'success');
-      closeDisputeModal();
-      await loadDisputable();
-      await loadDisputesQueue();
+      await withBtn(button, {
+        busy: 'Submitting…',
+        done: 'Raised',
+        doneMs: 700,
+        onDone: function () { closeDisputeModal(); }
+      }, async function () {
+        var res = await api('/api/trust/disputes', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ eventId: eventId, reason: reason }) });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to raise the dispute');
+        await loadDisputable();
+        await loadDisputesQueue();
+        return data;
+      });
     } catch (e) {
-      if (button) button.disabled = false;
-      if (typeof showToast === 'function') showToast(e.message, 'error');
+      if (typeof dbToast === 'function') dbToast('Raising the dispute didn’t work. Check your connection and try again.', 'error');
     }
   }
 
@@ -708,22 +744,29 @@
       return;
     }
 
-    var btns = document.querySelectorAll('#dv-dispute-modal-body button');
-    btns.forEach(function (b) { b.disabled = true; });
+    var btn = _clickedBtn('[onclick*="submitTeacherStatement"]');
+    var btns = Array.prototype.slice.call(document.querySelectorAll('#dv-dispute-modal-body button'));
+    btns.forEach(function (b) { if (b !== btn) b.disabled = true; });
     try {
-      var res = await api('/api/trust/disputes/' + disputeId + '/teacher-statement', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ statement: statement })
+      await withBtn(btn, {
+        busy: 'Saving…',
+        done: 'Saved',
+        doneMs: 700,
+        onDone: function () { closeDisputeModal(); }
+      }, async function () {
+        var res = await api('/api/trust/disputes/' + disputeId + '/teacher-statement', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ statement: statement })
+        });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to submit statement');
+        await loadDisputesQueue();
+        return data;
       });
-      var data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to submit statement');
-      if (typeof showToast === 'function') showToast('Teacher statement submitted ✓', 'success');
-      closeDisputeModal();
-      await loadDisputesQueue();
     } catch (e) {
       btns.forEach(function (b) { b.disabled = false; });
-      if (typeof showToast === 'function') showToast(e.message, 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to save the statement right now. Please try again in a moment.', 'error');
     }
   }
 
@@ -734,22 +777,34 @@
       return;
     }
 
-    var btns = document.querySelectorAll('#dv-dispute-modal-body button');
-    btns.forEach(function (b) { b.disabled = true; });
+    var isSupport = action === 'SUPPORT';
+    var btn = _clickedBtn('[onclick*="submitAdvisorReview"]');
+    var btns = Array.prototype.slice.call(document.querySelectorAll('#dv-dispute-modal-body button'));
+    btns.forEach(function (b) { if (b !== btn) b.disabled = true; });
     try {
-      var res = await api('/api/trust/disputes/' + disputeId + '/advisor', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ action: action, note: note })
+      await withBtn(btn, {
+        busy: isSupport ? 'Forwarding…' : 'Rejecting…',
+        done: isSupport ? 'Forwarded' : 'Rejected',
+        doneMs: 700,
+        onDone: function () { closeDisputeModal(); }
+      }, async function () {
+        var res = await api('/api/trust/disputes/' + disputeId + '/advisor', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ action: action, note: note })
+        });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to submit review');
+        await loadDisputesQueue();
+        return data;
       });
-      var data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to submit review');
-      if (typeof showToast === 'function') showToast(action === 'SUPPORT' ? 'Dispute supported and forwarded to Admin ✓' : 'Dispute rejected', 'success');
-      closeDisputeModal();
-      await loadDisputesQueue();
     } catch (e) {
       btns.forEach(function (b) { b.disabled = false; });
-      if (typeof showToast === 'function') showToast(e.message, 'error');
+      if (typeof dbToast === 'function') {
+        dbToast(isSupport
+          ? 'Couldn’t send your review. Please try again.'
+          : 'Sending your review didn’t work. Please try again in a moment.', 'error');
+      }
     }
   }
 

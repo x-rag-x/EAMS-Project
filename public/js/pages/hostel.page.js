@@ -59,7 +59,7 @@ async function initHostelPage() {
       await loadPendingLeavesCount();
     }
   } catch (err) {
-    showToast(err.message || 'Failed to initialize roll call', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to load the roll call right now. Wait a few seconds and try again.', 'error');
   } finally {
     if (loader) loader.style.display = 'none';
   }
@@ -109,7 +109,7 @@ async function loadRosterSheet() {
       renderRoster();
     }
   } catch (err) {
-    showToast(err.message || 'Failed to load resident roster', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t load the resident roster. Check your connection and try again.', 'error');
   }
 }
 
@@ -225,15 +225,17 @@ document.getElementById('open-rollcall-btn')?.addEventListener('click', async ()
   );
   if (!ok) return;
   try {
-    const res = await apiCall('POST', `/hostel/rollcalls/${currentRollCall._id}/open`);
-    if (res && res.data) {
-      showToast('Roll call is now OPEN!', 'success');
-      currentRollCall = res.data;
-      updateHeaderAndStatus();
-      await loadRosterSheet();
-    }
+    await withBtn(document.getElementById('open-rollcall-btn'), { busy: 'Opening…', done: 'Opened' }, async () => {
+      const res = await apiCall('POST', `/hostel/rollcalls/${currentRollCall._id}/open`);
+      if (res && res.data) {
+        currentRollCall = res.data;
+        updateHeaderAndStatus();
+        await loadRosterSheet();
+      }
+      return res;
+    });
   } catch (err) {
-    showToast(err.message || 'Failed to open roll call', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to open the roll call right now. Please try again in a moment.', 'error');
   }
 });
 
@@ -249,15 +251,17 @@ document.getElementById('close-rollcall-btn')?.addEventListener('click', async (
   );
   if (!ok) return;
   try {
-    const res = await apiCall('POST', `/hostel/rollcalls/${currentRollCall._id}/close`);
-    if (res && res.data) {
-      showToast('Roll call closed. Spot-checks generated.', 'info');
-      currentRollCall = res.data;
-      updateHeaderAndStatus();
-      await loadRosterSheet();
-    }
+    await withBtn(document.getElementById('close-rollcall-btn'), { busy: 'Closing…', done: 'Closed' }, async () => {
+      const res = await apiCall('POST', `/hostel/rollcalls/${currentRollCall._id}/close`);
+      if (res && res.data) {
+        currentRollCall = res.data;
+        updateHeaderAndStatus();
+        await loadRosterSheet();
+      }
+      return res;
+    });
   } catch (err) {
-    showToast(err.message || 'Failed to close roll call', 'error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while closing the roll call. Try again, or reload the page if it keeps happening.', 'error');
   }
 });
 
@@ -273,15 +277,17 @@ document.getElementById('verify-rollcall-btn')?.addEventListener('click', async 
   );
   if (!ok) return;
   try {
-    const res = await apiCall('POST', `/hostel/rollcalls/${currentRollCall._id}/verify`);
-    if (res && res.data) {
-      showToast('Night roll call finalized and verified!', 'success');
-      currentRollCall = res.data;
-      updateHeaderAndStatus();
-      await loadRosterSheet();
-    }
+    await withBtn(document.getElementById('verify-rollcall-btn'), { busy: 'Finalizing…', done: 'Finalized' }, async () => {
+      const res = await apiCall('POST', `/hostel/rollcalls/${currentRollCall._id}/verify`);
+      if (res && res.data) {
+        currentRollCall = res.data;
+        updateHeaderAndStatus();
+        await loadRosterSheet();
+      }
+      return res;
+    });
   } catch (err) {
-    showToast(err.message || 'Failed to verify roll call', 'error');
+    if (typeof dbToast === 'function') dbToast('We couldn’t finalize the roll call just now. Wait a few seconds and try again.', 'error');
   }
 });
 
@@ -366,18 +372,17 @@ document.getElementById('save-parent-call-btn')?.addEventListener('click', async
   const note = document.getElementById('call-notes-input').value;
 
   try {
-    const res = await apiCall('POST', `/hostel/rollcalls/${currentRollCall._id}/parent-call`, {
-      studentTrackId: activeCallTarget.studentTrackId,
-      number: activeCallTarget.phone,
-      outcome,
-      note,
+    await withBtn(document.getElementById('save-parent-call-btn'), { busy: 'Saving…', done: 'Saved', onDone: () => closeCallModal() }, async () => {
+      const res = await apiCall('POST', `/hostel/rollcalls/${currentRollCall._id}/parent-call`, {
+        studentTrackId: activeCallTarget.studentTrackId,
+        number: activeCallTarget.phone,
+        outcome,
+        note,
+      });
+      return res;
     });
-    if (res && res.ok) {
-      showToast('Parent call logged successfully', 'success');
-      closeCallModal();
-    }
   } catch (err) {
-    showToast(err.message || 'Failed to log call', 'error');
+    if (typeof dbToast === 'function') dbToast('Saving the call log didn’t work. Please try again in a moment.', 'error');
   }
 });
 

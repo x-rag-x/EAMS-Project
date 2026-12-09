@@ -30,7 +30,11 @@ const isDevFastBoot = process.env.MUSTER_DEV_RUNNER === '1' ||
 mongoose.connect(cfg.MONGO_URI, {
   dbName: cfg.DB_NAME,
   maxPoolSize: 20,
-  minPoolSize: isDevFastBoot ? 1 : 2,
+  minPoolSize: isDevFastBoot ? 0 : 1,
+  maxIdleTimeMS: 60000,
+  heartbeatFrequencyMS: 10000,
+  retryReads: true,
+  retryWrites: true,
   socketTimeoutMS: 45000,
   connectTimeoutMS: 30000,
   serverSelectionTimeoutMS: 15000,

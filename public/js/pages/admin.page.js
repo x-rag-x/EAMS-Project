@@ -541,11 +541,8 @@ function nav(pageName) {
           setTimeout(function () { editDept(dId); }, 250);
         }
       }
-      ensureLoaded(['classes', 'subjects', 'users'], function () {
+      return ensureLoaded(['classes', 'subjects', 'users'], function () {
         renderDepartments();
-      }).catch(function (err) {
-        console.error(err);
-        showToast('Loaded with warnings', 'warn');
       });
     },
     'struct': function () {
@@ -564,7 +561,7 @@ function nav(pageName) {
         var clsPageBtn = document.getElementById('cls-page-btn');
         if (clsPageBtn) clsPageBtn.style.display = 'flex';
         updateStructureUrlParams({ depts: myDeptId });
-        ensureLoaded(['classes', 'subjects', 'assignments', 'users'], function () {
+        return ensureLoaded(['classes', 'subjects', 'assignments', 'users'], function () {
           renderClassSubjectView(myDeptId);
           _restoreClassAndSubjectFromUrl();
           if (window._pendingStructureTab) {
@@ -572,11 +569,7 @@ function nav(pageName) {
             window._pendingStructureTab = null;
             sst(st);
           }
-        }).catch(function (err) {
-          console.error(err);
-          showToast('Loaded with warnings', 'warn');
         });
-        return;
       }
 
       var urlParams = new URLSearchParams(window.location.search);
@@ -607,7 +600,7 @@ function nav(pageName) {
         updateStructureUrlParams({ depts: null, cls: null, subj: null });
       }
 
-      ensureLoaded(['classes', 'subjects', 'assignments', 'users'], function () {
+      return ensureLoaded(['classes', 'subjects', 'assignments', 'users'], function () {
         var deptsNow = DB.get('depts') || [];
         var targetDept = null;
         if (structureContext.deptId) {
@@ -641,14 +634,14 @@ function nav(pageName) {
           showStructureView('dept');
         }
         renderDepartments();
-      }).catch(function (err) {
-        console.error(err);
-        showToast('Loaded with warnings', 'warn');
       });
     },
     'students': function () {
-      ensureLoaded(['classes', 'depts'], function () { window.initStudentsPage(); })
-        .catch(function (err) { console.error(err); window.initStudentsPage(); });
+      return ensureLoaded(['classes', 'depts'], function () { window.initStudentsPage(); })
+        .catch(function (err) {
+          window.initStudentsPage();
+          throw err;
+        });
     },
     'teachers': function () {
       _teacherData = [];
@@ -676,20 +669,14 @@ function nav(pageName) {
         SearchableDropdown.sync('tf-dept');
       }
       renderTeachers();
-      ensureLoaded(['users'], function () {
+      return ensureLoaded(['users'], function () {
         _refreshTeacherList();
-      }).catch(function (err) {
-        console.error(err);
-        showToast('Loaded with warnings', 'warn');
       });
     },
     'reports': function () {
       initAdminReports();
-      ensureLoaded(['classes'], function () {
+      return ensureLoaded(['classes'], function () {
         initAdminReports();
-      }).catch(function (err) {
-        console.error(err);
-        showToast('Loaded with warnings', 'warn');
       });
     },
     'logs': function () {
@@ -699,12 +686,9 @@ function nav(pageName) {
       _logHasMore = true;
       _logTotal = 0;
       DB.set('logs', []);
-      _fetchLogsInitial().then(function () {
+      return _fetchLogsInitial().then(function () {
         _loaded.logs = true;
         setLogRole('');
-      }).catch(function (err) {
-        console.error(err);
-        showToast('Loaded with warnings', 'warn');
       });
     },
     'roles': function () {
@@ -712,25 +696,33 @@ function nav(pageName) {
         window.updateExecutiveRolesTabVisibility();
       }
       if (typeof window.loadExecutiveRolesOverview === 'function') {
-        window.loadExecutiveRolesOverview();
+        return window.loadExecutiveRolesOverview();
       }
     },
     'trust': function () {
-      ensureLoaded(['classes', 'depts'], function () {
+      return ensureLoaded(['classes', 'depts'], function () {
         if (typeof window.initTrustDevicesModule === 'function') {
           window.initTrustDevicesModule();
         }
-      }).catch(function () {
+      }).catch(function (err) {
         if (typeof window.initTrustDevicesModule === 'function') {
           window.initTrustDevicesModule();
         }
+        throw err;
       });
     },
     'grievance': function () {
       window.initGrievancesPage();
     }
   };
-  if (pageInitializers[pageName]) pageInitializers[pageName]();
+  if (pageInitializers[pageName]) {
+    withBtn(null, { busy: 'Loading…', done: 'Loaded' }, function () {
+      return Promise.resolve(pageInitializers[pageName]());
+    }).catch(function (err) {
+      console.error(err);
+      if (typeof dbToast === 'function') dbToast('We couldn’t load this section just now. Give it another try.', 'error');
+    });
+  }
 }
 
 function refreshAll() {
@@ -740,14 +732,18 @@ function refreshAll() {
     busy: 'Refreshing All Data…',
     done: 'Refreshed All Data'
   }, function() {
-    return new Promise(function(resolve) {
+    return new Promise(function(resolve, reject) {
       Object.keys(_loaded).forEach(function (k) { _loaded[k] = false; });
-      syncAllFromDB(function () {
+      syncAllFromDB(function (err) {
+        if (err) {
+          reject(err);
+          return;
+        }
         nav(currentPage);
         resolve();
-      });
+      }, null, { silentErrorToast: true });
     });
-  }).catch(function(err) {
+  }).catch(function() {
     dbToast('Unable to refresh the data right now. Check your connection and try again.', 'error');
   });
 }
@@ -1178,8 +1174,9 @@ function genDeptRpt() {
     }).join('');
 
     tbody.innerHTML = rowsHtml;
-  }).catch(function (err) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--red);">Error loading report: ' + escapeHtml(err.message || 'unknown error') + '</td></tr>';
+  }).catch(function () {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--red);">Unable to load report right now.</td></tr>';
+    if (typeof dbToast === 'function') dbToast('Unable to load the report right now. Please try again.', 'error');
   });
 }
 
@@ -1274,8 +1271,9 @@ function genOverallRpt() {
     }).join('');
 
     tbody.innerHTML = rowsHtml;
-  }).catch(function (err) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--red);">Error loading report: ' + (err.message || 'unknown error') + '</td></tr>';
+  }).catch(function () {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--red);">Unable to load report right now.</td></tr>';
+    if (typeof dbToast === 'function') dbToast('Unable to load the report right now. Please try again.', 'error');
   });
 }
 
@@ -1352,8 +1350,9 @@ function genStuRpt() {
     }).join('');
 
     tbody.innerHTML = rowsHtml;
-  }).catch(function (err) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--red);">Error loading report: ' + escapeHtml(err.message || 'unknown error') + '</td></tr>';
+  }).catch(function () {
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--red);">Unable to load report right now.</td></tr>';
+    if (typeof dbToast === 'function') dbToast('Unable to load the report right now. Please try again.', 'error');
   });
 }
 
@@ -1417,8 +1416,11 @@ function initDash() {
   // DEFERRED PATH — runs after shell paints
   requestAnimationFrame(function () {
     setTimeout(function () {
-      renderDeferredDashboard().catch(function (err) {
+      withBtn(null, { busy: 'Loading…', done: 'Loaded' }, function () {
+        return renderDeferredDashboard();
+      }).catch(function (err) {
         console.error(err);
+        if (typeof dbToast === 'function') dbToast('We couldn’t load the dashboard just now. Wait a few seconds and try again.', 'error');
       });
     }, 50);
   });
@@ -1857,6 +1859,9 @@ function renderNotificationsAll() {
 }
 
 function markNotificationRead(id) {
+  var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+    ? event.target.closest('button')
+    : null;
   var notif = DB.get('notifications').find(function (n) { return n._id === id; });
   if (!notif) return;
   if (!(notif.read || notif.status === 'Read')) {
@@ -1873,12 +1878,14 @@ function markNotificationRead(id) {
     }
     var tok = getToken();
     if (tok) {
-      fetch('/api/notifications/' + id, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-        body: JSON.stringify({ read: true })
-      }).then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+      withBtn(btn, { busy: 'Marking…', done: 'Marked' }, function () {
+        return fetch('/api/notifications/' + id, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+          body: JSON.stringify({ read: true })
+        }).then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+        });
       }).catch(function (err) {
         console.warn('[Muster] Failed to persist notification read:', err);
         DB.update('notifications', id, { read: prevRead, status: prevStatus, readAt: prevReadAt });
@@ -1887,6 +1894,7 @@ function markNotificationRead(id) {
         if (allModal && allModal.classList.contains('open')) {
           renderNotificationsAll();
         }
+        if (typeof dbToast === 'function') dbToast('Marking the notification as read didn’t work. Please try again in a moment.', 'error');
       });
     }
   }
@@ -1894,6 +1902,9 @@ function markNotificationRead(id) {
 var markNotifRead = markNotificationRead; // alias for HTML
 
 function clearAllNotifications() {
+  var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+    ? event.target.closest('button')
+    : null;
   var list = DB.get('notifications');
   list.forEach(function (n) {
     var newStatus = (n.status === 'Solved' || n.status === 'Cancelled') ? n.status : 'Read';
@@ -1907,15 +1918,19 @@ function clearAllNotifications() {
   }
   var notifDrop = document.getElementById('notif-drop');
   if (notifDrop) notifDrop.classList.remove('open');
-  showToast('All notifications marked as read');
 
   var tok = getToken();
   if (tok) {
-    fetch('/api/notifications/read-all', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }
+    withBtn(btn, { busy: 'Marking…', done: 'Marked All' }, function () {
+      return fetch('/api/notifications/read-all', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }
+      }).then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+      });
     }).catch(function (err) {
       console.warn('[Muster] Failed to persist read-all notifications:', err);
+      if (typeof dbToast === 'function') dbToast('Couldn’t mark notifications as read. Please try again.', 'error');
     });
   }
 }
@@ -1933,12 +1948,19 @@ function approveRequest(id) {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
       body: JSON.stringify({ read: true })
-    }).catch(function () { });
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Couldn’t approve the request. Please try again in a moment.', 'error');
+    });
   }
   // success shown in UI; no success toast
 }
 
 function solveNotification(id) {
+  var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+    ? event.target.closest('button')
+    : null;
   var n = DB.get('notifications').find(function (x) { return x._id === id; });
   if (!n) return;
   DB.update('notifications', id, { read: true, status: 'Solved', solvedAt: new Date().toISOString() });
@@ -1950,11 +1972,14 @@ function solveNotification(id) {
   if (allModal && allModal.classList.contains('open')) {
     renderNotificationsAll();
   }
-  persistNotificationOutcome(n);
+  persistNotificationOutcome(n, 'Couldn’t mark this as solved. Check your connection and try again.', btn);
   // success shown in UI; no success toast
 }
 
 function cancelNotification(id) {
+  var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+    ? event.target.closest('button')
+    : null;
   var n = DB.get('notifications').find(function (x) { return x._id === id; });
   if (!n) return;
   DB.update('notifications', id, { read: true, status: 'Cancelled', cancelledAt: new Date().toISOString() });
@@ -1965,11 +1990,10 @@ function cancelNotification(id) {
   if (allModal && allModal.classList.contains('open')) {
     renderNotificationsAll();
   }
-  persistNotificationOutcome(n);
-  showToast('Notification cancelled');
+  persistNotificationOutcome(n, 'Couldn’t cancel this notification. Check your connection and try again.', btn);
 }
 
-function persistNotificationOutcome(n) {
+function persistNotificationOutcome(n, errorMsg, btn) {
   var tok = getToken();
   if (!tok) return;
   var headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok };
@@ -1982,9 +2006,10 @@ function persistNotificationOutcome(n) {
   // A grievance is resolved or declined with a message, so that happens on its own tab.
   if (n.grievanceId) {
     nav('grievance');
-    showToast('Resolve or decline it here, with a message to the teacher.');
   }
-  markRead().catch(function () { showToast('Could not save that change. Refresh and try again.'); });
+  withBtn(btn || null, { busy: 'Saving…', done: 'Saved' }, markRead).catch(function () {
+    if (typeof dbToast === 'function') dbToast(errorMsg || 'Couldn’t mark this as solved. Check your connection and try again.', 'error');
+  });
 }
 
 function toggleNotificationDropdown() {
@@ -2042,21 +2067,25 @@ function sendNotification() {
   if (!message) { showToast('Please enter a message', 'warn'); return; }
   if (!notifyTarget) { closeModalBg('m-notify'); return; }
 
-  DB.insert('teacher-notifications', {
-    toTeacherId: notifyTarget.tid,
-    toTeacherName: notifyTarget.tname,
-    from: 'Administrator',
-    message: message,
-    priority: priority,
-    type: 'attendance-alert',
-    time: new Date().toISOString(),
-    read: false
-  });
+  try {
+    DB.insert('teacher-notifications', {
+      toTeacherId: notifyTarget.tid,
+      toTeacherName: notifyTarget.tname,
+      from: 'Administrator',
+      message: message,
+      priority: priority,
+      type: 'attendance-alert',
+      time: new Date().toISOString(),
+      read: false
+    });
 
-  addLog('Notification Sent', 'Attendance reminder (' + priority + ') sent to ' + notifyTarget.tname);
-  closeModalBg('m-notify');
-  // success shown in UI; no success toast
-  notifyTarget = null;
+    addLog('Notification Sent', 'Attendance reminder (' + priority + ') sent to ' + notifyTarget.tname);
+    closeModalBg('m-notify');
+    // success shown in UI; no success toast
+    notifyTarget = null;
+  } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Sending the reminder didn’t work. Please try again.', 'error');
+  }
 }
 
 // ─── ACTIVITY FEED ───
@@ -2102,14 +2131,13 @@ function renderDefaulters(showFull) {
 
 function downloadDefaulters() {
   var list = window._defaultersFullList || [];
-  if (!list.length) { showToast('No defaulter data to download'); return; }
+  if (!list.length) { showToast('No defaulter data to download', 'warn'); return; }
   downloadCSV(
     [['Name', 'Reg No', 'Class', 'Dept', 'Attendance%']].concat(
       list.map(function (s) { return [s.name, s.regNo, s.className || '', s.deptName || '', s.pct + '%']; })
     ),
     'Defaulters'
   );
-  showToast('<re-icon icon="download"></re-icon> Downloaded!');
 }
 
 // ─── SYSTEM HEALTH CARD ──
@@ -2821,7 +2849,7 @@ function _renderDeptUnifiedOverview(dept) {
             + '  <div style="font-weight:700;font-size:13px;color:var(--td);">' + escapeHtml(c.name) + '</div>'
             + '  <div style="font-size:11px;color:var(--tmu);margin-top:2px;">Sec ' + escapeHtml(c.section || 'A') + ' · ' + escapeHtml(c.year || '—') + '</div>'
             + '</div>'
-            + '<button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-edit-dept\');openCD(\'' + c._id + '\', \'' + dept._id + '\')" title="Open Class Details" style="padding:3px 7px;"><re-icon icon="external-link" size="11"></re-icon></button>'
+            + '<button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-edit-dept\');openCD(\'' + c._id + '\', \'' + dept._id + '\', \'overview\')" title="Open Class Details" style="padding:3px 7px;"><re-icon icon="external-link" size="11"></re-icon></button>'
             + '</div>';
         }).join('')
         + '</div>';
@@ -3036,7 +3064,7 @@ function _renderDeptClassesTab(dept) {
         + '<td style="padding:10px 14px;font-weight:700;color:var(--td);">' + stus + '</td>'
         + '<td style="padding:10px 14px;">' + subjectsHtml + '</td>'
         + '<td style="padding:10px 14px;text-align:right;">'
-        + '  <button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-edit-dept\');openCD(\'' + c._id + '\', \'' + dept._id + '\')"><re-icon icon="eye" size="12"></re-icon> View Class</button>'
+        + '  <button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-edit-dept\');openCD(\'' + c._id + '\', \'' + dept._id + '\', \'dept-classes\')"><re-icon icon="eye" size="12"></re-icon> View Class</button>'
         + '</td>'
         + '</tr>';
     }).join('');
@@ -4880,19 +4908,22 @@ function _populateEditClassRepDropdowns(cls) {
     _populateRepSelectOptions(ecRep1, ecRep2, localStudents, [{ studentId: rep1Val }, { studentId: rep2Val }]);
   }
 
-  apiCall('GET', '/students?classId=' + encodeURIComponent(cls._id) + '&limit=500')
+  return apiCall('GET', '/students?classId=' + encodeURIComponent(cls._id) + '&limit=500')
     .then(function (res) {
+      if (res && res.error) throw new Error(res.error);
       var stuList = Array.isArray(res) ? res : ((res && (res.data || res.students)) || []);
       if (!stuList.length) stuList = localStudents;
       stuList.sort(function (a, b) {
         return (a.name || a.fullName || '').localeCompare(b.name || b.fullName || '');
       });
       _populateRepSelectOptions(ecRep1, ecRep2, stuList, [{ studentId: rep1Val }, { studentId: rep2Val }]);
+      return res;
     })
-    .catch(function () {
+    .catch(function (err) {
       if (localStudents.length > 0) {
         _populateRepSelectOptions(ecRep1, ecRep2, localStudents, [{ studentId: rep1Val }, { studentId: rep2Val }]);
       }
+      throw err;
     });
 }
 
@@ -4941,11 +4972,14 @@ function _updateClassUnifiedModalHeader(cls) {
 }
 
 function switchClassTab(tabName) {
+  var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+    ? event.target.closest('button')
+    : null;
   var tabs = ['overview', 'subjects', 'students', 'edit'];
   tabs.forEach(function (t) {
-    var btn = document.getElementById('cm-tab-btn-' + t);
+    var tBtn = document.getElementById('cm-tab-btn-' + t);
     var panel = document.getElementById('cm-panel-' + t);
-    if (btn) btn.classList.toggle('act', t === tabName);
+    if (tBtn) tBtn.classList.toggle('act', t === tabName);
     if (panel) panel.style.display = (t === tabName ? 'block' : 'none');
   });
 
@@ -4954,13 +4988,22 @@ function switchClassTab(tabName) {
   }
   if (tabName === 'edit' && currentClassId) {
     var cls = DB.get('classes').find(function (c) { return c._id === currentClassId; });
-    if (cls) _populateEditClassForm(cls);
+    if (cls) {
+      withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function () {
+        return _populateEditClassForm(cls);
+      }).catch(function () {
+        var msg = (btn && btn.id === 'cm-tab-btn-edit')
+          ? 'Couldn’t load the student list. Give it another try.'
+          : 'Loading the student list didn’t work. Try again, or reload the page if it keeps happening.';
+        if (typeof dbToast === 'function') dbToast(msg, 'error');
+      });
+    }
   }
 }
 window.switchClassTab = switchClassTab;
 
 function _populateEditClassForm(cls) {
-  if (!cls) return;
+  if (!cls) return Promise.resolve();
   var depts = DB.get('depts') || [];
   var deptSel = document.getElementById('ec-dept');
   if (deptSel) {
@@ -5031,7 +5074,7 @@ function _populateEditClassForm(cls) {
   ecAutoName();
   var nmInput = document.getElementById('ec-nm');
   if (nmInput && cls.name) nmInput.value = cls.name;
-  _populateEditClassRepDropdowns(cls);
+  return _populateEditClassRepDropdowns(cls) || Promise.resolve();
 }
 
 function _renderClassUnifiedOverview(cls, customAssignments) {
@@ -5581,58 +5624,55 @@ window.filterClassRoster = filterClassRoster;
 function loadClassStudents() {
   if (!currentClassId) return;
   var container = document.getElementById('cm-roster-container');
-  var loadBtn = document.getElementById('cm-full-load-stus-btn');
+  var clickedBtn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+    ? event.target.closest('button')
+    : null;
+  var isDemographicsBtn = Boolean(clickedBtn && clickedBtn.id !== 'cm-full-load-stus-btn');
+  var btn = clickedBtn || document.getElementById('cm-full-load-stus-btn');
 
-  if (loadBtn) {
-    loadBtn.disabled = true;
-    loadBtn.innerHTML = '<re-icon icon="hourglass" size="13"></re-icon> Loading stats…';
-  }
   if (container) {
     container.innerHTML = '<div style="text-align:center;padding:28px 18px;color:var(--tmu);font-size:13px;"><re-icon icon="hourglass" size="20"></re-icon><div style="margin-top:6px;">Loading enrolled student demographics &amp; stats…</div></div>';
   }
 
   var tok = getToken();
   if (!tok) {
-    if (loadBtn) {
-      loadBtn.disabled = false;
-      loadBtn.innerHTML = '<re-icon icon="refresh" size="13"></re-icon> Refresh Stats';
-    }
     return;
   }
 
-  fetch('/api/students?classId=' + encodeURIComponent(currentClassId) + '&roster=1', { headers: { 'Authorization': 'Bearer ' + tok } })
-    .then(function (r) { return r.json(); })
-    .then(function (roster) {
-      var list = Array.isArray(roster) ? roster : [];
-      _classRosterCache = list;
-      var cls = DB.get('classes').find(function (c) { return c._id === currentClassId; });
-      if (cls) cls.studentCount = list.length;
+  return withBtn(btn, { busy: 'Loading stats…', done: 'Loaded' }, function () {
+    return fetch('/api/students?classId=' + encodeURIComponent(currentClassId) + '&roster=1', { headers: { 'Authorization': 'Bearer ' + tok } })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (roster) {
+        var list = Array.isArray(roster) ? roster : [];
+        _classRosterCache = list;
+        var cls = DB.get('classes').find(function (c) { return c._id === currentClassId; });
+        if (cls) cls.studentCount = list.length;
 
-      // Update badges and cards
-      var badgeEl = document.getElementById('cm-badge-stu');
-      if (badgeEl) badgeEl.textContent = list.length;
-      var countEl = document.getElementById('cm-roster-count');
-      if (countEl) countEl.textContent = list.length + ' Enrolled';
-      var cardValEl = document.getElementById('cd-stat-stu-val');
-      if (cardValEl) cardValEl.textContent = list.length;
+        // Update badges and cards
+        var badgeEl = document.getElementById('cm-badge-stu');
+        if (badgeEl) badgeEl.textContent = list.length;
+        var countEl = document.getElementById('cm-roster-count');
+        if (countEl) countEl.textContent = list.length + ' Enrolled';
+        var cardValEl = document.getElementById('cd-stat-stu-val');
+        if (cardValEl) cardValEl.textContent = list.length;
 
-      _renderClassStudentsTab(cls, list);
-
-      if (loadBtn) {
-        loadBtn.disabled = false;
-        loadBtn.innerHTML = '<re-icon icon="refresh" size="13"></re-icon> Refresh Stats';
-      }
-    })
-    .catch(function (err) {
-      console.warn('Failed to load roster:', err);
-      if (container) {
-        container.innerHTML = '<div style="text-align:center;padding:24px;color:#dc2626;font-size:12.5px;"><re-icon icon="alert-circle" size="18"></re-icon><div style="margin-top:4px;">Failed to load student statistics. Please check network connection.</div></div>';
-      }
-      if (loadBtn) {
-        loadBtn.disabled = false;
-        loadBtn.innerHTML = '<re-icon icon="refresh" size="13"></re-icon> Retry';
-      }
-    });
+        _renderClassStudentsTab(cls, list);
+        return list;
+      });
+  }).catch(function (err) {
+    console.warn('Failed to load roster:', err);
+    if (container) {
+      container.innerHTML = '<div style="text-align:center;padding:24px;color:#dc2626;font-size:12.5px;"><re-icon icon="alert-circle" size="18"></re-icon><div style="margin-top:4px;">Failed to load student statistics. Please check network connection.</div></div>';
+    }
+    if (typeof dbToast === 'function') {
+      dbToast(isDemographicsBtn
+        ? 'Unable to load the student list right now. Please try again.'
+        : 'Unable to load the student list right now. Try again, or reload the page if it keeps happening.', 'error');
+    }
+  });
 }
 window.loadClassStudents = loadClassStudents;
 
@@ -5668,7 +5708,10 @@ async function unifiedDeleteClass() {
 }
 window.unifiedDeleteClass = unifiedDeleteClass;
 
-function openClassModal(classId, initialTab) {
+function openClassModal(classId, initialTab, fromSource) {
+  var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+    ? event.target.closest('button')
+    : null;
   var cls = DB.get('classes').find(function (c) { return c._id === classId; });
   if (!cls) return;
   currentClassId = classId;
@@ -5693,15 +5736,26 @@ function openClassModal(classId, initialTab) {
   // Fetch fresh teachers if not cached
   var allTeachers = _getAllTeachersList();
   if (!allTeachers.length) {
-    apiCall('GET', '/teachers').then(function (list) {
-      if (Array.isArray(list) && list.length) {
-        _teacherData = list;
-        if (currentClassId === classId) {
-          _populateClassAdvisorSection(cls, _getAllTeachersList());
+    withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function () {
+      return apiCall('GET', '/teachers').then(function (list) {
+        if (Array.isArray(list) && list.length) {
+          _teacherData = list;
+          if (currentClassId === classId) {
+            _populateClassAdvisorSection(cls, _getAllTeachersList());
+          }
         }
-      }
+        return list;
+      });
     }).catch(function (err) {
       console.warn('[Muster] Failed to fetch teachers for class modal:', err);
+      if (typeof dbToast === 'function') {
+        var msg = fromSource === 'overview'
+          ? 'Unable to load the faculty list right now. Please try again in a moment.'
+          : (fromSource === 'dept-classes'
+            ? 'The faculty list wasn’t loaded. Check your connection and try again.'
+            : 'We couldn’t load the faculty list just now. Wait a few seconds and try again.');
+        dbToast(msg, 'error');
+      }
     });
   }
 
@@ -5709,7 +5763,9 @@ function openClassModal(classId, initialTab) {
   _renderClassUnifiedOverview(cls);
   _renderClassSubjectsTab(cls);
   _renderClassStudentsTab(cls, null);
-  _populateEditClassForm(cls);
+  if ((initialTab || 'overview') !== 'edit') {
+    _populateEditClassForm(cls).catch(function () {});
+  }
 
   // Switch to target tab
   switchClassTab(initialTab || 'overview');
@@ -5718,9 +5774,9 @@ function openClassModal(classId, initialTab) {
 }
 window.openClassModal = openClassModal;
 
-function openCD(classId, fromDeptId) {
+function openCD(classId, fromDeptId, fromSource) {
   window._classModalReturnDeptId = fromDeptId || null;
-  openClassModal(classId, 'overview');
+  openClassModal(classId, 'overview', fromSource);
 }
 window.openCD = openCD;
 
@@ -6372,14 +6428,14 @@ function closeRepresentativeModal(returnToDetail) {
 function saveClassRepresentativesFromModal() {
   var classIdToUse = window._currentRepClassId || currentClassId || (structureContext && structureContext.classId);
   if (!classIdToUse) {
-    showToast('Active class not found', 'error');
+    dbToast('Active class not found.', 'error');
     return;
   }
   var cls = (DB.get('classes') || []).find(function (c) {
     return String(c._id) === String(classIdToUse) || (c.trackId && String(c.trackId) === String(classIdToUse));
   });
   if (!cls) {
-    showToast('Active class not found in workspace', 'error');
+    dbToast('Active class not found in workspace.', 'error');
     return;
   }
 
@@ -6547,7 +6603,7 @@ function addAllDeptSubjectsToClassAssign() {
   }
   var cls = (DB.get('classes') || []).find(function (c) { return String(c._id) === String(currentClassId); });
   if (!cls) {
-    showToast('Class not found', 'error');
+    dbToast('Class not found.', 'error');
     return;
   }
 
@@ -6612,9 +6668,7 @@ function addAllDeptSubjectsToClassAssign() {
     }
   });
 
-  if (addedCount > 0) {
-    showToast('Added ' + addedCount + ' department subject(s)', 'success');
-  } else {
+  if (addedCount <= 0) {
     showToast('All department subjects (' + deptSubjects.length + ') are already in the assignment table', 'info');
   }
 }
@@ -6697,7 +6751,7 @@ function saveClassSubjAssignments() {
   if (!rows.length) { showToast('Add at least one row', 'warn'); return; }
 
   var cls = (DB.get('classes') || []).find(function (c) { return String(c._id) === String(currentClassId); });
-  if (!cls) { showToast('Class not found', 'error'); return; }
+  if (!cls) { dbToast('Class not found.', 'error'); return; }
 
   var subjects = DB.get('subjects') || [];
   var teachers = DB.get('teachers') || [];
@@ -8397,7 +8451,7 @@ function apiBulkSaveAssignments(subjectId, assignments) {
   var users = DB.get('users') || [];
   var allTeachers = teachers.concat(users.filter(function (u) { return u.role === 'teacher'; }));
 
-  if (!subj) { showToast('Subject not found in Database', 'error'); return; }
+  if (!subj) { dbToast('Subject not found.', 'error'); return; }
 
   // Enrich rows with display names before sending to server
   var enriched = [];
@@ -8495,7 +8549,7 @@ function openClassInStudentsTab(classId) {
         }
       })
       .catch(function () {
-        showToast('Failed to load class information', 'error');
+        dbToast('Failed to load class information.', 'error');
       });
   }
 }
@@ -8624,13 +8678,12 @@ function applyHodResult(result, pfx) {
     hodLookupBadge('ok', pfx);
     if (hn) hn.value = result.name;
     if (msg) { msg.innerHTML = '<re-icon icon="check"></re-icon> HoD verified: ' + result.name; msg.style.color = 'var(--gD)'; }
-    showToast('HoD verified: ' + result.name);
   } else {
     hodLookupBadge('err', pfx);
     if (hn) hn.value = '';
     var errTxt = result ? result.error : 'Unknown error';
     if (msg) { msg.innerHTML = '<re-icon icon="x"></re-icon> ' + errTxt; msg.style.color = 'var(--red)'; }
-    showToast(errTxt, 'warn');
+    dbToast('Could not verify that Track ID. Please check it and try again.', 'error');
   }
 }
 
@@ -8639,6 +8692,9 @@ var _currentDetailStudent = null; // kept for the edit form: it reads what is al
 
 
 function openStuEdit(studentId) {
+  var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+    ? event.target.closest('button')
+    : null;
   _currentEditingStudentId = studentId;
 
   // Search in memory: _studentData, then DB cache
@@ -8656,24 +8712,26 @@ function openStuEdit(studentId) {
   }
 
   // If not found in local memory or email/username missing, fetch directly from API
-  apiCall('GET', '/students/' + encodeURIComponent(studentId))
-    .then(function (fetched) {
-      if (fetched) {
-        var merged = Object.assign({}, student || {}, fetched);
-        _populateAndShowStuEditModal(merged);
-      } else if (student) {
-        _populateAndShowStuEditModal(student);
-      } else {
-        showToast('Student not found in database', 'warn');
-      }
-    })
-    .catch(function () {
-      if (student) {
-        _populateAndShowStuEditModal(student);
-      } else {
-        dbToast('Loading the student didn’t work. Try again, or reload the page if it keeps happening.', 'error');
-      }
-    });
+  return withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function () {
+    return apiCall('GET', '/students/' + encodeURIComponent(studentId))
+      .then(function (fetched) {
+        if (fetched) {
+          var merged = Object.assign({}, student || {}, fetched);
+          _populateAndShowStuEditModal(merged);
+        } else if (student) {
+          _populateAndShowStuEditModal(student);
+        } else {
+          showToast('Student not found in database', 'warn');
+        }
+        return fetched;
+      });
+  }).catch(function () {
+    if (student) {
+      _populateAndShowStuEditModal(student);
+    } else {
+      dbToast('Loading the student didn’t work. Try again, or reload the page if it keeps happening.', 'error');
+    }
+  });
 }
 
 /**
@@ -9406,7 +9464,6 @@ function stuEmailVerify(correct) {
     var full = emailEl ? emailEl.value.trim() : '';
     if (usernameEl && full) usernameEl.value = full.split('@')[0];
     _setStuAddBtn(true);
-    showToast('Email confirmed');
   } else {
     // "No" — snapshot current value; focus and select input for editing
     _stuEmailVerified = false;
@@ -9485,7 +9542,6 @@ function editEmailVerify(correct) {
     _editEmailBeforeNo = '';
     var full = emailEl ? emailEl.value.trim() : '';
     if (usernameEl && full) usernameEl.value = full.split('@')[0];
-    showToast('Email confirmed');
   } else {
     _editEmailVerified = false;
     _editEmailBeforeNo = emailEl ? emailEl.value.trim() : '';
@@ -11437,7 +11493,6 @@ function exportTeachersXlsx() {
   XLSX.book_append_sheet(wb, ws, 'Teachers');
   var fileName = 'Teachers_' + todayIST();
   XLSX.writeFile(wb, fileName + '.xlsx');
-  showToast('Exported ' + rows.length + ' teacher(s)', 'success');
 }
 
 // Shared delete-confirmation flow — used by both the detail modal's Delete button
@@ -11994,7 +12049,6 @@ function addTch() {
       closeModalBg('m-add-teacher');
       _refreshTeacherList();
       syncBadgesFromAPI();
-      showToast('Teacher "' + fullName + '" added to Database — Password: ' + passwd, 'success');
       resetTeacherForm();
     });
 }
@@ -12198,7 +12252,7 @@ function saveTeacherAssignments() {
 
   var teacher = (_teacherData || []).find(function (t) { return String(t._id) === String(currentTeacherId) || String(t.trackId) === String(currentTeacherId); })
     || (DB.get('users') || []).find(function (u) { return String(u._id) === String(currentTeacherId) || String(u.trackId) === String(currentTeacherId); });
-  if (!teacher) { showToast('Teacher profile not found', 'error'); return; }
+  if (!teacher) { dbToast('Teacher profile not found.', 'error'); return; }
 
   var classes = DB.get('classes') || [];
   var subjects = DB.get('subjects') || [];
@@ -12959,7 +13013,7 @@ function syncYearConfig() {
 }
 
 // Sync initial eager data (counts, depts, notifications, yearConfig)
-function syncAllFromDB(cb, onProgress) {
+function syncAllFromDB(cb, onProgress, opts) {
   var syncStart = Date.now();
   var taskDefs = [
     { name: 'counts', p: syncCountsFromAPI() },
@@ -12986,12 +13040,16 @@ function syncAllFromDB(cb, onProgress) {
     });
   });
 
-  Promise.all(tracked).then(function (results) {
+  return withBtn(null, { busy: 'Refreshing…', done: 'Refreshed' }, function () {
+    return Promise.all(tracked);
+  }).then(function () {
     if (cb) cb();
   }).catch(function (err) {
     console.error('[Muster] syncAllFromDB failed:', err);
-    dbToast('Something went wrong while refreshing the data. Please try again.', 'error');
-    if (cb) cb();
+    if (!(opts && opts.silentErrorToast)) {
+      dbToast('Something went wrong while refreshing the data. Please try again.', 'error');
+    }
+    if (cb) cb(err);
   });
 }
 
@@ -13036,7 +13094,7 @@ function apiDeleteDept(id, name) {
         });
       });
   }).catch(function (err) {
-    showToast('Failed: ' + (err.message || 'error'), 'error');
+    dbToast('The department wasn’t deleted. Try again, or reload the page if it keeps happening.', 'error');
     throw err;
   });
 }
@@ -13204,7 +13262,8 @@ function apiAddTeacher(data) {
         });
       });
   }).catch(function(err) {
-    dbToast('Couldn’t add the teacher. Try again, or reload the page if it keeps happening.', 'error');
+    var msg = (err && err.message) ? String(err.message).replace(/^Error:\s*/i, '') : '';
+    dbToast(msg || 'Couldn’t add the teacher. Try again, or reload the page if it keeps happening.', 'error');
     return null;
   });
 }

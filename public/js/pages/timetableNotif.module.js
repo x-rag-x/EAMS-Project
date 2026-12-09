@@ -280,7 +280,7 @@
 
         row.addEventListener('click', function (e) {
           e.stopPropagation();
-          onItemClick(item);
+          onItemClick(item, row);
         });
         body.appendChild(row);
       })(shown[i]);
@@ -288,10 +288,10 @@
     pop.appendChild(body);
   }
 
-  async function onItemClick(item) {
+  async function onItemClick(item, btn) {
     if (!item) return;
     if (!item.read && item._id) {
-      await markRead(item._id);
+      await markRead(item._id, btn);
     }
     if (item.link) {
       navigateFromNotification(item.link);
@@ -333,18 +333,27 @@
     }
   }
 
-  async function markRead(id) {
+  async function markRead(id, btn) {
     if (!id || _disabled) return false;
-    for (var i = 0; i < _items.length; i++) {
-      if (_items[i] && String(_items[i]._id) === String(id)) {
-        _items[i].read = true;
-      }
-    }
-    renderBell();
-    try {
+    var targetBtn = btn || (typeof document !== 'undefined' ? document.querySelector('[data-notif-id="' + String(id) + '"]') : null);
+    var task = async function () {
       var res = await requestJson('PUT', '/api/notifications/' + encodeURIComponent(String(id)), { read: true });
-      if (!res.ok && typeof dbToast === 'function') dbToast('Something went wrong while marking the notification as read. Check your connection and try again.', 'error');
-      return res.ok;
+      if (!res.ok) throw new Error('Mark read failed');
+      return res;
+    };
+    try {
+      if (typeof withBtn === 'function') {
+        await withBtn(targetBtn, { busy: 'Opening…', done: 'Read' }, task);
+      } else {
+        await task();
+      }
+      for (var i = 0; i < _items.length; i++) {
+        if (_items[i] && String(_items[i]._id) === String(id)) {
+          _items[i].read = true;
+        }
+      }
+      renderBell();
+      return true;
     } catch (_) {
       if (typeof dbToast === 'function') dbToast('Something went wrong while marking the notification as read. Check your connection and try again.', 'error');
       return false;

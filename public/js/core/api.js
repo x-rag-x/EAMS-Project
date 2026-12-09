@@ -215,6 +215,14 @@ function api(arg1, arg2, arg3, arg4) {
       if (!headers['Content-Type'] && !headers['content-type']) {
         headers['Content-Type'] = 'application/json';
       }
+    } else if (typeof finalBody === 'string' && !headers['Content-Type'] && !headers['content-type']) {
+      var trimmedBody = finalBody.trim();
+      if (trimmedBody && (trimmedBody.charAt(0) === '{' || trimmedBody.charAt(0) === '[')) {
+        try {
+          JSON.parse(trimmedBody);
+          headers['Content-Type'] = 'application/json';
+        } catch (_) {}
+      }
     }
   }
 

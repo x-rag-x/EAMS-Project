@@ -72,7 +72,7 @@ async function validateSelection({ runId, selections = [], runDoc = null, snapsh
     }
     chosenByClass[cid] = { option: optNum, grid: optObj.grid, cr };
     for (const slot of optObj.grid) {
-      chosenAllSlots.push({ ...slot, classId: cid, className: cr.className || cid });
+      chosenAllSlots.push({ ...slot, classId: cid, className: cr.className || cid, option: optNum });
     }
   }
 
@@ -88,7 +88,7 @@ async function validateSelection({ runId, selections = [], runDoc = null, snapsh
     classTimingMap.set(String(c.id || c._id), c.timingSetCode || 'SET_1');
   }
   for (const cid of Object.keys(freshSnapshot.classConfigs || {})) {
-    classTimingMap.set(cid, freshSnapshot.classConfigs[cid].timingSetCode || 'SET_1');
+    classTimingMap.set(cid, freshSnapshot.classConfigs[cid].timingSetCode || classTimingMap.get(cid) || 'SET_1');
   }
 
   // 1. Re-certify baseVersions against current workspace drafts & production commits
@@ -122,7 +122,9 @@ async function validateSelection({ runId, selections = [], runDoc = null, snapsh
     }
   }
 
-  // 2. Mixed selection cross-class clashes (STF-4 / HALL-2)
+  // 2. Mixed selection cross-class clashes (STF-4 / HALL-2) with clear resource & option metadata
+  const teacherNameById = new Map((freshSnapshot.teachers || []).map(t => [String(t.id || t._id), t.fullName || t.name || '']));
+  const hallNameById = new Map((freshSnapshot.halls || []).map(h => [String(h.id || h._id), h.hallNo || h.name || '']));
   const mixedClashes = [];
   for (let i = 0; i < chosenAllSlots.length; i++) {
     for (let j = i + 1; j < chosenAllSlots.length; j++) {
@@ -132,30 +134,52 @@ async function validateSelection({ runId, selections = [], runDoc = null, snapsh
       const intA = slotIntervalForClass(a, classTimingMap);
       const intB = slotIntervalForClass(b, classTimingMap);
       if (!TTTime.overlaps(intA, intB)) continue;
+      const subjA = String(a.shortName || a.subjectShortName || a.subjectCode || a.subject || 'Subject');
+      const subjB = String(b.shortName || b.subjectShortName || b.subjectCode || b.subject || 'Subject');
+      const optA = Number(a.option || 1);
+      const optB = Number(b.option || 1);
       if (a.teacherId && b.teacherId && String(a.teacherId) === String(b.teacherId)) {
+        const tName = a.teacherName || a.teacher || teacherNameById.get(String(a.teacherId)) || b.teacherName || b.teacher || 'Faculty';
         mixedClashes.push({
           ruleId: 'STF-4',
           type: 'teacher',
           day: a.day,
           teacherId: String(a.teacherId),
+          teacherName: tName,
+          classIdA: String(a.classId),
+          classIdB: String(b.classId),
           classA: a.className,
           classB: b.className,
+          optionA: optA,
+          optionB: optB,
+          subjectA: subjA,
+          subjectB: subjB,
           periodA: a.period,
-          periodB: b.period
+          periodB: b.period,
+          reason: `${tName} is scheduled in ${a.className} (${subjA}, Option ${optA}, P${a.period}) and ${b.className} (${subjB}, Option ${optB}, P${b.period}) on ${a.day}.`
         });
       }
       const hA = String(a.hallId || a.roomId || '');
       const hB = String(b.hallId || b.roomId || '');
       if (hA && hB && hA === hB) {
+        const hName = a.room || b.room || hallNameById.get(hA) || 'Room';
         mixedClashes.push({
           ruleId: 'HALL-2',
           type: 'hall',
           day: a.day,
           hallId: hA,
+          hallName: hName,
+          classIdA: String(a.classId),
+          classIdB: String(b.classId),
           classA: a.className,
           classB: b.className,
+          optionA: optA,
+          optionB: optB,
+          subjectA: subjA,
+          subjectB: subjB,
           periodA: a.period,
-          periodB: b.period
+          periodB: b.period,
+          reason: `Classroom ${hName} is assigned to both ${a.className} (${subjA}, Option ${optA}, P${a.period}) and ${b.className} (${subjB}, Option ${optB}, P${b.period}) on ${a.day}.`
         });
       }
     }
@@ -214,6 +238,7 @@ async function applyRun({
   confirmMixedClashes = false,
   replace = false,
   confirmReplaceEdits = false,
+  confirmStale = false,
   actor = {},
   label = 'autogen',
   ip = '',
@@ -255,7 +280,7 @@ async function applyRun({
         'applyState.error': ''
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!locked) {
@@ -296,7 +321,7 @@ async function applyRun({
 
     const validation = await validateSelection({ runId, selections, runDoc: locked });
 
-    if (validation.staleClasses.length > 0) {
+    if (validation.staleClasses.length > 0 && !confirmStale && !confirmReplaceEdits) {
       throw makeError(409, 'AUTOGEN_STALE', 'Draft or Production changed since this AutoGen run started. Re-run AutoGen or test before applying.', {
         staleClasses: validation.staleClasses
       });

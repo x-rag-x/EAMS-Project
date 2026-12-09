@@ -156,7 +156,7 @@
       else if (Array.isArray(deptRes?.departments)) depts = deptRes.departments;
       else if (Array.isArray(deptRes?.data)) depts = deptRes.data;
     } catch (err) {
-      toast(err.message || 'Unable to load workspace sharing details.', 'error');
+      if (typeof dbToast === 'function') dbToast('Something went wrong while updating sharing. Please try again in a moment.', 'error');
       return;
     }
 
@@ -496,18 +496,28 @@
         if (data.code) {
           bg.querySelector('#tt-link-url').value = `${window.location.origin}/timetable?shareCode=${data.code}`;
         }
-        toast('Share link updated.', 'success');
       } catch (err) {
-        toast(err.message, 'error');
+        if (typeof dbToast === 'function') dbToast('Something went wrong while updating the share link. Please try again.', 'error');
       }
     };
     bg.querySelector('#tt-link-enabled').addEventListener('change', syncLinkUI);
     bg.querySelector('#tt-link-level').addEventListener('change', syncLinkUI);
-    bg.querySelector('#tt-link-copy-btn').addEventListener('click', () => {
+    const copyBtn = bg.querySelector('#tt-link-copy-btn');
+    copyBtn.addEventListener('click', async () => {
       const inp = bg.querySelector('#tt-link-url');
-      if (navigator.clipboard) navigator.clipboard.writeText(inp.value).catch(() => {});
-      else { inp.select(); document.execCommand('copy'); }
-      toast('Share URL copied to clipboard.', 'success');
+      const runCopy = async () => {
+        if (navigator.clipboard) await navigator.clipboard.writeText(inp.value);
+        else { inp.select(); document.execCommand('copy'); }
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(copyBtn, { busy: 'Copying…', done: 'Copied' }, runCopy);
+        } else {
+          await runCopy();
+        }
+      } catch (err) {
+        if (typeof dbToast === 'function') dbToast('Unable to copy the share link. Please try again.', 'error');
+      }
     });
     bg.querySelector('#tt-link-reset-btn').addEventListener('click', async () => {
       const ok = await showConfirm('Reset the share link? Previously copied share URLs will stop working.', 'Reset Share Link', null, null, { danger: true, confirmText: 'Reset Link' });
@@ -579,10 +589,9 @@
                 level: val === 'fill' ? 'edit' : val,
                 editorMode: val === 'fill' ? 'fill' : 'full'
               });
-              toast('Share level updated.', 'success');
               await refreshSharesAndLinks();
             } catch (err) {
-              toast(err.message, 'error');
+              if (typeof dbToast === 'function') dbToast('Unable to update the share level right now. Please try again.', 'error');
             }
           });
         });
@@ -591,12 +600,18 @@
           btn.addEventListener('click', async () => {
             const ok = await showConfirm('Revoke access for this collaborator immediately?', 'Revoke Access', null, null, { danger: true, confirmText: 'Revoke' });
             if (!ok) return;
-            try {
+            const runRevoke = async () => {
               await apiReq('POST', `/api/timetable/workspaces/${wsId}/shares/${btn.dataset.sid}/revoke`);
-              toast('Share access revoked.', 'success');
               await refreshSharesAndLinks();
+            };
+            try {
+              if (typeof withBtn === 'function') {
+                await withBtn(btn, { busy: 'Revoking…', done: 'Revoked' }, runRevoke);
+              } else {
+                await runRevoke();
+              }
             } catch (err) {
-              toast(err.message, 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t revoke share access. Please try again.', 'error');
             }
           });
         });
@@ -638,27 +653,39 @@
             const dStr = reqsEl.querySelector(`.tt-req-expiry[data-rid="${rid}"]`)?.value || defaultDate;
             const expCheck = validateEndDateValue(dStr);
             if (!expCheck.ok) return toast(expCheck.error, 'warn');
-            try {
+            const runApprove = async () => {
               await apiReq('POST', `/api/timetable/workspaces/${wsId}/access-requests/${rid}/decide`, {
                 decision: 'approve',
                 expiresAt: expCheck.iso
               });
-              toast('Access request approved.', 'success');
               await refreshSharesAndLinks();
+            };
+            try {
+              if (typeof withBtn === 'function') {
+                await withBtn(btn, { busy: 'Approving…', done: 'Approved' }, runApprove);
+              } else {
+                await runApprove();
+              }
             } catch (err) {
-              toast(err.message, 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t approve the access request. Please try again.', 'error');
             }
           });
         });
         reqsEl.querySelectorAll('.tt-req-decline').forEach(btn => {
           btn.addEventListener('click', async () => {
             const rid = btn.dataset.rid;
-            try {
+            const runDecline = async () => {
               await apiReq('POST', `/api/timetable/workspaces/${wsId}/access-requests/${rid}/decide`, { decision: 'decline' });
-              toast('Request declined.', 'info');
               await refreshSharesAndLinks();
+            };
+            try {
+              if (typeof withBtn === 'function') {
+                await withBtn(btn, { busy: 'Declining…', done: 'Declined' }, runDecline);
+              } else {
+                await runDecline();
+              }
             } catch (err) {
-              toast(err.message, 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t decline the access request. Please try again.', 'error');
             }
           });
         });
@@ -759,12 +786,18 @@
 
         listEl.querySelectorAll('.tt-comm-resolve-btn').forEach(btn => {
           btn.addEventListener('click', async () => {
-            try {
+            const runResolve = async () => {
               await apiReq('PATCH', `/api/timetable/workspaces/${wsId}/comments/${btn.dataset.cid}/resolve`);
               await loadThread();
-              toast('Thread resolved.', 'success');
+            };
+            try {
+              if (typeof withBtn === 'function') {
+                await withBtn(btn, { busy: 'Resolving…', done: 'Resolved' }, runResolve);
+              } else {
+                await runResolve();
+              }
             } catch (err) {
-              toast(err.message, 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t resolve the comment thread. Please try again.', 'error');
             }
           });
         });
@@ -779,8 +812,7 @@
         const inp = bg.querySelector('#tt-comm-input');
         const body = inp.value.trim();
         if (!body) return;
-        try {
-          postBtn.disabled = true;
+        const runPost = async () => {
           await apiReq('POST', `/api/timetable/workspaces/${wsId}/comments`, {
             draftId,
             anchor: {
@@ -792,10 +824,20 @@
           });
           inp.value = '';
           await loadThread();
+        };
+        try {
+          if (typeof withBtn === 'function') {
+            await withBtn(postBtn, { busy: 'Posting…', done: 'Posted' }, runPost);
+          } else {
+            postBtn.disabled = true;
+            try {
+              await runPost();
+            } finally {
+              postBtn.disabled = false;
+            }
+          }
         } catch (err) {
-          toast(err.message, 'error');
-        } finally {
-          postBtn.disabled = false;
+          if (typeof dbToast === 'function') dbToast('Couldn’t post the comment. Please try again.', 'error');
         }
       });
     }
@@ -1012,7 +1054,7 @@
         break;
       }
       case 'ACCESS_REVOKED': {
-        toast('Your workspace share access was revoked or expired.', 'error');
+        if (typeof dbToast === 'function') dbToast('Your workspace share access was revoked or expired.', 'error');
         if (activePresenceSocket) {
           try { activePresenceSocket.close(); } catch (_) {}
           activePresenceSocket = null;

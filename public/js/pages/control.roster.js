@@ -142,7 +142,7 @@
         rosterState.classes = [];
         renderDeptSelector();
         renderClassSelector();
-        if (typeof showToast === 'function') showToast(err.message, 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t load the class list. Please try again.', 'error');
       });
   }
 
@@ -271,7 +271,7 @@
       .catch(function (err) {
         rosterState.loading = false;
         console.error('Roster fetch error:', err);
-        renderErrorState(err.message);
+        renderErrorState('Unable to load the class roster right now.');
       });
   }
 
@@ -539,7 +539,8 @@
       })
       .catch(function (err) {
         console.error('Drawer error:', err);
-        bodyEl.innerHTML = '<div style="padding:20px;color:#dc2626;">Failed to load dossier: ' + escapeHtml(err.message) + '</div>';
+        bodyEl.innerHTML = '<div style="padding:20px;color:#dc2626;">Couldn’t load the student details. Please try again.</div>';
+        if (typeof dbToast === 'function') dbToast('Couldn’t load the student details. Please try again.', 'error');
       });
   }
 

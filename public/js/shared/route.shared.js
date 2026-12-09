@@ -133,7 +133,7 @@
     timetable: {
       file: 'timetable.html',
       wired: true, // own address code (timetable.page.js ttSearch/ttUrlFor), no MusterRouter.start
-      tabs: 'hub:hub dashboard:dashboard grid:grid workload:workload free:free rooms:rooms overview:overview exports:exports ' +
+      tabs: 'hub:hub dashboard:dashboard grid:grid workload:workload rooms:rooms overview:overview exports:exports ' +
         'autogen:autogen subjects:subjects approvals:approvals history:history attendance:attendance notifications:notifications',
       pops: 'mqq388:slot-modal:slot dkfm5s:comment-modal:slot qhjwfz:faculty-conflict-modal:teacher wxxvxt:tt-subject-modal:subject'
     },

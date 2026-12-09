@@ -48,7 +48,8 @@
       stats();
       paint();
     }).catch(function (err) {
-      box.innerHTML = '<div class="est"><span class="ei"><re-icon icon="x-circle"></re-icon></span><p style="font-size:12px;">Could not load grievances: ' + esc(err.message) + '</p></div>';
+      box.innerHTML = '<div class="est"><span class="ei"><re-icon icon="x-circle"></re-icon></span><p style="font-size:12px;">Unable to load grievances right now.</p></div>';
+      if (typeof dbToast === 'function') dbToast('Unable to load grievances right now. Please try again.', 'error');
     });
     loadLinks();
   }
@@ -156,15 +157,15 @@
     call('/' + encodeURIComponent(id)).then(function (g) {
       show(g);
       window.openModal('mgriev-thread');
-    }).catch(function (err) { window.showToast('Could not open it: ' + err.message, 'error'); });
+    }).catch(function () { if (typeof dbToast === 'function') dbToast('Couldn’t open the grievance. Please try again.', 'error'); });
   }
 
-  function act(action) {
+  function act(action, btn) {
     if (!current) return;
     var textBox = el('gv-text');
     var text = textBox ? textBox.value.trim() : '';
     var path = '/' + encodeURIComponent(current.id);
-    var request;
+    var work;
     if (action === 'reply') {
       var picked = el('gv-files') ? el('gv-files').files : [];
       if (!text && !picked.length) { window.showToast('Write a reply or attach a file', 'warn'); return; }
@@ -172,21 +173,32 @@
       form.append('kind', 'reply');
       form.append('body', text);
       Array.prototype.forEach.call(picked, function (f) { form.append('files', f); });
-      request = post(path + '/messages', form);
+      work = function () { return post(path + '/messages', form); };
     } else if (action === 'reopen') {
       if (!text) { window.showToast('Say what is still wrong', 'warn'); return; }
-      request = post(path + '/reopen', { message: text });
+      work = function () { return post(path + '/reopen', { message: text }); };
     } else {
-      request = post(path + '/confirm', {});
+      work = function () { return post(path + '/confirm', {}); };
     }
-    var buttons = el('gv-foot').querySelectorAll('button');
-    buttons.forEach(function (b) { b.disabled = true; });
-    request.then(function () {
-      window.showToast(action === 'confirm' ? 'Thank you, the grievance is closed' : action === 'reopen' ? 'Reopened' : 'Reply sent', 'success');
-      return call(path).then(show).then(render);
-    }).catch(function (err) {
+    var buttons = Array.prototype.slice.call(el('gv-foot').querySelectorAll('button'));
+    buttons.forEach(function (b) { if (b !== btn) b.disabled = true; });
+    var labels = action === 'confirm'
+      ? { busy: 'Confirming…', done: 'Confirmed' }
+      : action === 'reopen'
+        ? { busy: 'Reopening…', done: 'Reopened' }
+        : { busy: 'Sending…', done: 'Sent' };
+    var errMsg = action === 'confirm'
+      ? 'Couldn’t confirm the grievance. Please try again.'
+      : action === 'reopen'
+        ? 'Reopening the grievance didn’t work. Please try again.'
+        : 'Sending your reply didn’t work. Please try again.';
+    withBtn(btn, labels, function () {
+      return work().then(function () {
+        return call(path).then(show).then(render);
+      });
+    }).catch(function () {
       buttons.forEach(function (b) { b.disabled = false; });
-      window.showToast(err.message, 'error');
+      if (typeof dbToast === 'function') dbToast(errMsg, 'error');
     });
   }
 
@@ -200,7 +212,7 @@
         a.click();
         setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
       })
-      .catch(function (err) { window.showToast(err.message, 'error'); });
+      .catch(function () { if (typeof dbToast === 'function') dbToast('The attachment wasn’t downloaded. Please try again.', 'error'); });
   }
 
   /* ── Filing ── */
@@ -215,7 +227,7 @@
   }
 
   var filing = false;
-  function submit() {
+  function submit(btn) {
     if (filing) return;
     var subject = (el('gsubj').value || '').trim();
     var detail = (el('gdetail').value || '').trim();
@@ -230,17 +242,24 @@
     Array.prototype.forEach.call(el('gfiles').files, function (f) { form.append('files', f); });
 
     filing = true;
-    window.showToast('Submitting grievance…', 'saving');
-    post('', form).then(function (g) {
-      el('gsubj').value = '';
-      el('gdetail').value = '';
-      el('gfiles').value = '';
-      el('glink').value = '';
-      window.closeModal('mgriev');
-      window.showToast('Grievance ' + g.ticketNo + ' submitted', 'success');
-      render();
-    }).catch(function (err) {
-      window.showToast('Could not submit grievance: ' + err.message, 'error');
+    withBtn(btn, {
+      busy: 'Submitting…',
+      done: 'Submitted',
+      doneMs: 700,
+      onDone: function () {
+        window.closeModal('mgriev');
+        render();
+      }
+    }, function () {
+      return post('', form).then(function (g) {
+        el('gsubj').value = '';
+        el('gdetail').value = '';
+        el('gfiles').value = '';
+        el('glink').value = '';
+        return g;
+      });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Couldn’t submit the grievance. Wait a few seconds and try again.', 'error');
     }).then(function () { filing = false; });
   }
 
@@ -248,9 +267,9 @@
     var target = e.target.closest ? e.target.closest('[data-gv-open],[data-gv-do],[data-gv-file],[data-gv-filter],[data-gv-submit]') : null;
     if (!target) return;
     if (target.hasAttribute('data-gv-open')) return open(target.getAttribute('data-gv-open'));
-    if (target.hasAttribute('data-gv-do')) return act(target.getAttribute('data-gv-do'));
+    if (target.hasAttribute('data-gv-do')) return act(target.getAttribute('data-gv-do'), target);
     if (target.hasAttribute('data-gv-file')) return download(target.getAttribute('data-gv-file'), target.getAttribute('data-name'));
-    if (target.hasAttribute('data-gv-submit')) return submit();
+    if (target.hasAttribute('data-gv-submit')) return submit(target);
     filter = target.getAttribute('data-gv-filter');
     document.querySelectorAll('[data-gv-filter]').forEach(function (p) { p.classList.toggle('act', p === target); });
     paint();

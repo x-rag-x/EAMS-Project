@@ -12,7 +12,6 @@ const mongoose = require('mongoose');
 const M = require('../../models');
 const TTBlocks = require('../../public/js/shared/ttBlocks.shared');
 const ttAccess = require('../ttAccess');
-const { getNextTrackId } = require('../../utils/requestIds');
 
 function sanitizeGridSlotForDraft(slot) {
   if (!slot || typeof slot !== 'object' || !slot.day || slot.period === undefined) return null;
@@ -27,6 +26,7 @@ function sanitizeGridSlotForDraft(slot) {
     : (slot.isLab || kind === 'lab' ? 'lab' : 'theory');
   const oidOrNull = (val) => (val && mongoose.Types.ObjectId.isValid(String(val)) ? val : null);
 
+  const shortLabel = String(slot.shortName || slot.subjectShortName || slot.subjectCode || slot.subject || '');
   return {
     day: String(slot.day),
     period,
@@ -34,9 +34,10 @@ function sanitizeGridSlotForDraft(slot) {
     spanRootPeriod: slot.spanRootPeriod ? Number(slot.spanRootPeriod) : period,
     spanIndex: Number(slot.spanIndex) || 0,
     isSpanContinuation: Boolean(slot.isSpanContinuation),
-    subject: String(slot.subject || slot.subjectName || ''),
+    subject: shortLabel || String(slot.subjectName || ''),
     subjectId: oidOrNull(slot.subjectId),
-    subjectCode: String(slot.subjectCode || ''),
+    subjectCode: String(slot.subjectCode || shortLabel || ''),
+    shortName: shortLabel,
     teacher: String(slot.teacher || slot.teacherName || ''),
     teacherId: oidOrNull(slot.teacherId),
     teacherTrackId: String(slot.teacherTrackId || ''),
@@ -95,15 +96,19 @@ function deriveDraftAllocations(classResults, optionNumber) {
   return out;
 }
 
-async function generateWsTrackId(run, optionNumber) {
+async function generateWsTrackId() {
   try {
     if (ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) {
-      return await getNextTrackId('TR-WKSP');
+      const counter = await M.Counter.findByIdAndUpdate(
+        'TR-AGOP',
+        { $inc: { seq: 1 } },
+        { returnDocument: 'after', upsert: true }
+      );
+      return `TR-AGOP-${String(counter.seq).padStart(5, '0')}`;
     }
   } catch (_) {}
-  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
-  const base = String(run.trackId || run._id || 'AG').replace(/[^A-Za-z0-9]/g, '').slice(-8);
-  return `TR-WKSP-AG-${base}-O${optionNumber}-${suffix}`;
+  const num = String(Math.floor(10000 + (crypto.randomBytes(2).readUInt16BE(0) % 90000)));
+  return `TR-AGOP-${num}`;
 }
 
 function canWriteWorkspaces() {
@@ -224,7 +229,7 @@ async function ensureOptionWorkspacesForRun(runInput, snapshot = null) {
             updatedByName: `${run.startedBy || 'AutoGen'} (Option ${optNum})`
           }
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
     }
   }
@@ -250,7 +255,8 @@ async function ensureOptionWorkspacesForRun(runInput, snapshot = null) {
  * Populates Option 1 and Option 2 AutoGen draft workspaces from generated `classResults`.
  * Preserves any class draft already manually edited inside Timetable Matrix (`revision > 1`).
  */
-async function syncOptionWorkspacesFromRun(runId) {
+async function syncOptionWorkspacesFromRun(runId, opts = {}) {
+  const force = Boolean(opts && opts.force);
   if (!runId || !canWriteWorkspaces() || !ttAccess.isModelQueryable(M.AutoGenRun, 'findById')) {
     return { ok: false, skipped: true };
   }
@@ -282,8 +288,8 @@ async function syncOptionWorkspacesFromRun(runId) {
       if (!optObj || !Array.isArray(optObj.grid)) continue;
 
       const cur = existingByClass.get(cid);
-      // Do not clobber edits already made and saved inside Timetable Matrix for this option
-      if (cur && Number(cur.revision || 1) > 1 && run.optionWorkspaces?.syncedAt) {
+      // Do not clobber edits already made and saved inside Timetable Matrix for this option unless forced (e.g. clash resolver)
+      if (!force && cur && Number(cur.revision || 1) > 1 && run.optionWorkspaces?.syncedAt) {
         continue;
       }
 
@@ -301,7 +307,7 @@ async function syncOptionWorkspacesFromRun(runId) {
             updatedByName: `AutoGen Option ${optNum}`
           }
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
     }
 
@@ -473,6 +479,8 @@ async function listAutogenDraftWorkspaces({ deptId, parentWorkspaceId = null, in
 }
 
 module.exports = {
+  sanitizeGridSlotForDraft,
+  buildDraftGridBlocks,
   ensureOptionWorkspacesForRun,
   syncOptionWorkspacesFromRun,
   hydrateRunOptionsFromWorkspaces,

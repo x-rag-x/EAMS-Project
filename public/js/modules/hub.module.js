@@ -20,10 +20,6 @@
   // Toasts and confirmations turn text with "<" into markup; names are people's input, so it is dropped.
   const plain = v => String(v === null || v === undefined ? '' : v).replace(/[<>]/g, '');
 
-  function toast(msg, type) {
-    if (typeof window.showToast === 'function') window.showToast(plain(msg), type || 'info');
-  }
-
   function api(method, path, body, opts) {
     return window.apiCall(method, path, body, opts);
   }
@@ -635,7 +631,9 @@
         ? item('open', 'Open', 'external-link') +
           item('share', 'Share', 'users') +
           item('duplicate', 'Duplicate', 'copy') +
-          item('history', 'History', 'history')
+          item('history', 'History', 'history') +
+          '<div class="tt-card-menu-sep" role="separator"></div>' +
+          item('clear-all', 'Clear All', 'rotate-ccw', 'is-danger')
         : archived
           ? item('unarchive', 'Restore', 'refresh') +
             item('duplicate', 'Duplicate', 'copy') +
@@ -647,6 +645,7 @@
             item('duplicate', 'Duplicate', 'copy') +
             item('history', 'History', 'history') +
             '<div class="tt-card-menu-sep" role="separator"></div>' +
+            item('clear-all', 'Clear All', 'rotate-ccw', 'is-danger') +
             item('archive', 'Archive', 'archive') +
             item('delete', 'Delete', 'trash2', 'is-danger');
       return `
@@ -902,9 +901,9 @@
         return null;
       }
       const act = t('[data-action]');
-      if (act) return this._cardAction(act.dataset.action, act.dataset.wsId, act.dataset.wsDefault === '1');
+      if (act) return this._cardAction(act.dataset.action, act.dataset.wsId, act.dataset.wsDefault === '1', act);
       const draftAct = t('[data-draft-action]');
-      if (draftAct) return this._draftAction(draftAct.dataset.draftAction, draftAct.dataset.classId, draftAct.dataset.className);
+      if (draftAct) return this._draftAction(draftAct.dataset.draftAction, draftAct.dataset.classId, draftAct.dataset.className, draftAct);
       if (t('#tt-hub-search-clear')) {
         this.searchQuery = '';
         const box = this.containerEl.querySelector('#tt-hub-search-input');
@@ -930,7 +929,7 @@
       const copies = t('[data-copies]');
       if (copies) return this.showCopiesDialog(copies.dataset.copies);
       const remove = t('[data-remove]');
-      if (remove) return this.removeClass(remove.dataset.remove);
+      if (remove) return this.removeClass(remove.dataset.remove, remove);
       const pageBtn = t('[data-page]');
       if (pageBtn && !pageBtn.disabled) return this._pageAction(pageBtn.dataset.page);
       const draft = t('[data-open-draft]');
@@ -940,7 +939,7 @@
       return null;
     }
 
-    async _cardAction(action, wsId, isDefault = false) {
+    async _cardAction(action, wsId, isDefault = false, btn = null) {
       if (action === 'open') return isDefault ? this.openMain() : this.openWorkspace(wsId);
       const ws = isDefault
         ? ((this.main && this.main.workspace) || { _id: wsId, name: 'Default Workspace', isDefault: true })
@@ -964,7 +963,10 @@
           });
         }
         try {
-          const res = await get(`/timetable/workspaces/${encodeURIComponent(wsId)}`);
+          const runHistory = async () => get(`/timetable/workspaces/${encodeURIComponent(wsId)}`);
+          const res = typeof withBtn === 'function'
+            ? await withBtn(btn || null, { busy: 'Loading…', done: 'Loaded' }, runHistory)
+            : await runHistory();
           const caps = res.capabilities || {};
           return this.showHistoryDialog({
             workspace: res.workspace || ws,
@@ -973,7 +975,7 @@
             canStructure: Boolean(caps.isCoordinator)
           });
         } catch (err) {
-          toast(err.message || 'The history could not be loaded.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t complete that action. Give it another try.', 'error');
           return null;
         }
       }
@@ -987,31 +989,48 @@
         );
         if (!ok) return null;
         try {
-          await api('DELETE', `/timetable/workspaces/${encodeURIComponent(wsId)}`);
-          if (typeof window.invalidateTimetableCaches === 'function') window.invalidateTimetableCaches();
-          toast('Workspace deleted.', 'success');
+          const runDelete = async () => {
+            await api('DELETE', `/timetable/workspaces/${encodeURIComponent(wsId)}`);
+            if (typeof window.invalidateTimetableCaches === 'function') window.invalidateTimetableCaches();
+          };
+          if (typeof withBtn === 'function') {
+            await withBtn(btn || null, { busy: 'Deleting…', done: 'Deleted' }, runDelete);
+          } else {
+            await runDelete();
+          }
         } catch (err) {
-          toast(err.message || 'The workspace could not be deleted.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t complete that action. Give it another try.', 'error');
         }
         return this.refresh();
       }
       const todo = {
-        duplicate: { q: `Copy "${wsLabel}" and its drafts into a new workspace?`, title: 'Duplicate workspace', ok: 'Duplicate', done: 'Workspace duplicated.' },
-        archive: { q: `Move "${wsLabel}" to Archived? Its drafts are kept and it can be restored.`, title: 'Archive workspace', ok: 'Archive', danger: true, done: 'Workspace archived.' },
-        unarchive: { done: 'Workspace restored.' }
+        duplicate: { q: `Copy "${wsLabel}" and its drafts into a new workspace?`, title: 'Duplicate workspace', ok: 'Duplicate', busy: 'Duplicating…', done: 'Duplicated' },
+        'clear-all': { q: `Reset all drafts in "${wsLabel}" to empty? All draft slots in this workspace will be cleared.`, title: 'Clear all drafts', ok: 'Clear All', danger: true, busy: 'Clearing…', done: 'Cleared' },
+        archive: { q: `Move "${wsLabel}" to Archived? Its drafts are kept and it can be restored.`, title: 'Archive workspace', ok: 'Archive', danger: true, busy: 'Archiving…', done: 'Archived' },
+        unarchive: { busy: 'Restoring…', done: 'Restored' }
       }[action];
       if (!todo) return null;
       if (todo.q && !(await ask(todo.q, todo.title, todo.ok, todo.danger))) return null;
       try {
-        await api('POST', `/timetable/workspaces/${encodeURIComponent(wsId)}/${action}`);
-        toast(todo.done, 'success');
+        const runTodo = async () => {
+          const res = await api('POST', `/timetable/workspaces/${encodeURIComponent(wsId)}/${action}`);
+          if (action === 'clear-all' && typeof window.invalidateTimetableCaches === 'function') {
+            window.invalidateTimetableCaches();
+          }
+          return res;
+        };
+        if (typeof withBtn === 'function') {
+          await withBtn(btn || null, { busy: todo.busy, done: todo.done }, runTodo);
+        } else {
+          await runTodo();
+        }
       } catch (err) {
-        toast(err.message || 'That did not work.', 'error');
+        if (typeof dbToast === 'function') dbToast(err?.message || 'Couldn’t complete that action. Give it another try.', 'error');
       }
       return this.refresh();
     }
 
-    _draftAction(action, classId, className) {
+    _draftAction(action, classId, className, btn = null) {
       const p = this.page;
       if (!p) return null;
       if (action === 'open') return this.openDraft(className);
@@ -1027,7 +1046,7 @@
         return null;
       }
       if (action === 'history') return this.showHistoryDialog({ classId, className });
-      if (action === 'delete') return this.removeClass(classId);
+      if (action === 'delete') return this.removeClass(classId, btn);
       return null;
     }
 
@@ -1079,7 +1098,7 @@
         if (seq !== this._detailReqSeq) return null;
         this.pageLoading = false;
         if (this._alive() && !this.page) this.render();
-        toast(err.message || 'The workspace could not be opened.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t open the workspace. Please try again.', 'error');
       }
       return null;
     }
@@ -1111,7 +1130,7 @@
         if (seq !== this._detailReqSeq) return;
         this.pageLoading = false;
         if (this._alive() && !this.page) this.render();
-        toast(err.message || 'The main drafts could not be opened.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t open the main drafts. Please try again.', 'error');
       }
     }
 
@@ -1249,30 +1268,41 @@
       ok.addEventListener('click', async () => {
         const classIds = picker.picked();
         if (!classIds.length) { dlg.$('.tt-hub-form-error').textContent = 'Select at least one class.'; return; }
-        ok.disabled = true;
-        try {
+        const runAdd = async () => {
           await api('POST', `/timetable/workspaces/${encodeURIComponent(this.page.workspace._id)}/classes`, { classIds });
-          dlg.close();
-          toast('Classes added.', 'success');
           await this.reloadPage();
+        };
+        try {
+          if (typeof withBtn === 'function') {
+            await withBtn(ok, { busy: 'Adding…', done: 'Added', doneMs: 600, onDone: () => dlg.close() }, runAdd);
+          } else {
+            ok.disabled = true;
+            await runAdd();
+            dlg.close();
+          }
         } catch (err) {
+          if (typeof dbToast === 'function') dbToast('Couldn’t add the classes. Please try again.', 'error');
           dlg.$('.tt-hub-form-error').textContent = err.message || 'The classes could not be added.';
           ok.disabled = false;
         }
       });
     }
 
-    async removeClass(classId) {
+    async removeClass(classId, btn = null) {
       const d = this.page.drafts.find(x => String(x.classId) === String(classId));
       if (!d) return;
       const label = plain(d.className);
       const ok = await ask(`Remove ${label} from this workspace? Its draft ${d.trackId || ''} in this workspace is deleted. The main draft and Production are not affected.`, 'Remove class', 'Remove', true);
       if (!ok) return;
       try {
-        await api('DELETE', `/timetable/workspaces/${encodeURIComponent(this.page.workspace._id)}/classes/${encodeURIComponent(classId)}`);
-        toast(`${label} removed.`, 'success');
+        const runRemove = () => api('DELETE', `/timetable/workspaces/${encodeURIComponent(this.page.workspace._id)}/classes/${encodeURIComponent(classId)}`);
+        if (typeof withBtn === 'function') {
+          await withBtn(btn || null, { busy: 'Removing…', done: 'Removed' }, runRemove);
+        } else {
+          await runRemove();
+        }
       } catch (err) {
-        toast(err.message || 'The class could not be removed.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t remove the class from the workspace. Please try again.', 'error');
       }
       await this.reloadPage();
     }
@@ -1285,7 +1315,8 @@
       try {
         plan = await get(`/timetable/workspaces/${encodeURIComponent(ws._id)}/publish-plan`);
       } catch (err) {
-        return toast(err.message || 'The publish check failed.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t check the workspace drafts for publishing. Please try again.', 'error');
+        return null;
       }
       const rows = plan.classes || [];
       const usable = r => r.ready && !r.mainLocked;
@@ -1335,15 +1366,31 @@
         if (open.length) {
           return fail(`Choose to replace or create a new draft for: ${open.map(c => (rows.find(r => r.classId === c.classId) || {}).className).join(', ')}.`);
         }
-        ok.disabled = true;
-        ok.textContent = 'Copying…';
-        try {
+        const runPublish = async () => {
           const res = await api('POST', `/timetable/workspaces/${encodeURIComponent(ws._id)}/publish`, { classes }, { timeout: 120000 });
           if (typeof window.invalidateTimetableCaches === 'function') window.invalidateTimetableCaches();
-          dlg.close();
-          toast(`${res.published.length} ${res.published.length === 1 ? 'draft' : 'drafts'} copied into the main drafts.`, 'success');
-          this.showPushDialog({ workspaceId: res.mainWorkspaceId, classes: res.published, step: 'PUBLISH · STEP 2 OF 2' });
+          return res;
+        };
+        try {
+          if (typeof withBtn === 'function') {
+            await withBtn(ok, {
+              busy: 'Copying…',
+              done: 'Copied',
+              doneMs: 600,
+              onDone: (res) => {
+                dlg.close();
+                this.showPushDialog({ workspaceId: res.mainWorkspaceId, classes: res.published, step: 'PUBLISH · STEP 2 OF 2' });
+              }
+            }, runPublish);
+          } else {
+            ok.disabled = true;
+            ok.textContent = 'Copying…';
+            const res = await runPublish();
+            dlg.close();
+            this.showPushDialog({ workspaceId: res.mainWorkspaceId, classes: res.published, step: 'PUBLISH · STEP 2 OF 2' });
+          }
         } catch (err) {
+          if (typeof dbToast === 'function') dbToast('Couldn’t copy the drafts into the main drafts. Please try again.', 'error');
           fail(err.message || 'The drafts could not be copied.');
           ok.disabled = false;
           ok.textContent = 'Copy and continue';
@@ -1380,19 +1427,27 @@
       }
       dlg.el.addEventListener('click', e => { if (e.target.closest('[data-close]')) this.reloadPage(); });
       ok.addEventListener('click', async () => {
-        ok.disabled = true;
-        ok.textContent = 'Submitting…';
-        try {
+        const runSubmit = async () => {
           const message = dlg.$('#tt-push-message').value.trim();
           const res = await api('POST', `/timetable/workspaces/${encodeURIComponent(workspaceId)}/submit`, {
             classIds,
             effectiveDate: controls ? controls.getDate() : '',
             ...(message ? { message } : {})
           }, { timeout: 120000 });
-          dlg.close();
-          toast(`Submitted to the HoD${res.commit && res.commit.trackId ? ` (${res.commit.trackId})` : ''}.`, 'success');
           await this.reloadPage();
+          return res;
+        };
+        try {
+          if (typeof withBtn === 'function') {
+            await withBtn(ok, { busy: 'Submitting…', done: 'Submitted', doneMs: 700, onDone: () => dlg.close() }, runSubmit);
+          } else {
+            ok.disabled = true;
+            ok.textContent = 'Submitting…';
+            await runSubmit();
+            dlg.close();
+          }
         } catch (err) {
+          if (typeof dbToast === 'function') dbToast('Couldn’t submit the drafts for approval. Please try again.', 'error');
           dlg.$('.tt-hub-form-error').textContent = err.message || 'The submit failed.';
           ok.disabled = false;
           ok.textContent = 'Submit to HoD';
@@ -1421,14 +1476,21 @@
       dlg.el.addEventListener('click', async e => {
         const btn = e.target.closest('[data-activate]');
         if (!btn) return;
-        btn.disabled = true;
-        try {
+        const runActivate = async () => {
           await api('POST', `/timetable/main-drafts/${encodeURIComponent(classId)}/activate`, { trackId: btn.dataset.activate });
           if (typeof window.invalidateTimetableCaches === 'function') window.invalidateTimetableCaches();
-          dlg.close();
-          toast(`${btn.dataset.activate} is now the main draft.`, 'success');
           await this.openMain();
+        };
+        try {
+          if (typeof withBtn === 'function') {
+            await withBtn(btn, { busy: 'Activating…', done: 'Activated', doneMs: 600, onDone: () => dlg.close() }, runActivate);
+          } else {
+            btn.disabled = true;
+            await runActivate();
+            dlg.close();
+          }
         } catch (err) {
+          if (typeof dbToast === 'function') dbToast('Couldn’t switch the main draft. Please try again.', 'error');
           dlg.$('.tt-hub-form-error').textContent = err.message || 'The draft could not be switched.';
           btn.disabled = false;
         }
@@ -1481,14 +1543,21 @@
         if (!btn) return;
         const cls = nameOf.get(String(btn.dataset.class));
         if (!(await ask(`Put ${cls} back to this version? The present draft stays in the history.`, 'Restore version', 'Restore'))) return;
-        btn.disabled = true;
-        try {
+        const runRestore = async () => {
           await api('POST', `/timetable/workspaces/${wsId}/versions/${encodeURIComponent(btn.dataset.restore)}/restore`, { scope: 'class', classId: btn.dataset.class });
           if (typeof window.invalidateTimetableCaches === 'function') window.invalidateTimetableCaches();
-          toast(`${cls} restored.`, 'success');
           await load();
           if (this.page) await this.reloadPage();
+        };
+        try {
+          if (typeof withBtn === 'function') {
+            await withBtn(btn, { busy: 'Restoring…', done: 'Restored' }, runRestore);
+          } else {
+            btn.disabled = true;
+            await runRestore();
+          }
         } catch (err) {
+          if (typeof dbToast === 'function') dbToast('Couldn’t restore the version. Please try again.', 'error');
           dlg.$('.tt-hub-form-error').textContent = err.message || 'The version could not be restored.';
           btn.disabled = false;
         }

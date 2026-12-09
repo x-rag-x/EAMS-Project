@@ -259,7 +259,7 @@ function doChangePw() {
 
 // Same for inline profile change password
 
-function doChangePwInline() {
+function doChangePwInline(btn) {
 
   var oldPw = document.getElementById('prof-pw-old').value;
 
@@ -281,29 +281,26 @@ function doChangePwInline() {
 
   if(newPw.toUpperCase().includes('STUDENT')) {errEl.textContent = 'Password must not contain STUDENT'; errEl.style.display = 'block'; return; }
 
-  api('/api/auth/change-password', { method:'POST', body:JSON.stringify({ currentPassword:oldPw, newPassword:newPw }) }, true)
-
-  .then(function(d) {
-
-    if (d.error) { errEl.textContent = d.error; errEl.style.display = 'block'; return; }
-
-    sessionStorage.removeItem('eams_mustChangePw');
-
-    toast('Password updated successfully!');
-
-    document.getElementById('prof-pw-old').value = '';
-
-    document.getElementById('prof-pw-new').value = '';
-
-    document.getElementById('prof-pw-confirm').value = '';
-
-    var str = document.getElementById('prof-pw-strength');
-
-    if (str) { str.style.width = '0%'; }
-
-  })
-
-  .catch(function(e) { errEl.textContent = e.message; errEl.style.display = 'block'; });
+  withBtn(btn, {
+    busy: 'Updating…',
+    done: 'Updated'
+  }, function() {
+    return api('/api/auth/change-password', { method:'POST', body:JSON.stringify({ currentPassword:oldPw, newPassword:newPw }) }, true)
+      .then(function(d) {
+        if (d.error) throw new Error(d.error);
+        sessionStorage.removeItem('eams_mustChangePw');
+        document.getElementById('prof-pw-old').value = '';
+        document.getElementById('prof-pw-new').value = '';
+        document.getElementById('prof-pw-confirm').value = '';
+        var str = document.getElementById('prof-pw-strength');
+        if (str) { str.style.width = '0%'; }
+        return d;
+      });
+  }).catch(function(e) {
+    errEl.textContent = e && e.message ? e.message : 'Unable to update password.';
+    errEl.style.display = 'block';
+    if (typeof dbToast === 'function') dbToast('Your password wasn’t updated. Check your current password and try again.', 'error');
+  });
 
 }
 
@@ -1837,7 +1834,7 @@ function openLoginActivity() {
 
   api('/api/auth/login-history').then(function(data) {
 
-    if (data.error) { toast(data.error, 'error'); return; }
+    if (!data || data.error) throw new Error((data && data.error) || 'Failed');
 
     _loginActivities = data.history || [];
 
@@ -1885,7 +1882,7 @@ function openLoginActivity() {
 
     openModal('m-activity');
 
-  }).catch(function(e) { toast('Failed to load login history', 'error'); });
+  }).catch(function() { if (typeof dbToast === 'function') dbToast('Couldn’t load your login activity. Please try again.', 'error'); });
 
 }
 
@@ -1897,62 +1894,58 @@ function reportUnknownLogin() {
 
 }
 
-function submitUnknownReport() {
+function submitUnknownReport(btn) {
 
   var sel = document.getElementById('unknown-session-select');
 
   var sessionId = sel ? sel.value : '';
 
-  api('/api/auth/report-unknown', {
+  var targetBtn = btn || document.querySelector('[data-action="submit-unknown-report"]');
 
-    method: 'POST',
-
-    body: JSON.stringify({ sessionId: sessionId || undefined })
-
-  })
-
-  .then(function(d) {
-
-    if (d.error) { toast(d.error, 'error'); return; }
-
-    toast('Account secured. All sessions terminated. Please login again.', 'warn');
-
-    closeModal('m-unknown');
-
-    setTimeout(doLogout, 2000);
-
-  })
-
-  .catch(function(e) { toast(e.message, 'error'); });
+  withBtn(targetBtn, {
+    busy: 'Reporting…',
+    done: 'Account Secured',
+    doneMs: 700,
+    onDone: function() {
+      closeModal('m-unknown');
+      setTimeout(doLogout, 2000);
+    }
+  }, function() {
+    return api('/api/auth/report-unknown', {
+      method: 'POST',
+      body: JSON.stringify({ sessionId: sessionId || undefined })
+    }).then(function(d) {
+      if (!d || d.error) throw new Error((d && d.error) || 'Failed');
+      return d;
+    });
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('Reporting the sign-in didn’t work. Wait a few seconds and try again.', 'error');
+  });
 
 }
 
-async function logoutAllDevices() {
+async function logoutAllDevices(btn) {
 
   const ok = await showConfirm('This will log you out of all devices including this one. Continue?', 'Logout All Devices', null, null, { danger: true, confirmText: 'Logout All' });
 
   if (!ok) return;
 
-  api('/api/auth/logout-all', { method:'POST' })
+  var targetBtn = btn || document.querySelector('[data-action="logout-all-devices"]');
 
-  .then(function(d) {
-
-    if (d.error) { toast(d.error, 'error'); return; }
-
-    toast('Logged out from all devices.');
-
-    setTimeout(doLogout, 2000);
-
-  })
-
-  .catch(function() {
-
-    // fallback: still logout locally
-
-    toast('Logged out from all devices.');
-
-    setTimeout(doLogout, 2000);
-
+  withBtn(targetBtn, {
+    busy: 'Logging Out…',
+    done: 'Logged Out',
+    doneMs: 700,
+    onDone: function() {
+      setTimeout(doLogout, 1200);
+    }
+  }, function() {
+    return api('/api/auth/logout-all', { method:'POST' }).then(function(d) {
+      if (d && d.error) throw new Error(d.error);
+      return d;
+    });
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('Couldn’t log out from all devices. Try again, or reload the page if it keeps happening.', 'error');
   });
 
 }
@@ -2466,6 +2459,8 @@ function loadLeaveData() {
 
   api('/api/leave/advisor-info').then(function(d) {
 
+    if (d && d.error) throw new Error(d.error);
+
     var nameEl = document.getElementById('leave-adv-name');
 
     var clsEl = document.getElementById('leave-adv-cls');
@@ -2482,13 +2477,15 @@ function loadLeaveData() {
 
         nameEl.textContent = 'No Class Advisor assigned';
 
-        if (clsEl) clsEl.textContent = d.className || 'Class';
+        if (clsEl) clsEl.textContent = (d && d.className) || 'Class';
 
       }
 
     }
 
-  }).catch(function() {});
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('Your class advisor details weren’t loaded. Check your connection and try again.', 'error');
+  });
 
   // Fetch My Leave Requests
 
@@ -2822,48 +2819,32 @@ async function handleLeaveSubmit(e) {
 
 }
 
-async function cancelLeaveRequest(id) {
+async function cancelLeaveRequest(id, btn) {
 
   const ok = await showConfirm('Are you sure you want to cancel this leave request?', 'Cancel Leave Request', null, null, { danger: true, confirmText: 'Cancel Request' });
 
   if (!ok) return;
 
-  api('/api/student-leave/' + id + '/cancel', {
-
-    method: 'POST',
-
-    body: JSON.stringify({ reason: 'Cancelled by student' })
-
-  })
-
-  .then(function(res) {
-
-    if (res && res.error) {
-
-      // Fallback
-
-      return api('/api/leave/cancel/' + id, { method: 'PUT' });
-
-    }
-
-    return res;
-
-  })
-
-  .then(function(res) {
-
-    if (res && res.error) { toast(res.error, 'error'); return; }
-
-    toast('Leave request cancelled');
-
-    loadLeaveData();
-
-  })
-
-  .catch(function(err) {
-
-    toast(err.message || 'Error cancelling request', 'error');
-
+  withBtn(btn, {
+    busy: 'Cancelling…',
+    done: 'Cancelled',
+    doneMs: 700,
+    onDone: function() { loadLeaveData(); }
+  }, function() {
+    return api('/api/student-leave/' + id + '/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'Cancelled by student' })
+    }).then(function(res) {
+      if (res && res.error) {
+        return api('/api/leave/cancel/' + id, { method: 'PUT' });
+      }
+      return res;
+    }).then(function(res) {
+      if (res && res.error) throw new Error(res.error);
+      return res;
+    });
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('Unable to cancel your leave request right now. Please try again.', 'error');
   });
 
 }
@@ -3495,34 +3476,27 @@ async function handleODSubmit(e) {
 
 }
 
-async function cancelODRequest(id) {
+async function cancelODRequest(id, btn) {
 
   const ok = await showConfirm('Are you sure you want to cancel this On-Duty request?', 'Cancel OD Request', null, null, { danger: true, confirmText: 'Cancel Request' });
 
   if (!ok) return;
 
-  api('/api/od/' + id + '/cancel', {
-
-    method: 'POST',
-
-    body: JSON.stringify({ reason: 'Cancelled by student' })
-
-  })
-
-  .then(function(res) {
-
-    if (res && res.error) { toast(res.error, 'error'); return; }
-
-    toast('OD request cancelled');
-
-    loadODData();
-
-  })
-
-  .catch(function(err) {
-
-    toast(err.message || 'Error cancelling request', 'error');
-
+  withBtn(btn, {
+    busy: 'Cancelling…',
+    done: 'Cancelled',
+    doneMs: 700,
+    onDone: function() { loadODData(); }
+  }, function() {
+    return api('/api/od/' + id + '/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'Cancelled by student' })
+    }).then(function(res) {
+      if (res && res.error) throw new Error(res.error);
+      return res;
+    });
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('Unable to cancel your OD request right now. Wait a few seconds and try again.', 'error');
   });
 
 }
@@ -3549,6 +3523,8 @@ function loadODData() {
 
   api('/api/od/mentors').then(function(res) {
 
+    if (res && res.error) throw new Error(res.error);
+
     var list = (res && Array.isArray(res.teachers)) ? res.teachers : [];
 
     _odMentorsList = list;
@@ -3571,7 +3547,9 @@ function loadODData() {
 
     }
 
-  }).catch(function() {});
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('Something went wrong while loading the mentor list. Please try again.', 'error');
+  });
 
   // Fetch Events Registry
 
@@ -3965,6 +3943,7 @@ function handleOutcomeFileSelect(input) {
   }
 
   // Upload file to Google Drive via backend
+  var uploadBtn = (input && input.parentElement && input.parentElement.querySelector('button')) || null;
 
   var formData = new FormData();
 
@@ -3972,58 +3951,36 @@ function handleOutcomeFileSelect(input) {
 
   formData.append('odTrackId', _currentOutcomeReqId || '');
 
-  fetch('/api/od/upload-evidence', {
-
-    method: 'POST',
-
-    headers: {
-
-      'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || '')
-
-    },
-
-    body: formData
-
-  })
-
-  .then(function(r) { return r.json(); })
-
-  .then(function(res) {
-
-    if (res.ok && res.file) {
-
-      var evLink = res.file.webViewLink || res.file.driveUrl || res.file.driveFileId || '';
-
-      var evInp = document.getElementById('input-od-outcome-evidence');
-
-      if (evInp) evInp.value = evLink;
-
-      if (statusEl) {
-
-        statusEl.innerHTML = '<span style="color:#16a34a;"><re-icon icon="check"></re-icon> Synced to Google Drive</span>';
-
+  withBtn(uploadBtn, {
+    busy: 'Uploading…',
+    done: 'Uploaded'
+  }, function() {
+    return fetch('/api/od/upload-evidence', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || '')
+      },
+      body: formData
+    })
+    .then(function(r) { return r.json().then(function(res) { return { ok: r.ok, res: res }; }); })
+    .then(function(x) {
+      var res = x.res;
+      if (x.ok && res && res.ok && res.file) {
+        var evLink = res.file.webViewLink || res.file.driveUrl || res.file.driveFileId || '';
+        var evInp = document.getElementById('input-od-outcome-evidence');
+        if (evInp) evInp.value = evLink;
+        if (statusEl) {
+          statusEl.innerHTML = '<span style="color:#16a34a;"><re-icon icon="check"></re-icon> Synced to Google Drive</span>';
+        }
+        return res;
       }
-
-      toast('File verified & uploaded to Google Drive!', 'success');
-
-    } else {
-
-      throw new Error(res.error || 'Upload failed');
-
-    }
-
-  })
-
-  .catch(function(err) {
-
+      throw new Error((res && res.error) || 'Upload failed');
+    });
+  }).catch(function() {
     if (statusEl) {
-
       statusEl.innerHTML = '<span style="color:#ef4444;"><re-icon icon="alert-circle"></re-icon> Upload error</span>';
-
     }
-
-    toast('Upload failed: ' + err.message, 'error');
-
+    if (typeof dbToast === 'function') dbToast('Something went wrong while uploading the file. Check it and try again.', 'error');
   });
 
 }
@@ -4368,7 +4325,7 @@ function renderStudentGroupMemberChips() {
 
 }
 
-function submitStudentGroupODDetails() {
+function submitStudentGroupODDetails(btn) {
 
   if (!_activeStudentGroupInvite) return;
 
@@ -4412,78 +4369,50 @@ function submitStudentGroupODDetails() {
 
   });
 
-  toast('Submitting details to faculty…', 'saving');
+  var targetBtn = btn || document.querySelector('[data-action="submit-student-group-od"]');
 
-  fetch('/api/od/group-invites/' + encodeURIComponent(_activeStudentGroupInvite.inviteId) + '/student-submit', {
-
-    method: 'POST',
-
-    headers: {
-
-      'Content-Type': 'application/json',
-
-      'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || '')
-
-    },
-
-    body: JSON.stringify({
-
-      eventDetails: {
-
-        name: eventName,
-
-        type: type,
-
-        level: level,
-
-        startDate: startDate,
-
-        endDate: endDate,
-
-        venue: venue,
-
-        hostCollege: venue,
-
-        description: desc
-
-      },
-
-      members: membersPayload,
-
-      notes: desc
-
-    })
-
-  })
-
-  .then(function(r) { return r.json(); })
-
-  .then(function(res) {
-
-    if (!res.ok) throw new Error(res.error || 'Failed to submit group details');
-
-    if (typeof closeModal === 'function') {
-
-      closeModal('modal-student-group-od');
-
-    } else {
-
-      var m = document.getElementById('modal-student-group-od');
-
-      if (m) m.style.display = 'none';
-
+  withBtn(targetBtn, {
+    busy: 'Submitting…',
+    done: 'Submitted',
+    doneMs: 700,
+    onDone: function() {
+      if (typeof closeModal === 'function') {
+        closeModal('modal-student-group-od');
+      } else {
+        var m = document.getElementById('modal-student-group-od');
+        if (m) m.style.display = 'none';
+      }
+      loadStudentGroupODInvites();
     }
-
-    toast('<re-icon icon="send"></re-icon> Group OD details submitted to faculty for final authorization!', 'success');
-
-    loadStudentGroupODInvites();
-
-  })
-
-  .catch(function(err) {
-
-    toast('Error: ' + err.message, 'error');
-
+  }, function() {
+    return fetch('/api/od/group-invites/' + encodeURIComponent(_activeStudentGroupInvite.inviteId) + '/student-submit', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || '')
+      },
+      body: JSON.stringify({
+        eventDetails: {
+          name: eventName,
+          type: type,
+          level: level,
+          startDate: startDate,
+          endDate: endDate,
+          venue: venue,
+          hostCollege: venue,
+          description: desc
+        },
+        members: membersPayload,
+        notes: desc
+      })
+    })
+    .then(function(r) { return r.json().then(function(res) { return { ok: r.ok, res: res }; }); })
+    .then(function(x) {
+      if (!x.ok || !x.res || !x.res.ok) throw new Error((x.res && x.res.error) || 'Failed');
+      return x.res;
+    });
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('Unable to submit the details right now. Give it another try.', 'error');
   });
 
 }
@@ -4594,21 +4523,23 @@ function markStudentNotifRead(id) {
 
     notif.status = 'Read';
 
-    var unread = _studentNotifs.filter(function(n) { return !n.read; }).length;
-
-    var badgeEl = null; // the shared Notifications module owns the bell count
-
-    if (badgeEl) {
-
-      badgeEl.textContent = unread;
-
-      badgeEl.style.display = unread > 0 ? 'inline-block' : 'none';
-
-    }
-
     renderStudentNotifsList();
 
-    api('/api/notifications/' + id, { method: 'PUT', body: JSON.stringify({ read: true, status: 'Read' }) }, true).catch(function() {});
+    withBtn(null, {
+      busy: 'Updating…',
+      done: 'Updated'
+    }, function() {
+      return api('/api/notifications/' + id, { method: 'PUT', body: JSON.stringify({ read: true, status: 'Read' }) }, true)
+        .then(function(res) {
+          if (res && res.error) throw new Error(res.error);
+          return res;
+        });
+    }).catch(function() {
+      notif.read = false;
+      notif.status = 'Delivered';
+      renderStudentNotifsList();
+      if (typeof dbToast === 'function') dbToast('Couldn’t update the notification. Try again, or reload the page if it keeps happening.', 'error');
+    });
 
   }
 
@@ -4732,7 +4663,7 @@ function pollLiveSessionActive() {
 
 }
 
-window.submitLiveSession = function() {
+window.submitLiveSession = function(btnEl) {
 
   if (!activeLiveSessionId) return;
 
@@ -4740,7 +4671,7 @@ window.submitLiveSession = function() {
 
   if (!code || code.length < 4) { showToast('Enter 4-digit passcode', 'warn'); return; }
 
-  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitLivePasscode"]');
+  var btn = btnEl || (typeof event !== 'undefined' && event && event.target) || document.querySelector('[data-call="submitLiveSession"]');
 
   var studentTrackId = (typeof STUDENT !== 'undefined' && STUDENT && (STUDENT.trackId || STUDENT._id)) || '';
 
@@ -4788,11 +4719,13 @@ window.submitLiveSession = function() {
 
       })
 
-      .then(function(res){ return res.json(); })
+      .then(function(res){ return res.json().then(function(d) { return { ok: res.ok, d: d }; }); })
 
-      .then(function(d) {
+      .then(function(x) {
 
-        if (d.error) { throw new Error(d.error); }
+        var d = x.d;
+
+        if (!x.ok || !d || d.error) { throw new Error((d && d.error) || 'Failed'); }
 
         if (d.status === 'pending' || d.requiresTeacherVerification) {
 
@@ -4805,8 +4738,8 @@ window.submitLiveSession = function() {
         return d;
 
       });
-    }).catch(function(e){
-      showToast(e && e.message ? e.message : 'Error submitting passcode', 'error');
+    }).catch(function(){
+      if (typeof dbToast === 'function') dbToast('Marking your attendance didn’t work. Check the code and try again.', 'error');
     });
 
   }
@@ -4971,48 +4904,41 @@ function checkRepPendingSession() {
 
 }
 
-function loadRepPendingSession() {
+function loadRepPendingSession(btn) {
 
   var t = TOKEN || sessionStorage.getItem('eams_token');
 
   if (!t) return;
 
-  fetch('/api/rep-share/pending', {
+  var isEmptyCheck = !!(btn && btn.closest && btn.closest('#rep-empty-state'));
 
-    headers: { 'Authorization': 'Bearer ' + t }
-
-  })
-
-  .then(function(r) { return r.ok ? r.json() : null; })
-
-  .then(function(d) {
-
-    if (d && d.hasPending && d.session) {
-
-      renderRepPendingSession(d.session, d.students);
-
-    } else {
-
-      _repSession = null;
-
-      _repStudents = [];
-
-      var empty = document.getElementById('rep-empty-state');
-
-      var area = document.getElementById('rep-session-area');
-
-      if (empty) empty.style.display = 'block';
-
-      if (area) area.style.display = 'none';
-
+  withBtn(btn, {
+    busy: isEmptyCheck ? 'Checking…' : 'Refreshing…',
+    done: isEmptyCheck ? 'Checked' : 'Refreshed'
+  }, function() {
+    return fetch('/api/rep-share/pending', {
+      headers: { 'Authorization': 'Bearer ' + t }
+    })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
+    .then(function(x) {
+      var d = x.d;
+      if (!x.ok || (d && d.error)) throw new Error((d && d.error) || 'Failed');
+      if (d && d.hasPending && d.session) {
+        renderRepPendingSession(d.session, d.students);
+      } else {
+        _repSession = null;
+        _repStudents = [];
+        var empty = document.getElementById('rep-empty-state');
+        var area = document.getElementById('rep-session-area');
+        if (empty) empty.style.display = 'block';
+        if (area) area.style.display = 'none';
+      }
+      return d;
+    });
+  }).catch(function() {
+    if (typeof dbToast === 'function') {
+      dbToast(isEmptyCheck ? 'Unable to check for attendance requests right now. Give it another try.' : 'Checking for attendance requests didn’t work. Please try again in a moment.', 'error');
     }
-
-  })
-
-  .catch(function(e) {
-
-    toast('Error checking rep delegations: ' + e.message, 'error');
-
   });
 
 }
@@ -5140,10 +5066,19 @@ function repDraftPush(tid, status) {
     var marks = Object.keys(_repQueue).map(function (k) { return { studentTrackId: k, status: _repQueue[k] }; });
     _repQueue = {}; _repFlush = null;
     if (!marks.length || !_repSession) return;
-    fetch('/api/rep-share/draft/' + encodeURIComponent(repDraftId()), { method: 'PUT', headers: repAuthHeaders(), body: JSON.stringify({ marks: marks }) })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-      .then(function (x) { if (!x.ok && x.d && x.d.error) toast(x.d.error, 'error'); })
-      .catch(function () {});
+    withBtn(null, {
+      busy: 'Saving…',
+      done: 'Saved'
+    }, function () {
+      return fetch('/api/rep-share/draft/' + encodeURIComponent(repDraftId()), { method: 'PUT', headers: repAuthHeaders(), body: JSON.stringify({ marks: marks }) })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (x) {
+          if (!x.ok || (x.d && x.d.error)) throw new Error((x.d && x.d.error) || 'Failed');
+          return x.d;
+        });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('We couldn’t save the attendance draft just now. Check your connection and try again.', 'error');
+    });
   }, 400);
 }
 function repDraftApply(draft) {
@@ -5398,79 +5333,58 @@ window.submitRepConfirmedAttendance = function() {
 
   var btn = document.getElementById('btn-rep-final-submit');
 
-  if (btn) { btn.disabled = true; btn.textContent = 'Submitting Attendance…'; }
-
   var t = TOKEN || sessionStorage.getItem('eams_token');
 
-  fetch('/api/rep-share/submit/' + (_repSession.sessionTrackId || _repSession._id), {
+  withBtn(btn, {
+    busy: 'Submitting Attendance…',
+    done: 'Attendance Submitted',
+    doneMs: 700,
+    onDone: function() {
+      closeModal('modal-rep-confirm');
 
-    method: 'POST',
+      _repSession = null;
 
-    headers: {
+      _repStudents = [];
 
-      'Content-Type': 'application/json',
+      _repMarkings = {};
 
-      'Authorization': 'Bearer ' + t
+      var empty = document.getElementById('rep-empty-state');
 
-    },
+      var area = document.getElementById('rep-session-area');
 
-    body: JSON.stringify({
+      if (empty) empty.style.display = 'block';
 
-      records: records,
+      if (area) area.style.display = 'none';
 
-      repConfirmedCount: count
+      var badge = document.getElementById('rep-badge');
 
-    })
+      if (badge) badge.style.display = 'none';
 
-  })
-
-  .then(function(res) { return res.json(); })
-
-  .then(function(data) {
-
-    if (btn) { btn.disabled = false; btn.textContent = 'Confirm Headcount & Submit Attendance'; }
-
-    if (data.error) {
-
-      toast(data.error, 'error');
-
-      return;
-
+      showView('dashboard');
     }
-
-    repDraftStop();
-    toast('Attendance submitted to teacher for review!', 'success');
-
-    closeModal('modal-rep-confirm');
-
-    _repSession = null;
-
-    _repStudents = [];
-
-    _repMarkings = {};
-
-    var empty = document.getElementById('rep-empty-state');
-
-    var area = document.getElementById('rep-session-area');
-
-    if (empty) empty.style.display = 'block';
-
-    if (area) area.style.display = 'none';
-
-    var badge = document.getElementById('rep-badge');
-
-    if (badge) badge.style.display = 'none';
-
-    showView('dashboard');
-
-  })
-
-  .catch(function(err) {
-
-    if (btn) { btn.disabled = false; btn.textContent = 'Confirm Headcount & Submit Attendance'; }
-
-    toast('Failed to submit: ' + err.message, 'error');
-
+  }, function() {
+    return fetch('/api/rep-share/submit/' + (_repSession.sessionTrackId || _repSession._id), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + t
+      },
+      body: JSON.stringify({
+        records: records,
+        repConfirmedCount: count
+      })
+    })
+    .then(function(res) { return res.json().then(function(data) { return { ok: res.ok, data: data }; }); })
+    .then(function(x) {
+      var data = x.data;
+      if (!x.ok || !data || data.error) {
+        throw new Error((data && data.error) || 'Failed');
+      }
+      repDraftStop();
+      return data;
+    });
+  }).catch(function() {
+    if (typeof dbToast === 'function') dbToast('The attendance wasn’t submitted. Try again, or reload the page if it keeps happening.', 'error');
   });
 
 };
@@ -5621,7 +5535,7 @@ function loadStudentTrustProfile() {
 
           e.preventDefault();
 
-          toast(data.lockReason || 'Self-attendance is disabled due to low trust score or administrative lock.', 'error');
+          if (typeof dbToast === 'function') dbToast('Self-attendance is currently disabled due to a low trust score or administrative lock.', 'error');
 
         };
 
@@ -5783,11 +5697,14 @@ var _stTimetableData = null;
 var _activeTimetableDay = 'Today';
 var _activeTimetableMode = 'day'; // 'day' | 'week'
 
-async function loadStudentTimetable(silent) {
+async function loadStudentTimetable(silent, triggerBtn) {
   var container = document.getElementById('timetable-main-content');
   if (!silent && container) {
     container.innerHTML = '<div class="loading-screen"><div class="spinner"></div><div style="font-size:13px;color:var(--tmu);">Loading your class timetable…</div></div>';
   }
+  var errMsg = triggerBtn && triggerBtn.classList && triggerBtn.classList.contains('btn-pri')
+    ? 'Unable to load your timetable right now. Please try again in a moment.'
+    : 'We couldn’t load your timetable just now. Try again, or reload the page if it keeps happening.';
 
   try {
     var res = await api('/api/student/timetable');
@@ -5795,6 +5712,7 @@ async function loadStudentTimetable(silent) {
       if (!silent && container) {
         container.innerHTML = '<div style="text-align:center;padding:48px 20px;color:#dc2626;"><re-icon icon="alert-triangle" size="32"></re-icon><h3 style="margin-top:12px;">Failed to load timetable</h3><p style="color:var(--tmu);font-size:12px;">' + escapeHtml(res?.error || 'Unknown error') + '</p><button class="btn-pri" data-action="refresh-student-timetable" style="margin-top:12px;">Retry</button></div>';
       }
+      if (!silent && typeof dbToast === 'function') dbToast(errMsg, 'error');
       return;
     }
 
@@ -5808,6 +5726,7 @@ async function loadStudentTimetable(silent) {
     if (!silent && container) {
       container.innerHTML = '<div style="text-align:center;padding:48px 20px;color:#dc2626;"><re-icon icon="alert-triangle" size="32"></re-icon><h3 style="margin-top:12px;">Unable to fetch timetable</h3><p style="color:var(--tmu);font-size:12px;">Check your connection or try again later.</p></div>';
     }
+    if (!silent && typeof dbToast === 'function') dbToast(errMsg, 'error');
   }
 }
 window.loadStudentTimetable = loadStudentTimetable;
@@ -6324,7 +6243,7 @@ async function populateAbsentPeriodsForDate(targetDate, prefPeriod) {
 }
 window.populateAbsentPeriodsForDate = populateAbsentPeriodsForDate;
 
-async function submitSelfAbsent() {
+async function submitSelfAbsent(btn) {
   var dateInput = document.getElementById('sa-date');
   var dateVal = dateInput ? dateInput.value : '';
   if (!dateVal) {
@@ -6346,47 +6265,63 @@ async function submitSelfAbsent() {
     reasonVal = (preset && preset.value) ? preset.value : 'Self-declared period absence';
   }
 
+  var targetBtn = btn || document.querySelector('[data-action="submit-self-absent"]');
+
   try {
-    var res = await api('/api/student/self-absent', {
-      method: 'POST',
-      body: JSON.stringify({
-        date: dateVal,
-        periods: periods,
-        reason: reasonVal
-      })
+    await withBtn(targetBtn, {
+      busy: 'Saving…',
+      done: 'Saved',
+      doneMs: 700,
+      onDone: function() {
+        closeModal('m-self-absent');
+        loadStudentTimetable(false);
+      }
+    }, async function() {
+      var res = await api('/api/student/self-absent', {
+        method: 'POST',
+        body: JSON.stringify({
+          date: dateVal,
+          periods: periods,
+          reason: reasonVal
+        })
+      });
+      if (!res || res.error) {
+        throw new Error((res && res.error) || 'Failed');
+      }
+      return res;
     });
-
-    if (res && res.error) {
-      showToast('Error: ' + res.error, 'error');
-      return;
-    }
-
-    showToast(res.message || 'Self-absence recorded successfully!', 'success');
-    closeModal('m-self-absent');
-    loadStudentTimetable(false);
   } catch (err) {
     console.error('[Submit Self-Absent Error]:', err);
-    showToast('Failed to save self-absence declaration.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t update your absence. Give it another try.', 'error');
   }
 }
 window.submitSelfAbsent = submitSelfAbsent;
 
-async function revokeSelfAbsent(id) {
+async function revokeSelfAbsent(id, btn) {
   var ok = await showConfirm('Are you sure you want to revoke this self-absence declaration?', 'Revoke Self-Absence', null, null, { danger: true, confirmText: 'Revoke' });
   if (!ok) return;
 
+  var targetBtn = btn || document.querySelector('[data-action="revoke-self-absent"][data-id="' + id + '"]');
+
   try {
-    var res = await api('/api/student/self-absent/' + id, { method: 'DELETE' });
-    if (res && res.error) {
-      showToast('Error: ' + res.error, 'error');
-      return;
-    }
-    showToast('Self-absence revoked.', 'info');
-    closeModal('m-self-absent');
-    loadStudentTimetable(false);
+    await withBtn(targetBtn, {
+      busy: 'Revoking…',
+      done: 'Revoked',
+      doneMs: 700,
+      onDone: function() {
+        closeModal('m-self-absent');
+        loadStudentTimetable(false);
+      }
+    }, async function() {
+      var res = await api('/api/student/self-absent/' + id, { method: 'DELETE' });
+      if (!res || res.error) {
+        throw new Error((res && res.error) || 'Failed');
+      }
+      return res;
+    });
   } catch (err) {
     console.error('[Revoke Self-Absent Error]:', err);
-    showToast('Failed to revoke self-absence.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t update your absence. Wait a few seconds and try again.', 'error');
   }
 }
 window.revokeSelfAbsent = revokeSelfAbsent;
@@ -6422,18 +6357,18 @@ var STUDENT_CALLS = {
   switchSubjectCal: function (el, calId, index) { switchSubjectCalInTarget(calId, index, el); },
   openLoginActivity: function () { openLoginActivity(); },
   openModal: function (el, id) { openModal(id); },
-  logoutAllDevices: function () { logoutAllDevices(); },
+  logoutAllDevices: function (el) { logoutAllDevices(el); },
   togglePw: function (el, inputId) { togglePw(inputId, el); },
   updateStrength: function (el, meterId) { updateStrength(el.value, meterId); },
-  doChangePwInline: function () { doChangePwInline(); },
+  doChangePwInline: function (el) { doChangePwInline(el); },
   openReplacementModal: function () { openReplacementModal(); },
   loadStudentData: function () { loadStudentData(); },
-  cancelLeaveRequest: function (el, id) { cancelLeaveRequest(id); },
-  cancelODRequest: function (el, id) { cancelODRequest(id); },
+  cancelLeaveRequest: function (el, id) { cancelLeaveRequest(id, el); },
+  cancelODRequest: function (el, id) { cancelODRequest(id, el); },
   openODOutcomeModal: function (el, id, name) { openODOutcomeModal(id, name); },
   removeStudentGroupMember: function (el, trackId) { removeStudentGroupMember(trackId); },
   markStudentNotifRead: function (el, id) { markStudentNotifRead(id); },
-  submitLiveSession: function () { window.submitLiveSession(); },
+  submitLiveSession: function (el) { window.submitLiveSession(el); },
   setRepStatus: function (el, trackId, status) { window.setRepStatus(trackId, status); },
   updateRepRemark: function (el, trackId) { window.updateRepRemark(trackId, el.value); }
 };
@@ -6494,7 +6429,7 @@ function initStudentActionListeners() {
         loadODData();
         break;
       case 'load-rep-pending':
-        loadRepPendingSession();
+        loadRepPendingSession(btn);
         break;
       case 'mark-all-rep':
         if (ds.status) markAllRep(ds.status);
@@ -6518,10 +6453,10 @@ function initStudentActionListeners() {
         reportUnknownLogin();
         break;
       case 'logout-all-devices':
-        logoutAllDevices();
+        logoutAllDevices(btn);
         break;
       case 'submit-unknown-report':
-        submitUnknownReport();
+        submitUnknownReport(btn);
         break;
       case 'submit-rep-attendance':
         submitRepConfirmedAttendance();
@@ -6536,10 +6471,10 @@ function initStudentActionListeners() {
         openSelfAbsentModal(ds.period || null);
         break;
       case 'submit-self-absent':
-        submitSelfAbsent();
+        submitSelfAbsent(btn);
         break;
       case 'revoke-self-absent':
-        if (ds.id) revokeSelfAbsent(ds.id);
+        if (ds.id) revokeSelfAbsent(ds.id, btn);
         break;
       case 'select-all-absent-periods':
         document.querySelectorAll('#sa-periods-container .sa-period-cb').forEach(function(cb) {
@@ -6556,7 +6491,7 @@ function initStudentActionListeners() {
         });
         break;
       case 'refresh-student-timetable':
-        loadStudentTimetable(true);
+        loadStudentTimetable(false, btn);
         break;
       case 'switch-timetable-day':
         if (ds.day) switchTimetableDay(ds.day);
@@ -6568,7 +6503,7 @@ function initStudentActionListeners() {
         openStudentGroupODModal();
         break;
       case 'submit-student-group-od':
-        submitStudentGroupODDetails();
+        submitStudentGroupODDetails(btn);
         break;
     }
   });

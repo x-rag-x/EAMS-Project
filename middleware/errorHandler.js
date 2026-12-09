@@ -17,15 +17,24 @@ function errorHandler(err, req, res, next) {
   const reqId = req?.id || req?.headers?.['x-request-id'] || 'N/A';
   const isProd = cfg.NODE_ENV === 'production' || process.env.NODE_ENV === 'production';
 
-  // Always log internal error details server-side
-  console.error(`[Muster Express Error] [ReqID: ${reqId}]:`, err);
+  const isTransientDbError = err.name === 'MongoServerSelectionError' ||
+    err.name === 'MongoNetworkError' ||
+    err.code === 'ECONNRESET' ||
+    (err.cause && err.cause.code === 'ECONNRESET');
+
+  // Always log internal error details server-side (keep transient DB drops concise)
+  if (isTransientDbError) {
+    console.warn(`[Muster DB Transient] [ReqID: ${reqId}]: ${err.name || 'Error'}: ${err.message}`);
+  } else {
+    console.error(`[Muster Express Error] [ReqID: ${reqId}]:`, err);
+  }
 
   if (res.headersSent) {
     return next(err);
   }
 
   // Database connectivity failures (503)
-  if (err.name === 'MongoServerSelectionError' || err.name === 'MongoNetworkError') {
+  if (isTransientDbError) {
     return res.status(503).json({
       error: 'Database connection temporarily interrupted. Please retry in a moment.',
       dbOffline: true,

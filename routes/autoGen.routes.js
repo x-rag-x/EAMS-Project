@@ -13,6 +13,7 @@
 'use strict';
 
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const asyncHandler = require('../utils/asyncHandler');
 const { registerParamChecks } = require('../middleware/paramChecks');
@@ -27,12 +28,14 @@ const ttAccess = require('../services/ttAccess');
 const { assertDraftsEditable } = require('../services/submitLock');
 const { autoGenTestLimiter, autoGenStartLimiter } = require('../utils/rateLimiters');
 const maintenanceWindowService = require('../services/maintenanceWindow.service');
+const { logAction } = require('../utils/logAction');
 
 const conditionsSvc = require('../services/autogen/conditions');
 const snapshotSvc = require('../services/autogen/snapshot');
 const certifySvc = require('../services/autogen/certify');
 const runnerSvc = require('../services/autogen/runner');
 const applySvc = require('../services/autogen/apply');
+const clashResolverSvc = require('../services/autogen/clashResolver');
 const optionWorkspacesSvc = require('../services/autogen/optionWorkspaces');
 require('../services/autogen/notifier');
 
@@ -112,10 +115,16 @@ async function requireAutogenCoordinator(req, res, next) {
  */
 async function loadOwnRun(req, res, next) {
   try {
-    if (!ttAccess.isModelQueryable(M.AutoGenRun, 'findById')) {
+    const rawId = String(req.params.runId || '').trim();
+    const isObjId = mongoose.Types.ObjectId.isValid(rawId);
+    let run = null;
+    if (isObjId && ttAccess.isModelQueryable(M.AutoGenRun, 'findById')) {
+      run = await M.AutoGenRun.findById(rawId).lean();
+    } else if (!isObjId && ttAccess.isModelQueryable(M.AutoGenRun, 'findOne')) {
+      run = await M.AutoGenRun.findOne({ trackId: rawId }).lean();
+    } else {
       return res.status(404).json({ error: 'AutoGen run not found' });
     }
-    const run = await M.AutoGenRun.findById(req.params.runId).lean();
     if (!run) {
       return res.status(404).json({ error: 'AutoGen run not found' });
     }
@@ -201,6 +210,99 @@ router.post('/test', authMiddleware, validate(S['POST /test']), denySudoAndPrinc
       ok: true,
       message: result.canStart ? 'Pre-flight check passed.' : 'Pre-flight blockers detected.',
       data: result
+    });
+  } catch (err) {
+    return sendKnownError(res, err, next);
+  }
+}));
+
+// POST /api/autogen/primary-rooms — Assign unique 1-to-1 primary classrooms per class from Setup
+router.post('/primary-rooms', authMiddleware, validate(S['POST /primary-rooms']), denySudoAndPrincipal, requireAutogenCoordinator, asyncHandler(async (req, res, next) => {
+  try {
+    const ws = req.autogenWorkspace;
+    const assignments = Array.isArray(req.body.assignments) ? req.body.assignments : [];
+    const seenRooms = new Map();
+    const classIds = assignments.map(a => String(a.classId));
+    const roomIds = [...new Set(assignments.map(a => a.roomId).filter(Boolean).map(String))];
+
+    const [classDocs, roomDocs, deptClasses] = await Promise.all([
+      M.Class.find({ _id: { $in: classIds } }).lean(),
+      roomIds.length ? M.Room.find({ _id: { $in: roomIds } }).lean() : Promise.resolve([]),
+      ws && ws.deptId ? M.Class.find({ deptId: ws.deptId }).lean() : Promise.resolve([])
+    ]);
+    const classById = new Map(classDocs.map(c => [String(c._id), c]));
+    const roomById = new Map(roomDocs.map(r => [String(r._id), r]));
+
+    for (const a of assignments) {
+      const cid = String(a.classId);
+      const clsDoc = classById.get(cid);
+      if (!clsDoc) {
+        return res.status(404).json({ error: `Class ${cid} not found.`, code: 'CLASS_NOT_FOUND' });
+      }
+      if (!a.roomId) continue;
+      const rid = String(a.roomId);
+      const rm = roomById.get(rid);
+      if (!rm) {
+        return res.status(404).json({ error: `Classroom ${rid} not found.`, code: 'ROOM_NOT_FOUND' });
+      }
+      if (rm.type === 'Lab') {
+        return res.status(400).json({
+          error: `${rm.hallNo || rm.name || 'Room'} is a Lab and cannot be a class primary classroom.`,
+          code: 'INVALID_PRIMARY_ROOM_TYPE'
+        });
+      }
+      if (seenRooms.has(rid)) {
+        const otherName = seenRooms.get(rid);
+        return res.status(409).json({
+          error: `Classroom ${rm.hallNo || rm.name || rid} is assigned to both ${otherName} and ${clsDoc.name || cid}. Each class must have its own primary classroom.`,
+          code: 'DUPLICATE_PRIMARY_ROOM'
+        });
+      }
+      seenRooms.set(rid, clsDoc.name || cid);
+    }
+
+    const updatedSet = new Set(classIds);
+    for (const other of deptClasses) {
+      const ocid = String(other._id);
+      if (updatedSet.has(ocid) || !other.roomId) continue;
+      const orid = String(other.roomId);
+      if (seenRooms.has(orid)) {
+        const rm = roomById.get(orid);
+        return res.status(409).json({
+          error: `Classroom ${rm?.hallNo || rm?.name || orid} is already the primary classroom of ${other.name || ocid}.`,
+          code: 'DUPLICATE_PRIMARY_ROOM'
+        });
+      }
+    }
+
+    const updated = [];
+    for (const a of assignments) {
+      const cid = String(a.classId);
+      const rid = a.roomId ? String(a.roomId) : null;
+      const rm = rid ? roomById.get(rid) : null;
+      const hallNo = rm ? String(rm.hallNo || rm.name || '') : '';
+      await M.Class.updateOne({ _id: cid }, { $set: { roomId: rid, hallNo } });
+      updated.push({ classId: cid, roomId: rid, hallNo });
+    }
+
+    const u = req.user || {};
+    await logAction({
+      userId: u.trackId || u._id || '',
+      userName: u.name || u.email || 'Coordinator',
+      role: u.role || 'teacher',
+      action: 'AUTOGEN_PRIMARY_ROOMS_UPDATE',
+      details: `Updated primary classrooms for ${updated.length} class(es) in workspace ${ws?._id || ''}`,
+      category: 'data',
+      severity: 'info',
+      ip: req.ip,
+      sessionId: u.sessionId || '',
+      opts: { module: 'timetable', subType: 'autogen', trackId: u.trackId }
+    }).catch(() => {});
+
+    return res.json({
+      ok: true,
+      message: 'Primary classrooms saved.',
+      data: { updated }
     });
   } catch (err) {
     return sendKnownError(res, err, next);
@@ -361,11 +463,12 @@ router.get('/runs', authMiddleware, validate(S['GET /runs']), denySudoAndPrincip
 router.get('/runs/:runId', authMiddleware, validate(S['GET /runs/:runId']), denySudoAndPrincipal, loadOwnRun, asyncHandler(async (req, res, next) => {
   try {
     let runObj = req.autogenRun;
+    const resolvedRunId = String(runObj._id || req.params.runId);
     const isTerminal = ['completed', 'partial', 'stopped'].includes(String(runObj.status || ''));
     if (isTerminal && !runObj.legacy && Array.isArray(runObj.classResults) && runObj.classResults.length
       && (!runObj.optionWorkspaces || !runObj.optionWorkspaces.syncedAt)) {
-      await optionWorkspacesSvc.syncOptionWorkspacesFromRun(req.params.runId).catch(() => {});
-      const fresh = await M.AutoGenRun.findById(req.params.runId).lean().catch(() => null);
+      await optionWorkspacesSvc.syncOptionWorkspacesFromRun(resolvedRunId).catch(() => {});
+      const fresh = await M.AutoGenRun.findById(resolvedRunId).lean().catch(() => null);
       if (fresh) runObj = fresh;
     }
     const hydrated = await optionWorkspacesSvc.hydrateRunOptionsFromWorkspaces(runObj);
@@ -382,8 +485,9 @@ router.get('/runs/:runId', authMiddleware, validate(S['GET /runs/:runId']), deny
 // POST /api/autogen/runs/:runId/ensure-workspaces — Idempotently materializes Option 1/2 draft workspaces
 router.post('/runs/:runId/ensure-workspaces', authMiddleware, validate(S['POST /runs/:runId/ensure-workspaces']), denySudoAndPrincipal, loadOwnRun, asyncHandler(async (req, res, next) => {
   try {
-    const syncRes = await optionWorkspacesSvc.syncOptionWorkspacesFromRun(req.params.runId);
-    const fresh = await M.AutoGenRun.findById(req.params.runId).lean().catch(() => req.autogenRun);
+    const resolvedRunId = String(req.autogenRun._id || req.params.runId);
+    const syncRes = await optionWorkspacesSvc.syncOptionWorkspacesFromRun(resolvedRunId);
+    const fresh = await M.AutoGenRun.findById(resolvedRunId).lean().catch(() => req.autogenRun);
     const hydrated = await optionWorkspacesSvc.hydrateRunOptionsFromWorkspaces(fresh || req.autogenRun);
     return res.json({
       ok: true,
@@ -401,12 +505,13 @@ router.post('/runs/:runId/ensure-workspaces', authMiddleware, validate(S['POST /
 // POST /api/autogen/runs/:runId/stop — Cooperative stop with best-so-far preservation
 router.post('/runs/:runId/stop', authMiddleware, validate(S['POST /runs/:runId/stop']), denySudoAndPrincipal, checkAutoGenMaintenance, loadOwnRun, asyncHandler(async (req, res, next) => {
   try {
-    const updated = await runnerSvc.requestStop(req.params.runId, req.user?.name || req.user?.username || 'Coordinator');
+    const resolvedRunId = String(req.autogenRun._id || req.params.runId);
+    const updated = await runnerSvc.requestStop(resolvedRunId, req.user?.name || req.user?.username || 'Coordinator');
     return res.json({
       ok: true,
       message: 'Stop requested.',
       data: {
-        runId: String(req.params.runId),
+        runId: resolvedRunId,
         status: updated?.status || req.autogenRun.status,
         stopRequested: Boolean(updated?.stopRequested ?? true)
       }
@@ -419,8 +524,9 @@ router.post('/runs/:runId/stop', authMiddleware, validate(S['POST /runs/:runId/s
 // POST /api/autogen/runs/:runId/validate-selection — Check Option 1/2 mix compatibility & staleness
 router.post('/runs/:runId/validate-selection', authMiddleware, validate(S['POST /runs/:runId/validate-selection']), denySudoAndPrincipal, loadOwnRun, asyncHandler(async (req, res, next) => {
   try {
+    const resolvedRunId = String(req.autogenRun._id || req.params.runId);
     const check = await applySvc.validateSelection({
-      runId: req.params.runId,
+      runId: resolvedRunId,
       selections: req.body.selections,
       runDoc: req.autogenRun
     });
@@ -440,15 +546,40 @@ router.post('/runs/:runId/validate-selection', authMiddleware, validate(S['POST 
   }
 }));
 
+// POST /api/autogen/runs/:runId/resolve-clashes — Test-run or apply alternate slot/swap/room/teacher clash fixes
+router.post('/runs/:runId/resolve-clashes', authMiddleware, validate(S['POST /runs/:runId/resolve-clashes']), denySudoAndPrincipal, loadOwnRun, asyncHandler(async (req, res, next) => {
+  try {
+    const resolvedRunId = String(req.autogenRun._id || req.params.runId);
+    const previewOnly = req.body.previewOnly !== false;
+    const result = await clashResolverSvc.resolveMixedClashes({
+      runId: resolvedRunId,
+      selections: req.body.selections,
+      previewOnly,
+      runDoc: req.autogenRun
+    });
+    return res.json({
+      ok: true,
+      message: previewOnly
+        ? `Test run checked ${result.totalInitialClashes} clash(es); ${result.resolvedCount} can be solved.`
+        : `Resolved ${result.resolvedCount} clash(es).`,
+      data: result
+    });
+  } catch (err) {
+    return sendKnownError(res, err, next);
+  }
+}));
+
 // POST /api/autogen/runs/:runId/apply — Commit selected Option 1/2 per class to Development drafts
 router.post('/runs/:runId/apply', authMiddleware, validate(S['POST /runs/:runId/apply']), denySudoAndPrincipal, checkAutoGenMaintenance, loadOwnRun, asyncHandler(async (req, res, next) => {
   try {
+    const resolvedRunId = String(req.autogenRun._id || req.params.runId);
     const result = await applySvc.applyRun({
-      runId: req.params.runId,
+      runId: resolvedRunId,
       selections: req.body.selections,
       confirmMixedClashes: Boolean(req.body.confirmMixedClashes),
       replace: Boolean(req.body.replace),
       confirmReplaceEdits: Boolean(req.body.confirmReplaceEdits),
+      confirmStale: Boolean(req.body.confirmStale),
       actor: req.user || {},
       label: req.body.label || 'autogen',
       ip: req.ip,

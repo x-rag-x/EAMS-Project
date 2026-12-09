@@ -1809,7 +1809,6 @@ function saveDayModal() {
   var badge = document.getElementById('cal-finalized-badge');
   if (badge) { badge.innerHTML = '<re-icon icon="file-text"></re-icon> Local Draft'; badge.style.color = '#b45309'; }
   closeModal('day-modal-bg');
-  showToast('Day updated in session draft. Click Save Draft or Save & Finalize to push to DB.', 'success');
 }
 
 // EXAMS
@@ -1890,7 +1889,7 @@ function loadExams(){
   var q='/exams?'; if(type) q+='examType='+encodeURIComponent(type)+'&'; if(yr) q+='semester='+encodeURIComponent(yr)+'&';
   if(status) q+='status='+encodeURIComponent(status)+'&'; if(acyr) q+='academicYear='+encodeURIComponent(acyr)+'&';
   setManageSkeleton('exams-tbody', skelTableRowsHtml(10, 6));
-  apiCall('GET',q).then(function(data){ examsData=Array.isArray(data)?data:[]; renderExamsTable(examsData); }).catch(function(){ clearManageBusy('exams-tbody'); document.getElementById('exams-tbody').innerHTML='<tr><td colspan="10" style="text-align:center;color:#dc2626;padding:20px;">Failed to load</td></tr>'; });
+  apiCall('GET',q).then(function(data){ examsData=Array.isArray(data)?data:[]; renderExamsTable(examsData); }).catch(function(){ clearManageBusy('exams-tbody'); document.getElementById('exams-tbody').innerHTML='<tr><td colspan="10" style="text-align:center;color:#dc2626;padding:20px;">Failed to load</td></tr>'; dbToast('Unable to load the exam details right now. Give it another try.', 'error'); });
 }
 var typePills={'Internal 1':'<span class="bge bgb">Int 1</span>','Internal 2':'<span class="bge bgp">Int 2</span>',Practicals:'<span class="bge bga">Labs</span>',Semester:'<span class="bge bgr">Sem</span>'};
 var statusPills={upcoming:'<span class="bge bgb">Upcoming</span>',ongoing:'<span class="bge bgg">Ongoing</span>',completed:'<span class="bge bggy">Done</span>',cancelled:'<span class="bge bgr">Cancelled</span>'};
@@ -2312,6 +2311,7 @@ function loadRegulations() {
     clearManageBusy('regulations-tbody');
     var tbody = document.getElementById('regulations-tbody');
     if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#dc2626;padding:18px;">Failed to load regulations.</td></tr>';
+    dbToast('Unable to load the regulations right now. Wait a few seconds and try again.', 'error');
   });
 }
 
@@ -3134,6 +3134,7 @@ async function loadSubjectsManager() {
   } catch (err) {
     console.error('Error loading subjects manager:', err);
     clearManageBusy('sm-active-set-container');
+    dbToast('The subjects weren’t loaded. Please try again in a moment.', 'error');
   }
 }
 
@@ -3456,6 +3457,8 @@ function renderActiveSetEditor(set, capacity) {
 
   var isLocked = set.status === 'Locked';
   var isDraft = set.status === 'Draft';
+  var isApproved = set.status === 'HOD_Approved' || set.status === 'Approved';
+  var canEdit = !isLocked && !isApproved;
   var stepIdx = isLocked ? 4 : (set.status === 'HOD_Approved' ? 3 : (set.status === 'Submitted' ? 2 : 1));
 
   var subjects = Array.isArray(set.subjects) ? set.subjects : [];
@@ -3485,10 +3488,12 @@ function renderActiveSetEditor(set, capacity) {
   if (isDraft) {
     actionButtons =
       '<button type="button" class="sm-pill-btn sm-pill-out" onclick="deleteSemesterSet(\'' + escapeHtml(set._id) + '\')"><re-icon icon="trash2" size="14"></re-icon> Delete set</button>' +
+      '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openEditSetModal()"><re-icon icon="edit" size="14"></re-icon> Edit set</button>' +
       '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openAddSubjectModal()"><re-icon icon="plus" size="14"></re-icon> Add subject</button>' +
       '<button type="button" class="sm-pill-btn sm-pill-pri" onclick="submitSetForApproval(\'' + escapeHtml(set._id) + '\')"><re-icon icon="send" size="14"></re-icon> Submit for HOD approval</button>';
   } else if (set.status === 'Submitted') {
     actionButtons =
+      '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openEditSetModal()"><re-icon icon="edit" size="14"></re-icon> Edit set</button>' +
       '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openAddSubjectModal()"><re-icon icon="plus" size="14"></re-icon> Add subject</button>' +
       '<button type="button" class="sm-pill-btn sm-pill-pri" onclick="approveSet(\'' + escapeHtml(set._id) + '\')"><re-icon icon="check" size="14"></re-icon> HOD approve set</button>';
   } else if (set.status === 'HOD_Approved') {
@@ -3585,9 +3590,13 @@ function renderActiveSetEditor(set, capacity) {
           blockCell = String(blkVal);
         }
 
-        var actionHtml = !isLocked
-          ? '<button type="button" class="sm-trash-btn" onclick="removeSubjectFromSet(\'' + escapeHtml(subDoc._id || s.subjectId) + '\')" aria-label="Remove ' + escapeHtml(sName) + '" title="Remove subject"><re-icon icon="trash2" size="15"></re-icon></button>'
-          : '<span class="sm-lock-tag" title="Set is locked"><re-icon icon="lock" size="13"></re-icon></span>';
+        var subIdStr = String(subDoc._id || s.subjectId || '');
+        var actionHtml = canEdit
+          ? '<div class="sm-row-actions">' +
+              '<button type="button" class="sm-edit-btn" onclick="openEditSubjectModal(\'' + escapeHtml(subIdStr) + '\')" aria-label="Edit ' + escapeHtml(sName) + '" title="Edit subject"><re-icon icon="edit" size="15"></re-icon></button>' +
+              '<button type="button" class="sm-trash-btn" onclick="removeSubjectFromSet(\'' + escapeHtml(subIdStr) + '\')" aria-label="Remove ' + escapeHtml(sName) + '" title="Remove subject"><re-icon icon="trash2" size="15"></re-icon></button>' +
+            '</div>'
+          : '<span class="sm-lock-tag" title="' + (isLocked ? 'Set is locked' : 'Approved by HOD — revert to draft to edit') + '"><re-icon icon="lock" size="13"></re-icon></span>';
 
         return '<tr>' +
           '<td><span class="sm-code">' + escapeHtml(sCode) + '</span></td>' +
@@ -3640,7 +3649,7 @@ function renderActiveSetEditor(set, capacity) {
     '          <th>Block</th>' +
     '          <th>Teaching dept</th>' +
     '          <th>Combined</th>' +
-    '          <th style="text-align:right;width:54px;"></th>' +
+    '          <th style="text-align:right;width:82px;"></th>' +
     '        </tr>' +
     '      </thead>' +
     '      <tbody>' + rowsHtml + '</tbody>' +
@@ -3798,6 +3807,109 @@ async function submitCreateNewSet() {
 
 var _smAddModalMode = 'single';
 var _smBulkSelectedIds = new Set();
+var _smEditingSubjectId = null;
+var _smCombinedSelectedIds = new Set();
+
+function normalizeSmSubjectEntry(s) {
+  var subId = String(s && (s.subjectId?._id || s.subjectId) || '');
+  var teachId = s && s.teachingDeptId ? String(s.teachingDeptId?._id || s.teachingDeptId) : '';
+  var out = {
+    subjectId: subId,
+    teachingDeptId: teachId || null,
+    teachingDeptName: (s && s.teachingDeptName) || '',
+    slotsMin: Number(s && s.slotsMin != null ? s.slotsMin : 5),
+    slotsTarget: Number(s && s.slotsTarget != null ? s.slotsTarget : 5),
+    slotsMax: Number(s && s.slotsMax != null ? s.slotsMax : 7),
+    blockLength: Number((s && s.blockLength) || 1),
+    category: (s && s.category) || 'easy',
+    isBlend: Boolean(s && s.isBlend),
+    blendTheorySlots: Number((s && s.blendTheorySlots) || 0),
+    blendLabSlots: Number((s && s.blendLabSlots) || 0)
+  };
+  if (s && s.component) out.component = s.component;
+  return out;
+}
+
+function normalizeSmSubjectsPayload(list) {
+  return (Array.isArray(list) ? list : []).map(normalizeSmSubjectEntry).filter(function(s) { return Boolean(s.subjectId); });
+}
+
+function normalizeSmCombinedGroupsPayload(groups) {
+  return (Array.isArray(groups) ? groups : []).map(function(g) {
+    var subId = String(g && (g.subjectId?._id || g.subjectId) || '');
+    var clsIds = (Array.isArray(g && g.classIds) ? g.classIds : [])
+      .map(function(c) { return String(c?._id || c || ''); })
+      .filter(Boolean);
+    var clsNames = (Array.isArray(g && g.classNames) ? g.classNames : []).filter(Boolean);
+    return {
+      subjectId: subId,
+      subjectName: (g && g.subjectName) || '',
+      classIds: clsIds,
+      classNames: clsNames
+    };
+  }).filter(function(g) { return g.subjectId && g.classIds.length >= 2; });
+}
+
+function getSmActiveClassesSorted() {
+  var cur = _smData.currentSet || {};
+  var curDeptId = String(cur.deptId?._id || cur.deptId || '');
+  var curBatch = String(cur.batch || '');
+  var curYear = String(cur.year || '');
+  return (_smData.classes || []).filter(function(c) {
+    return c && c.status !== 'archived';
+  }).slice().sort(function(a, b) {
+    var aScore = (String(a.deptId?._id || a.deptId || '') === curDeptId ? 4 : 0) +
+      (String(a.batch || '') === curBatch ? 2 : 0) +
+      (String(a.year || '') === curYear ? 1 : 0);
+    var bScore = (String(b.deptId?._id || b.deptId || '') === curDeptId ? 4 : 0) +
+      (String(b.batch || '') === curBatch ? 2 : 0) +
+      (String(b.year || '') === curYear ? 1 : 0);
+    if (bScore !== aScore) return bScore - aScore;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+}
+
+function renderSmCombinedClassPills() {
+  var listEl = document.getElementById('sm-add-combined-list');
+  var countEl = document.getElementById('sm-add-combined-count');
+  if (countEl) {
+    var sz = _smCombinedSelectedIds.size;
+    countEl.textContent = sz === 0
+      ? 'Single class (none selected)'
+      : (sz === 1 ? '1 selected (pick at least 2 to combine)' : (sz + ' classes combined'));
+  }
+  if (!listEl) return;
+
+  var q = (document.getElementById('sm-add-combined-search')?.value || '').trim().toLowerCase();
+  var classes = getSmActiveClassesSorted().filter(function(c) {
+    if (!q) return true;
+    var nm = String(c.name || '').toLowerCase();
+    var dc = String(c.deptCode || c.deptName || '').toLowerCase();
+    return nm.includes(q) || dc.includes(q);
+  });
+
+  if (!classes.length) {
+    listEl.innerHTML = '<span style="font-size:12px;color:var(--tmu);">No active classes match this filter.</span>';
+    return;
+  }
+
+  listEl.innerHTML = classes.map(function(c) {
+    var id = String(c._id);
+    var isSel = _smCombinedSelectedIds.has(id);
+    var label = c.name || ((c.deptCode || '') + ' ' + (c.year || '') + ' ' + (c.section || '')).trim();
+    return '<button type="button" class="sm-comb-chip' + (isSel ? ' is-selected' : '') + '" aria-pressed="' + (isSel ? 'true' : 'false') + '" onclick="toggleSmCombinedClass(\'' + escapeHtml(id) + '\')">' +
+      escapeHtml(label) +
+    '</button>';
+  }).join('');
+}
+
+function toggleSmCombinedClass(clsId) {
+  var id = String(clsId || '');
+  if (!id) return;
+  if (_smCombinedSelectedIds.has(id)) _smCombinedSelectedIds.delete(id);
+  else _smCombinedSelectedIds.add(id);
+  renderSmCombinedClassPills();
+}
 
 function isSmBlendFeatureEnabled() {
   return Boolean(window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelBlendSubjects === true);
@@ -3827,7 +3939,10 @@ function updateSmAddSubmitBtn() {
   var countPill = document.getElementById('sm-add-all-selected-count');
   if (countPill) countPill.textContent = _smBulkSelectedIds.size + ' selected';
   if (!btn) return;
-  if (_smAddModalMode === 'all') {
+  if (_smEditingSubjectId) {
+    btn.innerHTML = '<re-icon icon="check" size="14"></re-icon> Save changes';
+    btn.disabled = false;
+  } else if (_smAddModalMode === 'all') {
     btn.innerHTML = '<re-icon icon="plus" size="14"></re-icon> Add Selected (' + _smBulkSelectedIds.size + ')';
     btn.disabled = _smBulkSelectedIds.size === 0;
   } else {
@@ -3925,22 +4040,20 @@ function handleSmAddModalSubmit() {
   return submitAddSubjectToSet();
 }
 
-function openAddSubjectModal() {
+function populateSmAddModalDropdowns(extraSubjOption) {
   var sel = document.getElementById('sm-add-subj-select');
   var teachSel = document.getElementById('sm-add-teaching-dept');
-  var blendRow = document.getElementById('sm-add-blend-toggle-row');
-  if (blendRow) blendRow.style.display = isSmBlendFeatureEnabled() ? '' : 'none';
-  if (!isSmBlendFeatureEnabled()) {
-    if (document.getElementById('sm-add-blend-chk')) document.getElementById('sm-add-blend-chk').checked = false;
-    toggleSmAddBlend(false);
-  }
 
   if (sel) {
-    sel.innerHTML = '<option value="">Select subject to add…</option>' +
+    var optionsHtml = '<option value="">Select subject to add…</option>' +
       _smData.catalogSubjects.map(function(s) {
         var c = s.courseCode || s.code || '';
         return '<option value="' + escapeHtml(s._id) + '" data-badge="' + escapeHtml(c) + '">' + escapeHtml(s.name) + '</option>';
       }).join('');
+    if (extraSubjOption && !_smData.catalogSubjects.some(function(s) { return String(s._id) === String(extraSubjOption.id); })) {
+      optionsHtml += '<option value="' + escapeHtml(extraSubjOption.id) + '" data-badge="' + escapeHtml(extraSubjOption.code || '') + '">' + escapeHtml(extraSubjOption.name || 'Subject') + '</option>';
+    }
+    sel.innerHTML = optionsHtml;
 
     if (typeof SearchableDropdown !== 'undefined') {
       var sInst = SearchableDropdown.get(sel);
@@ -3979,6 +4092,55 @@ function openAddSubjectModal() {
       }
     }
   }
+}
+
+function setSmSubjectModalChrome(isEdit) {
+  var titleEl = document.getElementById('sm-add-subj-title');
+  var subEl = document.getElementById('sm-add-subj-sub');
+  var icEl = document.getElementById('sm-add-subj-ic');
+  var tabsEl = document.getElementById('sm-add-tabs');
+  if (titleEl) titleEl.textContent = isEdit ? 'Edit subject in set' : 'Add subject to semester set';
+  if (subEl) subEl.textContent = isEdit
+    ? 'Update weekly slots, category, block length, teaching dept, or combined classes'
+    : 'Configure weekly slots, category, block length, and blend split';
+  if (icEl) icEl.innerHTML = '<re-icon icon="' + (isEdit ? 'edit' : 'plus') + '" size="20"></re-icon>';
+  if (tabsEl) tabsEl.style.display = isEdit ? 'none' : '';
+}
+
+function openAddSubjectModal() {
+  _smEditingSubjectId = null;
+  _smCombinedSelectedIds = new Set();
+  setSmSubjectModalChrome(false);
+  populateSmAddModalDropdowns();
+
+  var sel = document.getElementById('sm-add-subj-select');
+  var teachSel = document.getElementById('sm-add-teaching-dept');
+  if (sel) {
+    sel.disabled = false;
+    sel.value = '';
+    if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('sm-add-subj-select');
+  }
+  if (teachSel) {
+    teachSel.value = '';
+    if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('sm-add-teaching-dept');
+  }
+
+  if (document.getElementById('sm-add-slots-min')) document.getElementById('sm-add-slots-min').value = 5;
+  if (document.getElementById('sm-add-slots-target')) document.getElementById('sm-add-slots-target').value = 5;
+  if (document.getElementById('sm-add-slots-max')) document.getElementById('sm-add-slots-max').value = 7;
+  if (document.getElementById('sm-add-block-len')) document.getElementById('sm-add-block-len').value = 1;
+  if (document.getElementById('sm-add-category')) document.getElementById('sm-add-category').value = 'easy';
+  if (document.getElementById('sm-add-blend-theory')) document.getElementById('sm-add-blend-theory').value = 4;
+  if (document.getElementById('sm-add-blend-lab')) document.getElementById('sm-add-blend-lab').value = 3;
+
+  var blendRow = document.getElementById('sm-add-blend-toggle-row');
+  if (blendRow) blendRow.style.display = isSmBlendFeatureEnabled() ? '' : 'none';
+  if (document.getElementById('sm-add-blend-chk')) document.getElementById('sm-add-blend-chk').checked = false;
+  toggleSmAddBlend(false);
+
+  var combSearch = document.getElementById('sm-add-combined-search');
+  if (combSearch) combSearch.value = '';
+  renderSmCombinedClassPills();
 
   var existingIds = new Set((_smData.currentSet?.subjects || []).map(function(s) {
     return String(s.subjectId?._id || s.subjectId || '');
@@ -3996,6 +4158,71 @@ function openAddSubjectModal() {
   renderSmAddAllCards();
   switchSmAddTab('single');
 
+  openModal('modal-sm-add-subj');
+}
+
+function openEditSubjectModal(subjId) {
+  if (!_smData.currentSet) return;
+  var targetId = String(subjId || '');
+  var entry = (_smData.currentSet.subjects || []).find(function(s) {
+    return String(s.subjectId?._id || s.subjectId || '') === targetId;
+  });
+  if (!entry) return showToast('Subject not found in current set', 'warn');
+
+  var subDoc = (typeof entry.subjectId === 'object' && entry.subjectId) ? entry.subjectId : {};
+  _smEditingSubjectId = targetId;
+  setSmSubjectModalChrome(true);
+  populateSmAddModalDropdowns({
+    id: targetId,
+    name: subDoc.name || 'Subject',
+    code: subDoc.code || subDoc.courseCode || ''
+  });
+
+  var sel = document.getElementById('sm-add-subj-select');
+  var teachSel = document.getElementById('sm-add-teaching-dept');
+  if (sel) {
+    sel.disabled = false;
+    sel.value = targetId;
+    sel.disabled = true;
+    if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('sm-add-subj-select');
+  }
+  if (teachSel) {
+    var tDeptId = entry.teachingDeptId ? String(entry.teachingDeptId?._id || entry.teachingDeptId) : '';
+    teachSel.value = tDeptId;
+    if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('sm-add-teaching-dept');
+  }
+
+  var slotsTarget = entry.slotsTarget != null ? Number(entry.slotsTarget) : 5;
+  var slotsMin = entry.slotsMin != null ? Number(entry.slotsMin) : slotsTarget;
+  var slotsMax = entry.slotsMax != null ? Number(entry.slotsMax) : Math.max(slotsTarget, 7);
+  if (document.getElementById('sm-add-slots-min')) document.getElementById('sm-add-slots-min').value = slotsMin;
+  if (document.getElementById('sm-add-slots-target')) document.getElementById('sm-add-slots-target').value = slotsTarget;
+  if (document.getElementById('sm-add-slots-max')) document.getElementById('sm-add-slots-max').value = slotsMax;
+  if (document.getElementById('sm-add-block-len')) document.getElementById('sm-add-block-len').value = entry.blockLength || subDoc.blockLength || 1;
+  if (document.getElementById('sm-add-category')) document.getElementById('sm-add-category').value = String(entry.category || 'easy').toLowerCase();
+
+  var blendEnabled = isSmBlendFeatureEnabled();
+  var blendRow = document.getElementById('sm-add-blend-toggle-row');
+  if (blendRow) blendRow.style.display = blendEnabled ? '' : 'none';
+  var isBlend = blendEnabled && Boolean(entry.isBlend || subDoc.isBlend);
+  if (document.getElementById('sm-add-blend-chk')) document.getElementById('sm-add-blend-chk').checked = isBlend;
+  toggleSmAddBlend(isBlend);
+  if (document.getElementById('sm-add-blend-theory')) document.getElementById('sm-add-blend-theory').value = entry.blendTheorySlots != null ? entry.blendTheorySlots : (subDoc.blendTheorySlots || 4);
+  if (document.getElementById('sm-add-blend-lab')) document.getElementById('sm-add-blend-lab').value = entry.blendLabSlots != null ? entry.blendLabSlots : (subDoc.blendLabSlots || 3);
+
+  var cg = (_smData.currentSet.combinedGroups || []).find(function(g) {
+    return String(g.subjectId?._id || g.subjectId || '') === targetId;
+  });
+  _smCombinedSelectedIds = new Set(
+    cg && Array.isArray(cg.classIds)
+      ? cg.classIds.map(function(c) { return String(c?._id || c || ''); }).filter(Boolean)
+      : []
+  );
+  var combSearch = document.getElementById('sm-add-combined-search');
+  if (combSearch) combSearch.value = '';
+  renderSmCombinedClassPills();
+
+  switchSmAddTab('single');
   openModal('modal-sm-add-subj');
 }
 
@@ -4026,29 +4253,42 @@ function toggleSmAddBlend(isChecked) {
 
 async function submitAddSubjectToSet() {
   if (!_smData.currentSet) return;
-  var subjId = document.getElementById('sm-add-subj-select')?.value;
+  var isEdit = Boolean(_smEditingSubjectId);
+  var subjId = isEdit ? _smEditingSubjectId : (document.getElementById('sm-add-subj-select')?.value || '');
   if (!subjId) return showToast('Please select a subject', 'warn');
 
   var teachingDeptId = document.getElementById('sm-add-teaching-dept')?.value || null;
   var deptObj = _smData.departments.find(function(d) { return String(d._id) === String(teachingDeptId); });
   var teachingDeptName = deptObj ? (deptObj.name || deptObj.code) : '';
 
-  var slotsMin = Number(document.getElementById('sm-add-slots-min')?.value) || 5;
-  var slotsTarget = Number(document.getElementById('sm-add-slots-target')?.value) || 5;
-  var slotsMax = Number(document.getElementById('sm-add-slots-max')?.value) || 7;
+  var rawMin = document.getElementById('sm-add-slots-min')?.value;
+  var rawTarget = document.getElementById('sm-add-slots-target')?.value;
+  var rawMax = document.getElementById('sm-add-slots-max')?.value;
+  var slotsMin = rawMin !== '' && rawMin != null ? Number(rawMin) : 5;
+  var slotsTarget = rawTarget !== '' && rawTarget != null ? Number(rawTarget) : 5;
+  var slotsMax = rawMax !== '' && rawMax != null ? Number(rawMax) : 7;
+  if (slotsMin > slotsTarget || slotsTarget > slotsMax) {
+    return showToast('Slots min cannot exceed target, and target cannot exceed max', 'warn');
+  }
+
+  if (_smCombinedSelectedIds.size === 1) {
+    return showToast('Select at least 2 classes to combine, or clear selection for Single', 'warn');
+  }
+
   var blockLength = Number(document.getElementById('sm-add-block-len')?.value) || 1;
   var category = document.getElementById('sm-add-category')?.value || 'easy';
   var isBlend = isSmBlendFeatureEnabled() && (document.getElementById('sm-add-blend-chk')?.checked === true);
   var blendTheorySlots = isBlend ? (Number(document.getElementById('sm-add-blend-theory')?.value) || 0) : 0;
   var blendLabSlots = isBlend ? (Number(document.getElementById('sm-add-blend-lab')?.value) || 0) : 0;
 
-  var existing = (_smData.currentSet.subjects || []).filter(function(s) {
-    return String(s.subjectId?._id || s.subjectId) !== String(subjId);
+  var normalizedSubjects = normalizeSmSubjectsPayload(_smData.currentSet.subjects || []);
+  var existingIdx = normalizedSubjects.findIndex(function(s) {
+    return String(s.subjectId) === String(subjId);
   });
-
-  existing.push({
-    subjectId: subjId,
-    teachingDeptId: teachingDeptId,
+  var existingItem = existingIdx >= 0 ? normalizedSubjects[existingIdx] : null;
+  var nextItem = {
+    subjectId: String(subjId),
+    teachingDeptId: teachingDeptId || null,
     teachingDeptName: teachingDeptName,
     slotsMin: slotsMin,
     slotsTarget: slotsTarget,
@@ -4058,30 +4298,55 @@ async function submitAddSubjectToSet() {
     isBlend: isBlend,
     blendTheorySlots: blendTheorySlots,
     blendLabSlots: blendLabSlots
-  });
+  };
+  if (existingItem && existingItem.component) nextItem.component = existingItem.component;
 
-  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitAddSubjectToSet"]');
+  if (existingIdx >= 0) {
+    normalizedSubjects[existingIdx] = nextItem;
+  } else {
+    normalizedSubjects.push(nextItem);
+  }
+
+  var normalizedGroups = normalizeSmCombinedGroupsPayload(_smData.currentSet.combinedGroups || []).filter(function(g) {
+    return String(g.subjectId) !== String(subjId);
+  });
+  if (_smCombinedSelectedIds.size >= 2) {
+    var selectedClasses = getSmActiveClassesSorted().filter(function(c) {
+      return _smCombinedSelectedIds.has(String(c._id));
+    });
+    var subjDoc = _smData.catalogSubjects.find(function(s) { return String(s._id) === String(subjId); }) ||
+      (existingItem && (_smData.currentSet.subjects[existingIdx]?.subjectId)) || {};
+    normalizedGroups.push({
+      subjectId: String(subjId),
+      subjectName: subjDoc.name || '',
+      classIds: selectedClasses.map(function(c) { return String(c._id); }),
+      classNames: selectedClasses.map(function(c) { return c.name || ''; }).filter(Boolean)
+    });
+  }
+
+  var btn = document.getElementById('sm-add-submit-btn');
 
   try {
     await withBtn(btn, {
-      busy: 'Adding to Set…',
-      done: 'Added to Set'
+      busy: isEdit ? 'Saving Changes…' : 'Adding to Set…',
+      done: isEdit ? 'Saved Changes' : 'Added to Set'
     }, async function() {
       var tok = getToken();
       var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-        body: JSON.stringify({ subjects: existing })
+        body: JSON.stringify({ subjects: normalizedSubjects, combinedGroups: normalizedGroups })
       });
       var data = await res.json();
       if (data.error) throw new Error(data.error);
 
+      _smEditingSubjectId = null;
       closeModal('modal-sm-add-subj');
       await fetchActiveSemesterSet();
       return data;
     });
   } catch (err) {
-    dbToast('We couldn’t update the subject set just now. Wait a few seconds and try again.', 'error');
+    dbToast(err && err.message ? err.message : 'We couldn’t update the subject set just now. Wait a few seconds and try again.', 'error');
   }
 }
 
@@ -4090,9 +4355,9 @@ async function submitAddBulkSubjectsToSet() {
     return showToast('Please select at least one subject to add', 'warn');
   }
 
-  var existing = (_smData.currentSet.subjects || []).slice();
+  var existing = normalizeSmSubjectsPayload(_smData.currentSet.subjects || []);
   var existingIds = new Set(existing.map(function(s) {
-    return String(s.subjectId?._id || s.subjectId || '');
+    return String(s.subjectId || '');
   }));
   var blendEnabled = isSmBlendFeatureEnabled();
 
@@ -4135,7 +4400,7 @@ async function submitAddBulkSubjectsToSet() {
       return data;
     });
   } catch (err) {
-    dbToast('We couldn’t update the subject set just now. Please try again.', 'error');
+    dbToast(err && err.message ? err.message : 'We couldn’t update the subject set just now. Please try again.', 'error');
   }
 }
 
@@ -4150,8 +4415,11 @@ async function removeSubjectFromSet(subjId) {
   });
   if (!ok) return;
 
-  var updated = (_smData.currentSet.subjects || []).filter(function(s) {
-    return String(s.subjectId?._id || s.subjectId) !== String(subjId);
+  var updated = normalizeSmSubjectsPayload(_smData.currentSet.subjects || []).filter(function(s) {
+    return String(s.subjectId) !== String(subjId);
+  });
+  var updatedGroups = normalizeSmCombinedGroupsPayload(_smData.currentSet.combinedGroups || []).filter(function(g) {
+    return String(g.subjectId) !== String(subjId);
   });
 
   var btn = event && event.target ? event.target : document.querySelector('[onclick*="removeSubjectFromSet"]');
@@ -4165,7 +4433,7 @@ async function removeSubjectFromSet(subjId) {
       var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-        body: JSON.stringify({ subjects: updated })
+        body: JSON.stringify({ subjects: updated, combinedGroups: updatedGroups })
       });
       var data = await res.json();
       if (data.error) throw new Error(data.error);
@@ -4174,7 +4442,66 @@ async function removeSubjectFromSet(subjId) {
       return data;
     });
   } catch (err) {
-    dbToast('Submitting the set for approval didn’t work. Please try again in a moment.', 'error');
+    dbToast(err && err.message ? err.message : 'Couldn’t remove the subject right now. Please try again.', 'error');
+  }
+}
+
+function openEditSetModal() {
+  var set = _smData.currentSet;
+  if (!set) return;
+  var regSel = document.getElementById('sm-edit-reg');
+  if (regSel) {
+    var regs = (_smData.regulations || []).slice();
+    var curReg = String(set.regulation || '');
+    var html = regs.map(function(r) {
+      var code = r.code || r;
+      var label = r.name || ('Regulation ' + code);
+      return '<option value="' + escapeHtml(code) + '">' + escapeHtml(label) + '</option>';
+    }).join('');
+    if (curReg && !regs.some(function(r) { return String(r.code || r) === curReg; })) {
+      html += '<option value="' + escapeHtml(curReg) + '">' + escapeHtml('Regulation ' + curReg) + '</option>';
+    }
+    regSel.innerHTML = html;
+    if (curReg) regSel.value = curReg;
+    initSmDropdownList([
+      { id: 'sm-edit-reg', kind: 'reg', search: false, placeholder: 'Select Regulation' }
+    ]);
+  }
+  var subEl = document.getElementById('sm-edit-set-sub');
+  if (subEl) {
+    var deptObj = _smData.departments.find(function(d) { return String(d._id) === String(set.deptId?._id || set.deptId); });
+    var dLabel = smDeptShortLabel(deptObj) || set.deptName || 'Dept';
+    subEl.textContent = dLabel + ' · ' + smFmtBatch(set.batch) + ' · Year ' + set.year + ' · Sem ' + set.semester;
+  }
+  openModal('modal-sm-edit-set');
+}
+
+async function submitEditSetMeta() {
+  if (!_smData.currentSet) return;
+  var regulation = document.getElementById('sm-edit-reg')?.value;
+  if (!regulation) return showToast('Please select a regulation', 'warn');
+
+  var btn = document.getElementById('sm-edit-set-save-btn');
+  try {
+    await withBtn(btn, {
+      busy: 'Saving Changes…',
+      done: 'Saved Changes'
+    }, async function() {
+      var tok = getToken();
+      var res = await fetch('/api/semester-sets/' + _smData.currentSet._id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+        body: JSON.stringify({ regulation: regulation })
+      });
+      var data = await res.json();
+      if (data.error) throw new Error(data.error);
+
+      closeModal('modal-sm-edit-set');
+      await fetchActiveSemesterSet();
+      return data;
+    });
+  } catch (err) {
+    dbToast(err && err.message ? err.message : 'Couldn’t update the semester set. Please try again.', 'error');
   }
 }
 
@@ -4449,7 +4776,7 @@ async function deleteSemesterSet(id) {
       return data;
     });
   } catch (err) {
-    showToast('Error: ' + (err && err.message ? err.message : 'Server error'), 'error');
+    dbToast('The subject set wasn’t deleted. Give it another try.', 'error');
   }
 }
 

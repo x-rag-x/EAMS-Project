@@ -173,7 +173,7 @@
         registryState.classes = [];
         renderDeptSelector();
         renderClassSelector();
-        if (typeof showToast === 'function') showToast(err.message || 'Failed to load classes', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t load the class list. Please try again.', 'error');
       });
   }
 
@@ -323,7 +323,7 @@
       .catch(function (err) {
         registryState.loading = false;
         console.error('Registry fetch error:', err);
-        renderError(err.message);
+        renderError('Unable to load the attendance registry right now.');
       });
   }
 
@@ -603,16 +603,13 @@
       '&to=' + encodeURIComponent(registryState.to) +
       '&format=' + encodeURIComponent(format);
 
-    if (typeof showToast === 'function') showToast('Generating ' + format.toUpperCase() + ' export…', 'info');
-
-    apiDownload(url)
-      .then(function () {
-        if (typeof showToast === 'function') showToast(format.toUpperCase() + ' download complete.', 'success');
-      })
-      .catch(function (err) {
-        console.error('Download error:', err);
-        if (typeof showToast === 'function') showToast('Export failed: ' + err.message, 'error');
-      });
+    var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+    withBtn(btn, { busy: 'Exporting…', done: 'Exported' }, function () {
+      return apiDownload(url);
+    }).catch(function (err) {
+      console.error('Download error:', err);
+      if (typeof dbToast === 'function') dbToast('Exporting the attendance registry didn’t work. Please try again.', 'error');
+    });
   };
 
   window.printRegistry = function () {

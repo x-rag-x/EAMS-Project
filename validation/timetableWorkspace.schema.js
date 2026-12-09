@@ -63,7 +63,7 @@ const openTabSchema = z.object({
   title: optText(160, 'tab.title').optional(),
   sectionName: optText(120, 'tab.sectionName').optional(),
   viewType: optText(32, 'tab.viewType').optional(),
-  classId: optRef,
+  classId: optText(120, 'tab.classId').nullable().optional(),
   viewParams: z.record(z.string().max(64), z.unknown()).optional(),
   mode: optText(32, 'tab.mode').optional()
 }).passthrough();
@@ -281,6 +281,7 @@ module.exports = {
   'POST /workspaces/:id/archive': { params: z.object({ id: f.ref }).strict() },
   'POST /workspaces/:id/unarchive': { params: z.object({ id: f.ref }).strict() },
   'POST /workspaces/:id/duplicate': { params: z.object({ id: f.ref }).strict() },
+  'POST /workspaces/:id/clear-all': { params: z.object({ id: f.ref }).strict() },
   'DELETE /workspaces/:id': { params: z.object({ id: f.ref }).strict() },
   'GET /workspaces/:id/calendar-dates': {
     params: z.object({ id: f.ref }).strict(),

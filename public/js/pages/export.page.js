@@ -840,9 +840,12 @@ function renderTemplates(templates) {
 }
 
 async function saveTemplate(payload) {
+  var btn = document.getElementById('btn-generate');
   try {
-    await apiCall('POST', '/export/templates', payload);
-    await loadTemplates();
+    await withBtn(btn, { busy: 'Saving…', done: 'Saved' }, async function() {
+      await apiCall('POST', '/export/templates', payload);
+      await loadTemplates();
+    });
   } catch (e) {
     if (typeof window.dbToast === 'function') dbToast('Unable to save the template right now. Give it another try.', 'error');
   }
@@ -1204,7 +1207,7 @@ async function initTTExportTab() {
         await loadTTSectionSlots(ttState.activeClassId);
       }
     } catch (err) {
-      showToast('Failed to load timetable sections: ' + err.message, 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while loading the timetable sections. Please try again.', 'error');
     } finally {
       ttState.loading = false;
     }
@@ -1399,22 +1402,26 @@ async function exportTTAllSectionsCSV() {
     downloadTTFile(csv, 'Muster-All-Sections-Master-Timetable-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast(all.length + ' timetable records exported for all sections.', 'success');
   } catch (err) {
-    showToast('Failed to export all sections: ' + err.message, 'error');
+    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
   }
 }
 
 async function exportTTJSON() {
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="exportTTJSON"]');
   try {
-    var all = await ensureAllTTSections();
-    var snapshot = {
-      academicYear: '2026-2027',
-      exportedAt: new Date().toISOString(),
-      sectionsCount: ttState.classes.length,
-      totalSlots: all.length,
-      slots: all
-    };
-    var jsonStr = JSON.stringify(snapshot, null, 2);
-    downloadTTFile(jsonStr, 'Muster-Timetable-Snapshot-' + todayIST() + '.json', 'application/json');
+    await withBtn(btn, { busy: 'Exporting…', done: 'Exported' }, async function() {
+      var all = await ensureAllTTSections();
+      var snapshot = {
+        academicYear: '2026-2027',
+        exportedAt: new Date().toISOString(),
+        sectionsCount: ttState.classes.length,
+        totalSlots: all.length,
+        slots: all
+      };
+      var jsonStr = JSON.stringify(snapshot, null, 2);
+      downloadTTFile(jsonStr, 'Muster-Timetable-Snapshot-' + todayIST() + '.json', 'application/json');
+      return snapshot;
+    });
   } catch (err) {
     if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
   }
@@ -1445,7 +1452,7 @@ async function exportTTFacultyCSV() {
     downloadTTFile(csv, 'Muster-Faculty-Schedules-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast('Faculty teaching schedules exported.', 'success');
   } catch (err) {
-    showToast('Failed to export faculty schedules: ' + err.message, 'error');
+    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
   }
 }
 
@@ -1485,7 +1492,7 @@ async function exportTTWorkloadCSV() {
     downloadTTFile(csv, 'Muster-Faculty-Workload-Summary-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast('Faculty workload matrix exported.', 'success');
   } catch (err) {
-    showToast('Failed to export workload matrix: ' + err.message, 'error');
+    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
   }
 }
 
@@ -1513,7 +1520,7 @@ async function exportTTRoomsCSV() {
     downloadTTFile(csv, 'Muster-Room-Allocations-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast('Room allocations matrix exported.', 'success');
   } catch (err) {
-    showToast('Failed to export room allocations: ' + err.message, 'error');
+    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
   }
 }
 
@@ -1562,7 +1569,7 @@ async function exportTTSubjectDistributionCSV() {
     downloadTTFile(csv, 'Muster-Subject-Distribution-Report-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast('Subject distribution report exported.', 'success');
   } catch (err) {
-    showToast('Failed to export subject distribution: ' + err.message, 'error');
+    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
   }
 }
 
@@ -1625,7 +1632,7 @@ async function exportTTRoomUtilizationCSV() {
     downloadTTFile(csv, 'Muster-Room-Utilization-Report-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
     showToast('Room utilization report exported.', 'success');
   } catch (err) {
-    showToast('Failed to export room utilization: ' + err.message, 'error');
+    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
   }
 }
 

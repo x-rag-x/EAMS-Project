@@ -127,7 +127,7 @@
         btn.addEventListener('click', async (e) => {
           e.stopPropagation();
           const versionId = btn.dataset.versionId;
-          await this._restoreVersion(versionId);
+          await this._restoreVersion(versionId, btn);
         });
       });
     }
@@ -176,10 +176,10 @@
       `;
     }
 
-    async _restoreVersion(versionId) {
+    async _restoreVersion(versionId, btn = null) {
       const ok = await showConfirm('Restore entire draft to this version? All slots will be aligned to this snapshot (history will be preserved).', 'Restore Draft Version', null, null, { confirmText: 'Restore Draft' });
       if (!ok) return;
-      try {
+      const run = async () => {
         const token = (typeof getToken === 'function' ? getToken() : null) || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null);
         const res = await fetch(`/api/timetable/workspaces/${this.workspaceId}/versions/${versionId}/restore`, {
           method: 'POST',
@@ -197,9 +197,15 @@
 
         if (typeof render === 'function') render();
         await this.load({ lens: 'development', workspaceId: this.workspaceId });
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(btn || null, { busy: 'Restoring…', done: 'Restored' }, run);
+        } else {
+          await run();
+        }
       } catch (err) {
         if (typeof dbToast === 'function') dbToast('Couldn’t restore the version. Check your connection and try again.', 'error');
-        else if (typeof showToast === 'function') showToast(err.message, 'error');
       }
     }
 
@@ -247,7 +253,7 @@
         btn.addEventListener('click', async (e) => {
           e.stopPropagation();
           const trackId = btn.dataset.trackId;
-          await this._restoreCommitToDraft(trackId);
+          await this._restoreCommitToDraft(trackId, btn);
         });
       });
 
@@ -415,11 +421,11 @@
       }
     }
 
-    async _restoreCommitToDraft(trackId) {
+    async _restoreCommitToDraft(trackId, btn = null) {
       const ok = await showConfirm(`Restore production commit "${trackId}" into a Development draft?\n\nPer rule ENV-2, this will copy the historical slots into a Development draft for editing. Production remains strictly unchanged until a new draft goes through the approval and go-live pipeline.`, 'Restore Production Commit', null, null, { confirmText: 'Restore to Draft' });
       if (!ok) return;
 
-      try {
+      const run = async () => {
         const token = (typeof getToken === 'function' ? getToken() : null) || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null);
         const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}/restore-to-draft`, {
           method: 'POST',
@@ -451,9 +457,16 @@
         if (typeof render === 'function') {
           render();
         }
+      };
+
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(btn || null, { busy: 'Restoring…', done: 'Restored' }, run);
+        } else {
+          await run();
+        }
       } catch (err) {
         if (typeof dbToast === 'function') dbToast('We couldn’t restore the version just now. Please try again.', 'error');
-        else if (typeof showToast === 'function') showToast(err.message, 'error');
       }
     }
 

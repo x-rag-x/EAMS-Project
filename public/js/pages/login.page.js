@@ -879,7 +879,6 @@ async function doSignIn() {
         errorBox.style.display = 'block';
       }
       if (typeof dbToast === 'function') dbToast('Signing you in didn’t work. Check your details and try again.', 'error');
-      else msgToast('Account locked for 1 hour: Location access was not granted.', 'error');
       if (pInp) pInp.value = '';
       return;
     }
@@ -902,7 +901,6 @@ async function doSignIn() {
         errorBox.style.display = 'block';
       }
       if (typeof dbToast === 'function') dbToast('Signing you in didn’t work. Check your details and try again.', 'error');
-      else msgToast(data.error || 'Location is required to sign in', 'error');
       return;
     }
 
@@ -914,7 +912,6 @@ async function doSignIn() {
         errorBox.style.display = 'block';
       }
       if (typeof dbToast === 'function') dbToast('Signing you in didn’t work. Check your details and try again.', 'error');
-      else msgToast(msg, 'error');
       if (pInp) pInp.value = '';
       return;
     }
@@ -935,10 +932,15 @@ async function doSignIn() {
         errorBox.textContent = errorMsg;
         errorBox.style.display = 'block';
       }
+      if (typeof dbToast === 'function') dbToast('Signing you in didn’t work. Check your details and try again.', 'error');
       if (pInp) pInp.value = '';
       return;
     }
 
+    if (signInButton) {
+      signInButton.innerHTML = '<span>Signed in</span>';
+      signInButton.classList.add('is-done');
+    }
     // Success!
     handleLoginResponse(data);
   } catch (netErr) {
@@ -947,6 +949,7 @@ async function doSignIn() {
       errorBox.textContent = 'Cannot reach server. Please check your network and try again.';
       errorBox.style.display = 'block';
     }
+    if (typeof dbToast === 'function') dbToast('Signing you in didn’t work. Check your details and try again.', 'error');
   }
 }
 
@@ -1612,71 +1615,57 @@ async function doDevSignIn(username) {
   if (uInp) uInp.value = username;
 
   var btn = document.getElementById('lbn');
-  var btnTxt = document.getElementById('lbn-txt');
-  var origHtml = btn ? btn.innerHTML : '';
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<div class="db-spin"></div><span>Signing in…</span>';
-  }
-
-  var errorBox = document.getElementById('lerr');
-  if (errorBox) errorBox.style.display = 'none';
-
-  // Highlight active row in dev floating widget if visible
   var activeItem = document.querySelector('.dev-user-item[data-username="' + username + '"]');
   if (activeItem) {
     activeItem.classList.add('loading');
   }
 
   try {
-    var deviceInfo = getClientDeviceInfo();
-    var devLocation = (locState && locState.s === 'ready' && locState.p) ? {
-      latitude: locState.p.coords.latitude,
-      longitude: locState.p.coords.longitude,
-      accuracy: (typeof locState.p.coords.accuracy === 'number' && Number.isFinite(locState.p.coords.accuracy))
-        ? Math.max(0, locState.p.coords.accuracy)
-        : null,
-      ageMs: Math.max(0, Date.now() - (locState.at || Date.now()))
-    } : null;
-    var res = await fetch('/api/auth/dev-login', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify({
-        username: username,
-        device: deviceInfo,
-        location: devLocation
-      })
-    });
+    await withBtn(btn, { busy: 'Signing In…', done: 'Signed in' }, async function () {
+      var deviceInfo = getClientDeviceInfo();
+      var devLocation = (locState && locState.s === 'ready' && locState.p) ? {
+        latitude: locState.p.coords.latitude,
+        longitude: locState.p.coords.longitude,
+        accuracy: (typeof locState.p.coords.accuracy === 'number' && Number.isFinite(locState.p.coords.accuracy))
+          ? Math.max(0, locState.p.coords.accuracy)
+          : null,
+        ageMs: Math.max(0, Date.now() - (locState.at || Date.now()))
+      } : null;
+      var res = await fetch('/api/auth/dev-login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          username: username,
+          device: deviceInfo,
+          location: devLocation
+        })
+      });
 
-    var data = await res.json();
-    if (!res.ok || data.error) {
-      var devErrorMsg = data.error || 'Dev sign-in failed';
-      if (data.fields && Array.isArray(data.fields) && data.fields.length > 0) {
-        devErrorMsg = data.fields.map(function (f) { return (f.path ? f.path + ': ' : '') + f.message; }).join('; ');
+      var data = await res.json();
+      if (!res.ok || data.error) {
+        var devErrorMsg = data.error || 'Dev sign-in failed';
+        if (data.fields && Array.isArray(data.fields) && data.fields.length > 0) {
+          devErrorMsg = data.fields.map(function (f) { return (f.path ? f.path + ': ' : '') + f.message; }).join('; ');
+        }
+        throw new Error(devErrorMsg);
       }
-      throw new Error(devErrorMsg);
-    }
 
-    if (activeItem) activeItem.classList.remove('loading');
-    if (btn) btn.innerHTML = '<span>Signed in</span>';
-    handleLoginResponse(data);
+      if (activeItem) activeItem.classList.remove('loading');
+      handleLoginResponse(data);
+      return data;
+    });
   } catch (err) {
     console.error('[dev-login error]', err);
     signingIn = false;
-    if (btn) {
-      btn.disabled = false;
-      if (origHtml) btn.innerHTML = origHtml;
-    }
     if (activeItem) activeItem.classList.remove('loading');
     if (errorBox) {
-      errorBox.textContent = err.message || 'Login failed';
+      errorBox.textContent = err.message || 'Sign in failed';
       errorBox.style.display = 'block';
     }
     if (typeof dbToast === 'function') dbToast('Something went wrong while signing you in. Check your connection and try again.', 'error');
-    else msgToast(err.message || 'Dev login failed', 'error');
   }
 }
 window.doDevSignIn = doDevSignIn;

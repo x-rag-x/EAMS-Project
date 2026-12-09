@@ -56,6 +56,15 @@ module.exports = {
       _t: optCacheBuster
     }).strict()
   },
+  'POST /primary-rooms': {
+    body: z.object({
+      workspaceId: f.ref,
+      assignments: z.array(z.object({
+        classId: f.ref,
+        roomId: f.ref.nullable()
+      }).strict()).min(1).max(60)
+    }).strict()
+  },
   'POST /runs/:runId/ensure-workspaces': {
     params: z.object({ runId: f.ref }).strict(),
     body: z.object({}).strict()
@@ -81,6 +90,16 @@ module.exports = {
       }).strict()).min(1).max(100)
     }).strict()
   },
+  'POST /runs/:runId/resolve-clashes': {
+    params: z.object({ runId: f.ref }).strict(),
+    body: z.object({
+      selections: z.array(z.object({
+        classId: f.ref,
+        option: z.union([z.literal(1), z.literal(2)])
+      }).strict()).min(1).max(100),
+      previewOnly: z.boolean().optional()
+    }).strict()
+  },
   'POST /runs/:runId/apply': {
     params: z.object({ runId: f.ref }).strict(),
     body: z.object({
@@ -91,6 +110,7 @@ module.exports = {
       confirmMixedClashes: z.boolean().optional(),
       replace: z.boolean().optional(),
       confirmReplaceEdits: z.boolean().optional(),
+      confirmStale: z.boolean().optional(),
       label: optText(120, 'label').optional()
     }).strict()
   }

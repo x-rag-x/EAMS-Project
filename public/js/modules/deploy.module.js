@@ -225,7 +225,8 @@
 
           if (stage.retryable) {
             action.innerHTML = `<button class="tt-btn-retry" style="padding: 4px 10px; font-size: 11px; font-weight: 600; border-radius: 4px; border: 1px solid #d97706; background: #ffffff; color: #b45309; cursor: pointer;">Retry Step</button>`;
-            action.querySelector('.tt-btn-retry').onclick = () => this._retryStage(stage.key);
+            const retryBtn = action.querySelector('.tt-btn-retry');
+            retryBtn.onclick = () => this._retryStage(stage.key, retryBtn);
           }
         } else if (stage.status === 'failed') {
           itemEl.style.borderColor = 'var(--danger, #dc2626)';
@@ -238,14 +239,15 @@
 
           if (stage.retryable) {
             action.innerHTML = `<button class="tt-btn-retry" style="padding: 4px 10px; font-size: 11px; font-weight: 600; border-radius: 4px; border: 1px solid #dc2626; background: #ffffff; color: #dc2626; cursor: pointer;">Retry Step</button>`;
-            action.querySelector('.tt-btn-retry').onclick = () => this._retryStage(stage.key);
+            const retryBtn = action.querySelector('.tt-btn-retry');
+            retryBtn.onclick = () => this._retryStage(stage.key, retryBtn);
           }
         }
       });
     }
 
-    async _retryStage(stageKey) {
-      try {
+    async _retryStage(stageKey, btn = null) {
+      const run = async () => {
         const res = await fetch(`/api/timetable/deploys/${this.runId}/retry`, {
           method: 'POST',
           headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -253,8 +255,15 @@
         });
         if (!res.ok) throw new Error('Retry request failed');
         this._pollProgress();
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(btn || null, { busy: 'Retrying…', done: 'Retried' }, run);
+        } else {
+          await run();
+        }
       } catch (err) {
-        alert(`Failed to retry stage ${stageKey}: ${escapeHtml(err.message)}`);
+        if (typeof dbToast === 'function') dbToast('The step wasn’t retried. Please try again in a moment.', 'error');
       }
     }
 

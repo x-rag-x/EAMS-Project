@@ -41,6 +41,12 @@ const RULE_DETAILS = {
     example: 'Eliminates empty “–” cells on Mon–Fri P1–P9 across Option 1 and Option 2.',
     categoryLabel: 'Quotas & Timing'
   },
+  'TIM-10': {
+    summary: 'Fill remaining empty slots with curriculum subjects up to each subject’s Max slot cap.',
+    details: 'After all subject target slots (slotsTarget) are placed, if empty weekday slots still remain, AutoGen assigns curriculum subjects to those open slots strictly until each subject reaches its configured slotsMax without ever exceeding TIM-3 bounds.',
+    example: 'Subject has target 4 and max 6 -> if empty slots remain, adds up to 2 more periods (capped at 6).',
+    categoryLabel: 'Quotas & Timing'
+  },
   'TIM-7': {
     summary: 'Fixed non-subject activities count inside total class occupied periods.',
     details: 'Activities such as Library, Mentoring, or Placement Training occupy real weekly grid periods and reduce remaining slots available for academic subjects.',

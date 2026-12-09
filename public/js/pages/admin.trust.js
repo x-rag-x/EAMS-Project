@@ -102,16 +102,27 @@
   }
 
   function refreshTrustModule() {
+    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+      ? event.target.closest('button[onclick*="refreshTrustModule"]')
+      : null;
     populateDeptAndClassFilters();
     loadTrustStats();
-    if (_trustState.currentSubTab === 'students') loadTrustStudents();
-    else if (_trustState.currentSubTab === 'windows') loadRegistrationWindows();
-    else if (_trustState.currentSubTab === 'queues') {
-      loadTrustQueues();
-      loadAdminDisputes();
-      loadDeviceShareCases();
-    }
-    else if (_trustState.currentSubTab === 'history') loadTrustHistory();
+    var run = function () {
+      if (_trustState.currentSubTab === 'students') return loadTrustStudents({ rethrow: true });
+      if (_trustState.currentSubTab === 'windows') return loadRegistrationWindows({ rethrow: true });
+      if (_trustState.currentSubTab === 'queues') {
+        return Promise.all([
+          loadTrustQueues({ rethrow: true }),
+          loadAdminDisputes({ rethrow: true }),
+          loadDeviceShareCases({ rethrow: true })
+        ]);
+      }
+      if (_trustState.currentSubTab === 'history') return loadTrustHistory({ rethrow: true });
+      return Promise.resolve();
+    };
+    return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, run).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Loading the registration windows didn’t work. Wait a few seconds and try again.', 'error');
+    });
   }
 
   function populateDeptAndClassFilters() {
@@ -289,13 +300,17 @@
   }
 
   function loadTrustSettingsSubTab() {
+    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+      ? event.target.closest('button[onclick*="loadTrustSettingsSubTab"]')
+      : null;
     var c = document.getElementById('trust-embedded-settings-container');
-    if (!c) return;
+    if (!c) return Promise.resolve();
     c.innerHTML = '<div style="text-align:center;padding:36px;color:var(--tmu);"><re-icon icon="loader" size="20" class="spin"></re-icon> Loading trust policies…</div>';
     if (typeof reIconReplace === 'function') reIconReplace();
 
-    apiCall('GET', '/settings')
-      .then(function (data) {
+    return withBtn(btn, { busy: 'Reloading…', done: 'Reloaded' }, function () {
+      return apiCall('GET', '/settings')
+        .then(function (data) {
         var dev = (data && data.device) || {};
         var tr = (data && data.trust) || {};
         var sec = (data && data.security) || {};
@@ -398,10 +413,12 @@
 
         c.innerHTML = html;
         if (typeof reIconReplace === 'function') reIconReplace();
-      })
-      .catch(function (err) {
-        c.innerHTML = '<div style="color:#ef4444;padding:24px;text-align:center;">Failed to load trust policies: ' + escapeHtml(err.message || 'Network error') + '</div>';
+        return data;
       });
+    }).catch(function () {
+      c.innerHTML = '<div style="color:#ef4444;padding:24px;text-align:center;">Unable to load trust policies right now.</div>';
+      if (typeof dbToast === 'function') dbToast('The settings weren’t loaded. Try again, or reload the page if it keeps happening.', 'error');
+    });
   }
 
   // ─
@@ -457,7 +474,7 @@
     }, 350);
   }
 
-  function loadTrustStudents() {
+  function loadTrustStudents(opts) {
     var searchEl = document.getElementById('trust-filter-search');
     var deptSel = document.getElementById('trust-filter-dept');
     var classSel = document.getElementById('trust-filter-class');
@@ -478,7 +495,7 @@
       tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">Loading student trust records…</td></tr>';
     }
 
-    apiCall('GET', url).then(function (data) {
+    return apiCall('GET', url).then(function (data) {
       if (!data || !data.students) {
         if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">No student trust records found.</td></tr>';
         return;
@@ -509,8 +526,9 @@
     }).catch(function (err) {
       console.error('Failed to load trust students:', err);
       if (tbody) {
-        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#dc2626;">Error loading students: ' + escapeHtml(err.message) + '</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#dc2626;">Unable to load student trust records right now.</td></tr>';
       }
+      if (opts && opts.rethrow) throw err;
     });
   }
 
@@ -582,6 +600,9 @@
   //  STUDENT DRAWER & LEDGER
   // ─
   function openTrustStudentDrawer(studentId) {
+    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+      ? event.target.closest('button[onclick*="openTrustStudentDrawer"]')
+      : null;
     if (typeof openModal_ === 'function') {
       openModal_('m-trust-drawer');
     } else {
@@ -604,7 +625,8 @@
     if (ledgerTbody) ledgerTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:16px;color:var(--tmu);">Loading ledger…</td></tr>';
     if (devicesTbody) devicesTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:16px;color:var(--tmu);">Loading device history…</td></tr>';
 
-    apiCall('GET', '/trust/students/' + studentId).then(function (data) {
+    return withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function () {
+      return apiCall('GET', '/trust/students/' + studentId).then(function (data) {
       if (!data || !data.student) return;
       var s = data.student;
       _trustState.selectedStudent = data;
@@ -666,10 +688,13 @@
 
       // Devices Table
       renderDrawerDevices(data.devices || []);
+      return data;
+      });
     }).catch(function (err) {
       console.error('Failed to load student trust detail:', err);
       if (nameEl) nameEl.textContent = 'Error loading student';
-      if (ledgerTbody) ledgerTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:16px;color:#dc2626;">' + escapeHtml(err.message) + '</td></tr>';
+      if (ledgerTbody) ledgerTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:16px;color:#dc2626;">Unable to load trust details right now.</td></tr>';
+      if (typeof dbToast === 'function') dbToast('We couldn’t load the student’s trust details just now. Give it another try.', 'error');
     });
   }
 
@@ -848,17 +873,18 @@
       return;
     }
 
-    apiCall('POST', '/trust/students/' + sId + '/adjust', { delta: delta, reason: reason })
-      .then(function (res) {
-        showPopup(res.message || 'Trust score adjusted successfully.', 'Trust Score Adjusted', 'success');
-        if (typeof closeModalBg === 'function') closeModalBg('m-adjust-trust');
-        openTrustStudentDrawer(sId);
-        loadTrustStudents();
-        loadTrustStats();
-      })
-      .catch(function (err) {
-        showPopup('Error adjusting trust score: ' + err.message, 'Adjustment Error', 'error');
-      });
+    var btn = document.querySelector('#m-adjust-trust button[type="submit"], [onclick*="submitAdjustScore"]');
+    withBtn(btn, { busy: 'Adjusting…', done: 'Adjusted', onDone: function () { if (typeof closeModalBg === 'function') closeModalBg('m-adjust-trust'); } }, function () {
+      return apiCall('POST', '/trust/students/' + sId + '/adjust', { delta: delta, reason: reason })
+        .then(function (res) {
+          openTrustStudentDrawer(sId);
+          loadTrustStudents();
+          loadTrustStats();
+          return res;
+        });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Something went wrong while adjusting the trust score. Please try again.', 'error');
+    });
   }
 
   async function doResetStudentScore() {
@@ -938,35 +964,39 @@
       return;
     }
 
-    apiCall('POST', '/devices/' + devId + '/revoke', { reason: reason })
-      .then(function (res) {
-        showPopup(res.message || 'Device revoked.', 'Device Revoked', 'success');
-        if (typeof closeModalBg === 'function') closeModalBg('m-revoke-device');
-        if (_trustState.selectedStudent) {
-          openTrustStudentDrawer(_trustState.selectedStudent.student._id);
-        }
-        loadTrustStudents();
-        loadTrustStats();
-      })
-      .catch(function (err) {
-        showPopup('Error revoking device: ' + err.message, 'Revocation Failed', 'error');
-      });
+    var btn = (event && event.target && event.target.querySelector)
+      ? event.target.querySelector('button[type="submit"]')
+      : document.querySelector('#m-revoke-device button[type="submit"]');
+    withBtn(btn, { busy: 'Revoking…', done: 'Revoked', onDone: function () { if (typeof closeModalBg === 'function') closeModalBg('m-revoke-device'); } }, function () {
+      return apiCall('POST', '/devices/' + devId + '/revoke', { reason: reason })
+        .then(function (res) {
+          if (_trustState.selectedStudent) {
+            openTrustStudentDrawer(_trustState.selectedStudent.student._id);
+          }
+          loadTrustStudents();
+          loadTrustStats();
+          return res;
+        });
+    }).catch(function () {
+      if (typeof dbToast === 'function') dbToast('Couldn’t revoke the device. Check your connection and try again.', 'error');
+    });
   }
 
   // ─
   //  REGISTRATION WINDOWS
   // ─
-  function loadRegistrationWindows() {
+  function loadRegistrationWindows(opts) {
     var tbody = document.getElementById('trust-windows-tbody');
     if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tmu);">Loading registration windows…</td></tr>';
 
-    apiCall('GET', '/devices/windows').then(function (data) {
+    return apiCall('GET', '/devices/windows').then(function (data) {
       var windows = data?.windows || [];
       _trustState.windows = windows;
       renderRegistrationWindowsTable(windows);
     }).catch(function (err) {
       console.error('Failed to load windows:', err);
-      if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:#dc2626;">Error: ' + escapeHtml(err.message) + '</td></tr>';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:#dc2626;">Unable to load registration windows right now.</td></tr>';
+      if (opts && opts.rethrow) throw err;
     });
   }
 
@@ -1116,7 +1146,7 @@
   // ─
   //  QUEUES & REQUESTS
   // ─
-  function loadTrustQueues() {
+  function loadTrustQueues(opts) {
     var statusSel = document.getElementById('trust-queue-filter-status');
     var status = statusSel ? statusSel.value : '';
 
@@ -1124,7 +1154,7 @@
     var tbody = document.getElementById('trust-queues-tbody');
     if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tmu);">Loading queued requests…</td></tr>';
 
-    apiCall('GET', url).then(function (data) {
+    return apiCall('GET', url).then(function (data) {
       var reqs = data?.requests || [];
       _trustState.queues = reqs;
 
@@ -1139,7 +1169,8 @@
       renderTrustQueuesTable(reqs);
     }).catch(function (err) {
       console.error('Failed to load queues:', err);
-      if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:#dc2626;">Error: ' + escapeHtml(err.message) + '</td></tr>';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:#dc2626;">Unable to load queued requests right now.</td></tr>';
+      if (opts && opts.rethrow) throw err;
     });
   }
 
@@ -1227,7 +1258,7 @@
   // ─
   //  REGISTRATION HISTORY
   // ─
-  function loadTrustHistory() {
+  function loadTrustHistory(opts) {
     var stageSel = document.getElementById('trust-history-filter-stage');
     var stage = stageSel ? stageSel.value : '';
 
@@ -1235,13 +1266,14 @@
     var tbody = document.getElementById('trust-history-tbody');
     if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tmu);">Loading registration tickets…</td></tr>';
 
-    apiCall('GET', url).then(function (data) {
+    return apiCall('GET', url).then(function (data) {
       var tickets = data?.tickets || [];
       _trustState.history = tickets;
       renderTrustHistoryTable(tickets);
     }).catch(function (err) {
       console.error('Failed to load history:', err);
-      if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:#dc2626;">Error: ' + escapeHtml(err.message) + '</td></tr>';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:#dc2626;">Unable to load registration history right now.</td></tr>';
+      if (opts && opts.rethrow) throw err;
     });
   }
 
@@ -1280,7 +1312,7 @@
   // ─
   //  ADMIN DISPUTES QUEUE & DECISION
   // ─
-  function loadAdminDisputes() {
+  function loadAdminDisputes(opts) {
     var statusSel = document.getElementById('trust-disp-filter-status');
     var status = statusSel ? statusSel.value : '';
 
@@ -1288,13 +1320,14 @@
     var tbody = document.getElementById('trust-disputes-tbody');
     if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">Loading disputes queue…</td></tr>';
 
-    apiCall('GET', url).then(function (data) {
+    return apiCall('GET', url).then(function (data) {
       var disputes = data?.disputes || [];
       _trustState.disputes = disputes;
       renderAdminDisputesTable(disputes);
     }).catch(function (err) {
       console.error('Failed to load admin disputes:', err);
-      if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#dc2626;">Error: ' + escapeHtml(err.message) + '</td></tr>';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#dc2626;">Unable to load disputes queue right now.</td></tr>';
+      if (opts && opts.rethrow) throw err;
     });
   }
 
@@ -1467,7 +1500,7 @@
   // ─
   //  DEVICE SHARING & FRIEND-MARKING CASES
   // ─
-  function loadDeviceShareCases() {
+  function loadDeviceShareCases(opts) {
     var statusSel = document.getElementById('trust-cases-filter-status');
     var status = statusSel ? statusSel.value : '';
 
@@ -1475,13 +1508,14 @@
     var tbody = document.getElementById('trust-cases-tbody');
     if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">Loading device share cases…</td></tr>';
 
-    apiCall('GET', url).then(function (data) {
+    return apiCall('GET', url).then(function (data) {
       var cases = data?.cases || [];
       _trustState.cases = cases;
       renderDeviceShareCasesTable(cases);
     }).catch(function (err) {
       console.error('Failed to load device share cases:', err);
-      if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#dc2626;">Error: ' + escapeHtml(err.message) + '</td></tr>';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#dc2626;">Unable to load device share cases right now.</td></tr>';
+      if (opts && opts.rethrow) throw err;
     });
   }
 
@@ -1706,21 +1740,28 @@
       );
       if (!okConfirm) return;
 
-      apiCall('POST', '/trust/cases/' + caseId + '/confirm', {
-        absentDays: absentDays,
-        lockDays: lockDays,
-        reason: note
-      })
-        .then(function (res) {
-          showPopup(res.message || 'Friend-marking penalties executed successfully!', 'Penalties Executed', 'warn');
-          if (typeof closeModalBg === 'function') closeModalBg('m-admin-case-drawer');
-          loadDeviceShareCases();
-          loadTrustStudents();
-          loadTrustStats();
+      var confirmBtn = document.querySelector('[onclick*="submitDeviceShareDecision(\'' + caseId + '\', \'CONFIRM\')"]');
+      withBtn(confirmBtn, {
+        busy: 'Penalizing…',
+        done: 'Penalized',
+        doneMs: 700,
+        onDone: function () { if (typeof closeModalBg === 'function') closeModalBg('m-admin-case-drawer'); }
+      }, function () {
+        return apiCall('POST', '/trust/cases/' + caseId + '/confirm', {
+          absentDays: absentDays,
+          lockDays: lockDays,
+          reason: note
         })
-        .catch(function (err) {
-          showPopup('Error executing case decision: ' + err.message, 'Execution Failed', 'error');
-        });
+          .then(function (res) {
+            showPopup(res.message || 'Friend-marking penalties executed successfully!', 'Penalties Executed', 'warn');
+            loadDeviceShareCases();
+            loadTrustStudents();
+            loadTrustStats();
+            return res;
+          });
+      }).catch(function () {
+        if (typeof dbToast === 'function') dbToast('Unable to update the case right now. Give it another try.', 'error');
+      });
     }
   }
 

@@ -917,6 +917,21 @@ button.is-busy .db-spin, .btn.is-busy .db-spin {
   border-top-color: transparent;
   opacity: 0.85;
 }
+button.is-done, .btn.is-done, .btn-pri.is-done, .btn-out.is-done {
+  background: #16a34a !important;
+  border-color: #15803d !important;
+  color: #fff !important;
+}
+button.is-error, .btn.is-error, .btn-pri.is-error, .btn-out.is-error {
+  background: #dc2626 !important;
+  border-color: #b91c1c !important;
+  color: #fff !important;
+}
+.btn-error-msg {
+  color: #dc2626;
+  font-size: 12px;
+  margin-top: 4px;
+}
 
 #msg-toast {
   position: fixed; bottom: 22px; right: 22px; z-index: 10000;
@@ -2608,6 +2623,203 @@ button.is-busy .db-spin, .btn.is-busy .db-spin {
   font-weight: 600;
   margin-left: 8px;
   flex-shrink: 0;
+}
+
+/* ── Floating Timetable Slot Hover Inspector Card (.tt-shc) ─────────────── */
+.tt-shc {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9600;
+  width: 356px;
+  max-width: calc(100vw - 24px);
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid #d5dfd7;
+  box-shadow: 0 20px 44px rgba(15, 61, 30, 0.22), 0 4px 14px rgba(15, 23, 42, 0.08);
+  font-family: 'Poppins', system-ui, -apple-system, sans-serif;
+  color: #111827;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(5px) scale(0.985);
+  transition: opacity 0.14s ease, transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0.14s ease;
+}
+.tt-shc.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+}
+
+.tt-shc-head {
+  background: linear-gradient(135deg, #0f3d1e 0%, #155129 100%);
+  color: #ffffff;
+  padding: 13px 15px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tt-shc-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tt-shc-code {
+  font-family: 'JetBrains Mono', 'DM Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #9ce0aa;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(156, 224, 170, 0.28);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.tt-shc-kind,
+.tt-shc-flag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+}
+.tt-shc-kind { background: rgba(255, 255, 255, 0.16); color: #ecfdf5; }
+.tt-shc-kind.is-lab { background: #fef3c7; color: #92400e; }
+.tt-shc-kind.is-double { background: #dbeafe; color: #1e40af; }
+.tt-shc-kind.is-comb { background: #ede9fe; color: #5b21b6; }
+.tt-shc-kind.is-exam { background: #fee2e2; color: #991b1b; }
+.tt-shc-kind.is-activity { background: #e0f2fe; color: #075985; }
+
+.tt-shc-flag.is-pin { background: #dcfce7; color: #166534; }
+.tt-shc-flag.is-warn { background: #fef3c7; color: #92400e; }
+.tt-shc-flag.is-danger { background: #fee2e2; color: #991b1b; }
+.tt-shc-flag.is-diff { background: #dbeafe; color: #1d4ed8; }
+
+.tt-shc-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.tt-shc-subline {
+  font-size: 11.5px;
+  color: #cbead0;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.tt-shc-timebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.tt-shc-setchip {
+  font-family: 'JetBrains Mono', 'DM Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #0f3d1e;
+  background: #9ce0aa;
+  padding: 1px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.tt-shc-body {
+  padding: 12px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  background: #ffffff;
+}
+
+.tt-shc-row {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
+.tt-shc-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #5a7a5a;
+  padding-top: 2px;
+}
+
+.tt-shc-valbox {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tt-shc-val {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #111827;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.tt-shc-meta {
+  font-size: 11px;
+  color: #5a7a5a;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.tt-shc-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.tt-shc-alert {
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.tt-shc-alert.is-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+.tt-shc-alert.is-danger { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+.tt-shc-alert.is-info { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+
+.tt-shc-foot {
+  background: #f6f8f6;
+  border-top: 1px solid #e6ece7;
+  padding: 7px 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #5a7a5a;
+}
+
+[data-slot-hover] {
+  cursor: pointer;
 }
 
 

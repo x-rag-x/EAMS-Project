@@ -327,7 +327,7 @@ var currentMode = 'quick-pass';
 
 
 
-        proofPromise.then(function(deviceProof) {
+        var reqPromise = proofPromise.then(function(deviceProof) {
 
           if (deviceProof) payload.deviceProof = deviceProof;
 
@@ -367,42 +367,41 @@ var currentMode = 'quick-pass';
 
         .then(function(data) {
 
-          if (btn) btn.disabled = false;
-
           if (data._httpStatus === 401) {
 
             showView('view-login');
 
-            return;
+            return data;
 
           }
 
-          if (data._httpStatus === 403) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t mark your attendance. Check the code and try again.', 'error');
-            showErrorView(data.error || 'Self-attendance is locked or restricted for your account.');
-            return;
+          if (data._httpStatus === 403 || !data.ok) {
+            throw new Error(data.error || 'Failed to mark Quick Pass attendance');
           }
 
-          if (data.ok) {
-            if (data.status === 'pending' || data.requiresTeacherVerification) {
-              showPendingView(data.failReason || data.message || 'Marked! Teacher verification required.');
-            } else {
-              showCompletedView();
-            }
+          if (data.status === 'pending' || data.requiresTeacherVerification) {
+            showPendingView(data.failReason || data.message || 'Marked! Teacher verification required.');
           } else {
-            if (typeof dbToast === 'function') dbToast('Couldn’t mark your attendance. Check the code and try again.', 'error');
-            showErrorView(data.error || 'Failed to mark Quick Pass attendance');
+            showCompletedView();
           }
 
-        })
-
-        .catch(function(err) {
-
-          if (btn) btn.disabled = false;
-
-          showErrorView('Connection error marking attendance. Please retry.');
+          return data;
 
         });
+
+        if (typeof withBtn === 'function') {
+          withBtn(btn, { busy: 'Verifying…', done: 'Marked' }, function() { return reqPromise; })
+            .catch(function(err) {
+              if (typeof dbToast === 'function') dbToast('Couldn’t mark your attendance. Check the code and try again.', 'error');
+              showErrorView((err && err.message) || 'Connection error marking attendance. Please retry.');
+            });
+        } else {
+          reqPromise.catch(function(err) {
+            if (btn) btn.disabled = false;
+            if (typeof dbToast === 'function') dbToast('Couldn’t mark your attendance. Check the code and try again.', 'error');
+            showErrorView((err && err.message) || 'Connection error marking attendance. Please retry.');
+          });
+        }
 
       }
 
@@ -616,7 +615,8 @@ var currentMode = 'quick-pass';
 
 
 
-        proofPromise.then(function(deviceProof) {
+        var verifyBtn = document.getElementById('btn-verify-confirm') || document.getElementById('btn-submit-qr') || null;
+        var qrReq = proofPromise.then(function(deviceProof) {
 
           if (deviceProof) payload.deviceProof = deviceProof;
 
@@ -658,14 +658,12 @@ var currentMode = 'quick-pass';
 
             showView('view-login');
 
-            return;
+            return res;
 
           }
 
           if (res._httpStatus === 403) {
-            if (typeof dbToast === 'function') dbToast('We couldn’t mark your attendance just now. Please try again.', 'error');
-            showErrorView(res.error || 'Self-attendance is locked or restricted for your account.');
-            return;
+            throw new Error(res.error || 'Self-attendance is locked or restricted for your account.');
           }
 
           if (res.status === 'completed') {
@@ -673,17 +671,30 @@ var currentMode = 'quick-pass';
           } else if (res.status === 'pending') {
             showPendingView(res.failReason || res.message);
           } else {
-            if (typeof dbToast === 'function') dbToast('We couldn’t mark your attendance just now. Please try again.', 'error');
-            showErrorView(res.error || res.message || 'Verification could not be processed.');
+            throw new Error(res.error || res.message || 'Verification could not be processed.');
           }
 
-        })
-
-        .catch(function () {
-
-          showPendingView('Connection timed out or weak signal. Stored as pending for teacher review.');
+          return res;
 
         });
+
+        if (typeof withBtn === 'function') {
+          withBtn(verifyBtn, { busy: 'Verifying…', done: 'Marked' }, function() { return qrReq; })
+            .catch(function(err) {
+              if (typeof dbToast === 'function') dbToast('We couldn’t mark your attendance just now. Please try again.', 'error');
+              if (err && err.message) {
+                showErrorView(err.message);
+              } else {
+                showPendingView('Connection timed out or weak signal. Stored as pending for teacher review.');
+              }
+            });
+        } else {
+          qrReq.catch(function(err) {
+            if (typeof dbToast === 'function') dbToast('We couldn’t mark your attendance just now. Please try again.', 'error');
+            if (err && err.message) showErrorView(err.message);
+            else showPendingView('Connection timed out or weak signal. Stored as pending for teacher review.');
+          });
+        }
 
       }
 

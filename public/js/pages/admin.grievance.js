@@ -30,6 +30,7 @@
   var esc = function (s) { return window.escapeHtml(s === null || s === undefined ? '' : String(s)); };
   var icon = function (name, size) { return '<re-icon icon="' + name + '" size="' + (size || 14) + '"></re-icon>'; };
   var toast = function (text, kind) { if (window.showToast) window.showToast(text, kind); };
+  var errToast = function (text) { if (window.dbToast) window.dbToast(text, 'error'); };
 
   function request(path, options) {
     return window.api(API + path, options || {}).then(function (r) {
@@ -113,8 +114,9 @@
     }).catch(function (err) {
       if (seq !== loadSeq) return;
       state.loading = false;
-      state.error = err.status === 403 ? 'Grievances are not part of your access.' : err.message;
+      state.error = err.status === 403 ? 'Grievances are not part of your access.' : 'Could not load grievances. Please try again.';
       render();
+      if (err.status !== 403) errToast('Couldn’t load the grievances. Please try again.');
     });
   }
 
@@ -128,10 +130,10 @@
       state.canEdit = Boolean(b.meta && b.meta.canEdit);
       state.menu = '';
       render();
-    }).catch(function (err) {
+    }).catch(function () {
       state.current = null;
       render();
-      toast(err.message, 'error');
+      errToast('Couldn’t open that grievance. Please try again.');
     });
   }
 
@@ -145,12 +147,20 @@
         return new Date(t.resolvedAt || (t.decline && t.decline.at) || t.updatedAt) >= weekAgo;
       }));
       render();
-    }).catch(function (err) { state.error = err.message; render(); });
+    }).catch(function () {
+      state.error = 'Could not load the grievance board. Please try again.';
+      render();
+      errToast('Couldn’t load the grievances. Please try again.');
+    });
   }
 
   function loadInsights() {
     return request('/insights').then(function (b) { state.insights = b.data; render(); })
-      .catch(function (err) { state.error = err.message; render(); });
+      .catch(function () {
+        state.error = 'Could not load grievance insights. Please try again.';
+        render();
+        errToast('Couldn’t load the grievance insights. Please try again.');
+      });
   }
 
   function reload(keepCurrent) {
@@ -546,12 +556,11 @@
   }
 
   /* ── actions ── */
-  function after(promise, done) {
+  function after(promise) {
     return promise.then(function () {
-      if (done) toast(done, 'success');
       return reload(true);
-    }).catch(function (err) {
-      toast(err.message, 'error');
+    }).catch(function () {
+      errToast('Couldn’t save that change. Please try again.');
       return reload(true);
     });
   }
@@ -575,9 +584,8 @@
       state.files = [];
       if (textBox) textBox.value = '';
       root.setAttribute('data-ticket', ''); // show the new message
-      toast(kind === 'note' ? 'Note added. Only admins can see it.' : 'Reply sent', 'success');
       return reload(true);
-    }).catch(function (err) { toast(err.message, 'error'); });
+    }).catch(function () { errToast('Couldn’t send your message. Please try again.'); });
   }
 
   function confirmModal() {
@@ -590,11 +598,10 @@
       : send('POST', path() + '/decline', { reason: m.reason, message: m.text.trim() });
     request_.then(function () {
       state.modal = null;
-      toast(m.type === 'resolve' ? 'Resolved. The teacher is told.' : 'Declined. The teacher is told.', 'success');
       return reload(true);
-    }).catch(function (err) {
+    }).catch(function () {
       m.busy = false;
-      toast(err.message, 'error');
+      errToast('Couldn’t save your decision. Please try again.');
       render();
     });
   }
@@ -617,17 +624,16 @@
       a.download = name;
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
-    }).catch(function (err) { toast(err.message, 'error'); });
+    }).catch(function () { errToast('Couldn’t download the file. Please try again.'); });
   }
 
   function bulk(op, value) {
     var ids = Object.keys(state.selected).slice(0, 100);
     state.menu = '';
-    send('POST', '/bulk', value ? { ids: ids, op: op, value: value } : { ids: ids, op: op }).then(function (b) {
+    send('POST', '/bulk', value ? { ids: ids, op: op, value: value } : { ids: ids, op: op }).then(function () {
       state.selected = {};
-      toast(b.data.changed + ' changed' + (b.data.skipped ? ', ' + b.data.skipped + ' skipped' : ''), 'success');
       return reload(true);
-    }).catch(function (err) { toast(err.message, 'error'); });
+    }).catch(function () { errToast('Couldn’t update the selected grievances. Please try again.'); });
   }
 
   function showInbox(change) {
@@ -650,7 +656,7 @@
       state.menu = state.menu === name ? '' : name;
       if (state.menu === 'assign') {
         state.assignees = null;
-        request(path() + '/assignees').then(function (b) { state.assignees = b.data; render(); }).catch(function (err) { toast(err.message, 'error'); });
+        request(path() + '/assignees').then(function (b) { state.assignees = b.data; render(); }).catch(function () { errToast('Couldn’t load the staff list. Please try again.'); });
       }
       render();
     },
@@ -761,7 +767,7 @@
     if (to === ticket.status) return;
     if (allowedStatuses(ticket).indexOf(to) === -1) return toast('That move is not allowed', 'warn');
     send('PATCH', '/' + encodeURIComponent(id), { status: to }).then(function () { return reload(true); })
-      .catch(function (err) { toast(err.message, 'error'); });
+      .catch(function () { errToast('Couldn’t update the grievance status. Please try again.'); });
   }
 
   function init() {

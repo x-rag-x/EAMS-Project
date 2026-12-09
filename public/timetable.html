@@ -10,10 +10,11 @@
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/timetable.tokens.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/timetable.css?v=3.2.0-hub2">
+  <link rel="stylesheet" href="/css/timetable.css?v=3.2.1-rooms">
   <link rel="stylesheet" href="/css/timetable.mobile.css?v=1.0.1">
   <link rel="stylesheet" href="/css/timetableScratchpad.css?v=2.7.0-p7-1">
   <link rel="stylesheet" href="/css/ttViews.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/timetableWorkload.css?v=1.0.1">
   <link rel="stylesheet" href="/css/timetableAutogen.css?v=3.2.0-ag3">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.1.0-sb5">
   <link rel="stylesheet" href="/css/role-colours.css">
@@ -95,10 +96,6 @@
           <button class="sb-item msb-item" data-view="workload" type="button">
             <span class="msb-ico"><re-icon icon="users"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Faculty Workload &amp; Schedule</span></span>
-          </button>
-          <button class="sb-item msb-item" data-view="free" type="button">
-            <span class="msb-ico"><re-icon icon="search"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Free Slots Finder</span></span>
           </button>
           <button class="sb-item msb-item" data-view="rooms" type="button">
             <span class="msb-ico"><re-icon icon="arrow-door-in"></re-icon></span>
@@ -598,18 +595,18 @@
   <script defer src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
   <script defer src="/js/core/tabWorkspace.js?v=3.2.0-hub2"></script>
   <script defer src="/js/core/searchableDropdown.js"></script>
-  <script defer src="/js/pages/teacherTimetable.module.js?v=3.0.0-sb1"></script>
+  <script defer src="/js/pages/teacherTimetable.module.js?v=3.2.1-rooms"></script>
   <script defer src="/js/shared/ttScratchpadMerge.shared.js?v=2.7.0-p7"></script>
   <script defer src="/js/pages/timetableScratchpad.module.js?v=3.2.0-boot1"></script>
   <script defer src="/js/modules/deploy.module.js"></script>
   <script defer src="/js/modules/hub.module.js?v=3.2.0-hub2"></script>
   <script defer src="/js/modules/history.module.js"></script>
   <script defer src="/js/modules/roomPicker.module.js?v=2.0.0"></script>
+  <script defer src="/js/shared/ttTime.shared.js?v=2.6.6-p6-fix2"></script>
   <script defer src="/js/shared/autogen.shared.js?v=2.0.0"></script>
-  <script defer src="/js/pages/timetableAutogen.module.js?v=3.2.0-ag3"></script>
+  <script defer src="/js/pages/timetableAutogen.module.js?v=3.2.0-ag4"></script>
   <script defer src="/js/modules/share.module.js?v=2.6.4-p5"></script>
   <script defer src="/js/shared/ttBlocks.shared.js"></script>
-  <script defer src="/js/shared/ttTime.shared.js?v=2.6.6-p6-fix2"></script>
   <script defer src="/js/shared/ttViews.shared.js?v=3.0.0-sb1"></script>
   <script defer src="/js/shared/ttDrop.shared.js?v=2.6.3-t26"></script>
   <script defer src="/js/shared/ttRules.shared.js?v=2.6.8-p8-fix6"></script>
@@ -623,6 +620,7 @@
   <script defer src="/js/modules/net.module.js"></script>
   <script defer src="/js/modules/offline.module.js"></script>
   <script defer src="/js/core/notifications.page.js?v=3.2.0-notif1"></script>
-  <script defer src="/js/pages/timetable.page.js?v=3.2.0-hub2"></script>
+  <script defer src="/js/pages/timetableWorkload.module.js?v=1.0.1"></script>
+  <script defer src="/js/pages/timetable.page.js?v=3.2.1-rooms2"></script>
 </body>
 </html>

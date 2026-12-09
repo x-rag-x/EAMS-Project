@@ -56,7 +56,13 @@ router.put('/:deptId', authMiddleware, validate(S['PUT /:deptId']), asyncHandler
     const { deptId } = req.params;
     const { designationRules } = req.body;
 
-    const canEdit = isSudo(req) || isSudoAdmin(req.user) ||
+    const isTtc = Boolean(
+      req.user.isTimeTableCoordinator === true ||
+      req.user.role === 'ttc' ||
+      (Array.isArray(req.user.roles) && (req.user.roles.includes('ttCoordinator') || req.user.roles.includes('ttc'))) ||
+      (Array.isArray(req.user.specials) && req.user.specials.some(s => s && s.option === 'isTimeTableCoordinator' && s.value !== false))
+    );
+    const canEdit = isSudo(req) || isSudoAdmin(req.user) || isTtc ||
       (req.user.isHod && String(req.user.deptId || '') === String(deptId));
 
     if (!canEdit) {

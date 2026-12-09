@@ -278,7 +278,7 @@
       return;
     }
     if (status === 503 || status === 400) {
-      toast((fallbackPrefix ? fallbackPrefix + ': ' : '') + (err.message || 'Scratchpad error'), 'error');
+      if (typeof dbToast === 'function') dbToast('Something went wrong while syncing your scratchpad. Please try again.', 'error');
       return;
     }
     console.warn('[TimetableScratchpad]', fallbackPrefix || 'Sync warning:', err.message);
@@ -295,7 +295,7 @@
     syncDebounceTimer = setTimeout(function () {
       if (typeof apiCall !== 'function') return;
       if (state.notes.length > CAPS.notes || state.savedSlots.length > CAPS.savedSlots || state.clipboardHistory.length > CAPS.clipboardHistory) {
-        toast('Scratchpad limit exceeded. Remove extra items before syncing.', 'error');
+        if (typeof dbToast === 'function') dbToast('Scratchpad limit exceeded. Remove extra items before syncing.', 'error');
         return;
       }
       apiCall('PUT', '/timetable/user-scratchpad', {
@@ -357,7 +357,7 @@
           }
         })
         .catch(function (err) {
-          toast('Shared update failed: ' + (err.message || 'Access denied'), 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t save changes to the shared scratchpad. Please try again.', 'error');
           if (err && (err.status === 403 || err.status === 404)) {
             exitSharedView();
           }
@@ -392,8 +392,7 @@
           };
           var merged = runMerge(s, localSnapshot);
           if (!merged.ok) {
-            var first = merged.overLimit[0];
-            toast('Offline merge exceeds ' + first.scope + ' limit (' + first.count + '/' + first.limit + '). Trim items to sync.', 'error');
+            if (typeof dbToast === 'function') dbToast('Your scratchpad has too many items to sync. Remove extra items before syncing.', 'error');
             return;
           }
           applyMergedOwnState(merged.state);
@@ -981,8 +980,8 @@
         var firstTab = s.scopeType === 'note' ? 'notes' : ((s.tabs && s.tabs[0]) || 'notes');
         switchTab(firstTab);
       })
-      .catch(function (err) {
-        toast('Unable to open shared scratchpad: ' + (err.message || 'Access denied'), 'error');
+      .catch(function () {
+        if (typeof dbToast === 'function') dbToast('Couldn’t open the shared scratchpad. Please try again.', 'error');
         fetchSharesList();
       });
   }
@@ -1481,7 +1480,7 @@
       var pasteBtn = card.querySelector('[data-action="paste"]');
       if (pasteBtn) {
         pasteBtn.addEventListener('click', function () {
-          applySlotToActiveCell(slot);
+          applySlotToActiveCell(slot, pasteBtn);
         });
       }
 
@@ -1824,7 +1823,6 @@
           if (state.activeTab === 'stash') renderStashFeed();
           else switchTab('stash');
         }
-        toast('Slot saved to Stash library ⭐', 'success');
       } else {
         toast('Slot is already in your Stash library.', 'info');
         if (state.isOpen) {
@@ -1925,10 +1923,10 @@
   }
 
   /* ── Applying / Pasting Slot to Grid Cell (SCR-5, SCR-6, SCR-7) ─ */
-  function applySlotToActiveCell(slot) {
+  function applySlotToActiveCell(slot, btn) {
     var cell = state.focusedCell;
     if (cell && cell.day && cell.period) {
-      executeCellPaste(slot, cell.day, cell.period, cell.section);
+      executeCellPaste(slot, cell.day, cell.period, cell.section, btn);
       return;
     }
 
@@ -1970,7 +1968,7 @@
     return showConfirm('Replace ' + plainList + ' with ' + (candidate.subject || 'Slot') + '?', 'Replace Slot', null, null, { danger: true, confirmText: 'Replace' });
   }
 
-  async function executeCellPaste(slot, day, period, section) {
+  async function executeCellPaste(slot, day, period, section, btn, opts) {
     var appState = window.state;
     if (!appState) {
       console.warn('[TimetableScratchpad] cannot paste: window.state not ready');
@@ -2051,31 +2049,43 @@
       ? appState.tabData[curTabId].entries.slice()
       : null;
 
-    if (typeof window.recordHistory === 'function') {
-      window.recordHistory('Paste ' + candidate.subject + ' from Scratchpad');
-    }
-    appState.entries = remaining.concat([candidate]);
-    if (curTabId && appState.tabData && appState.tabData[curTabId]) {
-      appState.tabData[curTabId].entries = appState.entries.slice();
-    }
-
-    if (typeof window.markCurrentTabDirty === 'function') window.markCurrentTabDirty();
-    if (typeof window.render === 'function') window.render();
-
-    if (typeof window.persistState === 'function') {
-      var saveRes = await window.persistState();
-      if (saveRes && saveRes.ok === false) {
-        appState.entries = prevEntries;
-        if (curTabId && appState.tabData && appState.tabData[curTabId] && prevTabEntries) {
-          appState.tabData[curTabId].entries = prevTabEntries;
-        }
-        if (typeof window.render === 'function') window.render();
-        return { ok: false };
+    var pasteTask = async function () {
+      if (typeof window.recordHistory === 'function') {
+        window.recordHistory('Paste ' + candidate.subject + ' from Scratchpad');
       }
-    }
+      appState.entries = remaining.concat([candidate]);
+      if (curTabId && appState.tabData && appState.tabData[curTabId]) {
+        appState.tabData[curTabId].entries = appState.entries.slice();
+      }
 
-    toast('Slot ' + candidate.subject + ' pasted into ' + day + ' ' + period + '!', 'success');
-    return { ok: true };
+      if (typeof window.markCurrentTabDirty === 'function') window.markCurrentTabDirty();
+      if (typeof window.render === 'function') window.render();
+
+      if (typeof window.persistState === 'function') {
+        var saveRes = await window.persistState({ silentError: true });
+        if (saveRes && saveRes.ok === false) {
+          throw new Error(saveRes.error || 'Paste save failed');
+        }
+      }
+      return { ok: true };
+    };
+
+    try {
+      if (typeof withBtn === 'function') {
+        return await withBtn(btn || null, { busy: 'Pasting…', done: 'Pasted' }, pasteTask);
+      }
+      return await pasteTask();
+    } catch (_) {
+      appState.entries = prevEntries;
+      if (curTabId && appState.tabData && appState.tabData[curTabId] && prevTabEntries) {
+        appState.tabData[curTabId].entries = prevTabEntries;
+      }
+      if (typeof window.render === 'function') window.render();
+      if (typeof dbToast === 'function') {
+        dbToast((opts && opts.errorMessage) || 'We couldn’t paste the slot just now. Give it another try.', 'error');
+      }
+      return { ok: false };
+    }
   }
 
   /* ── SCR-9 Share Modal ─── */
@@ -2232,14 +2242,19 @@
         payload.noteId = document.getElementById('tt-sp-share-note-select')?.value || '';
       }
 
-      apiCall('POST', '/timetable/user-scratchpad/shares', payload)
-        .then(function (res) {
-          toast((res && res.message) || 'Scratchpad shared (no email sent).', 'success');
-          return fetchSharesList().then(renderOutgoingSharesList);
-        })
-        .catch(function (err) {
-          toast('Share failed: ' + (err.message || 'Error'), 'error');
-        });
+      var shareBtn = document.getElementById('tt-sp-share-submit');
+      var shareTask = function () {
+        return apiCall('POST', '/timetable/user-scratchpad/shares', payload)
+          .then(function () {
+            return fetchSharesList().then(renderOutgoingSharesList);
+          });
+      };
+      var sharePromise = typeof withBtn === 'function'
+        ? withBtn(shareBtn, { busy: 'Sharing…', done: 'Shared' }, shareTask)
+        : shareTask();
+      sharePromise.catch(function () {
+        if (typeof dbToast === 'function') dbToast('The item wasn’t shared. Try again, or reload the page if it keeps happening.', 'error');
+      });
     });
 
     fetchSharesList().then(renderOutgoingSharesList);
@@ -2279,24 +2294,31 @@
       sel.addEventListener('change', function () {
         apiCall('PATCH', '/timetable/user-scratchpad/shares/' + encodeURIComponent(sel.dataset.shareLevel), { level: sel.value })
           .then(function () {
-            toast('Share permission updated.', 'success');
             return fetchSharesList().then(renderOutgoingSharesList);
           })
-          .catch(function (err) { toast(err.message || 'Update failed', 'error'); });
+          .catch(function () {
+            if (typeof dbToast === 'function') dbToast('The item wasn’t shared. Try again, or reload the page if it keeps happening.', 'error');
+          });
       });
     });
 
     listEl.querySelectorAll('[data-share-remove]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        apiCall('DELETE', '/timetable/user-scratchpad/shares/' + encodeURIComponent(btn.dataset.shareRemove))
-          .then(function () {
-            toast('Share removed.', 'info');
-            return fetchSharesList().then(function () {
-              renderOutgoingSharesList();
-              renderActiveTabContent();
+        var removeTask = function () {
+          return apiCall('DELETE', '/timetable/user-scratchpad/shares/' + encodeURIComponent(btn.dataset.shareRemove))
+            .then(function () {
+              return fetchSharesList().then(function () {
+                renderOutgoingSharesList();
+                renderActiveTabContent();
+              });
             });
-          })
-          .catch(function (err) { toast(err.message || 'Remove failed', 'error'); });
+        };
+        var p = typeof withBtn === 'function'
+          ? withBtn(btn, { busy: 'Removing…', done: 'Removed' }, removeTask)
+          : removeTask();
+        p.catch(function () {
+          if (typeof dbToast === 'function') dbToast('Couldn’t remove the share. Please try again.', 'error');
+        });
       });
     });
   }
@@ -2315,7 +2337,9 @@
   }
 
   function toast(msg, type) {
-    if (typeof window.showToast === 'function') {
+    if (type === 'error' && typeof window.dbToast === 'function') {
+      window.dbToast(msg, 'error');
+    } else if (typeof window.showToast === 'function') {
       window.showToast(msg, type === 'error' ? 'red' : (type === 'warn' ? 'amber' : 'green'));
     } else if (typeof window.notify === 'function') {
       window.notify(msg, type);

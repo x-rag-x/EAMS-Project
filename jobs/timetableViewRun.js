@@ -370,7 +370,7 @@ async function checkAndRunViewRuns(now = new Date(), opts = {}) {
               },
               {
                 arrayFilters: [{ 'el.classId': pc.classId, 'el.status': 'scheduled' }],
-                new: true
+                returnDocument: 'after'
               }
             ));
             if (updated) {
@@ -416,7 +416,7 @@ async function checkAndRunViewRuns(now = new Date(), opts = {}) {
           await safeExec(M.TimetableCommit.findOneAndUpdate(
             { _id: commit._id, 'viewRun.status': 'scheduled' },
             { $set: { 'viewRun.status': 'completed', 'viewRun.completedAt': refNow } },
-            { new: true }
+            { returnDocument: 'after' }
           ));
         }
         commit.viewRun.status = 'completed';

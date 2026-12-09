@@ -654,7 +654,7 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
       await M.LiveSessionsAtt.findOneAndUpdate(
         { sessionTrackId, studentId: student._id },
         { $set: recordPayload },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
     } catch (dupErr) {
       const completedDoc = await M.LiveSessionsAtt.findOne({ sessionTrackId, studentId: student._id, status: 'completed' }).lean();

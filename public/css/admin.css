@@ -9582,14 +9582,14 @@ input.stu-pw-inp[type="text"] {
   border: 1px solid #dde6da !important;
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12) !important;
   font-family: 'Poppins', system-ui, sans-serif !important;
-  max-height: 185px !important;
+  max-height: 260px !important;
   overflow: hidden !important;
 }
 
 #m-add-student .tt-dropdown-list,
 #m-add-teacher .tt-dropdown-list,
 #m-stu-edit .tt-dropdown-list {
-  max-height: 120px !important;
+  max-height: 185px !important;
   overflow-y: auto !important;
   overscroll-behavior: contain !important;
   scrollbar-width: thin !important;

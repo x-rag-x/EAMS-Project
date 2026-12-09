@@ -14,6 +14,17 @@ const config = require('../../config');
 const M = require('../../models');
 const ttAccess = require('../ttAccess');
 const optionWorkspacesSvc = require('./optionWorkspaces');
+const { getNextTrackId } = require('../../utils/requestIds');
+
+async function generateRunTrackId() {
+  try {
+    if (ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) {
+      return await getNextTrackId('TR-TTAG');
+    }
+  } catch (_) {}
+  const num = String(Math.floor(1000 + (crypto.randomBytes(2).readUInt16BE(0) % 9000)));
+  return `TR-TTAG-${num}`;
+}
 
 const DEFAULT_WORKER_PATH = path.join(__dirname, 'worker.js');
 const MAX_QUEUED = 10;
@@ -23,6 +34,16 @@ function makeError(status, code, message) {
   err.status = status;
   err.code = code;
   return err;
+}
+
+function resolveMaxRestarts(runDoc, budgetMs) {
+  const explicit = Number(runDoc && runDoc._maxRestarts);
+  if (explicit > 0) return explicit;
+  const ms = Number(budgetMs || 0);
+  if (ms >= 240000) return 200;
+  if (ms >= 120000) return 120;
+  if (ms >= 45000) return 45;
+  return Math.max(4, Math.min(20, Math.round(ms / 500)));
 }
 
 function createRunner(options = {}) {
@@ -189,6 +210,7 @@ function createRunner(options = {}) {
     const budgetMs = Number(runDoc.timeBudgetMs) > 0
       ? Math.min(Number(runDoc.timeBudgetMs), maxRunMs)
       : maxRunMs;
+    const resolvedMaxRestarts = resolveMaxRestarts(runDoc, budgetMs);
 
     const worker = new Worker(workerScriptPath, {
       workerData: {
@@ -199,7 +221,7 @@ function createRunner(options = {}) {
         staffingMode: runDoc.staffingMode || 'keep',
         conditions: runDoc.conditions || [],
         seed: runDoc.seed || runDoc.trackId || runIdStr,
-        maxRestarts: runDoc._maxRestarts || 12,
+        maxRestarts: resolvedMaxRestarts,
         timeBudgetMs: budgetMs,
         minDiversityPct,
         stopSab
@@ -271,6 +293,9 @@ function createRunner(options = {}) {
             bestScore: Number(msg.prefScore || 0),
             'telemetry.phase': msg.phase || 'placing',
             'telemetry.iteration': Number(msg.iteration || 0),
+            'telemetry.maxAttempts': Number(msg.maxAttempts || resolvedMaxRestarts),
+            'telemetry.bestIteration': Number(msg.bestIteration || msg.iteration || 0),
+            'telemetry.bestUnplacedPeriods': Number(msg.bestUnplacedPeriods ?? 0),
             'telemetry.totalPlaced': Number(msg.totalPlaced || 0),
             'telemetry.hardViolations': Number(msg.hardViolations || 0),
             'telemetry.prefScore': Number(msg.prefScore || 0),
@@ -312,11 +337,15 @@ function createRunner(options = {}) {
 
         const donePlaced = Number(res.totalPlaced ?? 0);
         const doneTarget = Number(res.totalTarget ?? donePlaced);
+        const bestUnplacedCount = Number(res.bestUnplacedPeriods ?? 0);
         await finalizeRun(runIdStr, entry, finalStatus, {
           attempts: Number(res.attempts || 0),
           bestScore: Number(res.bestScore ?? 0),
           classResults,
           'telemetry.iteration': Number(res.attempts || 0),
+          'telemetry.maxAttempts': Number(res.maxAttempts || resolvedMaxRestarts),
+          'telemetry.bestIteration': Number(res.bestIteration || res.attempts || 0),
+          'telemetry.bestUnplacedPeriods': bestUnplacedCount,
           'telemetry.totalPlaced': donePlaced,
           'telemetry.totalTarget': doneTarget,
           'telemetry.hardViolations': Number(res.hardViolationCount || 0),
@@ -430,7 +459,7 @@ function createRunner(options = {}) {
     const timeBudgetMs = Math.min(requestedMs, maxRunMs);
 
     const payload = {
-      trackId: runInput.trackId || `AGR-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      trackId: runInput.trackId || (await generateRunTrackId()),
       workspaceId: runInput.workspaceId,
       deptId: runInput.deptId || (mongoose.Types.ObjectId.isValid(String(snapshot?.deptId)) ? snapshot.deptId : undefined),
       batch: runInput.batch || snapshot?.batch || '',
@@ -461,6 +490,7 @@ function createRunner(options = {}) {
       telemetry: {
         phase: 'queued',
         iteration: 0,
+        maxAttempts: resolveMaxRestarts({ _maxRestarts: runInput.maxRestarts }, timeBudgetMs),
         totalPlaced: 0,
         totalTarget: 0,
         hardViolations: 0,
@@ -643,5 +673,6 @@ const defaultRunner = createRunner();
 
 module.exports = {
   createRunner,
+  resolveMaxRestarts,
   ...defaultRunner
 };

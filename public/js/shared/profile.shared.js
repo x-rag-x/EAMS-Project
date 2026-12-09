@@ -235,7 +235,11 @@
       remove.className = 'btn-out prof-remove';
       remove.textContent = 'Remove';
       remove.addEventListener('click', function () {
-        saveSlots(state.slots.filter(function (_, i) { return i !== index; }), 'Slot removed');
+        withBtn(remove, { busy: 'Removing…', done: 'Removed' }, function () {
+          return saveSlots(state.slots.filter(function (_, i) { return i !== index; }));
+        }).catch(function () {
+          if (typeof window.dbToast === 'function') window.dbToast('Couldn’t remove that slot right now. Please try again.', 'error');
+        });
       });
       side.appendChild(status);
       side.appendChild(remove);
@@ -246,13 +250,12 @@
   }
 
   /** The list on screen only changes once the server has accepted it. */
-  function saveSlots(next, message) {
+  function saveSlots(next) {
     return request('PUT', '/api/profile/unavailable-slots', { slots: next }).then(function () {
       state.slots = next;
       renderSlots();
-      toast(message, 'success');
       return true;
-    }).catch(function (err) { toast('Error: ' + err.message, 'error'); return false; });
+    });
   }
 
   // ── actions ────────────────────────────────────────────────────────────────

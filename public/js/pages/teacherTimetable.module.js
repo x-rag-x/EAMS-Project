@@ -644,9 +644,28 @@
             }
           }
 
-          card.title = (raw.subjectName || raw.subject || '') + '\n' + (raw.className || '') + (room ? ' • ' + room : '') +
-                       '\n' + range(r.s, r.e, tf) + ' · ' + r.setCode + (r.clash ? '\n⚠ overlaps another slot' : '') +
-                       (r.snapped ? '\n⚠ times do not line up with the timing set grid' : '');
+      var md = (typeof window !== 'undefined' && window._masterData) ? window._masterData : null;
+      var slotPayload = Object.assign({}, raw, {
+        subjectName: raw.subjectName || resolveSubjectName(raw),
+        className: raw.className || raw.class || raw.section || '',
+        room: room || raw.hallNo || raw.room || '',
+        day: raw.day || row.day || '',
+        period: r.periodNum || raw.period,
+        span: r.span || raw.span || 1,
+        clockRange: range(r.s, r.e, tf),
+        timingSetCode: r.setCode || raw.timingSetCode || '',
+        isSub: r.isSub,
+        isLab: r.isLab,
+        isDouble: r.isDouble,
+        isCombined: r.isCombined,
+        clash: r.clash,
+        snapped: r.snapped,
+        masters: opts.masters || md
+      });
+      var hoverId = registerHoverSlot(slotPayload);
+      if (hoverId) card.setAttribute('data-slot-hover', hoverId);
+
+          card.setAttribute('aria-label', (raw.subjectName || raw.subject || 'Subject') + ' · ' + (raw.className || raw.section || '') + ' · ' + range(r.s, r.e, tf));
           card.addEventListener('click', function (ev) { if (opts.onSlotClick) opts.onSlotClick(raw, ev); });
           grid.appendChild(place(card, r.c0 + 2, r.c1 + 2, r0 + r.lane, r0 + r.lane + 1));
         });
@@ -668,34 +687,17 @@
     return api;
   }
 
-  /* ── renderHtml (Synchronous HTML String Generator) ─── */
-  function renderHtml(opts) {
+  function buildTtxChromeHtml(axis, visible, opts, cornerLabel, rowTracks) {
     opts = opts || {};
-    var rawSets = (opts.timingSets && opts.timingSets.length)
-      ? opts.timingSets
-      : (typeof TIMING_SETS !== 'undefined' && Array.isArray(TIMING_SETS) && TIMING_SETS.length
-          ? TIMING_SETS
-          : ((typeof DB !== 'undefined' && DB.get && DB.get('timing-sets')) || CANONICAL_TIMING_SETS));
-
-    var slots = opts.slots || [];
-    var days = opts.days || DEFAULT_DAYS;
     var tf = opts.timeFormat || '12h';
     var theme = opts.theme || 'light';
-    var todayKey = dayKey(opts.today || ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][(typeof todayIST === 'function' ? new Date(todayIST() + 'T00:00:00') : new Date()).getDay()]);
-    var model = computeModel(rawSets, slots, days);
-
-    if (model.empty) {
-      return '<div class="ttx ttx-theme-' + escHtml(theme) + '"><div class="ttx-empty">No timing sets are configured yet, so the timetable matrix cannot be drawn.</div></div>';
-    }
-
-    var axis = model.axis;
     var L = axis.lanes.length;
     var laneColor = function (i) { return LANE_COLORS[i % LANE_COLORS.length]; };
     var forkHdr = axis.hasFork;
     var headerRows = forkHdr ? 1 + L : 1;
 
-    /* Column tracks */
-    var tracks = ['115px'], minW = 115;
+    var colWidthFirst = opts.firstColWidth || '115px';
+    var tracks = [colWidthFirst], minW = parseInt(colWidthFirst, 10) || 115;
     axis.segs.forEach(function (sg) {
       var m = sg.e - sg.s;
       if (sg.empty) { tracks.push('8px'); minW += 8; }
@@ -703,37 +705,29 @@
       else { var mn = Math.round(m * PX_PER_MIN); tracks.push('minmax(' + mn + 'px,' + (m / 15) + 'fr)'); minW += mn; }
     });
 
-    /* Row tracks */
-    var rowT = forkHdr ? ['30px'].concat(axis.lanes.map(function () { return '34px'; })) : ['52px'];
-    model.rows.forEach(function (r) { for (var k = 0; k < r.laneCount; k++) rowT.push('minmax(76px,auto)'); });
-
+    var rowT = (forkHdr ? ['30px'].concat(axis.lanes.map(function () { return '34px'; })) : ['52px']).concat(rowTracks || []);
     var html = '<div class="ttx ttx-theme-' + escHtml(theme) + '">';
 
-    /* Legend */
     if (opts.showLegend !== false) {
       html += '<div class="ttx-legend">';
       html += '<span><i class="ttx-sw theory"></i> Theory</span>';
       html += '<span><i class="ttx-sw lab"></i> Lab / multi-period</span>';
       html += '<span><i class="ttx-sw comb"></i> Combined</span>';
       html += '<span><i class="ttx-sw sub"></i> Substitute</span>';
-      if (model.visible.length > 1) {
-        model.visible.forEach(function (st, i) {
+      if (visible.length > 1) {
+        visible.forEach(function (st, i) {
           html += '<span><i class="ttx-dot" style="--lane:' + laneColor(i) + '"></i> ' + escHtml(st.short + (st.years ? ' (Yr ' + st.years + ')' : '')) + '</span>';
         });
       }
       html += '</div>';
     }
 
-    /* Grid Wrap */
     html += '<div class="ttx-wrap">';
     html += '<div class="ttx-grid" style="grid-template-columns:' + tracks.join(' ') + ';grid-template-rows:' + rowT.join(' ') + ';min-width:' + minW + 'px;">';
-
-    /* Header Corner */
     html += '<div class="ttx-h ttx-h--corner" style="grid-column:1/2;grid-row:1/' + (headerRows + 1) + ';">';
-    html += '<div class="day-time-head"><span>Day / Period</span></div>';
+    html += '<div class="day-time-head"><span>' + escHtml(cornerLabel || 'Day / Period') + '</span></div>';
     html += '</div>';
 
-    /* Header Columns */
     axis.groups.forEach(function (g) {
       var c0 = g.segs[0].i + 2, c1 = g.segs[g.segs.length - 1].i + 3;
       if (g.type === 'gap') {
@@ -755,7 +749,6 @@
         return;
       }
 
-      /* Fork Zone (Differs by set) */
       var zs = g.segs[0].s, ze = g.segs[g.segs.length - 1].e;
       html += '<div class="ttx-h ttx-h--zone" style="grid-column:' + c0 + '/' + c1 + ';grid-row:1/2;">';
       html += '<span>Differs by set</span><small>' + escHtml(range(zs, ze, tf)) + '</small>';
@@ -793,8 +786,50 @@
       });
     });
 
-    /* Body Rows */
-    var r0 = headerRows + 1;
+    return { html: html, headerRows: headerRows };
+  }
+
+  function resolveSubjectName(raw) {
+    var subName = raw.subjectName || raw.subject || 'Subject';
+    if (/^[0-9a-fA-F]{24}$/.test(subName)) {
+      var allSubs = (window._masterData && window._masterData.subjects) || window.allSubjects || [];
+      var matchSub = allSubs.find(function (s) { return String(s._id) === subName; });
+      if (matchSub) {
+        subName = [matchSub.code || matchSub.courseCode, matchSub.shortForm || matchSub.name].filter(Boolean).join(' ') || matchSub.name || 'Subject';
+      } else {
+        subName = 'Subject';
+      }
+    }
+    return subName;
+  }
+
+  /* ── renderHtml (Synchronous HTML String Generator) ─── */
+  function renderHtml(opts) {
+    opts = opts || {};
+    var rawSets = (opts.timingSets && opts.timingSets.length)
+      ? opts.timingSets
+      : (typeof TIMING_SETS !== 'undefined' && Array.isArray(TIMING_SETS) && TIMING_SETS.length
+          ? TIMING_SETS
+          : ((typeof DB !== 'undefined' && DB.get && DB.get('timing-sets')) || CANONICAL_TIMING_SETS));
+
+    var slots = opts.slots || [];
+    var days = opts.days || DEFAULT_DAYS;
+    var tf = opts.timeFormat || '12h';
+    var theme = opts.theme || 'light';
+    var todayKey = dayKey(opts.today || ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][(typeof todayIST === 'function' ? new Date(todayIST() + 'T00:00:00') : new Date()).getDay()]);
+    var model = computeModel(rawSets, slots, days);
+
+    if (model.empty) {
+      return '<div class="ttx ttx-theme-' + escHtml(theme) + '"><div class="ttx-empty">No timing sets are configured yet, so the timetable matrix cannot be drawn.</div></div>';
+    }
+
+    var axis = model.axis;
+    var laneColor = function (i) { return LANE_COLORS[i % LANE_COLORS.length]; };
+    var bodyRowTracks = [];
+    model.rows.forEach(function (r) { for (var k = 0; k < r.laneCount; k++) bodyRowTracks.push('minmax(76px,auto)'); });
+    var chrome = buildTtxChromeHtml(axis, model.visible, opts, 'Day / Period', bodyRowTracks);
+    var html = chrome.html;
+    var r0 = chrome.headerRows + 1;
     model.rows.forEach(function (row) {
       var rEnd = r0 + row.laneCount;
       var isToday = dayKey(row.day[0]) === todayKey;
@@ -818,17 +853,16 @@
       row.slots.forEach(function (r) {
         var raw = r.raw;
         var room = raw.hallNo || raw.room || '';
-        var subName = raw.subjectName || raw.subject || 'Subject';
-        if (/^[0-9a-fA-F]{24}$/.test(subName)) {
-          var allSubs = (window._masterData && window._masterData.subjects) || window.allSubjects || [];
-          var matchSub = allSubs.find(function (s) { return String(s._id) === subName; });
-          if (matchSub) {
-            subName = [matchSub.code || matchSub.courseCode, matchSub.shortForm || matchSub.name].filter(Boolean).join(' ') || matchSub.name || 'Subject';
-          } else {
-            subName = 'Subject';
-          }
-        }
+        var subName = resolveSubjectName(raw);
         var clsName = raw.className || raw.class || raw.section || '';
+        if ((!clsName || clsName === 'General') && raw.classId && Array.isArray(opts.classes)) {
+          var cid = typeof raw.classId === 'object' ? (raw.classId._id || raw.classId.id || '') : raw.classId;
+          var matchedCls = opts.classes.find(function (c) { return String(c._id || c.id) === String(cid); });
+          if (matchedCls && matchedCls.name) clsName = matchedCls.name;
+        }
+        if (!clsName && raw.classId && typeof raw.classId === 'object' && raw.classId.name) {
+          clsName = raw.classId.name;
+        }
         var isLab = r.variant === 'lab' || (subName || '').toLowerCase().includes('lab') || (raw.type === 'Lab');
         var cardCls = 'ttx-card-wrap faculty-slot-card ' + r.variant + (isLab ? ' lab' : '') + (r.clash ? ' clash' : '');
 
@@ -839,9 +873,29 @@
         var chipText = [setLabel, pLabel].filter(Boolean).join(' · ');
         var blendLabel = (opts && opts.blendEnabled === false) ? '' : (raw.blendTeachersLabel || (Array.isArray(raw.blendTeachers) && raw.blendTeachers.length > 1 ? raw.blendTeachers.join(' & ') : ''));
 
-        var titleAttr = escHtml(subName + '\n' + clsName + (room ? ' • Room ' + room : '') + '\n' + range(r.s, r.e, tf) + ' · ' + (chipText || r.setCode || '') + (blendLabel ? '\nBlend: ' + blendLabel : ''));
+        var hoverId = registerHoverSlot(Object.assign({}, raw, {
+          subjectName: subName,
+          className: clsName || raw.section || '',
+          room: room || '',
+          day: raw.day || row.day || '',
+          period: r.periodNum || raw.period,
+          span: r.span || raw.span || 1,
+          clockRange: range(r.s, r.e, tf),
+          timingSetCode: r.setCode || raw.timingSetCode || '',
+          isSub: r.isSub,
+          isLab: r.isLab,
+          isDouble: r.isDouble,
+          isCombined: r.isCombined,
+          clash: r.clash,
+          snapped: r.snapped,
+          blendTeachersLabel: blendLabel,
+          source: opts.source || raw.source || '',
+          status: raw.status || '',
+          masters: opts.masters || (typeof window !== 'undefined' ? window._masterData : null)
+        }));
+        var hoverAttr = hoverId ? ' data-slot-hover="' + escHtml(hoverId) + '"' : '';
 
-        html += '<div class="' + cardCls + '" style="grid-column:' + (r.c0 + 2) + '/' + (r.c1 + 2) + ';grid-row:' + (r0 + r.lane) + '/' + (r0 + r.lane + 1) + ';" title="' + titleAttr + '">';
+        html += '<div class="' + cardCls + '" data-ttx-subject="' + escHtml(subName) + '" data-ttx-section="' + escHtml(clsName || raw.section || '') + '" data-ttx-room="' + escHtml(room) + '"' + hoverAttr + ' style="grid-column:' + (r.c0 + 2) + '/' + (r.c1 + 2) + ';grid-row:' + (r0 + r.lane) + '/' + (r0 + r.lane + 1) + ';">';
         html += '<div class="faculty-slot-top">';
         html += '<b class="faculty-slot-sub" title="' + escHtml(subName) + '">' + escHtml(subName) + '</b>';
         if (chipText) {
@@ -851,7 +905,7 @@
 
         html += '<div class="faculty-slot-meta">';
         if (clsName || raw.section) {
-          html += '<span style="font-size:11px;font-weight:600;color:var(--td,#1e293b);display:inline-flex;align-items:center;gap:3px;"><re-icon icon="chalkboard"></re-icon> ' + escHtml(clsName || raw.section) + '</span>';
+          html += '<span class="faculty-slot-cls" style="font-size:11px;font-weight:700;color:var(--gD,#1b5e20);background:var(--gLt,#e8f5e9);padding:1px 6px;border-radius:4px;display:inline-flex;align-items:center;gap:3px;"><re-icon icon="chalkboard"></re-icon> ' + escHtml(clsName || raw.section) + '</span>';
         }
         if (room) {
           html += '<span style="font-size:11px;color:var(--tmu);"><re-icon icon="pin"></re-icon> ' + escHtml(room) + '</span>';
@@ -860,9 +914,9 @@
           html += '<span class="pill warn" style="font-size:9.5px;padding:1px 4px;">Sub</span>';
         }
         if (r.isLab) {
-          html += '<span class="pill warn" style="font-size:9.5px;padding:1px 4px;">Lab · ' + r.span + 'p</span>';
+          html += '<span class="pill warn ttx-span-pill" style="font-size:9.5px;padding:1px 4px;">Lab · ' + r.span + 'p</span>';
         } else if (r.isDouble) {
-          html += '<span class="pill" style="font-size:9.5px;padding:1px 4px;background:#fef3c7;color:#92400e;">Double · 2p</span>';
+          html += '<span class="pill ttx-span-pill" style="font-size:9.5px;padding:1px 4px;background:#fef3c7;color:#92400e;">Double · 2p</span>';
         }
         if (r.isCombined) {
           var combText = (Array.isArray(raw.combinedWith) && raw.combinedWith.length) ? ('Comb: ' + raw.combinedWith.join('+')) : 'Combined';
@@ -891,15 +945,662 @@
     return html;
   }
 
+  /* ── renderRoomMatrixHtml (Hall Occupancy & Single-Room Weekly Matrix in Img2 ttx format) ─── */
+  function renderRoomMatrixHtml(opts) {
+    opts = opts || {};
+    var rawSets = (opts.timingSets && opts.timingSets.length)
+      ? opts.timingSets
+      : (typeof TIMING_SETS !== 'undefined' && Array.isArray(TIMING_SETS) && TIMING_SETS.length
+          ? TIMING_SETS
+          : ((typeof DB !== 'undefined' && DB.get && DB.get('timing-sets')) || CANONICAL_TIMING_SETS));
+    var tf = opts.timeFormat || '12h';
+    var theme = opts.theme || 'light';
+    var cleanSets = sanitizeSets(rawSets);
+    var sets = (cleanSets || []).map(normaliseSet).filter(function (s) { return s.items.length; });
+    sets.sort(function (a, b) {
+      var x = parseInt((String(a.code).match(/\d+/) || [0])[0], 10), y = parseInt((String(b.code).match(/\d+/) || [0])[0], 10);
+      return x - y;
+    });
+    if (!sets.length) {
+      return '<div class="ttx ttx-theme-' + escHtml(theme) + '"><div class="ttx-empty">No timing sets are configured yet, so the room matrix cannot be drawn.</div></div>';
+    }
+
+    var byCode = {}; sets.forEach(function (s) { byCode[s.code] = s; });
+    var defCode = (sets.filter(function (s) { return s.isDefault; })[0] || sets[0]).code;
+    var axis = buildAxis(sets);
+    var nonContinuationSlots = (opts.slots || []).filter(function (s) {
+      return s && !s.isSpanContinuation && !(Number(s.spanIndex) > 0);
+    });
+
+    var resolved = [];
+    nonContinuationSlots.forEach(function (raw) {
+      var r = resolveSlot(raw, byCode, defCode);
+      if (!r) return;
+      var a = colAtStart(axis, r.s), z = colAtEnd(axis, r.e);
+      r.c0 = a.c; r.c1 = Math.max(z.c, a.c + 1); r.snapped = !(a.exact && z.exact);
+      resolved.push(r);
+    });
+
+    var isWeeklyRoom = Boolean(opts.days);
+    var rowItems = isWeeklyRoom
+      ? (opts.days || DEFAULT_DAYS).map(function (d) {
+          var dFull = Array.isArray(d) ? d[0] : d;
+          var list = resolved.filter(function (r) { return r.day === dayKey(dFull); });
+          return { key: dFull, label: dFull, meta: 'Weekly Matrix', roomName: opts.roomName || '', status: 'Available', slots: list };
+        })
+      : (opts.rooms || []).map(function (rm) {
+          var rKey = String(rm.hallNo || rm.name || '').trim();
+          var targetDay = dayKey(opts.day || 'Monday');
+          var list = resolved.filter(function (r) {
+            return r.day === targetDay && String(r.raw.hallNo || r.raw.room || '').trim().toLowerCase() === rKey.toLowerCase();
+          });
+          var isUnavailable = rm.status && String(rm.status).toLowerCase() !== 'available' && String(rm.status).toLowerCase() !== 'active';
+          var meta = (rm.type || 'Hall') + ' · ' + (rm.capacity != null ? rm.capacity : '—') + ' seats' + (isUnavailable ? (' · ' + rm.status) : '');
+          return { key: rKey, label: rKey, meta: meta, roomName: rKey, status: rm.status || 'Available', isUnavailable: isUnavailable, slots: list };
+        });
+
+    rowItems.forEach(function (row) {
+      row.slots.sort(function (a, b) { return a.s - b.s || a.e - b.e; });
+      row.slots.forEach(function (a, i) {
+        for (var j = i + 1; j < row.slots.length; j++) {
+          if (row.slots[j].s < a.e && a.s < row.slots[j].e) { a.clash = true; row.slots[j].clash = true; }
+        }
+      });
+      var laneEnds = [];
+      row.slots.forEach(function (r) {
+        var l = 0; while (l < laneEnds.length && laneEnds[l] > r.c0) l++;
+        laneEnds[l] = r.c1; r.lane = l;
+      });
+      row.laneCount = Math.max(1, laneEnds.length);
+    });
+
+    var laneColor = function (i) { return LANE_COLORS[i % LANE_COLORS.length]; };
+    var bodyRowTracks = [];
+    rowItems.forEach(function (r) { for (var k = 0; k < r.laneCount; k++) bodyRowTracks.push('minmax(76px,auto)'); });
+    var chrome = buildTtxChromeHtml(axis, sets, { ...opts, firstColWidth: isWeeklyRoom ? '115px' : '140px' }, isWeeklyRoom ? 'Day / Period' : 'Hall / Period', bodyRowTracks);
+    var html = chrome.html;
+    var r0 = chrome.headerRows + 1;
+    var selSlot = opts.selectedSlot || null;
+    var roMode = Boolean(opts.roMode);
+
+    rowItems.forEach(function (row) {
+      var rEnd = r0 + row.laneCount;
+      var dayForFree = isWeeklyRoom ? row.key : (opts.day || 'Monday');
+
+      html += '<div class="ttx-day" style="grid-column:1/2;grid-row:' + r0 + '/' + rEnd + ';">';
+      html += '<div class="day-label">' + escHtml(row.label) + '</div>';
+      html += '<div class="day-date">' + escHtml(row.meta) + '</div>';
+      html += '</div>';
+
+      /* Track which columns are occupied on lane 0 so unbooked non-break columns show clickable Free slots */
+      var occupiedCols = {};
+      row.slots.forEach(function (r) {
+        if (r.lane === 0) {
+          for (var c = r.c0; c < r.c1; c++) occupiedCols[c] = true;
+        }
+      });
+
+      axis.segs.forEach(function (sg) {
+        var cls = 'ttx-bg';
+        if (sg.empty) cls += ' is-gap';
+        else if (sg.allBreak) cls += ' is-break';
+        else if (sg.someBreak) cls += ' is-partial';
+        html += '<div class="' + cls + '" style="grid-column:' + (sg.i + 2) + '/' + (sg.i + 3) + ';grid-row:' + r0 + '/' + rEnd + ';"></div>';
+
+        if (!sg.empty && !sg.allBreak && !occupiedCols[sg.i] && !roMode && !row.isUnavailable && row.roomName) {
+          var s1It = sg.covers[0], s2It = sg.covers[1];
+          var pS1 = (s1It && s1It.kind === 'period') ? ('P' + s1It.num) : '';
+          var pS2 = (s2It && s2It.kind === 'period') ? ('P' + s2It.num) : '';
+          var matchesTarget = Boolean(
+            selSlot && selSlot.entry && selSlot.interval &&
+            dayKey(selSlot.entry.day) === dayKey(dayForFree) &&
+            selSlot.interval.startMin < sg.e && selSlot.interval.endMin > sg.s
+          );
+          html += '<button type="button" class="ttx-free-btn tt-hall-free-btn' + (matchesTarget ? ' is-target' : '') + '" data-hall="' + escHtml(row.roomName) + '" data-day="' + escHtml(dayForFree) + '" data-start-min="' + sg.s + '" data-end-min="' + sg.e + '" data-period-s1="' + escHtml(pS1) + '" data-period-s2="' + escHtml(pS2) + '" style="grid-column:' + (sg.i + 2) + '/' + (sg.i + 3) + ';grid-row:' + r0 + '/' + (r0 + 1) + ';" title="' + escHtml(selSlot ? ('Assign ' + row.roomName + ' to ' + (selSlot.entry?.subject || 'selected slot')) : ('Schedule in ' + row.roomName + ' (' + range(sg.s, sg.e, tf) + ')')) + '">';
+          html += matchesTarget ? '+ Take' : '+';
+          html += '</button>';
+        }
+      });
+
+      row.slots.forEach(function (r) {
+        var raw = r.raw;
+        var subName = resolveSubjectName(raw);
+        var clsName = raw.className || raw.class || raw.section || '';
+        var teacher = raw.teacher || '';
+        var isLab = r.variant === 'lab' || (subName || '').toLowerCase().includes('lab') || (raw.type === 'Lab');
+        var cardCls = 'ttx-card-wrap faculty-slot-card ' + r.variant + (isLab ? ' lab' : '') + (r.clash ? ' clash' : '') + (!isWeeklyRoom && row.roomName ? ' is-clickable-room' : '');
+        var li = sets.map(function (s) { return s.code; }).indexOf(r.setCode);
+        var setChipColor = laneColor(Math.max(0, li));
+        var setLabel = (r.setCode || '').replace(/^SET[_\s-]*/i, 'S');
+        var pLabel = r.periodNum ? ('P' + r.periodNum + (r.span > 1 ? '–P' + (r.periodNum + r.span - 1) : '')) : '';
+        var chipText = [setLabel, pLabel].filter(Boolean).join(' · ');
+        var hoverId = registerHoverSlot(Object.assign({}, raw, {
+          subjectName: subName,
+          className: clsName || '',
+          teacher: teacher,
+          room: row.roomName || raw.room || raw.hallNo || '',
+          day: raw.day || row.day || '',
+          period: r.periodNum || raw.period,
+          span: r.span || raw.span || 1,
+          clockRange: range(r.s, r.e, tf),
+          timingSetCode: r.setCode || raw.timingSetCode || '',
+          isSub: r.isSub,
+          isLab: r.isLab,
+          isDouble: r.isDouble,
+          isCombined: r.isCombined,
+          clash: r.clash,
+          snapped: r.snapped,
+          actionHint: (!isWeeklyRoom && row.roomName) ? 'Click to filter this room' : '',
+          masters: opts.masters || (typeof window !== 'undefined' ? window._masterData : null)
+        }));
+        var hoverAttr = hoverId ? ' data-slot-hover="' + escHtml(hoverId) + '"' : '';
+        var clickAttr = (!isWeeklyRoom && row.roomName) ? ' onclick="event.stopPropagation(); selectRoom(\'' + escHtml(row.roomName) + '\');"' : '';
+
+        html += '<div class="' + cardCls + '"' + hoverAttr + ' style="grid-column:' + (r.c0 + 2) + '/' + (r.c1 + 2) + ';grid-row:' + (r0 + r.lane) + '/' + (r0 + r.lane + 1) + ';"' + clickAttr + '>';
+        html += '<div class="faculty-slot-top">';
+        html += '<b class="faculty-slot-sub" title="' + escHtml(subName) + '">' + escHtml(subName) + '</b>';
+        if (chipText) {
+          html += '<span class="ttx-chip" style="--lane:' + setChipColor + '">' + escHtml(chipText) + '</span>';
+        }
+        html += '</div>';
+
+        html += '<div class="faculty-slot-meta">';
+        if (clsName) {
+          html += '<span style="font-size:11px;font-weight:600;color:var(--td,#1e293b);display:inline-flex;align-items:center;gap:3px;"><re-icon icon="chalkboard"></re-icon> ' + escHtml(clsName) + '</span>';
+        }
+        if (teacher) {
+          html += '<span style="font-size:11px;color:var(--tmu);">' + escHtml(teacher) + '</span>';
+        }
+        if (r.isSub) {
+          html += '<span class="pill warn" style="font-size:9.5px;padding:1px 4px;">Sub</span>';
+        }
+        if (r.isLab) {
+          html += '<span class="pill warn ttx-span-pill" style="font-size:9.5px;padding:1px 4px;">Lab · ' + r.span + 'p</span>';
+        } else if (r.isDouble) {
+          html += '<span class="pill ttx-span-pill" style="font-size:9.5px;padding:1px 4px;background:#fef3c7;color:#92400e;">Double · 2p</span>';
+        }
+        if (r.isCombined) {
+          var combText = (Array.isArray(raw.combinedWith) && raw.combinedWith.length) ? ('Comb: ' + raw.combinedWith.join('+')) : 'Combined';
+          html += '<span class="pill" style="font-size:9.5px;padding:1px 4px;background:#ede9fe;color:#5b21b6;">' + escHtml(combText) + '</span>';
+        }
+        if (r.clash) {
+          html += '<span class="pill red" style="font-size:9.5px;padding:1px 4px;">⚠ Clash</span>';
+        }
+        html += '</div>';
+        html += '<div class="faculty-slot-time">' + escHtml(range(r.s, r.e, tf)) + '</div>';
+        html += '</div>';
+      });
+
+      r0 = rEnd;
+    });
+
+    html += '</div>';
+    html += '</div>';
+    html += '</div>';
+    return html;
+  }
+
+  /* ── Shared Floating Slot Hover Inspector (TTSlotHover) ─────────────── */
+  var _hoverStore = new Map();
+  var _hoverSeq = 0;
+  var _hoverMax = 2000;
+  var _hoverCardEl = null;
+  var _hoverActiveTarget = null;
+  var _hoverOpenTimer = null;
+  var _hoverCloseTimer = null;
+  var _hoverEventsBound = false;
+
+  function resolveGlobalMasters() {
+    if (typeof window !== 'undefined' && window._masterData) return window._masterData;
+    return null;
+  }
+
+  function enrichHoverData(raw, explicitMasters) {
+    var d = Object.assign({}, raw || {});
+    var md = explicitMasters || d.masters || resolveGlobalMasters() || {};
+    var subs = Array.isArray(md.subjects) ? md.subjects : [];
+    var teachers = Array.isArray(md.teachers) ? md.teachers : [];
+    var rooms = Array.isArray(md.rooms) ? md.rooms : [];
+    var classes = Array.isArray(md.classes) ? md.classes : [];
+
+    var subjId = d.subjectId ? String(typeof d.subjectId === 'object' ? (d.subjectId._id || d.subjectId.id || '') : d.subjectId) : '';
+    var subjNeedle = String(d.subjectName || d.subject || d.courseCode || d.subjectCode || '').trim().toLowerCase();
+    var sDoc = subs.find(function (s) {
+      if (!s) return false;
+      if (subjId && String(s._id || s.id) === subjId) return true;
+      var c = String(s.code || s.courseCode || '').trim().toLowerCase();
+      var sn = String(s.shortForm || s.shortName || '').trim().toLowerCase();
+      var n = String(s.name || '').trim().toLowerCase();
+      var combo = (c && sn) ? (c + ' ' + sn) : '';
+      return Boolean(subjNeedle && (c === subjNeedle || sn === subjNeedle || n === subjNeedle || (combo && combo === subjNeedle)));
+    }) || null;
+
+    if (sDoc) {
+      if (!d.courseCode && (sDoc.code || sDoc.courseCode)) d.courseCode = sDoc.code || sDoc.courseCode;
+      if (!d.subjectFull && sDoc.name) d.subjectFull = sDoc.name;
+      if (!d.shortName && (sDoc.shortForm || sDoc.shortName)) d.shortName = sDoc.shortForm || sDoc.shortName;
+      if (!d.subjectType && sDoc.type) d.subjectType = sDoc.type;
+      if (d.credits == null && sDoc.credits != null) d.credits = sDoc.credits;
+      if (d.isBlend == null && sDoc.isBlend != null) d.isBlend = Boolean(sDoc.isBlend);
+    }
+
+    var tid = d.teacherId ? String(typeof d.teacherId === 'object' ? (d.teacherId._id || d.teacherId.id || '') : d.teacherId) : '';
+    var tNameNeedle = String(d.teacherName || d.teacher || '').trim().toLowerCase();
+    var tDoc = teachers.find(function (t) {
+      if (!t) return false;
+      if (tid && String(t._id || t.id) === tid) return true;
+      var fn = String(t.fullName || t.name || '').trim().toLowerCase();
+      return Boolean(tNameNeedle && (fn === tNameNeedle || String(t.username || '').trim().toLowerCase() === tNameNeedle));
+    }) || null;
+
+    if (tDoc) {
+      if (!d.teacherName && !d.teacher && (tDoc.fullName || tDoc.name)) d.teacherName = tDoc.fullName || tDoc.name;
+      if (!d.teacherDesignation && tDoc.designation) d.teacherDesignation = tDoc.designation;
+      if (!d.teacherTrackId && tDoc.trackId) d.teacherTrackId = tDoc.trackId;
+      if (!d.teacherDept && (tDoc.deptCode || (tDoc.deptId && tDoc.deptId.code))) {
+        d.teacherDept = tDoc.deptCode || tDoc.deptId.code;
+      }
+    }
+
+    var rid = (d.roomId || d.hallId) ? String(typeof (d.roomId || d.hallId) === 'object' ? ((d.roomId || d.hallId)._id || '') : (d.roomId || d.hallId)) : '';
+    var rNeedle = String(d.room || d.hallNo || d.hallName || '').trim().toLowerCase();
+    var rDoc = rooms.find(function (rm) {
+      if (!rm) return false;
+      if (rid && String(rm._id || rm.id) === rid) return true;
+      var h = String(rm.hallNo || '').trim().toLowerCase();
+      var rn = String(rm.name || '').trim().toLowerCase();
+      return Boolean(rNeedle && (h === rNeedle || rn === rNeedle));
+    }) || null;
+
+    if (rDoc) {
+      if (!d.room && (rDoc.hallNo || rDoc.name)) d.room = rDoc.hallNo || rDoc.name;
+      if (!d.roomType && rDoc.type) d.roomType = rDoc.type;
+      if (!d.roomBuilding && (rDoc.buildingName || rDoc.block)) d.roomBuilding = rDoc.buildingName || rDoc.block;
+      if (d.roomFloor == null && rDoc.floor != null && rDoc.floor !== '') d.roomFloor = rDoc.floor;
+      if (d.roomCapacity == null && rDoc.capacity != null) d.roomCapacity = rDoc.capacity;
+    }
+
+    var cid = d.classId ? String(typeof d.classId === 'object' ? (d.classId._id || d.classId.id || '') : d.classId) : '';
+    var cNeedle = String(d.className || d.section || '').trim().toLowerCase();
+    var cDoc = classes.find(function (c) {
+      if (!c) return false;
+      if (cid && String(c._id || c.id) === cid) return true;
+      return Boolean(cNeedle && (String(c.name || '').trim().toLowerCase() === cNeedle || String(c.code || '').trim().toLowerCase() === cNeedle));
+    }) || null;
+
+    if (cDoc) {
+      if ((!d.className || d.className === 'General') && cDoc.name) d.className = cDoc.name;
+      if (!d.classBatch && cDoc.batch) d.classBatch = cDoc.batch;
+      if (!d.classDept && (cDoc.deptCode || (cDoc.deptId && cDoc.deptId.code))) d.classDept = cDoc.deptCode || cDoc.deptId.code;
+      if (!d.timingSetCode && cDoc.timingSetCode) d.timingSetCode = cDoc.timingSetCode;
+    }
+
+    delete d.masters;
+    return d;
+  }
+
+  function buildHoverCardModel(rawInput) {
+    var d = enrichHoverData(rawInput);
+    var span = Math.max(1, Number(d.span || d.duration || 1) || 1);
+    var isExam = Boolean(d.isExamOverlay);
+    var isActivity = Boolean(d.kind === 'activity' || d.type === 'activity' || d.activityId || d.activityLabel);
+    var isLab = Boolean(d.isLab || d.kind === 'lab' || d.type === 'Lab' || span >= 3);
+    var isDouble = Boolean(!isLab && (d.isDouble || d.kind === 'double' || span === 2));
+    var combList = Array.isArray(d.combinedWith) ? d.combinedWith.filter(Boolean) : [];
+    var isCombined = Boolean(d.isCombined || d.kind === 'combined' || d.type === 'Combined' || d.combinedGroupId || combList.length);
+
+    var kindLabel = 'Theory';
+    var kindTone = 'is-theory';
+    if (isExam) { kindLabel = 'Exam Session'; kindTone = 'is-exam'; }
+    else if (isActivity) { kindLabel = 'Activity'; kindTone = 'is-activity'; }
+    else if (isLab) { kindLabel = 'Lab \u00B7 ' + span + 'p'; kindTone = 'is-lab'; }
+    else if (isCombined) { kindLabel = 'Combined'; kindTone = 'is-comb'; }
+    else if (isDouble) { kindLabel = 'Double \u00B7 ' + span + 'p'; kindTone = 'is-double'; }
+
+    var code = String(d.courseCode || d.subjectCode || '').trim();
+    var shortName = String(d.shortName || d.subjectShortName || d.shortForm || '').trim();
+    var subjectFull = String(d.subjectFull || d.activityLabel || d.subjectName || d.subject || 'Scheduled Session').trim();
+    if (/^[0-9a-fA-F]{24}$/.test(subjectFull)) {
+      subjectFull = shortName || code || 'Subject';
+    }
+
+    var subParts = [];
+    if (shortName && subjectFull.toLowerCase().indexOf(shortName.toLowerCase()) === -1) {
+      subParts.push('Short: ' + shortName);
+    }
+    if (d.isBlend) subParts.push('Blend (Theory + Lab)');
+    if (d.credits != null && d.credits !== '') subParts.push(String(d.credits) + ' Credits');
+    if (isExam && d.examTitle) subParts.push(d.examTitle);
+
+    var pStr = String(d.period != null ? d.period : '').replace(/^P/i, '');
+    var pNum = parseInt(pStr, 10) || 0;
+    var periodText = pNum
+      ? ('Period ' + pNum + (span > 1 ? '\u2013' + (pNum + span - 1) : '') + ' (' + span + (span === 1 ? ' hr' : ' hrs') + ')')
+      : (span > 1 ? span + ' periods' : '1 period');
+
+    var timePieces = [];
+    if (d.day) timePieces.push(String(d.day));
+    timePieces.push(periodText);
+    if (d.clockRange) timePieces.push(String(d.clockRange));
+    var timeHeadline = timePieces.join(' \u00B7 ');
+
+    var flags = [];
+    if (d.pinned) flags.push({ text: 'Pinned \u00B7 PER-12', tone: 'is-pin' });
+    if (d.isSub || d.substituteTeacher) flags.push({ text: 'Substituted', tone: 'is-warn' });
+    if (d.needsSubstitute || d.teacherOnLeave) flags.push({ text: 'Needs Sub', tone: 'is-danger' });
+    if (d.clash) flags.push({ text: 'Clash', tone: 'is-danger' });
+    if (d.diffState === 'diff') flags.push({ text: 'Differs vs other option', tone: 'is-diff' });
+    else if (d.diffState === 'same') flags.push({ text: 'Same in both options', tone: 'is-pin' });
+    if (d.snapped) flags.push({ text: 'Off-grid timing', tone: 'is-warn' });
+
+    var rows = [];
+
+    var teacherDisplay = d.substituteTeacher
+      ? (String(d.substituteTeacher) + ' (Sub)')
+      : String(d.teacherName || d.teacher || (isActivity ? 'Unstaffed Activity' : 'Unassigned')).trim();
+    var tMetaParts = [];
+    if (d.substituteTeacher && (d.teacherName || d.teacher)) {
+      tMetaParts.push('Original faculty: ' + (d.teacherName || d.teacher));
+    }
+    if (d.teacherTrackId) tMetaParts.push(d.teacherTrackId);
+    if (d.teacherDesignation) tMetaParts.push(d.teacherDesignation);
+    if (d.teacherDept) tMetaParts.push(d.teacherDept);
+    if (d.blendTeachersLabel) tMetaParts.push('Blend team: ' + d.blendTeachersLabel);
+    rows.push({ label: 'Faculty', value: teacherDisplay, meta: tMetaParts.join(' \u00B7 ') });
+
+    var roomDisplay = String(d.room || d.hallNo || d.hallName || (d.pinned ? 'Pinned Venue' : 'Unassigned')).trim();
+    var rMetaParts = [];
+    if (d.roomType) rMetaParts.push(d.roomType);
+    if (d.roomBuilding) rMetaParts.push(d.roomBuilding);
+    if (d.roomFloor != null && d.roomFloor !== '') {
+      var fl = String(d.roomFloor);
+      rMetaParts.push(/^\d+$/.test(fl) ? ('Floor ' + fl) : fl);
+    }
+    if (d.roomCapacity) rMetaParts.push('Cap ' + d.roomCapacity);
+    rows.push({ label: 'Venue', value: roomDisplay, meta: rMetaParts.join(' \u00B7 ') });
+
+    var clsDisplay = String(d.className || d.section || 'Class').trim();
+    var cMetaParts = [];
+    if (d.classBatch) cMetaParts.push('Batch ' + d.classBatch);
+    if (d.classDept) cMetaParts.push(d.classDept);
+    if (combList.length) cMetaParts.push('Combined with: ' + combList.join(', '));
+    else if (isCombined) cMetaParts.push('Combined multi-class session');
+    if (d.combinedGroupId) cMetaParts.push('Group ' + d.combinedGroupId);
+    rows.push({ label: 'Class', value: clsDisplay, meta: cMetaParts.join(' \u00B7 ') });
+
+    if (d.notes || d.activityLabel) {
+      var noteVal = [d.activityLabel && d.activityLabel !== subjectFull ? d.activityLabel : '', d.notes || ''].filter(Boolean).join(' \u2014 ');
+      if (noteVal) rows.push({ label: 'Notes', value: noteVal, meta: '' });
+    }
+
+    var alerts = [];
+    if (isExam && d.examTitle) {
+      alerts.push({ text: 'Exam Overlay: ' + d.examTitle + (d.examWindow ? ' (' + d.examWindow + ')' : ''), tone: 'is-danger' });
+    }
+    if (d.substituteTeacher) {
+      alerts.push({ text: 'Active Substitution: ' + d.substituteTeacher + ((d.teacherName || d.teacher) ? ' covering for ' + (d.teacherName || d.teacher) : ''), tone: 'is-warn' });
+    } else if (d.needsSubstitute || d.teacherOnLeave) {
+      alerts.push({ text: 'Scheduled faculty is on approved leave \u2014 substitute needed.', tone: 'is-danger' });
+    }
+    if (d.clash) {
+      alerts.push({ text: 'Schedule overlap detected at this clock window.', tone: 'is-danger' });
+    }
+    if (d.attendanceSummary) {
+      alerts.push({
+        text: 'Attendance: ' + d.attendanceSummary,
+        tone: d.attendanceTone || 'is-info'
+      });
+    }
+
+    var envLabel = '';
+    if (d.sourceLabel) envLabel = String(d.sourceLabel);
+    else if (d.source === 'development' || d.status === 'draft') envLabel = 'Development Draft';
+    else if (d.source === 'production' || d.status === 'published') envLabel = 'Production Live';
+    else envLabel = 'Weekly Schedule';
+
+    return {
+      code: code,
+      kindLabel: kindLabel,
+      kindTone: kindTone,
+      flags: flags,
+      title: subjectFull,
+      subline: subParts.join(' \u00B7 '),
+      timeHeadline: timeHeadline,
+      timingSet: String(d.timingSetCode || '').trim(),
+      rows: rows,
+      alerts: alerts,
+      footLeft: envLabel,
+      footRight: String(d.actionHint || '').trim()
+    };
+  }
+
+  function registerHoverSlot(payload) {
+    if (!payload) return '';
+    _hoverSeq += 1;
+    var key = 'sh_' + _hoverSeq;
+    if (_hoverStore.size >= _hoverMax) {
+      var oldest = _hoverStore.keys().next().value;
+      if (oldest) _hoverStore.delete(oldest);
+    }
+    _hoverStore.set(key, payload);
+    return key;
+  }
+
+  function makeHoverEl(tag, cls, txt) {
+    var el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (txt != null && txt !== '') el.textContent = String(txt);
+    return el;
+  }
+
+  function ensureHoverCardEl() {
+    if (typeof document === 'undefined') return null;
+    if (_hoverCardEl && document.body.contains(_hoverCardEl)) return _hoverCardEl;
+    _hoverCardEl = document.getElementById('tt-slot-hover-card');
+    if (!_hoverCardEl) {
+      _hoverCardEl = document.createElement('div');
+      _hoverCardEl.id = 'tt-slot-hover-card';
+      _hoverCardEl.className = 'tt-shc';
+      _hoverCardEl.setAttribute('role', 'tooltip');
+      _hoverCardEl.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(_hoverCardEl);
+    }
+    return _hoverCardEl;
+  }
+
+  function renderHoverCardDom(model) {
+    var card = ensureHoverCardEl();
+    if (!card) return null;
+    while (card.firstChild) card.removeChild(card.firstChild);
+
+    var head = makeHoverEl('div', 'tt-shc-head');
+    var badges = makeHoverEl('div', 'tt-shc-badges');
+    if (model.code) badges.appendChild(makeHoverEl('span', 'tt-shc-code', model.code));
+    badges.appendChild(makeHoverEl('span', 'tt-shc-kind ' + model.kindTone, model.kindLabel));
+    (model.flags || []).forEach(function (f) {
+      badges.appendChild(makeHoverEl('span', 'tt-shc-flag ' + (f.tone || 'is-pin'), f.text));
+    });
+    head.appendChild(badges);
+    head.appendChild(makeHoverEl('h4', 'tt-shc-title', model.title));
+    if (model.subline) head.appendChild(makeHoverEl('div', 'tt-shc-subline', model.subline));
+
+    var timeBar = makeHoverEl('div', 'tt-shc-timebar');
+    timeBar.appendChild(makeHoverEl('span', '', model.timeHeadline));
+    if (model.timingSet) {
+      timeBar.appendChild(makeHoverEl('span', 'tt-shc-setchip', model.timingSet.replace(/_/g, ' ')));
+    }
+    head.appendChild(timeBar);
+    card.appendChild(head);
+
+    var body = makeHoverEl('div', 'tt-shc-body');
+    (model.rows || []).forEach(function (r) {
+      var row = makeHoverEl('div', 'tt-shc-row');
+      row.appendChild(makeHoverEl('span', 'tt-shc-lbl', r.label));
+      var vb = makeHoverEl('div', 'tt-shc-valbox');
+      vb.appendChild(makeHoverEl('span', 'tt-shc-val', r.value));
+      if (r.meta) vb.appendChild(makeHoverEl('span', 'tt-shc-meta', r.meta));
+      row.appendChild(vb);
+      body.appendChild(row);
+    });
+
+    if (model.alerts && model.alerts.length) {
+      var alertsWrap = makeHoverEl('div', 'tt-shc-alerts');
+      model.alerts.forEach(function (a) {
+        alertsWrap.appendChild(makeHoverEl('div', 'tt-shc-alert ' + (a.tone || 'is-info'), a.text));
+      });
+      body.appendChild(alertsWrap);
+    }
+    card.appendChild(body);
+
+    if (model.footLeft || model.footRight) {
+      var foot = makeHoverEl('div', 'tt-shc-foot');
+      foot.appendChild(makeHoverEl('span', '', model.footLeft));
+      if (model.footRight) foot.appendChild(makeHoverEl('span', '', model.footRight));
+      card.appendChild(foot);
+    }
+    return card;
+  }
+
+  function positionHoverCard(anchorEl, card) {
+    if (!anchorEl || !card || typeof window === 'undefined') return;
+    var rect = anchorEl.getBoundingClientRect();
+    var vw = window.innerWidth || 1280;
+    var vh = window.innerHeight || 720;
+    var pad = 12;
+    var gap = 10;
+    var w = card.offsetWidth || 356;
+    var h = card.offsetHeight || 260;
+
+    var left = rect.left + (rect.width / 2) - (w / 2);
+    if (left < pad) left = pad;
+    if (left + w > vw - pad) left = Math.max(pad, vw - w - pad);
+
+    var top = rect.bottom + gap;
+    if (top + h > vh - pad) {
+      var above = rect.top - h - gap;
+      if (above >= pad) {
+        top = above;
+      } else {
+        // Side placement when very tall card & mid-screen anchor
+        var rightPos = rect.right + gap;
+        var leftPos = rect.left - w - gap;
+        if (rightPos + w <= vw - pad) left = rightPos;
+        else if (leftPos >= pad) left = leftPos;
+        top = Math.max(pad, Math.min(vh - h - pad, rect.top));
+      }
+    }
+    card.style.left = Math.round(left) + 'px';
+    card.style.top = Math.round(top) + 'px';
+  }
+
+  function restoreNativeTitle(el) {
+    if (!el || !el.getAttribute) return;
+    var orig = el.getAttribute('data-tt-orig-title');
+    if (orig !== null) {
+      el.setAttribute('title', orig);
+      el.removeAttribute('data-tt-orig-title');
+    }
+  }
+
+  function hideHoverCardNow() {
+    clearTimeout(_hoverOpenTimer);
+    clearTimeout(_hoverCloseTimer);
+    if (_hoverActiveTarget) {
+      restoreNativeTitle(_hoverActiveTarget);
+      _hoverActiveTarget = null;
+    }
+    if (_hoverCardEl) {
+      _hoverCardEl.classList.remove('is-open');
+      _hoverCardEl.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  function showHoverForTarget(el) {
+    if (!el) return;
+    var id = el.getAttribute('data-slot-hover');
+    var data = id ? _hoverStore.get(id) : null;
+    if (!data) return;
+
+    var nativeTitle = el.getAttribute('title');
+    if (nativeTitle) {
+      el.setAttribute('data-tt-orig-title', nativeTitle);
+      el.removeAttribute('title');
+    }
+
+    var card = renderHoverCardDom(buildHoverCardModel(data));
+    if (!card) return;
+    positionHoverCard(el, card);
+    card.classList.add('is-open');
+    card.setAttribute('aria-hidden', 'false');
+  }
+
+  function initHoverDelegate() {
+    if (_hoverEventsBound || typeof document === 'undefined') return;
+    _hoverEventsBound = true;
+
+    document.addEventListener('mouseover', function (e) {
+      var target = e.target && e.target.closest ? e.target.closest('[data-slot-hover]') : null;
+      if (!target) return;
+      if (_hoverActiveTarget && _hoverActiveTarget !== target) {
+        restoreNativeTitle(_hoverActiveTarget);
+      }
+      var wasOpen = Boolean(_hoverCardEl && _hoverCardEl.classList.contains('is-open'));
+      _hoverActiveTarget = target;
+      clearTimeout(_hoverCloseTimer);
+      clearTimeout(_hoverOpenTimer);
+      if (wasOpen) {
+        showHoverForTarget(target);
+      } else {
+        _hoverOpenTimer = setTimeout(function () {
+          if (_hoverActiveTarget === target) showHoverForTarget(target);
+        }, 90);
+      }
+    });
+
+    document.addEventListener('mouseout', function (e) {
+      if (!_hoverActiveTarget) return;
+      var leaving = e.target && e.target.closest ? e.target.closest('[data-slot-hover]') : null;
+      if (!leaving || leaving !== _hoverActiveTarget) return;
+      var toEl = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('[data-slot-hover]') : null;
+      if (toEl === _hoverActiveTarget) return;
+      restoreNativeTitle(_hoverActiveTarget);
+      if (!toEl) {
+        clearTimeout(_hoverOpenTimer);
+        clearTimeout(_hoverCloseTimer);
+        _hoverCloseTimer = setTimeout(hideHoverCardNow, 80);
+      }
+    });
+
+    document.addEventListener('mousedown', hideHoverCardNow);
+    document.addEventListener('dragstart', hideHoverCardNow);
+    document.addEventListener('scroll', hideHoverCardNow, true);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') hideHoverCardNow();
+    });
+  }
+
+  initHoverDelegate();
+
+  var SlotHoverApi = {
+    register: registerHoverSlot,
+    get: function (id) { return _hoverStore.get(id) || null; },
+    buildCardModel: buildHoverCardModel,
+    enrichData: enrichHoverData,
+    hide: hideHoverCardNow
+  };
+  global.TTSlotHover = SlotHoverApi;
+
   global.TeacherTimetable = {
     mount: mount,
     renderHtml: renderHtml,
+    renderRoomMatrixHtml: renderRoomMatrixHtml,
     computeModel: computeModel,
     normaliseSet: normaliseSet,
     CANONICAL_TIMING_SETS: CANONICAL_TIMING_SETS,
     CLASS_PALETTE: CLASS_PALETTE,
     getClassKey: getClassKey,
     getClassColor: getClassColor,
-    buildClassColorMap: buildClassColorMap
+    buildClassColorMap: buildClassColorMap,
+    SlotHover: SlotHoverApi
   };
 })(typeof window !== 'undefined' ? window : globalThis);
