@@ -751,12 +751,32 @@
       }
 
       if (!isSpecial) {
-        if (
-          mp.phase === 'closing' ||
-          mp.phase === 'active' ||
-          mp.phase === 'running-late' ||
-          (mp.phase === 'freeze' && (flags.isSub || flags.isSuper))
-        ) {
+        var isMaintBlocked = false;
+        if (mp.phase === 'closing') {
+          isMaintBlocked = true;
+        } else if (mp.phase === 'freeze' && (flags.isSub || flags.isSuper)) {
+          isMaintBlocked = true;
+        } else if ((mp.phase === 'active' || mp.phase === 'running-late') && !mp.timetableActive) {
+          var maintCfg = pub.maintenance;
+          if (maintCfg && maintCfg.active) {
+            var userObj = {};
+            try { userObj = JSON.parse(sessionStorage.getItem('eams_user') || '{}'); } catch (_) {}
+            var uRole = userObj.role || acc.accessRole || acc.role || '';
+            var affRoles = Array.isArray(maintCfg.affectedRoles) && maintCfg.affectedRoles.length ? maintCfg.affectedRoles : ['teacher', 'student'];
+            if (flags.isSuper) {
+              isMaintBlocked = affRoles.includes('superadmin') || affRoles.includes('admin');
+            } else if (flags.isSub) {
+              isMaintBlocked = affRoles.includes('subadmin') || affRoles.includes('admin');
+            } else {
+              isMaintBlocked = affRoles.includes(uRole)
+                || (uRole === 'hostel_warden' && affRoles.includes('warden'))
+                || (((flags.isAdmin || uRole === 'admin') && affRoles.includes('admin')));
+            }
+          } else {
+            isMaintBlocked = true;
+          }
+        }
+        if (isMaintBlocked) {
           window.location.replace('/maintenance');
           return;
         }
@@ -1456,9 +1476,9 @@
       if (!allowedTabs || allowedTabs.includes('*')) return;
 
       // Remove unauthorized tabs from sidebar and navigation bars
-      var tabEls = document.querySelectorAll('.sb-item[data-page], [data-tab], .tab-btn[data-target]');
+      var tabEls = document.querySelectorAll('.sb-item[data-page], .sb-item[data-view], [data-tab], .tab-btn[data-target]');
       tabEls.forEach(function (el) {
-        var tabKey = el.getAttribute('data-page') || el.getAttribute('data-tab') || el.getAttribute('data-target');
+        var tabKey = el.getAttribute('data-page') || el.getAttribute('data-view') || el.getAttribute('data-tab') || el.getAttribute('data-target');
         if (tabKey && !self.canTab(pageKey, tabKey)) {
           el.remove();
         }
@@ -1521,6 +1541,7 @@
         'admin',
         'manage',
         'timetable',
+        'timetable-share',
         'controller',
         'control',
         'rooms',
@@ -1597,6 +1618,16 @@
             throw new Error('Failed to fetch access rights: HTTP 403');
           });
         }
+        if (res.status === 503) {
+          return res.json().then(function (data) {
+            if (data && data.maintenance) {
+              try { sessionStorage.setItem('maint_data', JSON.stringify(data)); } catch (_) {}
+              window.location.replace('/maintenance');
+              throw new Error('MAINTENANCE');
+            }
+            throw new Error('Failed to fetch access rights');
+          });
+        }
         if (!res.ok) {
           throw new Error('Failed to fetch access rights');
         }
@@ -1655,7 +1686,7 @@
 
         var isAllowed = data.pages && (Boolean(data.pages[pageKey]) || Boolean(data.pages[pageKey.replace(/\.html$/, '')]));
 
-        if (!isAllowed && pageKey !== 'index' && pageKey !== 'selector') {
+        if (!isAllowed && pageKey !== 'index' && pageKey !== 'selector' && pageKey !== 'timetable-share') {
           sessionStorage.setItem('eams_flash_toast', JSON.stringify({
             msg: "You don't have access to " + pageKey,
             type: 'error'
@@ -1827,6 +1858,11 @@
         // On student and attendance pages, attempt seamless 15-day device session refresh
         if ((pageKey === 'student' || pageKey === 'attendance') && typeof window.DeviceKey === 'object' && typeof window.DeviceKey.trySessionRefresh === 'function') {
           window.DeviceKey.trySessionRefresh().then(function (res) {
+            if (res && res.maintenance) {
+              try { sessionStorage.setItem('maint_data', JSON.stringify(res)); } catch (_) {}
+              window.location.replace('/maintenance');
+              return;
+            }
             if (res && (res.requiresPasswordChange || res.code === 'PASSWORD_CHANGE_REQUIRED')) {
               if (redirectToPasswordChange(res)) return;
             }
@@ -1869,6 +1905,16 @@
               if (redirectToPasswordChange(data)) {
                 throw new Error('PASSWORD_CHANGE_REQUIRED');
               }
+            }
+            throw new Error('Access check failed: HTTP ' + res.status);
+          });
+        }
+        if (res.status === 503) {
+          return res.json().then(function (data) {
+            if (data && data.maintenance) {
+              try { sessionStorage.setItem('maint_data', JSON.stringify(data)); } catch (_) {}
+              window.location.replace('/maintenance');
+              throw new Error('MAINTENANCE');
             }
             throw new Error('Access check failed: HTTP ' + res.status);
           });
@@ -1958,7 +2004,7 @@
         self.startSettingsSync();
       })
       .catch(function (err) {
-        if (err && err.message === 'PASSWORD_CHANGE_REQUIRED') {
+        if (err && (err.message === 'PASSWORD_CHANGE_REQUIRED' || err.message === 'MAINTENANCE')) {
           return;
         }
         if (err.message !== 'Unauthorized') {

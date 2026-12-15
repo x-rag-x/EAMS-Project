@@ -105,8 +105,8 @@ const PAGE_REGISTRY = {
   timetable: {
     file: 'timetable.html',
     name: 'Timetable Manager',
-    tabs: ['dashboard', 'production', 'grid', 'editor', 'workload', 'faculty', 'free', 'rooms', 'overview', 'exports', 'approvals', 'subjects', 'history', 'attendance'],
-    tabAliases: { dash: 'dashboard', matrix: 'grid', subject: 'subjects' },
+    tabs: ['dashboard', 'production', 'grid', 'editor', 'workload', 'faculty', 'free', 'rooms', 'exports', 'approvals', 'subjects', 'history', 'attendance', 'rulebook'],
+    tabAliases: { dash: 'dashboard', matrix: 'grid', subject: 'subjects', settings: 'rulebook', rules: 'rulebook' },
     actions: ['view', 'create', 'edit', 'delete', 'export', 'change', 'approve', 'publish']
   },
   // Implicit pages (not grants, mapped by role/specials)

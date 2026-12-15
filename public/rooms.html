@@ -371,13 +371,48 @@
                 <div class="ehc-title"><re-icon icon="tv"></re-icon> Smart Board Center</div>
                 <div class="ehc-sub">Manage autonomous smart classroom displays, device keys, and installation points.</div>
               </div>
-              <div class="ehc-actions">
+              <div class="ehc-actions" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                <button class="btn-out btn-sm" id="btn-toggle-boards-wall" onclick="toggleBoardsWallView()"><re-icon icon="grid"></re-icon> Live Wall</button>
+                <button class="btn-out btn-sm" onclick="openBoardBroadcastModal()" style="border-color:#059669;color:#047857;"><re-icon icon="radio"></re-icon> Broadcast Notice</button>
+                <button class="btn-out btn-sm" onclick="dispatchBulkBoardCommand('resync')"><re-icon icon="refresh-cw"></re-icon> Resync All</button>
+                <button class="btn-out btn-sm" onclick="dispatchBulkBoardCommand('reload')"><re-icon icon="rotate-cw"></re-icon> Reload All</button>
                 <button class="btn-pri btn-sm" onclick="openRegisterBoardModal()">+ Register Smart Board</button>
                 <button class="btn-out btn-sm" onclick="location.href='/board.html'">Open Board Kiosk Display <re-icon icon="arrow-right"></re-icon></button>
               </div>
             </div>
 
-            <div class="tbl-wrap">
+            <div id="boards-awaiting-section" style="display:none;margin-bottom:18px;">
+              <div class="exp-header-card" style="margin-bottom:10px;border-color:rgba(245,158,11,0.35);background:rgba(245,158,11,0.06);">
+                <div class="ehc-left">
+                  <div class="ehc-title"><re-icon icon="clock"></re-icon> Awaiting Approval <span class="badge badge-warning" id="boards-awaiting-count">0</span></div>
+                  <div class="ehc-sub">Self-registered Smart Board kiosks waiting for administrator approval and room assignment.</div>
+                </div>
+              </div>
+              <div class="tbl-wrap">
+                <table class="tbl" id="tbl-boards-awaiting">
+                  <thead>
+                    <tr>
+                      <th>Board Name</th>
+                      <th>Device ID</th>
+                      <th>IP / Network</th>
+                      <th>Requested At</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-boards-awaiting"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div id="boards-stale-alert" style="display:none;margin-bottom:14px;padding:12px 16px;border-radius:12px;background:#fef3c7;border:1px solid #f59e0b;color:#78350f;font-size:13px;font-weight:600;align-items:center;justify-content:space-between;gap:12px;">
+              <span id="boards-stale-alert-text"></span>
+              <button class="btn-out btn-sm" onclick="dispatchBulkBoardCommand('ping')" style="border-color:#d97706;color:#92400e;">Ping Online Boards</button>
+            </div>
+
+            <div id="boards-wall-grid" style="display:none;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;margin-bottom:18px;"></div>
+
+            <div class="tbl-wrap" id="boards-table-wrap">
               <table class="tbl" id="tbl-boards-list">
                 <thead>
                   <tr>
@@ -900,16 +935,16 @@
 
         <div style="margin-top:12px;padding:12px;background:var(--gLt);border-radius:10px;border:1px solid var(--br);" id="register-board-key-section" style="display:none;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <div style="font-weight:700;font-size:12px;color:var(--gD);"><re-icon icon="key"></re-icon> Board API Key (Shown Once)</div>
+            <div style="font-weight:700;font-size:12px;color:var(--gD);"><re-icon icon="key"></re-icon> Board 6-Digit Login Code (Shown Once)</div>
             <span class="badge badge-warning" id="register-board-key-warning">Copy now — won't be shown again</span>
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
-            <input type="text" class="fc2" id="register-board-api-key" readonly style="flex:1;font-family:monospace;font-size:13px;letter-spacing:0.5px;background:#f8fafc;border-color:var(--gD);">
+            <input type="text" class="fc2" id="register-board-api-key" readonly style="flex:1;font-family:monospace;font-size:16px;font-weight:700;letter-spacing:4px;text-align:center;background:#f8fafc;border-color:var(--gD);">
             <button type="button" class="btn-pri btn-sm" onclick="copyBoardApiKey()"><re-icon icon="copy" size="14"></re-icon> Copy</button>
-            <button type="button" class="btn-out btn-sm" onclick="openChangeBoardPasswordModal(document.getElementById('register-board-edit-id').value, document.getElementById('register-board-device-id-input').value, document.getElementById('register-board-name').value)"><re-icon icon="key" size="14"></re-icon> Change</button>
-            <button type="button" class="btn-out btn-sm text-danger" onclick="confirmRegenerateBoardKey()"><re-icon icon="rotate-cw" size="14"></re-icon> Regenerate Key</button>
+            <button type="button" class="btn-out btn-sm" onclick="openChangeBoardPasswordModal(document.getElementById('register-board-edit-id').value, document.getElementById('register-board-device-id-input').value, document.getElementById('register-board-name').value)"><re-icon icon="key" size="14"></re-icon> Set Code</button>
+            <button type="button" class="btn-out btn-sm text-danger" onclick="confirmRegenerateBoardKey()"><re-icon icon="rotate-cw" size="14"></re-icon> New 6-Digit Code</button>
           </div>
-          <div style="font-size:11px;color:var(--tmu);margin-top:6px;">This key is used by the board device to authenticate. Provide it during the board's initial setup. It cannot be retrieved later.</div>
+          <div style="font-size:11px;color:var(--tmu);margin-top:6px;">Enter this 6-digit code with the Device ID on the Smart Board display whenever it is logged out. It cannot be retrieved later.</div>
         </div>
 
         <div style="margin-top:12px;padding:12px;background:rgba(59,130,246,0.08);border-radius:10px;border:1px solid rgba(59,130,246,0.2);" id="register-board-actions-section" style="display:none;">
@@ -937,8 +972,8 @@
     <div class="modal modal-sm">
       <div class="modal-hd">
         <div>
-          <div class="modal-title"><re-icon icon="key" size="18"></re-icon> Change Board Password</div>
-          <div class="modal-sub" id="change-board-pwd-sub">Update Kiosk &amp; Display sign-in password</div>
+          <div class="modal-title"><re-icon icon="key" size="18"></re-icon> Set Board 6-Digit Login Code</div>
+          <div class="modal-sub" id="change-board-pwd-sub">Update Kiosk &amp; Display 6-digit sign-in code</div>
         </div>
         <div class="modal-close" onclick="closeModal('modal-change-board-pwd')"><re-icon icon="x" size="18"></re-icon></div>
       </div>
@@ -951,25 +986,25 @@
         </div>
 
         <div class="fg" style="margin-bottom:12px;">
-          <label class="fl">New Password / Device Key<span style="color:var(--red);">*</span></label>
+          <label class="fl">New 6-Digit Login Code<span style="color:var(--red);">*</span></label>
           <div style="position:relative;">
-            <input type="password" class="fc2" id="change-board-pwd-new" placeholder="Enter new password (min. 4 chars)" required style="padding-right:40px;">
+            <input type="password" class="fc2" id="change-board-pwd-new" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="Enter 6-digit code (e.g. 482917)" required style="padding-right:40px;font-family:monospace;letter-spacing:3px;font-weight:700;" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)">
             <button type="button" class="board-cred-btn" id="btn-toggle-new-board-pwd" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);" title="Toggle Visibility" onclick="toggleInputVisibility('change-board-pwd-new', this)">
               <re-icon icon="eye" size="14"></re-icon>
             </button>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
-            <span style="font-size:11px;color:var(--tmu);">Minimum 4 characters.</span>
+            <span style="font-size:11px;color:var(--tmu);">Must be exactly 6 numeric digits (0–9).</span>
             <button type="button" class="btn-out btn-xs" style="padding:2px 8px;font-size:10.5px;display:inline-flex;align-items:center;gap:4px;" onclick="generateRandomBoardPassword()">
-              <re-icon icon="refresh" size="11"></re-icon> Generate Key
+              <re-icon icon="refresh" size="11"></re-icon> Generate 6-Digit Code
             </button>
           </div>
         </div>
 
         <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Confirm New Password<span style="color:var(--red);">*</span></label>
+          <label class="fl">Confirm 6-Digit Login Code<span style="color:var(--red);">*</span></label>
           <div style="position:relative;">
-            <input type="password" class="fc2" id="change-board-pwd-confirm" placeholder="Re-enter new password" required style="padding-right:40px;">
+            <input type="password" class="fc2" id="change-board-pwd-confirm" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="Re-enter 6-digit code" required style="padding-right:40px;font-family:monospace;letter-spacing:3px;font-weight:700;" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)">
             <button type="button" class="board-cred-btn" id="btn-toggle-confirm-board-pwd" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);" title="Toggle Visibility" onclick="toggleInputVisibility('change-board-pwd-confirm', this)">
               <re-icon icon="eye" size="14"></re-icon>
             </button>
@@ -978,13 +1013,13 @@
 
         <div style="font-size:11px;color:var(--tmu);display:flex;align-items:flex-start;gap:6px;background:var(--gLt);padding:8px 10px;border-radius:6px;line-height:1.4;">
           <re-icon icon="info" size="14" style="flex-shrink:0;margin-top:2px;"></re-icon>
-          <span>This will immediately update the sign-in password for this Smart Board kiosk and display screen.</span>
+          <span>This will immediately update the 6-digit sign-in code for this Smart Board kiosk and display screen.</span>
         </div>
       </div>
       <div class="form-actions">
         <button type="button" class="btn-out" onclick="closeModal('modal-change-board-pwd')">Cancel</button>
         <button type="button" class="btn-pri" id="btn-save-board-pwd" onclick="submitChangeBoardPassword()">
-          <re-icon icon="check" size="14"></re-icon> Update Password
+          <re-icon icon="check" size="14"></re-icon> Update 6-Digit Code
         </button>
       </div>
     </div>
@@ -1095,5 +1130,71 @@
   
   <script src="/js/pages/pages.routes.js"></script>
   <script src="/js/pages/rooms.page.js?v=3.0.0-sb1"></script>
+
+<!-- ── SMART BOARD CAMPUS / BUILDING / ROOM BROADCAST MODAL ── -->
+<div class="modal-bg" id="modal-board-broadcast" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.65);backdrop-filter:blur(4px);z-index:9980;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#fff;border-radius:18px;width:100%;max-width:500px;box-shadow:0 24px 48px rgba(0,0,0,0.28);overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#064e3b,#047857);color:#ecfdf5;padding:16px 20px;display:flex;align-items:center;justify-content:space-between;">
+      <div>
+        <div style="font-size:15px;font-weight:800;">Push Notice to Smart Boards</div>
+        <div style="font-size:12px;opacity:0.85;">Timed announcement or urgent alert with live countdown on displays</div>
+      </div>
+      <button onclick="closeBoardBroadcastModal()" style="background:rgba(255,255,255,0.14);border:none;color:#fff;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700;">✕</button>
+    </div>
+    <div style="padding:18px 20px;display:flex;flex-direction:column;gap:12px;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div>
+          <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Priority</label>
+          <select id="bc-board-priority" class="input" style="width:100%;">
+            <option value="normal">Normal Notice</option>
+            <option value="urgent">Urgent / Emergency Alert</option>
+          </select>
+        </div>
+        <div>
+          <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Auto-Expiry</label>
+          <select id="bc-board-duration" class="input" style="width:100%;">
+            <option value="5">5 minutes</option>
+            <option value="10" selected>10 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="30">30 minutes</option>
+            <option value="60">60 minutes</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Target Scope</label>
+        <select id="bc-board-scope" class="input" style="width:100%;" onchange="onBoardBroadcastScopeChange()">
+          <option value="all">All Connected Smart Boards</option>
+          <option value="building">Specific Building / Block</option>
+          <option value="room">Specific Classroom</option>
+        </select>
+      </div>
+      <div id="bc-board-building-wrap" style="display:none;">
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Select Building</label>
+        <select id="bc-board-building" class="input" style="width:100%;"></select>
+      </div>
+      <div id="bc-board-room-wrap" style="display:none;">
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Select Room</label>
+        <select id="bc-board-room" class="input" style="width:100%;"></select>
+      </div>
+      <div>
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Headline / Label</label>
+        <input type="text" id="bc-board-label" class="input" style="width:100%;" placeholder="e.g. Assembly Notice or Weather Alert" maxlength="80" />
+      </div>
+      <div>
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Message</label>
+        <textarea id="bc-board-message" class="input" rows="3" style="width:100%;resize:vertical;" placeholder="Enter the message to display across Smart Boards…" maxlength="500"></textarea>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;">
+        <button class="btn-out btn-sm" onclick="submitBoardBroadcast(false)" style="color:#b91c1c;border-color:#fca5a5;">Clear Active Notice</button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-out btn-sm" onclick="closeBoardBroadcastModal()">Cancel</button>
+          <button class="btn-pri btn-sm" onclick="submitBoardBroadcast(true)">Push to Boards</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 </body>
 </html>

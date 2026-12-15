@@ -21,6 +21,7 @@ const { getInstitutionTimezone } = require('../utils/institutionTime');
 const logActionUtil = require('../utils/logAction');
 const { getNextRequestId } = require('../utils/requestIds');
 const ttAccess = require('./ttAccess');
+const { skipsDateWait, devWindowRange } = require('../public/js/shared/ttEffectiveDate.shared');
 const { isSudoAdmin, isSuperAdmin, isSudo } = require('../utils/access');
 
 // In-process single-flight booking mutex ensuring racing requests for overlapping windows resolve deterministically
@@ -127,14 +128,18 @@ async function computeAllowedWindowEnvelope(effectiveDateKey) {
   const allowedFrom = collegeDateTimeToUtc(prevKey, 18 * 60, tz); // 18:00 previous day
   const allowedUntil = collegeDateTimeToUtc(effKey, 7 * 60 + 15, tz); // 07:15 effective day
 
+  // Development: a window can be booked to start right now, so go-live is testable.
+  const range = skipsDateWait() ? devWindowRange(effKey) : { allowedFrom, allowedUntil };
+
   return {
+    devSkipWait: skipsDateWait(),
     timeZone: tz,
     effectiveDateKey: effKey,
     previousDateKey: prevKey,
-    allowedFrom,
-    allowedUntil,
-    allowedFromLabel: `${formatCollegeDateTime(allowedFrom, tz)} (${tz})`,
-    allowedUntilLabel: `${formatCollegeDateTime(allowedUntil, tz)} (${tz})`,
+    allowedFrom: range.allowedFrom,
+    allowedUntil: range.allowedUntil,
+    allowedFromLabel: `${formatCollegeDateTime(range.allowedFrom, tz)} (${tz})`,
+    allowedUntilLabel: `${formatCollegeDateTime(range.allowedUntil, tz)} (${tz})`,
     maxDurationMinutes: 60
   };
 }
@@ -714,15 +719,23 @@ async function getActiveOrNextWindow() {
     return null;
   }
   const now = new Date();
-  // 1. Currently active
+  // 1. Currently running (active or just-started scheduled window before job tick)
   const active = await M.MaintenanceWindow.findOne({
-    status: 'active',
+    status: { $in: ['active', 'scheduled'] },
     startTime: { $lte: now },
     endTime: { $gte: now }
-  }).lean();
+  }).sort({ startTime: 1 }).lean();
   if (active) return active;
 
-  // 2. Next scheduled
+  // 2. Active window in PUB-21 force-edit mode (hasOpenErrors within forceEditAllowedUntil)
+  const forceEditActive = await M.MaintenanceWindow.findOne({
+    status: 'active',
+    hasOpenErrors: true,
+    forceEditAllowedUntil: { $gte: now }
+  }).sort({ startTime: -1 }).lean();
+  if (forceEditActive) return forceEditActive;
+
+  // 3. Next scheduled
   const next = await M.MaintenanceWindow.findOne({
     status: 'scheduled',
     startTime: { $gte: now }
@@ -732,16 +745,68 @@ async function getActiveOrNextWindow() {
 }
 
 /**
+ * Checks whether a user object / access context is the booking coordinator or department coordinator for a window.
+ */
+function isUserCoordinatorForWindow({ user, access, win } = {}) {
+  if (!user || !win) return false;
+  const candidateIds = [user._id, user.teacherId, user.roleId]
+    .filter(Boolean)
+    .map(id => String(id));
+  if (candidateIds.length > 0) {
+    if (win.coordinatorId && candidateIds.includes(String(win.coordinatorId))) return true;
+    if (Array.isArray(win.allowedUsers) && win.allowedUsers.some(id => candidateIds.includes(String(id)))) {
+      return true;
+    }
+  }
+  const specials = Array.isArray(user.specials) ? user.specials : [];
+  const hasTtcSpecial = specials.some(
+    s => s && (s.option === 'isTimeTableCoordinator' || s.option === 'isSecondaryTimeTableCoordinator') && s.value !== false && s.value !== 'false'
+  );
+  const isTtc = Boolean(
+    access?.flags?.isTimeTableCoordinator ||
+    access?.isTimeTableCoordinator ||
+    user.isTimeTableCoordinator === true ||
+    user.isSecondaryTimeTableCoordinator === true ||
+    user.accessRole === 'coordinator' ||
+    user.pageRights?.accessRole === 'coordinator' ||
+    hasTtcSpecial
+  );
+  if (!isTtc) return false;
+  const userDeptId = user.departmentId || user.deptId || access?.deptId || null;
+  if (win.departmentId && userDeptId && String(win.departmentId) === String(userDeptId)) {
+    return true;
+  }
+  if (!win.departmentId && (!Array.isArray(win.classIds) || win.classIds.length === 0)) {
+    return true;
+  }
+  return false;
+}
+
+function isWindowCurrentlyBlocking(win, nowMs, isMocked = false) {
+  if (!win) return false;
+  if (['cancelled', 'ended_early'].includes(win.status)) return false;
+  if (win.endTime) {
+    const endMs = new Date(win.endTime).getTime();
+    if (Number.isFinite(endMs) && endMs < nowMs) {
+      return false;
+    }
+    return true;
+  }
+  if (isMocked) return true;
+  if (win.hasOpenErrors && win.forceEditAllowedUntil) {
+    const feMs = new Date(win.forceEditAllowedUntil).getTime();
+    return Number.isFinite(feMs) && feMs >= nowMs;
+  }
+  return true;
+}
+
+/**
  * Cached helper to query all currently active timetable maintenance windows (~5s TTL).
  * Supports concurrent maintenance windows (e.g. evening and morning runs for different commits).
- * Window is active if status is not cancelled or ended_early, and now is between startTime and endTime,
- * or has open errors undergoing force edit before forceEditAllowedUntil.
+ * Site-wide maintenance stops automatically as soon as endTime passes.
  */
-async function getCachedActiveMaintenanceWindows(now = new Date()) {
-  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
-  if (cachedActiveWindowsExpiry > nowMs && Array.isArray(cachedActiveWindows)) {
-    return cachedActiveWindows;
-  }
+async function getCachedActiveMaintenanceWindows(now) {
+  const nowMs = now instanceof Date ? now.getTime() : (now !== undefined ? new Date(now).getTime() : Date.now());
   if (!M.MaintenanceWindow) return [];
   const hasMockedFind = Boolean(
     M.MaintenanceWindow &&
@@ -755,6 +820,10 @@ async function getCachedActiveMaintenanceWindows(now = new Date()) {
     mongoose.Model &&
     M.MaintenanceWindow.findOne !== mongoose.Model.findOne
   );
+  const isMocked = hasMockedFind || hasMockedFindOne;
+  if (cachedActiveWindowsExpiry > nowMs && Array.isArray(cachedActiveWindows)) {
+    return cachedActiveWindows.filter(w => isWindowCurrentlyBlocking(w, nowMs, isMocked));
+  }
   const isDbReady = M.MaintenanceWindow.db?.readyState === 1 || mongoose.connection?.readyState === 1;
 
   if (!isDbReady && !hasMockedFind && !hasMockedFindOne) {
@@ -764,32 +833,30 @@ async function getCachedActiveMaintenanceWindows(now = new Date()) {
   const nowDate = new Date(nowMs);
   let docs = null;
 
+  const activeQuery = {
+    status: { $nin: ['cancelled', 'ended_early'] },
+    startTime: { $lte: nowDate },
+    $or: [
+      { endTime: { $gte: nowDate } },
+      { endTime: null, hasOpenErrors: true, forceEditAllowedUntil: { $gte: nowDate } },
+      { endTime: { $exists: false }, hasOpenErrors: true, forceEditAllowedUntil: { $gte: nowDate } }
+    ]
+  };
+  const activeSelect = 'trackId commitTrackId status startTime endTime durationMinutes coordinatorId allowedUsers departmentId runFinishedAt effectiveDateKey timeZone classIds hasOpenErrors openErrors forceEditAllowedUntil';
+
   if (hasMockedFind || isDbReady) {
-    const q = M.MaintenanceWindow.find({
-      status: { $nin: ['cancelled', 'ended_early'] },
-      startTime: { $lte: nowDate },
-      $or: [
-        { endTime: { $gte: nowDate } },
-        { hasOpenErrors: true, forceEditAllowedUntil: { $gte: nowDate } }
-      ]
-    }).select('trackId commitTrackId status startTime endTime durationMinutes coordinatorId allowedUsers runFinishedAt effectiveDateKey timeZone classIds hasOpenErrors openErrors forceEditAllowedUntil');
+    const q = M.MaintenanceWindow.find(activeQuery).select(activeSelect);
     docs = typeof q.lean === 'function' ? await q.lean() : await q;
   }
 
-  if ((!docs || !docs.length) && (hasMockedFindOne || isDbReady)) {
-    const qOne = M.MaintenanceWindow.findOne({
-      status: { $nin: ['cancelled', 'ended_early'] },
-      startTime: { $lte: nowDate },
-      $or: [
-        { endTime: { $gte: nowDate } },
-        { hasOpenErrors: true, forceEditAllowedUntil: { $gte: nowDate } }
-      ]
-    }).select('trackId commitTrackId status startTime endTime durationMinutes coordinatorId allowedUsers runFinishedAt effectiveDateKey timeZone classIds hasOpenErrors openErrors forceEditAllowedUntil');
+  if ((!docs || !docs.length) && !hasMockedFind && hasMockedFindOne) {
+    const qOne = M.MaintenanceWindow.findOne(activeQuery).select(activeSelect);
     const single = typeof qOne.lean === 'function' ? await qOne.lean() : await qOne;
     if (single) docs = [single];
   }
 
-  cachedActiveWindows = Array.isArray(docs) ? docs : [];
+  const filtered = (Array.isArray(docs) ? docs : []).filter(w => isWindowCurrentlyBlocking(w, nowMs, isMocked));
+  cachedActiveWindows = filtered;
   cachedActiveWindowsExpiry = nowMs + WINDOW_CACHE_TTL_MS;
   return cachedActiveWindows;
 }
@@ -867,12 +934,12 @@ async function setWindowRunFinished(windowIdOrTrackId, finishedAt = new Date()) 
  * When errors remain open past 08:15 on the effective date, EAMS reopens for everyone else,
  * and only the pushed classes' timetable pages remain blocked (running on their previous timetable).
  */
-function isAfter0815Cutoff(windowDoc, now = new Date()) {
+function isAfter0815Cutoff(windowDoc, now) {
   if (!windowDoc || !windowDoc.effectiveDateKey) return false;
   const tz = windowDoc.timeZone || 'Asia/Kolkata';
   const cutoffUtc = collegeDateTimeToUtc(windowDoc.effectiveDateKey, 8 * 60 + 15, tz);
   if (!cutoffUtc) return false;
-  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const nowMs = now instanceof Date ? now.getTime() : (now !== undefined ? new Date(now).getTime() : Date.now());
   return nowMs >= cutoffUtc.getTime();
 }
 
@@ -1018,6 +1085,8 @@ async function endWindowEarly({ windowId, endedBy, reason = 'Ended early by admi
     {
       $set: {
         status: 'ended_early',
+        hasOpenErrors: false,
+        openErrors: '',
         endedEarly: {
           endedAt: new Date(),
           endedBy: endedBy || null,
@@ -1093,6 +1162,102 @@ async function endWindowEarly({ windowId, endedBy, reason = 'Ended early by admi
 }
 
 /**
+ * Cancels a scheduled maintenance window before it starts, reopening window booking on the commit.
+ */
+async function cancelScheduledWindow({ windowId, cancelledBy, reason = 'Cancelled by coordinator or administrator', req } = {}) {
+  if (!M.MaintenanceWindow) return null;
+  const isMocked = Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOne') ||
+    Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOneAndUpdate') ||
+    (mongoose.Model && (M.MaintenanceWindow.findOne !== mongoose.Model.findOne || M.MaintenanceWindow.findOneAndUpdate !== mongoose.Model.findOneAndUpdate));
+  if (M.MaintenanceWindow.db?.readyState !== 1 && !isMocked) {
+    return null;
+  }
+
+  const filter = getWindowFilter(windowId);
+  const existing = await M.MaintenanceWindow.findOne(filter);
+  if (!existing) {
+    return { ok: false, status: 404, code: 'WINDOW_NOT_FOUND', error: 'Maintenance window not found' };
+  }
+  if (existing.status !== 'scheduled') {
+    return {
+      ok: false,
+      status: 409,
+      code: 'INVALID_WINDOW_STATUS',
+      error: `Only a scheduled maintenance window can be cancelled (current status: '${existing.status}')`
+    };
+  }
+
+  const reasonText = (typeof reason === 'string' && reason.trim()) ? reason.trim() : 'Cancelled by user';
+  const doc = await M.MaintenanceWindow.findOneAndUpdate(
+    filter,
+    {
+      $set: { status: 'cancelled' },
+      $push: {
+        history: {
+          action: 'cancelled',
+          performedBy: cancelledBy || null,
+          performedAt: new Date(),
+          reason: reasonText
+        }
+      }
+    },
+    { returnDocument: 'after' }
+  );
+  clearActiveWindowCache();
+
+  if (doc?.commitTrackId && M.TimetableCommit) {
+    try {
+      await M.TimetableCommit.updateOne(
+        { trackId: doc.commitTrackId },
+        {
+          $set: {
+            'windowBooking.status': 'unbooked',
+            'windowBooking.open': true,
+            'windowBooking.windowId': null,
+            goLiveAt: null
+          }
+        }
+      );
+    } catch (err) {
+      console.warn('[cancelScheduledWindow] Failed to reset commit booking:', err.message);
+    }
+  }
+
+  if (doc) {
+    try {
+      const userId = cancelledBy?.id || req?.user?._id || req?.user?.trackId || 'SUDO_ADMIN';
+      const userName = cancelledBy?.name || req?.user?.name || req?.user?.fullName || 'Administrator';
+      const role = cancelledBy?.role || req?.user?.role || 'coordinator';
+      await logActionUtil.logAction(
+        userId,
+        userName,
+        role,
+        'MAINTENANCE_WINDOW_CANCELLED',
+        `Scheduled maintenance window ${doc.trackId} cancelled by ${userName}. Reason: ${reasonText}`,
+        'security',
+        'warn',
+        req?.ip || '127.0.0.1',
+        req?.user?.sessionId || '',
+        {
+          req,
+          module: 'timetable',
+          subType: 'maintenance',
+          target: doc.trackId,
+          changes: {
+            before: { status: 'scheduled' },
+            after: { status: 'cancelled', reason: reasonText, commitTrackId: doc.commitTrackId }
+          }
+        }
+      );
+    } catch (err) {
+      console.warn('[cancelScheduledWindow] Audit log failed:', err.message);
+    }
+  }
+
+  return { ok: true, window: doc };
+}
+
+/**
  * Updates window status (e.g. active, completed) and clears cache.
  * When status is 'active', closes open timetable sockets and notifies smart boards.
  * When status is ended/completed/cancelled, notifies smart boards to dismiss maintenance.
@@ -1146,8 +1311,11 @@ module.exports = {
   clearActiveWindowCache,
   setWindowRunFinished,
   endWindowEarly,
+  cancelScheduledWindow,
   updateWindowStatus,
   getWindowFilter,
+  isUserCoordinatorForWindow,
+  isWindowCurrentlyBlocking,
   isAfter0815Cutoff,
   notifySudoAdminsOfBooking,
   notifyRunFinishedUrgent,

@@ -28,7 +28,9 @@ module.exports = {
       attendanceMode: f.enumOf(LiveSessionModel, 'attendanceMode').optional(),
       periodNumber: f.period.optional(),
       periodNumbers: z.array(f.period).min(1).max(12).optional(),
-      topic: optText(200, 'topic').optional()
+      roomId: z.union([f.ref, z.literal('')]).nullable().optional(),
+      topic: optText(200, 'topic').optional(),
+      showOnBoard: z.boolean().optional()
     }).strict()
   },
   'GET /active': {
@@ -57,6 +59,13 @@ module.exports = {
   'GET /status/:id': {
     params: z.object({ id: f.ref }).strict(),
     query: z.object({ _t: optCacheBuster }).strict()
+  },
+  'POST /push-board/:id': {
+    params: z.object({ id: f.ref }).strict(),
+    body: z.object({
+      showOnBoard: z.boolean().optional(),
+      roomId: z.union([f.ref, z.literal('')]).nullable().optional()
+    }).strict().optional()
   },
   'POST /end/:id': {
     params: z.object({ id: f.ref }).strict()

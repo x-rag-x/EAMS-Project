@@ -20,6 +20,14 @@
       .replace(/'/g, '&#39;');
   }
 
+  // Value for <input type="datetime-local">, which is read back as local time.
+  // toISOString() is UTC and would shift the time by the zone offset.
+  function toLocalInput(value) {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
+
   function getAuthToken() {
     try {
       if (typeof getToken === 'function') {
@@ -318,6 +326,40 @@
     },
 
     /**
+     * Sudo Admin, Super Admin, or Coordinator stops an active maintenance window early
+     */
+    async stopMaintenanceWindow(windowId, reason = 'Stopped early by user') {
+      const cleanReason = (typeof reason === 'string' && reason.trim()) ? reason.trim() : 'Stopped early by user';
+      const res = await fetch(`/api/timetable/maintenance-windows/${encodeURIComponent(windowId)}/end-early`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ reason: cleanReason })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw makeApiError(data, res.status, `Stopping maintenance window failed with HTTP ${res.status}`);
+      }
+      return data;
+    },
+
+    /**
+     * Sudo Admin, Super Admin, or Coordinator cancels a scheduled maintenance window before start
+     */
+    async cancelMaintenanceWindow(windowId, reason = 'Cancelled by user') {
+      const cleanReason = (typeof reason === 'string' && reason.trim()) ? reason.trim() : 'Cancelled by user';
+      const res = await fetch(`/api/timetable/maintenance-windows/${encodeURIComponent(windowId)}/cancel`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ reason: cleanReason })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw makeApiError(data, res.status, `Cancelling maintenance window failed with HTTP ${res.status}`);
+      }
+      return data;
+    },
+
+    /**
      * Sudo Admin or coordinator reschedules a maintenance window (PUB-23)
      */
     async rescheduleMaintenanceWindow(windowId, payload = {}) {
@@ -613,7 +655,11 @@
 
       applyBtn.addEventListener('click', async () => {
         if (!selectedMode) return;
-        const payload = { mode: selectedMode };
+        const payload = {
+          strategy: selectedMode === 'keep_mine'
+            ? 'keep-mine'
+            : (selectedMode === 'take_production' ? 'take-production' : selectedMode)
+        };
         if (selectedMode === 'keep_mine') {
           const reason = reasonInput.value.trim();
           if (!reason) {
@@ -681,7 +727,7 @@
           </div>
           <div class="modal-body" style="padding:16px 20px;overflow-y:auto;">
             <div style="font-size:12.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;margin-bottom:12px;">
-              Previous effective date <b>${esc(commit.effectiveDateKey || 'passed')}</b> can no longer go live. Pick a valid working date (&ge; 7 days from today) and re-run all 9 checks.
+              Previous effective date <b>${esc(commit.effectiveDateKey || 'passed')}</b> can no longer go live. Pick a valid date from the calendar and re-run all 9 checks.
             </div>
             <div id="tt-pd-controls-mount"></div>
             <div id="tt-pd-error" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;"></div>
@@ -863,8 +909,14 @@
       const effKey = winInfo.effectiveDateKey || commit.effectiveDateKey || '';
       const allowedFromLabel = env.allowedFromLabel || '18:00 (day before)';
       const allowedUntilLabel = env.allowedUntilLabel || '07:15 (effective day)';
-      const allowedFromIso = env.allowedFrom ? new Date(env.allowedFrom).toISOString().slice(0, 16) : '';
-      const allowedUntilIso = env.allowedUntil ? new Date(env.allowedUntil).toISOString().slice(0, 16) : '';
+      const allowedFromIso = env.allowedFrom ? toLocalInput(env.allowedFrom) : '';
+      const allowedUntilIso = env.allowedUntil ? toLocalInput(env.allowedUntil) : '';
+      // Development: default to "start now" for a short window, so go-live runs within a minute.
+      const dev = Boolean(env.devSkipWait);
+      const startIso = dev ? toLocalInput(Date.now()) : allowedFromIso;
+      const rangeNote = dev
+        ? 'Test mode: any time from now is accepted. Go-live runs within a minute of the start time.'
+        : `Between 18:00 on the day before and 07:15 on the effective date (${env.timeZone || 'Asia/Kolkata'}).`;
 
       const bg = document.createElement('div');
       bg.id = 'tt-book-window-modal';
@@ -889,20 +941,22 @@
             <div style="margin-bottom:14px;">
               <label style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">Quick Presets</label>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="btn-out tt-bw-preset" data-iso="${esc(allowedFromIso)}" style="padding:4px 10px;font-size:11.5px;">18:00 (Day Before)</button>
-                <button type="button" class="btn-out tt-bw-preset" data-iso="${esc(allowedUntilIso)}" style="padding:4px 10px;font-size:11.5px;">07:15 (Morning Of)</button>
+                ${dev
+                  ? `<button type="button" class="btn-out tt-bw-preset" data-iso="${esc(startIso)}" style="padding:4px 10px;font-size:11.5px;">Start now (test)</button>`
+                  : `<button type="button" class="btn-out tt-bw-preset" data-iso="${esc(allowedFromIso)}" style="padding:4px 10px;font-size:11.5px;">18:00 (Day Before)</button>
+                <button type="button" class="btn-out tt-bw-preset" data-iso="${esc(allowedUntilIso)}" style="padding:4px 10px;font-size:11.5px;">07:15 (Morning Of)</button>`}
               </div>
             </div>
 
             <div style="margin-bottom:14px;">
-              <label for="tt-bw-start" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Start Time (Local / UTC)</label>
-              <input type="datetime-local" id="tt-bw-start" class="inp" style="width:100%;" value="${esc(allowedFromIso)}">
-              <div style="font-size:11px;color:var(--tmu);margin-top:3px;">Between 18:00 on the day before and 07:15 on the effective date (${esc(env.timeZone || 'Asia/Kolkata')}).</div>
+              <label for="tt-bw-start" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Start Time (your local time)</label>
+              <input type="datetime-local" id="tt-bw-start" class="inp" style="width:100%;" value="${esc(startIso)}">
+              <div style="font-size:11px;color:var(--tmu);margin-top:3px;">${esc(rangeNote)}</div>
             </div>
 
             <div style="margin-bottom:14px;">
               <label for="tt-bw-duration" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Duration (Minutes, 1 to 60)</label>
-              <input type="number" id="tt-bw-duration" class="inp" min="1" max="60" value="30" style="width:100%;">
+              <input type="number" id="tt-bw-duration" class="inp" min="1" max="60" value="${dev ? 5 : 30}" style="width:100%;">
             </div>
 
             <div style="font-size:11.5px;color:var(--tmu);background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;">
@@ -984,7 +1038,7 @@
       const windowId = winDoc._id || winDoc.trackId || '';
       const env = winInfo.envelope || {};
       const effKey = winInfo.effectiveDateKey || commit.effectiveDateKey || '';
-      const curStartIso = winDoc.startTime ? new Date(winDoc.startTime).toISOString().slice(0, 16) : '';
+      const curStartIso = winDoc.startTime ? toLocalInput(winDoc.startTime) : '';
       const curDuration = winDoc.durationMinutes || 30;
 
       const bg = document.createElement('div');
@@ -1220,7 +1274,9 @@
                       Maintenance Window: <b>${esc(fmtIstDateTime(c.goLiveAt))} (IST)</b> &middot; App closes during run (PUB-23)
                     </div>
                   </div>
-                  <div style="display:flex;gap:8px;align-items:center;">
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    ${c.viewer?.canStopWindow && c.activeWindow?.trackId ? `<button type="button" class="btn-pri tt-appr-stop-window-btn" data-track="${esc(c.trackId)}" data-win="${esc(c.activeWindow.trackId)}" style="padding:5px 12px;font-size:11.5px;background:#dc2626;border-color:#b91c1c;">Stop Maintenance</button>` : ''}
+                    ${c.viewer?.canCancelWindow && c.activeWindow?.trackId ? `<button type="button" class="btn-out tt-appr-cancel-window-btn" data-track="${esc(c.trackId)}" data-win="${esc(c.activeWindow.trackId)}" style="padding:5px 12px;font-size:11.5px;color:#b45309;border-color:#fcd34d;">Cancel Window</button>` : ''}
                     ${c.viewer?.canRescheduleWindow ? `<button type="button" class="btn-out tt-appr-resched-window-btn" data-track="${esc(c.trackId)}" style="padding:5px 12px;font-size:11.5px;">Reschedule Window</button>` : ''}
                     ${c.viewer?.canWithdraw ? `<button type="button" class="btn-out tt-appr-withdraw-btn" data-track="${esc(c.trackId)}" style="padding:5px 12px;font-size:11.5px;color:#dc2626;border-color:#fca5a5;">Withdraw Push</button>` : ''}
                   </div>
@@ -1476,6 +1532,65 @@
         });
       });
 
+      containerEl.querySelectorAll('.tt-appr-stop-window-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const winId = btn.dataset.win;
+          if (!winId) return;
+          const dlg = await openActionDialog({
+            eyebrow: 'STOP ACTIVE MAINTENANCE',
+            title: `Stop ${winId}?`,
+            message: 'This immediately ends the running timetable maintenance window, brings Muster back online for all users, and unlocks booking so you can pick another time.',
+            inputLabel: 'Reason (optional)',
+            placeholder: 'e.g. Go-live cancelled or postponed',
+            defaultValue: 'Stopped early by coordinator',
+            confirmText: 'Stop Maintenance',
+            danger: true
+          });
+          if (!dlg.confirmed) return;
+          try {
+            const runStop = async () => {
+              await this.stopMaintenanceWindow(winId, dlg.value || 'Stopped early by coordinator');
+              await refresh();
+            };
+            if (typeof withBtn === 'function') {
+              await withBtn(btn, { busy: 'Stopping…', done: 'Stopped' }, runStop);
+            } else {
+              await runStop();
+            }
+          } catch (err) {
+            if (typeof dbToast === 'function') dbToast(err.message || 'Couldn’t stop the maintenance window.', 'error');
+          }
+        });
+      });
+
+      containerEl.querySelectorAll('.tt-appr-cancel-window-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const winId = btn.dataset.win;
+          if (!winId) return;
+          const dlg = await openActionDialog({
+            eyebrow: 'CANCEL SCHEDULED WINDOW',
+            title: `Cancel ${winId}?`,
+            message: 'Cancels the booked maintenance window before it starts. The commit remains ready so you can book a new window later.',
+            confirmText: 'Cancel Window',
+            danger: true
+          });
+          if (!dlg.confirmed) return;
+          try {
+            const runCancel = async () => {
+              await this.cancelMaintenanceWindow(winId, 'Cancelled by coordinator');
+              await refresh();
+            };
+            if (typeof withBtn === 'function') {
+              await withBtn(btn, { busy: 'Cancelling…', done: 'Cancelled' }, runCancel);
+            } else {
+              await runCancel();
+            }
+          } catch (err) {
+            if (typeof dbToast === 'function') dbToast(err.message || 'Couldn’t cancel the maintenance window.', 'error');
+          }
+        });
+      });
+
       // Live Countdown timer ticker (PUB-13 / FEAT-10)
       const updateCountdowns = () => {
         const banners = containerEl.querySelectorAll('.tt-appr-countdown-banner');
@@ -1723,51 +1838,244 @@
     async mountSubmitControls(containerEl, opts = {}) {
       if (!containerEl) return null;
       const workspaceId = opts.workspaceId || '';
-      let classIds = Array.isArray(opts.classIds) ? opts.classIds.map(String).filter(Boolean) : [];
+      const draftsList = Array.isArray(opts.drafts) ? opts.drafts : [];
+      const hasDraftList = draftsList.length > 0;
+      const showNoteField = Boolean(opts.withNoteField);
+      let classIds = hasDraftList
+        ? draftsList.map(d => String(d.classId)).filter(Boolean)
+        : (Array.isArray(opts.classIds) ? opts.classIds.map(String).filter(Boolean) : []);
+      let pickedIds = new Set(classIds);
+
       const validator = window.TTEffectiveDate || null;
       let calendarData = null;
       let selectedDate = opts.initialDate || '';
       let previewData = null;
+      let fixResult = null;
+      let fixBusy = false;
+      let calOpen = false;
+      let viewMonth = null;
+      let openCheckKey = null;
+      let previewReqSeq = 0;
+
+      const chevSvg = '<svg class="tt-pub-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>';
+
+      const isProjectDevEnv = () => Boolean(
+        (calendarData && (calendarData.allowAnyDate === true || Number(calendarData.minLeadDays) === 0)) ||
+        (window._publicSettings && window._publicSettings.isDev) ||
+        (window._pubSettings && window._pubSettings.isDev) ||
+        (window.Guard && window.Guard.publicSettings && window.Guard.publicSettings.isDev)
+      );
+      const isAnyDateDev = () => isProjectDevEnv();
+      const getEffectiveLeadDays = () => {
+        if (calendarData && Number.isFinite(Number(calendarData.minLeadDays))) {
+          return Number(calendarData.minLeadDays);
+        }
+        return isProjectDevEnv() ? 0 : 7;
+      };
+
+      const toIso = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      const parseKey = key => {
+        const parts = String(key || '').split('-').map(Number);
+        if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+        return new Date(parts[0], parts[1] - 1, parts[2]);
+      };
+      const addDays = (dt, n) => {
+        const next = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + n);
+        return next;
+      };
+      const fmtKey = key => {
+        const dt = parseKey(key);
+        if (!dt) return key || '';
+        return dt.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+      };
+
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      function isDateKeyValid(key) {
+        if (!key) return { ok: false, reason: 'Choose a working date' };
+        if (isAnyDateDev()) {
+          const dt = parseKey(key);
+          if (!dt) return { ok: false, reason: 'Invalid date' };
+          return { ok: true, reason: '', dayType: calendarData?.days?.[key]?.dayType || 'working' };
+        }
+        const info = calendarData?.days?.[key] || null;
+        if (info) return { ok: Boolean(info.ok), reason: info.reason || '', dayType: info.dayType || '' };
+        if (validator) {
+          return validator.validateEffectiveDate(key, new Date(), opts.calendarRows || [], {
+            classYears: opts.classYears || [],
+            minLeadDays: getEffectiveLeadDays()
+          });
+        }
+        const dt = parseKey(key);
+        if (!dt || dt < today || dt.getDay() === 0) return { ok: false, reason: 'Unavailable date' };
+        return { ok: true, reason: '' };
+      }
+
+      function computeQuickDates() {
+        const allowAny = isAnyDateDev();
+        const lead = getEffectiveLeadDays();
+        let tomDt = addDays(today, Math.max(1, lead));
+        if (!allowAny) {
+          while (tomDt.getDay() === 0) tomDt = addDays(tomDt, 1);
+        }
+        let tomKey = toIso(tomDt);
+        let tomIsTomorrow = tomKey === toIso(addDays(today, 1)) || (!allowAny && addDays(today, 1).getDay() === 0 && tomKey === toIso(addDays(today, 2)));
+        if (!isDateKeyValid(tomKey).ok && calendarData?.earliestDateKey) {
+          tomKey = calendarData.earliestDateKey;
+          const tomorrowIso = toIso(addDays(today, 1));
+          tomIsTomorrow = tomKey === tomorrowIso;
+        }
+        let nextMon = addDays(today, 7);
+        while (nextMon.getDay() !== 1) nextMon = addDays(nextMon, 1);
+        if (lead > 0) {
+          const minDt = addDays(today, lead);
+          while (nextMon < minDt) nextMon = addDays(nextMon, 7);
+        }
+        let wkKey = toIso(nextMon);
+        for (let i = 0; i < 14; i++) {
+          const candidate = toIso(addDays(nextMon, i));
+          if (isDateKeyValid(candidate).ok) {
+            wkKey = candidate;
+            break;
+          }
+        }
+        return {
+          tomKey,
+          tomLabel: tomIsTomorrow ? 'Tomorrow' : 'Earliest date',
+          wkKey
+        };
+      }
 
       containerEl.innerHTML = `
-        <div class="tt-submit-controls" style="margin-bottom:12px;">
-          <div id="tt-combined-siblings-note" class="tt-submit-combined-note" style="display:none;"></div>
-          <div style="margin-bottom:6px;">
-            <label for="prod-effective-date" style="font-size:11.5px;font-weight:600;display:block;margin-bottom:4px;">
-              Effective Date <span style="font-weight:400;color:var(--tmu);">(earliest 7 days out, working day)</span>
-            </label>
-            <input type="text" id="prod-effective-date" readonly value="${esc(selectedDate)}" placeholder="Select working date below…" style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--br);border-radius:8px;font-size:12px;background:#fff;cursor:pointer;">
+        <div class="tt-pub-bd">
+          <div>
+            ${hasDraftList ? `
+              <section class="tt-pub-sec">
+                <div class="tt-pub-sh">
+                  <h3>Drafts to submit</h3>
+                  <span><small id="tt-pub-count"></small><button type="button" class="tt-pub-link" id="tt-pub-all"></button></span>
+                </div>
+                <div class="tt-pub-drafts" id="tt-pub-drafts"></div>
+                <div id="tt-combined-siblings-note" class="tt-pub-comb" hidden></div>
+              </section>
+            ` : `
+              <div id="tt-combined-siblings-note" class="tt-pub-comb" hidden></div>
+            `}
+            <section class="tt-pub-sec">
+              <div class="tt-pub-sh">
+                <h3>Effective from</h3>
+                <small id="tt-effective-date-hint">${isProjectDevEnv() ? 'Working days only' : 'Working days only'}</small>
+              </div>
+              <input type="hidden" id="prod-effective-date" value="${esc(selectedDate)}">
+              <div class="tt-pub-pills">
+                <button type="button" class="tt-pub-pill" data-k="tom">Tomorrow</button>
+                <button type="button" class="tt-pub-pill" data-k="wk">Next week</button>
+                <button type="button" class="tt-pub-pill" data-k="pick">Pick a date</button>
+              </div>
+              <p class="tt-pub-eff" id="tt-effective-date-status">Checking available dates…</p>
+              <div class="tt-pub-cal" id="tt-effective-cal-wrap" hidden>
+                <div class="tt-pub-cm">
+                  <button type="button" id="tt-cal-prev" aria-label="Previous month">&lsaquo;</button>
+                  <span id="tt-cal-mlabel"></span>
+                  <button type="button" id="tt-cal-next" aria-label="Next month">&rsaquo;</button>
+                </div>
+                <div class="tt-pub-days" id="tt-cal-days"></div>
+              </div>
+            </section>
+            ${showNoteField ? `
+              <section class="tt-pub-sec tt-pub-fld">
+                <label for="tt-push-message">Note for the HoD <em>(optional)</em></label>
+                <input type="text" id="tt-push-message" maxlength="200" placeholder="e.g. Sem III &amp; IV balanced timetable ready for approval">
+              </section>
+            ` : ''}
+            <div id="tt-push-err" class="tt-pub-err" role="alert"></div>
           </div>
-          <div id="tt-effective-cal-wrap" class="tt-cal-picker">
-            <div style="font-size:11px;color:var(--tmu);padding:8px;text-align:center;">Loading calendar availability…</div>
-          </div>
-          <div id="tt-effective-date-status" style="font-size:11px;margin-top:5px;min-height:16px;"></div>
-          <div id="tt-submit-checks-slot" style="margin-top:8px;"></div>
+          <aside class="tt-pub-rd" aria-label="Readiness checks" id="tt-submit-checks-slot">
+            <div class="tt-pub-rd-loading">Running readiness checks…</div>
+          </aside>
         </div>
       `;
 
-      const dateInput = containerEl.querySelector('#prod-effective-date');
-      const calWrap = containerEl.querySelector('#tt-effective-cal-wrap');
+      const hiddenDateInput = containerEl.querySelector('#prod-effective-date');
+      const hintEl = containerEl.querySelector('#tt-effective-date-hint');
       const statusEl = containerEl.querySelector('#tt-effective-date-status');
+      const calEl = containerEl.querySelector('#tt-effective-cal-wrap');
+      const daysGridEl = containerEl.querySelector('#tt-cal-days');
+      const mlabelEl = containerEl.querySelector('#tt-cal-mlabel');
+      const prevBtn = containerEl.querySelector('#tt-cal-prev');
+      const nextBtn = containerEl.querySelector('#tt-cal-next');
       const combNoteEl = containerEl.querySelector('#tt-combined-siblings-note');
       const checksSlotEl = containerEl.querySelector('#tt-submit-checks-slot');
+      const draftsWrapEl = containerEl.querySelector('#tt-pub-drafts');
+      const countEl = containerEl.querySelector('#tt-pub-count');
+      const allBtnEl = containerEl.querySelector('#tt-pub-all');
 
-      function dayShortLabel(key) {
-        try {
-          const [y, m, d] = key.split('-').map(Number);
-          const dt = new Date(Date.UTC(y, m - 1, d));
-          const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-          const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-          return { dow: days[dt.getUTCDay()], dayNum: String(d), mon: months[m - 1] };
-        } catch (_) {
-          return { dow: '', dayNum: key.slice(-2), mon: '' };
-        }
+      function renderDraftsList() {
+        if (!hasDraftList || !draftsWrapEl) return;
+        draftsWrapEl.innerHTML = draftsList.map(d => {
+          const cid = String(d.classId);
+          const checked = pickedIds.has(cid) ? 'checked' : '';
+          return `
+            <label class="tt-pub-dr">
+              <input class="tt-pub-cb" type="checkbox" value="${esc(cid)}" ${checked}>
+              <span><b>${esc(d.className || cid)}</b><small>${esc(d.trackId || 'Main draft')}</small></span>
+              <span class="tt-pub-to">TR-PTT pending</span>
+            </label>
+          `;
+        }).join('');
+        syncDraftCount();
+      }
+
+      function syncDraftCount() {
+        if (!hasDraftList) return;
+        const n = pickedIds.size;
+        if (countEl) countEl.textContent = `${n} of ${draftsList.length} selected`;
+        if (allBtnEl) allBtnEl.textContent = n === draftsList.length ? 'Clear all' : 'Select all';
+      }
+
+      if (draftsWrapEl) {
+        draftsWrapEl.addEventListener('change', async e => {
+          const cb = e.target;
+          if (!cb || !cb.matches('.tt-pub-cb')) return;
+          if (cb.checked) pickedIds.add(cb.value);
+          else pickedIds.delete(cb.value);
+          classIds = [...pickedIds];
+          syncDraftCount();
+          if (classIds.length === 0) {
+            renderEmptyDraftChecks();
+            notifyChange();
+            return;
+          }
+          await loadCalendarData();
+          renderDateControls();
+          await loadPreviewChecks();
+        });
+      }
+      if (allBtnEl) {
+        allBtnEl.addEventListener('click', async () => {
+          if (pickedIds.size === draftsList.length) {
+            pickedIds = new Set();
+          } else {
+            pickedIds = new Set(draftsList.map(d => String(d.classId)));
+          }
+          classIds = [...pickedIds];
+          renderDraftsList();
+          if (classIds.length === 0) {
+            renderEmptyDraftChecks();
+            notifyChange();
+            return;
+          }
+          await loadCalendarData();
+          renderDateControls();
+          await loadPreviewChecks();
+        });
       }
 
       async function loadCalendarData() {
         if (opts.calendarData) {
           calendarData = opts.calendarData;
-        } else if (workspaceId) {
+        } else if (workspaceId && classIds.length > 0) {
           try {
             const url = `/api/timetable/workspaces/${encodeURIComponent(workspaceId)}/calendar-dates?classIds=${encodeURIComponent(classIds.join(','))}&days=35`;
             const res = await fetch(url, { headers: getAuthHeaders() });
@@ -1775,73 +2083,383 @@
           } catch (_) {}
         }
         if (!calendarData && validator) {
-          const daysMap = validator.buildCalendarDateMap(new Date(), 35, opts.calendarRows || [], { classYears: opts.classYears || [] });
+          const minLeadDays = getEffectiveLeadDays();
+          const allowAnyDate = isAnyDateDev();
+          const daysMap = validator.buildCalendarDateMap(new Date(), 35, opts.calendarRows || [], { classYears: opts.classYears || [], minLeadDays, allowAnyDate });
           calendarData = {
-            earliestDateKey: validator.earliestEffectiveDateKey(new Date(), opts.calendarRows || [], { classYears: opts.classYears || [] }),
+            minLeadDays,
+            allowAnyDate,
+            earliestDateKey: validator.earliestEffectiveDateKey(new Date(), opts.calendarRows || [], { classYears: opts.classYears || [], minLeadDays, allowAnyDate }),
             addedCombinedClasses: [],
             days: daysMap
           };
         }
-        if (calendarData) {
+        if (hintEl) {
+          const lead = getEffectiveLeadDays();
+          hintEl.textContent = isAnyDateDev()
+            ? 'Any date allowed (dev env)'
+            : (lead === 0 ? 'Working days only' : `Working days (${lead}+ days ahead)`);
+        }
+        if (calendarData && combNoteEl) {
           if (Array.isArray(calendarData.addedCombinedClasses) && calendarData.addedCombinedClasses.length) {
             const names = calendarData.addedCombinedClasses.map(x => esc(x.className || x.classId)).join(', ');
-            combNoteEl.style.display = 'block';
-            combNoteEl.innerHTML = `<b>Combined classes (PUB-9):</b> Auto-included member section(s): <b>${names}</b>`;
+            combNoteEl.hidden = false;
+            combNoteEl.innerHTML = `<b>Combined classes:</b> Linked section(s) included automatically: <b>${names}</b>`;
           } else {
-            combNoteEl.style.display = 'none';
+            combNoteEl.hidden = true;
           }
-          if (!selectedDate && calendarData.earliestDateKey) {
-            selectedDate = calendarData.earliestDateKey;
-          }
+        }
+        if (!selectedDate || !isDateKeyValid(selectedDate).ok) {
+          selectedDate = (calendarData && calendarData.earliestDateKey) || computeQuickDates().tomKey;
+        }
+        if (!viewMonth) {
+          const selDt = parseKey(selectedDate) || today;
+          viewMonth = new Date(selDt.getFullYear(), selDt.getMonth(), 1);
         }
       }
 
-      function validateCurrentDate() {
-        const info = calendarData?.days?.[selectedDate] || null;
-        if (info) {
-          return { ok: Boolean(info.ok), reason: info.reason || '', dayType: info.dayType || '' };
+      function renderDateControls() {
+        if (hiddenDateInput) hiddenDateInput.value = selectedDate || '';
+        const qd = computeQuickDates();
+        const tomPill = containerEl.querySelector('.tt-pub-pill[data-k="tom"]');
+        if (tomPill) tomPill.textContent = qd.tomLabel;
+
+        containerEl.querySelectorAll('.tt-pub-pill').forEach(p => {
+          const k = p.dataset.k;
+          const active = k === 'pick'
+            ? calOpen
+            : (!calOpen && selectedDate === (k === 'tom' ? qd.tomKey : qd.wkKey));
+          p.classList.toggle('on', active);
+        });
+
+        const v = isDateKeyValid(selectedDate);
+        if (statusEl) {
+          statusEl.classList.toggle('is-bad', !v.ok);
+          if (v.ok && selectedDate) {
+            statusEl.innerHTML = `Effective from <b>${esc(fmtKey(selectedDate))}</b>`;
+          } else {
+            statusEl.innerHTML = `Effective date unavailable: <b>${esc(v.reason || 'Please select a working day')}</b>`;
+          }
         }
-        if (validator) {
-          return validator.validateEffectiveDate(selectedDate, new Date(), opts.calendarRows || [], { classYears: opts.classYears || [] });
+
+        if (calEl) calEl.hidden = !calOpen;
+        if (!calOpen || !daysGridEl) return;
+
+        const y = viewMonth.getFullYear();
+        const m = viewMonth.getMonth();
+        const daysInMonth = new Date(y, m + 1, 0).getDate();
+        const leadBlanks = (new Date(y, m, 1).getDay() + 6) % 7;
+        const headers = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<span>${d}</span>`).join('');
+        let html = headers + '<i></i>'.repeat(leadBlanks);
+
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dt = new Date(y, m, d);
+          const key = toIso(dt);
+          const check = isDateKeyValid(key);
+          const isSel = key === selectedDate;
+          const isTd = dt.getTime() === today.getTime();
+          const tip = check.ok ? `Select ${fmtKey(key)}` : (check.reason || 'Unavailable');
+          html += `<button type="button" data-date="${esc(key)}" class="${isSel ? 'sel' : ''} ${isTd ? 'td' : ''}" title="${esc(tip)}" ${check.ok ? '' : 'disabled aria-disabled="true"'}>${d}</button>`;
         }
-        return { ok: Boolean(selectedDate), reason: selectedDate ? '' : 'Effective date is required' };
+        daysGridEl.innerHTML = html;
+        if (mlabelEl) {
+          mlabelEl.textContent = viewMonth.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+        }
+        if (prevBtn) {
+          prevBtn.disabled = !isAnyDateDev() && viewMonth <= new Date(today.getFullYear(), today.getMonth(), 1);
+        }
       }
 
-      function renderChecks() {
-        if (!checksSlotEl || !previewData || !Array.isArray(previewData.checks)) return;
-        const passedAll = Boolean(previewData.ok);
+      containerEl.querySelectorAll('.tt-pub-pill').forEach(pill => {
+        pill.addEventListener('click', () => {
+          const k = pill.dataset.k;
+          const qd = computeQuickDates();
+          if (k === 'pick') {
+            calOpen = !calOpen;
+          } else {
+            calOpen = false;
+            selectedDate = k === 'tom' ? qd.tomKey : qd.wkKey;
+          }
+          const selDt = parseKey(selectedDate) || today;
+          viewMonth = new Date(selDt.getFullYear(), selDt.getMonth(), 1);
+          renderDateControls();
+          loadPreviewChecks();
+        });
+      });
+
+      if (daysGridEl) {
+        daysGridEl.addEventListener('click', e => {
+          const btn = e.target.closest('button[data-date]');
+          if (!btn || btn.disabled) return;
+          selectedDate = btn.dataset.date || selectedDate;
+          renderDateControls();
+          loadPreviewChecks();
+        });
+      }
+      if (prevBtn) {
+        prevBtn.addEventListener('click', () => {
+          viewMonth = new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1);
+          renderDateControls();
+        });
+      }
+      if (nextBtn) {
+        nextBtn.addEventListener('click', () => {
+          viewMonth = new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 1);
+          renderDateControls();
+        });
+      }
+
+      function buildClashFixMap() {
+        const resolutions = Array.isArray(fixResult?.resolutions) ? fixResult.resolutions : [];
+        const clashes = Array.isArray(previewData?.clashes) ? previewData.clashes : [];
+        const byKind = { faculty: [], room: [] };
+        for (const c of clashes) {
+          const kind = String(c.kind || c.type || '').toLowerCase();
+          const isTeacher = kind === 'faculty' || kind === 'teacher';
+          const isRoom = kind === 'room' || kind === 'hall';
+          const pNum = Number(c.period || c.periodA || 0);
+          const match = resolutions.find(r => r?.clash?.key && c.key && r.clash.key === c.key)
+            || resolutions.find(r => {
+              const rc = r?.clash;
+              if (!rc) return false;
+              if (rc.day !== c.day || Number(rc.periodA || rc.period) !== pNum) return false;
+              if (isTeacher) return Boolean(c.teacherName && rc.teacherName && rc.teacherName === c.teacherName);
+              if (isRoom) {
+                const rn = c.roomName || c.hallName;
+                const rcn = rc.hallName || rc.roomName;
+                return Boolean(rn && rcn && rcn === rn);
+              }
+              return false;
+            }) || null;
+          if (match) {
+            if (isTeacher) byKind.faculty.push(match);
+            if (isRoom) byKind.room.push(match);
+          }
+        }
+        return byKind;
+      }
+
+      async function runWorkspaceClashFixTester(previewOnly) {
+        if (!workspaceId || fixBusy || !classIds.length) return;
+        fixBusy = true;
+        renderChecks();
+        try {
+          const res = await fetch(`/api/timetable/workspaces/${encodeURIComponent(workspaceId)}/test-fix-clashes`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+            body: JSON.stringify({ classIds, previewOnly })
+          });
+          const payload = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(payload?.error || payload?.message || 'Clash Fix Tester failed');
+          fixResult = payload?.data || payload;
+          if (!previewOnly && fixResult && fixResult.resolvedCount > 0) {
+            if (typeof window.dbToast === 'function') {
+              window.dbToast(`Applied ${fixResult.resolvedCount} clash fix(es). Re-checking readiness…`, 'success');
+            }
+            await loadPreviewChecks();
+            return;
+          }
+        } catch (err) {
+          fixResult = { error: err.message || 'Clash Fix Tester failed' };
+        } finally {
+          fixBusy = false;
+          renderChecks();
+        }
+      }
+
+      function renderEmptyDraftChecks() {
+        if (!checksSlotEl) return;
         checksSlotEl.innerHTML = `
-          <div class="tt-submit-checks-wrap">
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;font-weight:700;color:${passedAll ? '#166534' : '#991b1b'};">
-              <span>Submit Readiness Checks (${previewData.checks.filter(c => c.ok).length}/9)</span>
-              <span>${passedAll ? 'All Clear' : 'Blocked'}</span>
-            </div>
-            <div class="tt-submit-checks-list">
-              ${previewData.checks.map(chk => {
-                const warns = (chk.findings || []).filter(f => f && f.level === 'Warning');
-                return `
-                <div class="tt-submit-check-item ${chk.ok ? (warns.length ? 'warn' : 'pass') : 'fail'}" title="${esc((chk.findings || []).map(f => f.message).join(' | ') || (chk.ok ? 'Pass' : 'Failed'))}">
-                  <div style="font-weight:700;">${chk.ok ? (warns.length ? '!' : '✓') : '✕'} ${esc(chk.label)}${chk.ok && warns.length ? ` <small style="font-weight:600;opacity:0.85;">(${warns.length} warn)</small>` : ''}</div>
-                  ${!chk.ok && chk.findings && chk.findings.length ? `<div style="font-size:10px;opacity:0.9;">${esc(chk.findings[0].message)}</div>` : (warns.length ? `<div style="font-size:10px;opacity:0.85;">${esc(warns[0].message)}</div>` : '')}
-                </div>
-              `;
-              }).join('')}
-            </div>
+          <div class="tt-pub-rh">
+            <div class="tt-pub-rt"><h3>Readiness checks</h3><span class="tt-pub-badge">0 selected</span></div>
+            <p style="margin-top:8px;">Select one or more drafts on the left to run readiness checks.</p>
           </div>
         `;
       }
 
+      const CHECK_DISPLAY_LABELS = {
+        periodCount: 'Period coverage',
+        teacherClash: 'Teacher clashes',
+        hallClash: 'Hall clashes',
+        workload: 'Staff workload',
+        staffing: 'Staffing',
+        doublesAndLabs: 'Doubles and labs',
+        combinedClasses: 'Combined classes',
+        completeness: 'Completeness',
+        effectiveDate: 'Effective date'
+      };
+
+      function formatFindingRow(f, fallbackTag, fixItem) {
+        const tag = (f.details && f.details.className) || f.className || f.ruleId || f.id || fallbackTag || 'Check';
+        const raw = String(f.message || 'Issue detected.');
+        const colonIdx = raw.indexOf(':');
+        let contentHtml = esc(raw);
+        if (colonIdx > 1 && colonIdx < 36) {
+          const head = raw.slice(0, colonIdx).trim();
+          const tail = raw.slice(colonIdx + 1).trim().replace(/(\d+)\s+below minimum/i, '$1, below minimum');
+          contentHtml = `<b>${esc(head)}</b> ${esc(tail)}`;
+        }
+        const fixHtml = fixItem
+          ? (fixItem.resolved
+            ? `<div class="tt-pub-fixhint">↳ Suggested fix (${esc(fixItem.label || fixItem.strategy)}): ${esc(fixItem.summary || '')}</div>`
+            : `<div class="tt-pub-fixhint is-bad">↳ Could not auto-fix: ${esc(fixItem.summary || 'Please adjust this slot in Timetable Matrix.')}</div>`)
+          : '';
+        return `<li><span class="tt-pub-tag">${esc(tag)}</span>${contentHtml}${fixHtml}</li>`;
+      }
+
+      function renderChecks() {
+        if (!checksSlotEl || !previewData || !Array.isArray(previewData.checks)) return;
+        const checks = previewData.checks;
+        const passedAll = Boolean(previewData.ok);
+        const passedCount = checks.filter(c => c.ok).length;
+        const totalChecks = checks.length;
+
+        const decorated = checks.map((chk, idx) => {
+          const id = chk.id || chk.key || String(idx);
+          const findings = Array.isArray(chk.findings) ? chk.findings : [];
+          const fails = findings.filter(f => f && f.level !== 'Warning');
+          const warns = findings.filter(f => f && f.level === 'Warning');
+          const isFail = !chk.ok;
+          const isWarn = chk.ok && warns.length > 0;
+          const displayCount = isFail ? (fails.length || 1) : (isWarn ? warns.length : 0);
+          return {
+            chk,
+            key: id,
+            displayLabel: CHECK_DISPLAY_LABELS[id] || chk.label || 'Check',
+            findings: isFail ? (fails.length ? fails : findings) : (isWarn ? warns : []),
+            isFail,
+            isWarn,
+            displayCount
+          };
+        });
+
+        const sorted = [...decorated].sort((a, b) => (Number(b.isFail) - Number(a.isFail)) || (Number(b.isWarn) - Number(a.isWarn)));
+        const totalWarns = decorated.reduce((s, d) => s + (d.isWarn ? d.displayCount : 0), 0);
+        const flaggedChecks = decorated.filter(d => d.isWarn).length;
+        const failChecks = decorated.filter(d => d.isFail).length;
+        const clashes = Array.isArray(previewData?.clashes) ? previewData.clashes : [];
+        const canRunTester = clashes.length > 0 || decorated.some(d => d.isFail && (d.key === 'teacherClash' || d.key === 'hallClash'));
+        const resolvedCount = Number(fixResult?.resolvedCount || 0);
+        const unresolvedCount = Number(fixResult?.unresolvedCount || 0);
+        const clashFixMap = buildClashFixMap();
+
+        let sumText = 'No warnings. Ready for HoD approval.';
+        if (!passedAll) {
+          sumText = `${failChecks} blocking ${failChecks === 1 ? 'issue' : 'issues'} found. Expand the flagged ${failChecks === 1 ? 'check' : 'checks'} below to resolve before submitting.`;
+        } else if (totalWarns > 0) {
+          sumText = `${totalWarns} ${totalWarns === 1 ? 'warning' : 'warnings'} across ${flaggedChecks} ${flaggedChecks === 1 ? 'check' : 'checks'}. None block publishing, but review them before submitting.`;
+        }
+
+        const fixWord = n => (n === 1 ? 'clash fix' : 'clash fixes');
+        const manualWord = n => (n === 1 ? 'requires a manual edit' : 'require manual edits');
+        let fixMsgHtml = '';
+        if (fixResult?.error) {
+          fixMsgHtml = `<div class="tt-pub-fixmsg is-bad">${esc(fixResult.error)}</div>`;
+        } else if (fixResult && fixResult.previewOnly) {
+          const totalTested = Number(fixResult.totalInitialClashes || clashes.length);
+          fixMsgHtml = resolvedCount > 0
+            ? `<div class="tt-pub-fixmsg">Found <b>${resolvedCount}</b> automatic ${fixWord(resolvedCount)}${unresolvedCount > 0 ? ` (${unresolvedCount} ${manualWord(unresolvedCount)})` : ''}. Click <b>Apply fixes</b> to update your drafts.</div>`
+            : `<div class="tt-pub-fixmsg is-bad">Checked ${totalTested} ${totalTested === 1 ? 'clash' : 'clashes'} — no automatic slot move or room change satisfies all constraints. Please edit manually in Timetable Matrix.</div>`;
+        } else if (fixResult && !fixResult.previewOnly && resolvedCount > 0) {
+          fixMsgHtml = `<div class="tt-pub-fixmsg">Applied <b>${resolvedCount}</b> ${fixWord(resolvedCount)} to your drafts.</div>`;
+        }
+
+        const listHtml = sorted.map(item => {
+          const stateCls = item.isFail ? 'f' : (item.isWarn ? 'w' : '');
+          const icon = item.isFail ? '&#10005;' : (item.isWarn ? '!' : '&#10003;');
+          const resLabel = item.isFail
+            ? `${item.displayCount} ${item.displayCount === 1 ? 'issue' : 'issues'}`
+            : (item.isWarn ? `${item.displayCount} ${item.displayCount === 1 ? 'warning' : 'warnings'}` : 'Clear');
+          const isOpen = openCheckKey === item.key;
+
+          let detailHtml = '<li class="ok">No issues found.</li>';
+          if (item.findings.length > 0) {
+            const shown = item.findings.slice(0, 40);
+            const kindFixes = item.key === 'teacherClash' ? clashFixMap.faculty : (item.key === 'hallClash' ? clashFixMap.room : []);
+            detailHtml = shown.map((f, fIdx) => formatFindingRow(f, item.displayLabel, kindFixes[fIdx] || null)).join('')
+              + (item.findings.length > shown.length ? `<li class="more">Showing ${shown.length} of ${item.findings.length}</li>` : '');
+          } else if (item.isFail) {
+            detailHtml = '<li><span class="tt-pub-tag">Blocked</span>This readiness check did not pass.</li>';
+          }
+
+          return `
+            <div class="tt-pub-ck ${stateCls}${isOpen ? ' open' : ''}" data-ck="${esc(item.key)}">
+              <button type="button" aria-expanded="${isOpen ? 'true' : 'false'}">
+                <span class="tt-pub-ic">${icon}</span>
+                <span>${esc(item.displayLabel)}</span>
+                <span class="tt-pub-res">${esc(resLabel)}</span>
+                ${chevSvg}
+              </button>
+              <ul class="tt-pub-det">${detailHtml}</ul>
+            </div>
+          `;
+        }).join('');
+
+        checksSlotEl.innerHTML = `
+          <div class="tt-pub-rh">
+            <div class="tt-pub-rt">
+              <h3>Readiness checks</h3>
+              <span class="tt-pub-badge${passedAll ? '' : ' is-fail'}">${passedCount} of ${totalChecks} passed</span>
+            </div>
+            <div class="tt-pub-meter" style="grid-template-columns:repeat(${Math.max(1, totalChecks)}, 1fr)">
+              ${sorted.map(item => `<i class="${item.isFail ? 'f' : (item.isWarn ? 'w' : '')}" title="${esc(item.displayLabel)}"></i>`).join('')}
+            </div>
+            <p>${esc(sumText)}</p>
+            ${(canRunTester || fixResult) ? `
+              <div class="tt-pub-fixbar">
+                ${canRunTester ? `<button type="button" class="tt-pub-fixbtn" id="tt-push-test-fix-btn" ${fixBusy ? 'disabled' : ''}>${fixBusy ? 'Checking fixes…' : 'Suggest clash fixes'}</button>` : ''}
+                ${resolvedCount > 0 && fixResult?.previewOnly ? `<button type="button" class="tt-pub-fixbtn sec" id="tt-push-apply-fix-btn" ${fixBusy ? 'disabled' : ''}>Apply fixes (${resolvedCount})</button>` : ''}
+              </div>
+              ${fixMsgHtml}
+            ` : ''}
+          </div>
+          <div id="tt-pub-list">${listHtml}</div>
+        `;
+
+        const listEl = checksSlotEl.querySelector('#tt-pub-list');
+        if (listEl) {
+          listEl.addEventListener('click', e => {
+            const ck = e.target.closest('.tt-pub-ck');
+            if (!ck || e.target.closest('.tt-pub-det')) return;
+            const wasOpen = ck.classList.contains('open');
+            checksSlotEl.querySelectorAll('.tt-pub-ck.open').forEach(el => {
+              el.classList.remove('open');
+              if (el.firstElementChild) el.firstElementChild.setAttribute('aria-expanded', 'false');
+            });
+            if (wasOpen) {
+              openCheckKey = null;
+            } else {
+              openCheckKey = ck.dataset.ck || null;
+              ck.classList.add('open');
+              if (ck.firstElementChild) ck.firstElementChild.setAttribute('aria-expanded', 'true');
+            }
+          });
+        }
+
+        const testBtn = checksSlotEl.querySelector('#tt-push-test-fix-btn');
+        if (testBtn) testBtn.addEventListener('click', () => runWorkspaceClashFixTester(true));
+        const applyBtn = checksSlotEl.querySelector('#tt-push-apply-fix-btn');
+        if (applyBtn) applyBtn.addEventListener('click', () => runWorkspaceClashFixTester(false));
+      }
+
       async function loadPreviewChecks() {
-        if (!workspaceId) return;
+        if (!workspaceId || !classIds.length) {
+          if (!classIds.length) renderEmptyDraftChecks();
+          notifyChange();
+          return;
+        }
+        const reqId = ++previewReqSeq;
+        fixResult = null;
         try {
           const url = `/api/timetable/workspaces/${encodeURIComponent(workspaceId)}/submit-preview?classIds=${encodeURIComponent(classIds.join(','))}&effectiveDate=${encodeURIComponent(selectedDate || '')}`;
           const res = await fetch(url, { headers: getAuthHeaders() });
+          if (reqId !== previewReqSeq) return;
           if (res.ok) {
             previewData = await res.json();
-            if (Array.isArray(previewData.addedCombinedClasses) && previewData.addedCombinedClasses.length) {
+            if (combNoteEl && Array.isArray(previewData.addedCombinedClasses) && previewData.addedCombinedClasses.length) {
               const names = previewData.addedCombinedClasses.map(x => esc(x.className || x.classId)).join(', ');
-              combNoteEl.style.display = 'block';
-              combNoteEl.innerHTML = `<b>Combined classes (PUB-9):</b> Auto-included member section(s): <b>${names}</b>`;
+              combNoteEl.hidden = false;
+              combNoteEl.innerHTML = `<b>Combined classes:</b> Linked section(s) included automatically: <b>${names}</b>`;
             }
             renderChecks();
           }
@@ -1849,91 +2467,39 @@
         notifyChange();
       }
 
-      function renderCalendar() {
-        if (!calWrap || !calendarData?.days) return;
-        const entries = Object.values(calendarData.days).slice(0, 35);
-        if (!entries.length) {
-          calWrap.innerHTML = '<div style="font-size:11px;color:var(--tmu);">No calendar dates available.</div>';
-          return;
-        }
-        const firstInfo = dayShortLabel(entries[0].dateKey);
-        const dowOrder = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-        const leadingBlanks = Math.max(0, dowOrder.indexOf(firstInfo.dow));
-
-        calWrap.innerHTML = `
-          <div class="tt-cal-weekdays">
-            ${dowOrder.map(d => `<span>${d}</span>`).join('')}
-          </div>
-          <div class="tt-cal-grid">
-            ${Array(leadingBlanks).fill('<span></span>').join('')}
-            ${entries.map(item => {
-              const lbl = dayShortLabel(item.dateKey);
-              const isSelected = item.dateKey === selectedDate;
-              const dt = String(item.dayType || '').toLowerCase();
-              const blockedCls = item.ok
-                ? 'tt-cal-day--valid'
-                : (dt === 'holiday' ? 'tt-cal-day--blocked tt-cal-day--holiday' : ((dt === 'exam' || dt === 'assessment') ? 'tt-cal-day--blocked tt-cal-day--exam' : 'tt-cal-day--blocked'));
-              const selCls = (item.ok && isSelected) ? ' tt-cal-day--selected' : '';
-              const tooltip = item.ok ? `Select ${item.dateKey}` : (item.reason || 'Unavailable');
-              return `<button type="button" class="tt-cal-day ${blockedCls}${selCls}" data-date="${esc(item.dateKey)}" title="${esc(tooltip)}" ${item.ok ? '' : 'disabled aria-disabled="true"'}>
-                ${esc(lbl.dayNum)}<small>${esc(lbl.mon)}</small>
-              </button>`;
-            }).join('')}
-          </div>
-        `;
-
-        calWrap.querySelectorAll('.tt-cal-day--valid').forEach(btn => {
-          btn.addEventListener('click', () => {
-            selectedDate = btn.dataset.date || '';
-            if (dateInput) dateInput.value = selectedDate;
-            renderCalendar();
-            updateStatus();
-            loadPreviewChecks();
-          });
-        });
-      }
-
-      function updateStatus() {
-        if (dateInput) dateInput.value = selectedDate || '';
-        const v = validateCurrentDate();
-        if (statusEl) {
-          if (v.ok) {
-            const lbl = selectedDate ? dayShortLabel(selectedDate) : null;
-            statusEl.style.color = '#166534';
-            statusEl.textContent = `Effective starting ${selectedDate}${lbl ? ` (${lbl.dow})` : ''}`;
-          } else {
-            statusEl.style.color = '#dc2626';
-            statusEl.textContent = v.reason || 'Choose a valid working date >= 7 days out';
-          }
-        }
-      }
-
       function notifyChange() {
-        const v = validateCurrentDate();
+        const v = isDateKeyValid(selectedDate);
+        const hasDraftSelected = classIds.length > 0;
         const checksOk = previewData && Array.isArray(previewData.checks) ? Boolean(previewData.ok) : true;
         if (typeof opts.onChange === 'function') {
           opts.onChange({
             effectiveDate: selectedDate,
-            valid: Boolean(v.ok && checksOk),
+            selectedClassIds: [...classIds],
+            valid: Boolean(hasDraftSelected && v.ok && checksOk),
             dateValid: Boolean(v.ok),
             checksOk,
-            reason: !v.ok ? v.reason : (!checksOk ? 'Resolve blocked submit checks above' : ''),
+            reason: !hasDraftSelected
+              ? 'Select at least one draft'
+              : (!v.ok ? v.reason : (!checksOk ? 'Resolve blocked readiness checks before submitting' : '')),
             calendarData,
             previewData
           });
         }
       }
 
+      renderDraftsList();
       await loadCalendarData();
-      renderCalendar();
-      updateStatus();
+      renderDateControls();
       await loadPreviewChecks();
 
       return {
         getDate: () => selectedDate,
-        isValid: () => validateCurrentDate().ok && (!previewData || previewData.ok !== false),
+        getFormattedDate: () => fmtKey(selectedDate),
+        getSelectedClassIds: () => [...classIds],
+        isValid: () => classIds.length > 0 && isDateKeyValid(selectedDate).ok && (!previewData || previewData.ok !== false),
         getReason: () => {
-          const v = validateCurrentDate();
+          if (!classIds.length) return 'Select at least one draft';
+          const v = isDateKeyValid(selectedDate);
           if (!v.ok) return v.reason;
           if (previewData && previewData.ok === false) return 'Submit checks failed';
           return '';
@@ -1941,10 +2507,13 @@
         getAddedCombined: () => calendarData?.addedCombinedClasses || [],
         getPreview: () => previewData,
         refresh: async (nextOpts = {}) => {
-          if (Array.isArray(nextOpts.classIds)) classIds = nextOpts.classIds.map(String);
+          if (Array.isArray(nextOpts.classIds)) {
+            classIds = nextOpts.classIds.map(String);
+            pickedIds = new Set(classIds);
+            renderDraftsList();
+          }
           await loadCalendarData();
-          renderCalendar();
-          updateStatus();
+          renderDateControls();
           await loadPreviewChecks();
         }
       };

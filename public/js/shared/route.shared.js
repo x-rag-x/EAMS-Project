@@ -35,6 +35,9 @@
   const POP_RE = /^[bcdfghjkmnpqrstvwxz2-9]{6}$/;
   const NAME_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
   const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
+  const TRACK_ID_RE = /^TR-[A-Z]+-\d{4,6}$/; // TR-WKSP-0001 format
+  const MONTH_RE = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+  const DATE_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
   const ROUTING_KEYS = ['tab', 'page', 'pop', 'pt'];
 
   // ── Registry ──────────────────────────────────────────────────────────────────────────────────────────
@@ -75,7 +78,7 @@
       file: 'teacher.html',
       wired: true,
       tabs: 'dashboard:dash schedule:sched attendance:att classes:my-classes approvals:approvals od:od leaves:my-leaves grievance:griev ' +
-        'roster:roster registry:registry workload:workload timetable-verify:tt-verify device-verify:device-verify reports:rep notifications:notifications profile:profile',
+        'roster:roster registry:registry class-timetable:advisor-tt workload:workload timetable-verify:tt-verify device-verify:device-verify reports:rep notifications:notifications profile:profile',
       subs: {
         schedule: 'timetable:tt week:week day:day',
         classes: 'students:stu attendance:att defaulters:def insights:insights',
@@ -133,8 +136,8 @@
     timetable: {
       file: 'timetable.html',
       wired: true, // own address code (timetable.page.js ttSearch/ttUrlFor), no MusterRouter.start
-      tabs: 'hub:hub dashboard:dashboard grid:grid workload:workload rooms:rooms overview:overview exports:exports ' +
-        'autogen:autogen subjects:subjects approvals:approvals history:history attendance:attendance notifications:notifications',
+      tabs: 'workspaces:hub workspace:workspace classes:classes dashboard:dashboard grid:grid manage-matrix:mxm workload:workload rooms:rooms exports:exports ' +
+        'autogen:autogen subjects:subjects approvals:approvals history:history attendance:attendance notifications:notifications share:share rulebook:rulebook',
       pops: 'mqq388:slot-modal:slot dkfm5s:comment-modal:slot qhjwfz:faculty-conflict-modal:teacher wxxvxt:tt-subject-modal:subject'
     },
     control: {
@@ -280,7 +283,8 @@
     });
     const q = splitQuery(search);
     const res = {
-      portal, tab: P.def, sub: null, record: null, ws: null, cls: null,
+      portal, tab: P.def, sub: null, record: null, ws: null, cls: null, wsTrackId: null,
+      mxmDept: null, mxmCls: null, mxmMonth: null, mxmMode: null, mxmDate: null,
       pop: null, popId: null, popKind: null, popTab: null,
       legacyTab: null, legacySub: null, query: {}, unknown: false
     };
@@ -288,15 +292,71 @@
 
     let i = 0;
     if (segs.length) {
-      const t = tabBySeg(P, segs[0]);
+      let t = tabBySeg(P, segs[0]);
+      if (!t && portal === 'timetable' && segs[0] === 'mxm') t = tabBySeg(P, 'manage-matrix');
       if (t) { res.tab = t.seg; i = 1; } else { res.unknown = true; i = segs.length; }
     }
+    // /timetable/share/... → dedicated shared timetable viewer
+    if (portal === 'timetable' && res.tab === 'share' && i < segs.length) {
+      res.shareSegs = segs.slice(i).filter(s => /^[A-Za-z0-9_-]{1,80}$/.test(s));
+      if (res.shareSegs.length !== segs.length - i) res.unknown = true;
+      i = segs.length;
+    }
+    // /timetable/workspace/TR-WKSP-0021 → workspace hub with workspace open
+    if (portal === 'timetable' && res.tab === 'workspace' && i < segs.length) {
+      const trackId = segs[i];
+      if (TRACK_ID_RE.test(trackId)) { res.wsTrackId = trackId; i++; }
+      else { res.unknown = true; i = segs.length; }
+    }
+    // /timetable/grid/workspace-name/class-name or /timetable/grid/class-name → class matrix
     if (portal === 'timetable' && res.tab === 'grid' && i < segs.length) {
       const rest = segs.slice(i);
       if (rest.length === 2 && isName(rest[0]) && isName(rest[1])) { res.ws = rest[0]; res.cls = rest[1]; }
       else if (rest.length === 1 && isName(rest[0])) { res.cls = rest[0]; }
       else res.unknown = true;
       i = segs.length;
+    }
+    // /timetable/manage-matrix[/<dept>[/<month>|<class>[/<month>|/week/<date>|/day/<date>]]]
+    if (portal === 'timetable' && res.tab === 'manage-matrix') {
+      if (q.view === 'cards') res.mxmMode = 'cards';
+      if (i < segs.length) {
+        const rest = segs.slice(i);
+        if (isName(rest[0]) && !MONTH_RE.test(rest[0]) && !DATE_RE.test(rest[0])) {
+          res.mxmDept = rest[0];
+          if (rest.length === 2) {
+            if (MONTH_RE.test(rest[1])) {
+              res.mxmMonth = rest[1];
+            } else if (isName(rest[1]) && !DATE_RE.test(rest[1])) {
+              res.mxmCls = rest[1];
+              res.mxmMode = 'month';
+            } else {
+              res.unknown = true;
+            }
+          } else if (rest.length === 3 && isName(rest[1]) && !MONTH_RE.test(rest[1]) && !DATE_RE.test(rest[1])) {
+            res.mxmCls = rest[1];
+            if (MONTH_RE.test(rest[2])) {
+              res.mxmMonth = rest[2];
+              res.mxmMode = 'month';
+            } else if (DATE_RE.test(rest[2])) {
+              res.mxmDate = rest[2];
+              res.mxmMonth = rest[2].slice(0, 7);
+              res.mxmMode = 'day';
+            } else {
+              res.unknown = true;
+            }
+          } else if (rest.length === 4 && isName(rest[1]) && !MONTH_RE.test(rest[1]) && (rest[2] === 'week' || rest[2] === 'day') && DATE_RE.test(rest[3])) {
+            res.mxmCls = rest[1];
+            res.mxmMode = rest[2];
+            res.mxmDate = rest[3];
+            res.mxmMonth = rest[3].slice(0, 7);
+          } else if (rest.length > 1) {
+            res.unknown = true;
+          }
+        } else {
+          res.unknown = true;
+        }
+        i = segs.length;
+      }
     }
     if (i < segs.length) {
       const s = subBySeg(P, res.tab, segs[i]);
@@ -325,7 +385,7 @@
 
   /**
    * Write an address.
-   * @param {{portal, tab?, sub?, legacyTab?, legacySub?, record?, ws?, cls?, pop?, popId?, popTab?, query?}} parts
+   * @param {{portal, tab?, sub?, legacyTab?, legacySub?, record?, ws?, cls?, wsTrackId?, pop?, popId?, popTab?, query?}} parts
    *   tab/sub are segments; legacyTab/legacySub are the page's own ids. pop is a code, or popId an element id.
    */
   function build(parts) {
@@ -355,9 +415,32 @@
     const segs = [P.base];
     const bareOk = P.bare && tab === P.def && !sub && !record;
     if (!bareOk) segs.push(tab);
+    // /timetable/share/...
+    if (P.name === 'timetable' && tab === 'share' && Array.isArray(parts.shareSegs)) {
+      parts.shareSegs.forEach(s => { if (/^[A-Za-z0-9_-]{1,80}$/.test(String(s || ''))) segs.push(String(s)); });
+    }
+    // /timetable/workspace/TR-WKSP-0021
+    if (P.name === 'timetable' && tab === 'workspace' && parts.wsTrackId && TRACK_ID_RE.test(parts.wsTrackId)) {
+      segs.push(parts.wsTrackId);
+    }
+    // /timetable/grid/workspace-name/class-name or /timetable/grid/class-name
     if (P.name === 'timetable' && tab === 'grid' && isName(parts.cls)) {
       if (isName(parts.ws)) segs.push(parts.ws);
       segs.push(parts.cls);
+    }
+    // /timetable/manage-matrix[/<dept>[/<month>|<class>[/<month>|/week/<date>|/day/<date>]]]
+    if (P.name === 'timetable' && tab === 'manage-matrix' && isName(parts.mxmDept) && !MONTH_RE.test(parts.mxmDept) && !DATE_RE.test(parts.mxmDept)) {
+      segs.push(parts.mxmDept);
+      if (isName(parts.mxmCls) && !MONTH_RE.test(parts.mxmCls) && !DATE_RE.test(parts.mxmCls)) {
+        segs.push(parts.mxmCls);
+        if ((parts.mxmMode === 'week' || parts.mxmMode === 'day') && DATE_RE.test(String(parts.mxmDate || ''))) {
+          segs.push(parts.mxmMode, parts.mxmDate);
+        } else if (MONTH_RE.test(String(parts.mxmMonth || ''))) {
+          segs.push(parts.mxmMonth);
+        }
+      } else if (MONTH_RE.test(String(parts.mxmMonth || ''))) {
+        segs.push(parts.mxmMonth);
+      }
     }
     if (sub) segs.push(sub);
     if (record) segs.push(record);
@@ -445,6 +528,10 @@
    * (/hod/attendance -> 'controller'), otherwise the last path segment as before ('/index.html' -> 'index').
    */
   function pageKeyOf(pathname) {
+    const pNorm = String(pathname || '').toLowerCase().replace(/\/+$/, '');
+    if (pNorm === '/timetable-share.html' || pNorm === '/timetable/share' || pNorm.indexOf('/timetable/share/') === 0) {
+      return 'timetable-share';
+    }
     const portal = portalOf(pathname);
     if (portal) return PORTALS[portal].file.replace(/\.html$/, '');
     const last = String(pathname || '').split('/').pop().replace(/\.html$/i, '').toLowerCase();

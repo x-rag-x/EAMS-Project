@@ -10,7 +10,8 @@ const ruleSchema = z.object({
   maxPerWeek: z.coerce.number().int().min(0).max(60),
   maxPerDay: z.coerce.number().int().min(0).max(12).optional(),
   maxInRow: z.coerce.number().int().min(0).max(12).optional(),
-  floorLoad: z.coerce.number().int().min(0).max(60).optional()
+  floorLoad: z.coerce.number().int().min(0).max(60).optional(),
+  rank: z.coerce.number().int().min(0).max(999).nullable().optional()
 }).strict();
 
 module.exports = {

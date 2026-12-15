@@ -91,6 +91,7 @@ const TimingSetSchema = new Schema({
   periods:           { type: [PeriodSchema], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'periods exceeds max length 200' } },
   morningBreakAfter: Number,
   lunchAfter:        Number,
+  teaBreakAfter:     Number,
   isDefault:         { type: Boolean, default: false },
 }, { timestamps: true });
 
@@ -185,7 +186,8 @@ const SmartBoardSchema = new Schema({
   deviceId:        { type: String, required: true, unique: true, trim: true, maxlength: 64 },
   buildingId:      { type: Schema.Types.ObjectId, ref: 'Building' },
   roomId:          { type: Schema.Types.ObjectId, ref: 'Room' },
-  status:          { type: String, enum: ['Active', 'Inactive', 'Maintenance', 'Disabled'], default: 'Active', maxlength: 64, trim: true },
+  lastRoomId:      { type: Schema.Types.ObjectId, ref: 'Room', default: null },
+  status:          { type: String, enum: ['Awaiting', 'Active', 'Inactive', 'Maintenance', 'Disabled'], default: 'Active', maxlength: 64, trim: true },
   firmwareVersion: { type: String, default: '', maxlength: 64, trim: true },
   registeredAt:    { type: Date, default: Date.now },
   registeredBy:    { type: String, maxlength: 64, trim: true },

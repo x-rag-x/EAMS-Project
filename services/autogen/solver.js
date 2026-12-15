@@ -5,11 +5,13 @@
  */
 'use strict';
 
+const crypto = require('node:crypto');
 const TTTime = require('../../public/js/shared/ttTime.shared');
 const TTRules = require('../../public/js/shared/ttRules.shared');
 const { buildConditionPolicy } = require('./conditions');
 const { certifyAll } = require('./certify');
 const { pickTwoOptionsPerClass, computeGridDiversityPct } = require('./diversity');
+const { runPostAutogenAuditAndFix } = require('./postAutogenAudit');
 
 const EJECTION_MAX_DEPTH = 4;
 const MAX_CANDIDATE_POOL = 32;
@@ -23,6 +25,7 @@ function retainTopCandidates(candidates, targetIds, maxPool = MAX_CANDIDATE_POOL
   if (!Array.isArray(candidates) || candidates.length <= maxPool) return candidates;
   const sorted = [...candidates].sort((a, b) =>
     (a.hardViolationCount - b.hardViolationCount)
+    || ((a.postAuditIssues || 0) - (b.postAuditIssues || 0))
     || (a.unplacedCount - b.unplacedCount)
     || (b.prefScore - a.prefScore)
   );
@@ -93,15 +96,18 @@ function intervalsOverlap(a, b) {
   return Boolean(a && b && TTTime.overlaps(a, b));
 }
 
-function getTeacherPolicyLimits(teacher, workloadPolicy) {
+function getTeacherPolicyLimits(teacher, workloadPolicy, policy = null) {
   const desig = String(teacher?.designation || 'Assistant Professor').trim();
   const p = (workloadPolicy && (workloadPolicy[desig] || workloadPolicy[desig.toLowerCase()])) || {};
   const weeklyMax = Number(p.weeklyMax || p.maxPerWeek || 24);
   const floor = Number(p.floor || p.floorLoad || 8);
-  let respDeduction = Number(teacher?.responsibilityLoad || 0);
-  if (!respDeduction && Array.isArray(teacher?.responsibilities)) {
-    for (const r of teacher.responsibilities) {
-      if (r && typeof r === 'object') respDeduction += (Number(r.workloadPeriodsPerWeek) || 0);
+  let respDeduction = 0;
+  if (!policy || policy.isEnabled('STF-9')) {
+    respDeduction = Number(teacher?.responsibilityLoad || 0);
+    if (!respDeduction && Array.isArray(teacher?.responsibilities)) {
+      for (const r of teacher.responsibilities) {
+        if (r && typeof r === 'object') respDeduction += (Number(r.workloadPeriodsPerWeek) || 0);
+      }
     }
   }
   return {
@@ -156,18 +162,15 @@ function selectCandidateRoomsForClass(snapshot, policy, classIds, isLab, rng, op
     const rid = c?.roomId ? String(c.roomId) : (c?.hallId ? String(c.hallId) : '');
     if (rid && !primaryOwnerByRoom.has(rid)) primaryOwnerByRoom.set(rid, String(c.id || c._id));
   }
-  if (!isCombined && classIds.length === 1 && homeHallId) {
+  if ((!policy || policy.isEnabled('HALL-6')) && !isCombined && classIds.length === 1 && homeHallId) {
+    // HALL-6: a class's theory is held only in its home hall. No fallback: when the home hall is
+    // unavailable (or is not a classroom) there is no candidate room and the session goes to the unplaced list.
     const homeRaw = (snapshot.halls || []).find(h => String(h.id) === homeHallId);
     const homeAvailable = homeRaw && (!policy || !policy.isEnabled('HALL-5') || homeRaw.status === 'Available' || !homeRaw.status);
     if (homeAvailable && homeRaw.type !== 'Lab' && homeRaw.rawType !== 'Lab') {
       return [homeRaw];
     }
-    const targetCid = String(classIds[0]);
-    const unreserved = clsRooms.filter(r => {
-      const owner = primaryOwnerByRoom.get(String(r.id));
-      return !owner || owner === targetCid;
-    });
-    return shuffle(unreserved.length ? unreserved : clsRooms, rng);
+    return [];
   }
   const ordered = [];
   if (homeHallId) {
@@ -194,13 +197,19 @@ function buildTaskQueueForState(snapshot, strategy, staffingMode, policy, rng) {
   const teacherById = new Map((snapshot.teachers || []).map(t => [String(t.id || t._id), t]));
   const classById = new Map((snapshot.classes || []).map(c => [String(c.id || c._id), c]));
 
+  const useGen9 = !policy || policy.isEnabled('GEN-9');
+  const useGen11 = !policy || policy.isEnabled('GEN-11');
+  const useStf7 = !policy || policy.isEnabled('STF-7');
+  const useStf16 = !policy || policy.isEnabled('STF-16');
+  const effectiveStaffingMode = (!policy || policy.isEnabled('GEN-12')) ? staffingMode : 'keep';
+
   const externalLoadByTeacher = new Map();
   const externalSubjectsByTeacher = new Map();
   const seenExtComb = new Set();
   for (const ps of snapshot.productionSlots || []) {
     if (!ps || !ps.teacherId) continue;
     const tid = String(ps.teacherId);
-    const combKey = ps.combinedGroupId ? `${tid}|${ps.combinedGroupId}` : '';
+    const combKey = (useStf7 && ps.combinedGroupId) ? `${tid}|${ps.combinedGroupId}` : '';
     if (!combKey || !seenExtComb.has(combKey)) {
       if (combKey) seenExtComb.add(combKey);
       externalLoadByTeacher.set(tid, (externalLoadByTeacher.get(tid) || 0) + (Number(ps.span) || 1));
@@ -221,10 +230,12 @@ function buildTaskQueueForState(snapshot, strategy, staffingMode, policy, rng) {
   for (const cid of targetIds) {
     const cfg = snapshot.classConfigs[cid] || {};
     const draftGrid = Array.isArray(cfg.draftGrid) ? cfg.draftGrid : [];
-    const pinnedSlots = draftGrid.filter(s => s && (s.pinned || s.isPinned)).map(s => ({ ...s, classId: cid }));
+    const pinnedSlots = useGen9
+      ? draftGrid.filter(s => s && (s.pinned || s.isPinned)).map(s => ({ ...s, classId: cid }))
+      : [];
     const preservedSlots = [...pinnedSlots];
 
-    if (strategy === 'fix' && draftGrid.length > 0) {
+    if (strategy === 'fix' && useGen11 && draftGrid.length > 0) {
       const siblingOther = targetIds
         .filter(o => o !== cid)
         .flatMap(o => (snapshot.classConfigs[o]?.draftGrid || []));
@@ -240,7 +251,8 @@ function buildTaskQueueForState(snapshot, strategy, staffingMode, policy, rng) {
         slots: draftGrid,
         productionSlots: [...(snapshot.productionSlots || []), ...siblingOther],
         draftSlots: snapshot.draftSlots || [],
-        classId: cid
+        classId: cid,
+        enabledRules: snapshot.enabledRules || (policy && policy.rulebookRules) || null
       });
 
       const offendingKeys = new Set();
@@ -313,12 +325,12 @@ function buildTaskQueueForState(snapshot, strategy, staffingMode, policy, rng) {
 
   const getTeacherUsedAndHeadroom = (tid, newPartKey) => {
     const t = teacherById.get(tid);
-    const limits = getTeacherPolicyLimits(t, snapshot.workloadPolicy);
+    const limits = getTeacherPolicyLimits(t, snapshot.workloadPolicy, policy);
     const baseSubjs = externalSubjectsByTeacher.get(tid);
     const allocSubjs = allocatedSubjectsByTeacher.get(tid);
     const combinedSet = new Set([...(baseSubjs || []), ...(allocSubjs || [])]);
-    const curPrep = Math.max(0, combinedSet.size - 1);
-    const newSubjPrepDelta = (newPartKey && !combinedSet.has(newPartKey) && combinedSet.size >= 1) ? 1 : 0;
+    const curPrep = useStf16 ? Math.max(0, combinedSet.size - 1) : 0;
+    const newSubjPrepDelta = (useStf16 && newPartKey && !combinedSet.has(newPartKey) && combinedSet.size >= 1) ? 1 : 0;
     const curLoad = (externalLoadByTeacher.get(tid) || 0) + (allocatedLoadDelta.get(tid) || 0) + curPrep;
     return { limits, curLoad, newSubjPrepDelta, remaining: limits.allowedMax - curLoad - newSubjPrepDelta };
   };
@@ -339,7 +351,7 @@ function buildTaskQueueForState(snapshot, strategy, staffingMode, policy, rng) {
     const lockedTid = (targetCids.length === 1 && pCounts?.has(partKey)) ? tByPart?.get(partKey) : null;
     if (lockedTid && teacherById.has(lockedTid)) return lockedTid;
 
-    if (targetCids.length === 1 && staffingMode === 'keep' && tByPart?.has(partKey)) {
+    if (targetCids.length === 1 && effectiveStaffingMode === 'keep' && tByPart?.has(partKey)) {
       const keepTid = tByPart.get(partKey);
       const keepDoc = teacherById.get(keepTid);
       const keepDept = String(keepDoc?.departmentId || keepDoc?.deptId || '').trim();
@@ -368,10 +380,10 @@ function buildTaskQueueForState(snapshot, strategy, staffingMode, policy, rng) {
       if (policy.isEnabled('STF-5') && usage.remaining <= 0) continue;
       if (policy.isEnabled('STF-2') && targetCids.some(c => getStf2CountIfAdded(tid, c, partKey) > 2)) continue;
 
-      let score = (Number(snapshot.teacherSeniority?.[tid] || 0) / 1e6) * 2;
-      if (targetCids.some(c => String(t.isAdvisorOf || '') === c)) score += 40;
+      let score = (!policy || policy.isEnabled('STF-11')) ? ((Number(snapshot.teacherSeniority?.[tid] || 0) / 1e6) * 2) : 0;
+      if ((!policy || policy.isEnabled('STF-3')) && targetCids.some(c => String(t.isAdvisorOf || '') === c)) score += 40;
       if (Array.isArray(t.strongSubjects) && t.strongSubjects.some(sid => String(sid) === String(subj.id))) score += 15;
-      if (tByPart?.get(partKey) === tid) score += 25;
+      if ((!policy || policy.isEnabled('STF-6')) && tByPart?.get(partKey) === tid) score += 25;
       if (neededPeriods > 0 && usage.remaining >= neededPeriods) score += 50;
       score += Math.max(0, usage.remaining);
       score += rng() * 5;
@@ -581,7 +593,7 @@ function buildTaskQueueForState(snapshot, strategy, staffingMode, policy, rng) {
         subjectName: subj.name || '',
         part: pInfo.part,
         shortfall: needed,
-        reason: pInfo.isLab ? 'GEN-7: No Available lab hall (HALL-3/HALL-5).' : 'GEN-7: No Available classroom (HALL-5/HALL-6).'
+        reason: pInfo.isLab ? 'GEN-7: No Available lab hall (HALL-3/HALL-5).' : 'GEN-7: Home hall is unavailable or not set as a classroom; theory has no fallback hall (HALL-5/HALL-6).'
       });
       continue;
     }
@@ -730,36 +742,46 @@ function canPlaceBlock(task, day, period, hall, state, snapshot, policy, rejectC
   const candInt = slotInterval(tsCode, day, period, span);
   if (!candInt) return fail('window');
 
+  const useTim2 = !policy || policy.isEnabled('TIM-2');
+  const useStf4 = !policy || policy.isEnabled('STF-4');
+  const useHall2 = !policy || policy.isEnabled('HALL-2');
+  const useSat5 = !policy || policy.isEnabled('SAT-5');
+
   const checkOverlapList = (slotList, fallbackTs) => {
     for (const s of slotList) {
       if (!s || s.day !== day) continue;
       if (targetCidSet.has(String(s.classId || ''))) continue;
       const otherTs = classTimingById[String(s.classId)] || fallbackTs;
-      const otherInt = slotInterval(otherTs, day, s.period, s.span || 1);
-      if (!intervalsOverlap(candInt, otherInt)) continue;
-      if (task.teacherId && String(s.teacherId || '') === task.teacherId) return 'teacherBusy';
-      if (hall && String(s.hallId || s.roomId || '') === String(hall.id)) return 'hallBusy';
+      const doesOverlap = useTim2
+        ? intervalsOverlap(candInt, slotInterval(otherTs, day, s.period, s.span || 1))
+        : (period <= Number(s.period) + Math.max(1, Number(s.span || 1) || 1) - 1 && Number(s.period) <= endP);
+      if (!doesOverlap) continue;
+      const checkSat = day !== 'Saturday' || useSat5;
+      if (checkSat && useStf4 && task.teacherId && String(s.teacherId || '') === task.teacherId) return 'teacherBusy';
+      if (checkSat && useHall2 && hall && String(s.hallId || s.roomId || '') === String(hall.id)) return 'hallBusy';
     }
     return '';
   };
 
-  const prodClash = checkOverlapList(snapshot.productionSlots || [], tsCode);
-  if (prodClash) return fail(prodClash);
-  for (const cid of Object.keys(gridsByClass)) {
-    if (targetCidSet.has(cid)) continue;
-    const gridClash = checkOverlapList(gridsByClass[cid] || [], tsCode);
-    if (gridClash) return fail(gridClash);
+  if (useStf4 || useHall2) {
+    const prodClash = checkOverlapList(snapshot.productionSlots || [], tsCode);
+    if (prodClash) return fail(prodClash);
+    for (const cid of Object.keys(gridsByClass)) {
+      if (targetCidSet.has(cid)) continue;
+      const gridClash = checkOverlapList(gridsByClass[cid] || [], tsCode);
+      if (gridClash) return fail(gridClash);
+    }
   }
 
   // STF-8 & STF-14 check for teacher across day
   if (task.teacherId) {
     const tDoc = teacherById.get(task.teacherId);
-    const limits = getTeacherPolicyLimits(tDoc, snapshot.workloadPolicy);
+    const limits = getTeacherPolicyLimits(tDoc, snapshot.workloadPolicy, policy);
     const isSatMode1 = snapshot.saturdayMode === 'Mode 1' && day === 'Saturday';
     if (policy.isEnabled('STF-5') && !isSatMode1) {
       const partKey = `${task.subjectId}:${task.isLab || task.kind === 'lab' || task.part === 'lab' ? 'lab' : 'theory'}`;
-      const stats = computeTeacherWorkloadStats(task.teacherId, state, snapshot);
-      const addedPrep = (!stats.distinctSubjs.has(partKey) && stats.distinctSubjs.size >= 1) ? 1 : 0;
+      const stats = computeTeacherWorkloadStats(task.teacherId, state, snapshot, policy);
+      const addedPrep = (policy.isEnabled('STF-16') && !stats.distinctSubjs.has(partKey) && stats.distinctSubjs.size >= 1) ? 1 : 0;
       if ((stats.workload + span + stats.prepLoad + addedPrep) > limits.allowedMax) return fail('stf5');
     }
     const dayIntervals = [{ startMin: candInt.startMin, endMin: candInt.endMin, span }];
@@ -812,14 +834,16 @@ function canPlaceBlock(task, day, period, hall, state, snapshot, policy, rejectC
 
   // Soft score (prefer home hall, avoid ENV-10 softOccupancy, avoid P1/P9 piling, add rng diversity jitter)
   let softScore = 100 + state.rng() * 18;
-  for (const od of snapshot.draftSlots || []) {
-    if (od.day !== day) continue;
-    const oInt = slotInterval(classTimingById[String(od.classId)] || tsCode, day, od.period, od.span || 1);
-    if (intervalsOverlap(candInt, oInt) && task.teacherId && String(od.teacherId || '') === task.teacherId) {
-      softScore -= 25;
+  if (!policy || policy.isEnabled('ENV-10')) {
+    for (const od of snapshot.draftSlots || []) {
+      if (od.day !== day) continue;
+      const oInt = slotInterval(classTimingById[String(od.classId)] || tsCode, day, od.period, od.span || 1);
+      if (intervalsOverlap(candInt, oInt) && task.teacherId && String(od.teacherId || '') === task.teacherId) {
+        softScore -= 25;
+      }
     }
   }
-  if (period === 1 || endP === 9) softScore -= 4;
+  if ((!policy || policy.isEnabled('STF-15')) && (period === 1 || endP === 9)) softScore -= 4;
 
   return { ok: true, softScore };
 }
@@ -910,7 +934,7 @@ function taskFromSlot(slot, classCfg, snapshot, policy) {
 
 function commitTaskPlacement(task, pick, state) {
   if (Array.isArray(task.combinedClassIds) && task.combinedClassIds.length >= 2) {
-    const combId = `cg_${task.subjectId}_${pick.day}_${pick.period}`;
+    const combId = crypto.createHash('sha1').update(`cg_${task.subjectId}_${pick.day}_${pick.period}`).digest('hex').slice(0, 24);
     const members = task.combinedClassIds.map(String);
     for (const cid of members) {
       const others = members.filter(x => x !== cid);
@@ -981,21 +1005,30 @@ function tryPlaceWithEjection(task, state, snapshot, policy, depth = 0, rejectCo
 /**
  * Returns teacher's live weekly workload, distinct subject-parts, and STF-16 prepLoad across state + productionSlots.
  */
-function computeTeacherWorkloadStats(teacherId, state, snapshot) {
+function computeTeacherWorkloadStats(teacherId, state, snapshot, policy = null) {
   if (!teacherId) return { workload: 0, distinctSubjs: new Set(), prepLoad: 0, totalLoad: 0 };
   const tid = String(teacherId);
   let workload = 0;
   const distinctSubjs = new Set();
   const seenSessions = new Set();
+  const useStf7 = !policy || policy.isEnabled('STF-7');
+  const useStf13 = !policy || policy.isEnabled('STF-13');
+  const useStf16 = !policy || policy.isEnabled('STF-16');
+  const useSat1 = !policy || policy.isEnabled('SAT-1');
+  const useSat8 = !policy || policy.isEnabled('SAT-8');
   const countList = (list) => {
     for (const s of list || []) {
       if (!s || String(s.teacherId || '') !== tid) continue;
-      const isSatMode1 = snapshot.saturdayMode === 'Mode 1' && s.day === 'Saturday';
-      if (s.kind !== 'activity' && !s.activityId && s.subjectId) {
+      const isActivity = (s.kind === 'activity' || s.activityId);
+      if (isActivity && !useStf13) continue;
+      const isSat = s.day === 'Saturday';
+      if (isSat && ((snapshot.saturdayMode !== 'Mode 2' && useSat1) || (snapshot.saturdayMode === 'Mode 2' && !useSat8))) {
+        continue;
+      }
+      if (!isActivity && s.subjectId) {
         distinctSubjs.add(getSlotPartKey(s));
       }
-      if (isSatMode1) continue;
-      const sKey = s.combinedGroupId ? `cg:${s.combinedGroupId}` : `${s.classId}:${s.day}:${s.period}`;
+      const sKey = (useStf7 && s.combinedGroupId) ? `cg:${s.combinedGroupId}` : `${s.classId}:${s.day}:${s.period}`;
       if (seenSessions.has(sKey)) continue;
       seenSessions.add(sKey);
       workload += Math.max(1, Number(s.span || 1) || 1);
@@ -1003,12 +1036,12 @@ function computeTeacherWorkloadStats(teacherId, state, snapshot) {
   };
   for (const g of Object.values(state.gridsByClass || {})) countList(g);
   countList(snapshot.productionSlots || []);
-  const prepLoad = Math.max(0, distinctSubjs.size - 1);
+  const prepLoad = useStf16 ? Math.max(0, distinctSubjs.size - 1) : 0;
   return { workload, distinctSubjs, prepLoad, totalLoad: workload + prepLoad };
 }
 
-function computeTeacherLiveWeeklyLoad(teacherId, state, snapshot) {
-  return computeTeacherWorkloadStats(teacherId, state, snapshot).totalLoad;
+function computeTeacherLiveWeeklyLoad(teacherId, state, snapshot, policy = null) {
+  return computeTeacherWorkloadStats(teacherId, state, snapshot, policy).totalLoad;
 }
 
 /**
@@ -1327,8 +1360,11 @@ function runSingleAttempt(snapshot, options, policy, seedInt) {
   // TIM-9 / TIM-10: Fill leftover empty weekday periods using real curriculum subjects cleanly
   if (policy.isEnabled('TIM-9') || policy.isEnabled('TIM-10')) {
     fillEmptyWeekdaySlotsForTim9(snapshot, state, policy, fillCandidatesByClass);
-    cert = certifyAll(snapshot, gridsByClass, policy);
   }
+
+  // Post-AutoGen audit & automatic repair (nearby/gap-1 same-subject singles, <= 2 doubles/day, P1 staff/subject repeat)
+  const postAudit = runPostAutogenAuditAndFix(snapshot, gridsByClass, policy, state);
+  cert = certifyAll(snapshot, gridsByClass, policy);
 
   for (const [cid, p13List] of Object.entries(per13WarningsByClass)) {
     if (!cert.perClass[cid] || !p13List.length) continue;
@@ -1343,6 +1379,8 @@ function runSingleAttempt(snapshot, options, policy, seedInt) {
     grids: gridsByClass,
     evaluations: cert.perClass,
     hardViolationCount: cert.totalHard,
+    postAuditIssues: postAudit.issueCount,
+    postAuditSummary: postAudit,
     unplacedCount,
     unplacedByClass,
     prefScore
@@ -1375,7 +1413,11 @@ function solve(input = {}) {
   } = input;
 
   const startMs = Date.now();
-  const policy = buildConditionPolicy(conditions);
+  if (snapshot && Array.isArray(snapshot.timingSets) && snapshot.timingSets.length) {
+    TTTime.applyTimingSets(snapshot.timingSets);
+  }
+  const policy = buildConditionPolicy(conditions, (snapshot && snapshot.enabledRules) || input.enabledRules || null);
+  const useGen4 = policy.isEnabled('GEN-4');
   const targetIds = (snapshot.targetClassIds || []).map(String);
   const baseGridsByClass = {};
   for (const cid of targetIds) {
@@ -1404,11 +1446,12 @@ function solve(input = {}) {
     candidates.push(cand);
     const { placedTotal, targetTotal } = countCandidatePeriods(cand);
     const candUnplacedPeriods = Math.max(0, targetTotal - placedTotal);
-    const curTuple = [cand.hardViolationCount, candUnplacedPeriods, -cand.prefScore];
+    const curTuple = [cand.hardViolationCount, cand.postAuditIssues || 0, candUnplacedPeriods, -cand.prefScore];
     if (!bestTuple
       || curTuple[0] < bestTuple[0]
       || (curTuple[0] === bestTuple[0] && curTuple[1] < bestTuple[1])
-      || (curTuple[0] === bestTuple[0] && curTuple[1] === bestTuple[1] && curTuple[2] < bestTuple[2])) {
+      || (curTuple[0] === bestTuple[0] && curTuple[1] === bestTuple[1] && curTuple[2] < bestTuple[2])
+      || (curTuple[0] === bestTuple[0] && curTuple[1] === bestTuple[1] && curTuple[2] === bestTuple[2] && curTuple[3] < bestTuple[3])) {
       bestTuple = curTuple;
       bestIterSoFar = attempts;
       bestUnplacedPeriods = candUnplacedPeriods;
@@ -1432,9 +1475,12 @@ function solve(input = {}) {
       });
     }
 
-    // Check early finish once >= 2 valid solutions meet target diversity across every class
-    const validCands = candidates.filter(c => c.hardViolationCount === 0 && c.unplacedCount === 0);
-    if (validCands.length >= 2) {
+    // Check early finish once >= 2 valid solutions pass post-autogen audit & meet target diversity (or >= 1 when GEN-4 off)
+    const validCands = candidates.filter(c => c.hardViolationCount === 0 && c.unplacedCount === 0 && (c.postAuditIssues || 0) === 0);
+    if (!useGen4 && validCands.length >= 1) {
+      break;
+    }
+    if (useGen4 && validCands.length >= 2) {
       const first = validCands[0];
       const hasDiverseSecond = validCands.slice(1).some(sec =>
         targetIds.every(cid => computeGridDiversityPct(first.grids[cid], sec.grids[cid]) >= minDiversityPct)
@@ -1452,12 +1498,15 @@ function solve(input = {}) {
       batch: cfg.batch || snapshot.batch || '',
       chosenOption: null,
       seed: String(seed),
-      options: entry.options
+      options: useGen4 ? entry.options : (entry.options || []).slice(0, 1)
     };
   });
 
   const bestCandidate = [...candidates].sort((a, b) =>
-    (a.hardViolationCount - b.hardViolationCount) || (a.unplacedCount - b.unplacedCount) || (b.prefScore - a.prefScore)
+    (a.hardViolationCount - b.hardViolationCount)
+    || ((a.postAuditIssues || 0) - (b.postAuditIssues || 0))
+    || (a.unplacedCount - b.unplacedCount)
+    || (b.prefScore - a.prefScore)
   )[0];
   const { placedTotal: bestPlaced, targetTotal: bestTarget } = countCandidatePeriods(bestCandidate);
 

@@ -6,7 +6,7 @@ registerParamChecks(router);
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const M = require('../models');
-const { authMiddleware } = require('../middleware/auth');
+const { authMiddleware, requireRole } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/liveSession.schema');
 const { liveSessionMarkLimiter, liveSessionMarkIpLimiter, attendanceUpdateLimiter } = require('../utils/rateLimiters');
@@ -18,6 +18,8 @@ const { isCampusIpAllowed } = require('../utils/ipCheck');
 const { logAction } = require('../utils/logAction');
 const { evaluateDeviceTrust } = require('../utils/deviceTrust');
 const { markLiveAttendanceByPasscode } = require('../services/liveAttendanceMark');
+const { resolveSessionRoom } = require('../utils/sessionRoomResolver');
+const { pushContextToRoomBoards } = require('../services/board.socket');
 
 function generate12CharCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -91,6 +93,13 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /s
     const attConfig = settingsDoc?.value || {};
     const rotCount = Math.max(1, Number(attConfig.rotationCount) || 2);
     const rotTimeSec = Math.max(10, Number(attConfig.rotationTimeSec || attConfig.qrIntervalSec) || 60);
+    const resolvedRoom = await resolveSessionRoom({
+      classId: targetClassId,
+      date,
+      periodNumber: targetPeriodNumber,
+      periodNumbers: targetPeriodNumbers,
+      overrideRoomId: req.body.roomId || null
+    });
 
     const session = await M.LiveSession.create({
       trackId,
@@ -98,6 +107,9 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /s
       teacherTrackId,
       classId: targetClassId,
       subjectId: targetSubjectId,
+      roomId: resolvedRoom.roomId || null,
+      showOnBoard: Boolean(req.body && req.body.showOnBoard && resolvedRoom.roomId),
+      boardPushedAt: (req.body && req.body.showOnBoard && resolvedRoom.roomId) ? new Date() : null,
       date,
       passcode,
       attendanceMode: attendanceMode === 'qr' ? 'qr' : 'code',
@@ -116,6 +128,7 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /s
         teacherTrackId,
         classId: targetClassId,
         subjectId: targetSubjectId,
+        roomId: resolvedRoom.roomId || null,
         date,
         periodNumber: targetPeriodNumber,
         periodNumbers: targetPeriodNumbers,
@@ -160,7 +173,15 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /s
       }
     }
 
-    res.status(201).json(session);
+    const wantShowOnBoard = Boolean(req.body && req.body.showOnBoard);
+    if (wantShowOnBoard && resolvedRoom.roomId) {
+      pushContextToRoomBoards(resolvedRoom.roomId).catch(() => {});
+    }
+
+    const sessionPayload = session.toObject ? session.toObject() : { ...session };
+    sessionPayload.roomHallNo = resolvedRoom.room?.hallNo || '';
+    sessionPayload.roomName = resolvedRoom.room?.name || '';
+    res.status(201).json(sessionPayload);
   } catch (err) {
     console.error('[LiveSession /start Error]:', err);
     return next(err);
@@ -260,6 +281,9 @@ router.post('/extra/:id', authMiddleware, checkLiveSessionGuard, validate(S['POS
     );
     if (!claimed) return res.status(409).json({ error: 'The extra pass for this session has already been used.', code: 'already_used' });
     await M.LiveSession.updateOne({ _id: session._id }, { $set: { active: true, qrSecret: newSecret, expiresAt: endsAt } });
+    if (session.showOnBoard && session.roomId) {
+      pushContextToRoomBoards(session.roomId).catch(() => {});
+    }
 
     try {
       await logAction(
@@ -324,6 +348,43 @@ router.get('/status/:id', authMiddleware, checkLiveSessionGuard, validate(S['GET
   }
 }));
 
+router.post('/push-board/:id', authMiddleware, requireRole('teacher', 'admin', 'sudo', 'hod', 'principal'), validate(S['POST /push-board/:id']), asyncHandler(async (req, res, next) => {
+  try {
+    const id = req.params.id;
+    const isValidObjId = mongoose.Types.ObjectId.isValid(id);
+    const session = await M.LiveSession.findOne(isValidObjId ? { _id: id } : { trackId: id });
+    if (!session) return res.status(404).json({ error: 'Live session not found.' });
+
+    const targetShow = req.body && typeof req.body.showOnBoard === 'boolean' ? req.body.showOnBoard : true;
+    let targetRoomId = (req.body && req.body.roomId) || session.roomId || null;
+    if (!targetRoomId && targetShow) {
+      const resolved = await resolveSessionRoom({
+        classId: session.classId,
+        date: session.date,
+        periodNumber: session.periodNumber,
+        periodNumbers: session.periodNumbers
+      });
+      targetRoomId = resolved.roomId || null;
+    }
+    if (targetShow && !targetRoomId) {
+      return res.status(400).json({ error: 'No classroom is mapped to this period/session to push to a Smart Board.' });
+    }
+
+    session.roomId = targetRoomId || session.roomId;
+    session.showOnBoard = targetShow;
+    session.boardPushedAt = targetShow ? new Date() : null;
+    await session.save();
+
+    if (session.roomId) {
+      pushContextToRoomBoards(session.roomId).catch(() => {});
+    }
+
+    res.json({ ok: true, showOnBoard: session.showOnBoard, roomId: session.roomId || null });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
 router.post('/end/:id', authMiddleware, checkLiveSessionGuard, validate(S['POST /end/:id']), asyncHandler(async (req, res, next) => {
   if (req.user.role !== 'teacher' && req.user.role !== 'admin') return res.status(403).json({ error: 'Teachers only' });
   try {
@@ -335,13 +396,13 @@ router.post('/end/:id', authMiddleware, checkLiveSessionGuard, validate(S['POST 
     }
     const teacherFilter = isSudoAdmin(req.user) ? {} : { $or: [{ teacherId: req.user._id }, { teacherTrackId }] };
 
-    await Promise.all([
+    const [endedLive] = await Promise.all([
       M.LiveSession.findOneAndUpdate({
         $and: [
           { $or: idQueries },
           teacherFilter
         ].filter(q => Object.keys(q).length > 0)
-      }, { active: false }),
+      }, { active: false }, { returnDocument: 'after' }),
       M.ScanLiveSession.findOneAndUpdate({
         $and: [
           { $or: [{ sessionTrackId: idParam }, { _id: idParam }] },
@@ -349,6 +410,9 @@ router.post('/end/:id', authMiddleware, checkLiveSessionGuard, validate(S['POST 
         ].filter(q => Object.keys(q).length > 0)
       }, { active: false, endedAt: new Date() })
     ]);
+    if (endedLive && endedLive.showOnBoard && endedLive.roomId) {
+      pushContextToRoomBoards(endedLive.roomId).catch(() => {});
+    }
     res.json({ success: true });
   } catch (err) {
     console.error('[LiveSession /end Error]:', err);

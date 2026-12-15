@@ -148,7 +148,9 @@
   async function loadStudents(classId) {
     var tbody = document.getElementById('dv-students-tbody');
     if (tbody) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:28px;color:var(--tdi);">Loading student device records…</td></tr>';
+      tbody.innerHTML = (window.UIStates && typeof window.UIStates.skeletonTableRows === 'function')
+        ? window.UIStates.skeletonTableRows(4, 5)
+        : '<tr class="ui-skeleton-tr"><td colspan="5"><div class="ui-skeleton ui-skeleton-td" style="width:100%;"></div></td></tr>';
     }
 
     try {
@@ -614,7 +616,11 @@
 
   async function loadDisputesQueue() {
     var tbody = document.getElementById('dv-disputes-tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tdi);">Loading disputes queue…</td></tr>';
+    if (tbody) {
+      tbody.innerHTML = (window.UIStates && typeof window.UIStates.skeletonTableRows === 'function')
+        ? window.UIStates.skeletonTableRows(4, 8)
+        : '<tr class="ui-skeleton-tr"><td colspan="8"><div class="ui-skeleton ui-skeleton-td" style="width:100%;"></div></td></tr>';
+    }
     try {
       var res = await api('/api/trust/disputes?_t=' + Date.now(), { headers: authHeaders() });
       if (!res.ok) throw new Error('Failed to load disputes');

@@ -96,7 +96,7 @@
       '<label class="sx-later" id="sx-l-later" hidden><input type="checkbox" id="sx-l-tofollow"> I will upload the medical certificate later</label></div>' +
       '<p class="sx-err" id="sx-l-err" role="alert" hidden></p>' +
       '<button class="go" type="submit" id="sx-l-submit">' + ICON.send + ' Submit leave request</button></form></div>' +
-      '<div><div class="card">' + head(ICON.shield, 'Approval route', refreshBtn('l-refresh-route', 'Refresh approval route')) + '<div id="sx-l-route"></div></div></div></div>' +
+      '<div><div class="card">' + head(ICON.shield, 'Approval route', refreshBtn('l-refresh-route', 'Refresh approval route')) + '<div id="sx-l-route" style="display:flex;flex-direction:column;gap:20px"></div></div></div></div>' +
       '<div class="card hist"><div class="hh"><i class="ti2" style="display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--gLt);color:#2e7d32">' + ICON.doc + '</i><h2>Leave history &amp; records</h2>' + refreshBtn('l-refresh-hist', 'Refresh leave history') + '</div><div id="sx-l-hist"></div></div></div>' +
 
       // ── On-duty
@@ -664,7 +664,7 @@
       if (!built) build();
       applyRequestPolicyAndLock();
       focusReq = focusId || '';
-      var kind = /^TR-OD/i.test(focusReq) ? 'od' : /^TR-LEAVE/i.test(focusReq) ? 'leave' : which;
+      var kind = /^TR-OD/i.test(focusReq) ? 'od' : /^TR-(?:LEAVE|LEV)/i.test(focusReq) ? 'leave' : which;
       setTab(kind);
       // always refresh when the page is opened, so a request approved elsewhere shows its new step
       if (kind === 'od') { loadOd(); loadLeave(); } else { loadLeave(); loadOd(); }

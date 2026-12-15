@@ -79,6 +79,9 @@
   });
 
   function isPrincipal() {
+    if (typeof window !== 'undefined' && window.CtrlAccess) {
+      return window.CtrlAccess.isPrincipal;
+    }
     return typeof controllerContext !== 'undefined' && controllerContext && controllerContext.role === 'principal';
   }
 

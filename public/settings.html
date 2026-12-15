@@ -204,8 +204,38 @@
             <input type="url" class="form-input" id="inst-web" placeholder="">
           </div>
           <div class="form-group">
-            <label class="form-label">Institution Logo URL <span class="key-label">institutionLogoUrl</span></label>
-            <input type="url" class="form-input" id="inst-logo-url" placeholder="/img/brand/muster-mark.svg or https://...">
+            <label class="form-label">Institution Logo 1 URL <span class="key-label">institutionLogoUrl</span></label>
+            <input type="url" class="form-input" id="inst-logo-url" placeholder="/img/brand/muster-mark.svg, https://..., or data:image/...">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Institution Logo 2 URL <span class="key-label">institutionLogoUrl2</span></label>
+            <input type="url" class="form-input" id="inst-logo-url-2" placeholder="Optional second logo (URL or data:image/...)">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Institution Logo 3 URL <span class="key-label">institutionLogoUrl3</span></label>
+            <input type="url" class="form-input" id="inst-logo-url-3" placeholder="Optional third logo (URL or data:image/...)">
+          </div>
+          <div class="form-group full">
+            <label class="form-label">College Header Logo Banner (Executive Exports) <span class="key-label">collegeHeaderLogo</span></label>
+            <input type="hidden" id="inst-college-header-logo" value="">
+            <div id="inst-header-logo-dropzone" style="border:1.5px dashed #cbd5e1;border-radius:12px;padding:14px 16px;background:#f8fafc;display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <div style="font-size:12.5px;color:#475569;">Upload your full-width college letterhead banner (recommended ~1737×313 PNG/JPG). Printed at the top of Executive timetable exports.</div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <label for="inst-college-header-logo-file" class="btn-pri btn-sm" style="cursor:pointer;margin:0;">Upload Banner Image</label>
+                  <button type="button" class="btn-out btn-sm" id="inst-header-logo-clear" onclick="clearCollegeHeaderLogo()" style="display:none;">Remove</button>
+                </div>
+                <input type="file" id="inst-college-header-logo-file" accept="image/png,image/jpeg,image/webp" style="display:none;" onchange="onCollegeHeaderLogoSelected(this)">
+              </div>
+              <div id="inst-header-logo-preview-wrap" style="display:none;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:8px;text-align:center;">
+                <img id="inst-header-logo-preview" src="" alt="College Header Logo Preview" style="max-width:100%;max-height:110px;object-fit:contain;display:block;margin:0 auto;">
+              </div>
+              <span class="field-hint" id="inst-header-logo-status" style="margin:0;">No college header banner uploaded yet.</span>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Principal Name (Executive Exports) <span class="key-label">principalName</span></label>
+            <input type="text" class="form-input" id="inst-principal-name" placeholder="Printed under Principal signature block">
           </div>
           <div class="form-group">
             <label class="form-label">Institution Timezone <span class="key-label">timezone</span></label>
@@ -654,6 +684,47 @@
           <div class="toggle-wrap">
             <label class="toggle"><input type="checkbox" id="mod-blend-subjects"><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
           </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:20px;">
+        <div class="card-hd">
+          <div class="card-icon green"><re-icon icon="tv"></re-icon></div>
+          <div>
+            <div class="card-title">Smart Board Kiosk Policy <span class="key-label">models.smartBoard.*</span></div>
+            <div class="card-desc">College display hours, scheduled standby dimming, period bell chime, anti-burn-in shift, and live attendance feed</div>
+          </div>
+        </div>
+        <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:14px;">
+          <div class="field">
+            <label for="sb-display-start">Display Active From</label>
+            <input type="time" id="sb-display-start" value="08:00" class="input" />
+            <div class="toggle-hint">Boards enter low-power standby before this time.</div>
+          </div>
+          <div class="field">
+            <label for="sb-display-end">Display Active Until</label>
+            <input type="time" id="sb-display-end" value="17:00" class="input" />
+            <div class="toggle-hint">Boards dim automatically after college hours (tap to wake).</div>
+          </div>
+          <div class="field">
+            <label for="sb-burnin-min">Anti-Burn-In Shift (mins)</label>
+            <input type="number" id="sb-burnin-min" min="5" max="60" value="15" class="input" />
+            <div class="toggle-hint">Subtle pixel shift interval to protect all-day screens.</div>
+          </div>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label">Period Transition Bell Chime <span class="key-label">chimeEnabled</span></div>
+            <div class="toggle-hint">Play a soft chime on Smart Boards when a new period starts or ends.</div>
+          </div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="sb-chime-enabled" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label">Live Marked Students Feed on Board <span class="key-label">showLiveAttendanceList</span></div>
+            <div class="toggle-hint">Display student names and exact check-in times live on the board during QR / QuickPass sessions.</div>
+          </div>
+          <div class="toggle-wrap"><label class="toggle"><input type="checkbox" id="sb-live-att-list" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label></div>
         </div>
       </div>
 

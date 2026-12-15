@@ -58,6 +58,10 @@ function decryptArchiveBuffer(encryptedPackage, key) {
  * @returns {Promise<Object>}
  */
 async function archiveDepartmentActionLogs(options = {}) {
+  const ttRulebook = require('../services/ttRulebook');
+  if (!(await ttRulebook.isRuleEnabled('HIS-7'))) {
+    return { archivedCount: 0, skipped: true, skippedByRule: 'HIS-7' };
+  }
   const {
     deptId = 'general',
     cutoffDate = new Date(Date.now() - DEFAULT_RETENTION_DAYS * 24 * 60 * 60 * 1000),

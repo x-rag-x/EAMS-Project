@@ -274,8 +274,8 @@ function toggleBoardMode(forcedState) {
       inpU.placeholder = 'e.g. TR-RMB-LH38';
       if (!inpU.value.toUpperCase().startsWith('TR-') && !inpU.value.toUpperCase().startsWith('SB-')) inpU.value = 'TR-';
     }
-    if (lblP) lblP.textContent = 'Board API Key';
-    if (inpP) inpP.placeholder = 'Enter 64-char API key';
+    if (lblP) lblP.textContent = '6-Digit Login Code';
+    if (inpP) { inpP.placeholder = 'Enter 6-digit login code'; inpP.inputMode = 'numeric'; inpP.maxLength = 6; }
     if (lbnTxt) lbnTxt.textContent = 'Connect Board';
     if (sbToggleTxt) sbToggleTxt.textContent = 'Standard User Sign In';
     if (chipWrap) chipWrap.style.display = 'none';
@@ -287,7 +287,7 @@ function toggleBoardMode(forcedState) {
       if (inpU.value.toUpperCase().startsWith('SB-') || inpU.value.toUpperCase().startsWith('TR-')) inpU.value = '';
     }
     if (lblP) lblP.textContent = 'Password';
-    if (inpP) inpP.placeholder = 'Your password';
+    if (inpP) { inpP.placeholder = 'Your password'; inpP.inputMode = 'text'; inpP.removeAttribute('maxlength'); }
     if (lbnTxt) lbnTxt.textContent = 'Sign In';
     if (sbToggleTxt) sbToggleTxt.textContent = 'Smart Board Kiosk Sign In';
     if (chipWrap) chipWrap.style.display = '';
@@ -468,6 +468,11 @@ document.addEventListener('DOMContentLoaded', function () {
   var hasPendingPwChange = action === 'change-password' && Boolean(sessionStorage.getItem('eams_pw_change_token'));
   if (!currentToken && !logoutReason && !hasPendingPwChange && typeof window.DeviceKey === 'object' && typeof window.DeviceKey.trySessionRefresh === 'function') {
     window.DeviceKey.trySessionRefresh().then(function (res) {
+      if (res && res.maintenance) {
+        try { sessionStorage.setItem('maint_data', JSON.stringify(res)); } catch (_) {}
+        doRedirect('/maintenance');
+        return;
+      }
       if (res && (res.requiresPasswordChange || res.code === 'PASSWORD_CHANGE_REQUIRED')) {
         openLoginPasswordChangeModal(res.pwChangeToken, res.user, res.error);
         return;
@@ -547,10 +552,11 @@ function hideMsgToast() {
     .then(function (r) { return r.json(); })
     .then(function (d) {
       if (!d) return;
+      window._pubSettings = d;
 
       // Maintenance Check & Brand Logo
       var mPhase = d.maintenancePhase || null;
-      var maintOn = Boolean((d.maintenance && d.maintenance.active) || (mPhase && (mPhase.phase === 'closing' || mPhase.phase === 'active' || mPhase.phase === 'running-late')));
+      var maintOn = Boolean((d.maintenance && d.maintenance.active) || (d.timetableMaintenance && d.timetableMaintenance.active) || (mPhase && (mPhase.phase === 'closing' || mPhase.phase === 'active' || mPhase.phase === 'running-late')));
       (function syncLoginMaintBrand(on) {
         var maintUrl = '/assets/MusterMaintenance.png';
         var icons = document.querySelectorAll('link[rel~="icon"]');
@@ -569,15 +575,27 @@ function hideMsgToast() {
           lg.setAttribute('src', on ? maintUrl : lg.getAttribute('data-default-src'));
         }
       })(maintOn);
-      if (mPhase && (mPhase.phase === 'closing' || mPhase.phase === 'active' || mPhase.phase === 'running-late')) {
+      if ((d.timetableMaintenance && d.timetableMaintenance.active) || (mPhase && (mPhase.phase === 'closing' || mPhase.phase === 'active' || mPhase.phase === 'running-late'))) {
         try {
           var existingTok = sessionStorage.getItem('eams_token');
           var existingUser = JSON.parse(sessionStorage.getItem('eams_user') || 'null');
           var existingAccess = JSON.parse(sessionStorage.getItem('eams_access') || 'null');
           if (existingTok && existingUser) {
+            var isTtOnly = Boolean(
+              ((d.timetableMaintenance && d.timetableMaintenance.active) || (mPhase && mPhase.timetableActive)) &&
+              !(d.maintenance && d.maintenance.active) &&
+              !(mPhase && !mPhase.timetableActive && (mPhase.phase === 'closing' || mPhase.phase === 'active' || mPhase.phase === 'running-late'))
+            );
+            var isTtCoordOrSuper = Boolean(
+              existingUser.isTimeTableCoordinator ||
+              existingUser.isSuperAdmin ||
+              existingUser.accessRole === 'coordinator' ||
+              (existingAccess && existingAccess.flags && (existingAccess.flags.isTimeTableCoordinator || existingAccess.flags.isSuper))
+            );
             var isEx = Boolean(
               existingUser.isSudoAdmin || existingUser.role === 'sudo' ||
-              (existingAccess && existingAccess.flags && (existingAccess.flags.isSudo || existingAccess.flags.isSpecialMaintenance))
+              (existingAccess && existingAccess.flags && (existingAccess.flags.isSudo || existingAccess.flags.isSpecialMaintenance)) ||
+              (isTtOnly && isTtCoordOrSuper)
             );
             if (!isEx) {
               doRedirect('/maintenance');
@@ -735,6 +753,23 @@ function openLoginPasswordChangeModal(pwChangeToken, userObj, message) {
 // ── Unified Single-Call Sign In ──
 var signingIn = false;
 
+async function checkLoginMaintenanceFast(username) {
+  try {
+    var res = await fetch('/api/auth/maintenance-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: username })
+    });
+    var data = await res.json().catch(function () { return null; });
+    if (res.status === 503 || (data && (data.blocked || (data.maintenance && data.blocked !== false)))) {
+      return data || { maintenance: true, blocked: true };
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function doSignIn() {
   if (signingIn) return;
   if (window.__MUSTER_DEVTOOLS_LOCKED || window.__MUSTER_EXTENSION_RESTRICTED) return;
@@ -754,7 +789,7 @@ async function doSignIn() {
     }
     if (errorBox) {
       errorBox.textContent = isBoardMode
-        ? 'Please enter Device ID and Board API Key.'
+        ? 'Please enter Device ID and 6-digit login code.'
         : 'Please enter username and password.';
       errorBox.style.display = 'block';
     }
@@ -771,6 +806,16 @@ async function doSignIn() {
 
   // Auto-detect Smart Board Device ID
   var isBoardAuth = isBoardMode || usernameInput.toUpperCase().startsWith('SB-') || usernameInput.toUpperCase().startsWith('TR-');
+
+  if (!isBoardAuth) {
+    var fastMaintData = await checkLoginMaintenanceFast(usernameInput);
+    window._eamsLoginTiming.mark('maint_check', { blocked: Boolean(fastMaintData) });
+    if (fastMaintData) {
+      try { sessionStorage.setItem('maint_data', JSON.stringify(fastMaintData)); } catch (_) {}
+      doRedirect('/maintenance');
+      return;
+    }
+  }
 
   var locationPayload = null;
   var locationErrorPayload = null;
@@ -1244,6 +1289,10 @@ function handleLoginResponse(data) {
   // Follow server-determined redirectTo
   var targetUrl = data.redirectTo || data.redirectUrl;
   if (targetUrl) {
+    if (targetUrl.startsWith('/') && targetUrl.indexOf('/', 1) !== -1) {
+      doRedirect(targetUrl);
+      return;
+    }
     if (targetUrl.startsWith('/')) targetUrl = targetUrl.slice(1);
     doRedirect(targetUrl);
     return;
@@ -1644,7 +1693,13 @@ async function doDevSignIn(username) {
         })
       });
 
-      var data = await res.json();
+      var data = await res.json().catch(function () { return {}; });
+      if (res.status === 503 || (data && data.maintenance)) {
+        try { sessionStorage.setItem('maint_data', JSON.stringify(data)); } catch (_) {}
+        if (activeItem) activeItem.classList.remove('loading');
+        doRedirect('/maintenance');
+        return data;
+      }
       if (!res.ok || data.error) {
         var devErrorMsg = data.error || 'Dev sign-in failed';
         if (data.fields && Array.isArray(data.fields) && data.fields.length > 0) {
@@ -1661,6 +1716,7 @@ async function doDevSignIn(username) {
     console.error('[dev-login error]', err);
     signingIn = false;
     if (activeItem) activeItem.classList.remove('loading');
+    var errorBox = document.getElementById('lerr');
     if (errorBox) {
       errorBox.textContent = err.message || 'Sign in failed';
       errorBox.style.display = 'block';

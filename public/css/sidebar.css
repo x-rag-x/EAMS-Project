@@ -801,6 +801,11 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
 }
 .msb .msb-menu .msb-mi-count { margin-left: auto; min-width: 20px; padding: 1px 6px; border-radius: 10px; background: #dc2626; color: #fff; font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
 .msb .msb-menu .msb-mi-count[hidden] { display: none; }
+.msb .msb-menu .msb-mi--shortcut { color: #bbf7d0; }
+.msb .msb-menu .msb-mi--shortcut .msb-mi-lbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msb .msb-menu .msb-mi-shortcut-tag { flex: none; margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: rgba(102, 187, 106, .18); color: #a5d6a7; font-size: 10px; font-weight: 600; letter-spacing: .02em; }
+.msb .msb-menu--light .msb-mi--shortcut { color: var(--gD, #1b5e20); }
+.msb .msb-menu--light .msb-mi-shortcut-tag { background: var(--gLt, #e8f5e9); color: var(--gK, #2e7d32); }
 /* unread notifications: a dot on the avatar */
 .msb .msb-prof--unread .msb-pbtn::after { content: ""; position: absolute; top: 5px; left: 33px; width: 9px; height: 9px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
 @media (min-width: 769px) { html.msb-collapsed .msb.sb .msb-prof--unread .msb-pbtn::after { top: 3px; left: calc(50% + 9px); } }

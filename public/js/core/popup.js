@@ -82,12 +82,18 @@
         if (e.target === bg && _activePopup) {
           e.stopPropagation();
           if (_activePopup.backdropClose === false) {
-            var card = document.getElementById('eams-popup-window-card');
-            if (card) {
-              card.classList.remove('modal-shake');
-              void card.offsetWidth;
-              card.classList.add('modal-shake');
-              setTimeout(function () { card.classList.remove('modal-shake'); }, 340);
+            if (typeof global.highlightModalCloseButton === 'function') {
+              global.highlightModalCloseButton(bg);
+            } else {
+              var closeBtnEl = document.getElementById('eams-popup-close-btn');
+              if (closeBtnEl) {
+                if (closeBtnEl._closeHighlightTimer) clearTimeout(closeBtnEl._closeHighlightTimer);
+                closeBtnEl.classList.add('muster-close-highlight');
+                closeBtnEl._closeHighlightTimer = setTimeout(function () {
+                  closeBtnEl.classList.remove('muster-close-highlight');
+                  closeBtnEl._closeHighlightTimer = null;
+                }, 1000);
+              }
             }
             return;
           }
@@ -127,6 +133,18 @@
   function closePopup(result) {
     var bg = document.getElementById('eams-popup-window-bg');
     if (bg) {
+      var closeBtnEl = document.getElementById('eams-popup-close-btn');
+      if (closeBtnEl) {
+        if (closeBtnEl._closeHighlightTimer) {
+          clearTimeout(closeBtnEl._closeHighlightTimer);
+          closeBtnEl._closeHighlightTimer = null;
+        }
+        closeBtnEl.classList.remove('muster-close-highlight');
+        closeBtnEl.style.removeProperty('color');
+        closeBtnEl.style.removeProperty('background-color');
+        closeBtnEl.style.removeProperty('border-color');
+        closeBtnEl._prevCloseHighlightStyle = null;
+      }
       bg.classList.remove('open');
       bg.style.display = 'none';
     }

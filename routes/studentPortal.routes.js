@@ -16,6 +16,130 @@ const { attendanceUpdateLimiter } = require('../utils/rateLimiters');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { createPwChangeToken } = require('../utils/passwordService');
+const { normalizeYearRange } = require('../utils/yearFormat');
+
+const YEAR_ROMAN = ['I', 'II', 'III', 'IV'];
+const SEM_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+
+function parseYearIndex(val) {
+  const s = String(val == null ? '' : val).trim().toUpperCase();
+  if (s === 'I' || s === '1') return 1;
+  if (s === 'II' || s === '2') return 2;
+  if (s === 'III' || s === '3') return 3;
+  if (s === 'IV' || s === '4') return 4;
+  return null;
+}
+
+function parseStartYear(student) {
+  if (!student) return null;
+  const sources = [student.batch, student.admissionYear];
+  for (const raw of sources) {
+    const norm = normalizeYearRange(raw);
+    const m = /^(\d{4})/.exec(norm || String(raw || '').trim());
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+function computeFourYearAttendance(student, cls, classAttDocs, adjustments, studentAttDoc, minRequired, studentIdentifiers) {
+  const currentYearNum = parseYearIndex(cls && cls.year) || parseYearIndex(student && student.currentYear) || 1;
+  const startYear = parseStartYear(student);
+  const isLateral = String((student && student.admissionType) || '').toLowerCase().includes('lateral');
+  const ids = Array.isArray(studentIdentifiers) ? studentIdentifiers : [];
+
+  const buckets = {
+    1: { held: 0, present: 0 },
+    2: { held: 0, present: 0 },
+    3: { held: 0, present: 0 },
+    4: { held: 0, present: 0 }
+  };
+
+  for (const doc of classAttDocs || []) {
+    let yIdx = Number(doc.year);
+    if (!(yIdx >= 1 && yIdx <= 4)) {
+      const semNum = Number(doc.sem);
+      if (semNum >= 1 && semNum <= 8) yIdx = Math.ceil(semNum / 2);
+      else if (startYear && doc.date) {
+        const dt = new Date(doc.date);
+        if (!isNaN(dt.getTime())) {
+          const acadStart = dt.getMonth() >= 5 ? dt.getFullYear() : dt.getFullYear() - 1;
+          const derived = acadStart - startYear + 1;
+          if (derived >= 1 && derived <= 4) yIdx = derived;
+        }
+      }
+    }
+    if (!(yIdx >= 1 && yIdx <= 4)) continue;
+
+    for (const period of doc.periods || []) {
+      const myRecord = (period.records || []).find(r => ids.includes(r.studentTrackId));
+      if (!myRecord) continue;
+      const weight = (Array.isArray(period.periodNumbers) && period.periodNumbers.length > 0)
+        ? period.periodNumbers.length
+        : 1;
+      buckets[yIdx].held += weight;
+      if (myRecord.status === 'P' || myRecord.status === 'PRESENT') {
+        buckets[yIdx].present += weight;
+      }
+    }
+  }
+
+  const stuAttRecords = (studentAttDoc && Array.isArray(studentAttDoc.records)) ? studentAttDoc.records : [];
+  const adjList = Array.isArray(adjustments) ? adjustments : [];
+
+  return [1, 2, 3, 4].map(yearIndex => {
+    const roman = YEAR_ROMAN[yearIndex - 1];
+    const semesters = [yearIndex * 2 - 1, yearIndex * 2];
+    const semLabel = 'Sem ' + SEM_ROMAN[semesters[0] - 1] + ' & ' + SEM_ROMAN[semesters[1] - 1];
+    const academicYear = startYear ? `${startYear + yearIndex - 1}-${startYear + yearIndex}` : '';
+
+    let { held, present } = buckets[yearIndex];
+    if (held === 0 && stuAttRecords.length > 0) {
+      for (const rec of stuAttRecords) {
+        if (semesters.includes(Number(rec.sem))) {
+          held += Number(rec.classesHeld) || 0;
+          present += Number(rec.classesAttended) || 0;
+        }
+      }
+    }
+
+    const adjDelta = adjList
+      .filter(a => semesters.includes(Number(a.semester)) || (academicYear && normalizeYearRange(a.academicYear) === academicYear))
+      .reduce((sum, a) => sum + (Number(a.deltaPct) || 0), 0);
+
+    const rawPct = held > 0 ? Math.round((present / held) * 1000) / 10 : null;
+    const finalPct = rawPct !== null ? Math.min(100, Math.max(0, Math.round((rawPct + adjDelta) * 10) / 10)) : null;
+
+    let status = 'no_records';
+    if (isLateral && yearIndex === 1 && held === 0) {
+      status = 'lateral_exempt';
+    } else if (yearIndex > currentYearNum && held === 0) {
+      status = 'upcoming';
+    } else if (held === 0) {
+      status = yearIndex === currentYearNum ? 'in_progress' : 'no_records';
+    } else if (yearIndex === currentYearNum) {
+      status = 'in_progress';
+    } else {
+      status = finalPct >= minRequired ? 'eligible' : 'below_threshold';
+    }
+
+    return {
+      yearIndex,
+      roman,
+      label: `Year ${roman}`,
+      academicYear,
+      semesters,
+      semLabel,
+      held,
+      present,
+      rawPct,
+      adjustmentDelta: adjDelta,
+      finalPct,
+      eligible: finalPct !== null ? finalPct >= minRequired : null,
+      status,
+      isCurrent: yearIndex === currentYearNum
+    };
+  });
+}
 
 router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), async (req, res) => {
   try {
@@ -102,7 +226,15 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
           bloodGroup: '—',
           isClassRep: false,
         },
-        attendance: { subjects: [], totalPresent: 0, totalAbsent: 0, totalClasses: 0, overall: 0, minRequired },
+        attendance: {
+          subjects: [],
+          totalPresent: 0,
+          totalAbsent: 0,
+          totalClasses: 0,
+          overall: 0,
+          minRequired,
+          academicYears: computeFourYearAttendance(null, null, [], [], null, minRequired, [])
+        },
       });
     }
 
@@ -205,15 +337,19 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
     const totalClasses = subjects.reduce((n, s) => n + s.total, 0);
     const rawOverall = totalClasses > 0 ? Math.round((totalPresent / totalClasses) * 100) : 0;
 
-    // ── Attendance adjustments
-    const adjustments = await M.AttendanceAdjustment.find({
-      $or: [
-        { studentId: student._id },
-        { studentTrackId: effectiveTrackId }
-      ]
-    }).lean();
+    // ── Attendance adjustments & stored StudentAttendance fallback
+    const [adjustments, studentAttDoc] = await Promise.all([
+      M.AttendanceAdjustment.find({
+        $or: [
+          { studentId: student._id },
+          { studentTrackId: effectiveTrackId }
+        ]
+      }).lean(),
+      M.StudentAttendance.findOne({ studentTrackId: studentTrackId }).lean()
+    ]);
     const adjustmentDelta = adjustments.reduce((acc, a) => acc + (Number(a.deltaPct) || 0), 0);
     const overall = Math.min(100, Math.max(0, rawOverall + adjustmentDelta));
+    const academicYears = computeFourYearAttendance(student, cls, classAttDocs, adjustments, studentAttDoc, minRequired, studentIdentifiers);
 
     res.json({
       user: {
@@ -242,6 +378,7 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
           appliedAt: a.appliedAt
         })),
         minRequired,
+        academicYears,
       },
     });
   } catch (err) {
@@ -395,6 +532,7 @@ router.get('/timetable', authMiddleware, checkMaintenance, validate(S['GET /time
     if (req.user.role !== 'student' && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Students only' });
     }
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
 
     const nowP = await nowParts();
     if (req.query.date) {
@@ -406,7 +544,7 @@ router.get('/timetable', authMiddleware, checkMaintenance, validate(S['GET /time
     if (plan.error) {
       return res.status(plan.error.status).json({ error: plan.error.message });
     }
-    const { student, cls, timingSet, periodsInfo, allSlots, isHoliday, holidayReason, currentDay, selfAbsences, todaySchedule } = plan;
+    const { student, cls, timingSet, periodsInfo, allSlots, isHoliday, holidayReason, currentDay, selfAbsences, todaySchedule, notice: planNotice } = plan;
 
     if (!cls) {
       return res.json({
@@ -470,15 +608,12 @@ router.get('/timetable', authMiddleware, checkMaintenance, validate(S['GET /time
       }
     }
 
-    let timetableNotice = null;
-    try {
-      const resolvedTt = await getTimetable(cls._id, nowP.dateStr);
-      timetableNotice = resolvedTt?.notice || null;
-    } catch (_) {}
+    const timetableNotice = planNotice || null;
 
     return res.json({
       ok: true,
       data: {
+        dateStr: nowP.dateStr,
         class: {
           _id: cls._id,
           name: cls.name,

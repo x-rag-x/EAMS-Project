@@ -186,7 +186,8 @@ router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
       const staffClassIds = allStaffClasses.map(c => c._id);
 
       if (staffClassIds.length === 0) {
-        return res.json(req.query.roster === '1' ? [] : { data: [], students: [], total: 0, page: 1, totalPages: 0, hasMore: false });
+        const isRoster = req.query.roster === '1' || req.query.roster === true;
+        return res.json(isRoster ? [] : { data: [], students: [], total: 0, page: 1, totalPages: 0, hasMore: false });
       }
 
       const allowed = new Set();
@@ -294,7 +295,7 @@ router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
     }
 
     // Lightweight roster mode — demographics & basic student fields, no shadow user join
-    if (req.query.roster === '1') {
+    if (req.query.roster === '1' || req.query.roster === true) {
       const roster = await M.Student.find(filter).sort({ registerNo: 1 })
         .select('fullName registerNo roll rollNo gender residency admissionType').lean();
       return res.json(roster.map(function (s) {

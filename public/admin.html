@@ -7,7 +7,7 @@
   <title>Muster – Admin Dashboard</title>
   <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link
-    href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@500&display=swap"
+    href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500&display=swap"
     rel="stylesheet">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   
@@ -18,6 +18,7 @@
   <script src="/js/core/btnState.js"></script>
   <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/admin.css?v=2.6.2">
+  <link rel="stylesheet" href="/css/admin.dashboard.css?v=3.5.1">
   <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
@@ -183,253 +184,18 @@
 
       <!-- DASHBOARD PAGE -->
       <div class="pg act" id="pg-dash">
-        <div class="page-wrap">
-          <div class="page-hd">
-            <div>
-              <div class="page-title">Dashboard</div>
-              <div class="page-sub">Plan, monitor, and manage your institution with ease.</div>
-            </div>
-            <div class="page-actions">
-              <button class="btn-out" onclick="shiftToMenu('m-add-teacher', 'teachers')">+ Add Teacher</button>
-              <button class="btn-pri" onclick="shiftToMenu('m-add-student', 'students')">+ Add Student</button>
-              <button class="btn-out" onclick="window.location.href='/bulk'"><re-icon icon="upload" size="14"></re-icon> Upload Data</button>
-            </div>
+        <div class="mu-top">
+          <div class="lead datechip">
+            <re-icon icon="calendar"></re-icon>
+            <span><b id="mu-date-label">Today</b><small id="mu-acad-label">Live institution register</small></span>
           </div>
-
-          <!-- STAT CARDS -->
-          <div class="stats-row">
-            <div class="stat-card primary" onclick="nav('students')">
-              <div class="sc-top">
-                <div class="sc-label">Total Students</div>
-                <div class="sc-arrow"><re-icon icon="arrow-right"></re-icon></div>
-              </div>
-              <div class="sc-val" id="c-students">0</div>
-              <div class="sc-trend">↑ Enrolled</div>
-            </div>
-            <div class="stat-card" onclick="nav('depts')">
-              <div class="sc-top">
-                <div class="sc-label">Departments</div>
-                <div class="sc-arrow"><re-icon icon="arrow-right"></re-icon></div>
-              </div>
-              <div class="sc-val" id="c-depts">0</div>
-              <div class="sc-trend">Active</div>
-            </div>
-            <div class="stat-card" onclick="nav('teachers')">
-              <div class="sc-top">
-                <div class="sc-label">Teachers</div>
-                <div class="sc-arrow"><re-icon icon="arrow-right"></re-icon></div>
-              </div>
-              <div class="sc-val" id="c-teachers">0</div>
-              <div class="sc-trend">Faculty</div>
-            </div>
-            <div class="stat-card" onclick="nav('struct')">
-              <div class="sc-top">
-                <div class="sc-label">Classes</div>
-                <div class="sc-arrow"><re-icon icon="arrow-right"></re-icon></div>
-              </div>
-              <div class="sc-val" id="c-classes">0</div>
-              <div class="sc-trend"><span id="c-unmarked-mini" style="color:#b45309;">0 unmarked</span></div>
-            </div>
-          </div>
-
-          <!-- ROW 2: Analytics + Notifications -->
-          <div style="display:grid;grid-template-columns:3fr 2fr;gap:14px;margin-bottom:14px;">
-            <!-- Attendance Analytics -->
-            <div class="card">
-              <div class="card-hd">
-                <div class="card-title"><re-icon icon="grid"></re-icon> Attendance Analytics</div>
-              </div>
-              <div class="rtype-row" style="padding-top:12px;">
-                <button class="rtype-pill act" id="rp-overall" onclick="setReportType('overall')">Overall</button>
-                <button class="rtype-pill" id="rp-specific" onclick="setReportType('specific')">Specific Date</button>
-              </div>
-              <div class="att-filters">
-                <div class="fg"><label class="fl">Department</label>
-                  <select class="fc" id="f-dept" onchange="onFilterChange()">
-                    <option value="">All</option>
-                  </select>
-                </div>
-                <div class="fg"><label class="fl">Acad. Year</label>
-                  <select class="fc" id="f-year" onchange="onAcadYearChange()">
-                    <option value="">All</option>
-                  </select>
-                </div>
-                <div class="fg"><label class="fl">Batch Year</label>
-                  <select class="fc" id="f-batch" onchange="onFilterChange()">
-                    <option value="">All</option>
-                  </select>
-                </div>
-                <div class="fg"><label class="fl">Class</label>
-                  <select class="fc" id="f-class" onchange="onFilterChange()">
-                    <option value="">All</option>
-                  </select>
-                </div>
-                <div class="fg"><label class="fl">Subject</label>
-                  <select class="fc" id="f-subj" onchange="onFilterChange()">
-                    <option value="">All</option>
-                  </select>
-                </div>
-              </div>
-              <div class="att-filter-dates" id="date-overall-row">
-                <div class="fg"><label class="fl">From</label><input type="date" class="date-fc" id="f-from"
-                    onchange="onFilterChange()"></div>
-                <div class="fg"><label class="fl">To</label><input type="date" class="date-fc" id="f-to"
-                    onchange="onFilterChange()"></div>
-                <div style="margin-top:16px;display:flex;gap:5px;">
-                  <button class="rtype-pill act" style="font-size:10px;padding:3px 10px;"
-                    onclick="setWeekRange('this')">This Week</button>
-                  <button class="rtype-pill" style="font-size:10px;padding:3px 10px;"
-                    onclick="setWeekRange('last')">Last Week</button>
-                  <button class="rtype-pill" style="font-size:10px;padding:3px 10px;"
-                    onclick="setWeekRange('month')">This Month</button>
-                </div>
-              </div>
-              <div class="att-filter-dates" id="date-specific-row" style="display:none;">
-                <div class="fg"><label class="fl">Date</label><input type="date" class="date-fc" id="f-date"
-                    onchange="onFilterChange()"></div>
-              </div>
-              <div class="bar-chart-wrap">
-                <div class="bar-chart" id="bar-chart"></div>
-              </div>
-              <div class="chart-legend">
-                <div class="leg-item">
-                  <div class="leg-dot d"></div>High(≥75%)
-                </div>
-                <div class="leg-item">
-                  <div class="leg-dot l"></div>Moderate
-                </div>
-                <div class="leg-item">
-                  <div class="leg-dot a"></div>Low(&lt;50%)
-                </div>
-                <div class="leg-item">
-                  <div class="leg-dot s"></div>Weekend/No Data
-                </div>
-              </div>
-              <div class="chart-summary">
-                <div class="cs-box">
-                  <div class="cs-val" id="cs-present" style="color:var(--gD);">—</div>
-                  <div class="cs-label">Avg Present</div>
-                </div>
-                <div class="cs-box">
-                  <div class="cs-val" id="cs-absent" style="color:#ef4444;">—</div>
-                  <div class="cs-label">Avg Absent</div>
-                </div>
-                <div class="cs-box">
-                  <div class="cs-val" id="cs-pct" style="color:var(--gK);">—%</div>
-                  <div class="cs-label">Avg %</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Notifications -->
-            <div class="card" style="display:flex;flex-direction:column;">
-              <div class="card-hd">
-                <div class="card-title"><re-icon icon="bell"></re-icon> Notifications</div>
-                <div style="display:flex;align-items:center;gap:6px;">
-                  <span class="notif-tag-err" id="notif-count-badge">0 new</span>
-                  <button type="button" class="btn-out btn-sm" id="card-mark-all-read" onclick="clearAllNotifs()" style="font-size:10px;padding:2px 8px;border-radius:10px;display:none;font-weight:600;cursor:pointer;">Mark all read</button>
-                </div>
-              </div>
-              <div id="notif-list-main" style="flex:1;overflow-y:auto;max-height:380px;">
-                <div class="empty-state"><span class="ei"><re-icon icon="confetti"></re-icon></span>
-                  <p>No notifications</p>
-                </div>
-              </div>
-              <div style="padding:10px;border-top:1px solid var(--brl);">
-                <button class="respond-btn" onclick="openModal('notif-all')"><re-icon icon="envelope" size="14"></re-icon> View All & Respond</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- ROW 3: Activity + Gauge + Defaulters -->
-          <div style="display:grid;grid-template-columns:1.1fr 0.9fr 1fr;gap:14px;margin-bottom:14px;">
-            <!-- Recent Activity -->
-            <div class="card">
-              <div class="card-hd">
-                <div class="card-title"><re-icon icon="users"></re-icon> Recent Activity</div>
-                <button class="btn-out btn-sm" onclick="window.location.href='/logs'" style="border-radius:14px;">View All</button>
-              </div>
-              <div id="activity-list" style="max-height:250px;overflow-y:auto;">
-                <div class="empty-state"><span class="ei"><re-icon icon="clipboard-list"></re-icon></span>
-                  <p>No activity yet</p>
-                </div>
-              </div>
-            </div>
-
-            <!-- Gauge -->
-            <div class="card" style="display:flex;flex-direction:column;">
-              <div class="card-hd">
-                <div class="card-title"><re-icon icon="flag"></re-icon> Attendance Overview</div>
-              </div>
-              <div class="gauge-wrap" style="flex:1;">
-                <svg class="gauge-svg" width="160" height="100" viewBox="0 0 160 100">
-                  <path d="M 20 90 A 60 60 0 0 1 140 90" stroke="#e8f5e9" stroke-width="14" fill="none"
-                    stroke-linecap="round" />
-                  <path id="gauge-present-arc" d="M 20 90 A 60 60 0 0 1 140 90" fill="none" stroke="#388e3c"
-                    stroke-width="14" stroke-linecap="round" stroke-dasharray="0 188" />
-                  <path id="gauge-absent-arc" d="M 20 90 A 60 60 0 0 1 140 90" fill="none" stroke="#ef4444"
-                    stroke-width="14" stroke-linecap="round" stroke-dasharray="0 188" stroke-dashoffset="0" />
-                  <text id="gauge-pct-text" x="80" y="82" text-anchor="middle" class="gauge-pct">—%</text>
-                </svg>
-                <div class="gauge-legend">
-                  <div class="gl-item">
-                    <div class="gl-dot" style="background:var(--gD);"></div>Present<div class="gl-val" id="gl-present">—
-                    </div>
-                  </div>
-                  <div class="gl-item">
-                    <div class="gl-dot" style="background:#ef4444;"></div>Absent<div class="gl-val" id="gl-absent">—
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Defaulters -->
-            <div class="dark-card">
-              <div class="card-hd">
-                <div class="card-title"><span class="status-dot red"></span> Defaulters (&lt;75%)</div>
-                <div
-                  style="font-size:11px;font-weight:600;background:rgba(239,68,68,.25);color:#fca5a5;padding:2px 9px;border-radius:10px;"
-                  id="def-total-label">0</div>
-              </div>
-              <div id="def-list" style="max-height:220px;overflow-y:auto;">
-                <div style="padding:20px;text-align:center;color:rgba(255,255,255,.5);font-size:12px;"><re-icon icon="confetti"></re-icon> No defaulters
-                </div>
-              </div>
-              <div style="padding:10px 14px;">
-                <button
-                  style="width:100%;padding:8px;border:1.5px solid rgba(255,255,255,.2);border-radius:10px;background:transparent;color:#fff;font-size:12px;font-weight:600;cursor:pointer;font-family:'Poppins',sans-serif;"
-                  onclick="nav('reports')">View Reports <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-          </div>
-
-          <!-- BOTTOM: Unmarked + System Health -->
-          <div style="display:grid;grid-template-columns:1fr 280px;gap:14px;margin-bottom:14px;">
-            <div class="card">
-              <div class="card-hd">
-                <div class="card-title"><re-icon icon="alert-triangle"></re-icon> Teachers Who Didn't Mark This Week</div>
-                <span class="notif-tag-err" id="unmarked-count-badge">0 pending</span>
-              </div>
-              <div id="unmarked-list" style="max-height:260px;overflow-y:auto;">
-                <div class="empty-state"><span class="ei"><re-icon icon="check-circle"></re-icon></span>
-                  <p>All teachers marked attendance this week</p>
-                </div>
-              </div>
-            </div>
-            <div class="card">
-              <div class="card-hd">
-                <div class="card-title"><re-icon icon="archive"></re-icon> System Status</div>
-                <div style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--gK);">
-                  <div style="width:8px;height:8px;border-radius:50%;background:var(--gB);animation:pulse 2s infinite;">
-                  </div>OK
-                </div>
-              </div>
-              <div id="sys-health-list" style="padding:4px 0 10px;"></div>
-            </div>
-          </div>
-
+          <span class="grow"></span>
+          <button type="button" class="searchbtn" id="mu-search-btn"><re-icon icon="search"></re-icon><span class="hide-s">Student, teacher or class</span><span class="only-s">Search</span><kbd>Ctrl K</kbd></button>
+          <select class="sel" id="mu-dept" aria-label="Department"></select>
+          <button type="button" class="ibtn" id="mu-refresh" aria-label="Refresh (R)" title="Refresh (R)"><re-icon icon="refresh"></re-icon></button>
+          <button type="button" class="ibtn hide-s" id="mu-keys-btn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><re-icon icon="help-circle"></re-icon></button>
         </div>
+        <div class="mu-page" id="mu-page"></div>
       </div>
 
       <!-- DEPARTMENTS PAGE -->
@@ -2723,6 +2489,10 @@
                     <label class="lb stu-lbl" for="t-nm">Full name <em>*</em></label>
                     <input class="in stu-inp" id="t-nm" placeholder="Teacher name" oninput="onTchNameInput()">
                   </div>
+                  <div class="c12" style="margin-top:8px;">
+                    <label class="lb stu-lbl" for="t-dn">Timetable Display Name <small>(auto-filled; edit Mr./Ms./Mrs. prefix)</small></label>
+                    <input class="in stu-inp" id="t-dn" placeholder="e.g. Ms. Deepthi Nair P  AP CSE" oninput="this.dataset.manual='true'">
+                  </div>
                 </div>
               </section>
 
@@ -2849,7 +2619,7 @@
               <div class="form-grid form-grid-2" style="gap:14px;margin-bottom:14px;">
                 <div class="fg">
                   <label class="fl">Full Name <span style="color:var(--red);">*</span></label>
-                  <input type="text" class="fc2" id="td-edit-nm" placeholder="Dr. Full Name">
+                  <input type="text" class="fc2" id="td-edit-nm" placeholder="Dr. Full Name" oninput="onEditTchAutoDisplayName()">
                 </div>
                 <div class="fg">
                   <label class="fl">Employee ID</label>
@@ -2857,17 +2627,21 @@
                 </div>
                 <div class="fg">
                   <label class="fl">Department</label>
-                  <select class="fc2" id="td-edit-dept"></select>
+                  <select class="fc2" id="td-edit-dept" onchange="onEditTchAutoDisplayName()"></select>
                 </div>
                 <div class="fg">
                   <label class="fl">Designation</label>
-                  <select class="fc2" id="td-edit-dg">
+                  <select class="fc2" id="td-edit-dg" onchange="onEditTchAutoDisplayName()">
                     <option>Assistant Professor</option>
                     <option>Associate Professor</option>
                     <option>Professor</option>
                     <option>HOD</option>
                     <option>Lecturer</option>
                   </select>
+                </div>
+                <div class="fg" style="grid-column:span 2;">
+                  <label class="fl">Timetable Display Name <small style="color:var(--tmu);font-weight:400;">(e.g. Mr./Ms./Mrs. Name  AP CSE)</small></label>
+                  <input type="text" class="fc2" id="td-edit-dn" placeholder="e.g. Ms. Deepthi Nair P  AP CSE" oninput="this.dataset.manual='true'">
                 </div>
                 <div class="fg" style="grid-column:span 2;">
                   <label class="fl">Email Address</label>
@@ -4037,6 +3811,7 @@
 <script src="/js/shared/grievance.shared.js"></script>
 <script src="/js/pages/admin.grievance.js"></script>
 <script src="/js/pages/admin.students.js"></script>
+<script src="/js/pages/admin.dashboard.js?v=3.5.0"></script>
 <script src="/js/pages/admin.page.js?v=3.0.0-sb1"></script>
 <script src="/js/pages/admin.roles.js?v=2.6.2"></script>
 <script src="/js/pages/admin.trust.js?v=2.6.2"></script>

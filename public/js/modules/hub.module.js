@@ -629,21 +629,25 @@
         `<button type="button" class="tt-card-action ${cls}" data-action="${key}" data-ws-id="${id}" ${isDefault ? 'data-ws-default="1"' : ''} role="menuitem"><re-icon icon="${icon}" size="16"></re-icon><span>${label}</span></button>`;
       const items = isDefault
         ? item('open', 'Open', 'external-link') +
+          item('open-all', 'Open Matrix', 'grid') +
+          item('details', 'Details', 'info-circle') +
           item('share', 'Share', 'users') +
           item('duplicate', 'Duplicate', 'copy') +
-          item('history', 'History', 'history') +
           '<div class="tt-card-menu-sep" role="separator"></div>' +
           item('clear-all', 'Clear All', 'rotate-ccw', 'is-danger')
         : archived
           ? item('unarchive', 'Restore', 'refresh') +
+            item('details', 'Details', 'info-circle') +
+            item('rename', 'Rename', 'edit') +
             item('duplicate', 'Duplicate', 'copy') +
-            item('history', 'History', 'history') +
             '<div class="tt-card-menu-sep" role="separator"></div>' +
             item('delete', 'Delete', 'trash2', 'is-danger')
           : item('open', 'Open', 'external-link') +
+            item('open-all', 'Open Matrix', 'grid') +
+            item('details', 'Details', 'info-circle') +
+            item('rename', 'Rename', 'edit') +
             item('share', 'Share', 'users') +
             item('duplicate', 'Duplicate', 'copy') +
-            item('history', 'History', 'history') +
             '<div class="tt-card-menu-sep" role="separator"></div>' +
             item('clear-all', 'Clear All', 'rotate-ccw', 'is-danger') +
             item('archive', 'Archive', 'archive') +
@@ -678,8 +682,8 @@
           <div class="tt-ws-sc2">${strip.map(miniBox).join('')}</div>
           <div class="tt-ws-hd2">
             <span class="tt-ws-av2" aria-hidden="true">${esc(initialsOf(owner))}</span>
-            <span class="tt-ws-hd2-txt"><b>${esc(owner)}</b></span>
-            <span class="tt-hub-open">${esc(footMeta)}</span>
+            <span class="tt-ws-hd2-txt"><b>${esc(owner)}</b><i>${esc(footMeta)}</i></span>
+            ${ws._id ? `<button type="button" class="tt-ws-details-btn" data-ws-details="${id}" ${isDefault ? 'data-ws-default="1"' : ''} aria-label="Details for ${esc(title)}"><re-icon icon="info-circle" size="13"></re-icon><span>Details</span></button>` : ''}
           </div>
         </article>`;
     }
@@ -760,9 +764,10 @@
           </div>
           <div class="tt-hub-actions">
             ${p.canStructure && !p.isMain ? '<button type="button" class="btn-out" data-page="add"><re-icon icon="plus" size="14"></re-icon> Add classes</button>' : ''}
+            ${drafts.length ? '<button type="button" class="btn-out" data-page="open-all" title="Open every class of this workspace as a tab in the Timetable Matrix"><re-icon icon="grid" size="14"></re-icon> Open all in Matrix</button>' : ''}
             ${p.canAutogen && !p.isMain && drafts.length ? '<button type="button" class="btn-out" data-page="autogen"><re-icon icon="sparkles" size="14"></re-icon> AutoGen</button>' : ''}
             ${p.canShare ? '<button type="button" class="btn-out" data-page="share"><re-icon icon="users" size="14"></re-icon> Share</button>' : ''}
-            <button type="button" class="btn-out" data-page="history"><re-icon icon="history" size="14"></re-icon> History</button>
+            <button type="button" class="btn-out" data-page="details"><re-icon icon="info-circle" size="14"></re-icon> Details</button>
             ${p.canPublish ? `<button type="button" class="btn-pri" data-page="publish" ${canPublishNow ? '' : 'disabled'} title="${canPublishNow ? '' : (p.isMain ? 'No class was edited' : 'Every draft is still empty')}"><re-icon icon="rocket" size="14"></re-icon> Publish</button>` : ''}
           </div>
         </div>
@@ -795,7 +800,7 @@
           <div class="tt-card-dropdown" role="menu" hidden>
             ${item('open', 'Open', 'external-link')}
             ${p.canShare ? item('share', 'Share', 'users') : ''}
-            ${item('history', 'History', 'history')}
+            ${item('details', 'Details', 'info-circle')}
             ${p.canStructure && !p.isMain ? `<div class="tt-card-menu-sep" role="separator"></div>${item('delete', 'Delete', 'trash2', 'is-danger')}` : ''}
           </div>
         </div>`;
@@ -917,12 +922,29 @@
       if (t('[data-retry]')) return this.refresh({ filterOnly: true });
       const filter = t('[data-filter]');
       if (filter) return this._selectFilter(filter.dataset.filter);
+      const detailsBtn = t('[data-ws-details]');
+      if (detailsBtn) {
+        e.stopPropagation();
+        return this._openWorkspaceDetails({
+          workspaceId: detailsBtn.dataset.wsDetails,
+          isMain: detailsBtn.dataset.wsDefault === '1'
+        });
+      }
       if (t('[data-open-main]')) return this.openMain();
       if (t('[data-back]')) {
         this._detailReqSeq++;
         this.page = null;
         this.pageLoading = false;
         this.loading = true;
+        // Clear workspace state
+        if (window.state) {
+          window.state.activeWorkspaceId = null;
+          window.state.activeWorkspaceTrackId = null;
+        }
+        // Sync URL to workspace list
+        if (this._alive() && typeof window.syncAddress === 'function') {
+          window.syncAddress('grid');
+        }
         this.render();
         return this.refresh({ filterOnly: true });
       }
@@ -936,6 +958,30 @@
       if (draft) return this.openDraft(draft.dataset.openDraft);
       const card = t('.tt-workspace-card:not(.is-skeleton)');
       if (card && this.currentFilter !== 'archived') return this.openWorkspace(card.dataset.wsId);
+      return null;
+    }
+
+    /** Opens every class of a workspace (or of the main drafts) as its own tab in the Timetable Matrix. */
+    async _openAllInMatrix(ws, isMain, drafts) {
+      const names = (drafts || []).map(d => d.className).filter(Boolean);
+      if (!names.length) {
+        if (typeof dbToast === 'function') dbToast('This workspace has no classes yet.', 'error');
+        return null;
+      }
+      try {
+        if (isMain) {
+          if (typeof window.openMainDraft !== 'function') return null;
+          for (const name of names) await window.openMainDraft(name);
+        } else if (typeof window.openAllWorkspaceClassesInMatrix === 'function') {
+          await window.openAllWorkspaceClassesInMatrix({
+            workspaceId: String(ws._id),
+            workspaceName: ws.name || '',
+            classNames: names
+          });
+        }
+      } catch (err) {
+        if (typeof dbToast === 'function') dbToast('Couldn’t open the classes in the Matrix. Please try again.', 'error');
+      }
       return null;
     }
 
@@ -953,33 +999,72 @@
         }
         return null;
       }
-      if (action === 'history') {
-        if (isDefault && this.main) {
-          return this.showHistoryDialog({
-            workspace: ws,
-            drafts: (this.main.drafts || []).slice().sort(byName),
-            isMain: true,
-            canStructure: true
-          });
-        }
+      if (action === 'details' || action === 'history') {
+        return this._openWorkspaceDetails({
+          workspaceId: String(ws._id),
+          workspace: ws,
+          isMain: isDefault,
+          initialTab: action === 'history' ? 'history' : 'details'
+        });
+      }
+      const wsLabel = isDefault ? 'Default Workspace' : ws.name;
+      if (action === 'open-all') {
+        if (isDefault && this.main) return this._openAllInMatrix(ws, true, this.main.drafts);
         try {
-          const runHistory = async () => get(`/timetable/workspaces/${encodeURIComponent(wsId)}`);
-          const res = typeof withBtn === 'function'
-            ? await withBtn(btn || null, { busy: 'Loading…', done: 'Loaded' }, runHistory)
-            : await runHistory();
-          const caps = res.capabilities || {};
-          return this.showHistoryDialog({
-            workspace: res.workspace || ws,
-            drafts: (res.drafts || []).slice().sort(byName),
-            isMain: Boolean(res.workspace && res.workspace.isDefault),
-            canStructure: Boolean(caps.isCoordinator)
-          });
+          const res = await get(`/timetable/workspaces/${encodeURIComponent(wsId)}`);
+          return this._openAllInMatrix(res.workspace || ws, Boolean(res.workspace && res.workspace.isDefault), res.drafts || []);
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t complete that action. Give it another try.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t load the classes of this workspace. Please try again.', 'error');
           return null;
         }
       }
-      const wsLabel = isDefault ? 'Default Workspace' : ws.name;
+      if (action === 'rename') {
+        if (isDefault) return null;
+        const dlg = dialog({
+          id: 'tt-rename-ws-modal',
+          eyebrow: 'TIMETABLE WORKSPACE',
+          title: 'Rename workspace',
+          body: `
+            <div class="tt-hub-form">
+              <div class="fg">
+                <label class="fl" for="ws-rename-input"><span>Workspace name <span class="tt-hub-req">*</span></span></label>
+                <input type="text" id="ws-rename-input" maxlength="120" value="${esc(ws.name || '')}">
+              </div>
+              <div class="tt-hub-form-error" role="alert"></div>
+            </div>`,
+          foot: '<button type="button" class="btn-out" data-close>Cancel</button><button type="button" class="btn-pri" id="tt-rename-ok">Rename</button>'
+        });
+        const input = dlg.$('#ws-rename-input');
+        const okBtn = dlg.$('#tt-rename-ok');
+        const fail = msg => { dlg.$('.tt-hub-form-error').textContent = msg; };
+        input.select();
+        const submit = async () => {
+          const name = input.value.trim();
+          fail('');
+          if (!name) return fail('Enter a workspace name.');
+          if (name === String(ws.name || '').trim()) { dlg.close(); return null; }
+          const runRename = () => api('PATCH', `/timetable/workspaces/${encodeURIComponent(wsId)}`, { name });
+          try {
+            if (typeof withBtn === 'function') {
+              await withBtn(okBtn, { busy: 'Renaming…', done: 'Renamed', doneMs: 500, onDone: () => dlg.close() }, runRename);
+            } else {
+              okBtn.disabled = true;
+              await runRename();
+              dlg.close();
+            }
+            if (this.page && this.page.workspace && String(this.page.workspace._id) === String(wsId)) await this.reloadPage();
+            else await this.refresh();
+          } catch (err) {
+            if (typeof dbToast === 'function') dbToast('Couldn’t rename the workspace. Please try again.', 'error');
+            fail(err.message || 'The workspace could not be renamed.');
+            okBtn.disabled = false;
+          }
+          return null;
+        };
+        okBtn.addEventListener('click', submit);
+        input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+        return null;
+      }
       if (action === 'delete') {
         const ok = await ask(
           `Permanently delete "${wsLabel}" and all of its class drafts, comments, and history? This cannot be undone.`,
@@ -1045,7 +1130,16 @@
         }
         return null;
       }
-      if (action === 'history') return this.showHistoryDialog({ classId, className });
+      if (action === 'details' || action === 'history') {
+        return this._openWorkspaceDetails({
+          workspaceId: String(p.workspace._id),
+          workspace: p.workspace,
+          isMain: Boolean(p.isMain),
+          classId,
+          className,
+          initialTab: action === 'history' ? 'history' : 'details'
+        });
+      }
       if (action === 'delete') return this.removeClass(classId, btn);
       return null;
     }
@@ -1054,7 +1148,15 @@
       const p = this.page;
       const ws = p.workspace;
       if (key === 'publish') return p.isMain ? this.showPushDialog({ workspaceId: String(ws._id), classes: p.drafts.filter(d => d.edited) }) : this.showPublishDialog();
-      if (key === 'history') return this.showHistoryDialog();
+      if (key === 'details' || key === 'history') {
+        return this._openWorkspaceDetails({
+          workspaceId: String(ws._id),
+          workspace: ws,
+          isMain: Boolean(p.isMain),
+          initialTab: key === 'history' ? 'history' : 'details'
+        });
+      }
+      if (key === 'open-all') return this._openAllInMatrix(ws, Boolean(p.isMain && p.canStructure), p.drafts);
       if (key === 'add') return this.showAddClassesDialog();
       if (key === 'share') {
         if (window.TimetableShare) window.TimetableShare.openShareModal({ workspaceId: String(ws._id), workspaceName: ws.name });
@@ -1093,6 +1195,15 @@
           canStructure: Boolean(caps.isCoordinator),
           canAutogen: Boolean(caps.canRunAutogen)
         };
+        // Sync workspace state to main state for URL tracking
+        if (window.state && res.workspace) {
+          window.state.activeWorkspaceId = String(res.workspace._id);
+          window.state.activeWorkspaceTrackId = res.workspace.trackId || null;
+        }
+        // Sync workspace to URL
+        if (this._alive() && typeof window.syncAddress === 'function' && !opts.skipUrlSync) {
+          window.syncAddress('grid');
+        }
         if (this._alive()) this.render();
       } catch (err) {
         if (seq !== this._detailReqSeq) return null;
@@ -1125,6 +1236,15 @@
           canStructure: true,
           canAutogen: false
         };
+        // Sync workspace state to main state for URL tracking
+        if (window.state && res.workspace) {
+          window.state.activeWorkspaceId = String(res.workspace._id);
+          window.state.activeWorkspaceTrackId = res.workspace.trackId || null;
+        }
+        // Sync workspace to URL
+        if (this._alive() && typeof window.syncAddress === 'function' && !opts.skipUrlSync) {
+          window.syncAddress('grid');
+        }
         if (this._alive()) this.render();
       } catch (err) {
         if (seq !== this._detailReqSeq) return;
@@ -1334,10 +1454,21 @@
       const notReady = rows.filter(r => !r.ready).length;
       const dlg = dialog({
         id: 'tt-publish-ws-modal',
-        eyebrow: 'PUBLISH · STEP 1 OF 2',
-        title: `Copy "${ws.name}" into the main drafts`,
+        eyebrow: 'PUBLISH',
+        title: `Publish "${ws.name}"`,
         wide: true,
         body: `
+          <div class="fg" role="radiogroup" aria-label="Publish destination">
+            <span class="fl">Publish to</span>
+            <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0;cursor:pointer;">
+              <input type="radio" name="tt-pub-dest" value="draft" checked>
+              <span><b>Default draft (Development)</b><br><small>Copy into the main drafts only. Nothing is sent to the HoD.</small></span>
+            </label>
+            <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0;cursor:pointer;">
+              <input type="radio" name="tt-pub-dest" value="production">
+              <span><b>Production</b><br><small>Copy into the main drafts, then submit them to the HoD for approval.</small></span>
+            </label>
+          </div>
           ${notReady ? `<div class="tt-hub-note">${notReady} of ${rows.length} drafts are still empty and stay in the workspace.</div>` : ''}
           <div class="tt-hub-table-wrap"><table class="table tt-hub-table">
             <thead><tr><th></th><th>Class</th><th>Workspace draft</th><th>Main draft</th><th>On publish</th></tr></thead>
@@ -1351,12 +1482,24 @@
               </tr>`).join('')}</tbody>
           </table></div>
           <div class="tt-hub-form-error" role="alert"></div>`,
-        foot: `<button type="button" class="btn-out" data-close>Cancel</button><button type="button" class="btn-pri" id="tt-publish-ok" ${rows.some(usable) ? '' : 'disabled'}>Copy and continue</button>`
+        foot: `<button type="button" class="btn-out" data-close>Cancel</button><button type="button" class="btn-pri" id="tt-publish-ok" ${rows.some(usable) ? '' : 'disabled'}>Copy to default draft</button>`
       });
       const ok = dlg.$('#tt-publish-ok');
       const fail = msg => { dlg.$('.tt-hub-form-error').textContent = msg; };
+      const destination = () => { const r = dlg.$('[name="tt-pub-dest"]:checked'); return r ? r.value : 'draft'; };
+      const okLabel = () => (destination() === 'production' ? 'Copy and continue' : 'Copy to default draft');
+      dlg.$$('[name="tt-pub-dest"]').forEach(r => r.addEventListener('change', () => { ok.textContent = okLabel(); }));
       ok.addEventListener('click', async () => {
         fail('');
+        const toProduction = destination() === 'production';
+        const afterCopy = res => {
+          if (toProduction) {
+            this.showPushDialog({ workspaceId: res.mainWorkspaceId, classes: res.published, step: 'PUBLISH · STEP 2 OF 2' });
+          } else {
+            if (typeof dbToast === 'function') dbToast(`${(res.published || []).length} draft(s) copied into the default draft.`, 'success');
+            this.reloadPage();
+          }
+        };
         const classes = dlg.$$('[data-row]:checked').map(box => {
           const sel = dlg.$(`[data-mode="${box.dataset.row}"]`);
           return { classId: box.dataset.row, ...(sel ? { mode: sel.value } : {}) };
@@ -1367,7 +1510,7 @@
           return fail(`Choose to replace or create a new draft for: ${open.map(c => (rows.find(r => r.classId === c.classId) || {}).className).join(', ')}.`);
         }
         const runPublish = async () => {
-          const res = await api('POST', `/timetable/workspaces/${encodeURIComponent(ws._id)}/publish`, { classes }, { timeout: 120000 });
+          const res = await api('POST', `/timetable/workspaces/${encodeURIComponent(ws._id)}/publish`, { classes }, { timeout: 120000, retries: 1 });
           if (typeof window.invalidateTimetableCaches === 'function') window.invalidateTimetableCaches();
           return res;
         };
@@ -1379,7 +1522,7 @@
               doneMs: 600,
               onDone: (res) => {
                 dlg.close();
-                this.showPushDialog({ workspaceId: res.mainWorkspaceId, classes: res.published, step: 'PUBLISH · STEP 2 OF 2' });
+                afterCopy(res);
               }
             }, runPublish);
           } else {
@@ -1387,13 +1530,17 @@
             ok.textContent = 'Copying…';
             const res = await runPublish();
             dlg.close();
-            this.showPushDialog({ workspaceId: res.mainWorkspaceId, classes: res.published, step: 'PUBLISH · STEP 2 OF 2' });
+            afterCopy(res);
           }
         } catch (err) {
           if (typeof dbToast === 'function') dbToast('Couldn’t copy the drafts into the main drafts. Please try again.', 'error');
-          fail(err.message || 'The drafts could not be copied.');
+          const rawMsg = String((err && err.message) || '');
+          const cleanMsg = /failed to fetch|networkerror|load failed/i.test(rawMsg)
+            ? 'Connection to the server was interrupted while copying drafts. Please try again.'
+            : (rawMsg || 'The drafts could not be copied.');
+          fail(cleanMsg);
           ok.disabled = false;
-          ok.textContent = 'Copy and continue';
+          ok.textContent = okLabel();
         }
         return null;
       });
@@ -1402,55 +1549,178 @@
 
     /** The push of main drafts to Production: checks, effective date, HoD approval. */
     showPushDialog({ workspaceId, classes, step = 'PUBLISH' }) {
-      const classIds = classes.map(c => String(c.classId));
-      const dlg = dialog({
-        id: 'tt-push-modal',
-        eyebrow: step,
-        title: 'Push the main drafts to Production',
-        wide: true,
-        body: `
-          <div class="tt-hub-note">${classes.map(c => `<span class="tt-hub-badge">${esc(c.className)} ${esc(c.trackId || '')}</span>`).join(' ')}</div>
-          <p class="tt-hub-text">Goes to the HoD for approval. Once it goes live, each class gets its Production id (TR-PTT).</p>
-          <div class="fg"><label class="fl" for="tt-push-message">Message for the HoD</label>
-            <input type="text" id="tt-push-message" maxlength="200" placeholder="e.g. Sem IV timetable"></div>
-          <div id="tt-push-controls"></div>
-          <div class="tt-hub-form-error" role="alert"></div>`,
-        foot: '<button type="button" class="btn-out" data-close>Later</button><button type="button" class="btn-pri" id="tt-push-ok" disabled>Submit to HoD</button>'
-      });
-      const ok = dlg.$('#tt-push-ok');
+      const existing = document.getElementById('tt-push-modal');
+      if (existing) existing.remove();
+      const drafts = Array.isArray(classes) ? classes : [];
+      const classIds = drafts.map(c => String(c.classId));
+      const stepText = 'Step 2 of 2';
+
+      const backdrop = document.createElement('div');
+      backdrop.id = 'tt-push-modal';
+      backdrop.className = 'tt-pub-backdrop';
+      backdrop.innerHTML = `
+        <div class="tt-pub-modal" role="dialog" aria-modal="true" aria-labelledby="tt-pub-ttl">
+          <header class="tt-pub-hd">
+            <div>
+              <div class="tt-pub-steps" aria-label="${esc(stepText)}"><i></i><i></i><span>${esc(stepText)}</span></div>
+              <h2 id="tt-pub-ttl">Push drafts to Production</h2>
+              <p>The HoD reviews the drafts you select. Each class gets its live Production ID (TR-PTT) once approved and deployed.</p>
+            </div>
+            <button type="button" class="tt-pub-x" id="tt-pub-close" data-close aria-label="Close">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </header>
+          <div id="tt-push-controls" class="tt-pub-bd-host"></div>
+          <footer class="tt-pub-ft">
+            <button type="button" class="tt-pub-btn ghost" id="tt-pub-later" data-close>Later</button>
+            <button type="button" class="tt-pub-btn" id="tt-push-recheck">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>
+              Re-check
+            </button>
+            <span class="tt-pub-sp"></span>
+            <button type="button" class="tt-pub-btn pri" id="tt-push-ok" disabled><span>${classIds.length ? `Submit ${classIds.length} draft${classIds.length === 1 ? '' : 's'} to HoD` : 'Select a draft'}</span></button>
+          </footer>
+          <div class="tt-pub-done">
+            <div class="tt-pub-done-ok">&#10003;</div>
+            <h2>Sent to the HoD</h2>
+            <p id="tt-pub-done-msg"></p>
+            <button type="button" class="tt-pub-btn pri" id="tt-pub-done-btn" data-close>Done</button>
+          </div>
+        </div>
+      `;
+
+      const modalCard = backdrop.querySelector('.tt-pub-modal');
+      const ok = backdrop.querySelector('#tt-push-ok');
+      const okLabel = ok.querySelector('span');
+      const recheckBtn = backdrop.querySelector('#tt-push-recheck');
+      const doneMsg = backdrop.querySelector('#tt-pub-done-msg');
+      const doneBtn = backdrop.querySelector('#tt-pub-done-btn');
       let controls = null;
-      const sync = st => { ok.disabled = !(st && st.valid); ok.title = st && !st.valid ? (st.reason || '') : ''; };
-      if (window.TimetableApprovals && typeof window.TimetableApprovals.mountSubmitControls === 'function') {
-        window.TimetableApprovals.mountSubmitControls(dlg.$('#tt-push-controls'), { workspaceId, classIds, onChange: sync })
-          .then(c => { controls = c; if (c) sync({ valid: c.isValid(), reason: c.getReason() }); })
-          .catch(() => { dlg.$('.tt-hub-form-error').textContent = 'The submit checks could not be loaded.'; });
+      let submitting = false;
+      let submitted = false;
+
+      const onKey = e => { if (e.key === 'Escape') closeDialog(true); };
+      function closeDialog(shouldReload = false) {
+        document.removeEventListener('keydown', onKey);
+        backdrop.remove();
+        if (shouldReload) {
+          this.reloadPage().catch(() => {});
+        }
       }
-      dlg.el.addEventListener('click', e => { if (e.target.closest('[data-close]')) this.reloadPage(); });
+      const closeBound = closeDialog.bind(this);
+
+      document.addEventListener('keydown', onKey);
+      backdrop.addEventListener('mousedown', e => {
+        if (e.target === backdrop) closeBound(!submitted);
+      });
+      backdrop.addEventListener('click', e => {
+        if (e.target.closest('[data-close]')) closeBound(!submitted);
+      });
+      document.body.appendChild(backdrop);
+      const closeX = backdrop.querySelector('#tt-pub-close');
+      if (closeX) closeX.focus();
+
+      const setError = msg => {
+        const errEl = backdrop.querySelector('#tt-push-err');
+        if (errEl) errEl.textContent = msg || '';
+      };
+
+      const sync = st => {
+        const selCount = Array.isArray(st?.selectedClassIds) ? st.selectedClassIds.length : classIds.length;
+        if (!submitting) {
+          ok.disabled = !(st && st.valid && selCount > 0);
+          ok.title = st && !st.valid ? (st.reason || '') : '';
+          okLabel.textContent = selCount > 0
+            ? `Submit ${selCount} draft${selCount === 1 ? '' : 's'} to HoD`
+            : 'Select a draft';
+        }
+      };
+
+      if (window.TimetableApprovals && typeof window.TimetableApprovals.mountSubmitControls === 'function') {
+        window.TimetableApprovals.mountSubmitControls(backdrop.querySelector('#tt-push-controls'), {
+          workspaceId,
+          classIds,
+          drafts: drafts.map(c => ({
+            classId: String(c.classId),
+            className: c.className || '',
+            trackId: c.trackId || ''
+          })),
+          withNoteField: true,
+          onChange: sync
+        })
+          .then(c => {
+            controls = c;
+            if (c) {
+              sync({
+                valid: c.isValid(),
+                reason: c.getReason(),
+                selectedClassIds: typeof c.getSelectedClassIds === 'function' ? c.getSelectedClassIds() : classIds
+              });
+            }
+          })
+          .catch(() => {
+            setError('Unable to load readiness checks. Please click Re-check or try again.');
+          });
+      }
+
+      if (recheckBtn) {
+        recheckBtn.addEventListener('click', async () => {
+          if (!controls || typeof controls.refresh !== 'function' || recheckBtn.disabled) return;
+          setError('');
+          recheckBtn.classList.add('spin');
+          recheckBtn.disabled = true;
+          try {
+            await controls.refresh();
+            const pv = typeof controls.getPreview === 'function' ? controls.getPreview() : null;
+            if (pv && Array.isArray(pv.checks) && typeof dbToast === 'function') {
+              const passed = pv.checks.filter(c => c.ok).length;
+              dbToast(`Checks re-run. ${passed} of ${pv.checks.length} passed.`, 'success');
+            }
+          } finally {
+            recheckBtn.classList.remove('spin');
+            recheckBtn.disabled = false;
+          }
+        });
+      }
+
       ok.addEventListener('click', async () => {
-        const runSubmit = async () => {
-          const message = dlg.$('#tt-push-message').value.trim();
-          const res = await api('POST', `/timetable/workspaces/${encodeURIComponent(workspaceId)}/submit`, {
-            classIds,
-            effectiveDate: controls ? controls.getDate() : '',
+        if (submitting || ok.disabled) return;
+        const selectedIds = controls && typeof controls.getSelectedClassIds === 'function'
+          ? controls.getSelectedClassIds()
+          : classIds;
+        if (!selectedIds.length) {
+          setError('Select at least one draft to submit.');
+          return;
+        }
+        setError('');
+        submitting = true;
+        ok.disabled = true;
+        okLabel.textContent = 'Submitting…';
+        try {
+          const msgEl = backdrop.querySelector('#tt-push-message');
+          const message = msgEl ? msgEl.value.trim() : '';
+          const effDate = controls ? controls.getDate() : '';
+          await api('POST', `/timetable/workspaces/${encodeURIComponent(workspaceId)}/submit`, {
+            classIds: selectedIds,
+            effectiveDate: effDate,
             ...(message ? { message } : {})
           }, { timeout: 120000 });
-          await this.reloadPage();
-          return res;
-        };
-        try {
-          if (typeof withBtn === 'function') {
-            await withBtn(ok, { busy: 'Submitting…', done: 'Submitted', doneMs: 700, onDone: () => dlg.close() }, runSubmit);
-          } else {
-            ok.disabled = true;
-            ok.textContent = 'Submitting…';
-            await runSubmit();
-            dlg.close();
+          submitted = true;
+          const dateLabel = controls && typeof controls.getFormattedDate === 'function'
+            ? controls.getFormattedDate()
+            : effDate;
+          if (doneMsg) {
+            doneMsg.textContent = `${selectedIds.length} draft${selectedIds.length === 1 ? '' : 's'} will go live from ${dateLabel} once approved. Each class gets its TR-PTT ID on deployment.`;
           }
+          if (modalCard) modalCard.classList.add('sent');
+          if (doneBtn) doneBtn.focus();
+          this.reloadPage().catch(() => {});
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t submit the drafts for approval. Please try again.', 'error');
-          dlg.$('.tt-hub-form-error').textContent = err.message || 'The submit failed.';
+          submitting = false;
+          if (typeof dbToast === 'function') dbToast('Could not submit the drafts for approval. Please try again.', 'error');
+          setError(err.message || 'Submission failed. Please try again.');
           ok.disabled = false;
-          ok.textContent = 'Submit to HoD';
+          okLabel.textContent = `Submit ${selectedIds.length} draft${selectedIds.length === 1 ? '' : 's'} to HoD`;
         }
       });
     }
@@ -1497,72 +1767,68 @@
       });
     }
 
-    // ── History ──
+    // ── Details Drawer (Details / Clashes / Shared Users / History / Versions) ──
+
+    _openWorkspaceDetails({ workspaceId, workspace = null, isMain = false, classId = '', className = '', initialTab = 'details' } = {}) {
+      const targetId = String(workspaceId || workspace?._id || '');
+      if (!targetId) return null;
+      const resolvedWs = workspace || (isMain && this.main?.workspace) || this.workspaces.find(w => String(w._id) === targetId) || (this.page?.workspace && String(this.page.workspace._id) === targetId ? this.page.workspace : null);
+      if (!window.WorkspaceDetails) {
+        if (typeof dbToast === 'function') dbToast('Workspace details module is still loading.', 'error');
+        return null;
+      }
+      window.WorkspaceDetails.open({
+        workspaceId: targetId,
+        workspace: resolvedWs,
+        isMain: Boolean(isMain || resolvedWs?.isDefault),
+        classId,
+        className,
+        initialTab,
+        onOpenShare: (shareWs, onClosed) => {
+          if (window.TimetableShare) {
+            window.TimetableShare.openShareModal({
+              workspaceId: String(shareWs?._id || targetId),
+              workspaceName: (isMain || shareWs?.isDefault) ? 'Default Workspace' : (shareWs?.name || 'Workspace'),
+              workspace: shareWs
+            });
+            const bg = document.getElementById('tt-share-modal-bg');
+            if (bg && typeof onClosed === 'function') {
+              const obs = new MutationObserver(() => {
+                if (bg.hidden || !bg.classList.contains('open')) {
+                  obs.disconnect();
+                  onClosed();
+                }
+              });
+              obs.observe(bg, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+            }
+          }
+        },
+        onOpenClass: (_clsId, cname) => {
+          if (cname) this.openDraft(cname);
+        },
+        onRestored: async () => {
+          if (typeof window.invalidateTimetableCaches === 'function') window.invalidateTimetableCaches();
+          if (this.page && String(this.page.workspace?._id) === targetId) {
+            await this.reloadPage();
+          } else {
+            await this.refresh({ filterOnly: true });
+          }
+        }
+      });
+      return null;
+    }
 
     async showHistoryDialog(opts = null) {
       const p = (opts && opts.workspace) ? opts : this.page;
-      if (!p || !p.workspace) return;
-      const filterClassId = opts && opts.classId ? String(opts.classId) : '';
-      const clsLabel = (opts && opts.className) || '';
-      const wsId = encodeURIComponent(p.workspace._id);
-      const nameOf = new Map((p.drafts || []).map(d => [String(d.classId), d.className]));
-      if (filterClassId && clsLabel && !nameOf.has(filterClassId)) nameOf.set(filterClassId, clsLabel);
-      const baseTitle = p.isMain ? 'Default Workspace' : p.workspace.name;
-      const dlg = dialog({
-        id: 'tt-ws-history-modal',
-        eyebrow: 'VERSION HISTORY',
-        title: clsLabel ? `${clsLabel} · ${baseTitle}` : baseTitle,
-        wide: true,
-        body: '<div class="tt-hub-list" id="tt-ws-history"><div class="tt-hub-skel-hist"><span class="tt-skel-b tt-skel-hrow"></span><span class="tt-skel-b tt-skel-hrow"></span><span class="tt-skel-b tt-skel-hrow is-short"></span></div></div><div class="tt-hub-form-error" role="alert"></div>',
-        foot: '<button type="button" class="btn-out" data-close>Close</button>'
+      if (!p || !p.workspace) return null;
+      return this._openWorkspaceDetails({
+        workspaceId: String(p.workspace._id),
+        workspace: p.workspace,
+        isMain: Boolean(p.isMain),
+        classId: opts && opts.classId ? String(opts.classId) : '',
+        className: (opts && opts.className) || '',
+        initialTab: 'versions'
       });
-      const load = async () => {
-        const box = dlg.$('#tt-ws-history');
-        try {
-          const res = await get(`/timetable/workspaces/${wsId}/versions?limit=50`);
-          const allVersions = res.versions || [];
-          const versions = filterClassId
-            ? allVersions.filter(v => (v.classIds || []).some(id => String(id) === filterClassId))
-            : allVersions;
-          box.innerHTML = versions.length ? versions.map(v => {
-            const st = v.stats || {};
-            const targetIds = (v.classIds || []).filter(id => nameOf.has(String(id)) && (!filterClassId || String(id) === filterClassId));
-            return `<div class="tt-hub-row"><div>
-                <b>${esc(v.label || when(v.startedAt))}</b> ${v.pinned ? '<span class="tt-hub-badge is-ok">Saved</span>' : ''}<br>
-                <small>${esc(when(v.startedAt))} · ${esc((v.authors || []).map(a => a.name).filter(Boolean).join(', '))} · ${Number(st.added || 0)} added, ${Number(st.changed || 0)} changed, ${Number(st.removed || 0)} removed</small><br>
-                <small>${(v.classIds || []).map(id => esc(nameOf.get(String(id)) || '')).filter(Boolean).join(', ')}</small></div>
-              ${p.canStructure ? `<span class="tt-hub-draft-links">${targetIds.map(id => `<button type="button" class="tt-hub-link" data-restore="${esc(v._id)}" data-class="${esc(id)}">Restore ${esc(nameOf.get(String(id)))}</button>`).join('')}</span>` : ''}
-            </div>`;
-          }).join('') : `<div class="tt-hub-note">${filterClassId ? `No saved versions found for ${esc(clsLabel || 'this class')} yet.` : 'No changes were saved here yet.'}</div>`;
-        } catch (err) {
-          box.textContent = err.message || 'The history could not be loaded.';
-        }
-      };
-      dlg.el.addEventListener('click', async e => {
-        const btn = e.target.closest('[data-restore]');
-        if (!btn) return;
-        const cls = nameOf.get(String(btn.dataset.class));
-        if (!(await ask(`Put ${cls} back to this version? The present draft stays in the history.`, 'Restore version', 'Restore'))) return;
-        const runRestore = async () => {
-          await api('POST', `/timetable/workspaces/${wsId}/versions/${encodeURIComponent(btn.dataset.restore)}/restore`, { scope: 'class', classId: btn.dataset.class });
-          if (typeof window.invalidateTimetableCaches === 'function') window.invalidateTimetableCaches();
-          await load();
-          if (this.page) await this.reloadPage();
-        };
-        try {
-          if (typeof withBtn === 'function') {
-            await withBtn(btn, { busy: 'Restoring…', done: 'Restored' }, runRestore);
-          } else {
-            btn.disabled = true;
-            await runRestore();
-          }
-        } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t restore the version. Please try again.', 'error');
-          dlg.$('.tt-hub-form-error').textContent = err.message || 'The version could not be restored.';
-          btn.disabled = false;
-        }
-      });
-      await load();
     }
   }
 

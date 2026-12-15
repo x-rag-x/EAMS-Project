@@ -1,160 +1,355 @@
-var _toastQueue = [];
-var _loaderActive = true;
-var _dbToastTimer = null;
-var _dbToastDuration = 2000;
+/* ============================================================================
+ * Toast engine — one system for the whole app.
+ *
+ * Every page shows its messages through `dbToast`. The older helpers
+ * (`showToast`, `toast`, `errToast`) are kept as thin aliases so untouched
+ * pages keep working, and every alias renders the same stacked toast.
+ *
+ * Toasts no longer replace each other: each call creates its own card in the
+ * bottom-right stack. Up to DB_TOAST_MAX_VISIBLE cards are shown at a time;
+ * the rest wait their turn and appear one by one as space frees up. A saving
+ * card stays until its result arrives and is then updated in place.
+ * ========================================================================== */
 
-function _ensureToastContainer() {
-  var t = document.getElementById('toast');
-  if (!t && document.body) {
-    t = document.createElement('div');
-    t.id = 'toast';
-    t.className = 'toast';
-    document.body.appendChild(t);
+var _toastQueue = [];          // calls made while the page loader is still on screen
+var _loaderActive = true;
+var _dbToastTimer = null;      // legacy handle (kept for pages that read it)
+var _dbToastDuration = 2000;   // legacy base duration (kept for pages that read it)
+
+var DB_TOAST_MAX_VISIBLE = 4;
+var DB_TOAST_DURATION = { success: 2400, info: 2800, warn: 4200, error: 4800, saving: 0 };
+var DB_TOAST_LEAVE_MS = 200;
+
+var _dbToastStackEl = null;
+var _dbToastItems = [];
+var _dbToastPending = [];
+var _dbToastSavingItem = null;
+var _dbToastSeq = 0;
+
+var _DB_TOAST_ICONS = {
+  success: 'check',
+  error: 'x-circle',
+  warn: 'alert-triangle',
+  info: 'info-circle'
+};
+
+/* ── small helpers ───────────────────────────────────────────────────────── */
+
+function _dbToastNormState(state) {
+  var s = String(state || 'info').toLowerCase();
+  if (s === 'warning') return 'warn';
+  if (s === 'danger' || s === 'failed' || s === 'failure') return 'error';
+  if (s === 'black') return 'info';
+  if (['saving', 'success', 'error', 'warn', 'info'].indexOf(s) === -1) return 'info';
+  return s;
+}
+
+function _dbToastIcon(name) {
+  var ic = document.createElement('re-icon');
+  ic.setAttribute('icon', name);
+  return ic;
+}
+
+function _dbToastTextNode(msg) {
+  var span = document.createElement('span');
+  span.className = 'db-toast-text';
+  var text = msg == null ? '' : String(msg);
+  // One legacy message ships its own icon markup; everything else is plain text.
+  if (/^\s*<re-icon[\s>]/.test(text)) {
+    span.innerHTML = text;
+  } else {
+    span.textContent = text;
   }
-  return t;
+  return span;
 }
 
 function _ensureDbToastContainer() {
+  if (_dbToastStackEl && document.body && document.body.contains(_dbToastStackEl)) {
+    return _dbToastStackEl;
+  }
   var el = document.getElementById('db-toast');
   if (!el && document.body) {
     el = document.createElement('div');
     el.id = 'db-toast';
     document.body.appendChild(el);
   }
+  if (!el) return null;
+  el.classList.add('db-toast-stack');
+  _dbToastStackEl = el;
   return el;
 }
 
-function showToast(msg, type) {
-  var t = _ensureToastContainer();
-  if (!t) return;
-
-  if (/<[a-z][\s\S]*>/i.test(msg)) {
-    t.innerHTML = msg;
-  } else {
-    t.textContent = msg;
-  }
-
-  var typeClass = type ? (type === 'black' ? ' t-black black' : ' t-' + type) : '';
-  t.className = 'toast' + typeClass + ' show';
-
-  clearTimeout(t._tid);
-  var duration = (type === 'black') ? 3500 : 3000;
-  t._tid = setTimeout(function() {
-    t.className = 'toast';
-  }, duration);
-}
-var showT = showToast;
-
-function dbToast(msg, state, changes) {
+function _dbToastIsLoaderVisible() {
   var pl = document.getElementById('page-loader');
-  if (pl && pl.style.display !== 'none' && !pl.classList.contains('loader-fade')) {
-    _toastQueue.push([msg, state, changes]);
+  if (!pl) return false;
+  return pl.style.display !== 'none' && !pl.classList.contains('loader-fade');
+}
+
+/* ── card lifecycle ──────────────────────────────────────────────────────── */
+
+function _dbToastBuildBody(msg, state, changes) {
+  var body = document.createElement('div');
+  body.className = 'db-toast-body';
+
+  var title = document.createElement('div');
+  title.className = 'db-toast-title';
+  var icon = _DB_TOAST_ICONS[state];
+  if (icon) {
+    var ic = _dbToastIcon(icon);
+    ic.className = 'db-toast-icon';
+    title.appendChild(ic);
+    title.appendChild(document.createTextNode(' '));
+  }
+  title.appendChild(_dbToastTextNode(msg));
+  body.appendChild(title);
+
+  if (changes) {
+    var sub = document.createElement('div');
+    sub.className = 'db-toast-sub';
+    sub.textContent = changes;
+    body.appendChild(sub);
+  }
+  return body;
+}
+
+function _dbToastAnimateBar(entry, ms) {
+  var bar = entry.el && entry.el.querySelector('.db-toast-bar');
+  if (!bar) return;
+  bar.style.transition = 'none';
+  bar.style.transform = 'scaleX(1)';
+  bar.getBoundingClientRect();
+  bar.style.transition = 'transform ' + ms + 'ms linear';
+  bar.style.transform = 'scaleX(0)';
+}
+
+function _dbToastStartTimer(entry, ms) {
+  if (!entry || entry.state === 'saving') return;
+  var duration = typeof ms === 'number' ? ms : (DB_TOAST_DURATION[entry.state] || 2600);
+  entry.duration = duration;
+  entry.remaining = duration;
+  _dbToastAnimateBar(entry, duration);
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(function () { _dbToastDismiss(entry); }, duration);
+}
+
+function _dbToastPauseTimer(entry) {
+  if (!entry || !entry.timer) return;
+  clearTimeout(entry.timer);
+  entry.timer = null;
+  var bar = entry.el && entry.el.querySelector('.db-toast-bar');
+  if (!bar || !entry.duration) return;
+  var computed = window.getComputedStyle(bar).transform;
+  var scale = 1;
+  if (computed && computed !== 'none') {
+    var m = computed.match(/matrix\(([^,]+)/);
+    if (m) scale = parseFloat(m[1]);
+  }
+  entry.remaining = Math.max(80, Math.round(scale * entry.duration));
+  bar.style.transition = 'none';
+  bar.style.transform = 'scaleX(' + scale + ')';
+}
+
+function _dbToastResumeTimer(entry) {
+  if (!entry || entry.state === 'saving' || entry.dismissed) return;
+  _dbToastStartTimer(entry, Math.max(80, entry.remaining || entry.duration || 2600));
+}
+
+function _dbToastAttachHover(entry) {
+  if (!entry.el) return;
+  entry.el.addEventListener('mouseenter', function () { _dbToastPauseTimer(entry); });
+  entry.el.addEventListener('mouseleave', function () { _dbToastResumeTimer(entry); });
+  entry.el.addEventListener('focusin', function () { _dbToastPauseTimer(entry); });
+  entry.el.addEventListener('focusout', function () { _dbToastResumeTimer(entry); });
+}
+
+function _dbToastMount(entry) {
+  var stack = _ensureDbToastContainer();
+  if (!stack) {
+    _dbToastPending.push(entry);
     return;
   }
-  _loaderActive = false;
 
-  // state: 'saving' | 'success' | 'error' | 'warn' | 'info'
-  var el = _ensureDbToastContainer();
+  var el = document.createElement('div');
+  el.className = 'db-toast-item ' + entry.state;
+  el.setAttribute('role', entry.state === 'error' ? 'alert' : 'status');
+  el.setAttribute('aria-live', entry.state === 'error' ? 'assertive' : 'polite');
+
+  if (entry.state !== 'saving') {
+    var bar = document.createElement('div');
+    bar.className = 'db-toast-bar';
+    el.appendChild(bar);
+  }
+
+  if (entry.state === 'saving') {
+    var spin = document.createElement('div');
+    spin.className = 'db-spin';
+    el.appendChild(spin);
+  }
+
+  var close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'db-toast-close';
+  close.setAttribute('aria-label', 'Dismiss this message');
+  close.appendChild(_dbToastIcon('x'));
+  close.addEventListener('click', function () { _dbToastDismiss(entry, true); });
+  el.appendChild(close);
+
+  el.appendChild(_dbToastBuildBody(entry.msg, entry.state, entry.changes));
+
+  stack.appendChild(el);
+  entry.el = el;
+  entry.dismissed = false;
+  _dbToastItems.push(entry);
+
+  requestAnimationFrame(function () {
+    requestAnimationFrame(function () { el.classList.add('show'); });
+  });
+
+  _dbToastAttachHover(entry);
+
+  if (entry.state === 'saving') {
+    _dbToastSavingItem = entry;
+  } else {
+    _dbToastStartTimer(entry);
+  }
+}
+
+function _dbToastRefresh(entry, msg, state, changes) {
+  entry.msg = msg;
+  entry.state = state;
+  entry.changes = changes;
+  entry.dismissed = false;
+
+  var el = entry.el;
   if (!el) return;
 
-  clearTimeout(_dbToastTimer);
-  _dbToastTimer = null;
-  el.className = 'show ' + (state || 'saving');
+  clearTimeout(entry.timer);
+  entry.timer = null;
 
-  var icon = state === 'success' ? '<re-icon icon="check"></re-icon>' : state === 'error' ? '<re-icon icon="x-circle"></re-icon>' : state === 'warn' ? '<re-icon icon="alert-triangle"></re-icon>' : state === 'info' ? '<re-icon icon="info-circle"></re-icon>' : '';
-  var spinHtml = state === 'saving' ? '<div class="db-spin"></div>' : '';
+  el.className = 'db-toast-item ' + state + ' show';
+  el.setAttribute('role', state === 'error' ? 'alert' : 'status');
+  el.setAttribute('aria-live', state === 'error' ? 'assertive' : 'polite');
 
-  var closeBtn = '<span id="db-toast-close" style="position:absolute;top:6px;right:8px;cursor:pointer;font-size:10px;"><re-icon icon="x"></re-icon></span>';
+  var spin = el.querySelector('.db-spin');
+  if (spin) spin.remove();
 
-  // Progress bar — only rendered when there is a countdown (not in saving state)
-  var progressBar = state !== 'saving'
-    ? '<div id="db-toast-bar"></div>'
-    : '';
-
-  el.innerHTML =
-    progressBar +
-    closeBtn +
-    spinHtml +
-    '<div style="display:flex;flex-direction:column;gap:4px;">' +
-    '<div style="font-size:13px;font-weight:700;">' +
-    icon + (icon ? ' ' : '') + msg +
-    '</div>' +
-    (changes
-      ? '<div style="font-size:12.5px;font-weight:600;opacity:.95;">' + changes + '</div>'
-      : ''
-    ) +
-    '</div>';
-
-  // Close button functionality
-  var closeEl = document.getElementById('db-toast-close');
-  if (closeEl) {
-    closeEl.onclick = function () {
-      el.classList.remove('show');
-      clearTimeout(_dbToastTimer);
-      _dbToastTimer = null;
-    };
+  var bar = el.querySelector('.db-toast-bar');
+  if (state !== 'saving' && !bar) {
+    bar = document.createElement('div');
+    bar.className = 'db-toast-bar';
+    el.insertBefore(bar, el.firstChild);
+  } else if (state === 'saving' && bar) {
+    bar.remove();
   }
 
-  // CRITICAL FIX: When state is 'saving', DO NOT auto-close.
-  // Wait indefinitely with the spinner active until an explicit success/error/warn update arrives.
+  var oldBody = el.querySelector('.db-toast-body');
+  var newBody = _dbToastBuildBody(msg, state, changes);
+  if (oldBody) oldBody.replaceWith(newBody); else el.appendChild(newBody);
+
   if (state === 'saving') {
-    el.onmouseenter = null;
-    el.onmouseleave = null;
+    _dbToastSavingItem = entry;
+    return;
+  }
+  if (state !== 'saving') _dbToastStartTimer(entry);
+}
+
+function _dbToastDismiss(entry, instant) {
+  if (!entry || entry.dismissed) return;
+  entry.dismissed = true;
+  clearTimeout(entry.timer);
+  entry.timer = null;
+  if (_dbToastSavingItem === entry) _dbToastSavingItem = null;
+
+  var idx = _dbToastItems.indexOf(entry);
+  if (idx !== -1) _dbToastItems.splice(idx, 1);
+
+  var el = entry.el;
+  if (!el || !el.parentNode) {
+    _dbToastPump();
+    return;
+  }
+  el.classList.remove('show');
+  setTimeout(function () {
+    if (el.parentNode) el.remove();
+    _dbToastPump();
+  }, instant ? 0 : DB_TOAST_LEAVE_MS);
+}
+
+function _dbToastPump() {
+  if (_dbToastPending.length === 0) return;
+  if (_dbToastItems.length >= DB_TOAST_MAX_VISIBLE) return;
+  var next = _dbToastPending.shift();
+  if (!next) return;
+  if (!document.body) { _dbToastPending.unshift(next); return; }
+  _dbToastMount(next);
+}
+
+/* ── public API ──────────────────────────────────────────────────────────── */
+
+/**
+ * Show one toast card.
+ * @param {string} msg    Plain-English sentence.
+ * @param {string} state  'saving' | 'success' | 'error' | 'warn' | 'info'
+ * @param {string} [changes]  Optional second line.
+ * @param {object} [opts]     { key, force }
+ */
+function dbToast(msg, state, changes, opts) {
+  var o = (opts && typeof opts === 'object') ? opts : {};
+  var s = _dbToastNormState(state);
+
+  // Nothing can be painted before <body> exists: hold the message.
+  if (!document.body && !o.force) {
+    _toastQueue.push([msg, state, changes, opts]);
     return;
   }
 
-  // Kick off bar animation (scaleX 1 → 0 over _dbToastDuration ms)
-  var barEl = document.getElementById('db-toast-bar');
-  var _remainingMs = _dbToastDuration;
-
-  function startBar(durationMs) {
-    if (!barEl) return;
-    barEl.style.transition = 'none';
-    barEl.style.transform = 'scaleX(1)';
-    barEl.getBoundingClientRect();
-    barEl.style.transition = 'transform ' + durationMs + 'ms linear';
-    barEl.style.transform = 'scaleX(0)';
+  // The splash loader owns the screen; show queued messages once it fades.
+  if (!o.force && s !== 'saving' && _dbToastIsLoaderVisible()) {
+    _toastQueue.push([msg, state, changes, opts]);
+    return;
   }
 
-  function pauseBar() {
-    if (!barEl) return;
-    var computed = window.getComputedStyle(barEl).transform;
-    barEl.style.transition = 'none';
-    barEl.style.transform = computed;
-    var scaleX = 1;
-    if (computed && computed !== 'none') {
-      var m = computed.match(/matrix\(([^,]+)/);
-      if (m) scaleX = parseFloat(m[1]);
-    }
-    _remainingMs = Math.max(0, Math.round(scaleX * _dbToastDuration));
+  _loaderActive = false;
+
+  // A result always lands on the saving card it belongs to.
+  if (s !== 'saving' && _dbToastSavingItem && _dbToastSavingItem.el && !_dbToastSavingItem.dismissed) {
+    var live = _dbToastSavingItem;
+    _dbToastSavingItem = null;
+    _dbToastRefresh(live, msg, s, changes);
+    return;
   }
 
-  startBar(_remainingMs);
-
-  // Hover: freeze bar + pause countdown
-  el.onmouseenter = function () {
-    clearTimeout(_dbToastTimer);
-    pauseBar();
-  };
-
-  el.onmouseleave = function () {
-    startBar(_remainingMs);
-    _dbToastTimer = setTimeout(function () {
-      el.classList.remove('show');
-    }, _remainingMs);
-  };
-
-  // Auto hide for completed / terminal states
-  _dbToastTimer = setTimeout(function () {
-    el.classList.remove('show');
-  }, _dbToastDuration);
+  var entry = { id: ++_dbToastSeq, msg: msg, state: s, changes: changes, key: o.key || null, dismissed: false };
+  if (s !== 'saving' && _dbToastItems.length >= DB_TOAST_MAX_VISIBLE) {
+    _dbToastPending.push(entry);
+    return;
+  }
+  _dbToastMount(entry);
 }
 
 function flushToastQueue() {
   _loaderActive = false;
-  _toastQueue.forEach(function(a) { dbToast(a[0], a[1], a[2]); });
+  if (_toastQueue.length === 0) return;
+  var queued = _toastQueue;
   _toastQueue = [];
+  queued.forEach(function (args) {
+    if (!args) return;
+    // A spinner whose result never arrived is pointless after load.
+    if (_dbToastNormState(args[1]) === 'saving') return;
+    dbToast(args[0], args[1], args[2], Object.assign({}, args[3], { force: true }));
+  });
 }
+
+function clearDbToasts() {
+  _dbToastPending = [];
+  _dbToastItems.slice().forEach(function (entry) { _dbToastDismiss(entry, true); });
+}
+
+/* Legacy aliases: same stack, same look. */
+function showToast(msg, type) {
+  return dbToast(msg, _dbToastNormState(type));
+}
+var showT = showToast;
 
 var _actionToast = { interval: null };
 
@@ -181,8 +376,8 @@ function actionToast(opts) {
     '</div>' +
     '</div>';
   document.body.appendChild(toast);
-  requestAnimationFrame(function() {
-    requestAnimationFrame(function() { toast.classList.add('at-show'); });
+  requestAnimationFrame(function () {
+    requestAnimationFrame(function () { toast.classList.add('at-show'); });
   });
   var barFill = document.getElementById('at-bar-fill');
   if (barFill) {
@@ -197,17 +392,17 @@ function actionToast(opts) {
     clearActionToastTimers();
     toast.classList.remove('at-show');
     toast.classList.add('at-hide');
-    setTimeout(function() { if (toast.parentNode) toast.remove(); }, 420);
+    setTimeout(function () { if (toast.parentNode) toast.remove(); }, 420);
     if (runConfirm && typeof opts.onConfirm === 'function') {
       try { opts.onConfirm(); } catch (e) { console.error(e); }
     }
   }
-  _actionToast.interval = setInterval(function() {
+  _actionToast.interval = setInterval(function () {
     remaining--;
     if (timerEl) timerEl.textContent = remaining;
     if (remaining <= 0) { dismiss(true); }
   }, 1000);
-  toast.querySelector('.at-cancel').addEventListener('click', function(e) {
+  toast.querySelector('.at-cancel').addEventListener('click', function (e) {
     e.preventDefault();
     dismiss(false);
     if (typeof opts.onCancel === 'function') opts.onCancel();
@@ -219,6 +414,16 @@ function clearActionToastTimers() {
   if (_actionToast.interval) { clearInterval(_actionToast.interval); _actionToast.interval = null; }
 }
 
+// A page script that ran before <body> existed leaves its message in the queue.
+// Release it once the page is parsed, unless the splash loader is still up.
+if (typeof document !== 'undefined' && document.addEventListener) {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      if (_toastQueue.length && !_dbToastIsLoaderVisible()) flushToastQueue();
+    });
+  }
+}
+
 // Global window exposure for unified app-wide access
 if (typeof window !== 'undefined') {
   window.showToast = showToast;
@@ -226,13 +431,10 @@ if (typeof window !== 'undefined') {
   window.dbToast = dbToast;
   window.dbtoast = dbToast;
   window.toast = function (msg, type) {
-    if (type === 'saving' || type === 'success' || type === 'error' || type === 'warn') {
-      dbToast(msg, type);
-    } else {
-      showToast(msg, type);
-    }
+    return dbToast(msg, _dbToastNormState(type));
   };
   window.flushToastQueue = flushToastQueue;
   window.actionToast = actionToast;
   window.clearActionToastTimers = clearActionToastTimers;
+  window.clearDbToasts = clearDbToasts;
 }

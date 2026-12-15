@@ -575,23 +575,50 @@ function getPortalDefinitions(accessData, user) {
     // Timetable Management
     {
       id: 'timetable',
-      title: 'Timetable Management',
-      desc: 'Create master schedules, allocate teacher periods, manage class slots, and timetable coordination.',
+      title: (pages.timetable && pages.timetable.via === 'share:edit') ? 'Timetable Matrix (Shared)' : 'Timetable Management',
+      desc: (pages.timetable && pages.timetable.via === 'share:edit')
+        ? 'Edit your shared timetable classes directly in the collaborative Timetable Matrix.'
+        : 'Create master schedules, allocate teacher periods, manage class slots, and timetable coordination.',
       icon: '<re-icon icon="calendar"></re-icon>',
-      tag: 'Timetable Hub',
-      link: '/timetable/dashboard',
+      tag: (pages.timetable && pages.timetable.via === 'share:edit') ? 'Shared Edit' : 'Timetable Hub',
+      link: (pages.timetable && pages.timetable.via === 'share:edit') ? '/timetable/grid' : '/timetable/dashboard',
       accent: '#b45309',
       iconBg: '#fffbeb',
       tagBg: '#fffbeb',
       tagCol: '#92400e',
-      highlights: ['Master Timetables', 'Slot Allocations', 'Coordination'],
+      highlights: (pages.timetable && pages.timetable.via === 'share:edit')
+        ? ['Timetable Matrix', 'Shared Class Edits', 'Audit History']
+        : ['Master Timetables', 'Slot Allocations', 'Coordination'],
       scope: (pages.timetable && pages.timetable.scope) || (isSudo ? 'institution' : 'department'),
       scopeDept: (pages.timetable && pages.timetable.scope === 'institution') || isSudo ? '' : userDeptCode,
       actions: (pages.timetable && pages.timetable.actions) || ['view', 'create', 'edit', 'export', 'change', 'approve'],
       validTo: (findGrant('timetable') || {}).validTo,
-      btnText: 'Manage Timetable',
+      btnText: (pages.timetable && pages.timetable.via === 'share:edit') ? 'Open Matrix Editor' : 'Manage Timetable',
       state: ttState,
       allowed: Boolean(isSudo || pages.timetable || user.isTimeTableCoordinator) && ttState !== 'hidden',
+      isLocked: false
+    },
+
+    // Shared Timetables (timetable-share.html)
+    {
+      id: 'timetable-share',
+      title: 'Shared Timetables',
+      desc: 'Open workspaces and classes shared with you to view schedules or post comments synced live with the Matrix.',
+      icon: '<re-icon icon="link"></re-icon>',
+      tag: 'Shared Links',
+      link: '/timetable/share',
+      accent: '#2563eb',
+      iconBg: '#eff6ff',
+      tagBg: '#eff6ff',
+      tagCol: '#1d4ed8',
+      highlights: ['Read-Only View', 'Linked Slot Comments', 'Per-User Share Links'],
+      scope: 'shared',
+      scopeDept: '',
+      actions: ['view', 'comment'],
+      validTo: null,
+      btnText: 'Open Shared Views',
+      state: ttState,
+      allowed: Boolean(pages['timetable-share'] && !(isSudo || user.isTimeTableCoordinator || (pages.timetable && pages.timetable.via !== 'share:edit'))) && ttState !== 'hidden',
       isLocked: false
     },
 

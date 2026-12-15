@@ -178,8 +178,34 @@
    * @param {Object} [options={}] - { classYears?: string[], exams?: object[], minLeadDays?: number }
    * @returns {{ ok: boolean, reason: string, code?: string, dateKey?: string, earliestDateKey?: string, dayType?: string }}
    */
+  /**
+   * Testing shortcut: with NODE_ENV=development there is no waiting date, so any
+   * date from today on is accepted (closed days included). Browsers have no
+   * `process`; they use the dates the server sends.
+   */
+  function skipsDateWait() {
+    /* global process */
+    return typeof process !== 'undefined' && Boolean(process.env) && process.env.NODE_ENV === 'development';
+  }
+
+  /**
+   * Development maintenance-window range: from a few minutes ago until the end of
+   * the effective day, and never less than 24 hours from now.
+   */
+  function devWindowRange(effKey, now = new Date()) {
+    const endOfDay = new Date(`${effKey}T23:59:00+05:30`);
+    const inADay = new Date(now.getTime() + DAY_MS);
+    return {
+      allowedFrom: new Date(now.getTime() - 10 * 60 * 1000),
+      allowedUntil: endOfDay > inADay ? endOfDay : inADay
+    };
+  }
+
   function validateEffectiveDate(dateInput, now = new Date(), calendarRows = [], options = {}) {
-    const minLeadDays = Number.isFinite(Number(options.minLeadDays)) ? Number(options.minLeadDays) : 7;
+    const allowAnyDate = Boolean(options.allowAnyDate) || skipsDateWait();
+    const minLeadDays = Number.isFinite(Number(options.minLeadDays))
+      ? Number(options.minLeadDays)
+      : (allowAnyDate ? 0 : 7);
     const nowKey = parseDateKey(now || new Date()) || toIstDateKey(new Date());
     const earliestDateKey = addDaysToKey(nowKey, minLeadDays);
 
@@ -201,6 +227,16 @@
         reason: 'Invalid effective date format',
         dateKey: '',
         earliestDateKey
+      };
+    }
+
+    if (allowAnyDate) {
+      return {
+        ok: true,
+        reason: '',
+        dayType: 'working',
+        dateKey,
+        earliestDateKey: nowKey
       };
     }
 
@@ -240,8 +276,12 @@
   }
 
   function earliestEffectiveDateKey(now = new Date(), calendarRows = [], options = {}) {
-    const minLeadDays = Number.isFinite(Number(options.minLeadDays)) ? Number(options.minLeadDays) : 7;
+    const allowAnyDate = Boolean(options.allowAnyDate) || skipsDateWait();
+    const minLeadDays = Number.isFinite(Number(options.minLeadDays))
+      ? Number(options.minLeadDays)
+      : (allowAnyDate ? 0 : 7);
     const nowKey = parseDateKey(now || new Date()) || toIstDateKey(new Date());
+    if (allowAnyDate) return nowKey;
     for (let offset = minLeadDays; offset < minLeadDays + 60; offset++) {
       const candidate = addDaysToKey(nowKey, offset);
       const v = validateEffectiveDate(candidate, nowKey, calendarRows, options);
@@ -270,6 +310,8 @@
     parseDateKey,
     normalizeRomanYear,
     addDaysToKey,
+    skipsDateWait,
+    devWindowRange,
     validateEffectiveDate,
     earliestEffectiveDateKey,
     buildCalendarDateMap

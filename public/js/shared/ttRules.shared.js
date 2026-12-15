@@ -10,6 +10,7 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     let TTTime = null;
+    let RulebookShared = null;
     try {
       TTTime = require('./ttTime.shared.js');
     } catch (_) {
@@ -19,12 +20,44 @@
         TTTime = null;
       }
     }
-    module.exports = factory(TTTime);
+    try {
+      RulebookShared = require('./timetableRulebook.shared.js');
+    } catch (_) {
+      try {
+        RulebookShared = require('../public/js/shared/timetableRulebook.shared.js');
+      } catch (__) {
+        RulebookShared = null;
+      }
+    }
+    module.exports = factory(TTTime, RulebookShared);
   } else {
-    root.TTRules = factory(root.TTTime);
+    root.TTRules = factory(root.TTTime, root.MusterTimetableRulebook || null);
   }
-}(typeof self !== 'undefined' ? self : this, function (TTTime) {
+}(typeof self !== 'undefined' ? self : this, function (TTTime, RulebookShared) {
   'use strict';
+
+  const LOCKED_RULE_SET = new Set(
+    (RulebookShared && Array.isArray(RulebookShared.LOCKED_RULE_IDS))
+      ? RulebookShared.LOCKED_RULE_IDS
+      : ['ROLE-1', 'ROLE-2', 'ROLE-3', 'ROLE-5', 'VIEW-1', 'VIEW-2', 'VIEW-3', 'VIEW-4', 'VIEW-5', 'ENV-1', 'ENV-2', 'ENV-11', 'SCR-8', 'HIS-2', 'HIS-3']
+  );
+  const DEFAULT_RULE_FLAGS = (RulebookShared && RulebookShared.DEFAULT_RULES_MAP) || { 'TIM-9': false, 'TIM-10': false };
+
+  function isRuleActive(ruleId, enabledRules = null, extraOpts = null) {
+    const id = String(ruleId || '').trim().toUpperCase();
+    if (!id) return true;
+    if (LOCKED_RULE_SET.has(id)) return true;
+    if (id === 'TIM-9' && extraOpts && extraOpts.enforceNoEmptyWeekdaySlots !== undefined) {
+      return Boolean(extraOpts.enforceNoEmptyWeekdaySlots);
+    }
+    if (enabledRules && typeof enabledRules === 'object' && Object.prototype.hasOwnProperty.call(enabledRules, id)) {
+      return Boolean(enabledRules[id]);
+    }
+    if (Object.prototype.hasOwnProperty.call(DEFAULT_RULE_FLAGS, id)) {
+      return Boolean(DEFAULT_RULE_FLAGS[id]);
+    }
+    return true;
+  }
 
   // Fallback overlap check if TTTime not yet loaded
   const overlapsHalfOpen = (a, b) => {
@@ -166,6 +199,23 @@
     return Array.isArray(slot.combinedWith) ? slot.combinedWith.length > 0 : Boolean(slot.combinedWith);
   }
 
+  function isSameCombinedPair(a, b) {
+    if (!a || !b) return false;
+    if (a.combinedGroupId && b.combinedGroupId && String(a.combinedGroupId) === String(b.combinedGroupId)) {
+      return true;
+    }
+    const aComb = hasCombinedMembers(a, a.kind);
+    const bComb = hasCombinedMembers(b, b.kind);
+    if (!aComb || !bComb) return false;
+    const tA = String(a.teacherId || a.teacher || '').trim().toLowerCase();
+    const tB = String(b.teacherId || b.teacher || '').trim().toLowerCase();
+    const rA = String(a.roomId || a.hallId || a.room || '').trim().toLowerCase();
+    const rB = String(b.roomId || b.hallId || b.room || '').trim().toLowerCase();
+    const sA = String(a.subjectId || a.shortName || a.subjectCode || a.subject || '').trim().toLowerCase();
+    const sB = String(b.subjectId || b.shortName || b.subjectCode || b.subject || '').trim().toLowerCase();
+    return Boolean(tA && tA === tB && rA && rA === rB && sA && sA === sB && Number(a.period) === Number(b.period));
+  }
+
   function getSlotTimingSet(slot, classDoc) {
     if (slot && slot.timingSetCode) return slot.timingSetCode;
     if (classDoc && classDoc.timingSetCode) return classDoc.timingSetCode;
@@ -188,7 +238,16 @@
     return { startMin, endMin, span };
   }
 
-  function checkClockOverlap(slotA, setA, slotB, setB) {
+  function checkClockOverlap(slotA, setA, slotB, setB, options = null) {
+    const enabledRules = options && (options.enabledRules || options);
+    if (!isRuleActive('TIM-2', enabledRules)) {
+      const pA = Number(slotA && slotA.period) || 1;
+      const pB = Number(slotB && slotB.period) || 1;
+      return overlapsHalfOpen(
+        { startMin: pA, endMin: pA + getSlotSpan(slotA) },
+        { startMin: pB, endMin: pB + getSlotSpan(slotB) }
+      );
+    }
     const ivA = getSlotClockInterval(slotA, setA);
     const ivB = getSlotClockInterval(slotB, setB);
     return overlapsHalfOpen(ivA, ivB);
@@ -224,8 +283,14 @@
   function computeWorkloadForTeacher(teacherId, allSlots, classMap, policies, options = {}) {
     const tId = String(teacherId);
     const saturdayMode = options.saturdayMode || 'Mode 1';
+    const enabledRules = (options && options.enabledRules) || null;
+    const useStf7 = isRuleActive('STF-7', enabledRules);
+    const useStf13 = isRuleActive('STF-13', enabledRules);
+    const useStf16 = isRuleActive('STF-16', enabledRules);
+    const useSat1 = isRuleActive('SAT-1', enabledRules);
+    const useSat8 = isRuleActive('SAT-8', enabledRules);
 
-    // Unique sessions deduplicating combined classes
+    // Unique sessions deduplicating combined classes (when STF-7 enabled)
     const uniqueSessions = new Map();
     const distinctSubjects = new Set();
     const perDayCounts = { Monday: 0, Tuesday: 0, Wednesday: 0, Thursday: 0, Friday: 0, Saturday: 0 };
@@ -236,9 +301,9 @@
       const slotTeacherId = String(slot.teacherId || slot.teacherTrackId || slot.teacher || '');
       if (slotTeacherId !== tId) continue;
 
-      // STF-13: Fixed activity counts in workload ONLY when assigned to a teacher
+      // STF-13: Fixed activity counts in workload ONLY when enabled & assigned to a teacher
       const isActivity = Boolean(slot.activityId || slot.activityLabel || slot.type === 'activity' || slot.kind === 'activity');
-      if (isActivity && !slotTeacherId) continue;
+      if (isActivity && (!slotTeacherId || !useStf13)) continue;
 
       // Skip continuation cells
       if (slot.isSpanContinuation === true || (typeof slot.spanIndex === 'number' && slot.spanIndex > 0)) continue;
@@ -251,9 +316,9 @@
       const classDoc = classMap.get(String(slot.classId));
       const setCode = getSlotTimingSet(slot, classDoc);
 
-      const sessionKey = slot.combinedGroupId
+      const sessionKey = (useStf7 && slot.combinedGroupId)
         ? `comb_${slot.combinedGroupId}`
-        : `${day}_${period}_${setCode}`;
+        : `${useStf7 ? '' : String(slot.classId || '') + '_'}${day}_${period}_${setCode}`;
 
       if (!uniqueSessions.has(sessionKey)) {
         const interval = getSlotClockInterval(slot, setCode);
@@ -276,8 +341,8 @@
 
     for (const session of uniqueSessions.values()) {
       const isSat = session.day === 'Saturday';
-      if (isSat && saturdayMode !== 'Mode 2') {
-        // SAT-1: Mode 1 Saturday does not add to weekly workload
+      if (isSat && ((saturdayMode !== 'Mode 2' && useSat1) || (saturdayMode === 'Mode 2' && !useSat8))) {
+        // SAT-1 (Mode 1) or STF/SAT-8 disabled: Saturday does not add to weekly workload
       } else {
         workload += session.span;
         perDayCounts[session.day] = (perDayCounts[session.day] || 0) + session.span;
@@ -300,7 +365,7 @@
       }
     }
 
-    const prepLoad = distinctSubjects.size > 1 ? distinctSubjects.size - 1 : 0;
+    const prepLoad = (useStf16 && distinctSubjects.size > 1) ? distinctSubjects.size - 1 : 0;
     const totalLoad = workload + prepLoad;
 
     // STF-8: Consecutive periods in a row
@@ -501,8 +566,11 @@
           }
         }
 
-        // Accumulate quota counts (TIM-8, SAT-4: weekdays only)
-        if (!isActivity && subjectId && isWeekday(day)) {
+        // Accumulate quota counts (TIM-8, SAT-4: weekdays only unless both disabled in Mode 2)
+        const countSatInQuota = (day === 'Saturday') &&
+          !isRuleActive('TIM-8', ctx.enabledRules) &&
+          !isRuleActive('SAT-4', ctx.enabledRules);
+        if (!isActivity && subjectId && (isWeekday(day) || countSatInQuota)) {
           if (!subjectPlacements.has(subjectId)) {
             subjectPlacements.set(subjectId, { count: 0, baseCount: 0, doubles: 0, labs: 0, theorySlots: 0 });
           }
@@ -793,22 +861,25 @@
             const b = tSlots[j];
 
             // Same combined group is one session (STF-4 / STF-7)
-            if (a.combinedGroupId && b.combinedGroupId && a.combinedGroupId === b.combinedGroupId) continue;
+            if (isSameCombinedPair(a, b)) continue;
 
             const classA = classMap.get(String(a.classId));
             const classB = classMap.get(String(b.classId));
             const setA = getSlotTimingSet(a, classA);
             const setB = getSlotTimingSet(b, classB);
 
-            if (checkClockOverlap(a, setA, b, setB)) {
-              findings.push({
-                id: 'STF-4',
-                level: 'Hard',
-                when: 'edit',
-                message: `${tName}: clock clash on ${day} between P${a.period} (${classA?.name || a.classId}) and P${b.period} (${classB?.name || b.classId})`,
-                slot: a,
-                details: { teacherId: tId, day, slotA: a, slotB: b }
-              });
+            if (checkClockOverlap(a, setA, b, setB, ctx.enabledRules)) {
+              const satBlocked = day === 'Saturday' && !isRuleActive('SAT-5', ctx.enabledRules);
+              if (!satBlocked) {
+                findings.push({
+                  id: 'STF-4',
+                  level: 'Hard',
+                  when: 'edit',
+                  message: `${tName}: clock clash on ${day} between P${a.period} (${classA?.name || a.classId}) and P${b.period} (${classB?.name || b.classId})`,
+                  slot: a,
+                  details: { teacherId: tId, day, slotA: a, slotB: b }
+                });
+              }
             }
           }
         }
@@ -824,23 +895,28 @@
         const draftMatches = teacherSlotsByDay.get(key) || [];
 
         for (const draftSlot of draftMatches) {
-          if (prodSlot.combinedGroupId && draftSlot.combinedGroupId && prodSlot.combinedGroupId === draftSlot.combinedGroupId) continue;
+          if (isSameCombinedPair(prodSlot, draftSlot)) continue;
           const classProd = classMap.get(String(prodSlot.classId));
           const classDraft = classMap.get(String(draftSlot.classId));
           const setProd = getSlotTimingSet(prodSlot, classProd);
           const setDraft = getSlotTimingSet(draftSlot, classDraft);
 
-          if (checkClockOverlap(prodSlot, setProd, draftSlot, setDraft)) {
-            const tDoc = teacherMap.get(tId);
-            const tName = tDoc ? tDoc.name : tId;
-            findings.push({
-              id: 'STF-4',
-              level: 'Hard',
-              when: 'edit',
-              message: `${tName}: clashes with Production on ${day} P${prodSlot.period} (${classProd?.name || 'Production'})`,
-              slot: draftSlot,
-              details: { teacherId: tId, day, prodSlot, draftSlot }
-            });
+          if (checkClockOverlap(prodSlot, setProd, draftSlot, setDraft, ctx.enabledRules)) {
+            const satBlocked = day === 'Saturday' && !isRuleActive('SAT-5', ctx.enabledRules);
+            if (!satBlocked) {
+              const tDoc = teacherMap.get(tId);
+              const tName = tDoc ? tDoc.name : tId;
+              const draftLabel = classDraft?.name || draftSlot.className || 'Draft';
+              const prodLabel = classProd?.name || prodSlot.className || 'Production';
+              findings.push({
+                id: 'STF-4',
+                level: 'Hard',
+                when: 'edit',
+                message: `${tName}: ${draftLabel} (${draftSlot.subject || 'Subject'}) clashes with ${prodLabel} on ${day} P${prodSlot.period}`,
+                slot: draftSlot,
+                details: { teacherId: tId, day, prodSlot, draftSlot }
+              });
+            }
           }
         }
       }
@@ -855,13 +931,13 @@
         const draftMatches = teacherSlotsByDay.get(key) || [];
 
         for (const draftSlot of draftMatches) {
-          if (otherDraftSlot.combinedGroupId && draftSlot.combinedGroupId && otherDraftSlot.combinedGroupId === draftSlot.combinedGroupId) continue;
+          if (isSameCombinedPair(otherDraftSlot, draftSlot)) continue;
           const classOther = classMap.get(String(otherDraftSlot.classId));
           const classDraft = classMap.get(String(draftSlot.classId));
           const setOther = getSlotTimingSet(otherDraftSlot, classOther);
           const setDraft = getSlotTimingSet(draftSlot, classDraft);
 
-          if (checkClockOverlap(otherDraftSlot, setOther, draftSlot, setDraft)) {
+          if (checkClockOverlap(otherDraftSlot, setOther, draftSlot, setDraft, ctx.enabledRules)) {
             const tDoc = teacherMap.get(tId);
             const tName = tDoc ? tDoc.name : tId;
             const otherDept = otherDraftSlot.departmentCode || classOther?.departmentId || 'another department';
@@ -887,7 +963,7 @@
       const policy = policyMap[desig] || policyMap[desig.toLowerCase()] || {};
 
       // A teacher's load counts every class they teach: callers that hold more than the edited class pass `workloadSlots`
-      const load = computeWorkloadForTeacher(tId, ctx.workloadSlots || slots, classMap, policyMap, ctx.options || {});
+      const load = computeWorkloadForTeacher(tId, ctx.workloadSlots || slots, classMap, policyMap, { ...(ctx.options || {}), enabledRules: ctx.enabledRules });
 
       const weeklyMax = policy.weeklyMax || policy.maxPerWeek || 24;
       const weeklyMin = policy.weeklyMin || policy.minPerWeek || 12;
@@ -895,9 +971,9 @@
       const maxInRow = policy.inARow || policy.maxInRow || 3;
       const floorLoad = policy.floor || policy.floorLoad || 8;
 
-      // STF-9: Responsibilities deduction
+      // STF-9: Responsibilities deduction (when STF-9 active)
       let totalDeduction = 0;
-      if (Array.isArray(tDoc.responsibilities)) {
+      if (isRuleActive('STF-9', ctx.enabledRules) && Array.isArray(tDoc.responsibilities)) {
         for (const r of tDoc.responsibilities) {
           if (r && typeof r === 'object') totalDeduction += (Number(r.workloadPeriodsPerWeek) || 0);
         }
@@ -1075,22 +1151,24 @@
           }
         }
 
-        // HALL-6: Theory sessions in home hall unless unavailable
-        // Labs and combined classes are exempt
+        // HALL-6: every theory session is in the class's home hall, with no fallback (an unavailable home
+        // hall blocks the session; HALL-5 also flags it if the session is placed there). Labs and combined
+        // classes are exempt until a later rule says where combined classes are held.
         if (!isLab && !isCombined && !isActivity && classDoc && classDoc.roomId) {
           const homeHallId = String(classDoc.roomId);
           const homeHallDoc = hallMap.get(homeHallId);
           const homeIsAvailable = !homeHallDoc || !homeHallDoc.status || homeHallDoc.status === 'Available';
 
-          if (homeIsAvailable && String(hallId) !== homeHallId) {
+          if (String(hallId) !== homeHallId) {
             const homeName = homeHallDoc ? homeHallDoc.name : homeHallId;
             findings.push({
               id: 'HALL-6',
               level: 'Hard',
               when: 'edit',
-              message: `Theory session on ${day} P${period} must use home hall ${homeName}, not ${hallName}`,
+              message: `Theory session on ${day} P${period} must use home hall ${homeName}, not ${hallName}` +
+                (homeIsAvailable ? '' : ` (home hall is unavailable: ${homeHallDoc.status})`),
               slot,
-              details: { homeHallId, assignedHallId: hallId }
+              details: { homeHallId, assignedHallId: hallId, homeUnavailable: !homeIsAvailable }
             });
           }
         }
@@ -1109,22 +1187,25 @@
             const a = hSlots[i];
             const b = hSlots[j];
 
-            if (a.combinedGroupId && b.combinedGroupId && a.combinedGroupId === b.combinedGroupId) continue;
+            if (isSameCombinedPair(a, b)) continue;
 
             const classA = classMap.get(String(a.classId));
             const classB = classMap.get(String(b.classId));
             const setA = getSlotTimingSet(a, classA);
             const setB = getSlotTimingSet(b, classB);
 
-            if (checkClockOverlap(a, setA, b, setB)) {
-              findings.push({
-                id: 'HALL-2',
-                level: 'Hard',
-                when: 'edit',
-                message: `Hall ${hallName}: clock clash on ${day} between P${a.period} (${classA?.name || a.classId}) and P${b.period} (${classB?.name || b.classId})`,
-                slot: a,
-                details: { hallId, day, slotA: a, slotB: b }
-              });
+            if (checkClockOverlap(a, setA, b, setB, ctx.enabledRules)) {
+              const satBlocked = day === 'Saturday' && !isRuleActive('SAT-5', ctx.enabledRules);
+              if (!satBlocked) {
+                findings.push({
+                  id: 'HALL-2',
+                  level: 'Hard',
+                  when: 'edit',
+                  message: `Hall ${hallName}: clock clash on ${day} between P${a.period} (${classA?.name || a.classId}) and P${b.period} (${classB?.name || b.classId})`,
+                  slot: a,
+                  details: { hallId, day, slotA: a, slotB: b }
+                });
+              }
             }
           }
         }
@@ -1140,23 +1221,28 @@
         const draftMatches = hallSlotsByDay.get(key) || [];
 
         for (const draftSlot of draftMatches) {
-          if (prodSlot.combinedGroupId && draftSlot.combinedGroupId && prodSlot.combinedGroupId === draftSlot.combinedGroupId) continue;
+          if (isSameCombinedPair(prodSlot, draftSlot)) continue;
           const classProd = classMap.get(String(prodSlot.classId));
           const classDraft = classMap.get(String(draftSlot.classId));
           const setProd = getSlotTimingSet(prodSlot, classProd);
           const setDraft = getSlotTimingSet(draftSlot, classDraft);
 
-          if (checkClockOverlap(prodSlot, setProd, draftSlot, setDraft)) {
-            const hallDoc = hallMap.get(String(hallId));
-            const hallName = hallDoc ? hallDoc.name : hallId;
-            findings.push({
-              id: 'HALL-2',
-              level: 'Hard',
-              when: 'edit',
-              message: `Hall ${hallName}: clashes with Production on ${day} P${prodSlot.period} (${classProd?.name || 'Production'})`,
-              slot: draftSlot,
-              details: { hallId, day, prodSlot, draftSlot }
-            });
+          if (checkClockOverlap(prodSlot, setProd, draftSlot, setDraft, ctx.enabledRules)) {
+            const satBlocked = day === 'Saturday' && !isRuleActive('SAT-5', ctx.enabledRules);
+            if (!satBlocked) {
+              const hallDoc = hallMap.get(String(hallId));
+              const hallName = hallDoc ? hallDoc.name : hallId;
+              const draftLabel = classDraft?.name || draftSlot.className || 'Draft';
+              const prodLabel = classProd?.name || prodSlot.className || 'Production';
+              findings.push({
+                id: 'HALL-2',
+                level: 'Hard',
+                when: 'edit',
+                message: `Hall ${hallName}: ${draftLabel} (${draftSlot.subject || 'Subject'}) clashes with ${prodLabel} on ${day} P${prodSlot.period}`,
+                slot: draftSlot,
+                details: { hallId, day, prodSlot, draftSlot }
+              });
+            }
           }
         }
       }
@@ -1171,13 +1257,13 @@
         const draftMatches = hallSlotsByDay.get(key) || [];
 
         for (const draftSlot of draftMatches) {
-          if (otherDraftSlot.combinedGroupId && draftSlot.combinedGroupId && otherDraftSlot.combinedGroupId === draftSlot.combinedGroupId) continue;
+          if (isSameCombinedPair(otherDraftSlot, draftSlot)) continue;
           const classOther = classMap.get(String(otherDraftSlot.classId));
           const classDraft = classMap.get(String(draftSlot.classId));
           const setOther = getSlotTimingSet(otherDraftSlot, classOther);
           const setDraft = getSlotTimingSet(draftSlot, classDraft);
 
-          if (checkClockOverlap(otherDraftSlot, setOther, draftSlot, setDraft)) {
+          if (checkClockOverlap(otherDraftSlot, setOther, draftSlot, setDraft, ctx.enabledRules)) {
             const hallDoc = hallMap.get(String(hallId));
             const hallName = hallDoc ? hallDoc.name : hallId;
             const otherDept = otherDraftSlot.departmentCode || classOther?.departmentId || 'another department';
@@ -1274,8 +1360,12 @@
 
     if (isEdit) {
       for (const [cId, list] of byClass.entries()) {
-        // TIM-7: fixed activities count toward the class's weekly total, which cannot pass the week
-        const total = list.filter(s => isWeekday(normalizeDay(s.day))).reduce((n, s) => n + getSlotSpan(s), 0);
+        // TIM-7: fixed activities count toward the class's weekly total when enabled
+        const includeFixedInTotal = isRuleActive('TIM-7', ctx.enabledRules);
+        const total = list
+          .filter(s => isWeekday(normalizeDay(s.day)))
+          .filter(s => includeFixedInTotal || !(s.activityId || s.activityLabel || s.type === 'activity' || s.kind === 'activity'))
+          .reduce((n, s) => n + getSlotSpan(s), 0);
         if (total > WEEK_CAPACITY) {
           findings.push({
             id: 'TIM-7', level: 'Hard', when: 'edit',
@@ -1479,8 +1569,8 @@
       }
     }
 
-    // TIM-9 (AutoGen opt-in): Forbids leaving empty weekday periods (Mon-Fri P1..maxPeriod)
-    if (ctx.options && ctx.options.enforceNoEmptyWeekdaySlots === true) {
+    // TIM-9 (AutoGen opt-in / Rule Book flag): Forbids leaving empty weekday periods (Mon-Fri P1..maxPeriod)
+    if (isRuleActive('TIM-9', ctx.enabledRules, ctx.options)) {
       const targetClassIds = ctx.classId ? [String(ctx.classId)] : [...byClass.keys()];
       const rawDays = Array.isArray(ctx.options.workingDays) && ctx.options.workingDays.length
         ? ctx.options.workingDays
@@ -1522,23 +1612,29 @@
 
   function evaluate(when = 'edit', context = {}, options = {}) {
     const findings = [];
-    const ctx = { ...context, options: { ...context.options, ...options } };
+    const enabledRules = (options && options.enabledRules) || context.enabledRules || (context.options && context.options.enabledRules) || null;
+    const ctx = {
+      ...context,
+      enabledRules,
+      options: { ...(context.options || {}), ...(options || {}), enabledRules }
+    };
 
     evaluatePeriods(when, ctx, findings);
     evaluateStaffing(when, ctx, findings);
     evaluateHalls(when, ctx, findings);
     evaluateExtras(when, ctx, findings);
 
-    const hardBlocks = findings.filter(f => f.level === 'Hard');
-    const warnings = findings.filter(f => f.level === 'Warning');
-    const preferences = findings.filter(f => f.level === 'Preference');
+    const activeFindings = findings.filter(f => !f || !f.id || isRuleActive(f.id, enabledRules, ctx.options));
+    const hardBlocks = activeFindings.filter(f => f.level === 'Hard');
+    const warnings = activeFindings.filter(f => f.level === 'Warning');
+    const preferences = activeFindings.filter(f => f.level === 'Preference');
 
     return {
       ok: hardBlocks.length === 0,
       hardBlocks,
       warnings,
       preferences,
-      all: findings
+      all: activeFindings
     };
   }
 
@@ -1573,6 +1669,7 @@
 
   return {
     RULE_DEFS,
+    isRuleActive,
     evaluate,
     checkSlot,
     evaluatePeriods,

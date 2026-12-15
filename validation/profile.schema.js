@@ -28,15 +28,25 @@ module.exports = {
       dept: optText(100, 'dept').optional(),
       designation: optText(64, 'designation').optional(),
       desig: optText(64, 'desig').optional(),
-      defaultAttendanceStatus: z.enum(['Present', 'Absent']).optional(),
+      defaultAttendanceStatus: z.enum(['Present', 'Absent', 'Unmarked']).optional(),
       autoAttendancePrompt: z.boolean().optional(),
       promptLeadMinutes: z.coerce.number().int().refine(v => [0, 5, 10].includes(v), {
         message: 'promptLeadMinutes must be 0, 5, or 10'
       }).optional(),
+      defaultLandingPage: z.string().trim().max(64).optional(),
+      profileShortcut: z.object({
+        label: z.string().trim().max(20, 'Shortcut name must be 20 characters or less'),
+        page: z.string().trim().max(64)
+      }).strict().optional(),
       preferences: z.object({
-        defaultAttendanceStatus: z.enum(['Present', 'Absent']).optional(),
+        defaultAttendanceStatus: z.enum(['Present', 'Absent', 'Unmarked']).optional(),
         autoAttendancePrompt: z.boolean().optional(),
-        promptLeadMinutes: z.coerce.number().int().refine(v => [0, 5, 10].includes(v)).optional()
+        promptLeadMinutes: z.coerce.number().int().refine(v => [0, 5, 10].includes(v)).optional(),
+        defaultLandingPage: z.string().trim().max(64).optional(),
+        profileShortcut: z.object({
+          label: z.string().trim().max(20, 'Shortcut name must be 20 characters or less'),
+          page: z.string().trim().max(64)
+        }).strict().optional()
       }).strict().optional()
     }).strict()
   },

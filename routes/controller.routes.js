@@ -11,6 +11,8 @@ const { validate } = require('../middleware/validate');
 const S = require('../validation/controller.schema');
 const { controllerAuth } = require('../middleware/hodAuth');
 const { scopeMiddleware } = require('../middleware/scope');
+const { buildControllerCapabilities, requireCan } = require('../middleware/controllerCapabilities');
+const { controllerNoticeLimiter } = require('../utils/rateLimiters');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { getLiveBoardSnapshot, getDayMatrixSnapshot } = require('../utils/liveBoard');
@@ -155,10 +157,22 @@ router.get('/day-matrix', validate(S['GET /day-matrix']), scopeMiddleware, contr
 });
 
 // POST /api/controller/sessions/generate — Generate today's ClassSession records from timetables
-router.post('/sessions/generate', validate(S['POST /sessions/generate']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/sessions/generate', controllerNoticeLimiter, validate(S['POST /sessions/generate']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const targetDate = sanitizeToString(req.body.date) || null;
     const result = await generateDailyClassSessions(targetDate, { deptCodes: req.scope?.deptCodes });
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.fullName || req.user.name || 'Controller',
+      req.user.role || 'teacher',
+      'Generate Class Sessions',
+      `Generated class sessions for ${targetDate || 'today'} (scope: ${(req.scope?.deptCodes || []).join(',') || 'ALL'})`,
+      'controller',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'controller', subType: 'sessions-generate', date: targetDate || 'today', deptCodes: req.scope?.deptCodes || [] }
+    );
     return res.json({ ok: true, message: 'Class sessions generated successfully', ...result });
   } catch (err) {
     console.error('[Generate Sessions Error]:', err);
@@ -174,7 +188,7 @@ router.get('/alerts', validate(S['GET /alerts']), scopeMiddleware, controllerAut
     if (!req.scope.deptCodes.includes('ALL')) {
       query.deptCode = { $in: req.scope.deptCodes };
     }
-    const alerts = await M.Alert.find(query).sort({ severity: 1, createdAt: -1 }).lean();
+    const alerts = await M.Alert.find(query).sort({ severity: 1, createdAt: -1 }).limit(200).lean();
     return res.json({ ok: true, alerts });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to retrieve alerts' });
@@ -540,7 +554,7 @@ router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scop
 });
 
 // POST /api/controller/sessions/:id/nudge — Nudge faculty for overdue or upcoming attendance
-router.post('/sessions/:id/nudge', validate(S['POST /sessions/:id/nudge']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/sessions/:id/nudge', controllerNoticeLimiter, validate(S['POST /sessions/:id/nudge']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Class session not found' });
@@ -782,6 +796,19 @@ router.post('/sessions/:id/note', validate(S['POST /sessions/:id/note']), scopeM
     session.updatedAt = new Date();
     await session.save();
 
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.fullName || req.user.name || 'Controller',
+      req.user.role || 'teacher',
+      'Session Note Added',
+      `Added executive note to session ${session._id} (${session.deptCode || ''})`,
+      'controller',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'controller', subType: 'session-note', entityId: session._id, deptCode: session.deptCode || '' }
+    );
+
     broadcastSSE('session.update', session, session.deptCode);
 
     return res.json({
@@ -853,7 +880,7 @@ async function authorizeUnlockRequestDecision(req, res) {
 }
 
 // POST /api/controller/unlock-requests/:id/approve — Controller approves teacher's unlock request
-router.post('/unlock-requests/:id/approve', validate(S['POST /unlock-requests/:id/approve']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/unlock-requests/:id/approve', validate(S['POST /unlock-requests/:id/approve']), scopeMiddleware, controllerAuth, requireCan('approveUnlockRequest'), asyncHandler(async (req, res, next) => {
   try {
     const alert = await authorizeUnlockRequestDecision(req, res);
     if (!alert) return;
@@ -910,7 +937,7 @@ router.post('/unlock-requests/:id/approve', validate(S['POST /unlock-requests/:i
 }));
 
 // POST /api/controller/unlock-requests/:id/reject — Controller rejects teacher's unlock request
-router.post('/unlock-requests/:id/reject', validate(S['POST /unlock-requests/:id/reject']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/unlock-requests/:id/reject', validate(S['POST /unlock-requests/:id/reject']), scopeMiddleware, controllerAuth, requireCan('approveUnlockRequest'), asyncHandler(async (req, res, next) => {
   try {
     const alert = await authorizeUnlockRequestDecision(req, res);
     if (!alert) return;
@@ -1041,8 +1068,13 @@ router.get('/init', validate(S['GET /init']), scopeMiddleware, controllerAuth, a
       M.Department.find({}).select('name code trackId threeLetterCode number hodName').lean()
     ]);
 
+    const capabilities = buildControllerCapabilities(req.scope, ctx);
+
     res.json({
       context: ctx,
+      capabilities,
+      acting: req.scope?.acting || false,
+      isPrincipalUser: Boolean(req.scope?.isPrincipalUser),
       serverDateIST: getTodayIST(),
       badges: {
         pendingStudentLeaves,
@@ -1442,6 +1474,10 @@ router.post('/leaves/approve', validate(S['POST /leaves/approve']), scopeMiddlew
           continue;
         }
 
+        if (leave.status === 'Approved') {
+          if (ids.length === 1) return res.status(400).json({ error: 'Leave request is already approved' });
+          continue;
+        }
         if (!['Pending', 'pending', 'pending_hod'].includes(leave.status)) {
           if (ids.length === 1) return res.status(400).json({ error: `Cannot approve leave in status '${leave.status}'` });
           continue;
@@ -1660,6 +1696,8 @@ router.post('/leaves/reject', validate(S['POST /leaves/reject']), scopeMiddlewar
           if (ids.length === 1) return res.status(403).json({ error: 'Access denied: Leave request belongs to another department' });
           continue;
         }
+        if (leave.status === 'Rejected' && ids.length === 1) return res.status(400).json({ error: 'Leave request is already rejected' });
+        if (leave.status === 'Rejected') continue;
         if (['Rejected', 'rejected', 'Cancelled', 'cancelled'].includes(leave.status) ||
             (ctx.role === 'hod' && ['Approved', 'approved'].includes(leave.status))) {
           if (ids.length === 1) return res.status(400).json({ error: `Cannot reject leave in status '${leave.status}'` });
@@ -2270,10 +2308,11 @@ router.get('/export/defaulters.csv', validate(S['GET /export/defaulters.csv']), 
 
     const students = await M.Student.find(deptQuery)
       .select('trackId fullName registerNo class section department')
+      .limit(2000)
       .lean();
 
     const trackIds = students.map(s => s.trackId);
-    const attRecords = await M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean();
+    const attRecords = await M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).limit(2000).lean();
 
     const attMap = new Map();
     attRecords.forEach(rec => {
@@ -2313,6 +2352,18 @@ router.get('/export/defaulters.csv', validate(S['GET /export/defaulters.csv']), 
     }
 
     const csvContent = rows.map(r => r.map(csvCell).join(',')).join('\n');
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.fullName || req.user.name || 'Controller',
+      req.user.role || 'teacher',
+      'Export Defaulters CSV',
+      `Exported defaulters CSV (scope: ${(req.scope?.deptCodes || []).join(',') || 'ALL'}, rows: ${rows.length - 1})`,
+      'controller',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'controller', subType: 'export-defaulters', deptCodes: req.scope?.deptCodes || [], rowCount: rows.length - 1 }
+    );
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename="defaulters-${getTodayIST()}.csv"`);
     return res.send(csvContent);
@@ -2496,7 +2547,7 @@ router.get('/defaulters', validate(S['GET /defaulters']), scopeMiddleware, contr
 }));
 
 // POST /api/controller/defaulters/meet — Bulk "Meet Me" Notice Action
-router.post('/defaulters/meet', validate(S['POST /defaulters/meet']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/defaulters/meet', controllerNoticeLimiter, validate(S['POST /defaulters/meet']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const { studentTrackIds, message, customNote } = req.body;
@@ -3186,7 +3237,7 @@ router.get('/search', validate(S['GET /search']), scopeMiddleware, controllerAut
 }));
 
 // POST /api/controller/broadcast — Dispatch tagged announcement (HOD dept-scoped / Principal college-wide)
-router.post('/broadcast', validate(S['POST /broadcast']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/broadcast', controllerNoticeLimiter, validate(S['POST /broadcast']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const { message, category, level, emergency = false, statusTier, endsAt = null, targetRoles, popupDurationSec } = req.body;
@@ -3862,11 +3913,12 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
         createdAt: a.createdAt,
         requester: a.teacherName || a.context?.teacherName || 'Faculty',
         department: a.deptCode || '',
+        readOnly: isPrincipal,
         isUrgent: false,
         isOverdue: false,
         isEscalated: false,
         context: a.context || {},
-        actions: ['approve', 'reject']
+        actions: isPrincipal ? [] : ['approve', 'reject']
       });
     });
 
@@ -4425,7 +4477,7 @@ router.get('/reports/export/:kind', validate(S['GET /reports/export/:kind']), sc
       : {};
 
     if (kind === 'daily') {
-      const sessions = await M.ClassSession.find({ date: today, ...deptScopeFilter }).lean();
+      const sessions = await M.ClassSession.find({ date: today, ...deptScopeFilter }).limit(1000).lean();
       const headers = ['Period', 'Class', 'Subject', 'Teacher', 'Status', 'Start Class Tapped', 'Attendance Marked', 'On Time', 'Present', 'Total Roster'];
       const rows = [headers];
       sessions.forEach(s => {
@@ -4442,6 +4494,18 @@ router.get('/reports/export/:kind', validate(S['GET /reports/export/:kind']), sc
           s.attendance?.total || 0
         ]);
       });
+      await logAction(
+        req.user.trackId || req.user._id,
+        req.user.fullName || req.user.name || 'Controller',
+        req.user.role || 'teacher',
+        'Export Daily Report CSV',
+        `Exported daily report CSV (scope: ${(req.scope?.deptCodes || []).join(',') || 'ALL'}, rows: ${sessions.length})`,
+        'controller',
+        'info',
+        req.ip,
+        req.user.sessionId,
+        { module: 'controller', subType: 'export-daily', deptCodes: req.scope?.deptCodes || [], rowCount: sessions.length }
+      );
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="daily-attendance-report-${today}.csv"`);
       return res.send(rows.map(r => r.map(csvCell).join(',')).join('\n'));
@@ -4473,6 +4537,18 @@ router.get('/reports/export/:kind', validate(S['GET /reports/export/:kind']), sc
         rows.push([t.name, t.dept, t.assigned, t.conducted, `${tapRate}%`, `${onTimeRate}%`]);
       });
 
+      await logAction(
+        req.user.trackId || req.user._id,
+        req.user.fullName || req.user.name || 'Controller',
+        req.user.role || 'teacher',
+        'Export Punctuality Report CSV',
+        `Exported punctuality report CSV (scope: ${(req.scope?.deptCodes || []).join(',') || 'ALL'}, rows: ${Object.keys(teacherStats).length})`,
+        'controller',
+        'info',
+        req.ip,
+        req.user.sessionId,
+        { module: 'controller', subType: 'export-punctuality', deptCodes: req.scope?.deptCodes || [], rowCount: Object.keys(teacherStats).length }
+      );
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="faculty-punctuality-${today}.csv"`);
       return res.send(rows.map(r => r.map(csvCell).join(',')).join('\n'));

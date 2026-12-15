@@ -9,6 +9,8 @@ const { validate } = require('../middleware/validate');
 const S = require('../validation/workloadPolicy.schema');
 const { isSudo, isSudoAdmin } = require('../utils/access');
 const { logAction, getNextLogTrackId } = require('../utils/logAction');
+const { invalidateSettingsCache } = require('../utils/settingsCache');
+const ttAccess = require('../services/ttAccess');
 
 const DEFAULT_RULES = [
   { designation: 'Professor', minPerWeek: 14, maxPerWeek: 18, maxPerDay: 4, maxInRow: 2, floorLoad: 8 },
@@ -56,14 +58,17 @@ router.put('/:deptId', authMiddleware, validate(S['PUT /:deptId']), asyncHandler
     const { deptId } = req.params;
     const { designationRules } = req.body;
 
-    const isTtc = Boolean(
+    const caller = req.callerContext || await ttAccess.resolveCallerContext(req).catch(() => null);
+    const isTtcLegacy = Boolean(
       req.user.isTimeTableCoordinator === true ||
       req.user.role === 'ttc' ||
       (Array.isArray(req.user.roles) && (req.user.roles.includes('ttCoordinator') || req.user.roles.includes('ttc'))) ||
       (Array.isArray(req.user.specials) && req.user.specials.some(s => s && s.option === 'isTimeTableCoordinator' && s.value !== false))
     );
-    const canEdit = isSudo(req) || isSudoAdmin(req.user) || isTtc ||
-      (req.user.isHod && String(req.user.deptId || '') === String(deptId));
+    const isTtcRole = isTtcLegacy || (caller ? await ttAccess.isCoordinatorForAnyDept(req.user, caller).catch(() => false) : false);
+    const isHodForDept = (req.user.isHod && String(req.user.deptId || '') === String(deptId)) ||
+      (caller && ttAccess.isHodUserRole(req.user, caller) && String(req.user.deptId || caller.deptId || '') === String(deptId));
+    const canEdit = isSudo(req) || isSudoAdmin(req.user) || ttAccess.isRealSudoUser(req.user) || isTtcRole || isHodForDept;
 
     if (!canEdit) {
       return res.status(403).json({ error: 'Forbidden: Insufficient permissions to edit workload policy' });
@@ -73,8 +78,21 @@ router.put('/:deptId', authMiddleware, validate(S['PUT /:deptId']), asyncHandler
       return res.status(400).json({ error: 'designationRules array is required' });
     }
 
+    const sanitizedRules = designationRules.map(r => ({
+      designation: String(r.designation || '').trim(),
+      minPerWeek: Number(r.minPerWeek ?? 18),
+      maxPerWeek: Number(r.maxPerWeek ?? 24),
+      maxPerDay: Number(r.maxPerDay ?? 5),
+      maxInRow: Number(r.maxInRow ?? 3),
+      floorLoad: Number(r.floorLoad ?? 10),
+      rank: (r.rank === null || r.rank === undefined || r.rank === '') ? null : Number(r.rank)
+    }));
+
     const dept = await M.Department.findById(deptId).lean();
     const deptName = dept ? (dept.name || dept.code) : '';
+    const prevPolicy = typeof M.WorkloadPolicy.findOne === 'function'
+      ? await M.WorkloadPolicy.findOne({ deptId }).lean().catch(() => null)
+      : null;
     const actorName = req.user.name || req.user.fullName || req.user.username || 'Admin';
 
     const policy = await M.WorkloadPolicy.findOneAndUpdate(
@@ -83,12 +101,33 @@ router.put('/:deptId', authMiddleware, validate(S['PUT /:deptId']), asyncHandler
         $set: {
           deptId,
           deptName,
-          designationRules,
+          designationRules: sanitizedRules,
           updatedBy: actorName
         }
       },
       { upsert: true, returnDocument: 'after' }
     );
+
+    try {
+      if (M.SettingHistory && typeof M.SettingHistory.create === 'function') {
+        await M.SettingHistory.create({
+          card: 'Timetable Rule Book',
+          key: 'timetableWorkload',
+          field: (dept && (dept.code || dept.name)) || String(deptId),
+          previousValue: prevPolicy ? prevPolicy.designationRules : null,
+          newValue: sanitizedRules,
+          updatedBy: {
+            role: req.user.role || 'ttc',
+            username: String(req.user.username || actorName).toLowerCase().slice(0, 64),
+            name: actorName.slice(0, 120),
+            trackId: req.user.trackId || '',
+            ip: req.ip || ''
+          }
+        });
+      }
+    } catch { /* non-fatal history snapshot */ }
+
+    invalidateSettingsCache('timetableWorkload');
 
     const nextLogTrackId = await getNextLogTrackId();
     await logAction(

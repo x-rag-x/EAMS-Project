@@ -12,6 +12,8 @@ const M = require('../models');
 const TTBlocks = require('../utils/spanBlocks');
 const ttChecks = require('./ttChecks');
 const ttAccess = require('./ttAccess');
+const ttRulebook = require('./ttRulebook');
+const timingSetsService = require('./timingSets.service');
 const {
   validateEffectiveDate,
   normalizeRomanYear,
@@ -77,7 +79,8 @@ const SUBMIT_CHECK_DEFS = [
   }
 ];
 
-function groupFindingsIntoNineChecks(findings = [], effResult = null) {
+function groupFindingsIntoNineChecks(findings = [], effResult = null, enabledRules = null) {
+  const pub3Active = ttRulebook.isEnabledInMap(enabledRules, 'PUB-3');
   return SUBMIT_CHECK_DEFS.map(def => {
     if (def.id === 'effectiveDate') {
       const f = (!effResult || effResult.ok)
@@ -97,14 +100,17 @@ function groupFindingsIntoNineChecks(findings = [], effResult = null) {
     }
 
     const ruleSet = new Set(def.ruleIds);
-    const matching = findings.filter(f => f && ruleSet.has(String(f.id || '').toUpperCase()));
+    const matching = findings.filter(f => f && ruleSet.has(String(f.id || '').toUpperCase()) && ttRulebook.isEnabledInMap(enabledRules, f.id));
     const mappedFindings = matching.map(f => {
       const ruleId = String(f.id || '').toUpperCase();
       const rawLevel = f.level || 'Hard';
-      // D1 Option B: Only integrity rules hard-block Submit/Go-Live; other AutoGen rules become Warnings.
-      const effectiveLevel = (rawLevel === 'Hard' && !SUBMIT_INTEGRITY_HARD_RULE_IDS.has(ruleId))
+      // D1 Option B: Only enabled integrity rules hard-block Submit/Go-Live; disabled PUB-3 turns blockers advisory.
+      let effectiveLevel = (rawLevel === 'Hard' && !SUBMIT_INTEGRITY_HARD_RULE_IDS.has(ruleId))
         ? 'Warning'
         : rawLevel;
+      if (!pub3Active && effectiveLevel === 'Hard') {
+        effectiveLevel = 'Warning';
+      }
       return {
         id: f.id,
         level: effectiveLevel,
@@ -238,13 +244,21 @@ async function evaluateSubmitChecks({
   effectiveDate = '',
   expandCombined = true,
   now = new Date(),
-  calendarContext = null
+  calendarContext = null,
+  minLeadDays = null,
+  enabledRules: overrideEnabledRules = null
 } = {}) {
+  const enabledRules = overrideEnabledRules || await ttRulebook.getEnabledRulesMap();
+  await timingSetsService.getTimingSets();
+  const pub2Enabled = ttRulebook.isEnabledInMap(enabledRules, 'PUB-2');
+  const pub8Enabled = ttRulebook.isEnabledInMap(enabledRules, 'PUB-8');
+  const pub9Enabled = ttRulebook.isEnabledInMap(enabledRules, 'PUB-9');
+
   let effectiveClassIds = [...new Set((classIds || []).map(String).filter(Boolean))];
   let addedCombinedClasses = [];
   let missingMemberDrafts = [];
 
-  if (expandCombined) {
+  if (expandCombined && pub9Enabled) {
     const resolved = await resolveCombinedMemberInfo(workspaceId, effectiveClassIds);
     effectiveClassIds = resolved.targetIds;
     addedCombinedClasses = resolved.addedCombinedClasses;
@@ -281,12 +295,29 @@ async function evaluateSubmitChecks({
     calCtx = { classDocs, classYears, calendarRows, exams };
   }
 
-  const effResult = validateEffectiveDate(
-    effectiveDate,
-    now,
-    calCtx.calendarRows || [],
-    { classYears: calCtx.classYears || [], exams: calCtx.exams || [] }
-  );
+  const isProjectDev = process.env.NODE_ENV === 'development';
+  const resolvedMinLeadDays = Number.isFinite(Number(minLeadDays)) && minLeadDays !== null
+    ? Number(minLeadDays)
+    : (isProjectDev ? 0 : 7);
+
+  let effResult;
+  if (!pub2Enabled) {
+    effResult = { ok: true, code: null, reason: '', dateKey: parseDateKey(effectiveDate) || '' };
+  } else if (!pub8Enabled) {
+    const parsedKey = parseDateKey(effectiveDate);
+    if (!effectiveDate || !parsedKey) {
+      effResult = { ok: false, code: 'PUB-2', reason: 'Effective date is required (Rule PUB-2)', dateKey: '' };
+    } else {
+      effResult = { ok: true, code: null, reason: '', dateKey: parsedKey };
+    }
+  } else {
+    effResult = validateEffectiveDate(
+      effectiveDate,
+      now,
+      calCtx.calendarRows || [],
+      { classYears: calCtx.classYears || [], exams: calCtx.exams || [], minLeadDays: resolvedMinLeadDays, allowAnyDate: isProjectDev }
+    );
+  }
 
   const perClassResults = [];
   const allFindings = [];
@@ -299,50 +330,52 @@ async function evaluateSubmitChecks({
 
     if (!draft) {
       evalRes = {
-        ok: false,
-        hardBlocks: [{ id: 'PUB-9', level: 'Hard', when: 'submit', message: `Class ${cName} has no draft in this workspace yet` }],
+        ok: !pub9Enabled,
+        hardBlocks: pub9Enabled ? [{ id: 'PUB-9', level: 'Hard', when: 'submit', message: `Class ${cName} has no draft in this workspace yet` }] : [],
         warnings: [],
         preferences: [],
-        all: [{ id: 'PUB-9', level: 'Hard', when: 'submit', message: `Class ${cName} has no draft in this workspace yet` }]
+        all: pub9Enabled ? [{ id: 'PUB-9', level: 'Hard', when: 'submit', message: `Class ${cName} has no draft in this workspace yet` }] : []
       };
     } else {
-      evalRes = await ttChecks.evaluateDraft(workspaceId, cId, 'both', { enforceCompleteness: true });
+      evalRes = await ttChecks.evaluateDraft(workspaceId, cId, 'both', { enforceCompleteness: true, enabledRules });
     }
 
     const classFindings = [...(evalRes.all || [])];
 
-    // Enforce PUB-9 explicitly: every missing combined sibling not drafted/submitted fails combinedClasses
-    for (const mm of missingMemberDrafts) {
-      if (String(mm.sourceClassId) === String(cId)) {
-        classFindings.push({
-          id: 'PUB-9',
-          level: 'Hard',
-          when: 'submit',
-          message: `Combined sibling class ${mm.memberName || mm.memberClassId} must have a draft and be included in this submit`
-        });
+    // Enforce PUB-9 explicitly when enabled
+    if (pub9Enabled) {
+      for (const mm of missingMemberDrafts) {
+        if (String(mm.sourceClassId) === String(cId)) {
+          classFindings.push({
+            id: 'PUB-9',
+            level: 'Hard',
+            when: 'submit',
+            message: `Combined sibling class ${mm.memberName || mm.memberClassId} must have a draft and be included in this submit`
+          });
+        }
       }
-    }
 
-    if (!expandCombined && draft) {
-      const allClsMap = new Map((calCtx.classDocs || []).map(c => [String(c.name || '').trim().toLowerCase(), String(c._id)]));
-      for (const b of TTBlocks.blocksOf(draft.grid || [])) {
-        if (!b || !Array.isArray(b.combinedWith)) continue;
-        for (const mem of b.combinedWith) {
-          const mStr = typeof mem === 'object' ? String(mem.classId || mem._id || mem.id || mem.name || '') : String(mem);
-          const resolvedId = allClsMap.get(mStr.toLowerCase()) || mStr;
-          if (resolvedId && !submittedSet.has(resolvedId)) {
-            classFindings.push({
-              id: 'PUB-9',
-              level: 'Hard',
-              when: 'submit',
-              message: `Combined member section ${mStr} must be submitted together with ${cName}`
-            });
+      if (!expandCombined && draft) {
+        const allClsMap = new Map((calCtx.classDocs || []).map(c => [String(c.name || '').trim().toLowerCase(), String(c._id)]));
+        for (const b of TTBlocks.blocksOf(draft.grid || [])) {
+          if (!b || !Array.isArray(b.combinedWith)) continue;
+          for (const mem of b.combinedWith) {
+            const mStr = typeof mem === 'object' ? String(mem.classId || mem._id || mem.id || mem.name || '') : String(mem);
+            const resolvedId = allClsMap.get(mStr.toLowerCase()) || mStr;
+            if (resolvedId && !submittedSet.has(resolvedId)) {
+              classFindings.push({
+                id: 'PUB-9',
+                level: 'Hard',
+                when: 'submit',
+                message: `Combined member section ${mStr} must be submitted together with ${cName}`
+              });
+            }
           }
         }
       }
     }
 
-    const classChecks = groupFindingsIntoNineChecks(classFindings, effResult);
+    const classChecks = groupFindingsIntoNineChecks(classFindings, effResult, enabledRules);
     const classHard = classChecks.flatMap(ch => ch.findings.filter(f => f.level === 'Hard'));
     const classWarnings = classChecks.flatMap(ch => ch.findings.filter(f => f.level === 'Warning'));
     const classOk = classChecks.every(ch => ch.ok);
@@ -360,7 +393,7 @@ async function evaluateSubmitChecks({
   }
 
   // If no classes passed, still build the 9 overall checks (effectiveDate checked)
-  const overallChecks = groupFindingsIntoNineChecks(allFindings, effResult);
+  const overallChecks = groupFindingsIntoNineChecks(allFindings, effResult, enabledRules);
   const allPassed = perClassResults.length > 0 && overallChecks.every(c => c.ok);
   const hardBlocks = overallChecks.flatMap(c => c.findings.filter(f => f.level === 'Hard'));
   const warnings = overallChecks.flatMap(c => c.findings.filter(f => f.level === 'Warning'));

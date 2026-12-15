@@ -97,7 +97,8 @@ module.exports = {
         classId: f.ref,
         option: z.union([z.literal(1), z.literal(2)])
       }).strict()).min(1).max(100),
-      previewOnly: z.boolean().optional()
+      previewOnly: z.boolean().optional(),
+      targetClashKey: optText(160, 'targetClashKey').optional()
     }).strict()
   },
   'POST /runs/:runId/apply': {

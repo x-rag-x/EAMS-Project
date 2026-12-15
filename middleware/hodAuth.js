@@ -39,16 +39,28 @@ async function controllerAuth(req, res, next) {
       return next();
     }
 
-    // Check for HOD role via flags, role, or teacher specials
+    // Check for HOD role via scope (including Acting HOD), flags, role, or teacher specials
     const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
-    const isHodUserRole = flags.isHod === true ||
+    const isActingHod = Boolean(req.scope?.isActingHod && req.scope?.primaryDeptCode);
+    const isHodUserRole = isActingHod ||
+      flags.isHod === true ||
       req.user.role === 'hod' ||
       req.user.isHod === true ||
       (req.user.role === 'teacher' && req.user.isHod) ||
       specials.some(s => s && s.option === 'isHod');
 
     if (isHodUserRole) {
-      let deptDoc = await M.Department.findOne({ hodId: req.user._id }).lean();
+      let deptDoc = null;
+      // S3: Derive department from req.scope first so Acting HOD resolves to their acting department
+      if (isActingHod && req.scope.primaryDeptCode) {
+        deptDoc = await M.Department.findOne({ code: String(req.scope.primaryDeptCode).toUpperCase() }).lean();
+      }
+      if (!deptDoc) {
+        deptDoc = await M.Department.findOne({ hodId: req.user._id }).lean();
+      }
+      if (!deptDoc && req.scope?.primaryDeptCode) {
+        deptDoc = await M.Department.findOne({ code: String(req.scope.primaryDeptCode).toUpperCase() }).lean();
+      }
       if (!deptDoc) {
         const hodSpec = specials.find(s => s && s.option === 'isHod');
         if (hodSpec && hodSpec.key) {
@@ -82,10 +94,12 @@ async function controllerAuth(req, res, next) {
       req.controllerContext = {
         role: 'hod',
         scope: 'department',
-        deptId: deptDoc ? deptDoc._id : req.user.deptId,
+        deptId: deptDoc ? deptDoc._id : (isActingHod ? null : req.user.deptId),
         deptCode: resolvedDeptCode ? String(resolvedDeptCode).toUpperCase() : '',
         deptName: resolvedDeptName,
         deptTrackId: deptDoc ? deptDoc.trackId : '',
+        isActing: isActingHod,
+        acting: req.scope?.acting || false,
         name: req.user.fullName || req.user.firstName || req.user.username || 'HOD',
         trackId: req.user.trackId,
         email: req.user.email || ''

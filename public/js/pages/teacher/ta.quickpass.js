@@ -10,7 +10,7 @@
   var root = null, S = null, poll = null, tick = null;
 
   function fresh() {
-    return { phase: 'pre', starting: false, ending: false, saving: false, extraBusy: false, err: '', msg: '', id: '', st: null, skew: 0, tab: 'in', big: false,
+    return { phase: 'pre', starting: false, ending: false, saving: false, extraBusy: false, boardBusy: false, onBoard: false, roomId: '', roomHallNo: '', err: '', msg: '', id: '', st: null, skew: 0, tab: 'in', big: false,
       roster: [], facts: { entitlements: {}, leaves: {} }, loading: true, loadErr: '', saved: false, savedAt: null, rotLen: 60 };
   }
 
@@ -48,8 +48,10 @@
     var s = TA.sel; S.err = '';
     TA.busy(btn, function () {
       S.starting = true; render();
-      return TA.post('/api/quick-pass/start', { classId: s.classId, subjectId: s.subjectId, date: s.date, periodNumber: s.periodNumbers[0], periodNumbers: s.periodNumbers, topic: TA.topic || '' }).then(function (d) {
+      return TA.post('/api/quick-pass/start', { classId: s.classId, subjectId: s.subjectId, date: s.date, periodNumber: s.periodNumbers[0], periodNumbers: s.periodNumbers, roomId: s.roomId || undefined, topic: TA.topic || '' }).then(function (d) {
         S.id = String(d.sessionId); S.rotLen = d.rotationTimeSec || 60; S.phase = 'live';
+        S.roomId = d.roomId ? String(d.roomId) : (s.roomId || '');
+        S.roomHallNo = d.roomHallNo || s.room || '';
         S.st = { active: true, currentCode: d.currentCode, currentRotation: d.currentRotation, rotationCount: d.rotationCount, rotationTimeSec: d.rotationTimeSec, expiresAt: d.expiresAt, records: [], extraPass: { used: false }, canOfferExtra: false };
         S.skew = 0; begin();
       });
@@ -129,7 +131,8 @@
     if (S.phase === 'live') {
       var g = L.group4(st.currentCode), r = remaining(), dots = '';
       for (var k = 1; k <= rl.rots; k++) dots += '<i class="' + (k < rl.rot ? 'dn' : k === rl.rot ? 'on' : '') + (k > st.rotationCount ? ' x' : '') + '"></i>';
-      return '<section class="code" aria-label="Quick Pass code"><div class="row"><small>Quick Pass code</small><span class="sp"><button class="bt sm" type="button" data-ta="copy">' + TA.icon('copy', 14) + ' Copy</button>' +
+      return '<section class="code" aria-label="Quick Pass code"><div class="row"><small>Quick Pass code' + (S.roomHallNo ? ' · Room ' + esc(S.roomHallNo) : '') + '</small><span class="sp"><button class="bt sm" type="button" data-ta="showboard"' + (S.boardBusy ? ' disabled' : '') + '>' + TA.icon('monitor', 14) + ' ' + (S.boardBusy ? 'Sending…' : S.onBoard ? 'Shown on board' : 'Show on board') + '</button>' +
+        '<button class="bt sm" type="button" data-ta="copy">' + TA.icon('copy', 14) + ' Copy</button>' +
         '<button class="bt sm" type="button" aria-pressed="' + S.big + '" data-ta="big">' + TA.icon('maximize', 14) + ' ' + (S.big ? 'Exit projector' : 'Projector view') + '</button></span></div>' +
         '<div class="val" aria-live="polite">' + g.map(function (v) { return '<span>' + esc(v) + '</span>'; }).join('') + '</div>' +
         '<div class="row"><div class="ring" id="qp-ring" style="--p:' + L.ringPct(r, S.rotLen) + '"><span>' + r + '</span><small>sec</small></div><div><p><b>Rotation ' + rl.rot + ' of ' + rl.rots + (rl.extra ? ' · extra pass' : '') + '.</b> The code changes when the timer runs out, so a code shared outside the room stops working.</p><div class="dots" style="margin-top:10px" aria-hidden="true">' + dots + '</div></div></div>' +
@@ -174,6 +177,18 @@
     tab: function (el) { S.tab = el.getAttribute('data-t'); render(); },
     topic: function (el) { TA.topic = el.value; },
     copy: function () { var code = (S.st && S.st.currentCode) || ''; (navigator.clipboard ? navigator.clipboard.writeText(code) : Promise.reject()).then(function () { S.msg = 'Code ' + code + ' copied.'; render(); }).catch(function () { S.msg = 'Could not copy. Select the code and copy it.'; render(); }); },
+    showboard: function (el) {
+      if (!S.id || S.phase !== 'live') return;
+      S.err = ''; S.boardBusy = true; render();
+      TA.busy(el, function () {
+        return TA.post('/api/timetable/boards/show-session', { sessionType: 'quickpass', sessionId: S.id, roomId: S.roomId || undefined }).then(function (d) {
+          S.onBoard = true;
+          if (d.roomId) S.roomId = String(d.roomId);
+          if (d.roomHallNo) S.roomHallNo = d.roomHallNo;
+          S.msg = d.message || 'Quick Pass shown on the room Smart Board.';
+        });
+      }, function (e) { S.err = e.message || 'Could not display Quick Pass on Smart Board.'; }).then(function () { S.boardBusy = false; render(); });
+    },
     big: function () { S.big = !S.big; render(); var el = document.getElementById('qp-main'); if (S.big && el && el.requestFullscreen) { el.requestFullscreen().catch(function () {}); } else if (!S.big && document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} } },
     review: function () { TA.rollcall.open({ preset: preset(), extra: { quickPassSessionId: S.id }, method: 'Quick Pass' }); },
     save: function (el) { saveNow(el); }

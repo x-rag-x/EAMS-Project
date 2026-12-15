@@ -1,0 +1,211 @@
+/* ══════════════════════════════════════════════════════════════════════════════════════════
+ * ttLoader.css · Weft × Muster page loader for the Timetable page
+ *
+ * Ported from the approved "Weft × Muster page loader" prototype. Everything is namespaced (wm-*) so it cannot
+ * collide with the app. Driven by public/js/shared/ttLoader.shared.js (window.WMLoader).
+ *
+ *   #wm-loader  dark splash. States on the element: .wm-play (intro) → .wm-exit (closes onto the icon slot)
+ *   #wm-fly     the Weft icon in flight, from the big logo to its slot
+ *   .wm-slot    where the icon lands: sidebar header (expanded) or top bar (collapsed rail / phones)
+ *
+ * Timing is scaled by --wm-k on <html> (1 = first visit this session, .6 = repeat visits).
+ * ══════════════════════════════════════════════════════════════════════════════════════════ */
+
+:root { --wm-coral: #ff6b4a; }
+
+.wm-k-ink { stroke: currentColor; }
+.wm-k-co { stroke: var(--wm-coral); }
+
+/* ── Loader ──────────────────────────────────────────────────────────────────────────────── */
+#wm-loader {
+  --wm-bg: #0d0c1f;
+  --wm-ink: #f3f2ff;
+  --wm-muted: #a6a3cf;
+  --wm-line: rgba(243, 242, 255, 0.14);
+  --wm-mg2: #4caf50;
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 34px;
+  background: var(--wm-bg);
+  color: var(--wm-ink);
+  font-family: 'Poppins', system-ui, sans-serif;
+  clip-path: circle(150% at var(--cx, 50%) var(--cy, 50%));
+  transition: clip-path calc(1.1s * var(--wm-k, 1)) calc(0.45s * var(--wm-k, 1)) cubic-bezier(0.65, 0, 0.25, 1);
+}
+#wm-loader *, #wm-loader *::before, #wm-loader *::after { box-sizing: border-box; }
+#wm-loader.wm-exit { clip-path: circle(0% at var(--cx, 50%) var(--cy, 50%)); pointer-events: none; }
+
+/* Threads weaving behind the lockup */
+#wm-loader .wm-weave {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  -webkit-mask-image: radial-gradient(55% 55% at 50% 50%, #000, transparent);
+  mask-image: radial-gradient(55% 55% at 50% 50%, #000, transparent);
+}
+#wm-loader .wm-weave::before, #wm-loader .wm-weave::after { content: ""; position: absolute; inset: 0; }
+#wm-loader .wm-weave::before {
+  background: repeating-linear-gradient(90deg, var(--wm-mg2) 0 2px, transparent 2px 28px);
+  -webkit-mask-image: repeating-linear-gradient(0deg, #000 0 70px, transparent 70px 140px);
+  mask-image: repeating-linear-gradient(0deg, #000 0 70px, transparent 70px 140px);
+  animation: wm-mv2 calc(2.6s * var(--wm-k, 1)) linear infinite;
+}
+#wm-loader .wm-weave::after {
+  background: repeating-linear-gradient(0deg, var(--wm-coral) 0 2px, transparent 2px 28px);
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 70px, transparent 70px 140px);
+  mask-image: repeating-linear-gradient(90deg, #000 0 70px, transparent 70px 140px);
+  animation: wm-mv calc(2.2s * var(--wm-k, 1)) linear infinite;
+}
+#wm-loader.wm-play .wm-weave { animation: wm-fi calc(1s * var(--wm-k, 1)) both; opacity: 0.5; }
+
+/* Lockup: Weft  ✕  Muster */
+#wm-loader .wm-lock { --lh: clamp(72px, 11vw, 112px); position: relative; display: flex; align-items: center; gap: 30px; }
+#wm-weft { height: var(--lh); width: auto; overflow: visible; }
+#wm-loader .wm-dp {
+  fill: none;
+  stroke-width: 104;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+}
+#wm-loader.wm-play .wm-dp { animation: wm-draw calc(0.5s * var(--wm-k, 1)) calc(var(--d) * var(--wm-k, 1)) both cubic-bezier(0.5, 0, 0.2, 1); }
+#wm-loader.wm-flying .wm-ftg { visibility: hidden; }
+
+#wm-loader .wm-mus { display: flex; align-items: center; gap: calc(var(--lh) * 0.12); }
+#wm-loader .wm-mm { height: var(--lh); width: auto; overflow: visible; }
+#wm-loader .wm-mtile { transform-box: fill-box; transform-origin: center; opacity: 0; }
+#wm-loader.wm-play .wm-mtile { animation: wm-tilein calc(0.55s * var(--wm-k, 1)) both cubic-bezier(0.3, 1.3, 0.5, 1); }
+#wm-loader .wm-mp { fill-opacity: 0; stroke-width: 56; stroke-linejoin: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; opacity: 0; }
+#wm-loader .wm-mpl { fill: #fff; stroke: #fff; }
+#wm-loader .wm-mpr { fill: #a5d6a7; stroke: #a5d6a7; }
+#wm-loader.wm-play .wm-mp {
+  animation: wm-draw calc(0.5s * var(--wm-k, 1)) calc(var(--d) * var(--wm-k, 1)) both cubic-bezier(0.5, 0, 0.2, 1),
+             wm-fillin calc(0.45s * var(--wm-k, 1)) calc((var(--d) + 0.45s) * var(--wm-k, 1)) both;
+}
+#wm-loader .wm-ml { fill: none; stroke: #66bb6a; stroke-width: 74; stroke-linecap: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; opacity: 0; }
+#wm-loader.wm-play .wm-ml { animation: wm-draw calc(0.4s * var(--wm-k, 1)) calc(var(--d) * var(--wm-k, 1)) both; }
+#wm-loader .wm-mc { fill: none; stroke: #1b5e20; stroke-width: 90; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; opacity: 0; }
+#wm-loader.wm-play .wm-mc { animation: wm-draw calc(0.45s * var(--wm-k, 1)) calc(1.05s * var(--wm-k, 1)) both; }
+#wm-loader .wm-mt { display: flex; flex-direction: column; gap: calc(var(--lh) * 0.07); }
+#wm-loader .wm-mw {
+  display: flex;
+  font: 800 calc(var(--lh) * 0.46) 'Poppins', system-ui, sans-serif;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: #a5d6a7;
+}
+#wm-loader .wm-mw i { font-style: normal; display: inline-block; opacity: 0; }
+#wm-loader.wm-play .wm-mw i { animation: wm-letter calc(0.5s * var(--wm-k, 1)) calc(var(--d) * var(--wm-k, 1)) both cubic-bezier(0.3, 1.4, 0.5, 1); }
+
+/* The ✕ between the marks, with its ring pulse and thread burst */
+#wm-loader .wm-xw { position: relative; flex: none; width: 52px; height: 52px; opacity: 0; }
+#wm-loader.wm-play .wm-xw { animation: wm-pop calc(0.6s * var(--wm-k, 1)) calc(1.25s * var(--wm-k, 1)) both cubic-bezier(0.3, 1.4, 0.5, 1); }
+#wm-loader .wm-xw svg { position: absolute; inset: 0; }
+#wm-loader .wm-ring { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--wm-coral); opacity: 0; }
+#wm-loader .wm-ring.wm-g { border-color: var(--wm-mg2); }
+#wm-loader.wm-play .wm-ring { animation: wm-ring calc(1.1s * var(--wm-k, 1)) calc(1.3s * var(--wm-k, 1)) both ease-out; }
+#wm-loader.wm-play .wm-ring.wm-g { animation-delay: calc(1.42s * var(--wm-k, 1)); }
+#wm-burst i { position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; margin: -3.5px; border-radius: 50%; background: var(--c); opacity: 0; }
+#wm-loader.wm-play #wm-burst i { animation: wm-burst calc(1s * var(--wm-k, 1)) calc(1.3s * var(--wm-k, 1)) both ease-out; }
+
+/* Everything except the flying icon fades as the loader closes */
+#wm-loader .wm-fo { transform-box: fill-box; transform-origin: center; transition: opacity calc(0.45s * var(--wm-k, 1)), transform calc(0.45s * var(--wm-k, 1)), filter calc(0.45s * var(--wm-k, 1)); }
+#wm-loader.wm-exit .wm-fo { opacity: 0 !important; transform: scale(0.92); filter: blur(5px); animation: none !important; }
+
+/* Status: message, ETA, step dots, thread */
+#wm-loader .wm-info { display: flex; flex-direction: column; align-items: center; gap: 10px; opacity: 0; }
+#wm-loader.wm-play .wm-info { animation: wm-rise calc(0.6s * var(--wm-k, 1)) calc(1.6s * var(--wm-k, 1)) both; }
+#wm-loader .wm-msg { min-height: 20px; font-size: 13px; font-weight: 500; letter-spacing: 0.2px; color: var(--wm-muted); text-align: center; transition: opacity 0.25s ease; }
+#wm-loader .wm-msg.wm-msg-fade { opacity: 0; }
+#wm-loader .wm-eta { min-height: 16px; font-size: 11.5px; font-weight: 600; color: var(--wm-muted); text-align: center; }
+#wm-loader .wm-eta .eta-time { color: var(--wm-ink); }
+#wm-loader .wm-steps { display: flex; gap: 6px; align-items: center; }
+#wm-loader .wm-step { width: 6px; height: 6px; border-radius: 50%; background: var(--wm-line); transition: background 0.3s ease, transform 0.3s ease; }
+#wm-loader .wm-step.wm-done { background: var(--wm-ink); transform: scale(1.2); }
+#wm-loader .wm-step.wm-active { background: var(--wm-coral); transform: scale(1.35); box-shadow: 0 0 0 3px rgba(255, 107, 74, 0.22); }
+#wm-loader .wm-thread { width: 220px; height: 4px; overflow: hidden; border-radius: 4px; background: var(--wm-line); }
+#wm-loader .wm-thread i { display: block; height: 100%; width: var(--p, 0%); border-radius: 4px; background: linear-gradient(90deg, var(--wm-ink), var(--wm-coral)); transition: width calc(0.7s * var(--wm-k, 1)) ease; }
+
+@media (max-width: 719px) {
+  #wm-loader .wm-lock { flex-direction: column; gap: 18px; --lh: clamp(64px, 17vw, 104px); }
+}
+
+/* ── The icon in flight ──────────────────────────────────────────────────────────────────── */
+#wm-fly {
+  position: fixed;
+  z-index: 2100;
+  display: none;
+  transform-origin: 0 0;
+  pointer-events: none;
+  color: #f3f2ff;
+  transition: color calc(0.9s * var(--wm-k, 1)) ease;
+}
+#wm-fly svg { width: 100%; height: 100%; display: block; }
+
+/* ── Landing slots: the Weft mark that stays in the page ─────────────────────────────────── */
+.wm-slot { position: relative; display: inline-block; flex: none; height: 32px; aspect-ratio: 601 / 695; color: var(--gD, #1d1b3a); }
+.wm-slot svg { width: 100%; height: 100%; display: block; }
+html.wm-loading .wm-slot { opacity: 0; }          /* hidden only while the loader owns the screen */
+html.wm-landed .wm-slot::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+  border: 2px solid var(--wm-coral);
+  border-radius: 12px;
+  pointer-events: none;
+  animation: wm-pl 0.9s ease-out both;
+}
+.wm-vd { flex: none; width: 1px; height: 30px; background: var(--br, rgba(29, 27, 58, 0.12)); }
+
+/* Sidebar header: [Weft | Muster]. The brand keeps its own layout inside the row. */
+.wm-head-row { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 0 12px; }   /* 12px = where the nav labels start */
+.wm-head-row .msb-brand { flex: 1 1 auto; min-width: 0; }
+
+/* Top bar slot: shown when the sidebar is the collapsed rail (no room beside the Muster mark) or a phone drawer */
+.wm-slot-top { display: none; height: 28px; margin-right: 10px; }
+@media (max-width: 768px) { .wm-slot-top { height: 24px; margin-right: 8px; } }
+@media (min-width: 769px) {
+  html.msb-collapsed .wm-slot-sb, html.msb-collapsed .wm-vd { display: none; }
+  html.msb-collapsed .wm-head-row { padding: 0; }   /* rail: brand only, exactly as before */
+  html.msb-collapsed .wm-slot-top { display: inline-block; }
+}
+@media (max-width: 768px) {
+  .wm-slot-sb, .wm-vd { display: none; }
+  .wm-head-row { padding: 0; }
+  .wm-slot-top { display: inline-block; }
+}
+
+/* ── Keyframes ───────────────────────────────────────────────────────────────────────────── */
+@keyframes wm-draw { from { stroke-dashoffset: 1; opacity: 0; } 4% { opacity: 1; } to { stroke-dashoffset: 0; opacity: 1; } }
+@keyframes wm-pop { 0% { opacity: 0; transform: scale(0) rotate(-120deg); } 60% { opacity: 1; transform: scale(1.4) rotate(12deg); } 100% { opacity: 1; transform: none; } }
+@keyframes wm-ring { from { opacity: 0.8; transform: translate(-50%, -50%) scale(0.3); } to { opacity: 0; transform: translate(-50%, -50%) scale(8); } }
+@keyframes wm-burst { from { opacity: 1; transform: rotate(var(--a)) translateX(0) scale(1); } to { opacity: 0; transform: rotate(var(--a)) translateX(var(--d)) scale(0.2); } }
+@keyframes wm-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes wm-fi { from { opacity: 0; } to { opacity: 0.5; } }
+@keyframes wm-mv { to { -webkit-mask-position: 140px 0; mask-position: 140px 0; } }
+@keyframes wm-mv2 { to { -webkit-mask-position: 0 140px; mask-position: 0 140px; } }
+@keyframes wm-tilein { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+@keyframes wm-letter { from { opacity: 0; transform: translateY(60%) rotate(8deg); } to { opacity: 1; transform: none; } }
+@keyframes wm-fillin { from { fill-opacity: 0; } to { fill-opacity: 1; } }
+@keyframes wm-pl { from { opacity: 0.9; transform: scale(0.6); } to { opacity: 0; transform: scale(1.6); } }
+
+/* Reduced motion: no weave, no burst; the loader simply holds, then closes without travelling */
+@media (prefers-reduced-motion: reduce) {
+  #wm-loader, #wm-loader *, #wm-loader *::before, #wm-loader *::after, #wm-fly {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}
+@media print { #wm-loader, #wm-fly { display: none !important; } }

@@ -92,6 +92,39 @@
     return '#dc2626';
   }
 
+  function _trustSkeletonCards(count) {
+    var cards = [];
+    for (var i = 0; i < (count || 4); i++) {
+      cards.push(
+        '<div class="ui-skeleton-card" aria-hidden="true">'
+        + '<div class="ui-skeleton-header">'
+        + '<div class="ui-skeleton ui-skeleton-avatar"></div>'
+        + '<div style="flex:1;min-width:0;">'
+        + '<div class="ui-skeleton ui-skeleton-title" style="width:65%;"></div>'
+        + '<div class="ui-skeleton ui-skeleton-line" style="width:45%;"></div>'
+        + '</div>'
+        + '</div>'
+        + '<div class="ui-skeleton ui-skeleton-line" style="width:90%;"></div>'
+        + '<div class="ui-skeleton ui-skeleton-line" style="width:60%;"></div>'
+        + '</div>'
+      );
+    }
+    return '<div class="ui-skeleton-grid" aria-busy="true" aria-label="Loading">' + cards.join('') + '</div>';
+  }
+
+  function _trustSkeletonRows(cols, rows) {
+    var trs = [];
+    for (var r = 0; r < (rows || 6); r++) {
+      var tds = [];
+      for (var c = 0; c < (cols || 8); c++) {
+        var w = c === 0 ? '40px' : (c === 1 ? '75%' : (50 + ((r + c) % 3) * 14) + '%');
+        tds.push('<td><div class="ui-skeleton ui-skeleton-td" style="width:' + w + ';"></div></td>');
+      }
+      trs.push('<tr class="ui-skeleton-tr" aria-hidden="true">' + tds.join('') + '</tr>');
+    }
+    return trs.join('');
+  }
+
   // ─
   //  INIT MODULE
   // ─
@@ -305,7 +338,7 @@
       : null;
     var c = document.getElementById('trust-embedded-settings-container');
     if (!c) return Promise.resolve();
-    c.innerHTML = '<div style="text-align:center;padding:36px;color:var(--tmu);"><re-icon icon="loader" size="20" class="spin"></re-icon> Loading trust policies…</div>';
+    c.innerHTML = _trustSkeletonCards(4);
     if (typeof reIconReplace === 'function') reIconReplace();
 
     return withBtn(btn, { busy: 'Reloading…', done: 'Reloaded' }, function () {
@@ -492,7 +525,7 @@
 
     var tbody = document.getElementById('trust-students-tbody');
     if (tbody) {
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">Loading student trust records…</td></tr>';
+      tbody.innerHTML = _trustSkeletonRows(8, 6);
     }
 
     return apiCall('GET', url).then(function (data) {
@@ -987,7 +1020,7 @@
   // ─
   function loadRegistrationWindows(opts) {
     var tbody = document.getElementById('trust-windows-tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tmu);">Loading registration windows…</td></tr>';
+    if (tbody) tbody.innerHTML = _trustSkeletonRows(9, 5);
 
     return apiCall('GET', '/devices/windows').then(function (data) {
       var windows = data?.windows || [];
@@ -1152,7 +1185,7 @@
 
     var url = '/devices/replacement-requests' + (status ? '?status=' + encodeURIComponent(status) : '');
     var tbody = document.getElementById('trust-queues-tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tmu);">Loading queued requests…</td></tr>';
+    if (tbody) tbody.innerHTML = _trustSkeletonRows(9, 5);
 
     return apiCall('GET', url).then(function (data) {
       var reqs = data?.requests || [];
@@ -1264,7 +1297,7 @@
 
     var url = '/devices/history' + (stage ? '?stage=' + encodeURIComponent(stage) : '');
     var tbody = document.getElementById('trust-history-tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tmu);">Loading registration tickets…</td></tr>';
+    if (tbody) tbody.innerHTML = _trustSkeletonRows(9, 5);
 
     return apiCall('GET', url).then(function (data) {
       var tickets = data?.tickets || [];
@@ -1318,7 +1351,7 @@
 
     var url = '/trust/disputes' + (status ? '?status=' + encodeURIComponent(status) : '');
     var tbody = document.getElementById('trust-disputes-tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">Loading disputes queue…</td></tr>';
+    if (tbody) tbody.innerHTML = _trustSkeletonRows(8, 5);
 
     return apiCall('GET', url).then(function (data) {
       var disputes = data?.disputes || [];
@@ -1506,7 +1539,7 @@
 
     var url = '/trust/cases' + (status ? '?status=' + encodeURIComponent(status) : '');
     var tbody = document.getElementById('trust-cases-tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">Loading device share cases…</td></tr>';
+    if (tbody) tbody.innerHTML = _trustSkeletonRows(8, 5);
 
     return apiCall('GET', url).then(function (data) {
       var cases = data?.cases || [];

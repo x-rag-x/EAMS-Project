@@ -6,6 +6,7 @@
 'use strict';
 
 const TTRules = require('../../public/js/shared/ttRules.shared');
+const TTTime = require('../../public/js/shared/ttTime.shared');
 const { deriveStaffLinks } = require('../ttChecks');
 const { buildConditionPolicy, filterEvaluation } = require('./conditions');
 const { buildWorkspaceSnapshot } = require('./snapshot');
@@ -79,9 +80,21 @@ function certifyClass(snapshot, classId, slots, policy, siblingTargetSlots = [])
       enforceNoEmptyWeekdaySlots: tim9Enabled,
       allowTim9Overflow: hasTim9Overflow,
       workingDays,
-      maxPeriod
+      maxPeriod,
+      enabledRules: snapshot.enabledRules || (policy && policy.rulebookRules) || null
     });
     const filtered = filterEvaluation(raw, policy, [cid]);
+    const mergedSubjIds = new Set(
+      evalInput.slots
+        .filter(s => s && s.postAutogenMergedDouble && s.subjectId)
+        .map(s => String(s.subjectId))
+    );
+    if (mergedSubjIds.size > 0 && Array.isArray(filtered.hardBlocks)) {
+      filtered.hardBlocks = filtered.hardBlocks.filter(f =>
+        !(f && f.id === 'PER-2' && f.details && mergedSubjIds.has(String(f.details.subjectId || '')))
+      );
+      filtered.ok = filtered.hardBlocks.length === 0;
+    }
     return {
       classId: cid,
       ok: filtered.ok,
@@ -374,7 +387,10 @@ async function runTest(input = {}) {
     saturdayMode
   });
 
-  const policy = buildConditionPolicy(conditions);
+  if (snapshot && Array.isArray(snapshot.timingSets) && snapshot.timingSets.length) {
+    TTTime.applyTimingSets(snapshot.timingSets);
+  }
+  const policy = buildConditionPolicy(conditions, (snapshot && snapshot.enabledRules) || input.enabledRules || null);
   const { blockers, warnings } = checkFeasibility(snapshot, policy);
 
   const draftGrids = {};

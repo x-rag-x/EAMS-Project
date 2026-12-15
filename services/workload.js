@@ -9,32 +9,36 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
+const ttRulebook = require('./ttRulebook');
+const TTTime = require('../public/js/shared/ttTime.shared');
 
-// ── Clock time (rulebook TIM-1, TIM-2) ──
-// Minutes since midnight [start, end] of each period, per timing set. Back-to-back and lunch rules
-// are judged on these, never on period numbers, because the two sets do not line up. Task 3.1 moves
-// this table into public/js/shared/ttTime.shared.js and this service reads it from there.
-const hm = (h, m) => h * 60 + m;
-const CLOCK = {
-  SET_1: {
-    1: [hm(8, 30), hm(9, 15)], 2: [hm(9, 15), hm(10, 0)], 3: [hm(10, 15), hm(11, 0)],
-    4: [hm(11, 0), hm(11, 45)], 5: [hm(11, 45), hm(12, 30)], 6: [hm(13, 15), hm(14, 0)],
-    7: [hm(14, 0), hm(14, 45)], 8: [hm(15, 0), hm(15, 45)], 9: [hm(15, 45), hm(16, 30)]
+// Live Clock table proxy reading dynamically from TTTime.TIMING_SETS (TIM-1, TIM-2)
+const CLOCK = new Proxy({}, {
+  get(_target, prop) {
+    const set = TTTime.TIMING_SETS && TTTime.TIMING_SETS[prop];
+    if (!set || !Array.isArray(set.periods)) return undefined;
+    const out = {};
+    for (const p of set.periods) {
+      if (!p.isBreak && p.periodNumber > 0) {
+        out[p.periodNumber] = [p.startMin, p.endMin];
+      }
+    }
+    return out;
   },
-  SET_2: {
-    1: [hm(8, 30), hm(9, 15)], 2: [hm(9, 15), hm(10, 0)], 3: [hm(10, 0), hm(10, 45)],
-    4: [hm(11, 0), hm(11, 45)], 5: [hm(11, 45), hm(12, 30)], 6: [hm(12, 30), hm(13, 15)],
-    7: [hm(14, 0), hm(14, 45)], 8: [hm(14, 45), hm(15, 30)], 9: [hm(15, 45), hm(16, 30)]
+  ownKeys() {
+    return Object.keys(TTTime.TIMING_SETS || {});
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    if (TTTime.TIMING_SETS && TTTime.TIMING_SETS[prop]) {
+      return { enumerable: true, configurable: true };
+    }
+    return undefined;
   }
-};
-const LUNCH_WINDOWS = [[hm(12, 30), hm(13, 15)], [hm(13, 15), hm(14, 0)]]; // STF-14
+});
 
 function clockOf(setCode, firstPeriod, span) {
-  const table = CLOCK[setCode] || CLOCK.SET_1;
-  const first = table[firstPeriod];
-  const last = table[firstPeriod + span - 1];
-  if (!first || !last) return null;
-  return [first[0], last[1]];
+  const iv = TTTime.getSlotInterval({ period: firstPeriod, span: Math.max(1, Number(span) || 1) }, setCode);
+  return iv ? [iv.startMin, iv.endMin] : null;
 }
 
 // Designation hierarchy rank mapping for Rule STF-11 (used when the department's workload policy
@@ -67,7 +71,10 @@ const DESIGNATION_RANKS = {
  *                              (when set) is the department's own ranking of that designation
  * @returns {number} higher = more senior
  */
-function computeSeniorityScore(joiningDate, designation = '', policyRules = null) {
+function computeSeniorityScore(joiningDate, designation = '', policyRules = null, enabledRules = null) {
+  if (!ttRulebook.isEnabledInMap(enabledRules, 'STF-11')) {
+    return 0;
+  }
   const desigKey = String(designation || '').trim().toLowerCase();
 
   let rank = null;
@@ -108,8 +115,10 @@ function computeSeniorityBonus(joiningDate) {
  * @param {Object|Array} policy - WorkloadPolicy document or designationRules array
  * @returns {Promise<Object>} Allowed load parameters
  */
-async function getTeacherAllowedLoad(teacher, policy) {
+async function getTeacherAllowedLoad(teacher, policy, options = {}) {
   if (!teacher) throw new Error('Teacher is required to calculate allowed load');
+  const enabledRules = (options && options.enabledRules) || await ttRulebook.getEnabledRulesMap();
+  const useStf9 = ttRulebook.isEnabledInMap(enabledRules, 'STF-9');
 
   const designation = (teacher.designation || '').trim().toLowerCase();
   const rules = Array.isArray(policy)
@@ -127,9 +136,9 @@ async function getTeacherAllowedLoad(teacher, policy) {
   const maxPerDay = Number(rule.maxPerDay);
   const maxInRow = Number(rule.maxInRow);
 
-  // Calculate responsibility deductions using r.workloadPeriodsPerWeek (STF-9)
+  // Calculate responsibility deductions using r.workloadPeriodsPerWeek (STF-9 when enabled)
   let totalDeduction = 0;
-  if (Array.isArray(teacher.responsibilities) && teacher.responsibilities.length > 0) {
+  if (useStf9 && Array.isArray(teacher.responsibilities) && teacher.responsibilities.length > 0) {
     // If responsibilities are ObjectIds and DB is connected
     const needsFetch = teacher.responsibilities.some(r => typeof r === 'string' || r instanceof mongoose.Types.ObjectId);
     if (needsFetch && mongoose.connection?.readyState === 1 && M.Responsibility) {
@@ -178,6 +187,12 @@ function computeTeacherLoad(teacherId, slots = [], options = {}) {
   const saturdayMode = options.saturdayMode || 'Mode 1';
   const classSets = options.classTimingSets || {};
   const defaultSet = options.defaultTimingSet || 'SET_1';
+  const enabledRules = (options && options.enabledRules) || null;
+  const useStf7 = ttRulebook.isEnabledInMap(enabledRules, 'STF-7');
+  const useStf13 = ttRulebook.isEnabledInMap(enabledRules, 'STF-13');
+  const useStf16 = ttRulebook.isEnabledInMap(enabledRules, 'STF-16');
+  const useSat1 = ttRulebook.isEnabledInMap(enabledRules, 'SAT-1');
+  const useSat8 = ttRulebook.isEnabledInMap(enabledRules, 'SAT-8');
 
   const dayKeys = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const perDayCounts = { Mon: 0, Tue: 0, Wed: 0, Thu: 0, Fri: 0, Sat: 0 };
@@ -196,9 +211,9 @@ function computeTeacherLoad(teacherId, slots = [], options = {}) {
     if (slotTeacherId && slotTeacherId !== targetId) continue;
     if (!slotTeacherId && targetId && slot.teacher !== targetId) continue;
 
-    // STF-13: Fixed activity counts in workload ONLY when assigned to a teacher
+    // STF-13: Fixed activity counts in workload ONLY when enabled & assigned to a teacher
     const isActivity = Boolean(slot.activityId || slot.activityLabel || slot.type === 'activity' || slot.kind === 'activity');
-    if (isActivity && !slot.teacherId && !slot.teacher) {
+    if (isActivity && ((!slot.teacherId && !slot.teacher) || !useStf13)) {
       continue;
     }
 
@@ -220,9 +235,9 @@ function computeTeacherLoad(teacherId, slots = [], options = {}) {
 
     const setCode = slot.timingSetCode || classSets[String(slot.classId)] || defaultSet;
 
-    const sessionKey = slot.combinedGroupId
+    const sessionKey = (useStf7 && slot.combinedGroupId)
       ? `comb_${slot.combinedGroupId}`
-      : `${day}_${period}_${setCode}`;
+      : `${useStf7 ? '' : String(slot.classId || '') + '_'}${day}_${period}_${setCode}`;
 
     if (!uniqueSessions.has(sessionKey)) {
       uniqueSessions.set(sessionKey, {
@@ -246,9 +261,8 @@ function computeTeacherLoad(teacherId, slots = [], options = {}) {
   for (const session of uniqueSessions.values()) {
     const isSat = session.day === 'Sat';
 
-    // SAT-8: Saturday periods count inside workload in full under Mode 2.
-    // Under Mode 1, Saturday follows a weekday timetable without extra weekly load.
-    if (isSat && saturdayMode !== 'Mode 2') {
+    // SAT-8 / SAT-1: Saturday periods count inside workload under Mode 2 when SAT-8 enabled.
+    if (isSat && ((saturdayMode !== 'Mode 2' && useSat1) || (saturdayMode === 'Mode 2' && !useSat8))) {
       // not counted
     } else {
       workload += session.span;
@@ -268,9 +282,9 @@ function computeTeacherLoad(teacherId, slots = [], options = {}) {
     }
   }
 
-  // STF-16: Prep load adds +1 for each different subject beyond the first
+  // STF-16: Prep load adds +1 for each different subject beyond the first when enabled
   const subjectCount = distinctSubjects.size;
-  const prepLoad = subjectCount > 1 ? subjectCount - 1 : 0;
+  const prepLoad = (useStf16 && subjectCount > 1) ? subjectCount - 1 : 0;
   const totalLoad = workload + prepLoad; // STF-5: Total load = workload + prep load
 
   // STF-8: longest run of back-to-back periods. Judged by clock time: two sessions are one run
@@ -293,14 +307,11 @@ function computeTeacherLoad(teacherId, slots = [], options = {}) {
     }
   }
 
-  // STF-14: every teacher keeps one lunch window free each day (12:30-13:15 or 13:15-14:00). The
-  // lunch is lost only when the day has teaching that overlaps both windows, which happens for a
-  // teacher with a Set 2 P6 (12:30-13:15) and a Set 1 P6 (13:15-14:00) on the same day.
-  const overlaps = (iv, w) => iv.start < w[1] && iv.end > w[0];
+  // STF-14: every teacher keeps at least one configured institutional lunch window free each day.
   let freeLunchEachDay = true;
   for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']) {
     const list = dayIntervals[day];
-    if (list.some(iv => overlaps(iv, LUNCH_WINDOWS[0])) && list.some(iv => overlaps(iv, LUNCH_WINDOWS[1]))) {
+    if (list && list.length && !TTTime.hasFreeLunchWindow(list.map(iv => [iv.start, iv.end]))) {
       freeLunchEachDay = false;
     }
   }

@@ -55,6 +55,8 @@ const opItemSchema = z.object({
   to: z.object({ day: optText(16, 'day'), period: z.coerce.number().int().min(0).max(20) }).passthrough().optional(),
   before: slotObject.nullable().optional(),
   after: slotObject.nullable().optional(),
+  actionLabel: optText(200, 'actionLabel').optional(),
+  meta: z.record(z.string().max(64), z.unknown()).nullable().optional(),
   force: z.boolean().optional()
 }).passthrough();
 
@@ -172,6 +174,12 @@ module.exports = {
       reason: f.reason.refine(val => Boolean(val && val.trim()), { message: 'reason is required' })
     }).strict()
   },
+  'POST /maintenance-windows/:id/cancel': {
+    params: z.object({ id: f.ref }).strict(),
+    body: z.object({
+      reason: f.reason.optional()
+    }).strict().optional()
+  },
   'GET /maintenance-windows/:id/force-edit': {
     params: z.object({ id: f.ref }).strict()
   },
@@ -254,6 +262,14 @@ module.exports = {
     params: z.object({ id: f.ref }).strict(),
     query: z.object({ _t: optCacheBuster }).strict()
   },
+  'GET /workspaces/:id/details': {
+    params: z.object({ id: f.ref }).strict(),
+    query: z.object({
+      classId: optRef,
+      historyLimit: z.coerce.number().int().min(1).max(200).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
   'PATCH /workspaces/:id': {
     params: z.object({ id: f.ref }).strict(),
     body: z.object({
@@ -297,6 +313,40 @@ module.exports = {
       classIds: z.string().trim().regex(/^(?:[0-9a-fA-F]{24}|[A-Za-z0-9][A-Za-z0-9_-]{2,63})(?:,(?:[0-9a-fA-F]{24}|[A-Za-z0-9][A-Za-z0-9_-]{2,63}))*$/).max(2000).optional(),
       effectiveDate: z.union([f.dateYmd, z.literal('')]).optional(),
       _t: optCacheBuster
+    }).strict()
+  },
+  'POST /workspaces/:id/test-fix-clashes': {
+    params: z.object({ id: f.ref }).strict(),
+    body: z.object({
+      classIds: z.array(f.ref).max(200).optional(),
+      previewOnly: z.boolean().optional()
+    }).strict()
+  },
+  'POST /workspaces/:id/clash-inspect': {
+    params: z.object({ id: f.ref }).strict(),
+    body: z.object({
+      kind: optText(32, 'kind'),
+      type: optText(32, 'type'),
+      day: optText(32, 'day'),
+      period: z.number().int().min(1).max(16).nullable().optional(),
+      classId: f.ref.nullable().optional(),
+      className: optText(120, 'className'),
+      otherClassId: f.ref.nullable().optional(),
+      otherClassName: optText(120, 'otherClassName'),
+      teacherId: f.ref.nullable().optional(),
+      teacherName: optText(120, 'teacherName'),
+      roomId: f.ref.nullable().optional(),
+      roomName: optText(120, 'roomName'),
+      layerLabel: optText(120, 'layerLabel'),
+      message: optText(500, 'message')
+    }).strict()
+  },
+  'POST /workspaces/:id/clash-apply': {
+    params: z.object({ id: f.ref }).strict(),
+    body: z.object({
+      classId: f.ref,
+      strategy: z.enum(['move', 'room', 'restaff']),
+      payload: z.record(z.string().max(64), z.unknown())
     }).strict()
   },
   'POST /workspaces/:id/submit': {
@@ -573,6 +623,26 @@ module.exports = {
     }).strict().refine(b => Boolean((b.name && b.name.trim()) || (b.label && b.label.trim())), {
       message: 'Version name or label is required'
     })
+  },
+  'POST /workspaces/:id/versions/:versionId/save': {
+    params: wsVersionParams,
+    body: z.object({
+      name: optText(120, 'name').optional(),
+      label: optText(120, 'label').optional()
+    }).strict().optional()
+  },
+  'POST /workspaces/:workspaceId/drafts/:draftId/versions/:versionId/save': {
+    params: wsDraftVersionParams,
+    body: z.object({
+      name: optText(120, 'name').optional(),
+      label: optText(120, 'label').optional()
+    }).strict().optional()
+  },
+  'DELETE /workspaces/:id/versions/:versionId': {
+    params: wsVersionParams
+  },
+  'DELETE /workspaces/:workspaceId/drafts/:draftId/versions/:versionId': {
+    params: wsDraftVersionParams
   },
   'POST /workspaces/:id/ops/:seq/undo': { params: wsSeqParams },
   'POST /workspaces/:workspaceId/drafts/:draftId/ops/:seq/undo': { params: wsDraftSeqParams },

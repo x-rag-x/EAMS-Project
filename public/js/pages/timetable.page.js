@@ -242,8 +242,8 @@ window.redirectToLoginNow = redirectToLoginNow;
 
 function showAccessDeniedGate() {
   clearAuthGateTimers();
-  const loader = document.getElementById('page-loader');
-  if (loader) loader.style.display = 'none';
+  if (window.WMLoader) window.WMLoader.hide();
+  else { const wm = document.getElementById('wm-loader'); if (wm) wm.remove(); }   // loader script missing: never leave the page covered
   const gate = document.getElementById('auth-gate');
   if (gate) gate.style.display = 'flex';
 
@@ -304,7 +304,6 @@ function updateDocumentTitle() {
     workload: 'Faculty Workload & Schedule · Timetable | Muster',
     faculty: 'Faculty Workload & Schedule · Timetable | Muster',
     rooms: 'Room Allocations · Timetable | Muster',
-    overview: 'Department Overview · Timetable | Muster',
     exports: 'Export Center · Timetable | Muster',
     approvals: 'Conflict & Approvals · Timetable | Muster',
     presets: 'Layout Presets · Timetable | Muster',
@@ -312,6 +311,7 @@ function updateDocumentTitle() {
     attendance: 'Attendance Insights · Timetable | Muster',
     subjects: 'Department Subjects Curriculum · Timetable | Muster',
     dashboard: 'Operations Dashboard · Timetable | Muster',
+    rulebook: 'Rule Book & Settings · Timetable | Muster',
     notifications: 'Notifications · Timetable | Muster'
   };
   document.title = titles[state.view] || 'Timetable Workspace · Muster';
@@ -339,6 +339,8 @@ const state = {
   modalBusy: false,
   draftTemplateId: null,
   devWorkspaceId: null,
+  activeWorkspaceId: null,
+  activeWorkspaceTrackId: null,
   devRevision: undefined,
   devHasDraft: false,
   devBaseGrid: null,
@@ -364,7 +366,9 @@ const state = {
   loadingCalendar: false,
   selectedFaculty: '',
   selectedRoom: '__all__',
+  roomsViewMode: 'utilization',
   commitApprovals: [],
+  cvcClashes: [],
   loadingCommitApprovals: false,
   dashboardData: null,
   loadingDashboard: false,
@@ -458,11 +462,17 @@ async function refreshDevHistory(classId, tabCtx) {
 }
 
 // Kept so the many edit paths that call it still work: the history itself is now the action log,
-// so all that is left to do here is to mark the tab as having changes.
-function recordHistory(actionLabel = 'Edit Timetable') {
+// so we capture the label/meta for the next server op batch and mark the tab as having changes.
+function recordHistory(actionLabel = 'Edit Timetable', meta = null) {
+  state._pendingHistoryAction = { label: String(actionLabel || 'Edit Timetable'), meta: meta || null };
   if (window.workspace) {
     const activeTab = window.workspace.getActiveTab();
-    if (activeTab) window.workspace.markDirty(activeTab.id, true);
+    if (activeTab) {
+      if (state.tabData && state.tabData[activeTab.id]) {
+        state.tabData[activeTab.id]._pendingHistoryAction = state._pendingHistoryAction;
+      }
+      window.workspace.markDirty(activeTab.id, true);
+    }
   }
 }
 
@@ -556,7 +566,6 @@ const VALID_TABS = {
   workload: 'workload',
   faculty: 'workload',
   rooms: 'rooms',
-  overview: 'overview',
   exports: 'exports',
   approvals: 'approvals',
   presets: 'presets',
@@ -659,6 +668,91 @@ function canAccessApprovals(u) {
   return false;
 }
 
+function hasFullTimetableAccessUi(u) {
+  const user = u || state.user || (typeof getUser === 'function' ? getUser() : null) || null;
+  if (!user) return false;
+  if (
+    user.isSudoAdmin === true ||
+    user.isSuperAdmin === true ||
+    user.isSubAdmin === true ||
+    user.isAdmin === true ||
+    (typeof isSudoAdmin === 'function' && isSudoAdmin(user)) ||
+    (typeof isAdminUser === 'function' && isAdminUser(user)) ||
+    ['sudoAdmin', 'superAdmin', 'subAdmin', 'admin'].includes(user.accessRole) ||
+    user.role === 'admin' ||
+    user.role === 'sudo' ||
+    user.isPrincipal === true ||
+    user.isTimeTableCoordinator === true ||
+    user.isHod === true ||
+    isUserHod(user) ||
+    isUserTTC(user) ||
+    (Array.isArray(user.specials) && user.specials.some(s => s && (s.option === 'isAdmin' || s.option === 'isHod' || s.option === 'isTimeTableCoordinator')))
+  ) {
+    return true;
+  }
+  const ttPage = user.pages && user.pages.timetable;
+  if (ttPage && ttPage.via !== 'share:edit') return true;
+  if (user.access && (user.access.level === 'full' || user.access.level === 'sudo')) return true;
+  if (Array.isArray(user.pageRights) && user.pageRights.some(p => p && p.enabled !== false && (p.page === '*' || p.page === 'timetable'))) {
+    return true;
+  }
+  return false;
+}
+
+function getSharedEditShares() {
+  return (Array.isArray(state.activeShares) ? state.activeShares : []).filter(s => {
+    const lvl = String(s?.level || '').toLowerCase();
+    return s && s.status === 'active' && (lvl === 'edit' || lvl === 'editor' || lvl === 'fill');
+  });
+}
+
+function isEditShareOnlyMode(u) {
+  if (hasFullTimetableAccessUi(u)) return false;
+  const user = u || state.user || (typeof getUser === 'function' ? getUser() : null) || null;
+  if (user?.pages?.timetable?.via === 'share:edit') return true;
+  return getSharedEditShares().length > 0;
+}
+
+function getSharedEditAllowedClassIds() {
+  const shares = getSharedEditShares();
+  if (!shares.length) return [];
+  const ids = new Set();
+  let hasWholeWs = false;
+  const wholeWsClassIds = new Set();
+  shares.forEach(s => {
+    const scoped = [
+      ...(Array.isArray(s.scopeClassIds) ? s.scopeClassIds : []),
+      ...(Array.isArray(s.classIds) ? s.classIds : []),
+      ...(s.classId ? [s.classId] : [])
+    ].filter(Boolean).map(String);
+    if (scoped.length) {
+      scoped.forEach(id => ids.add(id));
+    } else if (s.workspace && Array.isArray(s.workspace.classIds)) {
+      hasWholeWs = true;
+      s.workspace.classIds.forEach(id => id && wholeWsClassIds.add(String(id)));
+    } else {
+      hasWholeWs = true;
+    }
+  });
+  wholeWsClassIds.forEach(id => ids.add(id));
+  if (ids.size > 0) return Array.from(ids);
+  if (hasWholeWs && Array.isArray(_masterData?.classes)) {
+    return _masterData.classes.map(c => String(c._id)).filter(Boolean);
+  }
+  return [];
+}
+
+async function refreshWorkspaceCommentCounts(wsId) {
+  const targetWs = wsId || state.devWorkspaceId;
+  if (!targetWs) return;
+  try {
+    const res = await apiCall('GET', `/timetable/share/comments?workspaceId=${encodeURIComponent(targetWs)}`, undefined, { timeout: 6000, retries: 0, background: true });
+    if (res && res.ok && res.countsBySlot) {
+      state.commentCounts = res.countsBySlot;
+    }
+  } catch (_) {}
+}
+
 function isAnyTabDirty() {
   const wsDirty = window.workspace && window.workspace.tabs && Array.from(window.workspace.tabs.values()).some(t => t.isDirty || t.dirty);
   const stateDirty = Object.values(state.tabData || {}).some(td => td && td.dirty);
@@ -683,37 +777,24 @@ function updateToggleApplicability() {
   const wrapper = document.getElementById('envToggleWrapper');
   const canDev = canAccessDev();
   if (!wrapper) return;
-  const devBtn = wrapper.querySelector('[data-mode="development"]');
-  const modeBtns = wrapper.querySelectorAll('.mode');
+  const toggle = document.getElementById('envToggle');
   if (disabledReason) {
     wrapper.classList.add('disabled');
     wrapper.classList.remove('prod-only');
     wrapper.title = disabledReason;
     wrapper.setAttribute('aria-label', disabledReason);
-    modeBtns.forEach(btn => btn.setAttribute('aria-disabled', 'true'));
-    if (devBtn) {
-      devBtn.classList.remove('disabled-mode');
-      devBtn.removeAttribute('title');
-    }
+    if (toggle) toggle.setAttribute('aria-disabled', 'true');
   } else if (!canDev) {
     wrapper.classList.add('prod-only');
     wrapper.classList.remove('disabled');
     wrapper.removeAttribute('aria-label');
     wrapper.title = 'Sudo Admins have Production access only. Development drafts are managed by HODs and TT Coordinators.';
-    modeBtns.forEach(btn => btn.removeAttribute('aria-disabled'));
-    if (devBtn) {
-      devBtn.classList.add('disabled-mode');
-      devBtn.setAttribute('title', 'Development draft workspace is reserved for HODs and TT Coordinators');
-    }
+    if (toggle) toggle.removeAttribute('aria-disabled');
   } else {
     wrapper.classList.remove('disabled', 'prod-only');
     wrapper.removeAttribute('aria-label');
     wrapper.title = 'Switch workspace between Live Production and Development Drafts';
-    modeBtns.forEach(btn => btn.removeAttribute('aria-disabled'));
-    if (devBtn) {
-      devBtn.classList.remove('disabled-mode');
-      devBtn.removeAttribute('title');
-    }
+    if (toggle) toggle.removeAttribute('aria-disabled');
   }
 }
 
@@ -728,16 +809,10 @@ function updateWorkspaceMode(mode) {
     });
   }
   document.querySelectorAll('[data-tt-mode]').forEach(el => el.setAttribute('data-tt-mode', mode));
-  document.querySelectorAll('.mode-toggle').forEach(toggle => {
-    toggle.querySelectorAll('.mode').forEach(b => {
-      const isAct = b.dataset.mode === mode;
-      b.classList.toggle('active', isAct);
-      b.setAttribute('aria-pressed', isAct ? 'true' : 'false');
-    });
-  });
+  if (typeof window.ttEnvPillSet === 'function') window.ttEnvPillSet(mode);
   const chipText = document.querySelector('#mode-status-chip .mode-status-text');
   if (chipText) {
-    chipText.textContent = mode === 'development' ? 'Draft — unpublished' : 'Live — published';
+    chipText.textContent = mode === 'development' ? 'Draft, unpublished' : 'Live timetable';
   }
   const isProd = mode === 'production';
   ['#add-entry-btn', '#autogen-btn', '#clear-draft-btn', '#reset-draft', '#publish-draft', '#undo-btn', '#redo-btn', '#empty-add'].forEach(sel => {
@@ -791,8 +866,8 @@ async function switchEnv(targetEnv) {
     return;
   }
 
-  // If in analytical slot-source views (workload, faculty, rooms, overview, hall-roster)
-  const isSlotSource = (state.view === 'faculty' || state.view === 'overview' || state.view === 'workload' || state.view === 'rooms' || state.view === 'hall-roster');
+  // If in analytical slot-source views (workload, faculty, rooms, hall-roster)
+  const isSlotSource = (state.view === 'faculty' || state.view === 'workload' || state.view === 'rooms' || state.view === 'hall-roster');
   if (isSlotSource) {
     setLiveSyncStatus('loading', 'Loading..');
     await loadSlotSource(true);
@@ -828,16 +903,24 @@ async function switchEnv(targetEnv) {
     return;
   }
 
+  // If in Manage × Matrix view
+  if (state.view === 'mxm') {
+    if (window.TTMxm && typeof window.TTMxm.setEnv === 'function') {
+      window.TTMxm.setEnv(nextEnv);
+    }
+    updateLiveSyncFromCurrentState();
+    return;
+  }
+
   // If in export center
   if (state.view === 'exports') {
     const cachedSlot = _slotSourceCache && _slotSourceCache[nextEnv];
     const isWarm = cachedSlot && !cachedSlot.wsKey && (Date.now() - cachedSlot.timestamp < 300000) && cachedSlot.data && cachedSlot.data.length;
     if (!isWarm) {
-      loadSlotSource(true).then(() => {
-        if (state.view === 'exports') render();
-      });
+      setLiveSyncStatus('loading', 'Loading..');
+      await loadSlotSource(true);
     }
-    render();
+    if (state.view === 'exports') render();
     updateLiveSyncFromCurrentState();
     return;
   }
@@ -950,8 +1033,10 @@ updateLiveSyncFromCurrentState();
 // Opening a class puts ?tab=grid&env=dev&ws=<workspace name>&class=<class name> in the address
 // (readable names, never database ids; see shared/ttAddress.shared.js), so a copied link opens the
 // same class. Opening a class is a step the Back button can return to; closing it goes back.
+// Opening a workspace puts /timetable/workspace/TR-WKSP-0021 in the address.
 // Access is still decided by the server.
 let _addressClass = null;        // the class (as its address name) currently shown in the address
+let _addressWorkspace = null;    // the workspace track ID currently shown in the address
 let _addressRestoring = false;   // true while the address is being applied, so it does not push again
 
 function activeClassAddress() {
@@ -960,11 +1045,23 @@ function activeClassAddress() {
   const className = (tab.viewParams && (tab.viewParams.sectionName || tab.viewParams.classId)) || tab.title || '';
   if (!window.TTAddress || !window.TTAddress.slugify(className)) return null;
   const tabCtx = state.tabData && state.tabData[tab.id];
+  const wsId = tab.viewParams && tab.viewParams.workspaceId ? String(tab.viewParams.workspaceId) : '';
+  const wsFromList = wsId && Array.isArray(state.matrixWorkspaces)
+    ? state.matrixWorkspaces.find(w => String(w._id) === wsId)
+    : null;
+  const wsTrackId = state.env === 'production' || !wsId
+    ? null
+    : ((tabCtx && tabCtx.devWorkspaceTrackId) || (tab.viewParams && tab.viewParams.workspaceTrackId) || (wsFromList && wsFromList.trackId) || (state.activeWorkspaceId === wsId ? state.activeWorkspaceTrackId : null) || null);
+  const classTrackId = state.env === 'production'
+    ? null
+    : ((tabCtx && tabCtx.devDraftTrackId) || (tab.viewParams && tab.viewParams.draftTrackId) || state.devDraftTrackId || null);
   return {
     className,
+    classTrackId,
     env: state.env,
     // Main drafts need no workspace in the address; a workspace draft names its workspace.
-    wsName: state.env === 'production' || !(tab.viewParams && tab.viewParams.workspaceId) ? null : ((tabCtx && tabCtx.devWorkspaceName) || tab.viewParams.workspaceName || null)
+    wsName: state.env === 'production' || !wsId ? null : ((tabCtx && tabCtx.devWorkspaceName) || tab.viewParams.workspaceName || null),
+    wsTrackId
   };
 }
 
@@ -983,15 +1080,75 @@ function ttUrlFor(search) {
 function syncAddress(viewName) {
   if (!window.history || !window.history.pushState || !window.TTAddress) return;
   const view = viewName || state.view || 'grid';
+
+  if (view === 'mxm') {
+    if (window.TTMxm && typeof window.TTMxm.getUrl === 'function') {
+      const mxmUrl = window.TTMxm.getUrl();
+      if (mxmUrl) {
+        const cur = window.location.pathname + window.location.search;
+        if (mxmUrl !== cur) {
+          window.history.replaceState({ mxm: true }, '', mxmUrl);
+        }
+        _addressClass = null;
+        _addressWorkspace = null;
+        return;
+      }
+    }
+    if (window.MusterRoute) {
+      const parsedMxm = window.MusterRoute.parse(window.location.pathname, window.location.search);
+      if (parsedMxm && parsedMxm.portal === 'timetable' && parsedMxm.tab === 'manage-matrix') {
+        const builtMxm = window.MusterRoute.build({ ...parsedMxm, unknown: false });
+        const cur = window.location.pathname + window.location.search;
+        if (builtMxm && builtMxm !== cur) {
+          window.history.replaceState({ mxm: true }, '', builtMxm);
+        }
+        _addressClass = null;
+        _addressWorkspace = null;
+        return;
+      }
+    }
+  }
+
+  // For workspace hub tab with open workspace
+  if (view === 'grid' && state.env === 'development' && canAccessDev()) {
+    const tab = window.workspace && window.workspace.getActiveTab ? window.workspace.getActiveTab() : null;
+    const isMainMatrix = tab && tab.id === 'main-matrix';
+
+    if (isMainMatrix && state.activeWorkspaceId && state.activeWorkspaceTrackId) {
+      // Workspace is open in hub
+      const wsTrackId = state.activeWorkspaceTrackId;
+      if (wsTrackId !== _addressWorkspace && !_addressRestoring) {
+        window.history.pushState({ ttWorkspace: wsTrackId }, '', buildWorkspaceUrl(wsTrackId));
+        _addressWorkspace = wsTrackId;
+        _addressClass = null;
+        return;
+      } else if (wsTrackId === _addressWorkspace) {
+        return;
+      }
+    } else if (isMainMatrix && !state.activeWorkspaceId) {
+      // Workspace hub tab, no workspace open
+      if (_addressWorkspace !== '' && !_addressRestoring) {
+        window.history.replaceState({}, '', buildWorkspaceListUrl());
+        _addressWorkspace = '';
+        _addressClass = null;
+        return;
+      } else if (_addressWorkspace === '') {
+        return;
+      }
+    }
+  }
+
+  // For class matrix tabs (existing logic)
   const cls = (view === 'grid' || view === 'production' || view === 'editor') ? activeClassAddress() : null;
   const url = { search: ttSearch() };
   const search = window.TTAddress.buildSearch(url.search, {
     tab: view,
-    ...(cls ? { env: cls.env, wsName: cls.wsName, className: cls.className, departments: _masterData && _masterData.departments } : {})
+    ...(cls ? { env: cls.env, wsName: cls.wsName, wsTrackId: cls.wsTrackId, className: cls.className, classTrackId: cls.classTrackId, departments: _masterData && _masterData.departments } : {})
   });
-  const classSlug = cls ? window.TTAddress.slugify(cls.className) : null;
+  const classSlug = cls ? (cls.classTrackId || window.TTAddress.slugify(cls.className)) : null;
   if (window.TTAddress.sameSearch(url.search, search)) {
     _addressClass = classSlug;
+    _addressWorkspace = null;
     return;
   }
   // Opening a class, or moving to another one, is a place to come back to; anything else only
@@ -999,6 +1156,17 @@ function syncAddress(viewName) {
   const opening = Boolean(cls) && classSlug !== _addressClass && !_addressRestoring;
   window.history[opening ? 'pushState' : 'replaceState']({ ttClass: classSlug }, '', ttUrlFor(search));
   _addressClass = classSlug;
+  _addressWorkspace = null;
+}
+
+function buildWorkspaceUrl(trackId) {
+  if (!window.MusterRoute) return window.location.pathname;
+  return window.MusterRoute.build({ portal: 'timetable', tab: 'workspace', wsTrackId: trackId }) || '/timetable/workspace/' + trackId;
+}
+
+function buildWorkspaceListUrl() {
+  if (!window.MusterRoute) return '/timetable';
+  return window.MusterRoute.build({ portal: 'timetable', tab: 'workspaces' }) || '/timetable/workspaces';
 }
 
 function addressRefusal(detail) {
@@ -1012,9 +1180,6 @@ function addressRefusal(detail) {
 // Opens the class a (copied) address names. The server decides access: a refusal is shown as a
 // message and the class is not opened.
 async function openClassFromAddress(want) {
-  // The address holds names: find the class the user can see whose name reads the same.
-  const cls = ((typeof _masterData !== 'undefined' && _masterData.classes) || []).find(c => window.TTAddress.slugify(c.name) === want.classSlug);
-  if (!cls) { addressRefusal(); return false; }
   const env = want.env || state.env || 'development';
   if (env === 'development' && !canAccessDev()) {
     addressRefusal('Development drafts are only open to the department coordinator and HoD.');
@@ -1029,7 +1194,9 @@ async function openClassFromAddress(want) {
         apiCall('GET', '/timetable/workspaces?scope=shared').catch(() => null)
       ]);
       const depts = (typeof _masterData !== 'undefined' && _masterData.departments) || [];
+      const wsNeedle = String(want.ws).toUpperCase();
       wsDoc = [...((own && own.workspaces) || []), ...((shared && shared.workspaces) || [])].find(w =>
+        (w.trackId && w.trackId.toUpperCase() === wsNeedle) ||
         window.TTAddress.workspaceSlug(w.name, depts) === want.ws ||
         window.TTAddress.slugify(w.name) === want.ws ||
         w.slug === want.ws
@@ -1037,6 +1204,21 @@ async function openClassFromAddress(want) {
     } catch (_) { wsDoc = null; }
     if (!wsDoc) { addressRefusal('You do not have access to that workspace, or it does not exist.'); return false; }
   }
+  // The address holds names or draft track IDs: find the class the user can see.
+  const allClasses = ((typeof _masterData !== 'undefined' && _masterData.classes) || []);
+  let cls = allClasses.find(c => window.TTAddress.slugify(c.name) === want.classSlug);
+  if (!cls && /^TR-/i.test(String(want.classSlug || '')) && wsDoc) {
+    try {
+      const wsDetail = await apiCall('GET', `/timetable/workspaces/${encodeURIComponent(wsDoc._id)}`).catch(() => null);
+      const drafts = (wsDetail && (wsDetail.drafts || wsDetail.workspace?.drafts)) || [];
+      const needle = String(want.classSlug).toUpperCase();
+      const matchedDraft = drafts.find(d => d && d.trackId && d.trackId.toUpperCase() === needle);
+      if (matchedDraft && matchedDraft.classId) {
+        cls = allClasses.find(c => String(c._id) === String(matchedDraft.classId));
+      }
+    } catch (_) {}
+  }
+  if (!cls) { addressRefusal(); return false; }
   try {
     if (env === 'development') {
       await apiCall('GET', `/timetable/section/${cls._id}?env=development${wsDoc ? '&workspaceId=' + encodeURIComponent(wsDoc._id) : ''}`, undefined, { timeout: 12000, retries: 1 });
@@ -1055,10 +1237,41 @@ async function openClassFromAddress(want) {
 
 // Back and Forward: apply whatever address the browser went to.
 async function applyAddress() {
-  if (!window.TTAddress) return;
-  const want = window.TTAddress.parseSearch(ttSearch());
+  if (!window.MusterRoute) return;
+  const parsed = window.MusterRoute.parse(window.location.pathname, window.location.search);
+  if (!parsed || parsed.portal !== 'timetable') return;
+
   _addressRestoring = true;
   try {
+    // Handle workspace URLs (/timetable/workspace/TR-WKSP-0021)
+    if (parsed.tab === 'workspace' && parsed.wsTrackId) {
+      await openWorkspaceFromAddress(parsed.wsTrackId);
+      return;
+    }
+
+    // Handle Manage × Matrix deep URLs (/timetable/manage-matrix/...)
+    if (parsed.tab === 'manage-matrix' || parsed.legacyTab === 'mxm') {
+      state._initialMxmRoute = parsed;
+      if (state.view !== 'mxm') {
+        switchTab('mxm');
+      } else if (window.TTMxm && typeof window.TTMxm.navigateFromUrl === 'function') {
+        await window.TTMxm.navigateFromUrl(parsed);
+      }
+      return;
+    }
+
+    // Handle workspace list URL (/timetable/workspaces or /timetable/workspace without trackId)
+    if (parsed.tab === 'workspaces' || parsed.legacyTab === 'hub' || (parsed.tab === 'workspace' && !parsed.wsTrackId)) {
+      if (canAccessDev() && state.env !== 'development') {
+        await switchEnv('development');
+      }
+      switchTab('grid', { sync: false, activateMainMatrix: true });
+      return;
+    }
+
+    // Handle class URLs (existing logic)
+    if (!window.TTAddress) return;
+    const want = window.TTAddress.parseSearch(ttSearch());
     if (want.classSlug) {
       await openClassFromAddress(want);
     } else if (window.workspace && window.workspace.tabs && window.workspace.tabs.has('main-matrix')) {
@@ -1073,10 +1286,66 @@ async function applyAddress() {
     _addressRestoring = false;
   }
 }
+
+async function openWorkspaceFromAddress(trackId) {
+  if (!canAccessDev()) {
+    notify('Development workspaces are only accessible to department coordinators and HoDs.', 'warn');
+    window.history.replaceState({}, '', buildWorkspaceListUrl());
+    return false;
+  }
+
+  try {
+    // Load workspaces if not already loaded
+    if (!state.matrixWorkspaces) {
+      await loadMatrixWorkspaces().catch(() => null);
+    }
+
+    // Find workspace by track ID
+    const allWorkspaces = state.matrixWorkspaces || [];
+    const ws = allWorkspaces.find(w => w.trackId === trackId);
+
+    if (!ws) {
+      notify('Workspace not found or you do not have access to it.', 'warn');
+      window.history.replaceState({}, '', buildWorkspaceListUrl());
+      return false;
+    }
+
+    // Switch to development and open workspace
+    if (state.env !== 'development') {
+      await switchEnv('development');
+    }
+
+    // Open the workspace in the hub (skipUrlSync to prevent double URL update)
+    window.TTHubOpen = { workspaceId: String(ws._id), skipUrlSync: true };
+    switchTab('grid', { sync: false, activateMainMatrix: true });
+
+    // Track the workspace in state and address
+    state.activeWorkspaceId = String(ws._id);
+    state.activeWorkspaceTrackId = trackId;
+    _addressWorkspace = trackId;
+
+    return true;
+  } catch (err) {
+    notify('Failed to open workspace: ' + (err.message || 'Unknown error'), 'error');
+    window.history.replaceState({}, '', buildWorkspaceListUrl());
+    return false;
+  }
+}
 window.addEventListener('popstate', () => { applyAddress(); });
 
 function switchTab(viewName) {
   let opts = arguments.length > 1 ? arguments[1] : null;
+  if (isEditShareOnlyMode()) {
+    const matrixAllowed = ['grid', 'production', 'editor', 'notifications', 'hub'];
+    if (!matrixAllowed.includes(viewName)) {
+      notify('Access denied: Shared Edit access only permits the Timetable Matrix.', 'warn');
+      viewName = 'grid';
+    }
+    if (viewName === 'hub') {
+      viewName = 'grid';
+      opts = { ...(opts || {}), activateMainMatrix: false, openHub: false };
+    }
+  }
   if (viewName === 'hub') {
     if (canAccessDev() && state.env !== 'development') {
       updateWorkspaceMode('development');
@@ -1086,6 +1355,9 @@ function switchTab(viewName) {
   }
   if (state.view === 'autogen' && viewName !== 'autogen' && window.TTAutogen && typeof window.TTAutogen.unmount === 'function') {
     window.TTAutogen.unmount();
+  }
+  if (state.view === 'rulebook' && viewName !== 'rulebook' && window.TTRulebookView && typeof window.TTRulebookView.unmount === 'function') {
+    window.TTRulebookView.unmount();
   }
   if (state.view === 'notifications' && viewName !== 'notifications' && window.MusterNotifications && typeof window.MusterNotifications.unmount === 'function') {
     window.MusterNotifications.unmount();
@@ -1102,6 +1374,11 @@ function switchTab(viewName) {
     state.workloadTab = 'schedule';
   }
   const isClassMatrix = (viewName === 'grid' || viewName === 'production' || viewName === 'editor');
+  const pageContentEl = document.getElementById('page-content');
+  if (pageContentEl) pageContentEl.classList.toggle('page--mxm', viewName === 'mxm');
+  if (viewName !== 'mxm' && window.TTMxm && typeof window.TTMxm.unmount === 'function') {
+    window.TTMxm.unmount();
+  }
   state.view = isClassMatrix ? 'grid' : viewName;
   syncAddress(viewName);
 
@@ -1115,14 +1392,14 @@ function switchTab(viewName) {
   });
 
   const viewTitles = {
-    dashboard: 'Operations Dashboard & Command Center',
+    dashboard: 'Operations Dashboard',
     grid: 'Timetable Matrix',
+    mxm: 'Manage × Matrix',
     production: 'Production Timetable',
     editor: 'Draft Editor',
     workload: 'Faculty Workload & Schedule',
     faculty: 'Faculty Workload & Schedule',
     rooms: 'Room Allocations',
-    overview: 'Department Overview',
     exports: 'Export Center',
     approvals: 'Conflict & Approvals',
     presets: 'Layout Presets',
@@ -1131,6 +1408,7 @@ function switchTab(viewName) {
     subjects: 'Department Subjects Curriculum',
     'hall-roster': 'Combined Hall Roster',
     autogen: 'Auto-Generation Engine',
+    rulebook: 'Rule Book & Settings',
     notifications: 'Notifications'
   };
   const crumb = document.getElementById('crumb-current');
@@ -1169,24 +1447,28 @@ function switchTab(viewName) {
       updateWorkspaceMode(targetMode);
 
       if (window.workspace) {
-        ensureMainMatrixTab();
+        if (!isEditShareOnlyMode()) {
+          ensureMainMatrixTab();
 
-        if (opts && (opts.activateMainMatrix || opts.openHub)) {
-          const wasActive = window.workspace.activeTabId === 'main-matrix';
-          window.workspace.activateTab('main-matrix');
-          const mainTab = window.workspace.getTab('main-matrix');
-          if (wasActive || window.TTHubOpen || (mainTab && (!mainTab.paneEl || !mainTab.paneEl.children.length || mainTab.renderedEnv !== state.env))) {
-            window.workspace.refreshTab('main-matrix');
+          if (opts && (opts.activateMainMatrix || opts.openHub)) {
+            const wasActive = window.workspace.activeTabId === 'main-matrix';
+            window.workspace.activateTab('main-matrix');
+            const mainTab = window.workspace.getTab('main-matrix');
+            if (wasActive || window.TTHubOpen || (mainTab && (!mainTab.paneEl || !mainTab.paneEl.children.length || mainTab.renderedEnv !== state.env))) {
+              window.workspace.refreshTab('main-matrix');
+            }
+            return;
           }
-          return;
         }
 
         const activeTab = window.workspace.getActiveTab();
         if (activeTab) {
           if (activeTab.id === 'main-matrix' || activeTab.viewType === 'matrix-launcher') {
-            window.workspace.activateTab('main-matrix');
-            if (!activeTab.paneEl || !activeTab.paneEl.children.length) {
-              window.workspace.refreshTab('main-matrix');
+            if (!isEditShareOnlyMode()) {
+              window.workspace.activateTab('main-matrix');
+              if (!activeTab.paneEl || !activeTab.paneEl.children.length) {
+                window.workspace.refreshTab('main-matrix');
+              }
             }
             return;
           }
@@ -1261,6 +1543,10 @@ function switchTab(viewName) {
       state.loadingDashboard = false;
     }
 
+    if (viewName === 'approvals' && !state.commitApprovals.length) {
+      state.loadingCommitApprovals = true;
+    }
+
     // ── Render view cleanly after sidebar frame commits ──
     if (fullPage) {
       fullPage.innerHTML = viewHtml();
@@ -1283,7 +1569,7 @@ function switchTab(viewName) {
       return;
     }
 
-    if (viewName === 'presets' || viewName === 'autogen') {
+    if (viewName === 'presets' || viewName === 'autogen' || viewName === 'mxm' || viewName === 'rulebook') {
       state.loading = false;
       setLiveSyncStatus('saved', viewName === 'autogen' ? 'Auto-Gen Ready' : 'Saved');
       return;
@@ -1299,7 +1585,7 @@ function switchTab(viewName) {
     }
 
     // ── Check memory cache for analytical views ──
-    const isSlotSourceView = (viewName === 'faculty' || viewName === 'overview' || viewName === 'workload' || viewName === 'rooms' || viewName === 'hall-roster');
+    const isSlotSourceView = (viewName === 'faculty' || viewName === 'workload' || viewName === 'rooms' || viewName === 'hall-roster');
     const cachedSlot = (typeof _slotSourceCache !== 'undefined' && _slotSourceCache) ? _slotSourceCache[state.env] : null;
     const hasCachedSlotSource = cachedSlot && !cachedSlot.wsKey && (Date.now() - cachedSlot.timestamp < 300000) && cachedSlot.data && cachedSlot.data.length;
 
@@ -1327,7 +1613,10 @@ function switchTab(viewName) {
         } else if (viewName === 'subjects') {
           await loadSubjectsData();
         } else if (isSlotSourceView || viewName === 'exports') {
-          await loadSlotSource();
+          await Promise.all([
+            loadSlotSource(viewName === 'exports'),
+            viewName === 'exports' && typeof loadTimetableExportHistory === 'function' ? loadTimetableExportHistory(true) : Promise.resolve()
+          ]);
         } else {
           await loadState();
         }
@@ -1484,28 +1773,126 @@ function startBootLoaderEta(label) {
 }
 
 function setLoaderMsg(idx, text, subText) {
-  const loaderMsgEl = document.getElementById('loader-msg');
-  const etaEl = document.getElementById('loader-eta');
-  const applyDots = () => {
-    for (let s = 0; s < 5; s++) {
-      const dot = document.getElementById('lstep-' + s);
-      if (!dot) continue;
-      dot.className = 'loader-step' + (s < idx ? ' done' : s === idx ? ' active' : '');
-    }
+  // The Weft loader (js/shared/ttLoader.shared.js) owns the step dots, message crossfade and progress thread.
+  if (window.WMLoader) window.WMLoader.step(idx, text, subText);
+}
+
+// ── Pill slider (Development vs Production) ──
+// Same spring, colour mix and drag snap as the pill-slider design. pos 0 = Development, 1 = Production.
+function bindEnvPillToggle() {
+  const btn = document.getElementById('envToggle');
+  if (!btn || btn.dataset.pillBound === '1') return;
+  btn.dataset.pillBound = '1';
+
+  const thumb = btn.querySelector('.pill-thumb');
+  const devLabel = btn.querySelector('.pill-label.pill-dev');
+  const prodLabel = btn.querySelector('.pill-label.pill-prod');
+  const devIcon = devLabel ? devLabel.querySelector('.pill-icon') : null;
+  const prodIcon = prodLabel ? prodLabel.querySelector('.pill-icon') : null;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const mix = (a, b, t) => {
+    const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const x = p(a), y = p(b);
+    return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
   };
-  if (loaderMsgEl) {
-    loaderMsgEl.classList.add('msg-fade');
-    setTimeout(() => {
-      loaderMsgEl.textContent = text;
-      loaderMsgEl.classList.remove('msg-fade');
-      applyDots();
-    }, 130);
-  } else {
-    applyDots();
-  }
-  if (etaEl && subText !== undefined) {
-    etaEl.innerHTML = subText;
-  }
+
+  let pos = state.env === 'production' ? 1 : 0;
+  let raf = null;
+  let vel = 0;
+  let drag = null;
+
+  const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = null; } };
+
+  const paint = () => {
+    const t = Math.min(1, Math.max(0, pos));
+    const travel = btn.clientWidth / 2;
+    const x = Math.min(1.03, Math.max(-0.03, pos)) * travel;
+    const cA = mix('#f4f2ff', '#ff8a66', t);
+    const cB = mix('#d9d5fb', '#ff6b4a', t);
+    if (thumb) {
+      thumb.style.transform = 'translateX(' + x + 'px)';
+      thumb.style.background = 'linear-gradient(135deg,' + cA + ',' + cB + ')';
+      thumb.style.boxShadow = '0 6px 26px ' + cA + '88';
+    }
+    if (devLabel) devLabel.style.color = mix('#1d1b3a', '#a6a3cf', t);
+    if (prodLabel) prodLabel.style.color = mix('#a6a3cf', '#1d1b3a', t);
+    if (devIcon) devIcon.style.transform = 'rotate(' + (-90 * t) + 'deg) scale(' + (1.15 - 0.3 * t) + ')';
+    if (prodIcon) prodIcon.style.transform = 'rotate(' + (45 * (1 - t)) + 'deg) scale(' + (0.85 + 0.3 * t) + ')';
+    btn.setAttribute('aria-checked', t >= 0.5 ? 'true' : 'false');
+  };
+
+  const go = (target) => {
+    stop();
+    if (reduced) { pos = target; paint(); return; }
+    vel = 0;
+    const step = () => {
+      vel = (vel + (target - pos) * 0.14) * 0.7;
+      pos += vel;
+      if (Math.abs(target - pos) < 0.002 && Math.abs(vel) < 0.002) { raf = null; pos = target; paint(); return; }
+      paint();
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  };
+
+  window.ttEnvPillSet = (mode) => { drag = null; btn.classList.remove('is-dragging'); go(mode === 'production' ? 1 : 0); };
+
+  const blocked = () => {
+    const wrapper = document.getElementById('envToggleWrapper');
+    if (wrapper && wrapper.classList.contains('disabled')) {
+      if (wrapper.title) notify(wrapper.title, 'info');
+      return true;
+    }
+    return false;
+  };
+
+  const commit = (target) => {
+    const mode = target >= 0.5 ? 'production' : 'development';
+    if (mode === state.env) { go(state.env === 'production' ? 1 : 0); return; }
+    const before = state.env;
+    Promise.resolve(switchEnv(mode)).then(() => {
+      if (state.env === before) go(before === 'production' ? 1 : 0);
+    });
+  };
+
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || blocked()) return;
+    try { btn.setPointerCapture(e.pointerId); } catch (_) { /* already released */ }
+    stop();
+    const scale = btn.getBoundingClientRect().width / (btn.clientWidth || 1) || 1;
+    drag = { x: e.clientX, p: pos, scale: scale, moved: false };
+    btn.classList.add('is-dragging');
+  });
+  btn.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.x) / drag.scale;
+    if (Math.abs(dx) > 4) drag.moved = true;
+    pos = Math.min(1, Math.max(0, drag.p + dx / (btn.clientWidth / 2)));
+    paint();
+  });
+  const release = () => {
+    if (!drag) return;
+    const moved = drag.moved;
+    const at = pos;
+    drag = null;
+    btn.classList.remove('is-dragging');
+    // A drag snaps to whichever half it lands in; a click toggles environments.
+    if (moved) { commit(at > 0.5 ? 1 : 0); return; }
+    commit(state.env === 'production' ? 0 : 1);
+  };
+  btn.addEventListener('pointerup', release);
+  btn.addEventListener('pointercancel', release);
+  btn.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    if (blocked()) return;
+    if (e.key === 'ArrowLeft') { commit(0); return; }
+    if (e.key === 'ArrowRight') { commit(1); return; }
+    commit(state.env === 'production' ? 0 : 1);
+  });
+
+  paint();
 }
 
 // ── Auth & Initialization ──
@@ -1554,12 +1941,14 @@ async function initApp() {
     }
   }
 
-  // Only block boot on /shares/shared-with-me if user lacks standing access (SHR-2 collaborators)
+  // Load shared workspaces/classes synchronously when user lacks standing full access (including shared-edit users)
   state.activeShares = [];
   const hasStandingAccess = Boolean(canAccess);
-  if (!hasStandingAccess && user && user.role !== 'student') {
+  const fullTtAccess = hasFullTimetableAccessUi(user);
+  if ((!hasStandingAccess || !fullTtAccess) && user && user.role !== 'student') {
     try {
-      const sRes = await apiCall('GET', '/timetable/shares/shared-with-me', undefined, { timeout: 10000, retries: 0 });
+      const sRes = await apiCall('GET', '/timetable/workspaces/shared-with-me', undefined, { timeout: 10000, retries: 0 })
+        .catch(() => apiCall('GET', '/timetable/shares/shared-with-me', undefined, { timeout: 10000, retries: 0 }));
       if (sRes && Array.isArray(sRes.shares)) {
         state.activeShares = sRes.shares;
       }
@@ -1573,14 +1962,30 @@ async function initApp() {
     return;
   }
 
-  // Scope sidebar for temporary sharees & non-coordinators (Rules SHR-2, ROLE-3)
-  if (!hasStandingAccess && hasShareAccess) {
-    const allowedViews = new Set(['grid', 'dashboard']);
+  // Non-coordinator users with ONLY View/Comment shares should use /timetable/share rather than main editor
+  const editShareOnly = isEditShareOnlyMode(user);
+  if (!fullTtAccess && !editShareOnly && hasShareAccess) {
+    stopBootLoaderEta();
+    window.location.replace('/timetable/share');
+    return;
+  }
+
+  // Scope sidebar for temporary Edit sharees & non-coordinators (only Timetable Matrix + Profile visible)
+  if (editShareOnly || (!hasStandingAccess && hasShareAccess)) {
+    const allowedViews = editShareOnly ? new Set(['grid']) : new Set(['grid', 'dashboard']);
     document.querySelectorAll('.sb-item[data-view]').forEach(btn => {
       if (!allowedViews.has(btn.dataset.view)) {
         btn.style.display = 'none';
       }
     });
+    if (editShareOnly) {
+      document.querySelectorAll('.msb-sec').forEach(sec => {
+        const hasVisible = Array.from(sec.querySelectorAll('.sb-item[data-view]')).some(b => b.style.display !== 'none');
+        if (!hasVisible) sec.style.display = 'none';
+      });
+      const envWrap = document.getElementById('envToggleWrapper');
+      if (envWrap) envWrap.style.display = 'none';
+    }
   } else {
     const agBtn = document.getElementById('sb-nav-autogen');
     if (agBtn && !canRunAutoGenUi(user)) agBtn.style.display = 'none';
@@ -1589,23 +1994,40 @@ async function initApp() {
   // Read ?tab= and ?env= parameter if present (default to dashboard)
   // What the address asked for, read before start-up can rewrite it (task 1.7)
   const requestedAddress = window.TTAddress ? window.TTAddress.parseSearch(ttSearch()) : null;
+  const initialParsedRoute = window.MusterRoute ? window.MusterRoute.parse(window.location.pathname, window.location.search) : null;
   const rawTab = (urlParams.get('tab') || urlParams.get('view') || '').toLowerCase().trim();
-  const requestedHub = rawTab === 'hub';
-  let initialTab = requestedHub ? 'grid' : (rawTab || 'dashboard');
-  if (initialTab === 'approvals' && !canAccessApprovals(user)) {
+  const initialWorkspaceTrackId = (initialParsedRoute && initialParsedRoute.tab === 'workspace' && initialParsedRoute.wsTrackId)
+    ? initialParsedRoute.wsTrackId
+    : null;
+  const requestedHub = !editShareOnly && (rawTab === 'hub' || (rawTab === 'workspace' && !initialWorkspaceTrackId));
+  let initialTab = editShareOnly ? 'grid' : ((requestedHub || initialWorkspaceTrackId) ? 'grid' : (rawTab || 'dashboard'));
+  if (!editShareOnly && initialTab === 'approvals' && !canAccessApprovals(user)) {
     initialTab = 'dashboard';
   }
   state._bootOpenHub = requestedHub;
+  state._bootOpenWorkspaceTrackId = !editShareOnly ? initialWorkspaceTrackId : null;
+  state._initialMxmRoute = (initialTab === 'mxm' && initialParsedRoute && initialParsedRoute.tab === 'manage-matrix')
+    ? initialParsedRoute
+    : null;
 
   // Preserve ?tab= in URL, clean up obsolete params like page/view, ensure ?tab=dashboard is set
   if (window.history && window.history.replaceState) {
-    const params = new URLSearchParams(ttSearch());
-    ['page', 'view'].forEach(p => params.delete(p));
-    params.set('tab', initialTab);
-    if (initialTab !== 'autogen') {
-      params.delete('runId');
+    if (initialWorkspaceTrackId) {
+      window.history.replaceState({}, '', buildWorkspaceUrl(initialWorkspaceTrackId));
+    } else if (requestedHub) {
+      window.history.replaceState({}, '', buildWorkspaceListUrl());
+    } else if (initialTab === 'mxm' && state._initialMxmRoute) {
+      const builtMxm = window.MusterRoute.build({ ...state._initialMxmRoute, unknown: false });
+      if (builtMxm) window.history.replaceState({}, '', builtMxm);
+    } else {
+      const params = new URLSearchParams(ttSearch());
+      ['page', 'view'].forEach(p => params.delete(p));
+      params.set('tab', initialTab);
+      if (initialTab !== 'autogen') {
+        params.delete('runId');
+      }
+      window.history.replaceState({}, '', ttUrlFor(params.toString()));
     }
-    window.history.replaceState({}, '', ttUrlFor(params.toString()));
   }
 
   // Default view is dashboard unless a specific tab was requested
@@ -1613,7 +2035,9 @@ async function initApp() {
 
   // Read ?env= parameter if present
   const envParam = (urlParams.get('env') || '').toLowerCase();
-  if (envParam === 'development' || envParam === 'production') {
+  if (editShareOnly) {
+    state.env = 'development';
+  } else if (envParam === 'development' || envParam === 'production') {
     if (envParam === 'development' && canAccessDev()) {
       state.env = 'development';
     } else {
@@ -1653,14 +2077,12 @@ async function initApp() {
     if (loaderDismissed) return;
     loaderDismissed = true;
     stopBootLoaderEta();
-    const loader = document.getElementById('page-loader');
-    if (loader) {
-      loader.classList.add('loader-fade');
-      setTimeout(() => { loader.style.display = 'none'; }, 350);
-    }
+    // The shell goes on screen first: the Weft icon flies to its sidebar slot as the loader closes onto it.
     const shell = document.getElementById('app-shell');
     if (shell) shell.style.display = 'flex';
-    if (typeof flushToastQueue === 'function') flushToastQueue();
+    const pageClear = () => { if (typeof flushToastQueue === 'function') flushToastQueue(); };
+    if (window.WMLoader) window.WMLoader.finish(pageClear);
+    else { const wm = document.getElementById('wm-loader'); if (wm) wm.remove(); pageClear(); }   // loader script missing: never leave the page covered
   };
   // Hard ceiling so no slow/stalled request can trap the page loader for minutes
   const bootSafetyTimer = setTimeout(() => {
@@ -1709,7 +2131,7 @@ async function initApp() {
     // Initialize Tab Workspace (defer slow tab restoration when opening dashboard or deep class link)
     const isMatrixInitial = ['grid', 'production', 'editor'].includes(initialTab);
     const hasClassAddress = Boolean(requestedAddress && requestedAddress.classSlug);
-    state._restoringInitialTab = !isMatrixInitial || hasClassAddress || Boolean(state._bootOpenHub);
+    state._restoringInitialTab = !isMatrixInitial || hasClassAddress || Boolean(state._bootOpenHub) || Boolean(state._bootOpenWorkspaceTrackId);
     await initTabWorkspace({ isMatrixInitial, deferRestore: state._restoringInitialTab });
     state._restoringInitialTab = false;
 
@@ -1718,11 +2140,16 @@ async function initApp() {
     if (hasClassAddress) {
       _addressRestoring = true;
       try { await openClassFromAddress(requestedAddress); } finally { _addressRestoring = false; }
+    } else if (state._bootOpenWorkspaceTrackId) {
+      const wsTid = state._bootOpenWorkspaceTrackId;
+      state._bootOpenWorkspaceTrackId = null;
+      _addressRestoring = true;
+      try { await openWorkspaceFromAddress(wsTid); } finally { _addressRestoring = false; }
     } else if (state._bootOpenHub) {
       state._bootOpenHub = false;
       switchTab('grid', { sync: true, activateMainMatrix: true });
     } else if (!isMatrixInitial) {
-      const validFullTabs = ['dashboard', 'workload', 'faculty', 'rooms', 'overview', 'exports', 'approvals', 'presets', 'history', 'attendance', 'subjects', 'hall-roster', 'autogen', 'notifications'];
+      const validFullTabs = ['dashboard', 'mxm', 'workload', 'faculty', 'rooms', 'exports', 'approvals', 'presets', 'history', 'attendance', 'subjects', 'hall-roster', 'autogen', 'rulebook', 'notifications'];
       if (initialTab === 'dashboard' || initialTab === 'dash' || initialTab === 'cockpit') {
         switchTab('dashboard', { sync: true });
       } else if (validFullTabs.includes(initialTab)) {
@@ -1785,46 +2212,136 @@ async function checkActiveForceEditConsole() {
       }
     });
     if (!res.ok) {
-      if (res.status >= 500 && typeof dbToast === 'function') {
+      if (res.status >= 500 && state.view !== 'dashboard' && typeof dbToast === 'function') {
         dbToast('The edit window wasn’t checked. Check your connection and try again.', 'error');
       }
       return;
     }
     const body = await res.json();
-    const win = body?.data?.window || body?.window;
-    if (!win || win.status !== 'active' || !win.hasOpenErrors) {
+    const payload = body?.data || body || {};
+    const win = payload.window || body?.window;
+    const canStop = Boolean(payload.canStop);
+    if (!win || win.status !== 'active' || (!win.hasOpenErrors && !canStop)) {
       mount.innerHTML = '';
       return;
     }
 
     const windowId = win.trackId || win._id;
-    const errorsMsg = win.openErrors || 'Gate checks found conflicts during scheduled go-live.';
-    const deadlineStr = win.forceEditAllowedUntil ? new Date(win.forceEditAllowedUntil).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }) : '23:59';
+    const endTimeStr = win.endTime
+      ? new Date(win.endTime).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true })
+      : '';
 
-    mount.innerHTML = `
-      <div id="tt-force-edit-banner" style="background:#fef2f2;border:1px solid #f87171;border-radius:10px;padding:12px 18px;margin:10px 16px;box-shadow:0 3px 10px rgba(239,68,68,0.12);">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-          <div style="display:flex;align-items:center;gap:10px;">
-            <span style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:6px;background:#fee2e2;color:#dc2626;font-size:16px;">
-              <re-icon icon="alert-triangle"></re-icon>
-            </span>
-            <div>
-              <div style="font-weight:700;font-size:13.5px;color:#991b1b;">
-                Go-Live Gate Checks Failed — Production Force Edit Active (Rule PUB-21)
-              </div>
-              <div style="font-size:12px;color:#b91c1c;margin-top:2px;">
-                ${escapeHtml(errorsMsg)} &middot; <b>Direct edits allowed until ${deadlineStr} IST</b>
+    if (win.hasOpenErrors) {
+      const errorsMsg = win.openErrors || 'Gate checks found conflicts during scheduled go-live.';
+      const deadlineStr = win.forceEditAllowedUntil ? new Date(win.forceEditAllowedUntil).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }) : '23:59';
+
+      mount.innerHTML = `
+        <div id="tt-force-edit-banner" style="background:#fef2f2;border:1px solid #f87171;border-radius:10px;padding:12px 18px;margin:10px 16px;box-shadow:0 3px 10px rgba(239,68,68,0.12);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:6px;background:#fee2e2;color:#dc2626;font-size:16px;">
+                <re-icon icon="alert-triangle"></re-icon>
+              </span>
+              <div>
+                <div style="font-weight:700;font-size:13.5px;color:#991b1b;">
+                  Go-Live Gate Checks Failed — Production Force Edit Active (Rule PUB-21)
+                </div>
+                <div style="font-size:12px;color:#b91c1c;margin-top:2px;">
+                  ${escapeHtml(errorsMsg)} &middot; <b>Direct edits allowed until ${deadlineStr} IST</b>
+                </div>
               </div>
             </div>
-          </div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <button type="button" class="btn-pri" id="btn-force-edit-resolve" style="background:#dc2626;border-color:#b91c1c;font-weight:700;font-size:12px;padding:6px 14px;border-radius:6px;">
-              <re-icon icon="check"></re-icon> Mark "No errors" & Go Live
-            </button>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              ${canStop ? `<button type="button" class="btn-out" id="btn-tt-stop-maint" style="border-color:#fca5a5;color:#991b1b;font-weight:700;font-size:12px;padding:6px 14px;border-radius:6px;">Stop Maintenance</button>` : ''}
+              <button type="button" class="btn-pri" id="btn-force-edit-resolve" style="background:#dc2626;border-color:#b91c1c;font-weight:700;font-size:12px;padding:6px 14px;border-radius:6px;">
+                <re-icon icon="check"></re-icon> Mark "No errors" & Go Live
+              </button>
+            </div>
           </div>
         </div>
-      </div>
-    `;
+      `;
+    } else {
+      mount.innerHTML = `
+        <div id="tt-force-edit-banner" style="background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:12px 18px;margin:10px 16px;box-shadow:0 3px 10px rgba(217,119,6,0.10);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:6px;background:#fef3c7;color:#b45309;font-size:16px;">
+                <re-icon icon="clock"></re-icon>
+              </span>
+              <div>
+                <div style="font-weight:700;font-size:13.5px;color:#78350f;">
+                  Timetable Maintenance Active (${escapeHtml(windowId)})
+                </div>
+                <div style="font-size:12px;color:#92400e;margin-top:2px;">
+                  Booked by ${escapeHtml(win.coordinatorName || 'Coordinator')}${endTimeStr ? ` &middot; Ends at <b>${escapeHtml(endTimeStr)} IST</b>` : ''}. Other users cannot access Muster until this window ends or is stopped.
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button type="button" class="btn-pri" id="btn-tt-stop-maint" style="background:#dc2626;border-color:#b91c1c;font-weight:700;font-size:12px;padding:6px 14px;border-radius:6px;">
+                Stop Maintenance Now
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    document.getElementById('btn-tt-stop-maint')?.addEventListener('click', async () => {
+      const stopBtn = document.getElementById('btn-tt-stop-maint');
+      if (!stopBtn) return;
+      if (stopBtn.getAttribute('data-armed') !== '1') {
+        stopBtn.setAttribute('data-armed', '1');
+        const origLabel = stopBtn.textContent;
+        stopBtn.textContent = 'Click again to confirm stop';
+        setTimeout(() => {
+          if (stopBtn && stopBtn.isConnected && stopBtn.getAttribute('data-armed') === '1') {
+            stopBtn.removeAttribute('data-armed');
+            stopBtn.textContent = origLabel;
+          }
+        }, 4000);
+        return;
+      }
+      const stopTask = async () => {
+        const token = typeof getToken === 'function' ? getToken() : '';
+        const sRes = await fetch(`/api/timetable/maintenance-windows/${encodeURIComponent(windowId)}/end-early`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': 'Bearer ' + token } : {})
+          },
+          body: JSON.stringify({ reason: 'Stopped early from Timetable console' })
+        });
+        const sData = await sRes.json();
+        if (!sRes.ok) {
+          throw new Error(sData.error || 'Failed to stop maintenance window');
+        }
+        return sData;
+      };
+      const finishStop = () => {
+        mount.innerHTML = '';
+        if (typeof dbToast === 'function') dbToast('Timetable maintenance stopped. System is back online.', 'success');
+        if (typeof loadCommitApprovals === 'function') loadCommitApprovals().catch(() => {});
+        if (typeof render === 'function') render();
+      };
+      try {
+        if (typeof withBtn === 'function') {
+          await withBtn(stopBtn, {
+            busy: 'Stopping…',
+            done: 'Stopped',
+            doneMs: 700,
+            onDone: finishStop
+          }, stopTask);
+        } else {
+          await stopTask();
+          finishStop();
+        }
+      } catch (err) {
+        stopBtn.removeAttribute('data-armed');
+        stopBtn.textContent = 'Stop Maintenance';
+        if (typeof dbToast === 'function') dbToast(err.message || 'Could not stop maintenance window.', 'error');
+      }
+    });
 
     document.getElementById('btn-force-edit-resolve')?.addEventListener('click', async () => {
       const btn = document.getElementById('btn-force-edit-resolve');
@@ -1945,7 +2462,8 @@ function loadAuxMasterData({ needTiming = false, needLayout = false } = {}) {
   const bgOpts = { timeout: 10000, retries: 0, background: true };
   const auxFetches = [
     apiCall('GET', '/workload-policy', undefined, bgOpts).catch(() => []),
-    apiCall('GET', '/semester-sets', undefined, bgOpts).catch(() => [])
+    apiCall('GET', '/semester-sets', undefined, bgOpts).catch(() => []),
+    apiCall('GET', '/timetable/rulebook', undefined, bgOpts).catch(() => null)
   ];
   if (needTiming) {
     auxFetches.push(apiCall('GET', '/timetable/timing-sets', undefined, bgOpts).catch(() => []));
@@ -1954,7 +2472,10 @@ function loadAuxMasterData({ needTiming = false, needLayout = false } = {}) {
     auxFetches.push(apiCall('GET', '/timetable/layout-presets', undefined, bgOpts).catch(() => []));
   }
 
-  _auxMasterPromise = Promise.all(auxFetches).then(([policiesRes, semSetsRes, optTimingRes, optLayoutRes]) => {
+  _auxMasterPromise = Promise.all(auxFetches).then(([policiesRes, semSetsRes, rulebookRes, optTimingRes, optLayoutRes]) => {
+    if (rulebookRes && (rulebookRes.rules || (rulebookRes.data && rulebookRes.data.rules))) {
+      _masterData.timetableRulebookRules = (rulebookRes.data && rulebookRes.data.rules) || rulebookRes.rules;
+    }
     if (optTimingRes && Array.isArray(optTimingRes) && optTimingRes.length) {
       TIMING_SETS = optTimingRes;
       applyTimingSet(TIMING_SETS);
@@ -2108,6 +2629,9 @@ function resolveTimingSetForClass(classNameOrId, sets = TIMING_SETS) {
 
 function applyTimingSet(sets, targetClassOrCode = null) {
   if (!Array.isArray(sets) || !sets.length) return;
+  if (window.TTTime && typeof window.TTTime.applyTimingSets === 'function') {
+    window.TTTime.applyTimingSets(sets);
+  }
   let activeSet = null;
   if (targetClassOrCode) {
     if (typeof targetClassOrCode === 'object' && targetClassOrCode.periods) {
@@ -2329,7 +2853,16 @@ async function sendDevGridChange({ classId, grid, tabCtx, force = false, queueOf
   if (!window.TTOps) throw new Error('The timetable actions module did not load. Reload the page.');
   const ctx = tabCtx || state;
   const slotRevs = ctx.devSlotRevs || (ctx.devSlotRevs = {});
-  const ops = window.TTOps.diffToOps(ctx.devBaseGrid || [], grid, { classId, slotRevs, force });
+  const pendingAction = ctx._pendingHistoryAction || state._pendingHistoryAction || null;
+  ctx._pendingHistoryAction = null;
+  state._pendingHistoryAction = null;
+  const ops = window.TTOps.diffToOps(ctx.devBaseGrid || [], grid, {
+    classId,
+    slotRevs,
+    force,
+    actionLabel: pendingAction?.label || '',
+    meta: pendingAction?.meta || null
+  });
 
   if (queueOffline) {
     if (ops.length && window.TimetableOffline) {
@@ -2460,9 +2993,15 @@ function getAllClassesEntries() {
 
     // In development mode, overlay active draft tabs (dirty or cleanly saved) so workload & hall views never use stale cache
     if (currentEnv === 'development' && state.tabData) {
+      const activeWsId = activeTabWorkspaceId();
       const devClassMap = new Map();
       Object.values(state.tabData).forEach(td => {
-        if (td && (td.dirty || td.devLoaded) && Array.isArray(td.entries) && td.classId) {
+        if (!td || !(td.dirty || td.devLoaded) || !Array.isArray(td.entries) || !td.classId) return;
+        const tabWs = td.devWorkspaceId ? String(td.devWorkspaceId) : '';
+        const matchesWsScope = activeWsId
+          ? (tabWs === String(activeWsId))
+          : (!tabWs || Boolean(td.devIsDefault));
+        if (matchesWsScope) {
           devClassMap.set(String(td.classId), td);
         }
       });
@@ -2555,7 +3094,7 @@ async function loadState(targetClassId, targetTabId, forceReload = false) {
         } else {
           [devSection, prodSection] = await Promise.all([
             apiCall('GET', `/timetable/section/${classId}?env=development${linkWorkspaceParam(tabId)}`, undefined, secFetchOpts),
-            apiCall('GET', '/timetable/section/' + classId, undefined, secFetchOpts)
+            apiCall('GET', '/timetable/section/' + classId, undefined, secFetchOpts).catch(() => ({ slots: {} }))
           ]);
         }
         const devEntries = flattenSlots(devSection.slots || {});
@@ -2569,6 +3108,12 @@ async function loadState(targetClassId, targetTabId, forceReload = false) {
         state.draftTemplateStatus = devSection._templateStatus || null;
         state.devSource = devSection._source || 'development';
         applyDevDraftMeta(null, devSection);
+        if (state.devWorkspaceId && state.commentCountsLoadedForWs !== String(state.devWorkspaceId)) {
+          state.commentCountsLoadedForWs = String(state.devWorkspaceId);
+          refreshWorkspaceCommentCounts(state.devWorkspaceId).then(() => {
+            if (state.view === 'grid') render();
+          }).catch(() => {});
+        }
 
         if (tabId) {
           state.tabData[tabId] = {
@@ -3131,8 +3676,9 @@ function handleSlotClick(slotNode, event) {
 
   if (!entry) return;
 
-  // Single Click: Select the slot
+  // Single Click: Select the slot and open One-Click Slot Module
   selectSlot(slotNode, entry);
+  openSubjectCoverageSlotModal(entry);
 }
 window.handleSlotClick = handleSlotClick;
 
@@ -3150,9 +3696,11 @@ function handleSlotDblClick(slotNode, event) {
 
   if (!entry) return;
 
-  // Double Click: Ensure selected & open details popup window
+  // Double Click: Ensure selected & open details popup window if not already open
   selectSlot(slotNode, entry);
-  openSubjectCoverageSlotModal(entry);
+  if (!document.getElementById('subject-coverage-slot-modal')) {
+    openSubjectCoverageSlotModal(entry);
+  }
 }
 window.handleSlotDblClick = handleSlotDblClick;
 
@@ -3402,6 +3950,7 @@ function buildClientRuleContext(entries = null) {
     workloadSlots: allEvalSlots,
     staffLinks: deriveClientStaffLinks(allEvalSlots, subjects),
     workloadPolicy: getWorkloadPolicyForDept(deptId),
+    enabledRules: (_masterData && _masterData.timetableRulebookRules) || null,
     leaves: Array.isArray(state.activeLeaves) ? state.activeLeaves : [],
     classId
   };
@@ -3644,6 +4193,220 @@ function subjectTone(subject, gridColorMap) {
     h = Math.imul(h, 16777619);
   }
   return `subject-color-${(h >>> 0) % 12}`;
+}
+
+const TT_WM_PALETTE = [
+  { t: '#efecfc', b: '#7c73d1', lt: '#e5e1fa' },
+  { t: '#edf0f6', b: '#7a8ab0', lt: '#e2e7f1' },
+  { t: '#e6f5f2', b: '#3fa79a', lt: '#d9eee9' },
+  { t: '#fdedf2', b: '#d96b8f', lt: '#fae0e8' },
+  { t: '#e8f3fc', b: '#5a99d6', lt: '#dcebf9' },
+  { t: '#fcf2df', b: '#d6a449', lt: '#f8e9cb' },
+  { t: '#e9f7ed', b: '#49a868', lt: '#dcf2e2' },
+  { t: '#fdf0e6', b: '#df854b', lt: '#fae4d4' },
+  { t: '#eaeeff', b: '#6978d8', lt: '#dfe5fc' },
+  { t: '#e5f7fa', b: '#3ba3b8', lt: '#d6f0f5' },
+  { t: '#f8ecfc', b: '#b862cc', lt: '#f2dff8' },
+  { t: '#f1f8e4', b: '#7ea838', lt: '#e7f2d3' },
+  { t: '#fdeaeb', b: '#d96a6a', lt: '#fadcdc' },
+  { t: '#f7f3eb', b: '#b08b4f', lt: '#efe8da' }
+];
+
+function ttWmBaseSubjectKey(subjectOrEntry) {
+  let raw = '';
+  if (subjectOrEntry && typeof subjectOrEntry === 'object') {
+    const sDoc = typeof resolveMasterSubject === 'function' ? resolveMasterSubject(subjectOrEntry) : null;
+    raw = sDoc
+      ? formatSubjectDisplay(sDoc.name || sDoc.code)
+      : String(subjectOrEntry.subject || subjectOrEntry.name || subjectOrEntry.code || '').trim();
+  } else {
+    const str = String(subjectOrEntry || '').trim();
+    const sDoc = typeof resolveMasterSubject === 'function' ? resolveMasterSubject(str) : null;
+    raw = sDoc ? formatSubjectDisplay(sDoc.name || sDoc.code) : str;
+  }
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s*\(lab\)\s*$/i, '')
+    .replace(/\s+lab\s*$/i, '')
+    .replace(/-l$/i, '')
+    .trim();
+}
+
+function ttWmSubjectStyle(subjectOrEntry, isLab = false, colorMap = null) {
+  const baseKey = ttWmBaseSubjectKey(subjectOrEntry);
+  const fullKey = (subjectOrEntry && typeof subjectOrEntry === 'object'
+    ? String(subjectOrEntry.subject || subjectOrEntry.name || '')
+    : String(subjectOrEntry || '')).trim().toLowerCase();
+  let idx = 0;
+  if (colorMap && colorMap.has(baseKey)) {
+    idx = colorMap.get(baseKey);
+  } else if (colorMap && colorMap.has(fullKey)) {
+    idx = colorMap.get(fullKey);
+  } else {
+    let h = 2166136261;
+    for (let i = 0; i < baseKey.length; i++) {
+      h ^= baseKey.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    idx = (h >>> 0) % TT_WM_PALETTE.length;
+  }
+  const pal = TT_WM_PALETTE[idx % TT_WM_PALETTE.length];
+  return { t: isLab ? pal.lt : pal.t, b: pal.b };
+}
+
+function ttWmGetSectionCurriculumNames() {
+  const currentSection = state.filterSection || '';
+  if (!currentSection) return [];
+  const currentClass = (_masterData.classes || []).find(
+    c => c.name === currentSection || String(c._id) === String(typeof getSelectedClassId === 'function' ? getSelectedClassId() : '')
+  );
+  const classIdStr = currentClass ? String(currentClass._id) : String(typeof getSelectedClassId === 'function' ? (getSelectedClassId() || '') : '');
+  const refs = [];
+  (_masterData.semesterSets || []).forEach(set => {
+    const cIds = Array.isArray(set.classIds) ? set.classIds.map(c => String(c._id || c)) : [];
+    const setDept = String(set.deptId?._id || set.deptId || '');
+    const clsDept = String(currentClass?.deptId?._id || currentClass?.deptId || '');
+    const matches = (classIdStr && cIds.includes(classIdStr)) ||
+      (clsDept && setDept === clsDept && currentClass?.year && String(set.year) === String(currentClass.year));
+    if (!matches) return;
+    (set.subjects || []).forEach(ss => {
+      if (ss && ss.subjectId) refs.push({ subjectId: ss.subjectId._id || ss.subjectId, subject: ss.subjectId.name || ss.subjectId.code || '' });
+    });
+  });
+  const classAssignments = (classIdStr && _masterData.assignmentsByClass?.[classIdStr]) || [];
+  classAssignments.forEach(a => {
+    if (a && (a.subjectId || a.subjectName)) refs.push({ subjectId: a.subjectId, subject: a.subjectName });
+  });
+  (state.devDraftAllocations || []).forEach(alloc => {
+    if (!alloc || (alloc.classId && classIdStr && String(alloc.classId) !== classIdStr)) return;
+    if (alloc.subjectId || alloc.subject) refs.push({ subjectId: alloc.subjectId, subject: alloc.subject });
+  });
+  (state.academicCalendar?.subjects || []).forEach(cs => {
+    if (cs && cs.subject) refs.push(cs);
+  });
+  return refs;
+}
+
+function ttWmGetColorMap(entries = [], extraNames = []) {
+  const keySet = new Set();
+  (entries || []).forEach(x => {
+    if (!x) return;
+    if (typeof x === 'object' && (x.kind === 'activity' || x.type === 'activity' || x.activityId)) return;
+    const k = ttWmBaseSubjectKey(typeof x === 'object' ? x : { subject: x });
+    if (k) keySet.add(k);
+  });
+  (extraNames || []).forEach(x => {
+    const k = ttWmBaseSubjectKey(x);
+    if (k) keySet.add(k);
+  });
+  const keys = Array.from(keySet).sort();
+  return new Map(keys.map((k, idx) => [k, idx]));
+}
+
+function ttWmRomanYear(year) {
+  const raw = String(year || '').trim();
+  if (!raw) return '';
+  const cleaned = raw.replace(/\byear\b/gi, '').trim().toUpperCase();
+  if (cleaned === '1' || cleaned === 'I' || cleaned === 'FIRST') return 'Year I';
+  if (cleaned === '2' || cleaned === 'II' || cleaned === 'SECOND') return 'Year II';
+  if (cleaned === '3' || cleaned === 'III' || cleaned === 'THIRD') return 'Year III';
+  if (cleaned === '4' || cleaned === 'IV' || cleaned === 'FOURTH') return 'Year IV';
+  const n = parseInt(cleaned.replace(/\D/g, ''), 10);
+  if (n === 1) return 'Year I';
+  if (n === 2) return 'Year II';
+  if (n === 3) return 'Year III';
+  if (n === 4) return 'Year IV';
+  return cleaned ? `Year ${cleaned}` : '';
+}
+
+function buildMatrixClassMetaPillsHtml() {
+  if (!state.filterSection) return '';
+  const cls = (_masterData.classes || []).find(c =>
+    c.name === state.filterSection || String(c._id) === String(getSelectedClassId())
+  );
+  const pills = [];
+  const yr = ttWmRomanYear(cls?.year);
+  if (yr) pills.push(`<span class="bt">${esc(yr)}</span>`);
+  const setCode = timingSetForClassDoc(cls);
+  const setNum = String(setCode || 'SET_1').replace(/[^\d]/g, '') || '1';
+  pills.push(`<span class="bt">Timing set ${esc(setNum)}</span>`);
+  const homeObj = cls?.roomId ? resolveMasterRoom({ roomId: cls.roomId }) : null;
+  const homeName = homeObj ? (homeObj.hallNo || homeObj.name || '') : '';
+  if (homeName) pills.push(`<span class="bt">Home hall ${esc(homeName)}</span>`);
+  return pills.join('');
+}
+
+function syncMatrixMetaPills(isClassMatrix = true) {
+  const bar = document.getElementById('tt-tabstrip-bar');
+  const mount = document.getElementById('tt-class-meta-pills');
+  if (bar) bar.classList.toggle('is-wm', Boolean(isClassMatrix));
+  if (mount) mount.innerHTML = '';
+}
+
+function renderMatrixSkeletonHtml() {
+  const periodHeaders = Array.from({ length: 9 }, (_, i) => `
+    <div class="ph" style="grid-column:${i + 2};grid-row:1;">
+      <span class="sk" style="width:60px;height:13px;"></span>
+      <span class="sk" style="width:80px;height:10px;"></span>
+    </div>`).join('');
+  const dayHeaders = Array.from({ length: 5 }, (_, i) => `
+    <div class="dd" style="grid-column:1;grid-row:${i + 2};--r:${i + 1};">
+      <span class="sk" style="width:80px;height:14px;"></span>
+      <span class="sk" style="width:60px;height:10px;margin-top:6px;"></span>
+    </div>`).join('');
+  const slotSkels = [
+    [2, 4, 2], [4, 5, 2], [5, 7, 2], [8, 11, 2],
+    [2, 4, 3], [4, 5, 3], [5, 6, 3], [6, 7, 3], [10, 11, 3],
+    [2, 5, 4], [5, 7, 4], [7, 8, 4],
+    [2, 4, 5], [4, 5, 5], [8, 11, 5],
+    [2, 4, 6], [6, 7, 6]
+  ].map(([c1, c2, r]) => `<div class="sk" style="grid-column:${c1}/${c2};grid-row:${r};border-radius:14px;"></div>`).join('');
+  const traySkels = Array.from({ length: 10 }, () => '<span class="sk" style="height:58px;border-radius:14px;"></span>').join('');
+  return `
+    <div class="tt-wm" aria-busy="true" aria-label="Loading timetable matrix">
+      <section class="card" style="padding:10px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <span class="sk" style="width:84px;height:38px;border-radius:12px;"></span>
+        <span class="sk" style="width:120px;height:38px;border-radius:12px;"></span>
+        <span class="sk" style="width:150px;height:38px;border-radius:12px;"></span>
+        <span class="sk" style="width:110px;height:38px;border-radius:12px;"></span>
+        <span style="flex:1;"></span>
+        <span class="sk" style="width:110px;height:38px;border-radius:12px;"></span>
+        <span class="sk" style="width:90px;height:38px;border-radius:12px;"></span>
+        <span class="sk" style="width:140px;height:38px;border-radius:12px;"></span>
+        <span class="sk" style="width:190px;height:38px;border-radius:12px;"></span>
+      </section>
+      <section class="card tt-wm-matrix-card">
+        <div class="ldb" style="margin-bottom:14px;"></div>
+        <div style="display:flex;gap:14px;align-items:center;margin-bottom:14px;">
+          <span class="sk" style="width:260px;height:22px;"></span>
+          <span style="flex:1;"></span>
+          <span class="sk" style="width:100px;height:28px;border-radius:99px;"></span>
+          <span class="sk" style="width:100px;height:28px;border-radius:99px;"></span>
+        </div>
+        <div class="tt-wm-matrix-scroll">
+          <div class="tt-wm-grid" style="--wm-cols:9;--wm-days:5;">
+            <div class="tt-wm-break-line" style="grid-column:5;grid-row:1/7;"></div>
+            <div class="tt-wm-break-line" style="grid-column:8;grid-row:1/7;"></div>
+            <div class="tt-wm-corner" style="grid-column:1;grid-row:1;"><b>Day / Time</b></div>
+            ${periodHeaders}
+            ${dayHeaders}
+            ${slotSkels}
+          </div>
+        </div>
+      </section>
+      <section class="card" style="padding:16px 20px;display:flex;flex-direction:column;gap:12px;">
+        <span class="sk" style="width:260px;height:16px;"></span>
+        <div class="tt-wm-tray-grid">${traySkels}</div>
+      </section>
+      <div class="tt-wm-footer">
+        <span class="sk" style="width:120px;height:14px;"></span>
+        <span class="sk" style="width:90px;height:26px;border-radius:99px;"></span>
+        <span class="sk" style="width:150px;height:26px;border-radius:99px;"></span>
+        <span style="flex:1;"></span>
+        <span class="sk" style="width:220px;height:14px;"></span>
+      </div>
+    </div>`;
 }
 
 function statusPill() {
@@ -4039,209 +4802,323 @@ function renderTeachingPeriodsCoverage(entries = null, readOnly = false) {
 
   const totalPeriods = rows.reduce((sum, r) => sum + (r.actualTeachingPeriodsRemaining || 0), 0);
   const totalHours = Math.round(rows.reduce((sum, r) => sum + (r.estimatedSyllabusHours || 0), 0) * 10) / 10;
-  const totalWeekly = rows.reduce((sum, r) => sum + (r.periodsPerWeek || 0), 0);
 
+  // Build uniform tray items (splitting Blend into Theory + Lab parts when separate Lab doc is absent)
+  const trayItems = [];
+  const trayColorMap = ttWmGetColorMap(currentEntries, rows.map(r => r.displayLabel));
+
+  rows.forEach(r => {
+    const { target, periodsPerWeek: placed, isBlend, sDoc } = r;
+    const defaultKind = r.isLab ? 'lab' : 'single';
+    const defaultTeacher = isBlend ? (r.blendTheoryTeacher || r.teacher || '') : (r.teacher || '');
+    const defaultTeacherId = isBlend ? (r.blendTheoryTeacherId || r.teacherId || '') : (r.teacherId || '');
+    const bTheoryTarget = Number(sDoc?.blendTheorySlots ?? 3);
+    const bLabTarget = Number(sDoc?.blendLabSlots ?? 3);
+    const shortTitle = sDoc?.shortName || r.displayLabel.split(/\s+/).slice(1).join(' ') || r.displayLabel;
+    const courseCode = sDoc?.code || sDoc?.courseCode || '';
+
+    if (isBlend) {
+      const sCode = String(sDoc?.courseCode || sDoc?.code || '').toUpperCase();
+      const labId = sDoc?.labComponentId ? String(sDoc.labComponentId._id || sDoc.labComponentId) : '';
+      const hasSeparateLabInTray = rows.some(other => {
+        if (!other || other === r) return false;
+        if (!other.isLab && other.sDoc?.type !== 'Lab') return false;
+        if (labId && String(other.subjectId) === labId) return true;
+        const oCode = String(other.sDoc?.courseCode || other.sDoc?.code || '').toUpperCase();
+        return Boolean(sCode && oCode === sCode);
+      });
+      const labLabel = r.displayLabel.toLowerCase().includes('lab') ? r.displayLabel : `${r.displayLabel} Lab`;
+      const theoryItem = {
+        row: r,
+        label: r.displayLabel,
+        shortName: shortTitle,
+        code: courseCode,
+        part: 'theory',
+        dragKind: 'single',
+        isLabRow: false,
+        isBlendPart: true,
+        teacherName: r.blendTheoryTeacher || r.teacher || '',
+        teacherId: r.blendTheoryTeacherId || r.teacherId || '',
+        roomName: homeRoomName || r.room || '',
+        placedCount: r.theoryPlaced,
+        targetCount: bTheoryTarget,
+        hours: Math.round(r.theoryPlaced * weeks * 0.75 * 10) / 10,
+        pal: ttWmSubjectStyle(r.displayLabel, false, trayColorMap)
+      };
+      const labItem = hasSeparateLabInTray ? null : {
+        row: r,
+        label: labLabel,
+        shortName: shortTitle.endsWith('-L') ? shortTitle : `${shortTitle}-L`,
+        code: sDoc?.labCourseCode || courseCode,
+        part: 'lab',
+        dragKind: 'lab',
+        isLabRow: true,
+        isBlendPart: true,
+        teacherName: r.blendLabTeacher || '',
+        teacherId: r.blendLabTeacherId || '',
+        roomName: defaultLabRoomName || r.room || '',
+        placedCount: r.labPlaced,
+        targetCount: bLabTarget,
+        hours: Math.round(r.labPlaced * weeks * 0.75 * 10) / 10,
+        pal: ttWmSubjectStyle(r.displayLabel, true, trayColorMap)
+      };
+      trayItems.push({ group: true, theoryItem, labItem });
+    } else {
+      trayItems.push({
+        group: false,
+        item: {
+          row: r,
+          label: r.displayLabel,
+          shortName: shortTitle,
+          code: courseCode,
+          part: r.isLab ? 'lab' : 'single',
+          dragKind: defaultKind,
+          isLabRow: r.isLab,
+          isBlendPart: false,
+          teacherName: defaultTeacher,
+          teacherId: defaultTeacherId,
+          roomName: r.room || '',
+          placedCount: placed,
+          targetCount: target,
+          hours: r.estimatedSyllabusHours,
+          pal: ttWmSubjectStyle(r.displayLabel, r.isLab, trayColorMap)
+        }
+      });
+    }
+  });
+
+  const flatTrayItems = [];
+  trayItems.forEach(entry => {
+    if (entry.group) {
+      flatTrayItems.push(entry.theoryItem);
+      if (entry.labItem) flatTrayItems.push(entry.labItem);
+    } else {
+      flatTrayItems.push(entry.item);
+    }
+  });
+
+  const placedSum = flatTrayItems.reduce((acc, it) => acc + Number(it.placedCount || 0), 0);
+  const targetSum = flatTrayItems.reduce((acc, it) => acc + Number(it.targetCount || 0), 0);
+
+  const renderSegBar = (placedCount, targetCount, isMissing) => {
+    const segCount = Math.max(1, targetCount || placedCount || 1);
+    const bars = Array.from({ length: segCount }, (_, idx) => {
+      const cls = idx < placedCount ? 'f' : (isMissing ? '' : 'm');
+      return `<i class="${cls}" style="--k:${idx}"></i>`;
+    }).join('');
+    return `<div class="sg2" style="${isMissing ? 'outline:2px dashed #ff6b4a;outline-offset:3px;border-radius:5px;' : ''}">${bars}</div>`;
+  };
+
+  if (state.trayExpanded) {
+    const dayBarCount = Math.min(25, Math.max(5, displayWorkingDays || 25));
+    const nowDate = new Date();
+    const startLabel = `Today, ${nowDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
+    const endDate = new Date(nowDate.getTime() + (weeks * 7 * 86400000));
+    const endLabel = `Week ${weeks}, ${endDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
+    const runwayBarsHtml = Array.from({ length: dayBarCount }, (_, idx) => {
+      const cls = idx === 0 ? 'is-today' : ((idx + 1) % 5 === 0 ? 'is-fri' : '');
+      return `<span class="${cls}" style="animation-delay:${idx * 28}ms"></span>`;
+    }).join('');
+
+    const renderExpandedRowCell = (it, showBlendTag = false) => `
+      <div class="tt-tray-subj-row"
+        draggable="${!readOnly ? 'true' : 'false'}"
+        data-subject="${esc(it.label)}"
+        data-subject-base="${esc(ttWmBaseSubjectKey(it.label))}"
+        data-subject-id="${esc(it.row.subjectId)}"
+        data-teacher="${esc(it.teacherName || '')}"
+        data-teacher-id="${esc(it.teacherId || '')}"
+        data-room="${esc(it.roomName || '')}"
+        data-drag-kind="${esc(it.dragKind)}"
+        data-part="${esc(it.part)}"
+        data-placed="${it.placedCount}"
+        style="display:block;">
+        <div class="trw-slot">
+          <div style="display:flex;gap:8px;align-items:center;">
+            <b style="font-size:13.5px;color:var(--ink);">${esc(it.shortName)}</b>
+            ${it.code ? `<span style="font-size:11.5px;color:var(--mut);">${esc(it.code)}</span>` : ''}
+            ${showBlendTag ? '<i class="tg2"><svg width="9" height="9" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"></path></svg>Blend</i>' : ''}
+          </div>
+          <span style="font-size:11.5px;color:var(--mut);">${it.isLabRow ? 'Lab' : 'Theory'}</span>
+        </div>
+      </div>`;
+
+    const renderFacultyCell = (it) => `
+      <div class="trw-row">
+        <span style="width:26px;height:26px;border-radius:8px;background:var(--gLt);color:var(--gK);display:grid;place-items:center;flex:none;">
+          <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"></path></svg>
+        </span>
+        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.teacherName || 'Unassigned')}</span>
+      </div>`;
+
+    const renderPlacedCell = (it) => {
+      const isMissing = it.placedCount === 0 && it.targetCount > 0;
+      return `
+        <div class="trw-row" style="gap:12px;">
+          <div style="flex:1;max-width:110px;">${renderSegBar(it.placedCount, it.targetCount, isMissing)}</div>
+          <b style="font-size:13px;color:${isMissing ? '#b3361b' : 'var(--ink)'};white-space:nowrap;">${it.placedCount} of ${it.targetCount}</b>
+          ${isMissing ? '<span class="tag s" style="background:#fff0eb;color:#b3361b;">Not placed</span>' : ''}
+        </div>`;
+    };
+
+    const renderHoursCell = (it) => `
+      <div class="trw-row" style="font-variant-numeric:tabular-nums;">
+        <b>${it.hours.toFixed(1)}</b>&nbsp;hours
+      </div>`;
+
+    const renderSwapCell = (it) => readOnly ? '<div class="trw-row" style="color:var(--mut);font-size:12px;">Read-only</div>' : `
+      <div class="trw-row" style="gap:8px;">
+        <button type="button" class="btn lt sm btn-swap-subject" data-subject="${esc(it.row.subject)}" data-teacher="${esc(it.teacherName || it.row.teacher || '')}" data-part="${esc(it.part)}">
+          <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h12l-3-3M17 17H5l3 3"></path></svg>Swap subject
+        </button>
+        <button type="button" class="btn lt sm btn-swap-teacher" data-subject="${esc(it.row.subject)}" data-teacher="${esc(it.teacherName || it.row.teacher || '')}" data-part="${esc(it.part)}">
+          <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"></path></svg>Swap teacher
+        </button>
+      </div>`;
+
+    return `
+      <section class="card tt-wm-runway" id="teaching-periods-coverage-section">
+        <div style="flex:1;min-width:260px;">
+          <h2>${totalPeriods} periods to teach in the next ${weeks} weeks</h2>
+          <p>That is ${Math.round(totalHours)} hours of syllabus across ${displayWorkingDays} working days. Each bar is a working day; the coral one is today.</p>
+        </div>
+        <div class="tt-wm-runway-bars">
+          <div class="tt-wm-runway-track">${runwayBarsHtml}</div>
+          <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--mut);margin-top:6px;">
+            <span>${esc(startLabel)}</span>
+            <span>${esc(endLabel)}</span>
+          </div>
+        </div>
+      </section>
+      <section class="card" style="padding:0 0 8px;">
+        <div class="ch" style="padding:20px 24px 14px;">
+          <span style="width:40px;height:40px;border-radius:12px;background:var(--gLt);color:var(--gK);display:grid;place-items:center;flex:none;">
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM5 18a2 2 0 0 1 2-2h12"></path></svg>
+          </span>
+          <div style="flex:1;">
+            <h2>Subjects for ${esc(currentSection || 'Current Class')}</h2>
+            <p>Drag a subject onto the grid to place it. Blend subjects show their theory and lab together.</p>
+          </div>
+          <span class="tag" style="background:var(--gLt);color:var(--gK);">${placedSum} of ${targetSum} periods a week</span>
+          <div class="tt-wm-tray-toggle" role="group" aria-label="Subject tray view">
+            <button type="button" class="tt-wm-tray-toggle-btn" data-tray-mode="compact">Subjects</button>
+            <button type="button" class="tt-wm-tray-toggle-btn active" data-tray-mode="full">Full tray</button>
+          </div>
+        </div>
+        <div class="th thh" style="grid-template-columns:minmax(0,2fr) minmax(0,1.5fr) 240px 110px 260px;">
+          <span>Subject</span><span>Faculty</span><span>Placed this week</span><span>Syllabus</span><span>Quick swaps</span>
+        </div>
+        ${trayItems.length ? trayItems.map((entry, idx) => {
+          const delay = (idx + 1) * 60;
+          if (entry.group && entry.labItem) {
+            return `
+              <div class="th trw tt-full-tray-row" data-subject="${esc(entry.theoryItem.label)}" data-subject-base="${esc(ttWmBaseSubjectKey(entry.theoryItem.label))}" data-subject-id="${esc(entry.theoryItem.row.subjectId)}" style="grid-template-columns:minmax(0,2fr) minmax(0,1.5fr) 240px 110px 260px;min-height:132px;animation-delay:${delay}ms;">
+                <div>${renderExpandedRowCell(entry.theoryItem, true)}${renderExpandedRowCell(entry.labItem, false)}</div>
+                <div>${renderFacultyCell(entry.theoryItem)}${renderFacultyCell(entry.labItem)}</div>
+                <div>${renderPlacedCell(entry.theoryItem)}${renderPlacedCell(entry.labItem)}</div>
+                <div>${renderHoursCell(entry.theoryItem)}${renderHoursCell(entry.labItem)}</div>
+                <div>${renderSwapCell(entry.theoryItem)}${renderSwapCell(entry.labItem)}</div>
+              </div>`;
+          }
+          const single = entry.group ? entry.theoryItem : entry.item;
+          return `
+            <div class="th trw tt-full-tray-row" data-subject="${esc(single.label)}" data-subject-base="${esc(ttWmBaseSubjectKey(single.label))}" data-subject-id="${esc(single.row.subjectId)}" style="grid-template-columns:minmax(0,2fr) minmax(0,1.5fr) 240px 110px 260px;animation-delay:${delay}ms;">
+              <div>${renderExpandedRowCell(single, entry.group)}</div>
+              <div>${renderFacultyCell(single)}</div>
+              <div>${renderPlacedCell(single)}</div>
+              <div>${renderHoursCell(single)}</div>
+              <div>${renderSwapCell(single)}</div>
+            </div>`;
+        }).join('') : `
+          <div style="text-align:center;padding:32px 16px;color:var(--mut);">
+            <b style="color:var(--ink);font-size:13.5px;">No curriculum subjects configured for ${esc(currentSection || 'this class')}.</b>
+            <div style="font-size:12px;margin-top:4px;">${readOnly ? 'No published teaching allocations found.' : 'Add subjects in Semester Set / Assignments or add slots directly.'}</div>
+          </div>
+        `}
+      </section>`;
+  }
+
+  const isCollapsed = Boolean(state.trayCollapsed);
   return `
-    <div class="panel tt-coverage-panel" id="teaching-periods-coverage-section">
-      <div class="panel-head">
-        <div>
-          <h2 style="display:flex;align-items:center;gap:8px;">
-            <re-icon icon="book-open"></re-icon> Teaching Periods &amp; Curriculum Subject Tray
-          </h2>
-          <p>
-            Curriculum quota &amp; allocation for <b>${esc(currentSection || 'Current Class')}</b>
-            ${readOnly ? '<span class="pill" style="margin-left:8px;font-size:11px;">Read-Only Mode</span>' : '<span class="pill pri" style="margin-left:8px;font-size:11px;">Drag subjects onto grid to place · Swapping active</span>'}
-          </p>
+    <section class="card tt-wm-tray-card" id="teaching-periods-coverage-section">
+      <div class="tt-wm-tray-hd ${isCollapsed ? 'is-collapsed' : ''}">
+        <h2>Subjects</h2>
+        <span style="font-size:12.5px;color:var(--mut);"><b style="color:var(--ink);">${placedSum}</b> of ${targetSum} periods placed. Drag a subject onto an empty cell.</span>
+        <span style="flex:1;"></span>
+        <div class="tt-wm-tray-toggle" role="group" aria-label="Subject tray view">
+          <button type="button" class="tt-wm-tray-toggle-btn active" data-tray-mode="compact">Subjects</button>
+          <button type="button" class="tt-wm-tray-toggle-btn" data-tray-mode="full">Full tray</button>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="pill pri" title="Total Weekly Periods Placed"><b>${totalWeekly}</b> Periods / Wk</span>
-          <span class="pill" style="background:#e0f2fe;color:#0369a1;border-color:#bae6fd;" title="Syllabus Instructional Hours"><b>${totalHours}</b> Hours</span>
-        </div>
+        <button type="button" class="ib" id="tt-toggle-tray-collapse-btn" style="width:34px;height:34px;border:1.5px solid var(--line);" aria-label="${isCollapsed ? 'Expand the tray' : 'Collapse the tray'}" title="${isCollapsed ? 'Expand subjects tray' : 'Collapse subjects tray'}">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style="${isCollapsed ? 'transform:rotate(180deg);' : ''}"><path d="M6 9l6 6 6-6"></path></svg>
+        </button>
       </div>
-
-      <div class="panel-body">
-        <div class="publish-impact-grid" style="grid-template-columns:repeat(4, 1fr);margin-bottom:16px;">
-          <div class="publish-impact-card">
-            <div class="publish-impact-val">${displayWorkingDays}</div>
-            <div class="publish-impact-lbl">Working Days Remaining</div>
+      ${isCollapsed ? '' : `
+      <div class="tt-wm-tray-grid">
+        ${flatTrayItems.length ? flatTrayItems.map((it, idx) => {
+          const isMissing = it.placedCount === 0 && it.targetCount > 0;
+          const canDrag = !readOnly;
+          return `
+            <div class="tcp tt-tray-subj-row ${it.isLabRow ? 'lb' : ''} ${isMissing ? 'ms' : ''}"
+                 style="--t:${it.pal.t};--b:${it.pal.b};--k:${idx};${canDrag ? '' : 'cursor:pointer;'}"
+                 draggable="${canDrag ? 'true' : 'false'}"
+                 data-subject="${esc(it.label)}"
+                 data-subject-base="${esc(ttWmBaseSubjectKey(it.label))}"
+                 data-subject-id="${esc(it.row.subjectId)}"
+                 data-teacher="${esc(it.teacherName || '')}"
+                 data-teacher-id="${esc(it.teacherId || '')}"
+                 data-room="${esc(it.roomName || '')}"
+                 data-drag-kind="${esc(it.dragKind)}"
+                 data-part="${esc(it.part)}"
+                 data-placed="${it.placedCount}"
+                 title="${readOnly ? '' : `Drag to place ${it.isLabRow ? '3-period lab' : 'period'} on grid`}">
+              <span style="display:flex;color:#7a789c;" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"></path></svg>
+              </span>
+              <div style="flex:1;min-width:0;line-height:1.35;">
+                <b style="font-size:12.5px;color:var(--ink);">${esc(it.shortName)}</b>
+                ${it.code ? `<span style="font-size:11px;color:#5c5a80;margin-left:3px;">${esc(it.code)}</span>` : ''}
+                <div style="font-size:12px;color:#2b2950;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.teacherName || 'Unassigned')}</div>
+              </div>
+              <div style="text-align:right;line-height:1.3;flex:none;">
+                <b style="font-size:12.5px;color:${isMissing ? '#b3361b' : 'var(--ink)'};">${it.placedCount} of ${it.targetCount}</b>
+                <div style="margin-top:4px;">
+                  <div class="sg2" style="width:74px;flex:none;">
+                    ${Array.from({ length: Math.max(1, it.targetCount || it.placedCount || 1) }, (_, bi) =>
+                      `<i class="${bi < it.placedCount ? 'f' : (isMissing ? '' : 'm')}" style="--k:${bi}"></i>`
+                    ).join('')}
+                  </div>
+                </div>
+              </div>
+            </div>`;
+        }).join('') : `
+          <div style="grid-column:1/-1;text-align:center;padding:22px 12px;color:var(--mut);font-size:12.5px;">
+            No curriculum subjects configured for ${esc(currentSection || 'this class')}.
           </div>
-          <div class="publish-impact-card">
-            <div class="publish-impact-val">~${weeks}</div>
-            <div class="publish-impact-lbl">Instructional Weeks</div>
-          </div>
-          <div class="publish-impact-card green">
-            <div class="publish-impact-val" style="color:#16a34a">${totalPeriods}</div>
-            <div class="publish-impact-lbl">Total Periods Remaining</div>
-          </div>
-          <div class="publish-impact-card amber">
-            <div class="publish-impact-val" style="color:#d97706">${totalHours}h</div>
-            <div class="publish-impact-lbl">Estimated Syllabus Hours</div>
-          </div>
-        </div>
-
-        <div class="tt-coverage-table-wrap">
-          <table class="table tt-coverage-table">
-            <thead>
-              <tr>
-                <th>Curriculum Subject</th>
-                <th>Assigned Faculty</th>
-                <th>Weekly Coverage (Placed / Target)</th>
-                <th>Est. Syllabus Hours</th>
-                ${!readOnly ? '<th style="text-align:right;">Quick Drag / Swaps</th>' : ''}
-              </tr>
-            </thead>
-            <tbody>
-              ${rows.length ? rows.map(r => {
-                const { target, periodsPerWeek: placed, isBlend, sDoc } = r;
-                const defaultKind = r.isLab ? 'lab' : 'single';
-                const defaultTeacher = isBlend ? (r.blendTheoryTeacher || r.teacher || '') : (r.teacher || '');
-                const defaultTeacherId = isBlend ? (r.blendTheoryTeacherId || r.teacherId || '') : (r.teacherId || '');
-                const canRowDrag = !readOnly;
-                const bTheoryTarget = Number(sDoc?.blendTheorySlots ?? 3);
-                const bLabTarget = Number(sDoc?.blendLabSlots ?? 3);
-
-                const renderTrayRow = ({ label, part, dragKind, isLabRow, teacherName, teacherId, roomName, placedCount, targetCount, pillHtml }) => {
-                  const rowHours = isBlend ? (Math.round(placedCount * weeks * 0.75 * 10) / 10) : r.estimatedSyllabusHours;
-                  return `
-                <tr class="tt-tray-subj-row"
-                    draggable="${canRowDrag ? 'true' : 'false'}"
-                    data-subject="${esc(label)}"
-                    data-subject-id="${esc(r.subjectId)}"
-                    data-teacher="${esc(teacherName || '')}"
-                    data-teacher-id="${esc(teacherId || '')}"
-                    data-room="${esc(roomName || '')}"
-                    data-drag-kind="${esc(dragKind)}"
-                    data-part="${esc(part)}"
-                    data-placed="${placed}"
-                    style="${canRowDrag ? 'cursor:grab;' : ''}"
-                    title="${readOnly ? '' : `Drag to place ${isLabRow ? '3-period lab' : 'period'} on grid`}">
-                  <td>
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                      <b>${esc(label)}</b>
-                      ${pillHtml}
-                    </div>
-                  </td>
-                  <td>
-                    <span style="display:inline-flex;align-items:center;gap:5px;font-weight:500;color:var(--td);">
-                      <re-icon icon="user" style="color:var(--tmu);"></re-icon>
-                      ${esc(teacherName || 'Unassigned')}
-                    </span>
-                  </td>
-                  <td>
-                    <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                      <span class="subj-tray-counter">
-                        ${placedCount} / ${targetCount}
-                      </span>
-                    </div>
-                  </td>
-                  <td>
-                    <span style="font-family:'DM Mono',monospace;font-weight:700;color:var(--td);">${rowHours} hrs</span>
-                  </td>
-                  ${!readOnly ? `
-                    <td style="text-align:right;">
-                      <div style="display:inline-flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:wrap;">
-                        ${!isLabRow ? `
-                          <span class="pill tt-tray-drag-chip" draggable="true"
-                            data-subject="${esc(label)}" data-subject-id="${esc(r.subjectId)}"
-                            data-teacher="${esc(teacherName || '')}" data-teacher-id="${esc(teacherId || '')}"
-                            data-room="${esc(homeRoomName || roomName || '')}" data-drag-kind="double" data-part="${esc(part)}"
-                            data-placed="${placed}"
-                            style="cursor:grab;font-size:10.5px;" title="Drag 2-period Double onto grid">
-                            +2P Double
-                          </span>
-                        ` : ''}
-                        <button type="button" class="btn-out btn-sm btn-swap-subject"
-                          data-subject="${esc(r.subject)}" data-teacher="${esc(teacherName || r.teacher || '')}"
-                          title="Subject Swap: Keep ${esc(teacherName || r.teacher || 'staff')}, change subject">
-                          <re-icon icon="refresh"></re-icon> Swap Subject
-                        </button>
-                        <button type="button" class="btn-out btn-sm btn-swap-teacher"
-                          data-subject="${esc(r.subject)}" data-teacher="${esc(teacherName || r.teacher || '')}"
-                          title="Teacher Swap: Keep ${esc(r.subject)}, change teacher">
-                          <re-icon icon="user"></re-icon> Swap Teacher
-                        </button>
-                      </div>
-                    </td>
-                  ` : ''}
-                </tr>`;
-                };
-
-                if (isBlend) {
-                  const sCode = String(sDoc?.courseCode || sDoc?.code || '').toUpperCase();
-                  const labId = sDoc?.labComponentId ? String(sDoc.labComponentId._id || sDoc.labComponentId) : '';
-                  const hasSeparateLabInTray = rows.some(other => {
-                    if (!other || other === r) return false;
-                    if (!other.isLab && other.sDoc?.type !== 'Lab') return false;
-                    if (labId && String(other.subjectId) === labId) return true;
-                    const oCode = String(other.sDoc?.courseCode || other.sDoc?.code || '').toUpperCase();
-                    return Boolean(sCode && oCode === sCode);
-                  });
-
-                  const theoryRowHtml = renderTrayRow({
-                    label: r.displayLabel,
-                    part: 'theory',
-                    dragKind: 'single',
-                    isLabRow: false,
-                    teacherName: r.blendTheoryTeacher || r.teacher || '',
-                    teacherId: r.blendTheoryTeacherId || r.teacherId || '',
-                    roomName: homeRoomName || r.room || '',
-                    placedCount: r.theoryPlaced,
-                    targetCount: bTheoryTarget,
-                    pillHtml: '<span class="pill" style="font-size:10px;padding:1px 5px;">Theory</span><span class="pill" style="font-size:10px;padding:1px 5px;background:#f3e8ff;color:#7e22ce;">Blend</span>'
-                  });
-                  if (hasSeparateLabInTray) return theoryRowHtml;
-
-                  const labLabel = r.displayLabel.toLowerCase().includes('lab') ? r.displayLabel : `${r.displayLabel} Lab`;
-                  const labRowHtml = renderTrayRow({
-                    label: labLabel,
-                    part: 'lab',
-                    dragKind: 'lab',
-                    isLabRow: true,
-                    teacherName: r.blendLabTeacher || '',
-                    teacherId: r.blendLabTeacherId || '',
-                    roomName: defaultLabRoomName || r.room || '',
-                    placedCount: r.labPlaced,
-                    targetCount: bLabTarget,
-                    pillHtml: '<span class="pill warn" style="font-size:10px;padding:1px 5px;">Lab (3P)</span><span class="pill" style="font-size:10px;padding:1px 5px;background:#f3e8ff;color:#7e22ce;">Blend</span>'
-                  });
-                  return theoryRowHtml + labRowHtml;
-                }
-
-                return renderTrayRow({
-                  label: r.displayLabel,
-                  part: r.isLab ? 'lab' : 'single',
-                  dragKind: defaultKind,
-                  isLabRow: r.isLab,
-                  teacherName: defaultTeacher,
-                  teacherId: defaultTeacherId,
-                  roomName: r.room || '',
-                  placedCount: placed,
-                  targetCount: target,
-                  pillHtml: `<span class="pill ${r.isLab ? 'warn' : ''}" style="font-size:10px;padding:1px 5px;">${r.isLab ? 'Lab' : 'Theory'}</span>`
-                });
-              }).join('') : `
-                <tr>
-                  <td colspan="${readOnly ? 4 : 5}" style="text-align:center;padding:28px 16px;color:var(--tmu);">
-                    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
-                      <span style="font-size:24px"><re-icon icon="book-open"></re-icon></span>
-                      <b style="color:var(--td);font-size:13px;">No curriculum subjects configured for ${esc(currentSection || 'this class')}.</b>
-                      <span style="font-size:12px;">${readOnly ? 'No published teaching allocations found.' : 'Add subjects in the Semester Set / Assignments or add slots directly.'}</span>
-                    </div>
-                  </td>
-                </tr>
-              `}
-            </tbody>
-          </table>
-        </div>
+        `}
       </div>
-    </div>
-  `;
+      `}
+    </section>`;
 }
 
 // ── Slot Click Subject Coverage & Teaching Periods Popup Module ──
 
+function formatWmPeriodSpan(slot) {
+  const pCode = String(slot?.period || '').trim();
+  const span = Number(slot?.duration || slot?.span || 1);
+  if (span > 1) {
+    const startNum = parseInt(pCode.replace(/\D/g, ''), 10);
+    if (!Number.isNaN(startNum)) {
+      return `P${startNum} to P${startNum + span - 1}`;
+    }
+  }
+  return pCode || 'Slot';
+}
+
 function openSubjectCoverageSlotModal(entry) {
   if (!entry || !entry.subject) return;
+
+  document.getElementById('subject-coverage-slot-modal')?.remove();
 
   const currentSection = entry.section || state.filterSection || '';
   const subjectName = String(entry.subject).trim();
@@ -4283,8 +5160,8 @@ function openSubjectCoverageSlotModal(entry) {
     : (clickedIsLab || isLabSubject(entry, subjectName) || subjectSlots.some(s => isLabSubject(s)));
   const partFilter = hasSplitParts ? (isLab ? 'lab' : 'theory') : null;
   const partBadgeText = hasSplitParts
-    ? (isLab ? 'Laboratory / Practical · Blend Lab Part' : 'Theory Course · Blend Theory Part')
-    : (isLab ? 'Laboratory / Practical' : 'Theory Course');
+    ? (isLab ? 'Lab · Blend' : 'Theory · Blend')
+    : (isLab ? 'Lab' : 'Theory');
   const partHeadingSuffix = hasSplitParts ? (isLab ? ' (Lab Part)' : ' (Theory Part)') : '';
 
   const allTeachers = Array.from(new Set(subjectSlots.map(s => s.teacher).filter(Boolean)));
@@ -4299,80 +5176,83 @@ function openSubjectCoverageSlotModal(entry) {
   const weeklyHours = Math.round(weeklyLoad * 0.75 * 10) / 10;
 
   const isDev = state.env === 'development' && state.draftTemplateStatus !== 'pending_approval';
-
   let currentSelectedSlot = entry;
 
   const backdrop = document.createElement('div');
-  backdrop.className = 'modal-bg open';
+  backdrop.className = 'modal-bg open tt-wm-modal';
   backdrop.id = 'subject-coverage-slot-modal';
 
   backdrop.innerHTML = `
-    <div class="modal modal-lg" style="max-width:680px;">
-      <div class="modal-hd">
-        <div>
-          <div class="modal-eyebrow" style="color:var(--gM,#388e3c);font-weight:700;font-size:11px;letter-spacing:0.5px;display:flex;align-items:center;gap:6px;font-family:'Poppins',sans-serif;">
-            <span>TEACHING ALLOCATION &amp; SYLLABUS COVERAGE</span>
-            ${isDev ? '<span class="pill pri" style="font-size:10px;padding:1px 6px;">Development Mode</span>' : '<span class="pill" style="font-size:10px;padding:1px 6px;background:#e0f2fe;color:#0369a1;border-color:#bae6fd;">Live Production</span>'}
-          </div>
-          <h2 class="modal-title" style="display:flex;align-items:center;gap:8px;font-size:18px;margin-top:2px;font-family:'Poppins',sans-serif;">
-            <re-icon icon="book-open"></re-icon> <span>${esc(formattedSubject)}</span>
-            <span class="pill ${isLab ? 'warn' : ''}" style="font-size:10.5px;padding:2px 7px;font-family:'Poppins',sans-serif;">${esc(partBadgeText)}</span>
-          </h2>
-          <div class="modal-sub" style="font-size:12.5px;color:var(--tmu);margin-top:2px;">
-            Class: <b>${esc(currentSection || 'Current Class')}</b> · Faculty: <b style="color:var(--td);">${esc(displayTeacher)}</b>
-          </div>
+    <div class="mod" style="max-width:720px;">
+      <div class="mh">
+        <div class="mh-ico">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
+            <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+          </svg>
         </div>
-        <button type="button" class="modal-close" id="close-subj-coverage-slot-modal">×</button>
+        <div style="flex:1;min-width:0;">
+          <h2>
+            <span>${esc(formattedSubject)}</span>
+            <span class="tag s" style="${isLab ? 'background:#fef3c7;color:#b45309;' : 'background:var(--gLt);color:var(--gK);'}">${esc(partBadgeText)}</span>
+          </h2>
+          <p>Class ${esc(currentSection || 'Current Class')} · Faculty ${esc(displayTeacher)}</p>
+        </div>
+        <span class="bt" style="margin-left:auto;">${isDev ? 'Development mode' : 'Live production'}</span>
+        <button type="button" class="ib" id="close-subj-coverage-slot-modal" aria-label="Close">×</button>
       </div>
 
-      <div class="modal-body" style="padding:14px 0 16px;">
-        <!-- KPI Cards -->
-        <div class="publish-impact-grid" style="grid-template-columns:repeat(4, 1fr);margin-bottom:14px;">
-          <div class="publish-impact-card">
-            <div class="publish-impact-val">${weeklyLoad} / wk</div>
-            <div class="publish-impact-lbl">Weekly Load</div>
+      <div class="mb">
+        <div class="tt-wm-kpi-strip">
+          <div class="tt-wm-kpi-cell">
+            <div class="tt-wm-kpi-val">${weeklyLoad} a week</div>
+            <div class="tt-wm-kpi-lbl">Weekly load</div>
           </div>
-          <div class="publish-impact-card amber">
-            <div class="publish-impact-val" style="color:#d97706">${totalSyllabusHours}h</div>
-            <div class="publish-impact-lbl">Est. Syllabus Hours</div>
+          <div class="tt-wm-kpi-cell">
+            <div class="tt-wm-kpi-val">${totalSyllabusHours} h</div>
+            <div class="tt-wm-kpi-lbl">Syllabus hours, estimated</div>
           </div>
-          <div class="publish-impact-card">
-            <div class="publish-impact-val">~${weeks}</div>
-            <div class="publish-impact-lbl">Teaching Weeks</div>
+          <div class="tt-wm-kpi-cell">
+            <div class="tt-wm-kpi-val">about ${weeks}</div>
+            <div class="tt-wm-kpi-lbl">Teaching weeks left</div>
           </div>
-          <div class="publish-impact-card green">
-            <div class="publish-impact-val" style="color:#16a34a">${displayWorkingDays}</div>
-            <div class="publish-impact-lbl">Working Days</div>
+          <div class="tt-wm-kpi-cell">
+            <div class="tt-wm-kpi-val">${displayWorkingDays}</div>
+            <div class="tt-wm-kpi-lbl">Working days left</div>
           </div>
         </div>
 
-        <!-- Scheduled Weekly Slots for this subject -->
-        <div style="border:1px solid var(--br);border-radius:10px;overflow:hidden;background:var(--surface,#fff);">
-          <div style="background:var(--gP,#f4f7f4);padding:8px 14px;border-bottom:1px solid var(--br);display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700;color:var(--td);">
-            <span style="display:flex;align-items:center;gap:6px;">
-              <re-icon icon="calendar"></re-icon> Scheduled Class Slots for ${esc(formattedSubject)}${esc(partHeadingSuffix)} (${subjectSlots.length})
+        <div class="tt-wm-box-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
+            <span style="font-size:13.5px;font-weight:700;color:var(--ink);">
+              Scheduled class slots for ${esc(formattedSubject)}${esc(partHeadingSuffix)} (${subjectSlots.length})
             </span>
-            <span style="font-size:11px;font-weight:600;color:var(--tmu);font-family:'DM Mono',monospace;">${weeklyLoad} periods (${weeklyHours} hrs/wk)</span>
+            <span style="font-size:12px;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums;">
+              ${weeklyLoad} periods · ${weeklyHours} hours a week
+            </span>
           </div>
-          <div style="padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:170px;overflow-y:auto;" id="scheduled-slots-list-grid">
+          <div style="display:flex;flex-direction:column;gap:8px;max-height:220px;overflow-y:auto;" id="scheduled-slots-list-grid">
             ${subjectSlots.map((s, idx) => {
               const isSelected = String(s.id || s._id) === String(entry.id || entry._id) || (s.day === entry.day && s.period === entry.period);
+              const spanLabel = formatWmPeriodSpan(s);
               return `
-                <div class="subj-coverage-slot-card ${isSelected ? 'selected' : ''}" data-slot-idx="${idx}"
-                  style="display:flex;align-items:center;gap:8px;padding:8px 12px;border:1.5px solid ${isSelected ? 'var(--gM,#388e3c)' : 'var(--br)'};background:${isSelected ? 'rgba(46,125,50,0.06)' : 'var(--surface,#fff)'};border-radius:8px;font-size:12px;cursor:pointer;user-select:none;transition:border-color 0.15s, background-color 0.15s;">
+                <div class="tt-wm-slot-row subj-coverage-slot-card ${isSelected ? 'selected' : ''}" data-slot-idx="${idx}">
                   <div style="flex:1;min-width:0;">
-                    <div style="font-weight:700;color:var(--gD,#1b5e20);display:flex;align-items:center;gap:6px;">
-                      ${esc(s.day)} <span class="pill pri" style="font-size:10px;padding:1px 5px;">${esc(s.period)}</span>
-                      <span class="pill selected-slot-tag" style="font-size:9.5px;padding:1px 5px;background:var(--gM,#2e7d32);color:#fff;border:none;${isSelected ? '' : 'display:none;'}">Selected Slot</span>
+                    <div style="font-weight:700;font-size:13.5px;color:var(--ink);display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                      <span>${esc(s.day)}</span>
+                      <span class="bt lav" style="height:22px;padding:0 9px;font-size:11px;">${esc(spanLabel)}</span>
+                      <span class="tag s selected-slot-tag" style="height:22px;background:#16182e;color:#fff;font-size:10.5px;${isSelected ? '' : 'display:none;'}">Selected slot</span>
                     </div>
-                    <div style="font-size:11px;color:var(--tmu);margin-top:2px;">
-                      ${esc(timeFor(s.period))} · Room: <b>${esc(s.room || 'TBD')}</b>
+                    <div style="font-size:12px;color:var(--mut);margin-top:3px;">
+                      ${esc(timeFor(s.period))} · Room ${esc(s.room || 'TBD')}
                     </div>
                   </div>
                   ${isDev ? `
-                    <button type="button" class="btn-out btn-slot-card-edit" data-slot-idx="${idx}"
-                      title="Edit this slot (${esc(s.day)} ${esc(s.period)})" style="padding:4px 8px;font-size:11px;font-weight:600;display:flex;align-items:center;gap:4px;flex-shrink:0;">
-                      <re-icon icon="edit" size="12"></re-icon> Edit
+                    <button type="button" class="btn sm lt btn-slot-card-edit" data-slot-idx="${idx}" title="Edit this slot (${esc(s.day)} ${esc(s.period)})">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                      </svg>
+                      Edit
                     </button>
                   ` : ''}
                 </div>
@@ -4382,39 +5262,46 @@ function openSubjectCoverageSlotModal(entry) {
         </div>
 
         ${isDev ? `
-          <!-- Development Mode: Interactive Swap Controls -->
-          <div style="background:#f8faf8;border:1.5px solid var(--br);border-radius:10px;padding:12px 14px;margin-top:14px;">
-            <div style="font-size:12px;font-weight:700;color:var(--td);margin-bottom:8px;display:flex;align-items:center;gap:6px;">
-              <re-icon icon="refresh" style="color:var(--gM,#2e7d32);"></re-icon> Interactive Swap Options (Development Mode):
-            </div>
+          <div class="tt-wm-box-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div style="font-size:13px;font-weight:700;color:var(--ink);">Swap options</div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn-out btn-swap-subject" id="slot-modal-swap-subj-btn"
+              <button type="button" class="btn sm lt btn-swap-subject" id="slot-modal-swap-subj-btn"
                 data-subject="${esc(entry.subject)}" data-teacher="${esc(entry.teacher || '')}"
-                title="Keep ${esc(displayTeacher)}, change subject" style="padding:7px 14px;font-size:12px;font-weight:700;">
-                <re-icon icon="refresh"></re-icon> Swap Subject
+                title="Keep ${esc(displayTeacher)}, change subject">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                  <polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                </svg>
+                Swap subject
               </button>
-              <button type="button" class="btn-out btn-swap-teacher" id="slot-modal-swap-teacher-btn"
+              <button type="button" class="btn sm lt btn-swap-teacher" id="slot-modal-swap-teacher-btn"
                 data-subject="${esc(entry.subject)}" data-teacher="${esc(entry.teacher || '')}"
-                title="Keep ${esc(formattedSubject)}, change teacher" style="padding:7px 14px;font-size:12px;font-weight:700;">
-                <re-icon icon="user"></re-icon> Swap Teacher
+                title="Keep ${esc(formattedSubject)}, change teacher">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+                </svg>
+                Swap teacher
               </button>
-              <button type="button" class="btn-out" id="slot-modal-edit-entry-btn"
-                title="Open detailed slot edit form" style="margin-left:auto;padding:7px 14px;font-size:12px;font-weight:600;">
-                <re-icon icon="edit"></re-icon> <span id="slot-modal-edit-entry-label">Edit Slot Directly</span>
+              <button type="button" class="btn sm pri" id="slot-modal-edit-entry-btn" style="margin-left:auto;" title="Open detailed slot edit form">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                </svg>
+                <span id="slot-modal-edit-entry-label">Edit slot directly</span>
               </button>
             </div>
           </div>
         ` : `
-          <!-- Production Mode: Hours Information Banner -->
-          <div style="background:var(--gP,#f4f7f4);border:1px solid var(--br);border-radius:10px;padding:12px 14px;margin-top:14px;font-size:12px;color:var(--td);display:flex;align-items:center;gap:8px;">
-            <re-icon icon="info-circle" style="color:var(--gM,#388e3c);font-size:16px;flex-shrink:0;"></re-icon>
-            <span><b>Production Schedule (Read-Only):</b> Estimated <b>${totalSyllabusHours} total syllabus hours</b> (${weeklyHours} hrs/week) allocated for <b>${esc(formattedSubject)}</b>. Production timetable is read-only.</span>
+          <div class="nt">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+            </svg>
+            <span><strong>Production schedule (read-only):</strong> Estimated <strong>${totalSyllabusHours} total syllabus hours</strong> (${weeklyHours} hrs/week) allocated for <strong>${esc(formattedSubject)}</strong>. Switch to Development draft to edit slots.</span>
           </div>
         `}
       </div>
 
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;border-top:1px solid var(--br);padding-top:14px;">
-        <button type="button" class="btn-pri" id="dismiss-subj-coverage-slot-modal" style="padding:7px 18px;">Close</button>
+      <div class="mf">
+        <button type="button" class="btn lt" id="dismiss-subj-coverage-slot-modal">Close</button>
       </div>
     </div>
   `;
@@ -4428,10 +5315,8 @@ function openSubjectCoverageSlotModal(entry) {
 
   const executeEditSlot = (targetSlot) => {
     const slotToEdit = targetSlot || currentSelectedSlot || entry;
-    // Immediately remove subject coverage popup to avoid DOM overlay obstruction
     backdrop.classList.remove('open');
     backdrop.remove();
-    // Open the standard EAMS slot entry modal pre-populated with slot's data
     openEntryModal(slotToEdit);
   };
 
@@ -4439,38 +5324,30 @@ function openSubjectCoverageSlotModal(entry) {
   backdrop.querySelector('#dismiss-subj-coverage-slot-modal')?.addEventListener('click', closeModal);
   backdrop.addEventListener('click', e => { if (e.target === backdrop) closeModal(); });
 
-  // Interactive slot selection & edit triggers in development mode
   if (isDev) {
     backdrop.querySelectorAll('.subj-coverage-slot-card').forEach(card => {
       card.addEventListener('click', (e) => {
         const idx = parseInt(card.dataset.slotIdx, 10);
         if (!isNaN(idx) && subjectSlots[idx]) {
           currentSelectedSlot = subjectSlots[idx];
-          // If clicked directly on the card's edit button
           if (e.target.closest('.btn-slot-card-edit')) {
             e.preventDefault();
             e.stopPropagation();
             executeEditSlot(currentSelectedSlot);
             return;
           }
-          // Update selected visual highlight
           backdrop.querySelectorAll('.subj-coverage-slot-card').forEach(c => {
             c.classList.remove('selected');
-            c.style.borderColor = 'var(--br)';
-            c.style.background = 'var(--surface,#fff)';
             const tag = c.querySelector('.selected-slot-tag');
             if (tag) tag.style.display = 'none';
           });
           card.classList.add('selected');
-          card.style.borderColor = 'var(--gM,#388e3c)';
-          card.style.background = 'rgba(46,125,50,0.06)';
           const activeTag = card.querySelector('.selected-slot-tag');
-          if (activeTag) activeTag.style.display = 'inline-block';
+          if (activeTag) activeTag.style.display = 'inline-flex';
 
-          // Update bottom button label
           const editLbl = backdrop.querySelector('#slot-modal-edit-entry-label');
           if (editLbl) {
-            editLbl.textContent = `Edit Slot Directly (${currentSelectedSlot.day} ${currentSelectedSlot.period})`;
+            editLbl.textContent = `Edit slot (${String(currentSelectedSlot.day || '').slice(0, 3)} ${currentSelectedSlot.period})`;
           }
         }
       });
@@ -4511,6 +5388,8 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
     return notify('Subject swapping is only available in Development mode.', 'info');
   }
 
+  document.getElementById('subject-swap-modal')?.remove();
+
   const currentSection = state.filterSection;
   const slots = (state.entries || []).filter(e =>
     (!currentSection || e.section === currentSection) &&
@@ -4523,7 +5402,6 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
     return notify(`No active draft slots found for "${currentSubject}" in ${currentSection || 'current section'}.`, 'warn');
   }
 
-  // Get available subjects for class/department
   const currentClass = (_masterData.classes || []).find(c => c.name === currentSection || String(c._id) === String(currentSection));
   const cDept = currentClass && currentClass.deptId ? String(currentClass.deptId?._id || currentClass.deptId) : '';
   const allSubjs = _masterData.subjects || [];
@@ -4539,149 +5417,137 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
     availableSubjects = SUBJECTS.map(name => ({ name }));
   }
 
-  // Also include academic calendar subjects if any
   const knownNames = new Set(availableSubjects.map(s => s.name));
   (state.academicCalendar?.subjects || []).forEach(cs => {
     if (cs.subject && !knownNames.has(cs.subject)) {
-      availableSubjects.push({ name: cs.subject, isLab: cs.isLab });
+      availableSubjects.push({ name: cs.subject, isLab: cs.isLab, weeklyHours: cs.weeklyHours || cs.targetHours });
       knownNames.add(cs.subject);
     }
   });
 
+  const sectionPool = (state.entries || []).filter(e => !currentSection || e.section === currentSection);
+  const swapPeriodsTotal = slots.reduce((sum, s) => sum + Number(s.duration || s.span || 1), 0);
+  const currentSlotsAllSingle = slots.every(s => Number(s.duration || s.span || 1) === 1 && !isSlotLabPart(s));
+  const firstSlotLabel = `${String(slots[0].day || '').slice(0, 3)} ${formatWmPeriodSpan(slots[0])}`;
+  const slotContextSubtitle = slots.length === 1
+    ? `${firstSlotLabel} · now ${currentSubject}`
+    : `${slots.length} slots · now ${currentSubject}`;
+
+  const calSubjects = state.academicCalendar?.subjects || [];
+  const candidateRows = availableSubjects
+    .filter(s => (s.name || s) !== currentSubject)
+    .map(s => {
+      const sName = s.name || s;
+      const code = s.code || '';
+      const isPureLab = Boolean((s.isLab || s.type === 'Lab') && !s.isBlend);
+      const currCount = sectionPool
+        .filter(e => e.subject === sName)
+        .reduce((sum, e) => sum + Number(e.duration || e.span || 1), 0);
+      const calEntry = calSubjects.find(cs => cs.subject === sName);
+      const target = Number(s.weeklyHours || s.periodsPerWeek || calEntry?.weeklyHours || calEntry?.targetHours || 0);
+      const afterCount = currCount + swapPeriodsTotal;
+      const incompatibleReason = (currentSlotsAllSingle && isPureLab)
+        ? 'Different kind · needs lab block, not a single theory slot'
+        : '';
+      let impactText = target > 0
+        ? `${currCount} of ${target} becomes ${afterCount} of ${target}${afterCount > target ? ', above target' : ''}`
+        : `${currCount} becomes ${afterCount} periods/wk`;
+      const aboveTarget = target > 0 && afterCount > target;
+      const sty = ttWmSubjectStyle(sName, isPureLab, ttWmGetColorMap(activeEntries(), ttWmGetSectionCurriculumNames()));
+      const displayName = formatSubjectDisplay(sName);
+      return {
+        name: sName,
+        displayName,
+        code,
+        isLab: isPureLab,
+        impactText,
+        aboveTarget,
+        incompatibleReason,
+        sty,
+        searchStr: [code, sName, displayName, isPureLab ? 'lab' : 'theory'].join(' ').toLowerCase()
+      };
+    });
+
   const backdrop = document.createElement('div');
-  backdrop.className = 'modal-bg open';
+  backdrop.className = 'modal-bg open tt-wm-modal';
   backdrop.id = 'subject-swap-modal';
 
   backdrop.innerHTML = `
-    <div class="modal modal-lg" style="max-width:780px;width:95%;">
-      <div class="modal-hd">
-        <div>
-          <div class="modal-eyebrow" style="color:var(--gD,#1b5e20);font-weight:700;font-size:11px;letter-spacing:0.5px;">DEVELOPMENT · SUBJECT-ONLY SWAP</div>
-          <h2 class="modal-title" style="display:flex;align-items:center;gap:8px;font-size:18px;color:var(--td,#1a2e1a);">
-            <re-icon icon="refresh" style="color:var(--gM,#2e7d32);"></re-icon> Swap Subject (Same Staff)
-          </h2>
-          <div class="modal-sub" style="font-size:12.5px;color:var(--tmu);margin-top:2px;">
-            Class: <b>${esc(currentSection || 'Current Class')}</b> · Faculty: <b style="color:var(--td);">${esc(currentTeacher || 'Assigned Staff')}</b>
-          </div>
+    <div class="mod" style="max-width:500px;">
+      <div class="mh">
+        <div style="flex:1;min-width:0;">
+          <h2>Swap subject</h2>
+          <p>${esc(slotContextSubtitle)}</p>
         </div>
-        <button type="button" class="modal-close" id="close-subj-swap-modal">×</button>
+        <button type="button" class="ib" id="close-subj-swap-modal" aria-label="Close">×</button>
       </div>
 
-      <div class="modal-body" style="padding:14px 0 16px;">
-        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:12.5px;color:#166534;line-height:1.5;">
-          <b><re-icon icon="info-circle" style="color:#16a34a;"></re-icon> Subject-Only Swap Rule:</b> The faculty member (<b>${esc(currentTeacher || 'Faculty')}</b>) remains assigned to the scheduled time slots. Only the subject curriculum mapping will be changed.
+      <div class="mb">
+        <select id="swap-new-subject-select" style="display:none;">
+          <option value=""></option>
+          ${candidateRows.map(r => `<option value="${esc(r.name)}">${esc(r.name)}</option>`).join('')}
+        </select>
+
+        ${candidateRows.length > 5 ? `
+          <div class="fv-search-wrap">
+            <input type="text" class="fv-input" id="swap-subject-search-input" placeholder="Search subject by name or code" autocomplete="off" spellcheck="false" style="height:38px;font-size:13px;">
+            <span class="fv-search-ico">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            </span>
+          </div>
+        ` : ''}
+
+        <div id="swap-subject-options-list" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto;">
+          ${candidateRows.length ? candidateRows.map(r => `
+            <button type="button" class="tt-wm-opt-card" data-value="${esc(r.name)}" data-search="${esc(r.searchStr)}" ${r.incompatibleReason ? 'disabled' : ''}>
+              <div style="min-width:0;text-align:left;flex:1;">
+                <div style="font-size:13.5px;font-weight:700;color:var(--ink);display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                  <span style="width:9px;height:9px;border-radius:50%;background:${esc(r.sty.b)};flex:none;"></span>
+                  <span>${esc(r.displayName)}</span>
+                  ${r.code ? `<span style="font-size:11px;font-weight:600;color:var(--mut);font-family:'JetBrains Mono',monospace;">${esc(r.code)}</span>` : ''}
+                  ${r.isLab ? `<span class="tag s" style="height:20px;background:#fef3c7;color:#b45309;font-size:10px;">Lab</span>` : ''}
+                </div>
+                <div style="font-size:12px;margin-top:3px;color:${r.incompatibleReason ? '#d97762' : (r.aboveTarget ? '#b45309' : 'var(--mut)')};">
+                  ${esc(r.incompatibleReason || r.impactText)}
+                </div>
+              </div>
+              <span class="tt-wm-opt-check" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </span>
+            </button>
+          `).join('') : `
+            <div style="padding:18px;text-align:center;color:var(--mut);font-size:13px;">No other subjects found for this department.</div>
+          `}
         </div>
 
-        <div style="margin-bottom:14px;">
-          <label style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">
-            Select New Subject <span style="color:#dc2626;">*</span>
-          </label>
-          <select id="swap-new-subject-select" style="display:none;">
-            <option value="">-- Choose replacement subject --</option>
-            ${availableSubjects.map(s => {
-              const sName = s.name || s;
-              const isCurr = sName === currentSubject;
-              const label = `${s.code ? s.code + ' — ' : ''}${sName}${s.isLab ? ' (Lab)' : ''}${isCurr ? ' (Current)' : ''}`;
-              return `<option value="${esc(sName)}" ${isCurr ? 'disabled' : ''}>${esc(label)}</option>`;
-            }).join('')}
-          </select>
-
-          <!-- Searchable Filter Dropdown Component -->
-          <div class="dropdown-filter" id="swap-subject-dropdown-wrap" style="width:100% !important;min-width:100% !important;max-width:100% !important;">
-            <button type="button" class="dropdown-filter-trigger tt-dropdown-trigger" id="swap-subject-dropdown-trigger" aria-haspopup="listbox" aria-expanded="false" title="Click to search and choose replacement subject" style="width:100% !important;max-width:100% !important;">
-              <div class="dropdown-filter-trigger-left tt-dropdown-trigger-left">
-                <span class="dropdown-filter-trigger-icon tt-dropdown-trigger-icon"><re-icon icon="book-open"></re-icon></span>
-                <span class="dropdown-filter-trigger-text tt-dropdown-trigger-text" id="swap-subject-selected-label">-- Choose replacement subject --</span>
-              </div>
-              <div class="dropdown-filter-trigger-right tt-dropdown-trigger-right">
-                <span class="dropdown-filter-trigger-badge tt-dropdown-trigger-badge" id="swap-subject-selected-badge" style="display:none;"></span>
-                <span class="dropdown-filter-trigger-arrow tt-dropdown-trigger-arrow">▾</span>
-              </div>
-            </button>
-
-            <div class="dropdown-filter-menu tt-dropdown-menu" id="swap-subject-dropdown-menu" style="display:none;width:100% !important;min-width:100% !important;max-width:100% !important;" role="listbox">
-              <div class="dropdown-filter-search-box tt-dropdown-search-box">
-                <span class="dropdown-filter-search-icon tt-dropdown-search-icon"><re-icon icon="search"></re-icon></span>
-                <input type="text" class="dropdown-filter-search-input tt-dropdown-search-input" id="swap-subject-search-input" placeholder="Search subject by name, code…" autocomplete="off" spellcheck="false">
-                <button type="button" class="dropdown-filter-search-clear tt-dropdown-search-clear" id="swap-subject-search-clear" style="display:none;" title="Clear search">✕</button>
-              </div>
-
-              <div class="dropdown-filter-header tt-dropdown-menu-header">
-                <span id="swap-subject-count-text">Available Subjects (${availableSubjects.length})</span>
-                <span class="dropdown-filter-header-hint tt-dropdown-menu-header-hint">Type to filter · Click to select</span>
-              </div>
-
-              <div class="dropdown-filter-list tt-dropdown-list" id="swap-subject-options-list">
-                ${availableSubjects.map(s => {
-                  const sName = s.name || s;
-                  const isCurr = sName === currentSubject;
-                  const code = s.code || '';
-                  const isLab = Boolean(s.isLab || s.type === 'Lab');
-                  const searchStr = `${code} ${sName} ${isLab ? 'lab' : 'theory'}`.toLowerCase();
-                  return `
-                    <div class="dropdown-filter-item tt-dropdown-item ${isCurr ? 'disabled' : ''}" data-value="${esc(sName)}" data-code="${esc(code)}" data-search="${esc(searchStr)}" role="option" aria-disabled="${isCurr ? 'true' : 'false'}" style="${isCurr ? 'opacity:0.55;cursor:not-allowed;' : ''}">
-                      <div class="dropdown-filter-item-left tt-dropdown-item-left">
-                        <span class="dropdown-filter-item-dot tt-dropdown-item-dot"></span>
-                        <span style="color:var(--gM,#2e7d32);font-size:13px;flex-shrink:0;"><re-icon icon="book-open"></re-icon></span>
-                        <span class="dropdown-filter-item-text tt-dropdown-item-text">${esc(sName)}</span>
-                      </div>
-                      <div class="dropdown-filter-item-right tt-dropdown-item-right">
-                        ${code ? `<span class="dropdown-filter-badge tt-dropdown-item-badge">${esc(code)}</span>` : ''}
-                        ${isLab ? `<span style="font-size:9.5px;color:#92400e;background:#fef3c7;border:1px solid #fde68a;font-weight:700;padding:1px 5px;border-radius:4px;">Lab</span>` : ''}
-                        ${isCurr ? `<span style="font-size:10px;color:var(--tmu);font-weight:600;background:#f1f5f9;padding:2px 6px;border-radius:4px;">Current</span>` : ''}
-                        <span class="dropdown-filter-check tt-dropdown-item-check" style="display:none;"><re-icon icon="check"></re-icon></span>
-                      </div>
-                    </div>
-                  `;
-                }).join('')}
-              </div>
-
-              <div class="dropdown-filter-empty tt-dropdown-empty" id="swap-subject-dropdown-empty" style="display:none;">
-                <span class="dropdown-filter-empty-icon tt-dropdown-empty-icon"><re-icon icon="search"></re-icon></span>
-                <div style="font-weight:700;color:var(--td);">No matching subjects found</div>
-                <div style="font-size:11px;color:var(--tmu);">Try a different keyword or code</div>
-              </div>
+        <div id="subj-swap-exchange-container" style="display:none;">
+          <div class="nt" style="flex-direction:column;gap:8px;">
+            <div id="subj-swap-exchange-msg" style="font-size:12.5px;"></div>
+            <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="radio" name="subj-swap-mode" value="reassign" checked style="accent-color:#16182e;cursor:pointer;" />
+                <span><strong>Reassign selected slots only:</strong> Keep existing faculty on other slots.</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="radio" name="subj-swap-mode" value="exchange" style="accent-color:#16182e;cursor:pointer;" />
+                <span><strong>Reciprocal swap:</strong> Exchange subjects between both faculty members.</span>
+              </label>
             </div>
           </div>
         </div>
 
-        <div id="subj-swap-exchange-container" style="display:none;margin-bottom:14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px 14px;">
-          <div id="subj-swap-exchange-msg" style="font-size:12px;color:#166534;margin-bottom:8px;"></div>
-          <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:#14532d;">
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
-              <input type="radio" name="subj-swap-mode" value="reassign" checked style="accent-color:var(--gD,#1b5e20);cursor:pointer;" />
-              <span><b>Reassign selected slots only:</b> Keep existing faculty on other slots.</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
-              <input type="radio" name="subj-swap-mode" value="exchange" style="accent-color:var(--gD,#1b5e20);cursor:pointer;" />
-              <span><b>Reciprocal Swap:</b> Exchange subjects between both faculty members.</span>
-            </label>
+        <div style="${slots.length > 1 ? '' : 'display:none;'}">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+            <span style="font-size:12px;font-weight:700;color:var(--ink);">Slots to update (${slots.length})</span>
+            <button type="button" id="toggle-all-subj-slots" class="fl-link">Deselect all</button>
           </div>
-        </div>
-
-        <div>
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-            <label style="font-size:12px;font-weight:700;color:var(--td);">
-              Scheduled Slots to Update (${slots.length})
-            </label>
-            <button type="button" id="toggle-all-subj-slots" style="background:none;border:none;color:var(--gM,#388e3c);font-weight:700;font-size:11.5px;cursor:pointer;text-decoration:underline;">
-              Deselect All
-            </button>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:180px;overflow-y:auto;padding:2px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;max-height:96px;overflow-y:auto;">
             ${slots.map(s => {
               const sId = String(s.id || s._id);
               return `
-                <label class="swap-slot-item" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border:1.5px solid var(--br, rgba(27,94,32,0.18));border-radius:8px;background:var(--surface,#fff);cursor:pointer;font-size:12px;">
-                  <input type="checkbox" class="swap-subj-slot-cb" value="${esc(sId)}" checked style="accent-color:var(--gD,#1b5e20);cursor:pointer;" />
-                  <div style="min-width:0;flex:1;">
-                    <div style="font-weight:700;color:var(--gD,#1b5e20);display:flex;align-items:center;gap:6px;">
-                      ${esc(s.day)} <span class="pill" style="font-size:10px;padding:1px 6px;background:#e8f5e9;color:#1b5e20;border:1px solid #a5d6a7;border-radius:4px;font-weight:700;">${esc(s.period)}</span>
-                    </div>
-                    <div style="font-size:11px;color:var(--tmu);margin-top:2px;">
-                      ${esc(timeFor(s.period))} · Room: ${esc(s.room || 'TBD')}
-                    </div>
-                  </div>
+                <label class="bt" style="cursor:pointer;height:28px;font-size:11.5px;">
+                  <input type="checkbox" class="swap-subj-slot-cb" value="${esc(sId)}" checked style="accent-color:#16182e;cursor:pointer;" />
+                  <span>${esc(String(s.day || '').slice(0, 3))} ${esc(s.period)}</span>
                 </label>
               `;
             }).join('')}
@@ -4689,11 +5555,9 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
         </div>
       </div>
 
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;border-top:1px solid var(--br);padding-top:14px;">
-        <button type="button" class="btn-out" id="cancel-subj-swap-btn" style="padding:7px 16px;">Cancel</button>
-        <button type="button" class="btn-pri" id="apply-subj-swap-btn" style="padding:7px 20px;font-weight:700;background:var(--gD,#1b5e20);border-color:var(--gD,#1b5e20);color:#ffffff;">
-          <re-icon icon="check"></re-icon> Apply Subject Swap
-        </button>
+      <div class="mf">
+        <button type="button" class="btn lt" id="cancel-subj-swap-btn">Cancel</button>
+        <button type="button" class="btn pri" id="apply-subj-swap-btn" disabled>Swap subject</button>
       </div>
     </div>
   `;
@@ -4710,124 +5574,31 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
   backdrop.addEventListener('click', e => { if (e.target === backdrop) closeModal(); });
 
   const selectEl = backdrop.querySelector('#swap-new-subject-select');
+  const applyBtn = backdrop.querySelector('#apply-subj-swap-btn');
   const exchangeContainer = backdrop.querySelector('#subj-swap-exchange-container');
   const exchangeMsg = backdrop.querySelector('#subj-swap-exchange-msg');
+  const filterInput = backdrop.querySelector('#swap-subject-search-input');
+  const optList = backdrop.querySelector('#swap-subject-options-list');
 
-  // Searchable filter dropdown controller for subjects
-  const sddWrap = backdrop.querySelector('#swap-subject-dropdown-wrap');
-  const sddTrigger = backdrop.querySelector('#swap-subject-dropdown-trigger');
-  const sddMenu = backdrop.querySelector('#swap-subject-dropdown-menu');
-  const sddSearchInput = backdrop.querySelector('#swap-subject-search-input');
-  const sddSearchClear = backdrop.querySelector('#swap-subject-search-clear');
-  const sddCountText = backdrop.querySelector('#swap-subject-count-text');
-  const sddList = backdrop.querySelector('#swap-subject-options-list');
-  const sddEmpty = backdrop.querySelector('#swap-subject-dropdown-empty');
-  const sddLabel = backdrop.querySelector('#swap-subject-selected-label');
-  const sddBadge = backdrop.querySelector('#swap-subject-selected-badge');
-
-  const openSubjectDropdown = () => {
-    if (!sddMenu || !sddWrap) return;
-    sddWrap.classList.add('is-open');
-    sddMenu.style.display = 'block';
-    sddTrigger?.setAttribute('aria-expanded', 'true');
-    setTimeout(() => sddSearchInput?.focus(), 50);
-  };
-
-  const closeSubjectDropdown = () => {
-    if (!sddMenu || !sddWrap) return;
-    sddWrap.classList.remove('is-open');
-    sddMenu.style.display = 'none';
-    sddTrigger?.setAttribute('aria-expanded', 'false');
-  };
-
-  sddTrigger?.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (sddWrap.classList.contains('is-open')) {
-      closeSubjectDropdown();
-    } else {
-      openSubjectDropdown();
-    }
-  });
-
-  const filterSubjectDropdown = (query) => {
-    const q = (query || '').toLowerCase().trim();
-    if (sddSearchClear) sddSearchClear.style.display = q ? 'flex' : 'none';
-    const items = sddList ? sddList.querySelectorAll('.dropdown-filter-item') : [];
-    let matchCount = 0;
-    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
-
-    items.forEach(item => {
-      const searchData = (item.dataset.search || '').toLowerCase();
-      const val = (item.dataset.value || '').toLowerCase();
-      const code = (item.dataset.code || '').toLowerCase();
-      const text = (item.textContent || '').toLowerCase();
-      const isMatch = tokens.length === 0 || tokens.every(tok =>
-        searchData.includes(tok) || val.includes(tok) || code.includes(tok) || text.includes(tok)
-      );
-      item.style.display = isMatch ? 'flex' : 'none';
-      if (isMatch) matchCount++;
+  filterInput?.addEventListener('input', (e) => {
+    const q = String(e.target.value || '').toLowerCase().trim();
+    optList?.querySelectorAll('.tt-wm-opt-card').forEach(btn => {
+      const hay = btn.dataset.search || '';
+      btn.style.display = !q || hay.includes(q) ? 'flex' : 'none';
     });
-
-    if (sddCountText) {
-      sddCountText.textContent = q ? `${matchCount} matching subjects` : `Available Subjects (${items.length})`;
-    }
-    if (sddEmpty) {
-      sddEmpty.style.display = matchCount === 0 ? 'flex' : 'none';
-    }
-  };
-
-  sddSearchInput?.addEventListener('input', (e) => {
-    filterSubjectDropdown(e.target.value);
   });
 
-  sddSearchClear?.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (sddSearchInput) {
-      sddSearchInput.value = '';
-      filterSubjectDropdown('');
-      sddSearchInput.focus();
-    }
-  });
-
-  sddList?.querySelectorAll('.dropdown-filter-item').forEach(item => {
-    item.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (item.classList.contains('disabled')) return;
-      const val = item.dataset.value;
-      const code = item.dataset.code;
-
-      selectEl.value = val;
-      selectEl.dispatchEvent(new Event('change'));
-
-      if (sddLabel) sddLabel.textContent = val;
-      if (sddBadge) {
-        if (code) {
-          sddBadge.textContent = code;
-          sddBadge.style.display = 'inline-block';
-        } else {
-          sddBadge.style.display = 'none';
-        }
+  optList?.querySelectorAll('.tt-wm-opt-card').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (btn.disabled) return;
+      const val = btn.dataset.value || '';
+      optList.querySelectorAll('.tt-wm-opt-card').forEach(b => b.classList.toggle('selected', b === btn));
+      if (selectEl) {
+        selectEl.value = val;
+        selectEl.dispatchEvent(new Event('change'));
       }
-
-      sddList.querySelectorAll('.dropdown-filter-item').forEach(it => {
-        const isThis = it.dataset.value === val;
-        it.classList.toggle('selected', isThis);
-        it.classList.toggle('is-selected', isThis);
-        const check = it.querySelector('.dropdown-filter-check');
-        if (check) check.style.display = isThis ? 'inline-flex' : 'none';
-      });
-
-      closeSubjectDropdown();
+      if (applyBtn) applyBtn.disabled = !val;
     });
-  });
-
-  backdrop.addEventListener('click', (e) => {
-    if (!e.target.closest('#swap-subject-dropdown-wrap')) {
-      closeSubjectDropdown();
-    }
   });
 
   selectEl?.addEventListener('change', () => {
@@ -4836,7 +5607,6 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
       exchangeContainer.style.display = 'none';
       return;
     }
-    // Check if another teacher in this section already teaches the chosen subject
     const otherFacultySlots = (state.entries || []).filter(e =>
       (!currentSection || e.section === currentSection) &&
       e.subject === chosen &&
@@ -4844,23 +5614,21 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
     );
     if (otherFacultySlots.length > 0) {
       const otherTeacher = otherFacultySlots[0].teacher;
-      exchangeMsg.innerHTML = `<re-icon icon="info-circle"></re-icon> <b>${esc(chosen)}</b> is currently taught by <b>${esc(otherTeacher)}</b> in this section (${otherFacultySlots.length} slots).`;
+      exchangeMsg.innerHTML = `<strong>${esc(chosen)}</strong> is currently taught by <strong>${esc(otherTeacher)}</strong> in this section (${otherFacultySlots.length} slots).`;
       exchangeContainer.style.display = 'block';
     } else {
       exchangeContainer.style.display = 'none';
     }
   });
 
-  // Toggle all checkboxes
   const toggleBtn = backdrop.querySelector('#toggle-all-subj-slots');
   toggleBtn?.addEventListener('click', () => {
     const cbs = backdrop.querySelectorAll('.swap-subj-slot-cb');
     const anyUnchecked = Array.from(cbs).some(cb => !cb.checked);
     cbs.forEach(cb => { cb.checked = anyUnchecked; });
-    toggleBtn.textContent = anyUnchecked ? 'Deselect All' : 'Select All';
+    toggleBtn.textContent = anyUnchecked ? 'Deselect all' : 'Select all';
   });
 
-  // Apply button
   backdrop.querySelector('#apply-subj-swap-btn')?.addEventListener('click', () => {
     const newSubjectName = selectEl.value;
     if (!newSubjectName) {
@@ -4894,7 +5662,6 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
       }
     };
 
-    // Permission checks (PER-12 pinned / PER-14 combined) covering every slot that will change
     const touchedEntries = (state.entries || []).filter(entry => checkedIds.includes(String(entry.id || entry._id)));
     const reciprocalEntries = mode === 'exchange'
       ? (state.entries || []).filter(entry =>
@@ -4955,6 +5722,8 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
     return notify('Teacher swapping is only available in Development mode.', 'info');
   }
 
+  document.getElementById('teacher-swap-modal')?.remove();
+
   const currentSection = state.filterSection;
   const slots = (state.entries || []).filter(e =>
     (!currentSection || e.section === currentSection) &&
@@ -4967,7 +5736,6 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
     return notify(`No active draft slots found for "${currentSubject}" in ${currentSection || 'current section'}.`, 'warn');
   }
 
-  // Get available teachers - Filtered to CSE faculty only per user requirement
   const isCseTeacher = (t) => {
     const rawDept = String(t.department || t.deptName || t.dept || '').toLowerCase();
     const deptCode = String(t.deptCode || (typeof getTeacherDeptCode === 'function' ? getTeacherDeptCode(t.fullName || t.name || t.username) : '')).toUpperCase();
@@ -4995,138 +5763,117 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
 
   let cseTeachers = rawTeachers.filter(isCseTeacher);
   if (!cseTeachers.length) {
-    cseTeachers = rawTeachers; // Graceful fallback if no dept metadata is tagged
+    cseTeachers = rawTeachers;
   }
 
+  const allEntriesPool = (state.entries || []).concat(state.production || []);
   let teachersList = cseTeachers.map(t => {
     const name = (t.fullName || t.name || t.username || '').trim();
+    const maxHours = Number(t.maxHours || t.weeklyMaxHours || t.workloadLimit || 24);
+    const loadHours = (state.entries || [])
+      .filter(e => e.teacher === name)
+      .reduce((sum, e) => sum + Number(e.duration || e.span || 1), 0);
+    const onLeave = (state.activeLeaves || []).find(l => (l.teacherName || '').toLowerCase() === name.toLowerCase());
+    const otherEntries = allEntriesPool.filter(e => e.teacher === name && (!currentSection || e.section !== currentSection));
+    const clashes = [];
+    slots.forEach(ts => {
+      const clash = otherEntries.find(o => o.day === ts.day && (o.period === ts.period || slotCoversPeriod(o, ts.period) || slotCoversPeriod(ts, o.period)));
+      if (clash) clashes.push({ ts, clash });
+    });
+    const isCurr = name === currentTeacher;
+    let statusText = `Free at all ${slots.length} time${slots.length === 1 ? '' : 's'} · ${loadHours} of ${maxHours}`;
+    let isBusy = false;
+    if (isCurr) {
+      statusText = `Current · ${loadHours} of ${maxHours}`;
+    } else if (onLeave) {
+      statusText = `On ${onLeave.leaveType || 'leave'} · ${loadHours} of ${maxHours}`;
+      isBusy = true;
+    } else if (clashes.length) {
+      const first = clashes[0];
+      statusText = `Busy ${String(first.ts.day || '').slice(0, 3)} ${first.ts.period} (${first.clash.section || 'another class'}) · ${loadHours} of ${maxHours}`;
+      isBusy = true;
+    }
     return {
       name,
-      dept: 'CSE', // User instruction: "use cse only" -> badge must clearly say "CSE"
-      designation: t.designation || ''
+      dept: 'CSE',
+      designation: t.designation || '',
+      isCurr,
+      isBusy,
+      statusText,
+      searchStr: `${name} cse ${t.designation || ''}`.toLowerCase()
     };
   });
-  teachersList.sort((a, b) => a.name.localeCompare(b.name));
+
+  // Sort: current first (if any), then free faculty alphabetically, then busy faculty alphabetically
+  teachersList.sort((a, b) => {
+    if (a.isCurr !== b.isCurr) return a.isCurr ? -1 : 1;
+    if (a.isBusy !== b.isBusy) return a.isBusy ? 1 : -1;
+    return a.name.localeCompare(b.name);
+  });
 
   const backdrop = document.createElement('div');
-  backdrop.className = 'modal-bg open';
+  backdrop.className = 'modal-bg open tt-wm-modal';
   backdrop.id = 'teacher-swap-modal';
 
+  const partText = partFilter ? ` ${partFilter}` : (slots.some(s => isSlotLabPart(s)) ? ' lab' : ' theory');
+
   backdrop.innerHTML = `
-    <div class="modal modal-lg" style="max-width:780px;width:95%;">
-      <div class="modal-hd">
-        <div>
-          <div class="modal-eyebrow" style="color:var(--gD,#1b5e20);font-weight:700;font-size:11px;letter-spacing:0.5px;">DEVELOPMENT · TEACHER-ONLY SWAP</div>
-          <h2 class="modal-title" style="display:flex;align-items:center;gap:8px;font-size:18px;color:var(--td,#1a2e1a);">
-            <re-icon icon="users" style="color:var(--gM,#2e7d32);"></re-icon> Swap Faculty (Same Subject)
-          </h2>
-          <div class="modal-sub" style="font-size:12.5px;color:var(--tmu);margin-top:2px;">
-            Class: <b>${esc(currentSection || 'Current Class')}</b> · Subject: <b style="color:var(--td);">${esc(currentSubject)}</b>
-          </div>
+    <div class="mod" style="max-width:500px;">
+      <div class="mh">
+        <div style="flex:1;min-width:0;">
+          <h2>Swap teacher</h2>
+          <p>${esc(formatSubjectDisplay(currentSubject))}${esc(partText)} in ${esc(currentSection || 'Current Class')}</p>
         </div>
-        <button type="button" class="modal-close" id="close-teacher-swap-modal">×</button>
+        <button type="button" class="ib" id="close-teacher-swap-modal" aria-label="Close">×</button>
       </div>
 
-      <div class="modal-body" style="padding:14px 0 16px;">
-        <div class="teacher-swap-rule-box" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:12.5px;color:#166534;line-height:1.5;">
-          <b><re-icon icon="info-circle" style="color:#16a34a;"></re-icon> Teacher-Only Swap Rule:</b> The subject (<b>${esc(currentSubject)}</b>) remains assigned to the scheduled time slots. Only the assigned faculty member will be replaced.
+      <div class="mb">
+        <select id="swap-new-teacher-select" style="display:none;">
+          <option value="${esc(currentTeacher || '')}">${esc(currentTeacher || '')}</option>
+          ${teachersList.filter(t => !t.isCurr).map(t => `<option value="${esc(t.name)}">${esc(t.name)}</option>`).join('')}
+        </select>
+
+        ${teachersList.length > 6 ? `
+          <div class="fv-search-wrap">
+            <input type="text" class="fv-input" id="swap-teacher-search-input" placeholder="Search CSE faculty by name" autocomplete="off" spellcheck="false" style="height:38px;font-size:13px;">
+            <span class="fv-search-ico">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            </span>
+          </div>
+        ` : ''}
+
+        <div id="swap-teacher-options-list" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto;">
+          ${teachersList.map(t => `
+            <button type="button" class="tt-wm-opt-card ${t.isCurr ? 'selected' : ''}" data-value="${esc(t.name)}" data-search="${esc(t.searchStr)}" ${t.isBusy ? 'disabled' : ''}>
+              <div style="min-width:0;text-align:left;flex:1;">
+                <div style="font-size:13.5px;font-weight:700;color:var(--ink);display:flex;align-items:center;gap:6px;">
+                  <span>${esc(t.name)}</span>
+                </div>
+                <div style="font-size:12px;margin-top:3px;color:${t.isBusy ? '#d97762' : 'var(--mut)'};">
+                  ${esc(t.statusText)}
+                </div>
+              </div>
+              <span class="tt-wm-opt-check" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </span>
+            </button>
+          `).join('')}
         </div>
 
-        <div style="margin-bottom:14px;">
-          <label style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">
-            Select New Faculty Member <span style="color:#dc2626;">*</span>
-          </label>
-          <select id="swap-new-teacher-select" style="display:none;">
-            <option value="">-- Choose replacement faculty --</option>
-            ${teachersList.map(t => {
-              const isCurr = t.name === currentTeacher;
-              const label = `${t.name} (CSE)${isCurr ? ' (Current)' : ''}`;
-              return `<option value="${esc(t.name)}" ${isCurr ? 'disabled' : ''}>${esc(label)}</option>`;
-            }).join('')}
-          </select>
+        <div id="teacher-availability-feedback" style="display:none;"></div>
 
-          <!-- Searchable Filter Dropdown Component -->
-          <div class="dropdown-filter" id="swap-teacher-dropdown-wrap" style="width:100% !important;min-width:100% !important;max-width:100% !important;">
-            <button type="button" class="dropdown-filter-trigger tt-dropdown-trigger" id="swap-teacher-dropdown-trigger" aria-haspopup="listbox" aria-expanded="false" title="Click to search and choose replacement CSE faculty" style="width:100% !important;max-width:100% !important;">
-              <div class="dropdown-filter-trigger-left tt-dropdown-trigger-left">
-                <span class="dropdown-filter-trigger-icon tt-dropdown-trigger-icon"><re-icon icon="user"></re-icon></span>
-                <span class="dropdown-filter-trigger-text tt-dropdown-trigger-text" id="swap-teacher-selected-label">-- Choose replacement faculty --</span>
-              </div>
-              <div class="dropdown-filter-trigger-right tt-dropdown-trigger-right">
-                <span class="dropdown-filter-trigger-badge tt-dropdown-trigger-badge" id="swap-teacher-selected-badge" style="display:none;"></span>
-                <span class="dropdown-filter-trigger-arrow tt-dropdown-trigger-arrow">▾</span>
-              </div>
-            </button>
-
-            <div class="dropdown-filter-menu tt-dropdown-menu" id="swap-teacher-dropdown-menu" style="display:none;width:100% !important;min-width:100% !important;max-width:100% !important;" role="listbox">
-              <div class="dropdown-filter-search-box tt-dropdown-search-box">
-                <span class="dropdown-filter-search-icon tt-dropdown-search-icon"><re-icon icon="search"></re-icon></span>
-                <input type="text" class="dropdown-filter-search-input tt-dropdown-search-input" id="swap-teacher-search-input" placeholder="Search CSE faculty by name…" autocomplete="off" spellcheck="false">
-                <button type="button" class="dropdown-filter-search-clear tt-dropdown-search-clear" id="swap-teacher-search-clear" style="display:none;" title="Clear search">✕</button>
-              </div>
-
-              <div class="dropdown-filter-header tt-dropdown-menu-header">
-                <span id="swap-teacher-count-text">Available CSE Faculty (${teachersList.length})</span>
-                <span class="dropdown-filter-header-hint tt-dropdown-menu-header-hint">Type to filter · Click to select</span>
-              </div>
-
-              <div class="dropdown-filter-list tt-dropdown-list" id="swap-teacher-options-list">
-                ${teachersList.map(t => {
-                  const isCurr = t.name === currentTeacher;
-                  const dept = 'CSE';
-                  const desig = t.designation || '';
-                  const searchStr = `${t.name} cse ${desig}`.toLowerCase();
-                  return `
-                    <div class="dropdown-filter-item tt-dropdown-item ${isCurr ? 'disabled' : ''}" data-value="${esc(t.name)}" data-dept="CSE" data-search="${esc(searchStr)}" role="option" aria-disabled="${isCurr ? 'true' : 'false'}" style="${isCurr ? 'opacity:0.55;cursor:not-allowed;' : ''}">
-                      <div class="dropdown-filter-item-left tt-dropdown-item-left">
-                        <span class="dropdown-filter-item-dot tt-dropdown-item-dot"></span>
-                        <span style="color:var(--gM,#2e7d32);font-size:13px;flex-shrink:0;"><re-icon icon="user"></re-icon></span>
-                        <span class="dropdown-filter-item-text tt-dropdown-item-text">${esc(t.name)}</span>
-                      </div>
-                      <div class="dropdown-filter-item-right tt-dropdown-item-right">
-                        <span class="dropdown-filter-badge tt-dropdown-item-badge">CSE</span>
-                        ${isCurr ? `<span style="font-size:10px;color:var(--tmu);font-weight:600;background:#f1f5f9;padding:2px 6px;border-radius:4px;">Current</span>` : ''}
-                        <span class="dropdown-filter-check tt-dropdown-item-check" style="display:none;"><re-icon icon="check"></re-icon></span>
-                      </div>
-                    </div>
-                  `;
-                }).join('')}
-              </div>
-
-              <div class="dropdown-filter-empty tt-dropdown-empty" id="swap-teacher-dropdown-empty" style="display:none;">
-                <span class="dropdown-filter-empty-icon tt-dropdown-empty-icon"><re-icon icon="search"></re-icon></span>
-                <div style="font-weight:700;color:var(--td);">No matching CSE faculty found</div>
-                <div style="font-size:11px;color:var(--tmu);">Try typing another CSE faculty member's name</div>
-              </div>
-            </div>
+        <div style="${slots.length > 1 ? '' : 'display:none;'}">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+            <span style="font-size:12px;font-weight:700;color:var(--ink);">Slots to reassign (${slots.length})</span>
+            <button type="button" id="toggle-all-teacher-slots" class="fl-link">Deselect all</button>
           </div>
-        </div>
-
-        <div id="teacher-availability-feedback" style="display:none;margin-bottom:14px;"></div>
-
-        <div>
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-            <label style="font-size:12px;font-weight:700;color:var(--td);">
-              Scheduled Slots to Reassign (${slots.length})
-            </label>
-            <button type="button" id="toggle-all-teacher-slots" style="background:none;border:none;color:var(--gM,#2e7d32);font-weight:700;font-size:11.5px;cursor:pointer;text-decoration:underline;">
-              Deselect All
-            </button>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:180px;overflow-y:auto;padding:2px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;max-height:96px;overflow-y:auto;">
             ${slots.map(s => {
               const sId = String(s.id || s._id);
               return `
-                <label class="swap-slot-item" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border:1.5px solid var(--br, rgba(27,94,32,0.18));border-radius:8px;background:var(--surface,#fff);cursor:pointer;font-size:12px;">
-                  <input type="checkbox" class="swap-teacher-slot-cb" value="${esc(sId)}" checked style="accent-color:var(--gD,#1b5e20);cursor:pointer;" />
-                  <div style="min-width:0;flex:1;">
-                    <div style="font-weight:700;color:var(--gD,#1b5e20);display:flex;align-items:center;gap:6px;">
-                      ${esc(s.day)} <span class="pill" style="font-size:10px;padding:1px 6px;background:#e8f5e9;color:#1b5e20;border:1px solid #a5d6a7;border-radius:4px;font-weight:700;">${esc(s.period)}</span>
-                    </div>
-                    <div style="font-size:11px;color:var(--tmu);margin-top:2px;">
-                      ${esc(timeFor(s.period))} · Room: ${esc(s.room || 'TBD')}
-                    </div>
-                  </div>
+                <label class="bt" style="cursor:pointer;height:28px;font-size:11.5px;">
+                  <input type="checkbox" class="swap-teacher-slot-cb" value="${esc(sId)}" checked style="accent-color:#16182e;cursor:pointer;" />
+                  <span>${esc(String(s.day || '').slice(0, 3))} ${esc(s.period)}</span>
                 </label>
               `;
             }).join('')}
@@ -5134,11 +5881,9 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
         </div>
       </div>
 
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;border-top:1px solid var(--br);padding-top:14px;">
-        <button type="button" class="btn-out" id="cancel-teacher-swap-btn" style="padding:7px 16px;">Cancel</button>
-        <button type="button" class="btn-pri" id="apply-teacher-swap-btn" style="padding:7px 20px;font-weight:700;background:var(--gD,#1b5e20);border-color:var(--gD,#1b5e20);color:#ffffff;">
-          <re-icon icon="check"></re-icon> Apply Faculty Swap
-        </button>
+      <div class="mf">
+        <button type="button" class="btn lt" id="cancel-teacher-swap-btn">Cancel</button>
+        <button type="button" class="btn pri" id="apply-teacher-swap-btn" disabled>Swap teacher</button>
       </div>
     </div>
   `;
@@ -5155,132 +5900,23 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
   backdrop.addEventListener('click', e => { if (e.target === backdrop) closeModal(); });
 
   const selectEl = backdrop.querySelector('#swap-new-teacher-select');
+  const applyBtn = backdrop.querySelector('#apply-teacher-swap-btn');
   const feedbackEl = backdrop.querySelector('#teacher-availability-feedback');
+  const filterInput = backdrop.querySelector('#swap-teacher-search-input');
+  const optList = backdrop.querySelector('#swap-teacher-options-list');
 
-  // Searchable filter dropdown controller
-  const ddWrap = backdrop.querySelector('#swap-teacher-dropdown-wrap');
-  const ddTrigger = backdrop.querySelector('#swap-teacher-dropdown-trigger');
-  const ddMenu = backdrop.querySelector('#swap-teacher-dropdown-menu');
-  const ddSearchInput = backdrop.querySelector('#swap-teacher-search-input');
-  const ddSearchClear = backdrop.querySelector('#swap-teacher-search-clear');
-  const ddCountText = backdrop.querySelector('#swap-teacher-count-text');
-  const ddList = backdrop.querySelector('#swap-teacher-options-list');
-  const ddEmpty = backdrop.querySelector('#swap-teacher-dropdown-empty');
-  const selectedLabel = backdrop.querySelector('#swap-teacher-selected-label');
-  const selectedBadge = backdrop.querySelector('#swap-teacher-selected-badge');
-
-  const openTeacherDropdown = () => {
-    if (!ddMenu || !ddWrap) return;
-    ddWrap.classList.add('is-open');
-    ddMenu.style.display = 'block';
-    ddTrigger?.setAttribute('aria-expanded', 'true');
-    setTimeout(() => ddSearchInput?.focus(), 50);
-  };
-
-  const closeTeacherDropdown = () => {
-    if (!ddMenu || !ddWrap) return;
-    ddWrap.classList.remove('is-open');
-    ddMenu.style.display = 'none';
-    ddTrigger?.setAttribute('aria-expanded', 'false');
-  };
-
-  ddTrigger?.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (ddWrap.classList.contains('is-open')) {
-      closeTeacherDropdown();
-    } else {
-      openTeacherDropdown();
-    }
-  });
-
-  const filterTeacherDropdown = (query) => {
-    const q = (query || '').toLowerCase().trim();
-    if (ddSearchClear) ddSearchClear.style.display = q ? 'flex' : 'none';
-    const items = ddList ? ddList.querySelectorAll('.dropdown-filter-item') : [];
-    let matchCount = 0;
-    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
-
-    items.forEach(item => {
-      const searchData = (item.dataset.search || '').toLowerCase();
-      const val = (item.dataset.value || '').toLowerCase();
-      const text = (item.textContent || '').toLowerCase();
-      const isMatch = tokens.length === 0 || tokens.every(tok =>
-        searchData.includes(tok) || val.includes(tok) || text.includes(tok)
-      );
-      item.style.display = isMatch ? 'flex' : 'none';
-      if (isMatch) matchCount++;
+  filterInput?.addEventListener('input', (e) => {
+    const q = String(e.target.value || '').toLowerCase().trim();
+    optList?.querySelectorAll('.tt-wm-opt-card').forEach(btn => {
+      const hay = btn.dataset.search || '';
+      btn.style.display = !q || hay.includes(q) ? 'flex' : 'none';
     });
-
-    if (ddCountText) {
-      ddCountText.textContent = q ? `${matchCount} matching CSE faculty` : `Available CSE Faculty (${items.length})`;
-    }
-    if (ddEmpty) {
-      ddEmpty.style.display = matchCount === 0 ? 'flex' : 'none';
-    }
-  };
-
-  ddSearchInput?.addEventListener('input', (e) => {
-    filterTeacherDropdown(e.target.value);
-  });
-
-  ddSearchClear?.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (ddSearchInput) {
-      ddSearchInput.value = '';
-      filterTeacherDropdown('');
-      ddSearchInput.focus();
-    }
-  });
-
-  // Handle option selection
-  ddList?.querySelectorAll('.dropdown-filter-item').forEach(item => {
-    item.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (item.classList.contains('disabled')) return;
-      const val = item.dataset.value;
-      const dept = item.dataset.dept;
-
-      // Update hidden select & fire change
-      selectEl.value = val;
-      selectEl.dispatchEvent(new Event('change'));
-
-      // Update trigger label & badge
-      if (selectedLabel) selectedLabel.textContent = val;
-      if (selectedBadge) {
-        if (dept) {
-          selectedBadge.textContent = dept;
-          selectedBadge.style.display = 'inline-block';
-        } else {
-          selectedBadge.style.display = 'none';
-        }
-      }
-
-      // Update selected class & checkmark
-      ddList.querySelectorAll('.dropdown-filter-item').forEach(it => {
-        const isThis = it.dataset.value === val;
-        it.classList.toggle('selected', isThis);
-        it.classList.toggle('is-selected', isThis);
-        const check = it.querySelector('.dropdown-filter-check');
-        if (check) check.style.display = isThis ? 'inline-flex' : 'none';
-      });
-
-      closeTeacherDropdown();
-    });
-  });
-
-  // Close dropdown on click outside
-  backdrop.addEventListener('click', (e) => {
-    if (!e.target.closest('#swap-teacher-dropdown-wrap')) {
-      closeTeacherDropdown();
-    }
   });
 
   const checkAvailability = () => {
     const newTeacherName = selectEl.value;
-    if (!newTeacherName) {
+    if (applyBtn) applyBtn.disabled = !newTeacherName || newTeacherName === currentTeacher;
+    if (!newTeacherName || newTeacherName === currentTeacher) {
       feedbackEl.style.display = 'none';
       return;
     }
@@ -5289,53 +5925,50 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
     const targetSlots = slots.filter(s => checkedIds.includes(String(s.id || s._id)));
     const issues = [];
 
-    // Check leaves
     const onLeave = (state.activeLeaves || []).find(l => (l.teacherName || '').toLowerCase() === newTeacherName.toLowerCase());
     if (onLeave) {
-      issues.push(`Faculty is registered on <b>${esc(onLeave.leaveType || 'Leave')}</b>.`);
+      issues.push(`Faculty is registered on <strong>${esc(onLeave.leaveType || 'Leave')}</strong>.`);
     }
 
-    // Check other class double-bookings
     const allOtherEntries = (state.entries || []).concat(state.production || []).filter(e =>
       e.teacher === newTeacherName && (!currentSection || e.section !== currentSection)
     );
     targetSlots.forEach(ts => {
-      const clash = allOtherEntries.find(o => o.day === ts.day && o.period === ts.period);
+      const clash = allOtherEntries.find(o => o.day === ts.day && (o.period === ts.period || slotCoversPeriod(o, ts.period) || slotCoversPeriod(ts, o.period)));
       if (clash) {
-        issues.push(`Double-booked on <b>${ts.day} ${ts.period}</b> in <b>${esc(clash.section || 'Another Class')}</b>.`);
+        issues.push(`Double-booked on <strong>${esc(ts.day)} ${esc(ts.period)}</strong> in <strong>${esc(clash.section || 'Another Class')}</strong>.`);
       }
     });
 
-    feedbackEl.style.display = 'block';
     if (issues.length) {
-      feedbackEl.innerHTML = `
-        <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 14px;font-size:12px;color:#92400e;">
-          <div style="font-weight:700;margin-bottom:4px;display:flex;align-items:center;gap:6px;">
-            <re-icon icon="alert-triangle"></re-icon> Potential Scheduling Conflicts Detected:
-          </div>
-          <ul style="margin:0;padding-left:18px;line-height:1.5;">
-            ${issues.map(iss => `<li>${iss}</li>`).join('')}
-          </ul>
-        </div>
-      `;
+      feedbackEl.style.display = 'block';
+      feedbackEl.innerHTML = `<div class="nt warn">${issues.join('<br>')}</div>`;
     } else {
-      feedbackEl.innerHTML = `
-        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:8px 12px;font-size:12px;color:#166534;display:flex;align-items:center;gap:6px;">
-          <re-icon icon="check"></re-icon> <b>${esc(newTeacherName)}</b> is available for all selected time slots.
-        </div>
-      `;
+      feedbackEl.style.display = 'none';
     }
   };
 
+  optList?.querySelectorAll('.tt-wm-opt-card').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (btn.disabled) return;
+      const val = btn.dataset.value || '';
+      optList.querySelectorAll('.tt-wm-opt-card').forEach(b => b.classList.toggle('selected', b === btn));
+      if (selectEl) {
+        selectEl.value = val;
+        selectEl.dispatchEvent(new Event('change'));
+      }
+      checkAvailability();
+    });
+  });
+
   selectEl?.addEventListener('change', checkAvailability);
 
-  // Toggle all checkboxes
   const toggleBtn = backdrop.querySelector('#toggle-all-teacher-slots');
   toggleBtn?.addEventListener('click', () => {
     const cbs = backdrop.querySelectorAll('.swap-teacher-slot-cb');
     const anyUnchecked = Array.from(cbs).some(cb => !cb.checked);
     cbs.forEach(cb => { cb.checked = anyUnchecked; });
-    toggleBtn.textContent = anyUnchecked ? 'Deselect All' : 'Select All';
+    toggleBtn.textContent = anyUnchecked ? 'Deselect all' : 'Select all';
     checkAvailability();
   });
 
@@ -5343,10 +5976,9 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
     cb.addEventListener('change', checkAvailability);
   });
 
-  // Apply button
   backdrop.querySelector('#apply-teacher-swap-btn')?.addEventListener('click', () => {
     const newTeacherName = selectEl.value;
-    if (!newTeacherName) {
+    if (!newTeacherName || newTeacherName === currentTeacher) {
       return notify('Please select a replacement faculty member.', 'warn');
     }
 
@@ -5933,64 +6565,73 @@ function grid(entries, editable) {
   const starts = new Map(entries.map(x => [`${x.day}:${x.period}`, x]));
   const occupied = new Set();
   const isFrozen = state.freezePanes !== false;
-  const uniqueSubjKeys = [...new Set((entries || []).map(x => String(x?.subject || '').trim().toLowerCase()).filter(Boolean))].sort();
-  const gridColorMap = new Map(uniqueSubjKeys.map((k, idx) => [k, idx]));
+  const activeDays = getActiveDays();
+  const teachingPeriods = PERIODS.filter(p => !BREAK_PERIODS.has(p[0]));
+  const teachingIndexByCode = new Map(teachingPeriods.map((p, idx) => [p[0], idx]));
 
-  let html = `<div class="timetable-wrap ${isFrozen ? 'frozen-panes' : ''}">
-    <table class="tt-grid">
-      <thead>
-        <tr>
-          <th>
-            <div class="day-time-head">
-              <span>Day / Time</span>
-              <button type="button" class="th-freeze-btn ${isFrozen ? 'active' : ''}" id="th-freeze-toggle" title="${isFrozen ? 'Day & Timing frozen on scroll. Click to unfreeze' : 'Click to freeze Day & Timing headers on scroll'}">
-                <re-icon icon="pin"></re-icon>
-              </button>
-            </div>
-          </th>
-          ${PERIODS.map(p => `<th>
-            <div class="period-head">
-              <span class="p-name">${esc(p[3] || p[0])}</span>
-              <span class="p-time">${esc(format12h(p[1]))} – ${esc(format12h(p[2]))}</span>
-            </div>
-          </th>`).join('')}
-        </tr>
-      </thead>
-      <tbody>`;
+  const parseMin = (hhmm) => {
+    const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
+    return m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : null;
+  };
+  const breakCols = [];
+  let prevEndMin = null;
+  let sawBreak = false;
+  let tCol = 0;
+  PERIODS.forEach(p => {
+    if (BREAK_PERIODS.has(p[0])) {
+      sawBreak = true;
+      return;
+    }
+    const startMin = parseMin(p[1]);
+    const endMin = parseMin(p[2]);
+    if (tCol > 0 && (sawBreak || (prevEndMin !== null && startMin !== null && startMin > prevEndMin))) {
+      breakCols.push(tCol + 2);
+    }
+    sawBreak = false;
+    prevEndMin = endMin;
+    tCol += 1;
+  });
 
-  getActiveDays().forEach(day => {
-    html += `<tr>
-      <td>
-        <div style="display:flex;align-items:center;justify-content:space-between">
-          <div class="day-label">${day}</div>
-          ${editable ? `<button type="button" class="duplicate-day-btn" data-day="${day}" title="Duplicate ${day}'s schedule to another day"><re-icon icon="clipboard-list"></re-icon></button>` : ''}
+  const gridColorMap = ttWmGetColorMap(entries, ttWmGetSectionCurriculumNames());
+
+  const totalRows = activeDays.length + 1;
+  const breakLinesHtml = breakCols.map(col =>
+    `<div class="tt-wm-break-line" style="grid-column:${col};grid-row:1/${totalRows + 1};"></div>`
+  ).join('');
+
+  const periodHeadersHtml = teachingPeriods.map((p, idx) => `
+    <div class="ph" style="grid-column:${idx + 2};grid-row:1;">
+      <b>${esc(p[3] || p[0])}</b>
+      <span>${esc(format12h(p[1]))} – ${esc(format12h(p[2]))}</span>
+    </div>`).join('');
+
+  let cellsHtml = '';
+  activeDays.forEach((day, dIdx) => {
+    const gridRow = dIdx + 2;
+    cellsHtml += `
+      <div class="dd" style="grid-column:1;grid-row:${gridRow};--r:${dIdx + 1};">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <b>${esc(day)}</b>
+          ${editable ? `<button type="button" class="duplicate-day-btn" data-day="${esc(day)}" title="Duplicate ${esc(day)}'s schedule to another day" aria-label="Duplicate ${esc(day)}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="12" height="16" rx="2"></rect><path d="M9 5V3h6v2M9 11h6M9 15h4"></path></svg></button>` : ''}
         </div>
-        <div class="day-date">${state.filterSection || 'Weekly'}</div>
-      </td>`;
+        <span>${esc(state.filterSection || 'Weekly')}</span>
+      </div>`;
 
-    let index = 0;
-    while (index < PERIODS.length) {
-      const period = PERIODS[index];
-      if (BREAK_PERIODS.has(period[0])) {
-        html += `<td class="break-cell">BREAK</td>`;
-        index += 1;
-        continue;
-      }
-
+    let tIdx = 0;
+    while (tIdx < teachingPeriods.length) {
+      const period = teachingPeriods[tIdx];
       const entry = starts.get(`${day}:${period[0]}`);
       if (entry) {
-        const span = Math.max(1, Math.min(Number(entry.duration || 1), PERIODS.length - index));
+        const span = Math.max(1, Math.min(Number(entry.duration || entry.span || 1), teachingPeriods.length - tIdx));
         const entryId = entry.id || entry._id || (entry.id = uid());
         const isCombined = entry.type === 'Combined' || (Array.isArray(entry.combinedWith) && entry.combinedWith.length > 0);
-
-        // Check if there is an active substitution for this slot (Item 6)
+        const isLab = Boolean(entry.type === 'Lab' || entry.isLab || entry.kind === 'lab' || entry.part === 'lab');
         const pNum = parseInt(period[0].replace(/\D/g, ''), 10) || 1;
         const sub = (state.substitutions || []).find(s =>
           (s.day === day || s.day === entry.day) &&
           (Number(s.period) === pNum || s.periodCode === period[0])
         );
 
-        // Check for active Exam Session overlay
         const examSessionMatch = (state.activeExams || []).reduce((matched, ex) => {
           if (matched || !Array.isArray(ex.sessions)) return matched;
           const s = ex.sessions.find(sess => {
@@ -6001,8 +6642,7 @@ function grid(entries, editable) {
           });
           return s ? { exam: ex, session: s } : null;
         }, null);
-        
-        // Check if assigned teacher is on approved leave (and no sub assigned yet) (Item 6)
+
         const tLower = (entry.teacher || '').toLowerCase();
         const teacherOnLeave = !sub && (state.activeLeaves || []).find(l =>
           (l.teacherName || '').toLowerCase() === tLower
@@ -6011,11 +6651,19 @@ function grid(entries, editable) {
         const isSubstituted = Boolean(sub);
         const isSelected = Boolean(state.selectedId && (String(entry.id || entry._id) === String(state.selectedId) || (entryId && String(entryId) === String(state.selectedId))));
         const isPinned = Boolean(entry.pinned);
-        const classes = `${entry.type === 'Lab' ? 'lab' : ''} ${isCombined ? 'combined' : ''} ${isSubstituted ? 'substituted' : ''} ${teacherOnLeave ? 'on-leave' : ''} ${isPinned ? 'pinned-slot' : ''} ${subjectTone(entry.subject, gridColorMap)} ${isSelected ? 'selected' : ''}`;
+        const pal = ttWmSubjectStyle(entry, isLab, gridColorMap);
+        const classes = `pc ${isLab ? 'lab' : ''} ${isCombined ? 'combined' : ''} ${isSubstituted ? 'substituted' : ''} ${teacherOnLeave ? 'on-leave' : ''} ${isPinned ? 'pinned-slot' : ''} ${isSelected ? 'selected' : ''}`;
         const displaySub = formatSubjectDisplay(entry.subject);
         const displayRoom = isSubstituted && sub.room ? sub.room : entry.room;
-        const pinBadgeHtml = isPinned ? `<span class="slot-pin-badge" title="Pinned slot: locked against moves / autogen (Rule PER-12)"><re-icon icon="pin" size="11"></re-icon></span>` : '';
 
+        const subjDoc = resolveMasterSubject(entry);
+        const isBlend = Boolean(subjDoc && subjDoc.isBlend && (typeof isBlendFeatureEnabled !== 'function' || isBlendFeatureEnabled()));
+        const blendLinkHtml = isBlend
+          ? '<span style="display:flex;opacity:.65;" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"></path></svg></span>'
+          : '';
+        const pinBadgeHtml = isPinned
+          ? '<span class="slot-pin-badge" title="Pinned slot: locked against moves / autogen (Rule PER-12)"><re-icon icon="pin" size="13"></re-icon></span>'
+          : '';
 
         let attSession = null;
         let attBadgeHtml = '';
@@ -6030,20 +6678,19 @@ function grid(entries, editable) {
             const sP = Number(s.periodNumber);
             return matchesDay && (sP === pNum || (pNum >= sP && pNum < sP + Math.max(1, Number(s.span || 1))));
           });
-
           if (attSession) {
             const isBlock = span > 1;
             const blockLabel = isBlock ? ` (${span}-Hour Block)` : '';
             if (attSession.state === 'marked') {
-              attBadgeHtml = `<div class="tt-att-badge marked" style="margin-top:4px;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:700;background:#dcfce7;color:#166534;display:inline-flex;align-items:center;gap:3px;" title="Attendance: ${attSession.present}/${attSession.total} (${attSession.percentage}%)">✓ ${attSession.percentage}%${blockLabel}</div>`;
+              attBadgeHtml = `<div class="tt-att-badge marked" style="margin-top:2px;padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700;background:#dcfce7;color:#166534;display:inline-flex;align-items:center;gap:3px;">✓ ${attSession.percentage}%${blockLabel}</div>`;
             } else if (attSession.state === 'pending') {
-              attBadgeHtml = `<div class="tt-att-badge pending" style="margin-top:4px;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:700;border:1px solid #fde68a;background:#fffbeb;color:#92400e;display:inline-flex;align-items:center;gap:3px;" title="Scheduled class - attendance pending">○ Pending${blockLabel}</div>`;
+              attBadgeHtml = `<div class="tt-att-badge pending" style="margin-top:2px;padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700;background:#fffbeb;color:#92400e;display:inline-flex;align-items:center;gap:3px;">○ Pending${blockLabel}</div>`;
             } else if (attSession.state === 'missed') {
-              attBadgeHtml = `<div class="tt-att-badge missed" style="margin-top:4px;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:700;background:#fee2e2;color:#dc2626;display:inline-flex;align-items:center;gap:3px;" title="Period ended over 30m ago without attendance submission">! Missed${blockLabel}</div>`;
+              attBadgeHtml = `<div class="tt-att-badge missed" style="margin-top:2px;padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700;background:#fee2e2;color:#dc2626;display:inline-flex;align-items:center;gap:3px;">! Missed${blockLabel}</div>`;
             } else if (attSession.state === 'substituted') {
-              attBadgeHtml = `<div class="tt-att-badge substituted" style="margin-top:4px;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:700;background:#e0f2fe;color:#0369a1;display:inline-flex;align-items:center;gap:3px;" title="Substituted: ${esc(attSession.substituteTeacher)}">⇄ ${esc(attSession.substituteTeacher || 'Substituted')}</div>`;
+              attBadgeHtml = `<div class="tt-att-badge substituted" style="margin-top:2px;padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700;background:#e0f2fe;color:#0369a1;display:inline-flex;align-items:center;gap:3px;">⇄ ${esc(attSession.substituteTeacher || 'Substituted')}</div>`;
             } else if (attSession.state === 'holiday' || attSession.state === 'cancelled') {
-              attBadgeHtml = `<div class="tt-att-badge holiday" style="margin-top:4px;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:700;background:#f3f4f6;color:#4b5563;display:inline-flex;align-items:center;gap:3px;">⊘ ${esc(attSession.state)}</div>`;
+              attBadgeHtml = `<div class="tt-att-badge holiday" style="margin-top:2px;padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700;background:#f3f4f6;color:#4b5563;display:inline-flex;align-items:center;gap:3px;">⊘ ${esc(attSession.state)}</div>`;
             }
           }
         }
@@ -6061,143 +6708,113 @@ function grid(entries, editable) {
             const sP = Number(s.periodNumber);
             return matchesDay && (sP === pNum || (pNum >= sP && pNum < sP + Math.max(1, Number(s.span || 1))));
           });
-
           if (subOverlaySlot) {
             if (subOverlaySlot.status === 'has_substitute') {
-              subOverlayBadgeHtml = `<div class="tt-att-badge substituted" style="margin-top:4px;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:700;background:#e0f2fe;color:#0369a1;display:inline-flex;align-items:center;gap:3px;" title="Substitute: ${esc(subOverlaySlot.substituteTeacher)} (for ${esc(subOverlaySlot.scheduledTeacher)})">⇄ Sub: ${esc(subOverlaySlot.substituteTeacher)}</div>`;
+              subOverlayBadgeHtml = `<div class="tt-att-badge substituted" style="margin-top:2px;padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700;background:#e0f2fe;color:#0369a1;display:inline-flex;align-items:center;gap:3px;">⇄ Sub: ${esc(subOverlaySlot.substituteTeacher)}</div>`;
             } else if (subOverlaySlot.status === 'needs_substitute') {
-              subOverlayBadgeHtml = `<div class="tt-att-badge missed" style="margin-top:4px;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:700;background:#fee2e2;color:#dc2626;display:inline-flex;align-items:center;gap:3px;" title="Scheduled faculty ${esc(subOverlaySlot.scheduledTeacher)} is on leave. Needs substitute!">⚠️ Needs Sub</div>`;
+              subOverlayBadgeHtml = `<div class="tt-att-badge missed" style="margin-top:2px;padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700;background:#fee2e2;color:#dc2626;display:inline-flex;align-items:center;gap:3px;">Needs Sub</div>`;
             }
           }
         }
 
-        let attSummary = '';
-        let attTone = 'is-info';
-        if (attSession) {
-          if (attSession.state === 'marked') {
-            attSummary = `${attSession.present}/${attSession.total} (${attSession.percentage}%)`;
-            attTone = 'is-info';
-          } else if (attSession.state === 'pending') {
-            attSummary = 'Scheduled · Attendance Pending';
-            attTone = 'is-warn';
-          } else if (attSession.state === 'missed') {
-            attSummary = 'Missed (>30m elapsed)';
-            attTone = 'is-danger';
-          } else if (attSession.state === 'substituted') {
-            attSummary = `Substituted by ${attSession.substituteTeacher || 'Sub'}`;
-            attTone = 'is-warn';
-          } else {
-            attSummary = String(attSession.state || '');
-          }
-        }
-
-        let lastPeriodRow = period;
-        let seenPeriods = 0;
-        for (let k = index; k < PERIODS.length; k += 1) {
-          const cand = PERIODS[k];
-          if (!cand) continue;
-          if (!BREAK_PERIODS.has(cand[0])) {
-            lastPeriodRow = cand;
-            seenPeriods += 1;
-            if (seenPeriods >= span) break;
-          }
-        }
-        const slotClockRange = (period && period[1] && lastPeriodRow && lastPeriodRow[2])
-          ? `${format12h(period[1])} – ${format12h(lastPeriodRow[2])}`
+        const activeClassObj = (_masterData?.classes || []).find(c => c.name === state.filterSection);
+        const activeCid = activeClassObj ? String(activeClassObj._id) : '';
+        const slotCommentStat = activeCid && state.commentCounts ? state.commentCounts[`${activeCid}:${day}_${period[0]}`] : null;
+        const slotCommentCount = slotCommentStat ? Number(slotCommentStat.open || slotCommentStat.total || 0) : 0;
+        const commentBadgeHtml = slotCommentCount > 0
+          ? `<span class="tt-slot-comment-badge" title="${slotCommentCount} linked comment(s)" style="position:absolute;top:8px;right:${isPinned ? '28px' : '8px'};min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:#ff6b4a;color:#1d1b3a;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;z-index:2;">${slotCommentCount}</span>`
           : '';
-        const hoverId = (typeof TTSlotHover !== 'undefined' && TTSlotHover && typeof TTSlotHover.register === 'function')
-          ? TTSlotHover.register({
-              ...entry,
-              subject: entry.subject || displaySub,
-              shortName: entry.shortName || entry.subjectShortName || '',
-              teacher: entry.teacher || '',
-              room: displayRoom || '',
-              className: state.filterSection || entry.section || entry.className || '',
-              day,
-              period: period[0],
-              span,
-              clockRange: slotClockRange,
-              timingSetCode: entry.timingSetCode || state.timingSetCode || '',
-              isCombined,
-              pinned: isPinned,
-              isSub: isSubstituted || Boolean(subOverlaySlot && subOverlaySlot.status === 'has_substitute'),
-              substituteTeacher: (subOverlaySlot && subOverlaySlot.substituteTeacher) || (sub && sub.substituteTeacher) || '',
-              teacherOnLeave: Boolean(teacherOnLeave),
-              needsSubstitute: Boolean(teacherOnLeave || (subOverlaySlot && subOverlaySlot.status === 'needs_substitute')),
-              attendanceSummary: attSummary,
-              attendanceTone: attTone,
-              isExamOverlay: Boolean(examSessionMatch),
-              examTitle: examSessionMatch ? (examSessionMatch.exam && examSessionMatch.exam.title) : '',
-              examWindow: examSessionMatch ? `${examSessionMatch.session?.timing?.start || '09:30'}–${examSessionMatch.session?.timing?.end || '12:30'}` : '',
-              source: state.env,
-              sourceLabel: editable ? 'Development Draft' : (state.env === 'production' ? 'Production Live' : 'Read-Only Preview'),
-              actionHint: editable ? 'Click to edit · Drag to move' : 'Read-only view',
-              masters: _masterData
-            })
-          : '';
-        const hoverAttr = hoverId ? ` data-slot-hover="${esc(hoverId)}"` : '';
 
-        html += `<td colspan="${span}">
-          ${examSessionMatch ? `
-          <button type="button" class="slot exam-overlay-slot"${hoverAttr} style="background:#fee2e2;border:1.5px solid #ef4444;color:#991b1b;border-radius:8px;padding:6px;width:100%;height:100%;text-align:left;" title="Exam: ${esc(examSessionMatch.exam.title)} (${esc(examSessionMatch.session.timing?.start || '09:30')}–${esc(examSessionMatch.session.timing?.end || '12:30')})">
-            <div style="font-size:9px;font-weight:800;letter-spacing:0.5px;color:#b91c1c;">EXAM SESSION</div>
-            <div style="font-size:11px;font-weight:700;margin:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(examSessionMatch.session.subjectName || examSessionMatch.exam.title)}</div>
-            <div style="font-size:9px;opacity:0.85;">${esc(examSessionMatch.session.timing?.start || '')}–${esc(examSessionMatch.session.timing?.end || '')}</div>
-          </button>
-          ` : `
-          <button type="button" class="slot ${classes}"${hoverAttr} data-entry-id="${entryId}" data-session-id="${attSession ? attSession.sessionId : ''}" data-day="${day}" data-period="${period[0]}" data-slot-key="${day}_${period[0]}" draggable="${editable && !isPinned ? 'true' : 'false'}" aria-label="${esc(displaySub)} ${day}" aria-selected="${isSelected ? 'true' : 'false'}">
-            ${pinBadgeHtml}
-            <div>
-              <div class="slot-subject">${esc(displaySub)}</div>
-              ${isSubstituted || (subOverlaySlot && subOverlaySlot.status === 'has_substitute') ? `
-                <div class="slot-staff" style="color:#92400e;" title="Substitute: ${esc(subOverlaySlot?.substituteTeacher || sub?.substituteTeacher)}"><re-icon icon="refresh"></re-icon> ${esc(subOverlaySlot?.substituteTeacher || sub?.substituteTeacher)}</div>
-              ` : `
-                <div class="slot-staff">${esc(entry.teacher || '—')}</div>
-                ${teacherOnLeave || (subOverlaySlot && subOverlaySlot.status === 'needs_substitute') ? `
-                  <div style="margin-top:2px">
-                    <span class="slot-leave-badge" style="background:#fee2e2;color:#b91c1c;border-color:#fca5a5;" title="Faculty is on approved leave (Needs substitute)">
-                      <re-icon icon="alert-triangle"></re-icon> Needs Sub
-                    </span>
-                  </div>
-                ` : ''}
-              `}
-              <div class="slot-room-row">
-                ${isCombined ? `<span class="slot-combined-prefix" title="Combined Section">C * </span>` : ''}<span>${esc(displayRoom || '—')}</span>
-              </div>
+        const hasConflict = Boolean(entry.hasConflict || entry.conflict);
+        const needsAttention = Boolean(teacherOnLeave || (!entry.teacher && entry.kind !== 'activity') || (!entry.room && entry.kind !== 'activity'));
+        const clashDotHtml = (hasConflict && !isPinned && !slotCommentCount)
+          ? '<span class="tt-wm-clash-dot" title="May clash with another draft"></span>'
+          : '';
+        const stitchHtml = needsAttention
+          ? '<svg class="stch" aria-hidden="true"><rect x="1.5" y="1.5" rx="12" style="width:calc(100% - 3px);height:calc(100% - 3px);"></rect></svg>'
+          : '';
+
+        const startCol = tIdx + 2;
+        const endCol = startCol + span;
+        const animDir = tIdx >= 3 ? -1 : 1;
+
+        if (examSessionMatch) {
+          cellsHtml += `
+            <button type="button" class="slot exam-overlay-slot pc" style="grid-column:${startCol}/${endCol};grid-row:${gridRow};--t:#fff0eb;--b:#b3361b;--c:${tIdx};--d:${animDir};" title="Exam: ${esc(examSessionMatch.exam.title)}">
+              <div class="cd slot-subject" style="color:#b3361b;">EXAM SESSION</div>
+              <div class="tc slot-staff">${esc(examSessionMatch.session.subjectName || examSessionMatch.exam.title)}</div>
+              <div class="hl slot-room-row">${esc(examSessionMatch.session.timing?.start || '')}–${esc(examSessionMatch.session.timing?.end || '')}</div>
+            </button>`;
+        } else {
+          const staffDisplay = isSubstituted || (subOverlaySlot && subOverlaySlot.status === 'has_substitute')
+            ? (subOverlaySlot?.substituteTeacher || sub?.substituteTeacher || '')
+            : (entry.teacher || '—');
+          const tagHtml = !isLab && span === 2
+            ? '<i>Double</i>'
+            : (isCombined ? '<i>Combined</i>' : '');
+
+          cellsHtml += `
+            <button type="button" class="slot ${classes}"
+              style="grid-column:${startCol}/${endCol};grid-row:${gridRow};--t:${pal.t};--b:${pal.b};--c:${tIdx};--d:${animDir};"
+              data-entry-id="${esc(entryId)}"
+              data-session-id="${attSession ? esc(attSession.sessionId) : ''}"
+              data-day="${esc(day)}"
+              data-period="${esc(period[0])}"
+              data-span="${span}"
+              data-slot-key="${esc(day)}_${esc(period[0])}"
+              data-subject-base="${esc(ttWmBaseSubjectKey(entry.subject))}"
+              data-subject-id="${esc(entry.subjectId || '')}"
+              draggable="${editable && !isPinned ? 'true' : 'false'}"
+              aria-label="${esc(displaySub)} ${esc(day)} ${esc(period[0])}"
+              aria-selected="${isSelected ? 'true' : 'false'}">
+              ${pinBadgeHtml}
+              ${commentBadgeHtml}
+              ${clashDotHtml}
+              <div class="cd slot-subject">${esc(displaySub)}${blendLinkHtml}</div>
+              <div class="tc slot-staff">${isSubstituted ? '⇄ ' : ''}${esc(staffDisplay)}</div>
+              <div class="hl slot-room-row">${isCombined ? 'C · ' : ''}${esc(displayRoom || '—')}${tagHtml}</div>
               ${attBadgeHtml}
               ${subOverlayBadgeHtml}
-            </div>
-            ${editable && canMakeDoubleEntry(entry) ? `<div class="slot-resize-handle" data-entry-id="${entryId}" title="Make a double (2 periods)">⤢</div>` : ''}
-          </button>
-          `}
-        </td>`;
+              ${stitchHtml}
+            </button>`;
+        }
 
-        for (let n = 0; n < span; n += 1) occupied.add(`${day}:${PERIODS[index + n]?.[0]}`);
-        index += span;
+        for (let n = 0; n < span; n += 1) occupied.add(`${day}:${teachingPeriods[tIdx + n]?.[0]}`);
+        tIdx += span;
         continue;
       }
 
-      html += `<td>
-        <button type="button" class="slot empty ${editable ? 'slot-add' : 'is-readonly'}" data-day="${day}" data-period="${period[0]}" ${editable ? '' : 'aria-disabled="true"'} title="${editable ? 'Schedule slot' : 'Read-only in Production — switch to Development to edit'}" aria-label="Empty ${day} ${period[0]}">
+      const col = tIdx + 2;
+      cellsHtml += `
+        <button type="button" class="slot empty ${editable ? 'slot-add' : 'is-readonly'} pe"
+          style="grid-column:${col};grid-row:${gridRow};--c:${tIdx};"
+          data-day="${esc(day)}"
+          data-period="${esc(period[0])}"
+          data-col="${col}"
+          data-row="${gridRow}"
+          ${editable ? '' : 'aria-disabled="true"'}
+          title="${editable ? 'Schedule slot' : 'Read-only in Production — switch to Development to edit'}"
+          aria-label="Empty ${esc(day)} ${esc(period[0])}">
           ${editable ? '+' : ''}
-        </button>
-      </td>`;
-      index += 1;
+        </button>`;
+      tIdx += 1;
     }
-    html += '</tr>';
   });
 
-  return `${html}</tbody></table>
-    <div class="legend">
-      <span><i style="background:#fee2e2;border:1.5px solid #ef4444;display:inline-block;width:12px;height:12px;border-radius:3px"></i>Exam Session Overlay</span>
-      <span><i class="subject-color-0"></i>Theory Slots</span>
-      <span><i class="purple"></i>Laboratory / Extended Span</span>
-      <span><i style="background:#fde68a;border:1.5px solid #d97706;display:inline-block;width:12px;height:12px;border-radius:3px"></i>Substituted Faculty</span>
-      <span><i style="background:#fecaca;border:1.5px dashed #dc2626;display:inline-block;width:12px;height:12px;border-radius:3px"></i>Faculty on Leave</span>
-      <span><i class="red"></i>Schedule Conflicts</span>
-      <span class="grid-note">${entries.length} Slots Scheduled</span>
-    </div>
-  </div>` + mobileDaySliderView(entries, editable);
+  return `
+    <div class="timetable-wrap tt-wm-matrix-scroll ${isFrozen ? 'frozen-panes' : ''}">
+      <div class="tt-grid tt-wm-grid" style="--wm-cols:${teachingPeriods.length};--wm-days:${activeDays.length};">
+        ${breakLinesHtml}
+        <div class="tt-wm-corner" style="grid-column:1;grid-row:1;">
+          <b>Day / Time</b>
+          <button type="button" class="th-freeze-btn ${isFrozen ? 'active' : ''}" id="th-freeze-toggle" title="${isFrozen ? 'Day & Timing frozen on scroll. Click to unfreeze' : 'Click to freeze Day & Timing headers on scroll'}" aria-label="Toggle freeze headers">
+            <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l4 5-2 3v4l-2 5-2-5v-4L8 8z"></path></svg>
+          </button>
+        </div>
+        ${periodHeadersHtml}
+        ${cellsHtml}
+      </div>
+    </div>` + mobileDaySliderView(entries, editable);
 }
 
 function mobileDaySliderView(entries, editable) {
@@ -6464,38 +7081,84 @@ window.openAttendanceInspector = function(sessionId) {
   document.body.appendChild(overlayBackdrop);
 };
 
+function renderMatrixFooterStrip(entries, readOnly = false) {
+  const savedAt = state.lastSavedAt ? new Date(state.lastSavedAt) : new Date();
+  const hhmm = `${String(savedAt.getHours()).padStart(2, '0')}:${String(savedAt.getMinutes()).padStart(2, '0')}`;
+  const conflictCount = (entries || []).filter(e => Boolean(e && (e.hasConflict || e.conflict))).length;
+  const warningCount = (entries || []).filter(e => Boolean(e && (!e.teacher || !e.room) && e.kind !== 'activity')).length;
+
+  let unplacedCount = 0;
+  try {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = '';
+    const placedSubjects = new Set((entries || []).map(e => String(e?.subject || '').trim().toLowerCase()));
+    const cls = (_masterData.classes || []).find(c => c.name === state.filterSection || String(c._id) === String(getSelectedClassId()));
+    const cId = cls ? String(cls._id) : '';
+    const asgns = (cId && _masterData.assignmentsByClass?.[cId]) || [];
+    asgns.forEach(a => {
+      const nm = String(a?.subjectName || '').trim().toLowerCase();
+      if (nm && !placedSubjects.has(nm)) unplacedCount += 1;
+    });
+  } catch (_) {}
+
+  const draftVer = Number(state.devRevision || state.draftVersion || 1);
+  const prodVer = Number(state.prodVersion || 1);
+
+  return `
+    <div class="tt-wm-footer">
+      <span style="display:flex;align-items:center;gap:7px;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3b3770" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+          <path style="stroke-dasharray:24;animation:wm-tickd .6s .3s ease-out both;" d="M5 12.5l4.5 4.5L19 7.5"></path>
+        </svg>
+        ${readOnly ? 'Synced' : `Saved ${esc(hhmm)}`}
+      </span>
+      <span class="bt" style="height:28px;font-size:12px;"><b>${conflictCount}</b>&nbsp;blocking</span>
+      ${!readOnly ? `<span class="bt ${unplacedCount > 0 ? 'co' : ''}" style="height:28px;font-size:12px;"><b>${unplacedCount}</b>&nbsp;to finish before you publish</span>` : ''}
+      <span class="bt" style="height:28px;font-size:12px;"><b>${warningCount}</b>&nbsp;warning</span>
+      <span style="flex:1;"></span>
+      <span>${readOnly ? `Production v${prodVer}` : `Draft v${draftVer}, based on Production v${prodVer}`}</span>
+    </div>`;
+}
+
 function productionView() {
   const entries = activeEntries();
   const canDev = canAccessDev();
-  const draftBtn = canDev ? `<button type="button" class="btn-pri" id="compare-draft" title="Viewing Live Published Timetable — Production is read-only. Edit drafts in Development.">Switch to Draft Editor <re-icon icon="arrow-right"></re-icon></button>` : '';
-  const actionsHtml = [
-    button('Export View (CSV)', 'btn-out', 'export-btn'),
-    draftBtn
-  ].filter(Boolean).join('');
+  const trackTag = state.prodTrackId ? `<span class="bt lav" title="Production id">${esc(state.prodTrackId)}</span>` : '';
 
-  return heading('Live Production Schedule', 'Production Timetable', 'Published timetable stored in Muster cloud database', actionsHtml) +
-    renderClassSelectorBar() +
-    renderOverlaySelectorBar() +
-    renderAcademicCalendarBar() +
-    renderKpis(entries) +
-    `<div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2>${esc(state.filterSection || 'Institutional Schedule')}</h2>
-          <p>Read-only synchronized weekly matrix for teachers and students.</p>
+  return `<div class="tt-wm">
+    <section class="card tt-wm-toolbar">
+      <button type="button" class="cbtn" id="export-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"></path></svg>
+        Export CSV
+      </button>
+      <button type="button" class="cbtn" id="open-tt-export-modal-btn" title="Export Sharable or Executive Excel / PDF">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
+        Excel / PDF
+      </button>
+      <span style="flex:1;"></span>
+      <span class="bt lav">Live Production</span>
+      ${canDev ? `<button type="button" class="cbtn pr" id="compare-draft" title="Viewing Live Published Timetable — Production is read-only. Edit drafts in Development.">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"></path></svg>
+        Switch to Draft Editor
+      </button>` : ''}
+    </section>
+    ${renderOverlaySelectorBar()}
+    <section class="card tt-wm-matrix-card is-production">
+      <div class="tt-wm-matrix-hd">
+        <div style="flex:1;min-width:0;">
+          <h2>${esc(state.filterSection || 'Institutional Schedule')} — Live Production</h2>
+          <p>Read-only synchronized weekly matrix for teachers and students. Dotted lines mark the breaks.</p>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-
-          ${state.prodTrackId ? `<span class="pill" title="Production id">${esc(state.prodTrackId)}</span>` : ''}
-          <span class="pill"><re-icon icon="check"></re-icon> Live Production</span>
-        </div>
+        ${trackTag}
+        <span class="bt lav">Live Production</span>
+        <span class="bt lav">${entries.length} slots</span>
       </div>
-      <div class="panel-body">
-        ${entries.length ? grid(entries, false) : emptyState('No published slots for this section', 'Switch to Development mode to build and publish a timetable for this class.')}
-      </div>
-    </div>
-    <div id="tt-history-module-container" style="display: none; margin-top: 24px;"></div>` +
-    renderTeachingPeriodsCoverage(entries, true);
+      ${entries.length ? grid(entries, false) : emptyState('No published slots for this section', 'Switch to Development mode to build and publish a timetable for this class.')}
+    </section>
+    <div id="tt-history-module-container" style="display: none;"></div>
+    ${renderTeachingPeriodsCoverage(entries, true)}
+    ${renderMatrixFooterStrip(entries, true)}
+  </div>`;
 }
 
 function editorView() {
@@ -6512,132 +7175,115 @@ function editorView() {
   const isProdFallback = state.devSource === 'production';
   const currentTabId = window.workspace?.activeTabId;
   const tabWorkspaceId = activeTabWorkspaceId();
-  const draftPill = `${state.devDraftTrackId ? `<span class="pill" title="Draft id">${esc(state.devDraftTrackId)}</span>` : ''}<span class="pill">${tabWorkspaceId ? 'Workspace draft' : 'Main draft'}</span>`;
   const activeTd = (currentTabId && state.tabData) ? state.tabData[currentTabId] : null;
   const showBlankGrid = Boolean(state.showEmptyGrid || (activeTd && activeTd.showEmptyGrid) || (state.showEmptyGridSections && state.showEmptyGridSections.has(state.filterSection)));
   const isFrozen = state.freezePanes !== false;
+  const openTot = Object.values(state.commentCounts || {}).reduce((acc, v) => acc + Number(v?.open || 0), 0);
 
   let bannerHtml = '';
   if (isViewOnlyShare) {
     bannerHtml = `
-      <div class="tt-banner tt-banner--pending" style="display:flex;align-items:center;justify-content:space-between;background:var(--gLt,#e8f5e9);border:1px solid #a5d6a7;color:var(--gD,#1b5e20);padding:10px 18px;border-radius:10px;margin-bottom:14px;font-size:13px;font-weight:500;">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <re-icon icon="eye" size="16"></re-icon>
-          <span><b>Shared Draft (${caps?.isHod ? 'HoD Review' : esc(caps?.shareLevel || 'View-only')}).</b> Right-click any slot or click Comments to review without direct editing.</span>
-        </div>
+      <div class="nt" style="display:flex;align-items:center;gap:10px;background:var(--gLt);border:1px solid #d3d0ee;color:var(--gK);padding:11px 14px;border-radius:12px;font-size:12.5px;">
+        <span><b>Shared Draft (${caps?.isHod ? 'HoD Review' : esc(caps?.shareLevel || 'View-only')}).</b> Right-click any slot or click Comments to review without direct editing.</span>
       </div>`;
   } else if (isSubmittedDraft) {
     bannerHtml = `
-      <div class="tt-banner tt-banner--pending" style="display:flex;align-items:center;justify-content:space-between;background:#fef3c7;border:1px solid #fde68a;color:#92400e;padding:12px 18px;border-radius:10px;margin-bottom:14px;font-size:13px;font-weight:500;">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <span style="font-size:18px"><re-icon icon="hourglass"></re-icon></span>
-          <span><b>Submitted for HoD verification (Read-Only).</b> Editing and pasting are locked until approved, rejected, or withdrawn.</span>
-        </div>
-        <button type="button" class="btn-out" onclick="switchTab('approvals')" style="padding:5px 12px;font-size:12px;background:#fff;border-color:#f59e0b;color:#b45309;font-weight:600;white-space:nowrap;">View in Approvals</button>
+      <div class="nt warn" style="display:flex;align-items:center;justify-content:space-between;background:var(--amBg);border:1px solid var(--amBr);color:var(--amD);padding:11px 14px;border-radius:12px;font-size:12.5px;">
+        <span><b>Submitted for HoD verification (Read-Only).</b> Editing and pasting are locked until approved, rejected, or withdrawn.</span>
+        <button type="button" class="btn lt sm" onclick="switchTab('approvals')">View in Approvals</button>
       </div>`;
   } else if (isProdFallback) {
     bannerHtml = `
-      <div class="tt-banner tt-banner--prod-fallback" style="display:flex;align-items:center;gap:10px;background:#e0f2fe;border:1px solid #bae6fd;color:#0369a1;padding:12px 18px;border-radius:10px;margin-bottom:14px;font-size:13px;">
-        <span style="font-size:18px"><re-icon icon="info-circle"></re-icon></span>
+      <div class="nt" style="display:flex;align-items:center;gap:10px;background:var(--gLt);border:1px solid #d3d0ee;color:var(--gK);padding:11px 14px;border-radius:12px;font-size:12.5px;">
         <span><b>No draft exists. Editing from live production copy.</b> Saving will create your draft.</span>
       </div>`;
   }
 
-  // Workspace draft banner (#tt-workspace-draft-banner) intentionally omitted for a cleaner grid header.
-
-  return `<div class="tt-editor-toolbar">
-    ${!isViewOnlyShare ? `
-    <!-- History Segmented Group -->
-    <div class="tt-tb-seg" role="group" aria-label="History">
-      <button type="button" class="tt-tb-btn is-ghost btn-undo" id="undo-btn" ${!(state.devHistory && state.devHistory.canUndo) || isPending ? 'disabled' : ''} title="Undo last change (Ctrl+Z)"><re-icon icon="undo" size="14"></re-icon><span>Undo</span></button>
-      <button type="button" class="tt-tb-btn is-ghost btn-redo" id="redo-btn" ${!(state.devHistory && state.devHistory.canRedo) || isPending ? 'disabled' : ''} title="Redo last change (Ctrl+Y)"><re-icon icon="undo" size="14" style="transform:scaleX(-1);"></re-icon><span>Redo</span></button>
-    </div>
-
-    <div class="tt-toolbar-divider" aria-hidden="true"></div>
-
-    <!-- Build Group -->
-    <div class="tt-tb-group" role="group" aria-label="Build schedule">
-      <button type="button" class="tt-tb-btn is-soft btn-add-entry" id="add-entry-btn" ${isPending ? 'disabled' : ''}><re-icon icon="plus" size="14"></re-icon><span>Add Entry</span></button>
-      ${canAutogenWs ? `<button type="button" class="tt-tb-btn is-subtle btn-autogen" id="autogen-btn" ${isPending ? 'disabled' : ''} title="Open AutoGen Studio"><re-icon icon="sparkles" size="14"></re-icon><span>Auto-Generate</span></button>` : ''}
-    </div>
-
-    <div class="tt-toolbar-divider" aria-hidden="true"></div>
-
-    <!-- Draft Management -->
-    <div class="tt-tb-group" role="group" aria-label="Draft actions">
-      <button type="button" class="tt-tb-btn is-danger-ghost btn-clear-draft" id="clear-draft-btn" ${isPending ? 'disabled' : ''} title="Clear all slots in current draft"><re-icon icon="trash2" size="14"></re-icon><span>Clear Draft</span></button>
-      <button type="button" class="tt-tb-btn is-ghost btn-reset-draft" id="reset-draft" ${isPending ? 'disabled' : ''} title="Reset to Production"><re-icon icon="refresh" size="14"></re-icon><span>Reset to Production</span></button>
-    </div>
-    ` : ''}
-
-    <!-- Collaboration, Diffs & Primary Publish CTA -->
-    <div class="tt-editor-toolbar-right">
-      <div class="tt-tb-seg" role="group" aria-label="Review and share">
-        ${canOpenComments ? '<button type="button" class="tt-tb-btn is-ghost" id="comments-ws-btn" title="Open workspace slot comments"><re-icon icon="message-square" size="14"></re-icon><span>Comments</span></button>' : ''}
-        ${canShareWs ? '<button type="button" class="tt-tb-btn is-ghost is-accent" id="share-ws-btn" title="Manage workspace sharing &amp; collaborator links"><re-icon icon="users" size="14"></re-icon><span>Share</span></button>' : ''}
-        <button type="button" class="tt-tb-btn is-ghost" id="view-compare-btn" title="Compare draft against live production"><re-icon icon="columns" size="14"></re-icon><span>Compare Diffs</span></button>
-      </div>
-      ${canSubmitWs ? `<button type="button" class="tt-tb-btn is-primary btn-publish-draft" id="publish-draft">
-        ${state.draftTemplateStatus === 'pending_approval' ? '<re-icon icon="clipboard-list" size="14"></re-icon><span>View in Approvals</span>' : (tabWorkspaceId ? '<re-icon icon="rocket" size="14"></re-icon><span>Publish workspace</span>' : '<re-icon icon="rocket" size="14"></re-icon><span>Save / Publish</span>')}
-      </button>` : ''}
-    </div>
-  </div>` +
-  bannerHtml +
-  `<div class="panel editor-panel">
-    <div class="panel-head">
-      <div>
-        <h2>${esc(state.filterSection || 'Select a section')} — Draft Schedule</h2>
-        <p>${isPending ? 'Viewing locked draft submitted for HoD verification.' : 'Click slot to edit. Drag and drop to reschedule. Hold Ctrl/Cmd while dragging to copy. Click + on empty cells to allocate.'}</p>
-      </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        ${draftPill}
-        <span class="pill pri">${entries.length} Slots</span>
-      </div>
-    </div>
-    <div class="panel-body">
-      ${(entries.length || showBlankGrid) ? grid(entries, !isPending) : emptyState('Your draft is empty', `Click "+ Add Entry" or use "Auto-Generate" to build a timetable for this class.${(state.production || []).length ? ' "Reset to Production" starts from the live timetable.' : ''}`)}
-    </div>
-  </div>` +
-  renderTeachingPeriodsCoverage(entries, isPending ? true : false);
-}
-
-function listView(title, sub, entries) {
-  return heading('Tabular Analytics', title, sub, button('Export Table (CSV)', 'btn-out', 'export-btn')) +
-    renderClassSelectorBar() +
-    `<div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2>${entries.length} Filtered Entries</h2>
-          <p>Derived in real-time from active timetable state.</p>
+  const toolbarHtml = `
+    <section class="card tt-wm-toolbar">
+      ${!isViewOnlyShare ? `
+        <button type="button" class="ib btn-undo" id="undo-btn" aria-label="Undo" title="Undo last change (Ctrl+Z)" ${!(state.devHistory && state.devHistory.canUndo) || isPending ? 'disabled' : ''}>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+        </button>
+        <button type="button" class="ib btn-redo" id="redo-btn" aria-label="Redo" title="Redo last change (Ctrl+Y)" ${!(state.devHistory && state.devHistory.canRedo) || isPending ? 'disabled' : ''}>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+        </button>
+        <span class="tt-wm-toolbar-div" aria-hidden="true"></span>
+        <button type="button" class="cbtn btn-add-entry" id="add-entry-btn" ${isPending ? 'disabled' : ''}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/></svg>Add entry
+        </button>
+        ${canAutogenWs ? `
+          <button type="button" class="cbtn btn-autogen" id="autogen-btn" ${isPending ? 'disabled' : ''} title="Open AutoGen Studio">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M5 19l1-2.2L8.2 16 6 15.2 5 13l-1 2.2L1.8 16 4 16.8z"/><path d="M19 19l.7-1.5 1.5-.7-1.5-.7L19 14.6l-.7 1.5-1.5.7 1.5.7z"/></svg>Auto-generate
+          </button>` : ''}
+        <span class="tt-wm-toolbar-div" aria-hidden="true"></span>
+        <div class="tt-wm-draft-wrap">
+          <button type="button" class="cbtn mu" id="tt-draft-menu-btn" aria-haspopup="menu" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg>
+            Draft
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="tt-wm-draft-menu" id="tt-draft-menu" role="menu">
+            <button type="button" class="tt-wm-draft-item btn-reset-draft" id="reset-draft" role="menuitem" ${isPending ? 'disabled' : ''}>
+              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4"></path></svg>Reset to Production
+            </button>
+            <button type="button" class="tt-wm-draft-item btn-freeze-toggle" id="btn-freeze-menu-toggle" role="menuitem">
+              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l4 5-2 3v4l-2 5-2-5v-4L8 8z"></path></svg>Freeze headers (${isFrozen ? 'ON' : 'OFF'})
+            </button>
+            <button type="button" class="tt-wm-draft-item danger btn-clear-draft" id="clear-draft-btn" role="menuitem" ${isPending ? 'disabled' : ''}>
+              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"></path></svg>Clear draft
+            </button>
+          </div>
         </div>
-        ${statusPill()}
+      ` : ''}
+      <span style="flex:1;"></span>
+      ${canOpenComments ? `
+        <button type="button" class="cbtn" id="comments-ws-btn" title="Open workspace slot comments">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 1 1 18 0z"/><path d="M8 11h8M8 14h5"/></svg>Comments${openTot > 0 ? `<i class="tt-wm-comment-badge">${openTot}</i>` : ''}
+        </button>` : ''}
+      ${canShareWs ? `
+        <button type="button" class="cbtn" id="share-ws-btn" title="Manage workspace sharing &amp; collaborator links">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.7"/><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="19" r="2.7"/><path d="M8.5 13.3l7 4.4M15.5 6.3l-7 4.4"/></svg>Share
+        </button>` : ''}
+      <button type="button" class="cbtn" id="open-tt-export-modal-btn" title="Export Sharable or Executive Excel / PDF">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
+        Export
+      </button>
+      <button type="button" class="cbtn" id="view-compare-btn" title="Compare draft against live production">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.8"/><rect x="14" y="4" width="7" height="16" rx="1.8"/><path d="M12 3v18" stroke-dasharray="2 2"/></svg>Compare diffs
+      </button>
+      ${canSubmitWs ? `
+        <button type="button" class="cbtn pr btn-publish-draft" id="publish-draft" style="margin-left:8px;">
+          ${state.draftTemplateStatus === 'pending_approval'
+            ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l7 4v6c0 5-3.2 8.8-7 10-3.8-1.2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>`
+            : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>`}
+          <span>${state.draftTemplateStatus === 'pending_approval' ? 'View in Approvals' : (tabWorkspaceId ? 'Publish workspace' : 'Save / Publish')}</span>
+        </button>` : ''}
+    </section>`;
+
+  const draftIdPill = state.devDraftTrackId ? `<span class="bt lav" title="Draft id">${esc(state.devDraftTrackId)}</span>` : '';
+  const draftKindPill = `<span class="bt lav">${tabWorkspaceId ? 'Workspace draft' : 'Main draft'}</span>`;
+  const classMetaPillsHtml = buildMatrixClassMetaPillsHtml();
+
+  return `<div class="tt-wm">
+    ${toolbarHtml}
+    ${bannerHtml}
+    <section class="card tt-wm-matrix-card">
+      <div class="tt-wm-matrix-hd">
+        <div style="flex:1;min-width:0;">
+          <h2>${esc(state.filterSection || 'Select a section')} — Draft Schedule</h2>
+          <p>${isPending ? 'Viewing locked draft submitted for HoD verification.' : 'Click a slot to edit · + to add · Drag to move (Ctrl/Cmd to copy) · Dotted lines mark breaks.'}</p>
+        </div>
+        ${classMetaPillsHtml}
+        ${draftIdPill}
+        ${draftKindPill}
+        <span class="bt lav">${entries.length} slots</span>
       </div>
-      ${entries.length ? `<table class="table">
-        <thead>
-          <tr>
-            <th>Day &amp; Time (12h)</th>
-            <th>Subject</th>
-            <th>Teaching Faculty</th>
-            <th>Section</th>
-            <th>Room</th>
-            <th>Type</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${entries.map(x => `<tr>
-            <td>
-              <b>${x.day}</b><br>
-              <small style="font-family:'DM Mono',monospace;color:var(--tmu)">${spanTimeFor(x.period, x.duration)}</small>
-            </td>
-            <td><b>${esc(x.subject)}</b></td>
-            <td><re-icon icon="user"></re-icon> ${esc(x.teacher)}</td>
-            <td><re-icon icon="chalkboard"></re-icon> ${esc(x.section)}</td>
-            <td><re-icon icon="pin"></re-icon> ${esc(x.room)}</td>
-            <td><span class="pill ${x.type === 'Lab' ? 'warn' : ''}">${x.type}</span></td>
-          </tr>`).join('')}
-        </tbody>
-      </table>` : emptyState('No matching records', 'Adjust filters or add slots in Development mode.')}
-    </div>`;
+      ${(entries.length || showBlankGrid) ? grid(entries, !isPending) : emptyState('Your draft is empty', `Click "+ Add entry" or use "Auto-generate" to build a timetable for this class.${(state.production || []).length ? ' "Reset to Production" starts from the live timetable.' : ''}`)}
+    </section>
+    ${renderTeachingPeriodsCoverage(entries, isPending ? true : false)}
+    ${renderMatrixFooterStrip(entries, isPending ? true : false)}
+  </div>`;
 }
 
 function getTeacherDeptCode(teacherName) {
@@ -6789,6 +7435,86 @@ function renderFacultySelectorCard(selectedTeacher, teachers, statPillsHtml = ''
   `;
 }
 
+function buildRulebookViewCtx() {
+  const activeUser = state.user || (typeof getUser === 'function' ? getUser() : null) || {};
+  return {
+    env: state.env,
+    apiCall,
+    setLiveSyncStatus: typeof setLiveSyncStatus === 'function' ? setLiveSyncStatus : null,
+    departments: (_masterData && _masterData.departments) || [],
+    workloadPolicies: (_masterData && _masterData.workloadPolicies) || [],
+    timingSets: (Array.isArray(TIMING_SETS) && TIMING_SETS.length) ? TIMING_SETS : ((_masterData && _masterData.timingSets) || []),
+    userDeptId: (activeUser.deptId && (activeUser.deptId._id || activeUser.deptId)) || '',
+    onRulebookSaved: (nextRules) => {
+      if (!_masterData) return;
+      _masterData.timetableRulebookRules = nextRules ? { ...nextRules } : null;
+    },
+    onTimingSetsSaved: (nextSets) => {
+      if (!Array.isArray(nextSets) || !nextSets.length) return;
+      TIMING_SETS = nextSets;
+      if (_masterData) _masterData.timingSets = nextSets;
+      if (window.TTTime && typeof window.TTTime.applyTimingSets === 'function') {
+        window.TTTime.applyTimingSets(nextSets);
+      }
+      applyTimingSet(TIMING_SETS, state.filterSection);
+      if (typeof saveToMasterCache === 'function' && _masterData) saveToMasterCache(_masterData);
+    },
+    onWorkloadPolicySaved: (saved, deptId, savedRules) => {
+      if (!_masterData) return;
+      const dId = String((saved && saved.deptId && (saved.deptId._id || saved.deptId)) || deptId || '');
+      if (!dId) return;
+      const policyDoc = (saved && saved.designationRules)
+        ? saved
+        : { deptId: dId, designationRules: savedRules || [] };
+      const list = Array.isArray(_masterData.workloadPolicies) ? _masterData.workloadPolicies : [];
+      const idx = list.findIndex(p => String((p.deptId && (p.deptId._id || p.deptId)) || '') === dId);
+      if (idx >= 0) list[idx] = policyDoc;
+      else list.push(policyDoc);
+      _masterData.workloadPolicies = list;
+      if (!_masterData.workloadPolicyByDept) _masterData.workloadPolicyByDept = {};
+      const map = {};
+      (policyDoc.designationRules || []).forEach(r => {
+        if (!r || !r.designation) return;
+        const rec = {
+          designation: r.designation,
+          weeklyMin: r.minPerWeek ?? null,
+          weeklyMax: r.maxPerWeek ?? null,
+          minPerWeek: r.minPerWeek ?? null,
+          maxPerWeek: r.maxPerWeek ?? null,
+          maxPerDay: r.maxPerDay ?? null,
+          maxInRow: r.maxInRow ?? null,
+          perDay: r.maxPerDay ?? null,
+          inARow: r.maxInRow ?? null,
+          floor: r.floorLoad ?? 0,
+          floorLoad: r.floorLoad ?? 0,
+          rank: r.rank ?? null
+        };
+        map[r.designation] = rec;
+        map[String(r.designation).toLowerCase()] = rec;
+      });
+      _masterData.workloadPolicyByDept[dId] = map;
+    }
+  };
+}
+
+if (typeof BroadcastChannel !== 'undefined') {
+  try {
+    const _ttSettingsBc = new BroadcastChannel('muster_settings');
+    _ttSettingsBc.onmessage = (ev) => {
+      const msg = ev && ev.data;
+      if (!msg) return;
+      if (msg.type === 'timetable_rulebook_updated' && msg.rules && _masterData) {
+        _masterData.timetableRulebookRules = { ...msg.rules };
+      } else if (msg.type === 'timetable_timing_sets_updated' && Array.isArray(msg.timingSets) && msg.timingSets.length) {
+        TIMING_SETS = msg.timingSets;
+        if (_masterData) _masterData.timingSets = msg.timingSets;
+        applyTimingSet(TIMING_SETS, state.filterSection);
+        if (typeof render === 'function' && state.view !== 'rulebook') render();
+      }
+    };
+  } catch (_) {}
+}
+
 function dashboardView() {
   if (window.TTWorkloadView && typeof window.TTWorkloadView.render === 'function') {
     const activeUser = state.user || (typeof getUser === 'function' ? getUser() : null) || {};
@@ -6813,7 +7539,7 @@ function dashboardView() {
       selectFaculty,
       selectWorkloadTab,
       filterFacultyDropdown,
-      canEditSettings: canAccessApprovals(activeUser),
+      canEditSettings: canAccessApprovals(activeUser) || isUserSudoAdmin(activeUser),
       departments: (_masterData && _masterData.departments) || [],
       workloadPolicies: (_masterData && _masterData.workloadPolicies) || [],
       userDeptId: (activeUser.deptId && (activeUser.deptId._id || activeUser.deptId)) || '',
@@ -6903,7 +7629,7 @@ function dashboardView() {
       `;
     }
 
-    return heading('Faculty Timetable Matrix', 'Faculty Weekly Schedule', 'Individual weekly teaching schedule, hall allocations, and load across all classes', button('Export Schedule (CSV)', 'btn-out', 'export-workload-btn')) +
+    return heading('Faculty Timetable Matrix', 'Faculty Weekly Schedule', 'Individual weekly teaching schedule, hall allocations, and load across all classes', `${button('Export Excel / PDF', 'btn-pri', 'open-faculty-export-modal-btn')}${button('Export Schedule (CSV)', 'btn-out', 'export-workload-btn')}`) +
       renderFacultySelectorCard(selectedTeacher, teachers, statPillsHtml) +
       subNav +
       (isAll ? emptyState('Select an instructor', 'Choose a faculty member to view their weekly schedule.') : renderSingleFacultyPanel(selectedTeacher, teacherEntries));
@@ -7557,12 +8283,99 @@ function roomsView() {
     </div>
   </div>`;
 
-  const occupancyMapHtml = isAll ? renderHallOccupancyMapSection(allEntries, roomsList) : '';
-  const topActionsHtml = `${renderRoomDropdownControl(selectedRoom, allRoomNames, true)}${button('Export Room Report (CSV)', 'btn-out', 'export-rooms-btn')}`;
+  const roomsMode = state.roomsViewMode === 'matrix' ? 'matrix' : 'utilization';
+  const occupancyMapHtml = (isAll && roomsMode === 'utilization') ? renderHallOccupancyMapSection(allEntries, roomsList) : '';
+  const viewToggleHtml = `
+    <div class="wl-tabs-list tt-hub-pills tt-rooms-mode-pills" role="tablist" aria-label="Room view mode">
+      <button type="button" class="wl-tab-btn ${roomsMode === 'utilization' ? 'active' : ''}" data-rooms-mode="utilization" role="tab" aria-selected="${roomsMode === 'utilization' ? 'true' : 'false'}">Utilization View</button>
+      <button type="button" class="wl-tab-btn ${roomsMode === 'matrix' ? 'active' : ''}" data-rooms-mode="matrix" role="tab" aria-selected="${roomsMode === 'matrix' ? 'true' : 'false'}">Room Matrices (${totalRooms})</button>
+    </div>
+  `;
+  const topActionsHtml = `${viewToggleHtml}${renderRoomDropdownControl(selectedRoom, allRoomNames, true)}${button('Export Excel / PDF', 'btn-pri', 'open-room-export-modal-btn')}${button('Export Room Report (CSV)', 'btn-out', 'export-rooms-btn')}`;
+
+  const renderSingleRoomMatrixCard = (r) => {
+    const rEntries = allEntries.filter(e => (e.room || '').toLowerCase() === r.name.toLowerCase());
+    const utilPct = Math.min(100, Math.round((r.hours / standardCapacity) * 100));
+    const isLabRoom = (r.type || '').toLowerCase().includes('lab') || r.name.toLowerCase().includes('lab');
+    const initials = r.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'RM';
+    const subjectsSet = Array.from(new Set(rEntries.map(e => formatSubjectDisplay(e.subject) || e.subject).filter(Boolean))).sort();
+    const sectionsSet = Array.from(new Set(rEntries.map(e => e.section).filter(Boolean))).sort();
+    const teachersSet = Array.from(new Set(rEntries.map(e => e.teacher).filter(Boolean))).sort();
+    const statusPill = utilPct > 70
+      ? '<span class="pill red" style="font-size:10.5px;">High Load</span>'
+      : (utilPct >= 30
+        ? '<span class="pill" style="font-size:10.5px;background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;">Optimal</span>'
+        : '<span class="pill" style="font-size:10.5px;background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;">Light</span>');
+
+    return `
+      <div class="wl-sched-item">
+        <div class="wl-hero-card">
+          <div class="wl-hero-left">
+            <span class="wl-hero-avatar">${esc(initials)}</span>
+            <div>
+              <h2 class="wl-hero-title">
+                <span>${esc(r.name)}</span>
+                <span class="wl-dept-tag">${isLabRoom ? 'Lab' : 'Hall'}</span>
+                ${statusPill}
+              </h2>
+              <div class="wl-hero-sub">
+                <span>${esc(r.building)} &middot; ${esc(r.capacity)} seats &middot; ${sectionsSet.length} section(s)</span>
+              </div>
+            </div>
+          </div>
+          <div class="wl-stat-cards is-compact">
+            <div class="wl-stat-card tone-green">
+              <span class="wl-stat-card-lbl">Weekly Load</span>
+              <span class="wl-stat-card-val wl-mono">${r.hours} / ${standardCapacity}</span>
+            </div>
+            <div class="wl-stat-card tone-green">
+              <span class="wl-stat-card-lbl">Utilization</span>
+              <span class="wl-stat-card-val wl-mono">${utilPct}%</span>
+            </div>
+            <div class="wl-stat-card tone-purple">
+              <span class="wl-stat-card-lbl">Classes</span>
+              <span class="wl-stat-card-val wl-mono">${rEntries.length}</span>
+            </div>
+          </div>
+        </div>
+        <div class="wl-panel">
+          <div class="panel-body">
+            ${rEntries.length
+              ? renderRoomWeeklyGrid(r.name, rEntries)
+              : emptyState(`No classes scheduled in ${esc(r.name)}`, 'This facility currently has no weekly timetable allocations.')}
+          </div>
+          <div class="wl-detail-foot">
+            <div class="wl-detail-foot-box">
+              <h4>Subjects (${subjectsSet.length})</h4>
+              <div class="wl-pill-wrap">
+                ${subjectsSet.length ? subjectsSet.map(sub => `<button type="button" class="wl-tag wl-chip-sub wl-hover-chip" data-wl-hl-kind="subject" data-wl-hl-val="${esc(sub)}"><span class="wl-chip-dot"></span>${esc(sub)}</button>`).join('') : '<span style="font-size:11.5px;color:var(--tmu)">—</span>'}
+              </div>
+            </div>
+            <div class="wl-detail-foot-box">
+              <h4>Sections &amp; Faculty</h4>
+              <div class="wl-pill-wrap">
+                ${sectionsSet.map(sec => `<button type="button" class="wl-tag wl-chip-sec wl-hover-chip" data-wl-hl-kind="section" data-wl-hl-val="${esc(sec)}">${esc(sec)}</button>`).join('')}
+                ${teachersSet.map(tc => `<button type="button" class="wl-tag wl-chip-room wl-hover-chip" data-wl-hl-kind="teacher" data-wl-hl-val="${esc(tc)}"><re-icon icon="user" size="12"></re-icon> ${esc(tc)}</button>`).join('')}
+                ${(!sectionsSet.length && !teachersSet.length) ? '<span style="font-size:11.5px;color:var(--tmu)">—</span>' : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const matrixStackRooms = isAll
+    ? [...roomsList].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+    : (targetRoom ? [targetRoom] : []);
 
   return heading('Facility Optimization', 'Room Allocations & Utilization', 'Clock-time occupancy across Set 1 & Set 2 academic lecture halls and laboratories', topActionsHtml, false) +
     occupancyMapHtml +
-    (isAll ? `<div class="panel">
+    (roomsMode === 'matrix'
+      ? (matrixStackRooms.length
+          ? `<div class="wl-sched-stack" style="margin-top:4px;">${matrixStackRooms.map(renderSingleRoomMatrixCard).join('')}</div>`
+          : `<div class="panel">${emptyState('No rooms found', 'Add classrooms or laboratories in Manage → Rooms to view room matrices.')}</div>`)
+      : (isAll ? `<div class="panel">
       <div class="panel-head">
         <div>
           <h2>Facility Utilization Matrix</h2>
@@ -7630,134 +8443,173 @@ function roomsView() {
       <div class="panel-body">
         ${renderRoomWeeklyGrid(targetRoom.name, targetRoomEntries)}
       </div>
-    </div>`);
+    </div>`));
 }
 
 function otherView() {
-  const entries = activeEntries();
   if (state.view === 'faculty') return facultyScheduleView();
   if (state.view === 'rooms') return roomsView();
-  if (state.view === 'overview') {
-    const all = getAllClassesEntries();
-    const list = state.search ? all.filter(entry =>
-      [entry.subject, entry.teacher, entry.room, entry.section].some(v =>
-        String(v).toLowerCase().includes(state.search.toLowerCase())
-      )
-    ) : all;
-    return listView('Department Overview', 'Complete section entries in the current dataset', list);
-  }
   if (state.view === 'attendance') return attendanceView();
   if (state.view === 'exports') {
     const curSec = state.filterSection || (SECTIONS.length ? SECTIONS[0] : 'Current Class');
-    return heading('Data Export Center', 'Export Center', 'Download verified academic schedules, workload analytics, and facility audits in CSV, Excel, and PDF formats', button('<re-icon icon="printer"></re-icon> Print / Save PDF', 'btn-out', 'print-btn')) +
-      renderClassSelectorBar() +
+    const facNames = (TEACHERS && TEACHERS.length ? TEACHERS : [...new Set(getAllClassesEntries().map(x => x.teacher).filter(Boolean))]).slice().sort((a, b) => a.localeCompare(b));
+    const roomNames = [...new Set([...((_masterData.rooms || []).map(r => r.hallNo || r.name).filter(Boolean)), ...getAllClassesEntries().map(x => x.room).filter(Boolean)])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+    const curFac = (state.selectedFaculty && state.selectedFaculty !== 'all') ? state.selectedFaculty : (facNames[0] || '');
+    const extractBatchKey = (secStr) => {
+      const m = String(secStr || '').trim().match(/^(\d{2,4}[-–]\d{2,4})/);
+      return m ? m[1].replace('–', '-') : '';
+    };
+    const batchSet = new Set();
+    (SECTIONS || []).forEach(s => { const b = extractBatchKey(s); if (b) batchSet.add(b); });
+    ((_masterData && _masterData.classes) || []).forEach(c => {
+      const b = String(c.batch || c.batchName || '').trim() || extractBatchKey(c.name);
+      if (b) batchSet.add(b);
+    });
+    const batchOptions = [...batchSet].sort((a, b) => b.localeCompare(a));
+    const deptOptions = ((_masterData && _masterData.departments) || [])
+      .map(d => ({ id: String(d._id || d.id || ''), name: d.name || d.code || '' }))
+      .filter(d => d.name)
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const blockSet = new Set();
+    ((_masterData && _masterData.rooms) || []).forEach(r => {
+      const blk = resolveRoomBlockName(r);
+      if (blk) blockSet.add(blk);
+    });
+    const blockOptions = [...blockSet].sort((a, b) => a.localeCompare(b));
+    const classOptions = (SECTIONS && SECTIONS.length ? SECTIONS : ((_masterData && _masterData.classes) || []).map(c => c.name).filter(Boolean)).slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+    if (!_ttExportHistory.loaded && !_ttExportHistory.loading) {
+      setTimeout(() => { loadTimetableExportHistory(); }, 0);
+    }
+    return heading('Data Export Center', 'Export Center', 'Download verified Shareable (pastel) and Executive (greyscale) timetables in Excel (.xlsx) and 1-page PDF with TR-EPTT track IDs') +
       `<div class="tt-export-cards-grid">
-        <!-- CARD 1: Class / Section Timetable -->
+        <!-- CARD 1: Class Timetable Exporter -->
         <div class="tt-export-card">
           <div class="tt-export-card-head">
             <div class="tt-export-card-icon" style="background:#e8f5e9;color:#1b5e20;">▦</div>
             <div>
-              <h3>Class / Section Timetable</h3>
-              <p>Weekly timetable schedule for <b>${esc(curSec)}</b> · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
+              <h3>Class Timetable Exporter</h3>
+              <p>Individual class weekly timetable · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
             </div>
           </div>
           <div class="tt-export-card-desc">
-            Complete period allocations with 12-hour timestamps, instructor assignments, room numbers, and course codes formatted for student distribution and LMS import.
+            Select any class/section to export its Shareable (pastel matrix + blended subject details) or Executive (greyscale with college header &amp; signatures) timetable in Excel or 1-page PDF.
+          </div>
+          <div style="margin-bottom:10px;">
+            <select id="tt-export-class-select" class="in" style="width:100%;height:34px;font-size:12.5px;">
+              ${classOptions.length ? classOptions.map(sec => `<option value="${esc(sec)}" ${sec === curSec ? 'selected' : ''}>${esc(sec)}</option>`).join('') : `<option value="${esc(curSec)}">${esc(curSec)}</option>`}
+            </select>
           </div>
           <div class="tt-export-card-actions">
-            <button type="button" class="btn-pri" id="export-btn"><re-icon icon="file-text"></re-icon> Export CSV (${state.env === 'development' ? 'Draft' : 'Live'})</button>
-            <button type="button" class="btn-out" id="export-excel-btn"><re-icon icon="grid"></re-icon> Export Excel (.xls)</button>
-            <button type="button" class="btn-out" id="print-btn"><re-icon icon="printer"></re-icon> Print / PDF</button>
+            <button type="button" class="btn-pri" data-tt-export-kind="class" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Shareable (.xlsx)</button>
+            <button type="button" class="btn-pri" data-tt-export-kind="class" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Shareable (PDF)</button>
+            <button type="button" class="btn-out" data-tt-export-kind="class" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Executive (.xlsx)</button>
+            <button type="button" class="btn-out" data-tt-export-kind="class" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Executive (PDF)</button>
           </div>
         </div>
 
-        <!-- CARD 2: Department Master Schedule -->
-        <div class="tt-export-card">
-          <div class="tt-export-card-head">
-            <div class="tt-export-card-icon" style="background:#e0f2fe;color:#0369a1;"><re-icon icon="folder"></re-icon></div>
-            <div>
-              <h3>Department Master Schedule</h3>
-              <p>Consolidated timetable workbook across all sections · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
-            </div>
-          </div>
-          <div class="tt-export-card-desc">
-            Multi-class schedule compilation combining all registered sections into a unified spreadsheet for academic dean and HOD institutional record-keeping.
-          </div>
-          <div class="tt-export-card-actions">
-            <button type="button" class="btn-pri" id="export-all-sections-btn"><re-icon icon="folder"></re-icon> Export All Sections (CSV)</button>
-            ${(window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageExport')) ? '' : '<button type="button" class="btn-out" onclick="window.location.href=\'/export/timetable\'"><re-icon icon="settings"></re-icon> Advanced Hub</button>'}
-          </div>
-        </div>
-
-        <!-- CARD 3: Faculty Workload Analytics -->
+        <!-- CARD 2: Faculty Work Matrix -->
         <div class="tt-export-card">
           <div class="tt-export-card-head">
             <div class="tt-export-card-icon" style="background:#f3e8ff;color:#7e22ce;"><re-icon icon="user"></re-icon></div>
             <div>
-              <h3>Faculty Workload Analytics</h3>
-              <p>Teaching load, contact hours &amp; distribution benchmarks · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
+              <h3>Faculty Work Matrix</h3>
+              <p>Individual 9-period dual-set faculty schedule · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
             </div>
           </div>
           <div class="tt-export-card-desc">
-            Audited faculty work metrics showing weekly teaching hours, theory vs lab contact splits, and department average load benchmarks for UGC/AICTE compliance.
+            Select a faculty member to download their 9-period dual-set weekly matrix, section allocations, and live workload summary in Shareable or Executive Excel / 1-page PDF.
+          </div>
+          <div style="margin-bottom:10px;">
+            <select id="tt-export-faculty-select" class="in" style="width:100%;height:34px;font-size:12.5px;">
+              ${facNames.length ? facNames.map(f => `<option value="${esc(f)}" ${f === curFac ? 'selected' : ''}>${esc(f)}</option>`).join('') : '<option value="">No faculty slots found</option>'}
+            </select>
           </div>
           <div class="tt-export-card-actions">
-            <button type="button" class="btn-pri" id="export-workload-csv-btn"><re-icon icon="user"></re-icon> Export Workload (CSV)</button>
+            <button type="button" class="btn-pri" data-tt-export-kind="faculty" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Shareable (.xlsx)</button>
+            <button type="button" class="btn-pri" data-tt-export-kind="faculty" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Shareable (PDF)</button>
+            <button type="button" class="btn-out" data-tt-export-kind="faculty" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Executive (.xlsx)</button>
+            <button type="button" class="btn-out" data-tt-export-kind="faculty" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Executive (PDF)</button>
           </div>
         </div>
 
-        <!-- CARD 4: Room Utilization & Facility Report -->
+        <!-- CARD 3: Room Utilization -->
         <div class="tt-export-card">
           <div class="tt-export-card-head">
             <div class="tt-export-card-icon" style="background:#fef3c7;color:#b45309;"><re-icon icon="building"></re-icon></div>
             <div>
-              <h3>Room Utilization &amp; Facility Audit</h3>
-              <p>Occupancy rates, weekly hours &amp; capacity analysis · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
+              <h3>Room Utilization</h3>
+              <p>All rooms stacked one by one · each block on its own tab · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
             </div>
           </div>
           <div class="tt-export-card-desc">
-            Campus-wide classroom and lab occupancy percentages, seat capacities, and weekly reserved hours to identify underutilized facilities and prevent double-booking.
+            Export room utilization matrices with each block in its own Excel sheet tab (or all rooms in a single sheet tab) stacked one by one. PDF places each room cleanly on its own page.
+          </div>
+          <div style="margin-bottom:10px;">
+            <select id="tt-export-room-block-select" class="in" style="width:100%;height:34px;font-size:12.5px;">
+              <option value="__by_block__">All Blocks (Each Block = 1 Sheet Tab, Rooms Stacked)</option>
+              <option value="__single_tab__">All Rooms in One Single Sheet Tab (${roomNames.length})</option>
+              ${blockOptions.map(blk => `<option value="block:${esc(blk)}">Block: ${esc(blk)} (1 Sheet Tab)</option>`).join('')}
+            </select>
           </div>
           <div class="tt-export-card-actions">
-            <button type="button" class="btn-pri" id="export-rooms-csv-btn"><re-icon icon="building"></re-icon> Export Room Audit (CSV)</button>
-            ${(window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageRooms')) ? '' : '<button type="button" class="btn-out" onclick="window.location.href=\'/rooms\'"><re-icon icon="building2"></re-icon> Campus Facilities</button>'}
+            <button type="button" class="btn-pri" data-tt-bulk-export="room-utilization" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Shareable (.xlsx)</button>
+            <button type="button" class="btn-pri" data-tt-bulk-export="room-utilization" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Shareable (PDF)</button>
+            <button type="button" class="btn-out" data-tt-bulk-export="room-utilization" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Executive (.xlsx)</button>
+            <button type="button" class="btn-out" data-tt-bulk-export="room-utilization" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Executive (PDF)</button>
           </div>
         </div>
 
-        <!-- CARD 5: Subject Distribution & Ratio Report -->
+        <!-- CARD 4: Batch Timetable Exporter -->
+        <div class="tt-export-card">
+          <div class="tt-export-card-head">
+            <div class="tt-export-card-icon" style="background:#e0f2fe;color:#0369a1;"><re-icon icon="folder"></re-icon></div>
+            <div>
+              <h3>Batch Timetable Exporter</h3>
+              <p>Each batch · each class on its own sheet tab / PDF page · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
+            </div>
+          </div>
+          <div class="tt-export-card-desc">
+            Select a batch to download one Excel workbook with each class on its own tab, or a multi-page PDF with each class formatted on its own page.
+          </div>
+          <div style="margin-bottom:10px;">
+            <select id="tt-export-batch-select" class="in" style="width:100%;height:34px;font-size:12.5px;">
+              <option value="__all__">All Batches / All Classes (${classOptions.length})</option>
+              ${batchOptions.map(b => `<option value="${esc(b)}">Batch ${esc(b)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="tt-export-card-actions">
+            <button type="button" class="btn-pri" data-tt-bulk-export="batch" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Shareable (.xlsx)</button>
+            <button type="button" class="btn-pri" data-tt-bulk-export="batch" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Shareable (PDF)</button>
+            <button type="button" class="btn-out" data-tt-bulk-export="batch" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Executive (.xlsx)</button>
+            <button type="button" class="btn-out" data-tt-bulk-export="batch" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Executive (PDF)</button>
+          </div>
+        </div>
+
+        <!-- CARD 5: Department Matrix -->
         <div class="tt-export-card">
           <div class="tt-export-card-head">
             <div class="tt-export-card-icon" style="background:#fce7f3;color:#be185d;"><re-icon icon="book-open"></re-icon></div>
             <div>
-              <h3>Subject Distribution &amp; Ratio Report</h3>
-              <p>Curriculum balance, lab-theory ratios &amp; weekly shares · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
+              <h3>Department Matrix</h3>
+              <p>All classes (1 tab each) + Faculty Workload Overview + All Faculty Matrix · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
             </div>
           </div>
           <div class="tt-export-card-desc">
-            Detailed curriculum distribution analysis showing weekly theory vs practical contact hours, core subject weights, and lecture share percentages across all classes.
+            Complete department pack: every class gets its own tab, plus a Faculty Workload Overview tab and All Faculty Matrices stacked in one tab. PDF prints 1 class/faculty per page.
+          </div>
+          <div style="margin-bottom:10px;">
+            <select id="tt-export-dept-select" class="in" style="width:100%;height:34px;font-size:12.5px;">
+              <option value="__all__">All Departments</option>
+              ${deptOptions.map(d => `<option value="${esc(d.id || d.name)}">${esc(d.name)}</option>`).join('')}
+            </select>
           </div>
           <div class="tt-export-card-actions">
-            <button type="button" class="btn-pri" id="export-subjects-csv-btn"><re-icon icon="book-open"></re-icon> Export Subject Report (CSV)</button>
+            <button type="button" class="btn-pri" data-tt-bulk-export="department-matrix" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Shareable (.xlsx)</button>
+            <button type="button" class="btn-pri" data-tt-bulk-export="department-matrix" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Shareable (PDF)</button>
           </div>
         </div>
-
-        <!-- CARD 6: Institutional Print & PDF Layout -->
-        <div class="tt-export-card">
-          <div class="tt-export-card-head">
-            <div class="tt-export-card-icon" style="background:#f1f5f9;color:#334155;"><re-icon icon="printer"></re-icon></div>
-            <div>
-              <h3>Institutional Print &amp; PDF Layout</h3>
-              <p>A4 Landscape notice-board ready schedule with letterhead · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
-            </div>
-          </div>
-          <div class="tt-export-card-desc">
-            High-fidelity formatted timetable ready for high-resolution printing or PDF export with verified Muster institutional header, signatures, and date stamps.
-          </div>
-          <div class="tt-export-card-actions">
-            <button type="button" class="btn-pri" id="print-btn"><re-icon icon="printer"></re-icon> Print Official Timetable</button>
-          </div>
-        </div>
-      </div>`;
+      </div>
+      ${renderTimetableExportHistoryPanel()}`;
   }
 
   if (state.view === 'approvals') {
@@ -7961,6 +8813,13 @@ function selectFaculty(val) {
   render();
 }
 function selectWorkloadTab(tab) {
+  if (tab === 'settings') {
+    if (window.TTRulebookView && typeof window.TTRulebookView.openMainTab === 'function') {
+      window.TTRulebookView.openMainTab('workload');
+    }
+    switchTab('rulebook');
+    return;
+  }
   state.workloadTab = tab;
   render();
 }
@@ -8037,23 +8896,9 @@ function renderTeacherWeeklyGrid(entries) {
       if (entry) {
         const span = Math.max(1, Math.min(Number(entry.duration || 1), PERIODS.length - index));
         const isLab = entry.type === 'Lab' || (entry.subject || '').toLowerCase().includes('lab');
-        const endP = PERIODS[Math.min(PERIODS.length - 1, index + span - 1)] || period;
-        const fbClock = (period && period[1] && endP && endP[2]) ? `${format12h(period[1])} – ${format12h(endP[2])}` : '';
-        const fbHoverId = (typeof TTSlotHover !== 'undefined' && TTSlotHover && typeof TTSlotHover.register === 'function')
-          ? TTSlotHover.register({
-              ...entry,
-              className: entry.className || entry.section || '',
-              day,
-              period: period[0],
-              span,
-              clockRange: fbClock,
-              masters: _masterData
-            })
-          : '';
-        const fbHoverAttr = fbHoverId ? ` data-slot-hover="${esc(fbHoverId)}"` : '';
 
         html += `<td colspan="${span}">
-          <div class="faculty-slot-card"${fbHoverAttr} style="${isLab ? 'border-left:3px solid #d97706;' : 'border-left:3px solid var(--gM,#388e3c);'}">
+          <div class="faculty-slot-card" style="${isLab ? 'border-left:3px solid #d97706;' : 'border-left:3px solid var(--gM,#388e3c);'}">
             <div class="faculty-slot-sub"><b>${esc((() => {
               const s = entry.subject || entry.subjectName || 'Subject';
               if (/^[0-9a-fA-F]{24}$/.test(s)) {
@@ -8204,34 +9049,18 @@ window.filterRoomDropdown = filterRoomDropdown;
 // ── CONFLICT & HOD APPROVALS VIEW (Item 6) ──
 function approvalsView() {
   if (!canAccessApprovals()) {
-    return heading('Audit & Integrity', 'Conflict & Verification Center', 'Access Restricted', '') +
-      `<div class="panel" style="padding:32px 20px;text-align:center;max-width:650px;margin:30px auto;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,0.05);">
-        <div style="font-size:40px;color:#dc2626;margin-bottom:14px;"><re-icon icon="shield-alert" size="44"></re-icon></div>
-        <h3 style="font-size:17px;font-weight:700;color:var(--td);margin-bottom:8px;">Conflict & Approvals Portal Restricted</h3>
-        <p style="color:var(--tmu);font-size:13.5px;line-height:1.55;margin:0 auto 20px;">
-          Timetable verification requests, reviews, and conflict approvals are strictly accessible by <b>Timetable Coordinators</b> and <b>Department HoDs</b> only. System Administrators do not have access to this portal.
-        </p>
-        <button type="button" class="btn-pri" onclick="switchTab('grid')" style="font-weight:600;padding:8px 18px;border-radius:8px;">
-          <re-icon icon="arrow-left"></re-icon> Back to Timetable Workspace
-        </button>
-      </div>`;
-  }
-
-  return heading('Audit & Integrity', 'Conflict & Verification Center', 'Review Department HoD approval status and publish approved schedules to live production', '') +
-    `<div class="panel" id="tt-commit-approvals-panel" style="margin-bottom:18px;">
-      <div class="panel-head">
-        <div>
-          <h2>Timetable Push Approvals &amp; Tracker</h2>
-          <p>Per-HoD approval chips, daily 09:00 IST reminders, slot-pinned comments, and coordinator withdrawal.</p>
+    return `<div id="tt-cvc-mount">
+      <div class="tt-cvc-root">
+        <div class="tt-cvc-restricted">
+          <h1>Only coordinators and HoDs can open this</h1>
+          <p>Your admin account cannot review or approve timetable pushes. Ask your department's timetable coordinator if you need a change.</p>
+          <button type="button" class="tt-cvc-btn-navy" onclick="switchTab('grid')">Back to Timetable Workspace</button>
         </div>
-        <div style="display:flex;gap:8px;">
-          <button type="button" class="btn-out" id="refresh-commit-approvals-btn" style="padding:4px 12px;font-size:12px"><re-icon icon="refresh"></re-icon> Refresh</button>
-        </div>
-      </div>
-      <div id="tt-commit-approvals-mount" style="padding:14px 16px;">
-        ${state.loadingCommitApprovals ? '<div style="padding:20px;text-align:center;color:var(--tmu);font-size:12.5px;">Loading commit approvals…</div>' : ''}
       </div>
     </div>`;
+  }
+
+  return `<div id="tt-cvc-mount"></div>`;
 }
 
 function historyView() {
@@ -8250,15 +9079,16 @@ function historyView() {
           <span class="pill ${isDev ? 'warn' : 'pri'}" style="font-weight:700;padding:6px 12px;font-size:12px;" title="Switch environment using the topbar toggle">
             ${isDev ? '<re-icon icon="settings"></re-icon> Development Mode' : '<re-icon icon="rocket"></re-icon> Live Production'}
           </span>
-          <span class="pill pri">${versions.length} ${isDev ? 'draft' : 'snapshot'}${versions.length === 1 ? '' : 's'}</span>
+          <span class="pill pri">${versions.length} ${isDev ? 'version' : 'snapshot'}${versions.length === 1 ? '' : 's'}</span>
         </div>
       </div>
+      ${isDev ? '<div style="padding:8px 16px;font-size:12px;color:var(--tmu);border-bottom:1px solid var(--br);background:var(--gP,#f4f7f4);">Edits, movements, comments, and AutoGen actions auto-group into <b>30-minute versions</b> (retained for <b>20 days</b> unless permanently saved). <b>Right-click</b> any version row for <i>Revert to this version</i>, <i>Delete</i>, or <i>Save</i>.</div>' : ''}
       ${state.loadingVersions
         ? '<div style="text-align:center;padding:36px;color:var(--tmu);font-size:13px;">Syncing version records…</div>'
         : (!versions.length
           ? emptyState(
-              isDev ? 'No Development Drafts Found' : 'No Publication History Found',
-              isDev ? 'No saved draft revisions exist for this class. Save a timetable draft in Development mode to create one.' : 'Snapshot versions are automatically created whenever a coordinator publishes a draft timetable to production.'
+              isDev ? 'No Development Versions Found' : 'No Publication History Found',
+              isDev ? 'No saved draft versions exist for this class. Matrix edits, movements, comments, or AutoGen actions automatically create 30-minute versions.' : 'Snapshot versions are automatically created whenever a coordinator publishes a draft timetable to production.'
             )
           : `${isDev ? '<div style="display:flex;justify-content:flex-end;padding:8px 16px 0;"><button type="button" class="btn-out" id="compare-versions-btn" disabled style="padding:4px 12px;font-size:11.5px;">Compare 2 selected versions</button></div>' : ''}<div style="overflow-x:auto;">
               <table class="table">
@@ -8269,7 +9099,7 @@ function historyView() {
                     <th>${isDev ? 'Who' : 'Published By'}</th>
                     <th>Class / Section</th>
                     <th>${isDev ? 'What changed' : 'Active Slots'}</th>
-                    <th>${isDev ? 'Kind' : 'Change Summary'}</th>
+                    <th>${isDev ? 'Retention / Kind' : 'Change Summary'}</th>
                     <th style="text-align:right;">Actions</th>
                   </tr>
                 </thead>
@@ -8280,11 +9110,13 @@ function historyView() {
                     const slotCount = isDev ? 0 : ((v.snapshot?.grid || []).length);
                     const clsName = v.className || (v.snapshot?.className) || state.filterSection || 'Class';
                     const verLabel = isDev ? devVersionLabel(v) : (v.label || `v${v.snapshot?.version || 1}`);
+                    const isPerm = Boolean(v.pinned || v.isPermanent);
+                    const expLabel = isDev ? formatVersionExpiry(v) : '';
                     const summaryOrStatus = isDev
-                      ? (v.pinned ? '<span class="pill pri">Saved version</span>' : (v.source && v.source !== 'auto' ? `<span class="pill warn">${esc(v.source)}</span>` : '<span class="pill">Auto · 15 min</span>'))
+                      ? `${isPerm ? '<span class="pill pri">Saved permanently</span>' : `<span class="pill warn">${esc(expLabel)}</span>`} <span class="pill" style="font-size:10.5px;">${v.source && v.source !== 'auto' ? esc(v.source) : 'Auto · 30 min'}</span>`
                       : `<span style="font-size:12px;color:var(--tmu);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;" title="${esc(v.changeSummary || '')}">${esc(v.changeSummary || 'Published from Development')}</span>`;
 
-                    return `<tr>
+                    return `<tr class="tt-version-row" data-version-id="${esc(v._id)}" data-can-delete="${v.canDelete ? '1' : '0'}" data-is-permanent="${isPerm ? '1' : '0'}" data-is-dev="${isDev ? '1' : '0'}">
                       <td>
                         <div style="display:flex;align-items:center;gap:8px;">
                           <span class="pill pri" style="font-weight:700;">${esc(verLabel)}</span>
@@ -8298,8 +9130,9 @@ function historyView() {
                       <td style="text-align:right;">
                         <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;">
                           ${isDev ? `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer;" title="Tick two versions to compare them"><input type="checkbox" class="compare-version-cb" data-version-id="${esc(v._id)}"> Compare</label>` : ''}
+                          ${isDev ? `<button class="btn-out inspect-dev-version-btn" data-version-id="${esc(v._id)}" style="padding:4px 10px;font-size:11.5px;" title="Inspect logged edits, movements, comments & AutoGen actions"><re-icon icon="eye"></re-icon> Log</button>` : ''}
                           ${!isDev ? `<button class="btn-out inspect-version-btn" data-version-id="${esc(v._id)}" style="padding:4px 10px;font-size:11.5px;" title="Inspect timetable slots in this snapshot"><re-icon icon="eye"></re-icon> View</button>` : ''}
-                          ${!isUserAdminOrPrincipalReadOnly() ? `<button class="btn-pri restore-version-btn" data-version-id="${esc(v._id)}" style="padding:4px 12px;font-size:11.5px;" title="Restore this version as working draft">↺ Restore to Draft</button>` : ''}
+                          ${!isUserAdminOrPrincipalReadOnly() ? `<button class="btn-pri restore-version-btn" data-version-id="${esc(v._id)}" style="padding:4px 12px;font-size:11.5px;" title="Revert to this version">↺ Revert</button>` : ''}
                         </div>
                       </td>
                     </tr>`;
@@ -9897,7 +10730,7 @@ async function saveTtSubject() {
       }
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Saving the subject didn’t work. Please try again in a moment.', 'error');
+    if (typeof dbToast === 'function') dbToast((err && err.message) ? err.message : 'Saving the subject didn’t work. Please try again in a moment.', 'error');
   }
 }
 
@@ -9967,8 +10800,10 @@ async function loadDashboardCockpit(force = false) {
     const qDept = state.dashboardDeptFilter || 'all';
 
     const now = Date.now();
+    const cacheKey = `${qDate}|${qDept}`;
     const cached = _cockpitCache && _cockpitCache[currentEnv];
-    if (!force && cached && (now - (_cockpitCache.timestamp[currentEnv] || 0) < 60000)) {
+    const cachedMetaKey = _cockpitCache && _cockpitCache.keys && _cockpitCache.keys[currentEnv];
+    if (!force && cached && cachedMetaKey === cacheKey && (now - (_cockpitCache.timestamp[currentEnv] || 0) < 60000)) {
       state.dashboardData = cached;
       state.loadingDashboard = false;
       prefetchCockpit(currentEnv === 'production' ? 'development' : 'production');
@@ -9979,10 +10814,12 @@ async function loadDashboardCockpit(force = false) {
     if (res && res.ok && res.data) {
       state.dashboardData = res.data;
       if (!_cockpitCache) {
-        _cockpitCache = { production: null, development: null, timestamp: { production: 0, development: 0 } };
+        _cockpitCache = { production: null, development: null, timestamp: { production: 0, development: 0 }, keys: { production: '', development: '' } };
       }
+      if (!_cockpitCache.keys) _cockpitCache.keys = { production: '', development: '' };
       _cockpitCache[currentEnv] = res.data;
       _cockpitCache.timestamp[currentEnv] = now;
+      _cockpitCache.keys[currentEnv] = cacheKey;
       if (!state.nudgedAlerts) state.nudgedAlerts = new Set();
       // Prefetch opposite env in background
       prefetchCockpit(currentEnv === 'production' ? 'development' : 'production');
@@ -10013,7 +10850,7 @@ function startCockpitPolling() {
             _cockpitCache.timestamp[currentEnv] = Date.now();
           }
           const fullPage = document.getElementById('tt-full-page-container');
-          if (fullPage && !state.floorScrubDragging && !document.getElementById('tt-slot-inspector-modal') && !document.getElementById('tt-reassign-room-modal')) {
+          if (fullPage && !state.floorScrubDragging && !document.querySelector('.wf-layer, .wf-dash .dragging') && !document.getElementById('tt-slot-inspector-modal') && !document.getElementById('tt-reassign-room-modal')) {
             fullPage.innerHTML = timetableCockpitView();
             bindDashboardCockpit();
           }
@@ -10221,6 +11058,13 @@ function buildDashboardCockpitModel(d) {
     const periodMap = new Map(setObj.teachingPeriods.map(p => [p.code, p]));
     const blocks = [];
     const seenRoot = new Set();
+    // A multi-period lab is ONE block. Track how far the last drawn block reaches so that the later
+    // periods of that same session are never drawn again, shifted one period at a time.
+    let spanCoveredThrough = 0;
+    let spanCoveredSlot = null;
+    const sameSession = (a, b) => !!b
+      && String(a.subject || '') === String(b.subject || '')
+      && String(a.teacher || '') === String(b.teacher || '');
 
     setObj.teachingPeriods.forEach(tp => {
       const slot = cls.periods ? cls.periods[tp.code] : null;
@@ -10241,6 +11085,9 @@ function buildDashboardCockpitModel(d) {
         if (isUncovered) runningUncovered++;
       }
 
+      const isEchoOfOpenSpan = tp.number <= spanCoveredThrough && sameSession(slot, spanCoveredSlot);
+      const isFlaggedContinuation = (slot.isSpanContinuation || Number(slot.spanIndex) > 0) && seenRoot.has(rootKey);
+      if (isEchoOfOpenSpan || isFlaggedContinuation) return;
       if (seenRoot.has(rootKey)) return;
       seenRoot.add(rootKey);
 
@@ -10285,7 +11132,19 @@ function buildDashboardCockpitModel(d) {
         widthPct: Math.max(2.2, toPct(blockEnd) - toPct(blockStart)),
         tone
       });
+      spanCoveredThrough = endNum;
+      spanCoveredSlot = slot;
     });
+
+    // Safety net for genuinely conflicting data (two different sessions in the same time range):
+    // never let a block paint over the next one. The real time stays in the tooltip.
+    blocks.sort((a, b) => a.leftPct - b.leftPct);
+    for (let i = 0; i < blocks.length - 1; i++) {
+      const room = blocks[i + 1].leftPct - blocks[i].leftPct;
+      if (blocks[i].leftPct + blocks[i].widthPct > blocks[i + 1].leftPct && room >= 1.2) {
+        blocks[i].widthPct = room;
+      }
+    }
 
     groupsBySet.get(setObj.code).rows.push({
       classId: cls.classId,
@@ -10631,7 +11490,7 @@ function renderDashboardDesk(vm) {
             <div class="tt-dash-cls-col"></div>
             <div class="tt-dash-track-col">
               ${vm.hours.map(h => `<span class="tt-dash-hr tt-dash-mono" style="left:${h.pct}%;">${esc(h.label)}</span>`).join('')}
-              <span class="tt-dash-now-tag tt-dash-mono" style="left:${nowPct}%;">${esc(vm.nowStr)}</span>
+              <span class="tt-dash-now-tag tt-dash-mono" style="left:${nowPct}%;${nowPct > 94 ? 'transform:translateX(-100%);' : ''}">${esc(vm.nowStr)}</span>
             </div>
           </div>
 
@@ -11219,6 +12078,9 @@ function renderDashboardFloor(vm) {
 function timetableCockpitView() {
   if (state.view !== 'dashboard') {
     return '';
+  }
+  if (window.WeftTimetableDashboard && typeof window.WeftTimetableDashboard.viewHtml === 'function') {
+    return window.WeftTimetableDashboard.viewHtml();
   }
   if (state.loadingDashboard && !state.dashboardData) {
     return `<div class="tt-dash-wrap" style="text-align:center;padding:80px 20px;">
@@ -12142,6 +13004,33 @@ function rerenderDashboardCockpit() {
 
 function bindDashboardCockpit() {
   startCockpitPolling();
+  window.WeftTimetableBridge = {
+    state: state,
+    getMasterData: () => _masterData,
+    getAllClassesEntries: getAllClassesEntries,
+    loadSlotSource: loadSlotSource,
+    loadCommitApprovals: loadCommitApprovals,
+    loadVersions: loadVersions,
+    loadDashboardCockpit: loadDashboardCockpit,
+    reloadCockpit: async () => {
+      await loadDashboardCockpit(true);
+      rerenderDashboardCockpit();
+    },
+    switchEnv: switchEnv,
+    switchTab: switchTab,
+    openClassInMatrix: (cId, cName) => {
+      if (cName || cId) state.filterSection = cName || cId;
+      switchTab('grid');
+    },
+    openSubstituteFinderModal: typeof openSubstituteFinderModal === 'function' ? openSubstituteFinderModal : null,
+    openEmergencyRoomReassignModal: typeof openEmergencyRoomReassignModal === 'function' ? openEmergencyRoomReassignModal : null,
+    apiCall: apiCall,
+    todayIST: todayIST
+  };
+  if (window.WeftTimetableDashboard && typeof window.WeftTimetableDashboard.bind === 'function') {
+    window.WeftTimetableDashboard.bind();
+    return;
+  }
 
   // Mode switchers: Desk / Brief / Floor
   document.querySelectorAll('[data-dash-tab]').forEach(btn => {
@@ -12832,6 +13721,14 @@ function viewHtml() {
   if (state.view === 'autogen') {
     return (window.TTAutogen && typeof window.TTAutogen.render === 'function') ? window.TTAutogen.render() : '';
   }
+  if (state.view === 'mxm') {
+    return (window.TTMxm && typeof window.TTMxm.render === 'function') ? window.TTMxm.render() : '';
+  }
+  if (state.view === 'rulebook') {
+    return (window.TTRulebookView && typeof window.TTRulebookView.render === 'function')
+      ? window.TTRulebookView.render(buildRulebookViewCtx())
+      : '';
+  }
   return otherView();
 }
 
@@ -12887,35 +13784,52 @@ function render() {
   const crumb = $('#crumb-current');
   const viewTitles = {
     grid: 'Timetable Matrix',
+    mxm: 'Manage × Matrix',
     production: 'Production Timetable',
     editor: 'Draft Editor',
     workload: 'Workload Analytics',
     faculty: 'Faculty Schedule',
     rooms: 'Room Allocations',
-    overview: 'Department Overview',
     exports: 'Export Center',
     approvals: 'Conflict & Approvals',
     presets: 'Layout Presets',
     history: 'Version History',
     attendance: 'Attendance Insights',
+    rulebook: 'Rule Book & Settings',
     'hall-roster': 'Combined Hall Roster'
   };
   if (crumb) {
     crumb.textContent = viewTitles[state.view] || 'Timetable';
   }
 
+  const dashToolsEl = document.getElementById('tt-dash-topbar-tools');
+  if (dashToolsEl) dashToolsEl.style.display = state.view === 'dashboard' ? 'inline-flex' : 'none';
+
+  if (state.view !== 'autogen') {
+    if (window.TTAutogen && typeof window.TTAutogen.syncTopbarViewsSlot === 'function') {
+      window.TTAutogen.syncTopbarViewsSlot(false);
+    } else {
+      const agTopSlot = document.getElementById('ags-topbar-views-slot');
+      if (agTopSlot) { agTopSlot.innerHTML = ''; agTopSlot.style.display = 'none'; }
+    }
+  }
+
   updateDocumentTitle();
+  syncMatrixMetaPills(isClassMatrix);
   bindView();
 }
 
 async function renderTabContent(tab, paneEl) {
   if (!tab || !paneEl) return;
-  if (state._restoringInitialTab && state.view && state.view !== 'grid') {
+  const isMatrixView = state.view === 'grid' || state.view === 'production' || state.view === 'editor';
+  const isInactiveTab = Boolean(window.workspace && window.workspace.activeTabId !== tab.id);
+  if ((state._restoringInitialTab || isInactiveTab) && state.view && !isMatrixView) {
     return;
   }
 
   if (tab.id === 'main-matrix' || tab.viewType === 'matrix-launcher') {
     state.view = 'grid';
+    syncMatrixMetaPills(true);
     const hubPromise = renderMainMatrixHubTab(tab, paneEl);
     const crumb = $('#crumb-current');
     if (crumb) {
@@ -12933,6 +13847,9 @@ async function renderTabContent(tab, paneEl) {
   }
 
   const renderPromise = (async () => {
+    // The section this pane renders. state.filterSection is global and other tabs may change it while
+    // loadState() is awaited, so it is put back before the HTML is built (headings read it).
+    let renderSection = '';
     if (tab.viewType === 'section') {
       state.view = 'grid';
       let targetSection = tab.viewParams?.sectionName || tab.viewParams?.classId || state.filterSection;
@@ -12946,6 +13863,7 @@ async function renderTabContent(tab, paneEl) {
       if (targetSection) {
         state.filterSection = targetSection;
         applyTimingSet(TIMING_SETS, targetSection);
+        renderSection = targetSection;
       }
 
       let classId = null;
@@ -12962,6 +13880,7 @@ async function renderTabContent(tab, paneEl) {
 
       if (!td || !isTargetDataLoaded) {
         setLiveSyncStatus('loading', 'Loading..');
+        if (paneEl) paneEl.innerHTML = renderMatrixSkeletonHtml();
         await loadState(classId, tab.id);
       }
       state.view = 'grid';
@@ -13002,6 +13921,12 @@ async function renderTabContent(tab, paneEl) {
 
     updateWorkspaceMode(state.env);
 
+    // Another tab may have switched state.filterSection while this one was loading.
+    if (renderSection && state.filterSection !== renderSection) {
+      state.filterSection = renderSection;
+      applyTimingSet(TIMING_SETS, renderSection);
+    }
+
     let html = '';
     if (tab.viewType === 'hall-roster') {
       html = renderHallRosterView(tab.viewParams?.hallNo);
@@ -13013,6 +13938,7 @@ async function renderTabContent(tab, paneEl) {
     }
 
     paneEl.innerHTML = html;
+    syncMatrixMetaPills(tab.viewType === 'section' || String(tab.id).startsWith('section:'));
 
     const crumb = $('#crumb-current');
     if (crumb) {
@@ -13149,6 +14075,11 @@ updateLiveSyncFromCurrentState();
       setLiveSyncStatus('loading', 'Loading..');
       await loadState(classId, tab.id, wsMismatch);
     }
+    // loadState() is async; another tab may have changed the shared section meanwhile.
+    if (targetSection && state.filterSection !== targetSection && (!window.workspace || window.workspace.activeTabId === tab.id)) {
+      state.filterSection = targetSection;
+      applyTimingSet(TIMING_SETS, targetSection);
+    }
     tab.renderedEnv = state.env;
 
     const activeTd = state.tabData ? state.tabData[tab.id] : null;
@@ -13230,7 +14161,7 @@ updateLiveSyncFromCurrentState();
 }
 
 function ensureMainMatrixTab(activate = false) {
-  if (!window.workspace) return;
+  if (!window.workspace || isEditShareOnlyMode()) return;
   if (!window.workspace.tabs.has('main-matrix')) {
     window.workspace.openTab({
       id: 'main-matrix',
@@ -13597,6 +14528,7 @@ function renderMainMatrixHubTab(tab, paneEl) {
 function openLauncherTab(key, targetSection) {
   if (!window.workspace) return;
   if (key === 'main-matrix') {
+    if (isEditShareOnlyMode()) return;
     ensureMainMatrixTab();
     window.workspace.activateTab('main-matrix');
     return;
@@ -13612,12 +14544,29 @@ function openLauncherTab(key, targetSection) {
     candidate = SECTIONS.find(s => !openSectionNames.has(s)) || state.filterSection || (SECTIONS.length ? SECTIONS[0] : 'General');
   }
 
+  if (isEditShareOnlyMode()) {
+    const matchedCls = (_masterData?.classes || []).find(c => c.name === candidate);
+    const matchingShare = getSharedEditShares().find(s => {
+      if (!matchedCls) return true;
+      const scoped = [...(s.scopeClassIds || []), ...(s.classIds || []), ...(s.classId ? [s.classId] : [])].filter(Boolean).map(String);
+      return !scoped.length || scoped.includes(String(matchedCls._id));
+    }) || getSharedEditShares()[0];
+    const ws = matchingShare?.workspace || {};
+    openOrActivateClassTab(candidate, { workspaceId: ws._id || matchingShare?.workspaceId || '', workspaceName: ws.name || '' });
+    return;
+  }
+
   openOrActivateClassTab(candidate);
 }
 
 function populateLauncherClassList(launcherEl) {
   if (!launcherEl) launcherEl = document.getElementById('tt-tab-launcher');
   if (!launcherEl) return;
+
+  const hubLauncherBtn = launcherEl.querySelector('[data-launcher="main-matrix"]');
+  if (hubLauncherBtn) {
+    hubLauncherBtn.style.display = isEditShareOnlyMode() ? 'none' : '';
+  }
 
   const listEl = launcherEl.querySelector('#tt-launcher-section-list');
   if (!listEl) return;
@@ -13630,7 +14579,16 @@ function populateLauncherClassList(launcherEl) {
       : []
   );
 
-  const sections = SECTIONS && SECTIONS.length ? SECTIONS : ['CSE-3A', 'CSE-3B', 'ECE-2A'];
+  let sections = SECTIONS && SECTIONS.length ? SECTIONS : ['CSE-3A', 'CSE-3B', 'ECE-2A'];
+  if (isEditShareOnlyMode()) {
+    const allowedIds = new Set(getSharedEditAllowedClassIds());
+    const allowedNames = (_masterData?.classes || [])
+      .filter(c => allowedIds.has(String(c._id)))
+      .map(c => c.name)
+      .filter(Boolean);
+    if (allowedNames.length) sections = allowedNames;
+  }
+
   let html = '';
   sections.forEach(sec => {
     const isOpen = openSections.has(sec);
@@ -13709,7 +14667,7 @@ async function initTabWorkspace(options = {}) {
       if (window.TTAutogen && typeof window.TTAutogen.syncRunIdToUrl === 'function') {
         window.TTAutogen.syncRunIdToUrl('');
       }
-      if (window.workspace) {
+      if (window.workspace && !isEditShareOnlyMode()) {
         if (!window.workspace.tabs.has('main-matrix')) {
           ensureMainMatrixTab();
         }
@@ -13806,18 +14764,38 @@ async function initTabWorkspace(options = {}) {
     ? Boolean(options.isMatrixInitial)
     : (intendedView === 'grid' || intendedView === 'production' || intendedView === 'editor');
 
-  // Ensure the pinned Main Tab ("Workspaces Hub") is created first so it sits at index 0
-  ensureMainMatrixTab(isMatrixInitial);
+  // Ensure the pinned Main Tab ("Workspaces Hub") is created first ONLY for full-access coordinators
+  if (!isEditShareOnlyMode()) {
+    ensureMainMatrixTab(isMatrixInitial);
+  }
 
   // When opening dashboard/hub/etc. or a deep class address, restore saved tabs asynchronously so initial paint is never blocked
   if (options.deferRestore || state._restoringInitialTab) {
-    window.workspace.restoreSession(revalidateDraftFn, { activate: false }).catch(() => {});
+    state._restoringInitialTab = true;
+    window.workspace.restoreSession(revalidateDraftFn, { activate: false })
+      .catch(() => {})
+      .finally(() => { state._restoringInitialTab = false; });
     state.view = intendedView;
     return;
   }
 
   // Restore any persisted class tabs from database UserState (parallel with bounded timeout)
   const restored = await window.workspace.restoreSession(revalidateDraftFn, { activate: true });
+
+  if (isEditShareOnlyMode()) {
+    const allowedIds = getSharedEditAllowedClassIds();
+    const firstCls = (_masterData?.classes || []).find(c => allowedIds.includes(String(c._id))) || (_masterData?.classes || [])[0];
+    const firstShare = getSharedEditShares()[0];
+    const wsObj = firstShare?.workspace || {};
+    if (window.workspace.tabs.size === 0 && firstCls) {
+      openOrActivateClassTab(firstCls.name, {
+        workspaceId: String(wsObj._id || firstShare?.workspaceId || ''),
+        workspaceName: wsObj.name || 'Shared Workspace'
+      });
+    }
+    switchTab('grid');
+    return;
+  }
 
   // If no tabs were restored or only the main launcher is present, ensure main-matrix is activated
   if (!restored || window.workspace.tabs.size <= 1) {
@@ -14175,6 +15153,7 @@ async function contextAction(action, menu, triggerEvent) {
         value: entry.comment || ''
       });
       if (comment !== null) {
+        recordHistory(`Comment on ${entry.subject} (${entry.day} ${entry.period})`, { kind: 'comment' });
         entry.comment = comment;
         markCurrentTabDirty();
         persistState();
@@ -14498,14 +15477,14 @@ function field(name, label, value, options = []) {
   if (options.length) {
     const isRoom = name === 'room';
     const roomBrowseBtn = isRoom
-      ? `<button type="button" id="browse-rooms-btn" style="background:none;border:none;color:var(--gM,#10b981);cursor:pointer;padding:0;font-size:11px;font-weight:700;text-decoration:underline;">Browse Facility Rooms 🔍</button>`
+      ? `<button type="button" id="browse-rooms-btn" class="fl-link" style="background:none;border:none;padding:0;">Browse facility rooms</button>`
       : '';
-    return `<label>
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+    return `<label style="display:block;">
+      <div class="fl">
         <span>${esc(label)}</span>
         ${roomBrowseBtn}
       </div>
-      <select id="entry-${name}" name="${name}">
+      <select class="fv" id="entry-${name}" name="${name}">
         <option value="">Select ${esc(label.toLowerCase())}</option>
         ${options.map(x => {
           const val = typeof x === 'object' ? x.value : x;
@@ -14517,9 +15496,9 @@ function field(name, label, value, options = []) {
     </label>`;
   }
   const isNum = name === 'duration';
-  return `<label>
-    ${esc(label)}
-    <input id="entry-${name}" name="${name}" ${isNum ? 'type="number" min="1" max="8"' : ''} value="${esc(value || (isNum ? 1 : ''))}" autocomplete="off">
+  return `<label style="display:block;">
+    <span class="fl">${esc(label)}</span>
+    <input class="fv-input" id="entry-${name}" name="${name}" ${isNum ? 'type="number" min="1" max="8"' : ''} value="${esc(value || (isNum ? 1 : ''))}" autocomplete="off">
     <span class="field-error" data-error="${name}"></span>
   </label>`;
 }
@@ -14567,15 +15546,21 @@ function openEntryModal(entry = null, preset = {}) {
   const modal = $('#slot-modal');
   if (!modal) return;
   const saveBtn = modal.querySelector('#save-slot');
-  modal.querySelector('#modal-title').textContent = entry ? 'Edit Timetable Entry' : 'Add Timetable Entry';
+  const hdIco = modal.querySelector('#slot-modal-hd-ico');
+  if (hdIco) {
+    hdIco.innerHTML = entry
+      ? '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>'
+      : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>';
+  }
+  modal.querySelector('#modal-title').textContent = entry ? 'Edit timetable entry' : 'Add timetable entry';
   const modalSub = modal.querySelector('.modal-sub');
   if (modalSub) {
     modalSub.textContent = entry
-      ? 'Modify teaching faculty, room, and period duration for this slot.'
-      : 'Allocate teaching faculty, room, and period duration for the selected section.';
+      ? 'Modify teacher, room and length for this slot.'
+      : 'Allocate teacher, room and length for the selected section.';
   }
   if (saveBtn) {
-    saveBtn.textContent = entry ? 'Update Entry' : 'Save Entry';
+    saveBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg> <span>${entry ? 'Save changes' : 'Save entry'}</span>`;
   }
 
   // Target class & department-scoped subjects (Change 1, 3, 5, 8)
@@ -14637,13 +15622,12 @@ function openEntryModal(entry = null, preset = {}) {
 
   let bannerHtml = '';
   if (sub) {
-    bannerHtml = `<div style="grid-column: span 2; background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:10px 14px; font-size:12px; color:#92400e; margin-bottom:6px">
-      <b><re-icon icon="refresh"></re-icon> Active Substitute Assignment:</b> Original: ${esc(sub.originalTeacher || current.teacher)} <re-icon icon="arrow-right"></re-icon> Substitute: <b>${esc(sub.substituteTeacher)}</b> (${esc(sub.status || 'Active')})
-      <div style="font-size:11px; color:#b45309; margin-top:2px"><re-icon icon="alert-triangle"></re-icon> Modifying this slot's timing or faculty directly may conflict with the registered leave substitution record.</div>
+    bannerHtml = `<div class="nt warn">
+      <span><strong>Active substitute assignment:</strong> Original: ${esc(sub.originalTeacher || current.teacher)} → Substitute: <strong>${esc(sub.substituteTeacher)}</strong> (${esc(sub.status || 'Active')}). Modifying this slot's timing or faculty directly may conflict with the registered substitution record.</span>
     </div>`;
   } else if (teacherOnLeave) {
-    bannerHtml = `<div style="grid-column: span 2; background:#fff1f2; border:1px solid #fecaca; border-radius:10px; padding:10px 14px; font-size:12px; color:#991b1b; margin-bottom:6px">
-      <b><re-icon icon="tree"></re-icon> Faculty on Approved Leave:</b> ${esc(current.teacher)} is on approved ${esc(teacherOnLeave.leaveType || 'Leave')}. Right-click this slot on the grid to find and assign an available substitute.
+    bannerHtml = `<div class="nt warn">
+      <span><strong>Faculty on approved leave:</strong> ${esc(current.teacher)} is on approved ${esc(teacherOnLeave.leaveType || 'Leave')}. Right-click this slot on the grid to find and assign an available substitute.</span>
     </div>`;
   }
 
@@ -14659,17 +15643,18 @@ function openEntryModal(entry = null, preset = {}) {
   }
 
   const slotBannerHtml = `
-    <div class="slot-summary-box" style="grid-column:span 2;display:flex;align-items:center;justify-content:space-between;background:var(--gP,#f4f7f4);border:1px solid var(--br);border-radius:10px;padding:10px 14px;margin-bottom:8px">
-      <div style="font-size:13px;color:var(--td)">
-        ${entry ? 'Edit Timetable slot for' : 'Select Timetable slot for'} <b id="slot-banner-code" style="color:var(--gD,#1b5e20);font-size:13.5px">${esc(current.period)} · ${esc(current.day)}</b>
-        <button type="button" class="slot-change-btn" id="toggle-slot-time-fields" style="background:none;border:none;color:var(--gM,#388e3c);font-weight:700;cursor:pointer;text-decoration:underline;margin-left:8px;font-size:12.5px;padding:0">(change)</button>
+    <div class="tt-wm-ctx-bar">
+      <div>
+        <span>${entry ? 'Edit timetable slot for' : 'Select timetable slot for'}</span>
+        <strong id="slot-banner-code" style="margin-left:4px;">${esc(formatWmPeriodSpan(current))} · ${esc(current.day)}</strong>
+        <button type="button" class="fl-link slot-change-btn" id="toggle-slot-time-fields" style="background:none;border:none;margin-left:8px;padding:0;">change</button>
       </div>
-      <span class="pill pri" style="font-size:11px">${esc(current.section || state.filterSection || 'Class')}</span>
+      <span class="tt-wm-ctx-pill" id="slot-banner-section-pill">${esc(current.section || state.filterSection || 'Class')}</span>
     </div>
-    <div id="slot-time-fields-wrap" style="display:none;grid-column:span 2;background:#fff;border:1px dashed var(--br);border-radius:10px;padding:10px 12px;margin-bottom:8px">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div id="slot-time-fields-wrap" class="tt-wm-box-card" style="display:none;">
+      <div class="r2">
         ${field('day', 'Day', current.day, DAYS)}
-        ${field('period', 'Start Period', current.period, periodOptions)}
+        ${field('period', 'Start period', current.period, periodOptions)}
       </div>
     </div>
   `;
@@ -14685,41 +15670,39 @@ function openEntryModal(entry = null, preset = {}) {
   const allDeptFixedActs = fixedActs.length ? fixedActs : (_masterData.departments || []).flatMap(d => Array.isArray(d.fixedActivities) ? d.fixedActivities : []);
 
   const canCoordinatorPin = isCurrentUserClassCoordinator(currentClass);
+  const initialPinned = Boolean(current.pinned || initialKind === 'activity');
+  const searchIconSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
 
   modal.querySelector('.form-grid').innerHTML =
     bannerHtml +
     slotBannerHtml +
-    field('section', 'Class / Section', current.section, sectionsList) +
-    `<label>
-      Kind *
-      <select class="fc2 form-control" id="entry-kind" name="kind">
-        <option value="single" ${initialKind === 'single' ? 'selected' : ''}>Single Period (1 hr)</option>
-        <option value="double" ${initialKind === 'double' ? 'selected' : ''}>Double Period (2 hrs)</option>
-        <option value="lab" ${initialKind === 'lab' ? 'selected' : ''}>Lab Block (3 hrs)</option>
-        <option value="combined" ${initialKind === 'combined' ? 'selected' : ''}>Combined Class</option>
-        <option value="activity" ${initialKind === 'activity' ? 'selected' : ''}>Fixed Activity</option>
+    `<div class="tt-wm-form-card">` +
+    field('section', 'Class or section *', current.section, sectionsList) +
+    `<label style="display:block;">
+      <span class="fl">Kind <em>*</em></span>
+      <select class="fv" id="entry-kind" name="kind">
+        <option value="single" ${initialKind === 'single' ? 'selected' : ''}>Single period (1 hr)</option>
+        <option value="double" ${initialKind === 'double' ? 'selected' : ''}>Double period (2 hrs)</option>
+        <option value="lab" ${initialKind === 'lab' ? 'selected' : ''}>Lab block (3 hrs)</option>
+        <option value="combined" ${initialKind === 'combined' ? 'selected' : ''}>Combined class</option>
+        <option value="activity" ${initialKind === 'activity' ? 'selected' : ''}>Fixed activity</option>
       </select>
       <input type="hidden" id="entry-type" name="type" value="${esc(initialIsActivity ? 'activity' : (initialIsCombined ? 'Combined' : (initialIsLab ? 'Lab' : 'Theory')))}">
       <input type="hidden" id="entry-combined-group-id" name="combinedGroupId" value="${esc(current.combinedGroupId || '')}">
     </label>` +
-    `<div style="display:flex;align-items:center;gap:8px;padding-top:24px;">
-      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--td);cursor:${canCoordinatorPin ? 'pointer' : 'not-allowed'};margin:0;" title="${canCoordinatorPin ? 'Pin slot against moves and auto-generator (Rule PER-12)' : 'Only the department coordinator may pin or unpin slots (Rule PER-12)'}">
-        <input type="checkbox" name="pinned" id="entry-pinned" ${(current.pinned || initialKind === 'activity') ? 'checked' : ''} ${!canCoordinatorPin ? 'disabled' : ''} style="width:16px;height:16px;accent-color:var(--gM,#2e7d32);">
-        <re-icon icon="pin" size="14"></re-icon> Pin slot ${canCoordinatorPin ? '' : '(Coordinator only)'}
-      </label>
-    </div>` +
-    `<label id="entry-subject-field-label" style="position:relative;${initialKind === 'activity' ? 'display:none;' : ''}">
-      Subject *
-      <div class="tt-searchable-select-wrap" id="entry-subject-wrap">
-        <input type="text" class="tt-searchable-input" id="entry-subject-search" placeholder="Search or select subject…" autocomplete="off" value="${esc(currentSubjDisplay)}">
+    `<label id="entry-subject-field-label" style="display:${initialKind === 'activity' ? 'none' : 'block'};position:relative;">
+      <span class="fl">Subject <em>*</em></span>
+      <div class="tt-searchable-select-wrap fv-search-wrap" id="entry-subject-wrap">
+        <input type="text" class="tt-searchable-input fv-input" id="entry-subject-search" placeholder="Search or select subject" autocomplete="off" value="${esc(currentSubjDisplay)}">
+        <span class="fv-search-ico">${searchIconSvg}</span>
         <input type="hidden" id="entry-subject" name="subject" value="${esc(current.subject || currentSubjDisplay)}">
         <div class="tt-searchable-dropdown" id="entry-subject-dropdown" style="display:none;"></div>
       </div>
       <span class="field-error" data-error="subject"></span>
     </label>` +
     `<label id="activity-picker-wrap" style="display:${initialKind === 'activity' ? 'block' : 'none'};">
-      Fixed Activity *
-      <select class="fc2 form-control" id="entry-activity" name="activityId">
+      <span class="fl">Fixed activity <em>*</em></span>
+      <select class="fv" id="entry-activity" name="activityId">
         <option value="">Select department activity…</option>
         ${allDeptFixedActs.map(act => {
           const aid = String(act._id || act.id || act.label || act.name || '');
@@ -14730,45 +15713,55 @@ function openEntryModal(entry = null, preset = {}) {
       </select>
       <input type="hidden" id="entry-activity-label" name="activityLabel" value="${esc(current.activityLabel || '')}">
     </label>` +
-    `<div id="blend-part-wrap" style="display:${blendEnabled && initialSubjDoc && initialSubjDoc.isBlend && initialKind !== 'activity' ? 'block' : 'none'};grid-column:span 2;background:var(--gP,#f8fafc);border:1px solid var(--br);border-radius:10px;padding:10px 12px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-        <div style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--td);">
-          <span>Blend Part:</span>
-          <select class="fc2" id="entry-blend-part" name="part" style="padding:4px 10px;font-size:12px;width:auto;">
-            <option value="theory" ${initialPart !== 'lab' ? 'selected' : ''}>Theory Part</option>
-            <option value="lab" ${initialPart === 'lab' ? 'selected' : ''}>Lab Part (3 hrs)</option>
-          </select>
-        </div>
-        <div id="blend-teachers-summary" style="font-size:11.5px;color:var(--tmu);display:flex;gap:10px;flex-wrap:wrap;"></div>
-      </div>
-    </div>` +
-    `<label style="position:relative;">
-      Teaching Faculty <span id="teacher-req-star">${initialKind === 'activity' ? '(Optional)' : '*'}</span>
-      <div class="tt-searchable-select-wrap" id="entry-teacher-wrap">
-        <input type="text" class="tt-searchable-input" id="entry-teacher-search" placeholder="Search or select teaching faculty…" autocomplete="off" value="${esc(current.teacher || '')}">
+    `<label style="display:block;position:relative;">
+      <span class="fl">Teaching faculty <em id="teacher-req-star">${initialKind === 'activity' ? '' : '*'}</em>${initialKind === 'activity' ? '<span style="font-weight:500;color:var(--mut);font-size:11px;">(optional)</span>' : ''}</span>
+      <div class="tt-searchable-select-wrap fv-search-wrap" id="entry-teacher-wrap">
+        <input type="text" class="tt-searchable-input fv-input" id="entry-teacher-search" placeholder="Search faculty" autocomplete="off" value="${esc(current.teacher || '')}">
+        <span class="fv-search-ico">${searchIconSvg}</span>
         <input type="hidden" id="entry-teacher" name="teacher" value="${esc(current.teacher || '')}">
         <div class="tt-searchable-dropdown" id="entry-teacher-dropdown" style="display:none;"></div>
       </div>
       <span class="field-error" data-error="teacher"></span>
     </label>` +
-    field('room', 'Classroom / Lab', current.room, roomsList) +
+    `<div id="blend-part-wrap" style="display:${blendEnabled && initialSubjDoc && initialSubjDoc.isBlend && initialKind !== 'activity' ? 'block' : 'none'};grid-column:span 2;background:#f7f6fc;border:1px solid #e4e3ee;border-radius:12px;padding:10px 14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--ink);">
+          <span>Blend part:</span>
+          <select class="fv" id="entry-blend-part" name="part" style="height:34px;padding:0 10px;font-size:12.5px;width:auto;">
+            <option value="theory" ${initialPart !== 'lab' ? 'selected' : ''}>Theory part</option>
+            <option value="lab" ${initialPart === 'lab' ? 'selected' : ''}>Lab part (3 hrs)</option>
+          </select>
+        </div>
+        <div id="blend-teachers-summary" style="font-size:11.5px;color:var(--mut);display:flex;gap:10px;flex-wrap:wrap;"></div>
+      </div>
+    </div>` +
+    field('room', 'Classroom or lab', current.room, roomsList) +
+    `<div style="display:block;">
+      <div class="fl"><span>Pin this slot</span></div>
+      <label class="tt-wm-pin-box" style="cursor:${canCoordinatorPin ? 'pointer' : 'not-allowed'};position:relative;" title="${canCoordinatorPin ? 'Pin slot against moves and auto-generator (Rule PER-12)' : 'Only the department coordinator may pin or unpin slots (Rule PER-12)'}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--mut);flex:none;" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+        <span>${canCoordinatorPin ? 'Autogen leaves it where it is' : 'Coordinator only'}</span>
+        <input type="checkbox" name="pinned" id="entry-pinned" ${initialPinned ? 'checked' : ''} ${!canCoordinatorPin ? 'disabled' : ''} style="position:absolute;opacity:0;width:1px;height:1px;">
+        <span class="tg-switch ${initialPinned ? 'on' : ''}" id="entry-pinned-switch" aria-hidden="true"></span>
+      </label>
+    </div>` +
     `<div id="combined-chip-group" style="${initialKind === 'combined' ? 'grid-column: span 2;' : 'display:none; grid-column: span 2;'}">
       <div id="combined-permission-note" style="margin-bottom:6px;"></div>
       <div id="combined-strip-mount"></div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px;flex-wrap:wrap;">
-        <label style="font-size:11px;font-weight:700;color:var(--tmu);margin:0;">
-          Combined Participating Sections (Rule PER-8: Same Timing Set only)
+        <label style="font-size:12px;font-weight:700;color:var(--mut);margin:0;">
+          Combined participating sections (Same Timing Set only)
         </label>
-        <label style="font-size:11.5px;font-weight:600;color:var(--td);display:inline-flex;align-items:center;gap:6px;margin:0;">
-          <span>Combined Span (PER-15):</span>
-          <select id="entry-combined-duration" class="fc2" style="padding:3px 8px;font-size:11.5px;width:auto;">
+        <label style="font-size:12px;font-weight:600;color:var(--ink);display:inline-flex;align-items:center;gap:6px;margin:0;">
+          <span>Combined span:</span>
+          <select id="entry-combined-duration" class="fv" style="height:32px;padding:0 8px;font-size:12px;width:auto;">
             <option value="1" ${Number(current.duration || 1) === 1 ? 'selected' : ''}>1 Period</option>
             <option value="2" ${Number(current.duration || 1) === 2 ? 'selected' : ''}>2 Periods (Double)</option>
             <option value="3" ${Number(current.duration || 1) === 3 ? 'selected' : ''}>3 Periods (Combined Lab)</option>
           </select>
         </label>
       </div>
-      <div id="combined-chips" style="display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 10px;">
+      <div id="combined-chips" style="display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 6px;">
         ${sectionsList.filter(s => s !== current.section).map(sec => {
           const isSelected = activeCombined.includes(sec);
           const targetClass = (_masterData.classes || []).find(c => c.name === sec || String(c._id) === String(sec));
@@ -14783,15 +15776,31 @@ function openEntryModal(entry = null, preset = {}) {
         }).join('')}
       </div>
     </div>` +
-    field('comment', 'Notes / Comment', current.comment || '');
+    `<div style="grid-column:span 2;">
+      <label class="fl" for="entry-comment">Notes</label>
+      <textarea class="fv-area" id="entry-comment" name="comment" placeholder="Anything the HOD should know">${esc(current.comment || '')}</textarea>
+      <span class="field-error" data-error="comment"></span>
+    </div>` +
+    `</div>`;
 
-  // Toggle slot time fields on (change)
+  // Toggle slot time fields on change
   const toggleBtn = modal.querySelector('#toggle-slot-time-fields');
   const timeFieldsWrap = modal.querySelector('#slot-time-fields-wrap');
   toggleBtn?.addEventListener('click', () => {
     const isHidden = timeFieldsWrap.style.display === 'none';
     timeFieldsWrap.style.display = isHidden ? 'block' : 'none';
-    toggleBtn.textContent = isHidden ? '(hide)' : '(change)';
+    toggleBtn.textContent = isHidden ? 'done' : 'change';
+  });
+
+  const pinSwitch = modal.querySelector('#entry-pinned-switch');
+  const syncPinVisual = () => {
+    const chk = modal.querySelector('#entry-pinned');
+    if (pinSwitch && chk) pinSwitch.classList.toggle('on', Boolean(chk.checked));
+  };
+  modal.querySelector('#entry-pinned')?.addEventListener('change', syncPinVisual);
+  modal.querySelector('[name="section"]')?.addEventListener('change', (e) => {
+    const secPill = modal.querySelector('#slot-banner-section-pill');
+    if (secPill) secPill.textContent = e.target.value || state.filterSection || 'Class';
   });
 
   const typeSelect = modal.querySelector('#entry-type');
@@ -15051,7 +16060,10 @@ function openEntryModal(entry = null, preset = {}) {
       if (blendWrap) blendWrap.style.display = 'none';
       if (typeSelect) typeSelect.value = 'activity';
       if (chipGroup) chipGroup.style.display = 'none';
-      if (pinnedCheckbox) pinnedCheckbox.checked = true; // Rule PER-12: fixed activity pinned at once
+      if (pinnedCheckbox) {
+        pinnedCheckbox.checked = true; // Rule PER-12: fixed activity pinned at once
+        syncPinVisual();
+      }
       if (actSelect && actSelect.selectedOptions?.[0]) {
         const lbl = actSelect.selectedOptions[0].dataset.label || actSelect.selectedOptions[0].textContent || '';
         if (actLabelHidden) actLabelHidden.value = lbl;
@@ -15077,13 +16089,14 @@ function openEntryModal(entry = null, preset = {}) {
       }
       refreshBlendSummary();
     }
+    updateBannerCode();
   };
 
   const updateBannerCode = () => {
     const dVal = modal.querySelector('[name="day"]')?.value || current.day;
     const pVal = modal.querySelector('[name="period"]')?.value || current.period;
     const codeEl = modal.querySelector('#slot-banner-code');
-    if (codeEl) codeEl.textContent = `${pVal} · ${dVal}`;
+    if (codeEl) codeEl.textContent = `${formatWmPeriodSpan({ period: pVal, duration: getCurrentSelectedSpan() })} · ${dVal}`;
     const k = kindSelect?.value || 'single';
     const subjDoc = resolveMasterSubject(hiddenInput?.value || '');
     const isLabNow = k === 'lab' || (k === 'combined' && ((blendEnabled && subjDoc?.isBlend && blendPartSelect?.value === 'lab') || (!(blendEnabled && subjDoc?.isBlend) && subjDoc?.type === 'Lab')));
@@ -15521,9 +16534,10 @@ function openEntryModal(entry = null, preset = {}) {
   if (copyBtn) copyBtn.style.display = entry ? 'inline-flex' : 'none';
   const stashBtn = modal.querySelector('#stash-slot');
   if (stashBtn) stashBtn.style.display = entry ? 'inline-flex' : 'none';
-  if (saveBtn) saveBtn.textContent = entry ? 'Update Entry' : 'Save Entry';
+  if (saveBtn) {
+    saveBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg> <span>${entry ? 'Save changes' : 'Save entry'}</span>`;
+  }
   modal.style.display = 'flex';
-  modal.style.zIndex = '750';
   modal.classList.add('open');
   setTimeout(() => modal.querySelector('select, input')?.focus(), 0);
 }
@@ -16544,7 +17558,7 @@ function openSavePublishModal() {
             </div>
             <h3 style="font-size:15px;margin:0 0 6px;color:var(--gD,#1b5e20)">Submit for HoD Verification</h3>
             <p style="font-size:12px;color:var(--tmu);line-height:1.4;margin:0 0 10px;">
-              Submits schedule to Department HoD for review. Select an effective date at least 7 days ahead (PUB-8).
+              Submits schedule to Department HoD for review. Select an effective date from the calendar below (PUB-8).
             </p>
             <div style="margin-bottom:8px">
               <label style="font-size:11.5px;font-weight:600;display:block;margin-bottom:4px">Production Version Name</label>
@@ -16654,7 +17668,7 @@ function openSavePublishModal() {
     }
     const effectiveDate = submitPicker ? submitPicker.getDate() : (backdrop.querySelector('#prod-effective-date')?.value || '');
     if (submitPicker && !submitPicker.isValid()) {
-      return notify(submitPicker.getReason() || 'Choose a valid effective date (>= 7 days, working day).', 'error');
+      return notify(submitPicker.getReason() || 'Choose a valid effective date from the calendar.', 'error');
     }
     const submitBtn = backdrop.querySelector('#btn-submit-verification');
     const versionName = backdrop.querySelector('#prod-ver-name')?.value?.trim();
@@ -16690,11 +17704,34 @@ function openSavePublishModal() {
 async function loadCommitApprovals() {
   try {
     state.loadingCommitApprovals = true;
-    const res = await apiCall('GET', '/timetable/commits/tracker');
+    const clashesPromise = (window.TimetableConflictCenter && typeof window.TimetableConflictCenter.fetchOpenWorkspaceClashes === 'function')
+      ? window.TimetableConflictCenter.fetchOpenWorkspaceClashes().catch(() => [])
+      : Promise.resolve([]);
+    const [res, clashes] = await Promise.all([
+      apiCall('GET', '/timetable/commits/tracker'),
+      clashesPromise
+    ]);
     state.commitApprovals = Array.isArray(res.data) ? res.data : (Array.isArray(res) ? res : []);
+    state.cvcClashes = Array.isArray(clashes) ? clashes : [];
+    const badgeEl = document.getElementById('approval-count');
+    if (badgeEl) {
+      const needs = state.commitApprovals.filter(c => {
+        const v = c?.viewer || {};
+        return Boolean(v.canApproveOwnRow || v.canCommit || v.canBookWindow || v.canPickNewDate);
+      }).length;
+      if (needs > 0) {
+        badgeEl.textContent = String(needs);
+        badgeEl.classList.add('tt-cvc-sb-badge');
+        badgeEl.style.display = 'inline-flex';
+      } else {
+        badgeEl.textContent = '';
+        badgeEl.style.display = 'none';
+      }
+    }
   } catch (err) {
     console.error('Failed to load commit approvals:', err);
     state.commitApprovals = [];
+    state.cvcClashes = [];
   } finally {
     state.loadingCommitApprovals = false;
   }
@@ -16775,10 +17812,11 @@ async function saveEntry() {
   };
   try {
     if (typeof withBtn === 'function') {
-      await withBtn(btn, { busy: 'Saving…', done: 'Saved', doneMs: 700, onDone: () => closeModal() }, saveTask);
+      await withBtn(btn, { busy: 'Saving…', done: 'Saved', doneMs: 700, onDone: () => { closeModal(); promptMergeAdjacentDoubleIfApplicable(candidate); } }, saveTask);
     } else {
       await saveTask();
       closeModal();
+      promptMergeAdjacentDoubleIfApplicable(candidate);
     }
   } catch (_) {
     state.entries = prevEntries;
@@ -16862,8 +17900,16 @@ function getEffectiveDateForDisplay() {
   return todayIST();
 }
 
-function exportCurrent() {
-  const entries = activeEntries();
+async function exportCurrent() {
+  if (state.view === 'exports' || !(_slotSourceCache[state.env]?.data?.length)) {
+    await loadSlotSource().catch(() => {});
+  }
+  const targetSec = state.filterSection || (SECTIONS.length ? SECTIONS[0] : '');
+  let entries = getClassEntriesForExport(targetSec);
+  if (!entries.length && targetSec) {
+    const fetched = await fetchSectionEntriesForExport(targetSec);
+    if (fetched && fetched.entries.length) entries = fetched.entries;
+  }
   if (!entries.length) return notify('No timetable records to export.', 'warn');
 
   const isDev = state.env === 'development';
@@ -16909,92 +17955,820 @@ function exportCurrent() {
   notify(`${entries.length} timetable records exported to CSV.`, 'success');
 }
 
-function exportCurrentExcel() {
-  const entries = activeEntries();
-  const secName = state.filterSection || 'All';
-  if (!entries.length) return notify('No timetable records to export.', 'warn');
-  const effDate = getEffectiveDateForDisplay();
+const _ttExportHistory = { items: [], total: 0, loading: false, loaded: false, kind: '', copy: '', format: '' };
 
-  let html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">' +
-    '<head><meta http-equiv="content-type" content="application/vnd.ms-excel; charset=UTF-8">' +
-    '<style>' +
-    'table { border-collapse: collapse; width: 100%; font-family: Calibri, Arial, sans-serif; font-size: 11pt; }' +
-    'th { background-color: #1b5e20; color: #ffffff; border: 1px solid #144017; padding: 8px; text-align: center; font-weight: bold; }' +
-    'td { border: 1px solid #cccccc; padding: 6px; text-align: center; vertical-align: middle; }' +
-    '.header-title { font-size: 14pt; font-weight: bold; text-align: left; color: #1b5e20; }' +
-    '.sub-title { font-size: 11pt; color: #555555; text-align: left; }' +
-    '.day-col { font-weight: bold; background-color: #f4f7f4; }' +
-    '.lab-slot { background-color: #fff3e0; color: #e65100; font-weight: bold; }' +
-    '.theory-slot { background-color: #e8f5e9; color: #1b5e20; font-weight: bold; }' +
-    '</style></head><body><table>' +
-    '<tr><td colspan="' + (PERIODS.length + 1) + '" class="header-title">Muster Academic Timetable · Section: ' + esc(secName) + ' (' + (state.env === 'development' ? 'DRAFT' : 'LIVE PRODUCTION') + ')</td></tr>' +
-    '<tr><td colspan="' + (PERIODS.length + 1) + '" class="sub-title">Effective Date: ' + esc(effDate) + ' · Exported on ' + new Date().toLocaleString() + '</td></tr>' +
-    '<tr><td></td></tr>' +
-    '<tr><th>Day / Period</th>' +
-    PERIODS.map(p => '<th>' + esc(p[3] || p[0]) + '<br><span style="font-size:9pt;font-weight:normal;">' + esc(format12h(p[1])) + ' - ' + esc(format12h(p[2])) + '</span></th>').join('') + '</tr>';
+function resolveRoomBlockName(rDoc) {
+  return String((rDoc && ((rDoc.buildingId && rDoc.buildingId.name) || rDoc.buildingName || rDoc.building || rDoc.block)) || 'Academic Block').trim() || 'Academic Block';
+}
 
-  getActiveDays().forEach(day => {
-    html += '<tr><td class="day-col">' + day + '</td>';
-    const daySlots = entries.filter(s => s.day === day);
-    const starts = {};
-    daySlots.forEach(s => { starts[s.period] = s; });
-    const occupied = {};
+function fmtShortClock(timeStr) {
+  const s = format12h(timeStr);
+  return s ? s.replace(/\s*(AM|PM)$/i, '').trim() : '';
+}
 
-    PERIODS.forEach((p, idx) => {
-      const pId = p[0];
-      if (occupied[pId]) return;
-      const entry = starts[pId];
-      if (entry) {
-        const span = Math.min(4, Math.max(1, Number(entry.duration || 1)));
-        for (let i = 1; i < span; i++) {
-          if (PERIODS[idx + i]) occupied[PERIODS[idx + i][0]] = true;
+function resolveExportTimingConfig(classNameOrId) {
+  const ts = resolveTimingSetForClass(classNameOrId, TIMING_SETS);
+  if (ts && Array.isArray(ts.periods) && ts.periods.length) {
+    const periods = [];
+    let lunch = null;
+    const breaksAfter = [];
+    let lastPeriodNo = 0;
+    ts.periods.forEach((p, idx) => {
+      const num = p.periodNumber !== undefined ? p.periodNumber : (p.number !== undefined ? p.number : (idx + 1));
+      const isBrk = p.isBreak === true || p.type === 'break' || p.type === 'lunch' || p.type === 'tea' || p.type === 'Interval' || num === 0;
+      if (isBrk || num === 0) {
+        const isLunchBrk = p.breakType === 'Lunch' || p.type === 'lunch' || /lunch/i.test(p.label || '');
+        if (isLunchBrk && lastPeriodNo > 0) {
+          lunch = {
+            after: lastPeriodNo,
+            start: fmtShortClock(p.start),
+            end: fmtShortClock(p.end),
+            label: `${fmtShortClock(p.start)} – ${fmtShortClock(p.end)}`,
+          };
+        } else if (lastPeriodNo > 0) {
+          breaksAfter.push(lastPeriodNo);
         }
-        const cls = entry.type === 'Lab' ? 'lab-slot' : 'theory-slot';
-        html += '<td colspan="' + span + '" class="' + cls + '">' + esc(entry.subject) + '<br><span style="font-size:9pt;font-weight:normal;">' + esc(entry.teacher) + ' · ' + esc(entry.room) + '</span></td>';
       } else {
-        html += '<td>—</td>';
+        lastPeriodNo = Number(num);
+        periods.push({ no: Number(num), start: fmtShortClock(p.start), end: fmtShortClock(p.end) });
       }
     });
-    html += '</tr>';
-  });
-
-  html += '</table></body></html>';
-  downloadBlob(html, `Muster-Timetable-${secName}-${state.env === 'development' ? 'DRAFT_' : 'LIVE_'}${todayIST()}.xls`, 'application/vnd.ms-excel;charset=utf-8');
-  notify(`Excel timetable downloaded for ${secName}`, 'success');
+    if (periods.length) {
+      return { periods, lunch: lunch || false, breaksAfter };
+    }
+  }
+  const periods = PERIODS.map((p, idx) => ({
+    no: parseInt(String(p[0]).replace(/\D/g, ''), 10) || (idx + 1),
+    start: fmtShortClock(p[1]),
+    end: fmtShortClock(p[2]),
+  }));
+  return { periods, lunch: undefined, breaksAfter: undefined };
 }
 
-function exportAllSectionsCSV() {
+function mapEntriesToExportSlots(entries, fallbackSection, classIdHint) {
+  const idOf = (v) => {
+    if (!v) return '';
+    if (typeof v === 'object') return String(v._id || v.id || '');
+    return String(v);
+  };
+  const codeOf = (v) => {
+    if (!v || typeof v !== 'object') return '';
+    return String(v.code || v.courseCode || '').trim();
+  };
+  const semSets = (_masterData && Array.isArray(_masterData.semesterSets)) ? _masterData.semesterSets : [];
+  const blendSetSubjIds = new Set();
+  semSets.forEach((set) => {
+    if (classIdHint && Array.isArray(set.classIds) && set.classIds.length) {
+      const ids = set.classIds.map(c => idOf(c));
+      if (!ids.includes(String(classIdHint))) return;
+    }
+    (set.subjects || set.items || []).forEach((it) => {
+      if (it && it.isBlend && it.subjectId) blendSetSubjIds.add(idOf(it.subjectId));
+    });
+  });
+
+  return (entries || []).map((x) => {
+    const sDoc = resolveMasterSubject(x);
+    const tDoc = resolveMasterTeacher(x);
+    const rDoc = resolveMasterRoom(x);
+    const pNum = parseInt(String(x.period || '1').replace(/\D/g, ''), 10) || 1;
+    const span = Math.max(1, Number(x.duration || x.span || 1));
+    const isLabSlot = Boolean(x.isLab || x.type === 'Lab' || x.kind === 'lab' || x.part === 'lab' || (sDoc && (sDoc.type === 'Lab' || sDoc.component === 'lab')));
+    const isComb = Boolean((Array.isArray(x.combinedWith) && x.combinedWith.length) || x.kind === 'combined' || x.type === 'Combined');
+    const subjectId = sDoc ? idOf(sDoc._id || sDoc.id) : idOf(x.subjectId);
+    const labComponentId = sDoc ? idOf(sDoc.labComponentId) : '';
+    const theoryComponentId = sDoc ? idOf(sDoc.theoryComponentId) : '';
+    const labComponentCode = sDoc ? codeOf(sDoc.labComponentId) : '';
+    const theoryComponentCode = sDoc ? codeOf(sDoc.theoryComponentId) : '';
+    const isBlend = Boolean(
+      (sDoc && (sDoc.isBlend === true || sDoc.component === 'both' || labComponentId || theoryComponentId))
+      || (subjectId && blendSetSubjIds.has(subjectId))
+      || x.isBlend === true
+    );
+    return {
+      day: x.day,
+      period: pNum,
+      span,
+      subjectId,
+      code: (sDoc && (sDoc.code || sDoc.courseCode)) || x.subjectCode || '',
+      name: (sDoc && (sDoc.shortName || sDoc.shortForm || sDoc.name)) || x.subject || x.activityLabel || 'Subject',
+      title: (sDoc && sDoc.name) || x.subject || x.activityLabel || '',
+      credits: sDoc && sDoc.credits != null ? sDoc.credits : undefined,
+      type: isLabSlot ? 'Lab' : 'Theory',
+      courseType: isBlend ? 'Blended' : (isLabSlot ? 'Lab' : 'Theory'),
+      isBlend,
+      part: x.part || '',
+      labComponentId,
+      theoryComponentId,
+      labComponentCode,
+      theoryComponentCode,
+      blendGroupId: labComponentId || theoryComponentId || '',
+      faculty: (tDoc && (tDoc.fullName || tDoc.name)) || x.teacher || '',
+      facultyDisplayName: (tDoc && tDoc.displayName) || '',
+      facultyDesignation: (tDoc && (tDoc.designation || tDoc.desig)) || '',
+      facultyDept: (tDoc && (tDoc.deptCode || tDoc.department || tDoc.dept)) || '',
+      room: (rDoc && (rDoc.hallNo || rDoc.name)) || x.room || '',
+      section: x.section || x.className || fallbackSection || '',
+      combined: isComb,
+    };
+  });
+}
+
+function buildTimetableExportData(kind, targetName) {
+  const pub = _publicSettings || window._publicSettings || {};
+  const acad = pub.academic || {};
+  const inst = pub.institution || {};
+  const nowYr = new Date().getFullYear();
+  const academicYear = acad.academicYear || `${nowYr}-${String(nowYr + 1).slice(-2)}`;
+  const isProd = state.env === 'production';
+  const status = isProd ? 'published' : 'draft';
+  const ref = isProd ? (state.prodTrackId || '') : (state.devDraftTrackId || '');
+  const effectiveDate = typeof getEffectiveDateForDisplay === 'function' ? getEffectiveDateForDisplay() : '';
+  const curUser = state.user || (typeof getUser === 'function' ? getUser() : null) || {};
+  const coordinatorName = curUser.fullName || curUser.name || '';
+  const principalName = inst.principalName || '';
+  const allDepts = (_masterData && _masterData.departments) || [];
+  const allClasses = (_masterData && _masterData.classes) || [];
+
+  if (kind === 'faculty') {
+    const teacherName = targetName || state.selectedFaculty || '';
+    const tDoc = resolveMasterTeacher(teacherName);
+    const tAliases = new Set([
+      String(teacherName || '').trim().toLowerCase(),
+      tDoc ? String(tDoc.fullName || '').trim().toLowerCase() : '',
+      tDoc ? String(tDoc.name || '').trim().toLowerCase() : '',
+      tDoc ? String(tDoc.username || '').trim().toLowerCase() : '',
+    ].filter(Boolean));
+    const tId = tDoc ? String(tDoc._id || tDoc.id || '') : '';
+    const allAnnotated = getAnnotatedTeacherViewEntries(getAllClassesEntries());
+    const matching = allAnnotated.filter(e =>
+      (tId && e.teacherId && String(e.teacherId) === tId) ||
+      tAliases.has(String(e.teacher || '').trim().toLowerCase())
+    );
+    const deptDoc = tDoc && tDoc.deptId ? allDepts.find(d => String(d._id || d.id) === String(tDoc.deptId?._id || tDoc.deptId)) : null;
+    const timing = resolveExportTimingConfig(null);
+
+    // Extract all configured Timing Sets (Set 1: Yr I & IV, Set 2: Yr II & III) for dual-set period headers (P3, P6, P8)
+    const fmtClock12 = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (/[AP]M$/i.test(s)) return s.replace(/^0(\d:)/, '$1').toUpperCase();
+      const m = s.match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return s;
+      let h = parseInt(m[1], 10);
+      const ap = h >= 12 ? 'PM' : 'AM';
+      if (h === 0) h = 12;
+      else if (h > 12) h -= 12;
+      return `${h}:${m[2]} ${ap}`;
+    };
+    const dualTimingSets = (Array.isArray(TIMING_SETS) ? TIMING_SETS : [])
+      .map((ts, idx) => {
+        const ps = [];
+        (ts && Array.isArray(ts.periods) ? ts.periods : []).forEach((p, pi) => {
+          const num = p.periodNumber !== undefined ? p.periodNumber : (p.number !== undefined ? p.number : (pi + 1));
+          const isBrk = p.isBreak === true || p.type === 'break' || p.type === 'lunch' || p.type === 'tea' || p.type === 'Interval' || num === 0;
+          if (!isBrk && Number(num) > 0) {
+            ps.push({ no: Number(num), start: fmtClock12(p.start), end: fmtClock12(p.end) });
+          }
+        });
+        const yrs = Array.isArray(ts?.applicableYears) && ts.applicableYears.length
+          ? ts.applicableYears.map(y => `Yr ${y}`).join(' & ')
+          : (idx === 0 ? 'Yr I & IV' : 'Yr II & III');
+        return ps.length ? { code: `S${idx + 1}`, name: ts.name || `Timing Set ${idx + 1}`, yearsLabel: yrs, periods: ps } : null;
+      })
+      .filter(Boolean);
+
+    // Enrich each faculty slot with section-accurate clock timeRange (handles Set 1 vs Set 2 P3/P6/P8 and multi-period spans)
+    const mappedSlots = mapEntriesToExportSlots(matching, '').map((slot) => {
+      const secTiming = resolveExportTimingConfig(slot.section || null);
+      const pList = (secTiming && Array.isArray(secTiming.periods) && secTiming.periods.length) ? secTiming.periods : timing.periods;
+      const pStart = pList.find(p => Number(p.no) === Number(slot.period));
+      const pEnd = pList.find(p => Number(p.no) === Number(slot.period) + Math.max(1, Number(slot.span || 1)) - 1) || pStart;
+      const timeRange = (pStart && pEnd)
+        ? `${fmtClock12(pStart.start)} – ${fmtClock12(pEnd.end)}`
+        : '';
+      return Object.assign({}, slot, { timeRange });
+    });
+
+    const deptCode = (deptDoc && (deptDoc.code || deptDoc.shortName)) || (tDoc && (tDoc.deptCode || tDoc.department)) || '';
+    const maxHours = Number((tDoc && (tDoc.maxHours || tDoc.weeklyMaxHours || tDoc.workloadLimit)) || 24);
+    const minHours = Number((tDoc && (tDoc.minHours || tDoc.weeklyMinHours)) || 0);
+    const designation = (tDoc && (tDoc.designation || tDoc.desig)) || 'Faculty';
+
+    return {
+      kind: 'faculty',
+      title: (tDoc && (tDoc.fullName || tDoc.name)) || teacherName,
+      facultyDisplayName: (tDoc && tDoc.displayName) || '',
+      designation,
+      deptCode,
+      department: (deptDoc && deptDoc.name) || (tDoc && tDoc.department) || '',
+      semester: acad.semester || '',
+      academicYear,
+      maxHours,
+      minHours,
+      status,
+      effectiveDate,
+      ref,
+      hodName: (deptDoc && deptDoc.hodName) || '',
+      coordinatorName,
+      principalName,
+      periods: timing.periods,
+      dualTimingSets,
+      lunch: false,
+      breaksAfter: timing.breaksAfter,
+      days: getActiveDays(),
+      meta: [
+        ['Faculty', (tDoc && (tDoc.fullName || tDoc.name)) || teacherName],
+        ['Designation', designation],
+        ['Academic Year', academicYear],
+        ['Effective From', effectiveDate],
+        ['Reference', ref || '—'],
+        ['Status', isProd ? 'PUBLISHED' : 'DRAFT — not yet published'],
+      ],
+      slots: mappedSlots,
+    };
+  }
+
+  if (kind === 'room') {
+    const roomName = targetName || state.selectedRoom || '';
+    const rDoc = resolveMasterRoom(roomName);
+    const rAliases = new Set([
+      String(roomName || '').trim().toLowerCase(),
+      rDoc ? String(rDoc.hallNo || '').trim().toLowerCase() : '',
+      rDoc ? String(rDoc.name || '').trim().toLowerCase() : '',
+    ].filter(Boolean));
+    const rId = rDoc ? String(rDoc._id || rDoc.id || '') : '';
+    const matching = getAllClassesEntries().filter(e =>
+      (rId && e.roomId && String(e.roomId) === rId) ||
+      rAliases.has(String(e.room || '').trim().toLowerCase())
+    );
+    const building = resolveRoomBlockName(rDoc);
+    const roomType = (rDoc && rDoc.type) || (/lab/i.test(roomName) ? 'Laboratory' : 'Lecture Hall');
+    const capacity = (rDoc && rDoc.capacity) ? `${rDoc.capacity} seats` : '—';
+    const timing = resolveExportTimingConfig(null);
+    const activeDays = getActiveDays();
+
+    const fmtClock12 = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (/[AP]M$/i.test(s)) return s.replace(/^0(\d:)/, '$1').toUpperCase();
+      const m = s.match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return s;
+      let h = parseInt(m[1], 10);
+      const ap = h >= 12 ? 'PM' : 'AM';
+      if (h === 0) h = 12;
+      else if (h > 12) h -= 12;
+      return `${h}:${m[2]} ${ap}`;
+    };
+    const dualTimingSets = (Array.isArray(TIMING_SETS) ? TIMING_SETS : [])
+      .map((ts, idx) => {
+        const ps = [];
+        (ts && Array.isArray(ts.periods) ? ts.periods : []).forEach((p, pi) => {
+          const num = p.periodNumber !== undefined ? p.periodNumber : (p.number !== undefined ? p.number : (pi + 1));
+          const isBrk = p.isBreak === true || p.type === 'break' || p.type === 'lunch' || p.type === 'tea' || p.type === 'Interval' || num === 0;
+          if (!isBrk && Number(num) > 0) {
+            ps.push({ no: Number(num), start: fmtClock12(p.start), end: fmtClock12(p.end) });
+          }
+        });
+        const yrs = Array.isArray(ts?.applicableYears) && ts.applicableYears.length
+          ? ts.applicableYears.map(y => `Yr ${y}`).join(' & ')
+          : (idx === 0 ? 'Yr I & IV' : 'Yr II & III');
+        return ps.length ? { code: `S${idx + 1}`, name: ts.name || `Timing Set ${idx + 1}`, yearsLabel: yrs, periods: ps } : null;
+      })
+      .filter(Boolean);
+
+    const mappedSlots = mapEntriesToExportSlots(matching, '').map((slot) => {
+      const secTiming = resolveExportTimingConfig(slot.section || null);
+      const pList = (secTiming && Array.isArray(secTiming.periods) && secTiming.periods.length) ? secTiming.periods : timing.periods;
+      const pStart = pList.find(p => Number(p.no) === Number(slot.period));
+      const pEnd = pList.find(p => Number(p.no) === Number(slot.period) + Math.max(1, Number(slot.span || 1)) - 1) || pStart;
+      const timeRange = (pStart && pEnd)
+        ? `${fmtClock12(pStart.start)} – ${fmtClock12(pEnd.end)}`
+        : '';
+      return Object.assign({}, slot, { timeRange });
+    });
+
+    const maxWeeklySlots = Math.max(1, activeDays.length * ((timing.periods && timing.periods.length) || 9));
+
+    return {
+      kind: 'room',
+      title: (rDoc && (rDoc.hallNo || rDoc.name)) || roomName,
+      department: building,
+      roomBuilding: building,
+      roomType,
+      roomCapacity: capacity,
+      roomMaxSlots: maxWeeklySlots,
+      roomInCharge: (rDoc && (rDoc.inChargeName || rDoc.inCharge)) || '',
+      semester: acad.semester || '',
+      academicYear,
+      status,
+      effectiveDate,
+      ref,
+      coordinatorName,
+      principalName,
+      periods: timing.periods,
+      dualTimingSets,
+      lunch: false,
+      breaksAfter: timing.breaksAfter,
+      days: activeDays,
+      meta: [
+        ['Room / Hall', (rDoc && (rDoc.hallNo || rDoc.name)) || roomName],
+        ['Type', roomType],
+        ['Capacity', capacity],
+        ['Academic Year', academicYear],
+        ['Effective From', effectiveDate],
+        ['Status', isProd ? 'PUBLISHED' : 'DRAFT — not yet published'],
+      ],
+      slots: mappedSlots,
+    };
+  }
+
+  // Default: class timetable
+  const secName = targetName || state.filterSection || (SECTIONS.length ? SECTIONS[0] : '');
+  const classDoc = allClasses.find(c => String(c.name || '').toLowerCase() === String(secName).toLowerCase());
+  const classId = classDoc ? String(classDoc._id || classDoc.id) : (typeof getSelectedClassId === 'function' ? String(getSelectedClassId() || '') : '');
+  const deptDoc = classDoc && classDoc.deptId ? allDepts.find(d => String(d._id || d.id) === String(classDoc.deptId?._id || classDoc.deptId)) : null;
+  const homeRoomObj = classDoc && classDoc.roomId ? resolveMasterRoom({ roomId: classDoc.roomId }) : null;
+  const homeRoom = homeRoomObj ? (homeRoomObj.hallNo || homeRoomObj.name || '') : '';
+  const entries = getClassEntriesForExport(secName);
+  const slotSourceRow = ((_slotSourceCache[state.env]?.data) || []).find(st =>
+    (classId && String(st.classId || '') === String(classId)) ||
+    (secName && String(st.className || '').toLowerCase() === String(secName).toLowerCase())
+  );
+  const resolvedRef = isProd
+    ? ((slotSourceRow && slotSourceRow.headTrackId) || (secName === state.filterSection ? state.prodTrackId : '') || '')
+    : ((slotSourceRow && slotSourceRow.draftTrackId) || (secName === state.filterSection ? state.devDraftTrackId : '') || '');
+  const timing = resolveExportTimingConfig(secName);
+
+  return {
+    kind: 'class',
+    title: secName,
+    section: secName,
+    classId,
+    department: (deptDoc && deptDoc.name) || (classDoc && classDoc.department) || '',
+    year: (classDoc && (classDoc.yearLabel || classDoc.year)) || '',
+    semester: (classDoc && (classDoc.sem || classDoc.semester)) || acad.semester || '',
+    homeRoom: homeRoom || (classDoc && classDoc.hallNo) || '',
+    advisor: (classDoc && classDoc.advisorTeacherName) || '',
+    academicYear,
+    status,
+    effectiveDate,
+    ref: resolvedRef,
+    hodName: (deptDoc && deptDoc.hodName) || '',
+    coordinatorName,
+    principalName,
+    periods: timing.periods,
+    lunch: timing.lunch,
+    breaksAfter: timing.breaksAfter,
+    days: getActiveDays(),
+    slots: mapEntriesToExportSlots(entries, secName, classId),
+  };
+}
+
+function getClassEntriesForExport(secName) {
+  const targetSec = String(secName || state.filterSection || '').trim();
+  const targetLower = targetSec.toLowerCase();
+  const isMatrixView = state.view === 'grid' || state.view === 'production' || state.view === 'editor';
+  const activeTab = window.workspace && window.workspace.getActiveTab ? window.workspace.getActiveTab() : null;
+  const activeTabSec = activeTab && activeTab.viewType === 'section'
+    ? String(activeTab.viewParams?.sectionName || activeTab.viewParams?.classId || '').trim()
+    : '';
+
+  if (isMatrixView && activeTabSec && activeTabSec.toLowerCase() === targetLower) {
+    const raw = getRawActiveEntries().filter(entry =>
+      !targetSec ||
+      String(entry.section || '').toLowerCase() === targetLower ||
+      (Array.isArray(entry.combinedWith) && entry.combinedWith.some(c => String(c || '').toLowerCase() === targetLower))
+    );
+    if (raw.length || (state.env === 'development' && state.devHasDraft)) {
+      return raw;
+    }
+  }
+
   const all = getAllClassesEntries();
-  if (!all.length) return notify('No timetable records found across sections.', 'warn');
-  const effDate = getEffectiveDateForDisplay();
-  const watermark = [
-    `"MUSTER MASTER TIMETABLE EXPORT — ALL SECTIONS"`,
-    `"Effective Date: ${effDate} | Environment: ${state.env === 'development' ? 'DEVELOPMENT DRAFT' : 'LIVE PRODUCTION'} | Generated: ${new Date().toLocaleString()}"`,
-    `""`
-  ];
-  const header = ['Section', 'Day', 'Period', '12h Time', 'Duration', 'Subject', 'Faculty', 'Room', 'Type', 'Effective Date', 'Environment'];
-  const rows = [...watermark, header.map(h => `"${h}"`).join(',')];
-  all.forEach(x => {
-    rows.push([
-      x.section,
-      x.day,
-      x.period,
-      spanTimeFor(x.period, x.duration),
-      x.duration || 1,
-      x.subject,
-      x.teacher,
-      x.room,
-      x.type || 'Theory',
-      effDate,
-      x.source || state.env
-    ].map(v => `"${String(v || '').replace(/"/g, '""')}"`).join(','));
+  const matched = [];
+  const seenKeys = new Set();
+  all.forEach((e) => {
+    const eSec = String(e.section || e.className || '').trim().toLowerCase();
+    const isDirect = eSec === targetLower;
+    const isCombined = !isDirect && Array.isArray(e.combinedWith) && e.combinedWith.some(c => String(c || '').toLowerCase() === targetLower);
+    if (!isDirect && !isCombined) return;
+    const dedupeKey = `${e.day}_${e.period}_${e.subject || ''}`;
+    if (seenKeys.has(dedupeKey)) return;
+    seenKeys.add(dedupeKey);
+    matched.push(isDirect ? e : { ...e, section: targetSec, className: targetSec });
   });
-  const csv = rows.join('\r\n');
-  downloadBlob(csv, `Muster-All-Sections-Master-Timetable-${state.env === 'development' ? 'DRAFT_' : 'LIVE_'}${todayIST()}.csv`, 'text/csv;charset=utf-8');
-  notify(`${all.length} records exported for all sections.`, 'success');
+  if (matched.length) return matched;
+
+  if (!isMatrixView && targetSec && targetLower === String(state.filterSection || '').trim().toLowerCase()) {
+    const fallbackPool = state.env === 'production' ? (state.production || []) : (state.entries || []);
+    return fallbackPool.filter(e =>
+      String(e.section || '').toLowerCase() === targetLower ||
+      (Array.isArray(e.combinedWith) && e.combinedWith.some(c => String(c || '').toLowerCase() === targetLower))
+    );
+  }
+  return [];
 }
 
-function exportWorkloadCSV() {
+async function fetchSectionEntriesForExport(secName) {
+  const allClasses = (_masterData && _masterData.classes) || [];
+  const classDoc = allClasses.find(c => String(c.name || '').toLowerCase() === String(secName || '').toLowerCase());
+  const classId = classDoc ? String(classDoc._id || classDoc.id) : (typeof getSelectedClassId === 'function' ? String(getSelectedClassId() || '') : '');
+  if (!classId) return null;
+  const currentEnv = state.env || 'development';
+  const envSuffix = currentEnv === 'development' ? '?env=development' : '';
+  try {
+    const sec = await apiCall('GET', `/timetable/section/${classId}${envSuffix}`, undefined, { timeout: 15000, retries: 1 });
+    const slotsObj = (sec && sec.slots) || {};
+    const entries = flattenSlots(slotsObj).map(e => ({ ...e, section: secName || sec.className || e.section }));
+    if (_slotSourceCache && _slotSourceCache[currentEnv]) {
+      if (!Array.isArray(_slotSourceCache[currentEnv].data)) _slotSourceCache[currentEnv].data = [];
+      const row = {
+        classId,
+        className: sec.className || secName || '',
+        deptId: sec.deptId || (classDoc && classDoc.deptId) || null,
+        slots: slotsObj,
+        headTrackId: sec.prodTrackId || sec.headTrackId || null,
+        draftTrackId: sec.draftTrackId || null,
+        _source: sec._source || currentEnv
+      };
+      const idx = _slotSourceCache[currentEnv].data.findIndex(x => String(x.classId || x._id || '') === String(classId));
+      if (idx >= 0) _slotSourceCache[currentEnv].data[idx] = { ..._slotSourceCache[currentEnv].data[idx], ...row };
+      else _slotSourceCache[currentEnv].data.push(row);
+      if (!_slotSourceCache[currentEnv].timestamp) _slotSourceCache[currentEnv].timestamp = Date.now();
+    }
+    return { entries, sec, classId };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function runMusterTimetableExport({ kind = 'class', target = '', copy = 'sharable', format = 'xlsx' } = {}) {
+  if (!window.TimetableExport || typeof window.TimetableExport.exportTimetable !== 'function') {
+    notify('Export library is still loading. Please try again in a moment.', 'warn');
+    return null;
+  }
+  const resolvedKind = kind === 'faculty' || kind === 'room' ? kind : 'class';
+  if (!(_slotSourceCache[state.env]?.data?.length)) {
+    await loadSlotSource().catch(() => {});
+  }
+  let data = buildTimetableExportData(resolvedKind, target);
+  if (!data.title) {
+    notify(`Please select a ${resolvedKind} first.`, 'warn');
+    return null;
+  }
+  if (resolvedKind === 'class' && (!data.slots || !data.slots.length) && data.classId) {
+    const fetched = await fetchSectionEntriesForExport(data.section || data.title);
+    if (fetched && fetched.entries.length) {
+      data.slots = mapEntriesToExportSlots(fetched.entries, data.section, data.classId);
+      if (!data.ref) {
+        data.ref = state.env === 'production'
+          ? (fetched.sec?.prodTrackId || fetched.sec?.headTrackId || '')
+          : (fetched.sec?.draftTrackId || '');
+      }
+    }
+  }
+  if (!data.slots || !data.slots.length) {
+    notify(`No timetable slots found for ${data.title}.`, 'warn');
+    return null;
+  }
+
+  try {
+    const res = await window.TimetableExport.exportTimetable({
+      copy,
+      format,
+      data,
+      settings: _publicSettings || window._publicSettings || {},
+      showCombined: true,
+    });
+    notify(`Downloaded ${res.fileName} (${res.trackId})`, 'success');
+    if (state.view === 'exports') {
+      loadTimetableExportHistory(true);
+    }
+    return res;
+  } catch (err) {
+    console.error('[TimetableExport error]:', err);
+    notify((err && err.message) || 'Could not generate timetable export.', 'error');
+    return null;
+  }
+}
+
+async function loadTimetableExportHistory(force = false) {
+  if (_ttExportHistory.loading && !force) return;
+  _ttExportHistory.loading = true;
+  try {
+    const params = new URLSearchParams();
+    params.set('limit', '25');
+    if (_ttExportHistory.kind) params.set('kind', _ttExportHistory.kind);
+    if (_ttExportHistory.copy) params.set('copy', _ttExportHistory.copy);
+    if (_ttExportHistory.format) params.set('format', _ttExportHistory.format);
+    const res = await apiCall('GET', `/timetable/exports?${params.toString()}`);
+    const payload = res && res.data ? res.data : res;
+    _ttExportHistory.items = (payload && Array.isArray(payload.items)) ? payload.items : [];
+    _ttExportHistory.total = Number((payload && payload.total) || _ttExportHistory.items.length || 0);
+    _ttExportHistory.loaded = true;
+  } catch (err) {
+    _ttExportHistory.items = [];
+    _ttExportHistory.loaded = true;
+  } finally {
+    _ttExportHistory.loading = false;
+    const host = document.getElementById('tt-export-history-wrap');
+    if (host && state.view === 'exports') {
+      host.outerHTML = renderTimetableExportHistoryPanel();
+    }
+  }
+}
+
+function renderTimetableExportHistoryPanel() {
+  const items = _ttExportHistory.items || [];
+  return `<div class="panel" id="tt-export-history-wrap" style="margin-top:18px;">
+    <div class="panel-head" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <div>
+        <h2>Export History <span class="pill pri" style="margin-left:6px;">${_ttExportHistory.total || items.length}</span></h2>
+        <p>Audit log of every Sharable &amp; Executive Excel/PDF export with sequential <code>TR-EPTT</code> track IDs.</p>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <select id="tt-hist-kind-filter" class="in" style="height:32px;font-size:12px;width:auto;">
+          <option value="" ${!_ttExportHistory.kind ? 'selected' : ''}>All Kinds</option>
+          <option value="class" ${_ttExportHistory.kind === 'class' ? 'selected' : ''}>Class</option>
+          <option value="faculty" ${_ttExportHistory.kind === 'faculty' ? 'selected' : ''}>Faculty</option>
+          <option value="room" ${_ttExportHistory.kind === 'room' ? 'selected' : ''}>Room</option>
+        </select>
+        <select id="tt-hist-copy-filter" class="in" style="height:32px;font-size:12px;width:auto;">
+          <option value="" ${!_ttExportHistory.copy ? 'selected' : ''}>All Copies</option>
+          <option value="sharable" ${_ttExportHistory.copy === 'sharable' ? 'selected' : ''}>Sharable</option>
+          <option value="executive" ${_ttExportHistory.copy === 'executive' ? 'selected' : ''}>Executive</option>
+        </select>
+        <select id="tt-hist-format-filter" class="in" style="height:32px;font-size:12px;width:auto;">
+          <option value="" ${!_ttExportHistory.format ? 'selected' : ''}>All Formats</option>
+          <option value="xlsx" ${_ttExportHistory.format === 'xlsx' ? 'selected' : ''}>Excel (.xlsx)</option>
+          <option value="pdf" ${_ttExportHistory.format === 'pdf' ? 'selected' : ''}>PDF (.pdf)</option>
+        </select>
+        <button type="button" class="btn-out" id="tt-export-history-refresh" style="height:32px;padding:0 12px;font-size:12px;">Refresh</button>
+      </div>
+    </div>
+    ${_ttExportHistory.loading ? '<div style="padding:20px;color:var(--tmu);font-size:13px;">Loading export history…</div>' : (items.length ? `<table class="table">
+      <thead>
+        <tr>
+          <th>Track ID</th>
+          <th>Kind</th>
+          <th>Target</th>
+          <th>Copy</th>
+          <th>Format</th>
+          <th>Status</th>
+          <th>Exported By</th>
+          <th>Exported At</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${items.map(it => {
+          const dt = it.exportedAt ? new Date(it.exportedAt).toLocaleString() : '—';
+          const byName = (it.exportedBy && it.exportedBy.name) || '—';
+          const byRole = (it.exportedBy && it.exportedBy.role) || '';
+          return `<tr>
+            <td><code style="font-weight:700;">${esc(it.trackId)}</code></td>
+            <td style="text-transform:capitalize;">${esc(it.kind || 'class')}</td>
+            <td><b>${esc(it.title || it.section || '—')}</b></td>
+            <td><span class="pill ${it.copy === 'executive' ? '' : 'pri'}">${it.copy === 'executive' ? 'Executive' : 'Sharable'}</span></td>
+            <td>${String(it.format || '').toUpperCase()}</td>
+            <td><span class="pill ${it.status === 'published' ? 'pri' : 'warn'}">${it.status === 'published' ? 'Published' : 'Draft'}</span></td>
+            <td>${esc(byName)}${byRole ? ` <span style="color:var(--tmu);font-size:11px;">(${esc(byRole)})</span>` : ''}</td>
+            <td style="font-size:12px;color:var(--tmu);">${esc(dt)}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table>` : '<div style="padding:24px;text-align:center;color:var(--tmu);font-size:13px;">No timetable exports recorded yet.</div>')}
+  </div>`;
+}
+
+async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharable', format = 'xlsx' } = {}) {
+  if (!window.TimetableExport || typeof window.TimetableExport.exportBulkTimetable !== 'function') {
+    notify('Export library is still loading. Please try again in a moment.', 'warn');
+    return null;
+  }
+  if (!(_slotSourceCache[state.env]?.data?.length)) {
+    await loadSlotSource().catch(() => {});
+  }
+  const allEntries = getAllClassesEntries();
+  const allClasses = (_masterData && _masterData.classes) || [];
+  const allDepts = (_masterData && _masterData.departments) || [];
+  const allMasterRooms = (_masterData && _masterData.rooms) || [];
+
+  let resolvedBulkType = bulkType;
+  let items = [];
+  let classItems = [];
+  let facultyItems = [];
+  let title = '';
+  let department = '';
+  let sheetName = '';
+
+  const matchDept = (doc, deptSel, deptDoc) => {
+    if (deptSel === '__all__') return true;
+    if (!doc) return false;
+    const dId = String(doc.deptId?._id || doc.deptId || '');
+    const dName = String(doc.department || doc.deptCode || '').toLowerCase();
+    if (deptDoc && dId && dId === String(deptDoc._id || deptDoc.id || '')) return true;
+    if (deptDoc && dName && (dName === String(deptDoc.name || '').toLowerCase() || dName === String(deptDoc.code || '').toLowerCase())) return true;
+    return dName === deptSel.toLowerCase();
+  };
+
+  if (bulkType === 'batch') {
+    const batchSel = document.getElementById('tt-export-batch-select')?.value || '__all__';
+    const secPool = (SECTIONS && SECTIONS.length) ? SECTIONS.slice() : allClasses.map(c => c.name).filter(Boolean);
+    const matchingSecs = batchSel === '__all__'
+      ? secPool
+      : secPool.filter(sec => {
+          const cDoc = allClasses.find(c => String(c.name || '').toLowerCase() === String(sec).toLowerCase());
+          const cBatch = cDoc ? String(cDoc.batch || cDoc.batchName || '').trim() : '';
+          return cBatch === batchSel || String(sec).trim().startsWith(batchSel);
+        });
+    if (!matchingSecs.length) {
+      notify('No classes found for the selected batch.', 'warn');
+      return null;
+    }
+    items = matchingSecs.map(sec => buildTimetableExportData('class', sec));
+    title = batchSel === '__all__' ? 'All_Batches_Timetables' : `Batch_${batchSel}_Timetables`;
+  } else if (bulkType === 'room-utilization' || bulkType === 'all-rooms') {
+    const blockSel = document.getElementById('tt-export-room-block-select')?.value || '__by_block__';
+    const roomPool = [...new Set([
+      ...allMasterRooms.map(r => r.hallNo || r.name).filter(Boolean),
+      ...allEntries.map(e => e.room).filter(Boolean),
+    ])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+
+    let filteredRooms = roomPool.map(rm => buildTimetableExportData('room', rm));
+    if (blockSel.startsWith('block:')) {
+      const targetBlk = blockSel.slice(6);
+      filteredRooms = filteredRooms.filter(r => String(r.roomBuilding || r.department || '').trim().toLowerCase() === targetBlk.toLowerCase());
+      resolvedBulkType = 'all-rooms';
+      title = `${targetBlk}_Room_Utilization`;
+      sheetName = targetBlk;
+    } else if (blockSel === '__single_tab__') {
+      resolvedBulkType = 'all-rooms';
+      title = 'All_Rooms_Utilization';
+      sheetName = 'All_Rooms_Load';
+    } else {
+      resolvedBulkType = 'rooms-by-block';
+      title = 'Room_Utilization_By_Block';
+    }
+    if (!filteredRooms.length) {
+      notify('No rooms found for the selected block.', 'warn');
+      return null;
+    }
+    items = filteredRooms;
+  } else if (bulkType === 'department-matrix') {
+    const deptSel = document.getElementById('tt-export-dept-select')?.value || '__all__';
+    const deptDoc = deptSel !== '__all__'
+      ? allDepts.find(d => String(d._id || d.id || '') === deptSel || String(d.name || '') === deptSel)
+      : null;
+    department = (deptDoc && deptDoc.name) || (deptSel !== '__all__' ? deptSel : 'All Departments');
+
+    // 1) All classes in the department
+    const secPool = (SECTIONS && SECTIONS.length) ? SECTIONS.slice() : allClasses.map(c => c.name).filter(Boolean);
+    const deptSecs = secPool.filter(sec => {
+      if (deptSel === '__all__') return true;
+      const cDoc = allClasses.find(c => String(c.name || '').toLowerCase() === String(sec).toLowerCase());
+      if (matchDept(cDoc, deptSel, deptDoc)) return true;
+      const dCode = deptDoc ? String(deptDoc.code || deptDoc.shortName || '').toUpperCase() : '';
+      return dCode && String(sec).toUpperCase().includes(dCode);
+    });
+    classItems = deptSecs.map(sec => buildTimetableExportData('class', sec));
+
+    // 2) All faculty in the department (deduplicated by resolved teacher ID/name)
+    const masterTeachers = (_masterData && _masterData.teachers) || [];
+    const facByKey = new Map();
+    const addFacCandidate = (rawName) => {
+      const nm = String(rawName || '').trim();
+      if (!nm) return;
+      const tDoc = resolveMasterTeacher(nm);
+      if (deptSel !== '__all__' && !matchDept(tDoc, deptSel, deptDoc)) return;
+      const key = tDoc ? String(tDoc._id || tDoc.id) : `name:${nm.toLowerCase()}`;
+      const display = (tDoc && (tDoc.fullName || tDoc.name)) || nm;
+      if (!facByKey.has(key)) facByKey.set(key, display);
+    };
+    masterTeachers.forEach(t => addFacCandidate(t.fullName || t.name || ''));
+    allEntries.forEach(e => addFacCandidate(e.teacher));
+    const deptFacs = [...facByKey.values()].sort((a, b) => a.localeCompare(b));
+    facultyItems = deptFacs.map(name => buildTimetableExportData('faculty', name));
+
+    if (!classItems.length && !facultyItems.length) {
+      notify('No classes or faculty found for the selected department.', 'warn');
+      return null;
+    }
+    const deptSlug = (deptDoc && (deptDoc.code || deptDoc.shortName || deptDoc.name)) || (deptSel === '__all__' ? 'All_Dept' : deptSel);
+    title = `${deptSlug}_Department_Matrix`;
+  }
+
+  const allExportItems = resolvedBulkType === 'department-matrix' ? classItems.concat(facultyItems) : items;
+  if (!allExportItems.some(it => it && Array.isArray(it.slots) && it.slots.length > 0)) {
+    notify('No timetable slots found to export.', 'warn');
+    return null;
+  }
+
+  try {
+    const fmtLabel = format === 'pdf' ? 'PDF' : 'Excel';
+    notify(`Generating ${fmtLabel} export…`, 'info');
+    const result = await window.TimetableExport.exportBulkTimetable({
+      bulkType: resolvedBulkType,
+      copy,
+      format,
+      items,
+      classItems,
+      facultyItems,
+      title,
+      department,
+      sheetName,
+      settings: _publicSettings || window._publicSettings || {},
+    });
+    notify(`Downloaded ${result.fileName} (${result.count} items · ${result.trackId})`, 'ok');
+    if (typeof loadTimetableExportHistory === 'function') loadTimetableExportHistory(true);
+    return result;
+  } catch (err) {
+    console.error('[BulkTimetableExport]', err);
+    notify(err.message || 'Bulk export failed.', 'err');
+    return null;
+  }
+}
+
+function openTimetableExportModal({ kind = 'class', target = '' } = {}) {
+  const existing = document.getElementById('tt-export-choice-modal');
+  if (existing) existing.remove();
+
+  const resolvedKind = kind === 'faculty' || kind === 'room' ? kind : 'class';
+  let options = [];
+  if (resolvedKind === 'faculty') {
+    options = (TEACHERS && TEACHERS.length ? TEACHERS : [...new Set(getAllClassesEntries().map(x => x.teacher).filter(Boolean))]).slice().sort((a, b) => a.localeCompare(b));
+  } else if (resolvedKind === 'room') {
+    options = [...new Set([...((_masterData.rooms || []).map(r => r.hallNo || r.name).filter(Boolean)), ...getAllClassesEntries().map(x => x.room).filter(Boolean)])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  } else {
+    options = SECTIONS.slice();
+  }
+  const initialTarget = target && options.includes(target) ? target : (options[0] || target || '');
+  const kindTitle = resolvedKind === 'faculty' ? 'Faculty Timetable' : resolvedKind === 'room' ? 'Room Timetable' : 'Class Timetable';
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'tt-export-choice-modal';
+  backdrop.className = 'modal-bg open';
+  backdrop.style.display = 'flex';
+  backdrop.innerHTML = `<div class="modal" style="max-width:480px;width:92%;">
+    <div class="modal-hd">
+      <div>
+        <div class="modal-eyebrow">Timetable Export</div>
+        <h3 class="modal-title" style="margin:2px 0 0;">Export ${esc(kindTitle)}</h3>
+        <p class="modal-sub" style="margin:4px 0 0;">Generates a tracked file with a sequential <code>TR-EPTT</code> Track ID.</p>
+      </div>
+      <button type="button" class="modal-close" id="tt-exp-modal-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-bd" style="display:flex;flex-direction:column;gap:14px;">
+      <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:var(--td);">
+        <span>${resolvedKind === 'faculty' ? 'Faculty Member' : resolvedKind === 'room' ? 'Room / Hall' : 'Class / Section'}</span>
+        <select id="tt-exp-modal-target" class="in" style="width:100%;">
+          ${options.length ? options.map(opt => `<option value="${esc(opt)}" ${opt === initialTarget ? 'selected' : ''}>${esc(opt)}</option>`).join('') : '<option value="">None available</option>'}
+        </select>
+      </label>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:var(--td);">
+          <span>Copy Style</span>
+          <select id="tt-exp-modal-copy" class="in" style="width:100%;">
+            <option value="sharable">Sharable Copy (Light Pastel)</option>
+            <option value="executive">Executive Copy (Greyscale + Logos)</option>
+          </select>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:var(--td);">
+          <span>Format</span>
+          <select id="tt-exp-modal-format" class="in" style="width:100%;">
+            <option value="pdf">PDF (.pdf)</option>
+            <option value="xlsx">Excel (.xlsx)</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" id="tt-exp-modal-cancel">Cancel</button>
+      <button type="button" class="btn-pri" id="tt-exp-modal-go">Download Export</button>
+    </div>
+  </div>`;
+
+  document.body.appendChild(backdrop);
+  const close = () => backdrop.remove();
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('#tt-exp-modal-close')?.addEventListener('click', close);
+  backdrop.querySelector('#tt-exp-modal-cancel')?.addEventListener('click', close);
+  backdrop.querySelector('#tt-exp-modal-go')?.addEventListener('click', async () => {
+    const goBtn = backdrop.querySelector('#tt-exp-modal-go');
+    const chosenTarget = backdrop.querySelector('#tt-exp-modal-target')?.value || '';
+    const chosenCopy = backdrop.querySelector('#tt-exp-modal-copy')?.value || 'sharable';
+    const chosenFmt = backdrop.querySelector('#tt-exp-modal-format')?.value || 'pdf';
+    if (goBtn) { goBtn.disabled = true; goBtn.textContent = 'Generating…'; }
+    const out = await runMusterTimetableExport({ kind: resolvedKind, target: chosenTarget, copy: chosenCopy, format: chosenFmt });
+    if (out) close();
+    else if (goBtn) { goBtn.disabled = false; goBtn.textContent = 'Download Export'; }
+  });
+}
+
+async function exportWorkloadCSV() {
+  if (!(_slotSourceCache[state.env]?.data?.length)) {
+    await loadSlotSource().catch(() => {});
+  }
   const entries = getAllClassesEntries();
   const facultyMap = new Map();
   entries.forEach(e => {
@@ -17043,60 +18817,10 @@ function exportWorkloadCSV() {
   notify('Faculty workload report exported.', 'success');
 }
 
-function exportSubjectDistributionCSV() {
-  const entries = getAllClassesEntries();
-  const subjectMap = new Map();
-  entries.forEach(e => {
-    const s = e.subject || 'Unassigned';
-    const dur = Number(e.duration || 1);
-    const isLab = e.type === 'Lab' || s.toLowerCase().includes('lab');
-    if (!subjectMap.has(s)) subjectMap.set(s, { total: 0, theory: 0, lab: 0, teachers: new Set(), sections: new Set() });
-    const r = subjectMap.get(s);
-    r.total += dur;
-    if (isLab) r.lab += dur; else r.theory += dur;
-    if (e.teacher) r.teachers.add(e.teacher);
-    if (e.section) r.sections.add(e.section);
-  });
-
-  const totalHours = Array.from(subjectMap.values()).reduce((sum, r) => sum + r.total, 0);
-
-  const isDev = state.env === 'development';
-  const watermark = isDev
-    ? [
-        `"MUSTER SUBJECT DISTRIBUTION REPORT — [DRAFT / UNFINALIZED]"`,
-        `"Environment: DEVELOPMENT | Generated: ${new Date().toLocaleString()}"`,
-        `""`
-      ]
-    : [
-        `"MUSTER SUBJECT DISTRIBUTION REPORT — [OFFICIAL LIVE PRODUCTION]"`,
-        `"Environment: PRODUCTION | Generated: ${new Date().toLocaleString()}"`,
-        `""`
-      ];
-
-  const headers = ['Course Name', 'Total Hours/Wk', 'Theory Hours', 'Lab Hours', 'Theory %', 'Lab %', 'Schedule Share %', 'Faculty Assigned', 'Sections'];
-  const rows = Array.from(subjectMap.entries()).sort((a, b) => b[1].total - a[1].total).map(([name, r]) => {
-    const sharePct = totalHours ? ((r.total / totalHours) * 100).toFixed(1) : '0.0';
-    const tPct = r.total ? Math.round((r.theory / r.total) * 100) : 100;
-    const lPct = 100 - tPct;
-    return [
-      `"${name.replace(/"/g, '""')}"`,
-      r.total,
-      r.theory,
-      r.lab,
-      `${tPct}%`,
-      `${lPct}%`,
-      `${sharePct}%`,
-      `"${Array.from(r.teachers).join(', ').replace(/"/g, '""')}"`,
-      `"${Array.from(r.sections).join(', ').replace(/"/g, '""')}"`
-    ];
-  });
-
-  const csv = [...watermark, headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
-  downloadBlob(csv, `Subject_Distribution_Report_${isDev ? 'DRAFT_' : 'LIVE_'}${todayIST()}.csv`, 'text/csv;charset=utf-8');
-  notify('Subject distribution report exported.', 'success');
-}
-
-function exportRoomUtilizationCSV() {
+async function exportRoomUtilizationCSV() {
+  if (!(_slotSourceCache[state.env]?.data?.length)) {
+    await loadSlotSource().catch(() => {});
+  }
   const allEntries = getAllClassesEntries();
   const roomMap = new Map();
   (_masterData.rooms || []).forEach(r => {
@@ -17460,8 +19184,8 @@ async function resetDraft() {
 }
 
 // ── Version History & Snapshot Restore (Item 1) ──
-// Development history: the versions of the workspace draft (plan task 1.5). The actions of each
-// 15-minute stretch close into one version; a Force Save names one. Each says what changed, who and when.
+// Development history: the versions of the workspace draft (30-minute stretch per version,
+// kept for 20 days unless permanently saved). Each says what changed, who and when.
 function devVersionLabel(v) {
   if (v.label) return v.label;
   const d = v.startedAt ? new Date(v.startedAt) : null;
@@ -17476,8 +19200,30 @@ function devChangesText(v) {
   const parts = [];
   if (st.added) parts.push(`+${st.added} added`);
   if (st.changed) parts.push(`${st.changed} changed`);
+  if (st.moved) parts.push(`${st.moved} moved`);
   if (st.removed) parts.push(`${st.removed} removed`);
+  if (st.comments) parts.push(`${st.comments} comment${st.comments === 1 ? '' : 's'}`);
+  if (st.autogen) parts.push(`${st.autogen} autogen`);
   return parts.length ? parts.join(' · ') : `${v.opCount || 0} action${v.opCount === 1 ? '' : 's'}`;
+}
+function formatVersionExpiry(v) {
+  if (v && (v.pinned || v.isPermanent)) return 'Saved permanently';
+  const expMs = v?.expiresAt
+    ? new Date(v.expiresAt).getTime()
+    : (v?.startedAt ? new Date(v.startedAt).getTime() + 20 * 24 * 60 * 60 * 1000 : 0);
+  if (!expMs) return 'Expires in 20d';
+  const diffMs = expMs - Date.now();
+  if (diffMs <= 0) return 'Expiring soon';
+  const days = Math.ceil(diffMs / 86400000);
+  if (days > 1) return `Expires in ${days}d`;
+  const hrs = Math.max(1, Math.ceil(diffMs / 3600000));
+  return `Expires in ${hrs}h`;
+}
+
+function getActiveDevWorkspaceId() {
+  const tabId = window.workspace?.activeTabId;
+  const tabCtx = (tabId && state.tabData && state.tabData[tabId]) || null;
+  return tabCtx?.devWorkspaceId || state.devWorkspaceId || state.activeWorkspaceId || null;
 }
 
 async function loadVersions() {
@@ -17488,9 +19234,7 @@ async function loadVersions() {
     const classId = getSelectedClassId();
     const track = state.historyTrack || 'production';
     if (track === 'development') {
-      const tabId = window.workspace?.activeTabId;
-      const tabCtx = (tabId && state.tabData && state.tabData[tabId]) || null;
-      const wsId = tabCtx?.devWorkspaceId || state.devWorkspaceId;
+      const wsId = getActiveDevWorkspaceId();
       if (!wsId) {
         state.versions = [];
       } else {
@@ -17562,22 +19306,25 @@ async function restoreVersion(vId, btn = null) {
   // into the draft as logged actions, and Undo can take it back (task 1.5).
   if (v._dev) {
     const classId = getSelectedClassId();
-    const tabCtx = (window.workspace?.activeTabId && state.tabData && state.tabData[window.workspace.activeTabId]) || null;
-    const wsId = tabCtx?.devWorkspaceId || state.devWorkspaceId;
-    if (!wsId || !classId) return notify('Open a class in Development first.', 'warn');
+    const wsId = getActiveDevWorkspaceId();
+    if (!wsId) return notify('Open a Development workspace first.', 'warn');
+    const restoreBody = classId ? { scope: 'class', classId } : { scope: 'draft' };
+    const targetLabel = classId ? (state.filterSection || 'this class') : 'the workspace draft';
     const ok = await confirmModal({
-      title: 'Restore Version',
-      eyebrow: 'RESTORE VERSION',
+      title: 'Revert to This Version',
+      eyebrow: 'REVERT VERSION',
       icon: '<re-icon icon="arrow-left"></re-icon>',
-      message: `Restore "${esc(devVersionLabel(v))}" for ${esc(state.filterSection || 'this class')} into the draft?`,
-      hint: 'The restore is logged as an edit. You can Undo it.',
-      confirmText: 'Restore to Draft',
+      message: `Revert "${esc(devVersionLabel(v))}" for ${esc(targetLabel)} into the draft?`,
+      hint: 'This replaces the matrix with this historical snapshot and logs the revert so you can undo it.',
+      confirmText: 'Revert to this version',
       confirmClass: 'btn-pri'
     });
     if (!ok) return;
     const restoreDevTask = async () => {
-      await apiCall('POST', `/timetable/workspaces/${wsId}/versions/${vId}/restore`, { scope: 'class', classId });
-      await loadState(classId, window.workspace?.activeTabId, true);
+      await apiCall('POST', `/timetable/workspaces/${wsId}/versions/${vId}/restore`, restoreBody);
+      if (classId) {
+        await loadState(classId, window.workspace?.activeTabId, true);
+      }
       await loadVersions();
       render();
     };
@@ -17697,6 +19444,172 @@ function inspectVersion(vId) {
     cleanup();
     await restoreVersion(vId);
   });
+}
+
+function hideVersionContextMenu() {
+  document.getElementById('tt-version-context-menu')?.classList.remove('open');
+}
+
+function getVersionContextMenu() {
+  let menu = document.getElementById('tt-version-context-menu');
+  if (menu) return menu;
+  menu = document.createElement('div');
+  menu.id = 'tt-version-context-menu';
+  menu.className = 'tt-context-menu';
+  menu.innerHTML = `
+    <button type="button" data-vaction="revert"><re-icon icon="arrow-left"></re-icon> Revert to this version</button>
+    <button type="button" data-vaction="delete" class="tt-ctx-danger"><re-icon icon="trash2"></re-icon> Delete</button>
+    <button type="button" data-vaction="save"><re-icon icon="save"></re-icon> Save</button>
+  `;
+  menu.addEventListener('contextmenu', e => e.preventDefault());
+  menu.addEventListener('click', async e => {
+    const btn = e.target.closest('[data-vaction]');
+    if (!btn || btn.disabled) return;
+    const action = btn.dataset.vaction;
+    const vId = menu.dataset.versionId;
+    hideVersionContextMenu();
+    if (!vId) return;
+    if (action === 'revert') return restoreVersion(vId);
+    if (action === 'delete') return deleteDevVersion(vId);
+    if (action === 'save') return saveVersionPermanently(vId);
+  });
+  document.body.appendChild(menu);
+  return menu;
+}
+
+function showVersionContextMenu(event, version) {
+  if (!version) return;
+  const menu = getVersionContextMenu();
+  menu.dataset.versionId = String(version._id || '');
+  const isDev = Boolean(version._dev);
+  const isPerm = Boolean(version.pinned || version.isPermanent);
+  const canDelete = Boolean(isDev && version.canDelete);
+  const readOnly = isUserAdminOrPrincipalReadOnly();
+
+  const revertBtn = menu.querySelector('[data-vaction="revert"]');
+  const deleteBtn = menu.querySelector('[data-vaction="delete"]');
+  const saveBtn = menu.querySelector('[data-vaction="save"]');
+
+  if (revertBtn) {
+    revertBtn.disabled = readOnly;
+    revertBtn.title = readOnly ? 'Read-only access' : 'Replace current matrix with this version';
+  }
+  if (deleteBtn) {
+    deleteBtn.disabled = !isDev || !canDelete || readOnly;
+    deleteBtn.title = !isDev
+      ? 'Production snapshots cannot be deleted'
+      : (!canDelete ? 'Only the editor who created or edited this version can delete it' : 'Delete this version');
+  }
+  if (saveBtn) {
+    saveBtn.disabled = !isDev || isPerm || readOnly;
+    saveBtn.innerHTML = isPerm
+      ? '<re-icon icon="check"></re-icon> Save (Saved permanently)'
+      : '<re-icon icon="save"></re-icon> Save';
+    saveBtn.title = isPerm ? 'Already saved permanently' : 'Save permanently (removes 20-day expiration)';
+  }
+
+  menu.style.visibility = 'hidden';
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  menu.classList.add('open');
+  const rect = typeof menu.getBoundingClientRect === 'function' ? menu.getBoundingClientRect() : null;
+  const menuW = (rect && rect.width) || menu.offsetWidth || 195;
+  const menuH = (rect && rect.height) || menu.offsetHeight || 130;
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const pad = 8;
+  menu.style.left = `${Math.max(pad, Math.min(Number(event?.clientX || 0), vw - menuW - pad))}px`;
+  menu.style.top = `${Math.max(pad, Math.min(Number(event?.clientY || 0), vh - menuH - pad))}px`;
+  menu.style.visibility = '';
+}
+
+async function saveVersionPermanently(vId) {
+  const wsId = getActiveDevWorkspaceId();
+  const v = (state.versions || []).find(x => String(x._id) === String(vId));
+  if (!wsId || !v) return notify('Version record not found.', 'warn');
+  if (v.pinned || v.isPermanent) return notify('This version is already saved permanently.', 'info');
+  try {
+    await apiCall('POST', `/timetable/workspaces/${wsId}/versions/${vId}/save`, {});
+    await loadVersions();
+    render();
+    notify('Version saved permanently (20-day expiration removed).', 'success');
+  } catch (err) {
+    if (typeof dbToast === 'function') dbToast(err?.message || 'Couldn’t save the version permanently.', 'error');
+  }
+}
+
+async function deleteDevVersion(vId) {
+  const wsId = getActiveDevWorkspaceId();
+  const v = (state.versions || []).find(x => String(x._id) === String(vId));
+  if (!wsId || !v) return notify('Version record not found.', 'warn');
+  if (!v.canDelete) {
+    return notify('Only the editor who created or edited this version can delete it.', 'warn');
+  }
+  const confirmed = await confirmModal({
+    title: 'Delete Version',
+    eyebrow: 'DELETE VERSION',
+    icon: '<re-icon icon="trash2"></re-icon>',
+    message: `Delete version "${esc(devVersionLabel(v))}" from the version list?`,
+    hint: 'Only versions you edited can be deleted. Current draft slots remain unchanged.',
+    confirmText: 'Delete Version',
+    danger: true
+  });
+  if (!confirmed) return;
+  try {
+    await apiCall('DELETE', `/timetable/workspaces/${wsId}/versions/${vId}`);
+    await loadVersions();
+    render();
+    notify('Version deleted.', 'success');
+  } catch (err) {
+    if (typeof dbToast === 'function') dbToast(err?.message || 'Couldn’t delete this version.', 'error');
+  }
+}
+
+async function inspectDevVersionActions(vId) {
+  const wsId = getActiveDevWorkspaceId();
+  if (!wsId) return notify('Open a Development workspace first.', 'warn');
+  try {
+    const res = await apiCall('GET', `/timetable/workspaces/${wsId}/versions/${vId}`);
+    const v = res.version || {};
+    const actions = Array.isArray(res.actions) ? res.actions : [];
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-bg open';
+    backdrop.id = 'inspect-dev-version-modal';
+    backdrop.innerHTML = `<div class="modal modal-lg" style="max-width:780px;">
+      <div class="modal-hd">
+        <div>
+          <span class="modal-eyebrow">VERSION ACTION LOG</span>
+          <h2 class="modal-title">${esc(devVersionLabel(v))}</h2>
+          <div class="modal-sub">${esc(devAuthorsText(v))} · ${esc(formatVersionExpiry(v))} · ${actions.length} recorded action(s)</div>
+        </div>
+        <button type="button" class="modal-close close-dev-inspect">&times;</button>
+      </div>
+      <div class="modal-body" style="max-height:58vh;overflow-y:auto;padding:16px;">
+        ${!actions.length ? '<p style="text-align:center;color:var(--tmu);padding:24px;">No individual actions recorded for this version.</p>' : `
+          <table class="table" style="font-size:12px;">
+            <thead><tr><th>#</th><th>Type</th><th>Action / Details</th><th>By</th><th>When</th></tr></thead>
+            <tbody>
+              ${actions.map(a => `<tr>
+                <td><span class="pill" style="font-size:10.5px;">#${Number(a.seq || 0)}</span></td>
+                <td><span class="pill ${String(a.type || '').startsWith('autogen') ? 'pri' : (String(a.type || '').includes('comment') ? 'warn' : '')}" style="font-size:10.5px;">${esc(a.type || 'edit')}</span></td>
+                <td>${esc(a.actionLabel || a.slotKey || a.type || 'Edit')}</td>
+                <td>${esc(a.userName || 'Coordinator')}</td>
+                <td style="font-size:11px;color:var(--tmu);">${a.editedAt || a.receivedAt ? esc(new Date(a.editedAt || a.receivedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })) : '—'}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        `}
+      </div>
+      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn-out close-dev-inspect">Close</button>
+      </div>
+    </div>`;
+    document.body.appendChild(backdrop);
+    backdrop.querySelectorAll('.close-dev-inspect').forEach(b => b.addEventListener('click', () => backdrop.remove()));
+    backdrop.addEventListener('click', e => { if (e.target === backdrop) backdrop.remove(); });
+  } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t load version action log.', 'error');
+  }
 }
 
 // ── Class Attendance Analytics (Item 3) ──
@@ -17824,11 +19737,15 @@ async function moveEntryTo(id, day, period, copy) {
   markCurrentTabDirty();
   render();
   persistState();
+  promptMergeAdjacentDoubleIfApplicable(candidate);
 }
 
 function openDuplicateDayModal(sourceDay) {
   if (isReadOnlyMode()) {
-    return notify('Cannot duplicate schedule: Timetable is read-only in Production.', 'warn');
+    const msg = state.env !== 'development'
+      ? 'Cannot duplicate schedule: Timetable is read-only in Production.'
+      : 'Cannot duplicate schedule: This draft is currently read-only.';
+    return notify(msg, 'warn');
   }
 
   const currentSection = state.filterSection;
@@ -18060,6 +19977,176 @@ async function extendSlotDuration(entryId, btn = null) {
   }
 }
 
+function arePeriodsContinuousWithoutBreak(pCodeA, pCodeB) {
+  const idxA = PERIODS.findIndex(p => p[0] === pCodeA);
+  const idxB = PERIODS.findIndex(p => p[0] === pCodeB);
+  if (idxA < 0 || idxB !== idxA + 1) return false;
+  if (BREAK_PERIODS && (BREAK_PERIODS.has(pCodeA) || BREAK_PERIODS.has(pCodeB))) return false;
+  const parseMin = (hhmm) => {
+    const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
+    return m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : null;
+  };
+  const endA = parseMin(PERIODS[idxA][2]);
+  const startB = parseMin(PERIODS[idxB][1]);
+  if (endA !== null && startB !== null && startB > endA) return false;
+  return true;
+}
+
+function findAdjacentMergeableSlot(placedEntry) {
+  if (!placedEntry || placedEntry.pinned) return null;
+  const dur = Number(placedEntry.duration || placedEntry.span || 1);
+  if (dur !== 1) return null;
+  if (placedEntry.kind === 'lab' || placedEntry.type === 'Lab' || placedEntry.isLab || placedEntry.kind === 'activity' || placedEntry.type === 'activity' || placedEntry.activityId) {
+    return null;
+  }
+  const placedKey = ttWmBaseSubjectKey(placedEntry);
+  if (!placedKey) return null;
+
+  const teachingPeriods = PERIODS.filter(p => !BREAK_PERIODS.has(p[0]));
+  const tIdx = teachingPeriods.findIndex(p => p[0] === placedEntry.period);
+  if (tIdx < 0) return null;
+
+  const currentSection = placedEntry.section || state.filterSection;
+  const placedId = String(placedEntry.id || placedEntry._id || '');
+
+  const isMergeableNeighbor = (e, targetPeriod) => {
+    if (!e || e.pinned) return false;
+    if (String(e.id || e._id || '') === placedId) return false;
+    if (currentSection && e.section !== currentSection) return false;
+    if (e.day !== placedEntry.day || e.period !== targetPeriod) return false;
+    if (Number(e.duration || e.span || 1) !== 1) return false;
+    if (e.kind === 'lab' || e.type === 'Lab' || e.isLab || e.kind === 'activity' || e.type === 'activity' || e.activityId) return false;
+    return ttWmBaseSubjectKey(e) === placedKey;
+  };
+
+  if (tIdx > 0 && arePeriodsContinuousWithoutBreak(teachingPeriods[tIdx - 1][0], placedEntry.period)) {
+    const prevCode = teachingPeriods[tIdx - 1][0];
+    const prevNeighbor = (state.entries || []).find(e => isMergeableNeighbor(e, prevCode));
+    if (prevNeighbor) return { first: prevNeighbor, second: placedEntry };
+  }
+
+  if (tIdx + 1 < teachingPeriods.length && arePeriodsContinuousWithoutBreak(placedEntry.period, teachingPeriods[tIdx + 1][0])) {
+    const nextCode = teachingPeriods[tIdx + 1][0];
+    const nextNeighbor = (state.entries || []).find(e => isMergeableNeighbor(e, nextCode));
+    if (nextNeighbor) return { first: placedEntry, second: nextNeighbor };
+  }
+
+  return null;
+}
+
+async function mergeSlotsIntoDouble(first, second) {
+  if (isReadOnlyMode()) return notify('Timetable is currently read-only.', 'warn');
+  if (!first || !second || first.pinned || second.pinned) return;
+
+  const firstId = String(first.id || first._id);
+  const secondId = String(second.id || second._id);
+  const isCombined = first.kind === 'combined'
+    || first.type === 'Combined'
+    || (Array.isArray(first.combinedWith) && first.combinedWith.length > 0)
+    || Boolean(first.combinedGroupId);
+  const merged = {
+    ...first,
+    duration: 2,
+    span: 2,
+    kind: isCombined ? 'combined' : 'double'
+  };
+
+  const prevEntries = state.entries.slice();
+  const currentTabId = window.workspace && window.workspace.activeTabId;
+  const prevTabEntries = (currentTabId && state.tabData && state.tabData[currentTabId] && Array.isArray(state.tabData[currentTabId].entries))
+    ? state.tabData[currentTabId].entries.slice()
+    : null;
+
+  try {
+    recordHistory(`Merge ${formatSubjectDisplay(first.subject)} (${first.period}–${second.period}) into double`);
+    state.entries = state.entries
+      .filter(x => String(x.id || x._id) !== secondId)
+      .map(x => String(x.id || x._id) === firstId ? merged : x);
+    if (currentTabId && state.tabData && state.tabData[currentTabId]) {
+      state.tabData[currentTabId].entries = (state.tabData[currentTabId].entries || [])
+        .filter(x => String(x.id || x._id) !== secondId)
+        .map(x => String(x.id || x._id) === firstId ? merged : x);
+    }
+    markCurrentTabDirty();
+    render();
+    const saveRes = await persistState({ silentError: true });
+    if (saveRes && saveRes.ok === false) throw new Error(saveRes.error || 'Merge failed');
+    notify(`Merged ${formatSubjectDisplay(first.subject)} (${first.period}–${second.period}) into a Double period.`, 'success');
+  } catch (_) {
+    state.entries = prevEntries;
+    if (currentTabId && state.tabData && state.tabData[currentTabId] && prevTabEntries) {
+      state.tabData[currentTabId].entries = prevTabEntries;
+    }
+    render();
+    if (typeof dbToast === 'function') dbToast('Could not merge slots into a double period. Try again.', 'error');
+  }
+}
+
+function promptMergeAdjacentDoubleIfApplicable(placedEntry) {
+  if (isReadOnlyMode()) return;
+  const pair = findAdjacentMergeableSlot(placedEntry);
+  if (!pair) return;
+  const { first, second } = pair;
+
+  document.getElementById('tt-merge-double-modal')?.remove();
+  const displaySub = formatSubjectDisplay(first.subject) || first.subject;
+  const colorMap = ttWmGetColorMap(activeEntries(), ttWmGetSectionCurriculumNames());
+  const pal = ttWmSubjectStyle(first, false, colorMap);
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-bg open tt-wm-modal';
+  backdrop.id = 'tt-merge-double-modal';
+  backdrop.innerHTML = `
+    <div class="mod" style="max-width:440px;">
+      <div class="mh">
+        <div style="flex:1;min-width:0;">
+          <h2>Merge into Double Period?</h2>
+          <p>Adjacent periods of the same subject detected</p>
+        </div>
+        <button type="button" class="mx" id="tt-merge-close-x" aria-label="Close">×</button>
+      </div>
+      <div class="mb" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:${pal.t};border-left:4px solid ${pal.b};">
+          <div style="flex:1;min-width:0;">
+            <div style="font-weight:700;font-size:14px;color:var(--ink,#1d1b3a);">${esc(displaySub)}</div>
+            <div style="font-size:12px;color:#4a486b;margin-top:2px;">
+              ${esc(first.day)} · <b>${esc(first.period)}</b> + <b>${esc(second.period)}</b> → <b>${esc(first.period)}–${esc(second.period)} (Double)</b>
+            </div>
+            ${first.teacher || first.room ? `<div style="font-size:11.5px;color:#626085;margin-top:2px;">${esc(first.teacher || '')}${first.teacher && first.room ? ' · ' : ''}${esc(first.room || '')}</div>` : ''}
+          </div>
+        </div>
+        <p style="margin:0;font-size:13px;color:var(--mut,#5c5a80);line-height:1.5;">
+          Two single periods of <b>${esc(displaySub)}</b> are right next to each other. Would you like to merge them into one 2-period <b>Double</b> block?
+        </p>
+      </div>
+      <div class="mf" style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn-out" id="tt-merge-keep-btn">Keep Separate</button>
+        <button type="button" class="btn-pri" id="tt-merge-confirm-btn">Merge into Double</button>
+      </div>
+    </div>`;
+
+  document.body.appendChild(backdrop);
+
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    backdrop.remove();
+  };
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  document.addEventListener('keydown', onKeyDown);
+
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+  backdrop.querySelector('#tt-merge-close-x')?.addEventListener('click', close);
+  backdrop.querySelector('#tt-merge-keep-btn')?.addEventListener('click', close);
+  backdrop.querySelector('#tt-merge-confirm-btn')?.addEventListener('click', async () => {
+    close();
+    await mergeSlotsIntoDouble(first, second);
+  });
+}
+
 // TIM-1: the set a class follows. A class not yet given one follows its year (II and III are Set 2).
 function timingSetForClassDoc(classDoc) {
   if (classDoc && classDoc.timingSetCode) return classDoc.timingSetCode;
@@ -18068,7 +20155,240 @@ function timingSetForClassDoc(classDoc) {
   return fromYear || 'SET_1';
 }
 
+function findPlacementConflict(candidate, excludeId = null) {
+  if (!candidate || !candidate.teacher || candidate.kind === 'activity') return null;
+  const ctx = buildClientRuleContext(state.entries);
+  const classMap = new Map((ctx.classes || []).map(c => [String(c.id || c._id), c]));
+  const currentSection = candidate.section || state.filterSection;
+  const targetCls = (_masterData.classes || []).find(c => c.name === currentSection || String(c._id) === String(currentSection));
+  const candSetCode = timingSetForClassDoc(targetCls);
+  const pNum = parseInt(String(candidate.period || '1').replace(/\D/g, ''), 10) || 1;
+  const span = Number(candidate.duration || candidate.span || 1);
+  const candIv = window.TTTime && typeof window.TTTime.getSlotInterval === 'function'
+    ? window.TTTime.getSlotInterval({ day: candidate.day, period: pNum, span }, candSetCode)
+    : null;
+  const tLower = String(candidate.teacher || '').trim().toLowerCase();
+  const allPlaced = [...(ctx.slots || []), ...(ctx.productionSlots || [])];
+
+  for (const other of allPlaced) {
+    if (!other) continue;
+    if (excludeId && String(other.id || other._id) === String(excludeId)) continue;
+    if (candidate.combinedGroupId && other.combinedGroupId && String(other.combinedGroupId) === String(candidate.combinedGroupId)) continue;
+    if (String(other.day || '').toLowerCase() !== String(candidate.day || '').toLowerCase()) continue;
+    if (String(other.teacher || '').trim().toLowerCase() !== tLower) continue;
+
+    const otherClass = classMap.get(String(other.classId));
+    const otherClassName = otherClass?.name || other.className || other.section || 'Another Class';
+    if (otherClassName === currentSection && !excludeId) continue;
+    const otherSet = other.timingSetCode || timingSetForClassDoc(otherClass);
+    const overlaps = (candIv && window.TTTime && typeof window.TTTime.getSlotInterval === 'function')
+      ? (() => {
+          const oIv = window.TTTime.getSlotInterval(other, otherSet);
+          return candIv && oIv && candIv.startMin < oIv.endMin && oIv.startMin < candIv.endMin;
+        })()
+      : (Number(other.period) === pNum);
+    if (overlaps) {
+      const oPNum = parseInt(String(other.period || '1').replace(/\D/g, ''), 10) || 1;
+      const oIv = window.TTTime && typeof window.TTTime.getSlotInterval === 'function'
+        ? window.TTTime.getSlotInterval(other, otherSet)
+        : null;
+      return {
+        teacher: candidate.teacher,
+        subject: candidate.subject,
+        day: candidate.day,
+        period: candidate.period,
+        span,
+        conflictingClass: otherClassName,
+        conflictingPeriod: `P${oPNum}`,
+        envLabel: other.status === 'production' || !other.draftId ? 'Production' : 'Draft',
+        startTime: oIv ? format12h(TTTime.fromMinutes(oIv.startMin)) : timeFor(`P${oPNum}`)
+      };
+    }
+  }
+  return null;
+}
+
+function findFreeWindowsForBlock(teacherName, span = 1, currentSection = state.filterSection) {
+  const activeDays = getActiveDays();
+  const teachingPeriods = PERIODS.filter(p => !BREAK_PERIODS.has(p[0]));
+  const windows = [];
+  const entries = (state.entries || []).filter(e => !currentSection || e.section === currentSection);
+  for (const day of activeDays) {
+    for (let i = 0; i <= teachingPeriods.length - span; i++) {
+      const startP = teachingPeriods[i][0];
+      const endP = teachingPeriods[i + span - 1][0];
+      let free = true;
+      for (let k = 0; k < span; k++) {
+        const pCode = teachingPeriods[i + k][0];
+        if (entries.some(e => e.day === day && slotCoversPeriod(e, pCode))) {
+          free = false;
+          break;
+        }
+      }
+      if (!free) continue;
+      if (teacherName) {
+        const clash = findPlacementConflict({ day, period: startP, duration: span, span, teacher: teacherName, section: currentSection });
+        if (clash) continue;
+      }
+      windows.push({
+        day,
+        startPeriod: startP,
+        endPeriod: endP,
+        label: span > 1 ? `${day} ${startP} to ${endP}` : `${day} ${startP}`
+      });
+    }
+  }
+  return windows;
+}
+
+function openDragConflictModal(conflictInfo, onHighlightFreeWindows = null) {
+  document.getElementById('tt-drag-conflict-modal')?.remove();
+  const span = Number(conflictInfo.span || 1);
+  const startNum = parseInt(String(conflictInfo.period || '1').replace(/\D/g, ''), 10) || 1;
+  const endNum = startNum + span - 1;
+  const periodRange = span > 1 ? `P${startNum} to P${endNum}` : `P${startNum}`;
+  const isLab = span >= 3 || /lab|-l\b/i.test(conflictInfo.subject || '');
+  const freeWindows = findFreeWindowsForBlock(conflictInfo.teacher, span);
+  const freeText = freeWindows.length
+    ? freeWindows.slice(0, 3).map(w => w.label).join(', ')
+    : 'No contiguous free windows remain this week.';
+
+  const bg = document.createElement('div');
+  bg.id = 'tt-drag-conflict-modal';
+  bg.className = 'modal-bg tt-wm-modal open';
+  bg.innerHTML = `
+    <div class="modal mod" style="max-width:480px;">
+      <div class="mh">
+        <div class="mh-ico warn" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 4L3 20h18z"></path><path d="M12 10v4M12 17h.01"></path></svg>
+        </div>
+        <div style="flex:1;min-width:0;">
+          <h2 class="modal-title">Can't place it here</h2>
+          <p>${esc(formatSubjectDisplay(conflictInfo.subject))} on ${esc(conflictInfo.day)}, ${esc(periodRange)}</p>
+        </div>
+        <button type="button" class="modal-close ib" id="tt-dcm-close" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"></path></svg></button>
+      </div>
+      <div class="mb">
+        <div style="font-size:13.5px;line-height:1.55;color:var(--ink);">
+          <b>${esc(conflictInfo.teacher)}</b> teaches <b>${esc(conflictInfo.conflictingClass)}</b> on ${esc(conflictInfo.day)} ${esc(conflictInfo.conflictingPeriod)} in ${esc(conflictInfo.envLabel || 'Production')}, so they are busy from ${esc(conflictInfo.startTime || '')}.
+        </div>
+        <div class="nt warn">
+          <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L3 20h18z"></path><path d="M12 10v4M12 17h.01"></path></svg>
+          <span>${isLab ? "A lab can't be split around the clash." : 'This period overlaps an existing class assignment.'}</span>
+        </div>
+        <div style="font-size:12.5px;line-height:1.5;color:var(--mut);">
+          Free windows for this ${isLab ? 'lab' : 'slot'}: <b style="color:var(--ink);">${esc(freeText)}</b>
+        </div>
+      </div>
+      <div class="mf">
+        <button type="button" class="btn lt" id="tt-dcm-putback">Put it back</button>
+        <button type="button" class="btn pri" id="tt-dcm-showfree">Show free windows</button>
+      </div>
+    </div>`;
+  document.body.appendChild(bg);
+
+  const closeDcm = () => {
+    bg.classList.remove('open');
+    setTimeout(() => bg.remove(), 150);
+  };
+  bg.querySelector('#tt-dcm-close')?.addEventListener('click', closeDcm);
+  bg.querySelector('#tt-dcm-putback')?.addEventListener('click', closeDcm);
+  bg.addEventListener('click', e => { if (e.target === bg) closeDcm(); });
+  bg.querySelector('#tt-dcm-showfree')?.addEventListener('click', () => {
+    closeDcm();
+    document.querySelectorAll('.tt-wm-grid .pe.al').forEach(el => el.classList.remove('al'));
+    freeWindows.forEach(w => {
+      const startN = parseInt(String(w.startPeriod).replace(/\D/g, ''), 10) || 1;
+      for (let k = 0; k < span; k++) {
+        const cell = document.querySelector(`.tt-wm-grid .pe[data-day="${w.day}"][data-period="P${startN + k}"]`);
+        if (cell) cell.classList.add('al');
+      }
+    });
+    if (typeof onHighlightFreeWindows === 'function') onHighlightFreeWindows(freeWindows);
+    if (!freeWindows.length) {
+      notify('No contiguous free windows found for this teacher and span.', 'warn');
+    } else {
+      setTimeout(() => {
+        document.querySelectorAll('.tt-wm-grid .pe.al').forEach(el => el.classList.remove('al'));
+      }, 6000);
+    }
+  });
+}
+
 function bindDragDrop() {
+  let activeDragSpan = 1;
+  let activeDragSubject = '';
+  let activeDragTeacher = '';
+  let activeDragRoom = '';
+  let activeDragPal = TT_WM_PALETTE[0];
+  let activeDragPayload = null;
+
+  const clearDragHighlights = () => {
+    activeDragPayload = null;
+    document.querySelectorAll('.drop-target').forEach(c => c.classList.remove('drop-target'));
+    document.querySelectorAll('.tt-wm-grid .pe.al, .tt-wm-grid .pe.dm, .tt-wm-grid .pc.dm').forEach(c => c.classList.remove('al', 'dm'));
+    document.querySelectorAll('.tt-wm-drag-preview').forEach(el => el.remove());
+    document.querySelectorAll('.tcp.is-dragging').forEach(el => el.classList.remove('is-dragging'));
+  };
+
+  const highlightEligibleTargets = (span, excludeEntryId = null) => {
+    const gridEl = document.querySelector('.tt-wm-grid');
+    if (!gridEl) return;
+    const teachingPeriods = PERIODS.filter(p => !BREAK_PERIODS.has(p[0]));
+    const emptyCells = Array.from(gridEl.querySelectorAll('.pe.slot-add'));
+    const filledCells = Array.from(gridEl.querySelectorAll('.pc[data-entry-id]'));
+    filledCells.forEach(c => {
+      if (!excludeEntryId || String(c.dataset.entryId) !== String(excludeEntryId)) {
+        c.classList.add('dm');
+      }
+    });
+    emptyCells.forEach(cell => {
+      const d = cell.dataset.day;
+      const pCode = cell.dataset.period;
+      const idx = teachingPeriods.findIndex(p => p[0] === pCode);
+      let fits = idx >= 0 && (idx + span <= teachingPeriods.length);
+      if (fits) {
+        for (let k = 0; k < span; k++) {
+          const checkP = teachingPeriods[idx + k][0];
+          const targetCell = gridEl.querySelector(`.pe.slot-add[data-day="${d}"][data-period="${checkP}"]`);
+          if (!targetCell) {
+            fits = false;
+            break;
+          }
+        }
+      }
+      if (fits) cell.classList.add('al');
+      else cell.classList.add('dm');
+    });
+  };
+
+  const showHoverPreview = (day, periodCode) => {
+    document.querySelectorAll('.tt-wm-drag-preview').forEach(el => el.remove());
+    const gridEl = document.querySelector('.tt-wm-grid');
+    if (!gridEl || !activeDragSubject) return;
+    const cell = gridEl.querySelector(`.pe.slot-add[data-day="${day}"][data-period="${periodCode}"]`);
+    if (!cell) return;
+    const col = parseInt(cell.dataset.col || '0', 10);
+    const row = parseInt(cell.dataset.row || '0', 10);
+    const teachingPeriods = PERIODS.filter(p => !BREAK_PERIODS.has(p[0]));
+    const idx = teachingPeriods.findIndex(p => p[0] === periodCode);
+    if (!col || !row || idx < 0 || idx + activeDragSpan > teachingPeriods.length) return;
+    for (let k = 0; k < activeDragSpan; k++) {
+      if (!gridEl.querySelector(`.pe.slot-add[data-day="${day}"][data-period="${teachingPeriods[idx + k][0]}"]`)) return;
+    }
+    const preview = document.createElement('div');
+    preview.className = 'tt-wm-drag-preview';
+    preview.style.cssText = `grid-column:${col}/${col + activeDragSpan};grid-row:${row};--t:${activeDragPal.t};--b:${activeDragPal.b};`;
+    preview.innerHTML = `
+      <div class="cd" style="font-size:12.5px;font-weight:700;">${esc(formatSubjectDisplay(activeDragSubject))}</div>
+      <div style="font-size:12.5px;color:#2b2950;">${esc(activeDragTeacher || 'Assign faculty')}</div>
+      <div style="margin-top:auto;display:flex;gap:8px;align-items:center;font-size:11.5px;font-weight:700;color:#1d1b3a;">
+        <span class="tt-wm-fits"><svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg> Fits here</span>
+        ${activeDragRoom ? `<span style="font-size:11px;color:#5c5a80;font-weight:600;letter-spacing:.05em;">${esc(activeDragRoom)}</span>` : ''}
+      </div>`;
+    gridEl.appendChild(preview);
+  };
+
   document.querySelectorAll('.slot[data-entry-id]').forEach(node => {
     node.addEventListener('dragstart', event => {
       if (isReadOnlyMode()) {
@@ -18080,7 +20400,6 @@ function bindDragDrop() {
       const period = node.dataset.period;
       const entry = resolveSlotEntry(entryId, day, period);
 
-      // Rule PER-12: Pinned slots are locked against dragging
       if (entry && entry.pinned) {
         event.preventDefault();
         if (typeof showToast === 'function') showToast('Pinned slot is locked and cannot be moved (Rule PER-12).', 'warn');
@@ -18088,27 +20407,36 @@ function bindDragDrop() {
         return;
       }
 
+      activeDragSpan = Number(entry?.duration || entry?.span || node.dataset.span || 1);
+      activeDragSubject = entry?.subject || '';
+      activeDragTeacher = entry?.teacher || '';
+      activeDragRoom = entry?.room || '';
+      activeDragPal = ttWmSubjectStyle(entry || activeDragSubject, Boolean(entry?.isLab || entry?.type === 'Lab'), ttWmGetColorMap(activeEntries(), ttWmGetSectionCurriculumNames()));
+
+      const slotPayload = entry ? {
+        type: 'tt-slot',
+        entryId: entryId,
+        day: day,
+        period: period,
+        section: state.filterSection || entry.section,
+        slot: entry
+      } : null;
+      activeDragPayload = slotPayload;
+
       event.dataTransfer.effectAllowed = 'copyMove';
       event.dataTransfer.setData('text/plain', entryId);
-      if (entry) {
+      if (slotPayload) {
         try {
-          const payload = JSON.stringify({
-            type: 'tt-slot',
-            entryId: entryId,
-            day: day,
-            period: period,
-            section: state.filterSection || entry.section,
-            slot: entry
-          });
-          event.dataTransfer.setData('application/json', payload);
+          event.dataTransfer.setData('application/json', JSON.stringify(slotPayload));
         } catch (_) {}
       }
       node.classList.add('dragging');
+      setTimeout(() => highlightEligibleTargets(activeDragSpan, entryId), 0);
     });
 
     node.addEventListener('dragend', () => {
       node.classList.remove('dragging');
-      document.querySelectorAll('.drop-target').forEach(c => c.classList.remove('drop-target'));
+      clearDragHighlights();
     });
   });
 
@@ -18134,25 +20462,34 @@ function bindDragDrop() {
         duration: span,
         span
       };
+      activeDragSpan = span;
+      activeDragSubject = payload.subject;
+      activeDragTeacher = payload.teacher;
+      activeDragRoom = payload.room;
+      activeDragPal = ttWmSubjectStyle(payload.subject, kind === 'lab', ttWmGetColorMap(activeEntries(), [...ttWmGetSectionCurriculumNames(), payload.subject]));
+      activeDragPayload = payload;
+
       event.dataTransfer.effectAllowed = 'copy';
       event.dataTransfer.setData('text/plain', `tray:${payload.subject}`);
       try { event.dataTransfer.setData('application/json', JSON.stringify(payload)); } catch (_) {}
+      if (trayEl.classList.contains('tcp')) trayEl.classList.add('is-dragging');
+      setTimeout(() => highlightEligibleTargets(span, null), 0);
     });
 
     trayEl.addEventListener('dragend', () => {
-      document.querySelectorAll('.drop-target').forEach(c => c.classList.remove('drop-target'));
+      clearDragHighlights();
     });
   });
 
   document.querySelectorAll('.slot-add, .slot[data-entry-id]').forEach(node => {
     node.addEventListener('dragover', event => {
-      // Cross-Pane Domain Validation
       const targetPane = node.closest('.tt-tab-pane');
       const targetTabId = targetPane?.dataset?.tabId;
       const targetTab = window.workspace?.getTab(targetTabId);
 
-      // Block drops onto analytical projections or read-only views
-      if (targetTab && (targetTab.viewType !== 'section' || (state.env || targetTab.mode) !== 'development')) {
+      const targetTabEnv = state.env || targetTab?.mode;
+      const isDevMode = targetTabEnv === 'development' || targetTabEnv === 'dev';
+      if (targetTab && (targetTab.viewType !== 'section' || !isDevMode)) {
         event.dataTransfer.dropEffect = 'none';
         return;
       }
@@ -18160,13 +20497,19 @@ function bindDragDrop() {
       if (!isReadOnlyMode()) {
         event.preventDefault();
         node.classList.add('drop-target');
+        if (node.classList.contains('slot-add')) {
+          showHoverPreview(node.dataset.day, node.dataset.period);
+        }
         event.dataTransfer.dropEffect = event.ctrlKey || event.metaKey ? 'copy' : 'move';
       }
     });
-    node.addEventListener('dragleave', () => node.classList.remove('drop-target'));
+    node.addEventListener('dragleave', () => {
+      node.classList.remove('drop-target');
+    });
     node.addEventListener('drop', event => {
       event.preventDefault();
-      node.classList.remove('drop-target');
+      const fallbackPayload = activeDragPayload;
+      clearDragHighlights();
       if (isReadOnlyMode()) {
         return;
       }
@@ -18174,7 +20517,7 @@ function bindDragDrop() {
       let rawJson = null;
       try { rawJson = event.dataTransfer.getData('application/json'); } catch (_) {}
       const rawData = rawJson || rawText;
-      if (rawData) {
+      if (rawData || fallbackPayload) {
         let scratchpadSlot = null;
         let traySubject = null;
         let slotDragId = null;
@@ -18190,6 +20533,10 @@ function bindDragDrop() {
             }
           }
         } catch (e) {}
+        if (!scratchpadSlot && !traySubject && !slotDragId && fallbackPayload) {
+          if (fallbackPayload.type === 'tt-tray-subject') traySubject = fallbackPayload;
+          else if (fallbackPayload.type === 'tt-slot' && fallbackPayload.entryId) slotDragId = fallbackPayload.entryId;
+        }
 
         if (scratchpadSlot && window.TimetableScratchpad) {
           window.TimetableScratchpad.executeCellPaste(scratchpadSlot, node.dataset.day, node.dataset.period, state.filterSection);
@@ -18228,6 +20575,10 @@ function bindDragDrop() {
             combinedWith: [],
             status: 'draft'
           };
+          const conflict = findPlacementConflict(cand);
+          if (conflict) {
+            return openDragConflictModal(conflict);
+          }
           if (!cand.teacher || !cand.room) {
             return openEntryModal(null, { day, period, ...cand });
           }
@@ -18236,7 +20587,20 @@ function bindDragDrop() {
           markCurrentTabDirty();
           render();
           persistState();
+          promptMergeAdjacentDoubleIfApplicable(cand);
           return;
+        }
+        const moveCandidate = resolveSlotEntry(slotDragId || rawText || rawData);
+        if (moveCandidate) {
+          const moveConflict = findPlacementConflict({
+            ...moveCandidate,
+            day: node.dataset.day,
+            period: node.dataset.period,
+            section: state.filterSection || moveCandidate.section
+          }, moveCandidate.id || moveCandidate._id);
+          if (moveConflict) {
+            return openDragConflictModal(moveConflict);
+          }
         }
         moveEntryTo(slotDragId || rawText || rawData, node.dataset.day, node.dataset.period, event.ctrlKey || event.metaKey);
       }
@@ -18268,19 +20632,28 @@ async function onSectionChange(newSection) {
     }
     if (state.view === 'exports') {
       state.filterSection = newSection;
-  applyTimingSet(TIMING_SETS, newSection);
+      applyTimingSet(TIMING_SETS, newSection);
       render();
       const classId = getSelectedClassId();
       if (classId) {
-        apiCall('GET', '/timetable/section/' + classId).then(sec => {
-          state.entries = flattenSlots(sec.slots || {});
+        const currentEnv = state.env || 'development';
+        const envSuffix = currentEnv === 'development' ? '?env=development' : '';
+        apiCall('GET', `/timetable/section/${classId}${envSuffix}`).then(sec => {
+          const flat = flattenSlots((sec && sec.slots) || {}).map(e => ({ ...e, section: newSection }));
+          if (currentEnv === 'production') {
+            state.production = flat;
+            state.prodTrackId = (sec && (sec.prodTrackId || sec.headTrackId)) || state.prodTrackId;
+          } else {
+            state.entries = flat;
+            state.devDraftTrackId = (sec && sec.draftTrackId) || state.devDraftTrackId;
+          }
         }).catch(() => {
           if (typeof dbToast === 'function') dbToast('Unable to load the timetable right now. Check your connection and try again.', 'error');
         });
       }
       return;
     }
-    if (state.view === 'overview' || state.view === 'workload' || state.view === 'rooms') {
+    if (state.view === 'workload' || state.view === 'rooms') {
       state.filterSection = newSection;
   applyTimingSet(TIMING_SETS, newSection);
       render();
@@ -18557,10 +20930,133 @@ function bindView() {
     }
     return;
   }
+  if (state.view === 'mxm') {
+    if (window.TTMxm && typeof window.TTMxm.mount === 'function') {
+      const fp = document.getElementById('tt-full-page-container');
+      const initialRoute = state._initialMxmRoute
+        || (window.MusterRoute ? window.MusterRoute.parse(window.location.pathname, window.location.search) : null);
+      state._initialMxmRoute = null;
+      window.TTMxm.mount(fp, {
+        env: state.env || 'development',
+        initialRoute: (initialRoute && initialRoute.tab === 'manage-matrix') ? initialRoute : null,
+        onEnvSync: (nextEnv) => {
+          if (nextEnv && nextEnv !== state.env && typeof updateWorkspaceMode === 'function') {
+            updateWorkspaceMode(nextEnv);
+          }
+        }
+      });
+    }
+    return;
+  }
+  if (state.view === 'rulebook') {
+    if (window.TTRulebookView && typeof window.TTRulebookView.mount === 'function') {
+      const fp = document.getElementById('tt-full-page-container');
+      window.TTRulebookView.mount(fp, buildRulebookViewCtx());
+    }
+    return;
+  }
+  if (state.view === 'exports' && typeof window.SearchableDropdown !== 'undefined') {
+    [
+      { id: 'tt-export-class-select', kind: 'class', search: true, placeholder: 'Select Class / Section', searchPlaceholder: 'Search class or section…' },
+      { id: 'tt-export-faculty-select', kind: 'teacher', search: true, placeholder: 'Select Faculty', searchPlaceholder: 'Search faculty name…' },
+      { id: 'tt-export-room-block-select', kind: 'room', search: true, placeholder: 'Select Block / Room Mode', searchPlaceholder: 'Search block or room option…' },
+      { id: 'tt-export-batch-select', kind: 'batch', search: true, placeholder: 'Select Batch', searchPlaceholder: 'Search batch…' },
+      { id: 'tt-export-dept-select', kind: 'dept', search: true, placeholder: 'Select Department', searchPlaceholder: 'Search department…' },
+    ].forEach((cfg) => {
+      const el = document.getElementById(cfg.id);
+      if (!el) return;
+      if (window.SearchableDropdown.get(el)) window.SearchableDropdown.sync(el);
+      else window.SearchableDropdown.attach(el, cfg);
+    });
+  }
 
   if (isMatrixView) {
     bindDragDrop();
   }
+
+  // Draft dropdown menu & Subject tray controls
+  const draftMenuBtn = $('#tt-draft-menu-btn');
+  const draftMenu = $('#tt-draft-menu');
+  if (draftMenuBtn && draftMenu) {
+    draftMenuBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isOpen = draftMenu.classList.toggle('open');
+      draftMenuBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    });
+    if (!window._ttDraftMenuDocBound) {
+      window._ttDraftMenuDocBound = true;
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.tt-wm-draft-wrap')) {
+          document.querySelectorAll('.tt-wm-draft-menu.open').forEach(m => m.classList.remove('open'));
+          document.querySelectorAll('#tt-draft-menu-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+        }
+      });
+    }
+  }
+  document.querySelectorAll('.tt-wm-tray-toggle-btn[data-tray-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const nextExpanded = btn.dataset.trayMode === 'full';
+      if (Boolean(state.trayExpanded) !== nextExpanded) {
+        state.trayExpanded = nextExpanded;
+        render();
+      }
+    });
+  });
+  const applySubjectTrayHighlight = (target) => {
+    const baseKey = target?.baseKey || '';
+    const subjId = target?.subjectId || '';
+    const hasTarget = Boolean(baseKey || subjId);
+    document.querySelectorAll('.tt-wm-grid .slot.pc').forEach(slotEl => {
+      if (!hasTarget) {
+        slotEl.classList.remove('tt-wm-slot-highlight', 'tt-wm-slot-dim');
+        return;
+      }
+      const match = (baseKey && slotEl.dataset.subjectBase === baseKey) || (subjId && slotEl.dataset.subjectId === subjId);
+      slotEl.classList.toggle('tt-wm-slot-highlight', Boolean(match));
+      slotEl.classList.toggle('tt-wm-slot-dim', !match);
+    });
+    const sel = state.highlightedSubject;
+    document.querySelectorAll('.tt-full-tray-row, .tcp.tt-tray-subj-row').forEach(el => {
+      const isSel = Boolean(sel && (
+        (sel.baseKey && el.dataset.subjectBase === sel.baseKey) ||
+        (sel.subjectId && el.dataset.subjectId === sel.subjectId)
+      ));
+      el.classList.toggle('is-selected-highlight', isSel);
+    });
+  };
+
+  document.querySelectorAll('.tt-full-tray-row, .tcp.tt-tray-subj-row').forEach(rowEl => {
+    rowEl.addEventListener('mouseenter', () => {
+      applySubjectTrayHighlight({
+        baseKey: rowEl.dataset.subjectBase || '',
+        subjectId: rowEl.dataset.subjectId || ''
+      });
+    });
+    rowEl.addEventListener('mouseleave', () => {
+      applySubjectTrayHighlight(state.highlightedSubject || null);
+    });
+    rowEl.addEventListener('click', (e) => {
+      if (e.target.closest('button, a, input') || rowEl.classList.contains('is-dragging')) return;
+      const baseKey = rowEl.dataset.subjectBase || '';
+      const subjectId = rowEl.dataset.subjectId || '';
+      if (!baseKey && !subjectId) return;
+      const cur = state.highlightedSubject;
+      const isSame = Boolean(cur && (
+        (baseKey && cur.baseKey === baseKey) ||
+        (subjectId && cur.subjectId === subjectId)
+      ));
+      state.highlightedSubject = isSame ? null : { baseKey, subjectId };
+      applySubjectTrayHighlight(state.highlightedSubject);
+    });
+  });
+
+  if (state.highlightedSubject) {
+    applySubjectTrayHighlight(state.highlightedSubject);
+  }
+  $('#tt-toggle-tray-collapse-btn')?.addEventListener('click', () => {
+    state.trayCollapsed = !Boolean(state.trayCollapsed);
+    render();
+  });
 
   // Context menu on slots is handled globally via delegated document listener in bindGlobal()
 
@@ -18608,60 +21104,35 @@ function bindView() {
     });
   });
 
-  // Action buttons
-  $('#add-entry-btn')?.addEventListener('click', () => {
-    if (!isReadOnlyMode()) {
-      if (!state.entries.length) {
-        state.showEmptyGrid = true;
-        if (!state.showEmptyGridSections) state.showEmptyGridSections = new Set();
-        if (state.filterSection) state.showEmptyGridSections.add(state.filterSection);
-        const activeTab = window.workspace?.getActiveTab();
-        if (activeTab && state.tabData && state.tabData[activeTab.id]) {
-          state.tabData[activeTab.id].showEmptyGrid = true;
-        }
-        render();
+  // Action buttons (#add-entry-btn, #empty-add, #export-btn, #view-compare-btn, #compare-draft,
+  // and #export-workload*/#export-subjects*/#export-rooms* are handled via delegated listeners in bindGlobal)
+  const shareWsBtn = $('#share-ws-btn');
+  if (shareWsBtn && shareWsBtn.dataset.bound !== '1') {
+    shareWsBtn.dataset.bound = '1';
+    shareWsBtn.addEventListener('click', () => {
+      if (window.TimetableShare && state.devWorkspaceId) {
+        window.TimetableShare.openShareModal({
+          workspaceId: state.devWorkspaceId,
+          workspaceName: state.devWorkspaceName || 'Timetable Workspace'
+        });
       }
-      openEntryModal();
-    } else {
-      notify(state.draftTemplateStatus === 'pending_approval' ? 'This draft is locked for HoD verification.' : 'Production is view-only. Switch to Development to edit drafts.', 'warn');
-    }
-  });
-  $('#empty-add')?.addEventListener('click', (e) => {
-    e.preventDefault();
-    if (!isReadOnlyMode()) {
-      openBlankMatrix();
-    } else {
-      notify(state.draftTemplateStatus === 'pending_approval' ? 'This draft is locked for HoD verification.' : 'Production is view-only. Switch to Development to edit drafts.', 'warn');
-    }
-  });
-  $('#export-btn')?.addEventListener('click', exportCurrent);
-  $('#view-compare-btn')?.addEventListener('click', () => {
-    if (window.TimetableCompare) {
-      window.TimetableCompare.showModal({
-        workspaceId: state.devWorkspaceId || state.workspaceId || state.activeWorkspaceId,
-        classId: getSelectedClassId()
-      });
-    }
-  });
-  $('#share-ws-btn')?.addEventListener('click', () => {
-    if (window.TimetableShare && state.devWorkspaceId) {
-      window.TimetableShare.openShareModal({
-        workspaceId: state.devWorkspaceId,
-        workspaceName: state.devWorkspaceName || 'Timetable Workspace'
-      });
-    }
-  });
-  $('#comments-ws-btn')?.addEventListener('click', () => {
-    if (window.TimetableShare && state.devWorkspaceId) {
-      window.TimetableShare.openComments({
-        workspaceId: state.devWorkspaceId,
-        draftId: state.devWorkspaceId,
-        classId: getSelectedClassId() || '',
-        className: state.filterSection || '',
-        canComment: canUserComment()
-      });
-    }
-  });
+    });
+  }
+  const commentsWsBtn = $('#comments-ws-btn');
+  if (commentsWsBtn && commentsWsBtn.dataset.bound !== '1') {
+    commentsWsBtn.dataset.bound = '1';
+    commentsWsBtn.addEventListener('click', () => {
+      if (window.TimetableShare && state.devWorkspaceId) {
+        window.TimetableShare.openComments({
+          workspaceId: state.devWorkspaceId,
+          draftId: state.devWorkspaceId,
+          classId: getSelectedClassId() || '',
+          className: state.filterSection || '',
+          canComment: canUserComment()
+        });
+      }
+    });
+  }
   if (!window._ttCollabEventsBound) {
     window._ttCollabEventsBound = true;
     window.addEventListener('timetable:peer-op', async (ev) => {
@@ -18684,11 +21155,14 @@ function bindView() {
         loadState().then(() => render()).catch(() => {});
       }
     });
+    window.addEventListener('timetable:comment-event', async (ev) => {
+      const detail = ev.detail || {};
+      if (state.devWorkspaceId && String(detail.workspaceId || detail.draftId || '') === String(state.devWorkspaceId)) {
+        await refreshWorkspaceCommentCounts(state.devWorkspaceId);
+        render();
+      }
+    });
   }
-  $('#compare-draft')?.addEventListener('click', () => {
-    switchEnv('development');
-  });
-
   // Workload sub-tabs
   $('#tab-workload-fac')?.addEventListener('click', () => {
     state.workloadTab = 'faculty';
@@ -18705,14 +21179,6 @@ function bindView() {
   if (window.TTWorkloadView && typeof window.TTWorkloadView.bind === 'function') {
     window.TTWorkloadView.bind();
   }
-
-  // Report & analytics exports
-  $('#export-workload-btn')?.addEventListener('click', exportWorkloadCSV);
-  $('#export-workload-csv-btn')?.addEventListener('click', exportWorkloadCSV);
-  $('#export-subjects-btn')?.addEventListener('click', exportSubjectDistributionCSV);
-  $('#export-subjects-csv-btn')?.addEventListener('click', exportSubjectDistributionCSV);
-  $('#export-rooms-btn')?.addEventListener('click', exportRoomUtilizationCSV);
-  $('#export-rooms-csv-btn')?.addEventListener('click', exportRoomUtilizationCSV);
 
   // Version history buttons
 
@@ -18743,6 +21209,12 @@ function bindView() {
     btn.addEventListener('click', () => {
       const vid = btn.dataset.versionId;
       if (vid) inspectVersion(vid);
+    });
+  });
+  document.querySelectorAll('.inspect-dev-version-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const vid = btn.dataset.versionId;
+      if (vid) inspectDevVersionActions(vid);
     });
   });
   // Compare two Development versions: tick two rows, then the button
@@ -18819,22 +21291,92 @@ function bindView() {
     });
   });
 
-  // Commit Approvals Tracker (Phase 9.2: FEAT-9, PUB-4, PUB-5, PUB-11..14)
-  const commitMount = document.getElementById('tt-commit-approvals-mount');
-  if (commitMount && window.TimetableApprovals && typeof window.TimetableApprovals.renderCommitTracker === 'function') {
-    window.TimetableApprovals.renderCommitTracker(commitMount, state.commitApprovals || [], {
+  // Room Allocations View Mode Toggle Binding
+  document.querySelectorAll('[data-rooms-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.roomsViewMode = btn.dataset.roomsMode === 'matrix' ? 'matrix' : 'utilization';
+      render();
+    });
+  });
+
+  // Room Matrix Chip Highlight Binding (click + hover)
+  const roomStack = document.querySelector('#tt-full-page-container .wl-sched-stack');
+  if (roomStack && !roomStack.dataset.hlBound) {
+    roomStack.dataset.hlBound = '1';
+    const applyRoomChipHl = (item, chip) => {
+      if (!chip) {
+        item.classList.remove('wl-has-hover');
+        item.querySelectorAll('.ttx-card-wrap.wl-slot-hl').forEach(c => c.classList.remove('wl-slot-hl'));
+        return;
+      }
+      const kind = chip.dataset.wlHlKind;
+      const val = String(chip.dataset.wlHlVal || '').trim().toLowerCase();
+      if (!val) return;
+      item.classList.add('wl-has-hover');
+      item.querySelectorAll('.ttx-card-wrap').forEach(card => {
+        let raw = '';
+        if (kind === 'subject') raw = card.dataset.ttxSubject || '';
+        else if (kind === 'section') raw = card.dataset.ttxSection || '';
+        else if (kind === 'teacher') raw = card.dataset.ttxTeacher || '';
+        const norm = raw.trim().toLowerCase();
+        const isMatch = kind === 'section'
+          ? norm.split(/[,/]+/).map(s => s.trim()).includes(val) || norm === val
+          : norm === val;
+        card.classList.toggle('wl-slot-hl', isMatch);
+      });
+    };
+    roomStack.addEventListener('click', e => {
+      const chip = e.target.closest('[data-wl-hl-kind]');
+      if (!chip) return;
+      const item = chip.closest('.wl-sched-item');
+      if (!item) return;
+      const wasActive = chip.classList.contains('is-active');
+      item.querySelectorAll('[data-wl-hl-kind].is-active').forEach(c => c.classList.remove('is-active'));
+      if (wasActive) { applyRoomChipHl(item, null); return; }
+      chip.classList.add('is-active');
+      applyRoomChipHl(item, chip);
+    });
+    roomStack.addEventListener('mouseover', e => {
+      const chip = e.target.closest('[data-wl-hl-kind]');
+      if (!chip) return;
+      const item = chip.closest('.wl-sched-item');
+      if (item) applyRoomChipHl(item, chip);
+    });
+    roomStack.addEventListener('mouseout', e => {
+      const chip = e.target.closest('[data-wl-hl-kind]');
+      if (!chip) return;
+      const rel = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('[data-wl-hl-kind]') : null;
+      if (rel === chip) return;
+      const item = chip.closest('.wl-sched-item');
+      if (item) applyRoomChipHl(item, item.querySelector('[data-wl-hl-kind].is-active'));
+    });
+  }
+
+  // Conflict & Verification Center (CVC)
+  const cvcMount = document.getElementById('tt-cvc-mount');
+  if (cvcMount && window.TimetableConflictCenter && typeof window.TimetableConflictCenter.render === 'function') {
+    window.TimetableConflictCenter.render(cvcMount, {
+      restricted: !canAccessApprovals(),
+      commits: state.commitApprovals || [],
+      clashes: state.cvcClashes || [],
+      loading: Boolean(state.loadingCommitApprovals),
+      onBackToWorkspace: () => switchTab('grid'),
       onRefresh: async () => {
         await Promise.all([loadCommitApprovals(), loadState().catch(() => {})]);
         render();
+      },
+      mountHistory: (histEl) => {
+        if (histEl && window.TimetableHistoryView) {
+          const ahv = new window.TimetableHistoryView(histEl);
+          ahv.load({
+            lens: 'production',
+            deptId: state.deptId,
+            embedded: false
+          });
+        }
       }
     });
   }
-  $('#refresh-commit-approvals-btn')?.addEventListener('click', async () => {
-    notify('Refreshing push approvals…', 'saving');
-    await loadCommitApprovals();
-    render();
-    notify('Push approvals updated.', 'success');
-  });
 
   $('#add-preset-btn')?.addEventListener('click', () => openPresetModal(null));
   document.querySelectorAll('.edit-preset-btn').forEach(btn => {
@@ -18853,6 +21395,8 @@ function bindView() {
 
   // Duplicate Day Schedule buttons (Item 10)
   document.querySelectorAll('.duplicate-day-btn').forEach(btn => {
+    if (btn.dataset.dupBound === '1') return;
+    btn.dataset.dupBound = '1';
     btn.addEventListener('click', e => {
       e.stopPropagation();
       const day = btn.dataset.day;
@@ -18929,7 +21473,8 @@ function bindGlobal() {
   // Hide context menu and deselect slot on outer click
   document.addEventListener('click', event => {
     if (!event.target.closest('#tt-context-menu')) hideContextMenu();
-    if (!event.target.closest('.slot, .modal, .modal-bg, .tt-scratchpad-drawer, .tt-scratchpad-fab, #tt-context-menu, .tt-custom-dropdown, .tt-cascade-dropdown, button, input, select, textarea, [contenteditable="true"]')) {
+    if (!event.target.closest('#tt-version-context-menu')) hideVersionContextMenu();
+    if (!event.target.closest('.slot, .modal, .modal-bg, .tt-scratchpad-drawer, .tt-scratchpad-fab, #tt-context-menu, #tt-version-context-menu, .tt-custom-dropdown, .tt-cascade-dropdown, button, input, select, textarea, [contenteditable="true"]')) {
       if (state.selectedId) {
         state.selectedId = null;
         document.querySelectorAll('.slot.selected').forEach(el => el.classList.remove('selected'));
@@ -19310,24 +21855,69 @@ function bindGlobal() {
       return;
     }
 
-    // Export current Excel button
-    const expXlsBtn = e.target.closest('#export-excel-btn');
-    if (expXlsBtn) {
+    // Open Sharable/Executive Excel/PDF modal buttons
+    const openClassExpBtn = e.target.closest('#open-tt-export-modal-btn');
+    if (openClassExpBtn) {
       e.preventDefault();
-      exportCurrentExcel();
+      openTimetableExportModal({ kind: 'class', target: state.filterSection });
+      return;
+    }
+    const openFacExpBtn = e.target.closest('#open-faculty-export-modal-btn');
+    if (openFacExpBtn) {
+      e.preventDefault();
+      openTimetableExportModal({
+        kind: 'faculty',
+        target: state.selectedFaculty && state.selectedFaculty !== 'all' ? state.selectedFaculty : '',
+      });
+      return;
+    }
+    const openRmExpBtn = e.target.closest('#open-room-export-modal-btn');
+    if (openRmExpBtn) {
+      e.preventDefault();
+      openTimetableExportModal({
+        kind: 'room',
+        target: state.selectedRoom && state.selectedRoom !== '__all__' ? state.selectedRoom : '',
+      });
       return;
     }
 
-    // Export All Sections CSV button
-    const expAllBtn = e.target.closest('#export-all-sections-btn');
-    if (expAllBtn) {
+    // Bulk downloaders (XLSX + PDF): Room Utilization (by block/single tab), Batch (1 tab/class), Department Matrix
+    const bulkExpBtn = e.target.closest('[data-tt-bulk-export]');
+    if (bulkExpBtn) {
       e.preventDefault();
-      exportAllSectionsCSV();
+      const bulkType = bulkExpBtn.dataset.ttBulkExport || 'batch';
+      const expCopy = bulkExpBtn.dataset.ttExportCopy || 'sharable';
+      const expFmt = bulkExpBtn.dataset.ttExportFormat || 'xlsx';
+      runMusterBulkTimetableExport({ bulkType, copy: expCopy, format: expFmt });
+      return;
+    }
+
+    // Direct Shareable / Executive Excel / PDF buttons in Export Center cards (Class & Faculty)
+    const directExpBtn = e.target.closest('[data-tt-export-copy][data-tt-export-format]');
+    if (directExpBtn) {
+      e.preventDefault();
+      const expKind = directExpBtn.dataset.ttExportKind || 'class';
+      const expCopy = directExpBtn.dataset.ttExportCopy || 'sharable';
+      const expFmt = directExpBtn.dataset.ttExportFormat || 'xlsx';
+      let expTarget = document.getElementById('tt-export-class-select')?.value || state.filterSection;
+      if (expKind === 'faculty') {
+        expTarget = document.getElementById('tt-export-faculty-select')?.value || '';
+      } else if (expKind === 'room') {
+        expTarget = document.getElementById('tt-export-room-select')?.value || '';
+      }
+      runMusterTimetableExport({ kind: expKind, target: expTarget, copy: expCopy, format: expFmt });
+      return;
+    }
+
+    // Refresh Export History
+    if (e.target.closest('#tt-export-history-refresh')) {
+      e.preventDefault();
+      loadTimetableExportHistory(true);
       return;
     }
 
     // Export Workload CSV button
-    const expWkBtn = e.target.closest('#export-workload-btn, #export-workload-csv-btn');
+    const expWkBtn = e.target.closest('#export-workload-btn');
     if (expWkBtn) {
       e.preventDefault();
       exportWorkloadCSV();
@@ -19335,18 +21925,10 @@ function bindGlobal() {
     }
 
     // Export Room Matrix CSV button
-    const expRmBtn = e.target.closest('#export-rooms-btn, #export-rooms-csv-btn');
+    const expRmBtn = e.target.closest('#export-rooms-btn');
     if (expRmBtn) {
       e.preventDefault();
       exportRoomUtilizationCSV();
-      return;
-    }
-
-    // Export Subject Distribution CSV button
-    const expSubBtn = e.target.closest('#export-subjects-btn, #export-subjects-csv-btn');
-    if (expSubBtn) {
-      e.preventDefault();
-      exportSubjectDistributionCSV();
       return;
     }
 
@@ -19377,6 +21959,20 @@ function bindGlobal() {
     }
   });
 
+  // Export history filter listeners
+  document.addEventListener('change', (e) => {
+    if (e.target.id === 'tt-hist-kind-filter') {
+      _ttExportHistory.kind = e.target.value;
+      loadTimetableExportHistory(true);
+    } else if (e.target.id === 'tt-hist-copy-filter') {
+      _ttExportHistory.copy = e.target.value;
+      loadTimetableExportHistory(true);
+    } else if (e.target.id === 'tt-hist-format-filter') {
+      _ttExportHistory.format = e.target.value;
+      loadTimetableExportHistory(true);
+    }
+  });
+
   // Delegated slot double click -> Open details popup window
   document.addEventListener('dblclick', e => {
     const slotEl = e.target.closest('.slot[data-entry-id]');
@@ -19385,10 +21981,19 @@ function bindGlobal() {
     }
   });
 
-  // Delegated slot right-click -> Open context menu cleanly across tabs, re-renders & read-only modes
+  // Delegated slot & version-list right-click -> Open context menu cleanly
   document.addEventListener('contextmenu', e => {
-    if (e.target.closest('#tt-context-menu')) {
+    if (e.target.closest('#tt-context-menu') || e.target.closest('#tt-version-context-menu')) {
       e.preventDefault();
+      return;
+    }
+    const versionRow = e.target.closest('.tt-version-row[data-version-id]');
+    if (versionRow) {
+      e.preventDefault();
+      e.stopPropagation();
+      const vid = versionRow.dataset.versionId;
+      const ver = (state.versions || []).find(x => String(x._id) === String(vid));
+      if (ver) showVersionContextMenu(e, ver);
       return;
     }
     const directSlot = e.target.closest('.slot');
@@ -19417,17 +22022,8 @@ function bindGlobal() {
     switchTab(node.dataset.view);
   }));
 
-  // Mode toggle (Development vs Production with In-Tab State)
-  document.getElementById('envToggleWrapper')?.addEventListener('click', (e) => {
-    const wrapper = e.currentTarget;
-    if (wrapper && wrapper.classList.contains('disabled') && wrapper.title) {
-      notify(wrapper.title, 'info');
-    }
-  });
-  document.querySelectorAll('.mode-toggle .mode').forEach((node) => node.addEventListener('click', async () => {
-    const targetMode = node.dataset.mode || (node.classList.contains('mode-dev') ? 'development' : 'production');
-    await switchEnv(targetMode);
-  }));
+  // Mode toggle (Development vs Production) — spring pill slider, copied from the pill-slider design.
+  bindEnvPillToggle();
 
   // Modal actions (Slot modal)
   document.querySelectorAll('.close-modal').forEach(node => node.addEventListener('click', (e) => closeModal(e)));
@@ -19544,6 +22140,7 @@ function bindGlobal() {
 
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+      if (state.view === 'dashboard') return;
       const hubSearch = document.getElementById('tt-hub-search-input') || document.getElementById('tt-prod-search-input');
       if (hubSearch && state.view === 'grid' && (!window.workspace || window.workspace.activeTabId === 'main-matrix')) {
         e.preventDefault();
@@ -19757,6 +22354,18 @@ window.openWorkspaceDraft = async function openWorkspaceDraft({ workspaceId, wor
   openOrActivateClassTab(className, { workspaceId: String(workspaceId), workspaceName: workspaceName || '' });
 };
 
+/** Opens ALL classes of a workspace in Timetable Matrix, each in its own tab. */
+window.openAllWorkspaceClassesInMatrix = async function openAllWorkspaceClassesInMatrix({ workspaceId, workspaceName, classNames = [] }) {
+  if (state.dirty) await persistState().catch(() => {});
+  if (state.env !== 'development') await switchEnv('development');
+  switchTab('grid', { sync: true });
+  const list = Array.isArray(classNames) && classNames.length ? classNames : (SECTIONS || []);
+  for (const clsName of list) {
+    if (!clsName) continue;
+    await openOrActivateClassTab(clsName, { workspaceId: String(workspaceId), workspaceName: workspaceName || '' });
+  }
+};
+
 /** Opens a class's main Development draft as a matrix tab. */
 window.openMainDraft = async function openMainDraft(className) {
   if (state.dirty) await persistState().catch(() => {});
@@ -19858,3 +22467,125 @@ window.addEventListener('pagehide', () => {
     });
   } catch (_) {}
 });
+
+(function initRuleIdLinks() {
+  if (typeof document === 'undefined' || window._ttRuleLinksInit) return;
+  window._ttRuleLinksInit = true;
+
+  const RULE_RX = /\b([A-Z]{2,5}-\d{1,2})\b/g;
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'INPUT', 'TEXTAREA', 'SELECT', 'OPTION', 'A', 'SVG', 'NOSCRIPT']);
+  let ruleIdSet = null;
+  let rafScheduled = false;
+
+  function getRuleIdSet() {
+    if (ruleIdSet) return ruleIdSet;
+    const ids = window.MusterTimetableRulebook && Array.isArray(window.MusterTimetableRulebook.ALL_RULE_IDS)
+      ? window.MusterTimetableRulebook.ALL_RULE_IDS
+      : null;
+    if (ids && ids.length) {
+      ruleIdSet = new Set(ids.map(x => String(x).toUpperCase()));
+    }
+    return ruleIdSet;
+  }
+
+  function openRuleInRulebook(ruleId) {
+    if (!ruleId) return;
+    document.querySelectorAll('.modal-bg.act, .tt-modal-overlay.act').forEach(m => m.classList.remove('act'));
+    if (typeof switchTab === 'function') {
+      switchTab('rulebook');
+    }
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.set('rule', ruleId);
+      window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (_) {}
+    if (window.TTRulebookView && typeof window.TTRulebookView.focusRule === 'function') {
+      window.TTRulebookView.focusRule(ruleId);
+    }
+  }
+
+  function linkifyRoot(rootEl) {
+    const set = getRuleIdSet();
+    if (!rootEl || !set || !set.size) return;
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !/[A-Z]{2,5}-\d{1,2}/.test(node.nodeValue)) return NodeFilter.FILTER_REJECT;
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (SKIP_TAGS.has(p.tagName)) return NodeFilter.FILTER_REJECT;
+        if (p.closest('a, svg, [data-rb-rule-row], .rb-code-badge, .tt-rule-link')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    const targets = [];
+    let cur;
+    while ((cur = walker.nextNode())) targets.push(cur);
+
+    for (const txt of targets) {
+      const val = txt.nodeValue;
+      RULE_RX.lastIndex = 0;
+      let match;
+      let lastIdx = 0;
+      let frag = null;
+      while ((match = RULE_RX.exec(val)) !== null) {
+        const id = match[1];
+        if (!set.has(id)) continue;
+        if (!frag) frag = document.createDocumentFragment();
+        if (match.index > lastIdx) {
+          frag.appendChild(document.createTextNode(val.slice(lastIdx, match.index)));
+        }
+        const a = document.createElement('a');
+        a.className = 'tt-rule-link';
+        a.href = '/timetable/rulebook?rule=' + encodeURIComponent(id);
+        a.dataset.ruleId = id;
+        a.title = 'Open Rule ' + id + ' in Rule Book';
+        a.textContent = id;
+        frag.appendChild(a);
+        lastIdx = match.index + id.length;
+      }
+      if (frag) {
+        if (lastIdx < val.length) {
+          frag.appendChild(document.createTextNode(val.slice(lastIdx)));
+        }
+        if (txt.parentNode) txt.parentNode.replaceChild(frag, txt);
+      }
+    }
+  }
+
+  function scanAll() {
+    rafScheduled = false;
+    const roots = [
+      document.getElementById('tt-full-page-container'),
+      document.getElementById('main-content'),
+      document.getElementById('modal-overlay'),
+      document.getElementById('tt-modal-overlay')
+    ].filter(Boolean);
+    roots.forEach(linkifyRoot);
+    document.querySelectorAll('.modal-bg.act, .toast, #db-toast').forEach(linkifyRoot);
+  }
+
+  function scheduleScan() {
+    if (rafScheduled) return;
+    rafScheduled = true;
+    requestAnimationFrame(scanAll);
+  }
+
+  document.addEventListener('click', (e) => {
+    const link = e.target && e.target.closest ? e.target.closest('a.tt-rule-link') : null;
+    if (!link) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openRuleInRulebook(link.dataset.ruleId);
+  }, true);
+
+  const observer = new MutationObserver(() => scheduleScan());
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: true });
+    scheduleScan();
+  } else {
+    document.addEventListener('DOMContentLoaded', () => {
+      observer.observe(document.body, { childList: true, subtree: true });
+      scheduleScan();
+    });
+  }
+})();

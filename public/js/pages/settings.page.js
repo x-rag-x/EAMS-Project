@@ -160,6 +160,10 @@ function getCardValues(cardKey) {
       institutionPhone: (document.getElementById('inst-phone')?.value || '').trim(),
       institutionWebsite: (document.getElementById('inst-web')?.value || '').trim(),
       institutionLogoUrl: (document.getElementById('inst-logo-url')?.value || '').trim(),
+      institutionLogoUrl2: (document.getElementById('inst-logo-url-2')?.value || '').trim(),
+      institutionLogoUrl3: (document.getElementById('inst-logo-url-3')?.value || '').trim(),
+      collegeHeaderLogo: (document.getElementById('inst-college-header-logo')?.value || '').trim(),
+      principalName: (document.getElementById('inst-principal-name')?.value || '').trim(),
       timezone: (document.getElementById('inst-timezone')?.value || 'Asia/Kolkata').trim() || 'Asia/Kolkata',
     };
   } else if (cardKey === 'attendance') {
@@ -212,6 +216,13 @@ function getCardValues(cardKey) {
       moduleDelUseAdminPass: document.getElementById('mod-delpass') ? document.getElementById('mod-delpass').checked : true,
       requireHodApproval: document.getElementById('mod-hodapproval') ? document.getElementById('mod-hodapproval').checked : true,
       modelSmartBoards: document.getElementById('mod-smartboards') ? document.getElementById('mod-smartboards').checked : true,
+      smartBoard: {
+        displayStartTime: (document.getElementById('sb-display-start') && document.getElementById('sb-display-start').value) || '08:00',
+        displayEndTime: (document.getElementById('sb-display-end') && document.getElementById('sb-display-end').value) || '17:00',
+        burnInIntervalMin: Math.max(5, Math.min(60, Number(document.getElementById('sb-burnin-min') && document.getElementById('sb-burnin-min').value) || 15)),
+        chimeEnabled: document.getElementById('sb-chime-enabled') ? document.getElementById('sb-chime-enabled').checked : true,
+        showLiveAttendanceList: document.getElementById('sb-live-att-list') ? document.getElementById('sb-live-att-list').checked : true
+      },
       modelBlendSubjects: document.getElementById('mod-blend-subjects') ? document.getElementById('mod-blend-subjects').checked : false,
       modelStudentLeave: document.getElementById('mod-student-leave') ? document.getElementById('mod-student-leave').checked : true,
       modelStaffLeave: document.getElementById('mod-staff-leave') ? document.getElementById('mod-staff-leave').checked : true,
@@ -519,6 +530,11 @@ function loadAllSettings() {
       setVal('inst-phone', inst.institutionPhone || '');
       setVal('inst-web', inst.institutionWebsite || '');
       setVal('inst-logo-url', inst.institutionLogoUrl || inst.logoUrl || '');
+      setVal('inst-logo-url-2', inst.institutionLogoUrl2 || inst.logo2 || '');
+      setVal('inst-logo-url-3', inst.institutionLogoUrl3 || inst.logo3 || '');
+      if (typeof _syncCollegeHeaderLogoUI === 'function') _syncCollegeHeaderLogoUI(inst.collegeHeaderLogo || '');
+      else setVal('inst-college-header-logo', inst.collegeHeaderLogo || '');
+      setVal('inst-principal-name', inst.principalName || '');
       setVal('inst-timezone', inst.timezone || 'Asia/Kolkata');
 
       // Attendance
@@ -569,6 +585,12 @@ function loadAllSettings() {
       setChk('mod-delpass', mod.moduleDelUseAdminPass !== false);
       setChk('mod-hodapproval', mod.requireHodApproval !== false);
       setChk('mod-smartboards', mod.modelSmartBoards !== false);
+      var msb = mod.smartBoard || {};
+      if (document.getElementById('sb-display-start')) document.getElementById('sb-display-start').value = msb.displayStartTime || '08:00';
+      if (document.getElementById('sb-display-end')) document.getElementById('sb-display-end').value = msb.displayEndTime || '17:00';
+      if (document.getElementById('sb-burnin-min')) document.getElementById('sb-burnin-min').value = String(msb.burnInIntervalMin || 15);
+      setChk('sb-chime-enabled', msb.chimeEnabled !== false);
+      setChk('sb-live-att-list', msb.showLiveAttendanceList !== false);
       setChk('mod-blend-subjects', mod.modelBlendSubjects === true);
       setChk('mod-student-leave', mod.modelStudentLeave !== false);
       setChk('mod-staff-leave', mod.modelStaffLeave !== false);
@@ -842,7 +864,12 @@ function restoreCardValues(cardKey, snapshot) {
     setVal('inst-email', d.institutionEmail || '');
     setVal('inst-phone', d.institutionPhone || '');
     setVal('inst-web', d.institutionWebsite || '');
-    setVal('inst-logo', d.institutionLogoUrl || '');
+    setVal('inst-logo-url', d.institutionLogoUrl || d.logoUrl || '');
+    setVal('inst-logo-url-2', d.institutionLogoUrl2 || d.logo2 || '');
+    setVal('inst-logo-url-3', d.institutionLogoUrl3 || d.logo3 || '');
+    if (typeof _syncCollegeHeaderLogoUI === 'function') _syncCollegeHeaderLogoUI(d.collegeHeaderLogo || '');
+    else setVal('inst-college-header-logo', d.collegeHeaderLogo || '');
+    setVal('inst-principal-name', d.principalName || '');
     setVal('inst-timezone', d.timezone || 'Asia/Kolkata');
   } else if (cardKey === 'attendance') {
     setChk('att-mark', d.markAttendance !== false);
@@ -887,6 +914,12 @@ function restoreCardValues(cardKey, snapshot) {
     setChk('mod-delpass', d.moduleDelUseAdminPass !== false);
     setChk('mod-hodapproval', d.requireHodApproval !== false);
     setChk('mod-smartboards', d.modelSmartBoards !== false);
+    var dsb = d.smartBoard || {};
+    if (document.getElementById('sb-display-start')) document.getElementById('sb-display-start').value = dsb.displayStartTime || '08:00';
+    if (document.getElementById('sb-display-end')) document.getElementById('sb-display-end').value = dsb.displayEndTime || '17:00';
+    if (document.getElementById('sb-burnin-min')) document.getElementById('sb-burnin-min').value = String(dsb.burnInIntervalMin || 15);
+    setChk('sb-chime-enabled', dsb.chimeEnabled !== false);
+    setChk('sb-live-att-list', dsb.showLiveAttendanceList !== false);
     setChk('mod-blend-subjects', d.modelBlendSubjects === true);
     setChk('mod-student-leave', d.modelStudentLeave !== false);
     setChk('mod-staff-leave', d.modelStaffLeave !== false);
@@ -1695,3 +1728,81 @@ function renderRegulationMinAttInputs(regsList, regMinAttMap) {
 
 
 // Key-label hover explanations & popover engine moved to /js/shared/keyLabels.shared.js
+
+
+// ─── COLLEGE HEADER LOGO BANNER UPLOAD (EXECUTIVE TIMETABLE EXPORTS) ──────────
+function _syncCollegeHeaderLogoUI(dataUrl) {
+  var val = (dataUrl || '').trim();
+  var hid = document.getElementById('inst-college-header-logo');
+  var wrap = document.getElementById('inst-header-logo-preview-wrap');
+  var img = document.getElementById('inst-header-logo-preview');
+  var clearBtn = document.getElementById('inst-header-logo-clear');
+  var statusEl = document.getElementById('inst-header-logo-status');
+  if (hid) hid.value = val;
+  if (val) {
+    if (img) img.src = val;
+    if (wrap) wrap.style.display = 'block';
+    if (clearBtn) clearBtn.style.display = 'inline-flex';
+    if (statusEl) statusEl.textContent = 'College header banner ready. Click Save Changes to persist.';
+  } else {
+    if (img) img.src = '';
+    if (wrap) wrap.style.display = 'none';
+    if (clearBtn) clearBtn.style.display = 'none';
+    if (statusEl) statusEl.textContent = 'No college header banner uploaded yet.';
+  }
+}
+
+function onCollegeHeaderLogoSelected(inputEl) {
+  var file = inputEl && inputEl.files && inputEl.files[0];
+  if (!file) return;
+  if (!/^image\/(png|jpe?g|webp)$/i.test(file.type || '')) {
+    if (typeof dbToast === 'function') dbToast('Please select a PNG, JPG, or WebP image.', 'warn');
+    inputEl.value = '';
+    return;
+  }
+  var reader = new FileReader();
+  reader.onload = function (ev) {
+    var rawUrl = ev.target && ev.target.result;
+    if (!rawUrl) return;
+    var im = new Image();
+    im.onload = function () {
+      try {
+        var maxW = 1800;
+        var scale = Math.min(1, maxW / (im.naturalWidth || maxW));
+        var c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round((im.naturalWidth || 1200) * scale));
+        c.height = Math.max(1, Math.round((im.naturalHeight || 220) * scale));
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(im, 0, 0, c.width, c.height);
+        // Prefer PNG for crisp text; fall back to high-quality JPEG if payload > 650 KB
+        var outUrl = c.toDataURL('image/png');
+        if (outUrl.length > 650000) outUrl = c.toDataURL('image/jpeg', 0.9);
+        _syncCollegeHeaderLogoUI(outUrl);
+        if (typeof updateCardDirtyState === 'function') updateCardDirtyState('institution');
+        else if (typeof markCardDirty === 'function') markCardDirty('institution');
+      } catch (err) {
+        _syncCollegeHeaderLogoUI(rawUrl);
+        if (typeof updateCardDirtyState === 'function') updateCardDirtyState('institution');
+      }
+      inputEl.value = '';
+    };
+    im.onerror = function () {
+      if (typeof dbToast === 'function') dbToast('Could not read the selected image file.', 'error');
+      inputEl.value = '';
+    };
+    im.src = rawUrl;
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearCollegeHeaderLogo() {
+  _syncCollegeHeaderLogoUI('');
+  if (typeof updateCardDirtyState === 'function') updateCardDirtyState('institution');
+  else if (typeof markCardDirty === 'function') markCardDirty('institution');
+}
+
+window._syncCollegeHeaderLogoUI = _syncCollegeHeaderLogoUI;
+window.onCollegeHeaderLogoSelected = onCollegeHeaderLogoSelected;
+window.clearCollegeHeaderLogo = clearCollegeHeaderLogo;

@@ -1,9 +1,9 @@
 /**
  * jobs/timetableVersionClose.js
  * 
- * Scheduled worker running every 5 minutes to close expired 15-minute IST DraftVersion buckets
+ * Scheduled worker running every 5 minutes to close expired 30-minute IST DraftVersion buckets
  * and snapshot final class grids (Invariant Z10).
- * Also executes 180-day retention pruning for unpinned DraftOps.
+ * Also executes 20-day retention pruning for non-permanent DraftVersions and unpinned DraftOps.
  */
 
 'use strict';
@@ -11,10 +11,25 @@
 const mongoose = require('mongoose');
 const M = require('../models');
 
+const DEFAULT_RETENTION_DAYS = 20;
+let _legacyBucketMigrated = false;
+
+async function migrateLegacyBucketMinutes() {
+  if (_legacyBucketMigrated) return;
+  if (!mongoose.connection || mongoose.connection.readyState !== 1) return;
+  if (M.TimetableWorkspace && typeof M.TimetableWorkspace.updateMany === 'function') {
+    await M.TimetableWorkspace.updateMany(
+      { versionBucketMinutes: 15 },
+      { $set: { versionBucketMinutes: 30 } }
+    ).catch(() => {});
+  }
+  _legacyBucketMigrated = true;
+}
+
 async function closeExpiredDraftVersions() {
   const now = new Date();
   
-  // Find open versions whose 15-minute window has passed
+  // Find open versions whose 30-minute window has passed
   const expiredVersions = await M.DraftVersion.find({
     status: 'open',
     endedAt: { $lt: now }
@@ -37,6 +52,9 @@ async function closeExpiredDraftVersions() {
 
       version.endSnapshot = snapshot;
       version.status = 'closed';
+      if (!version.pinned && !version.expiresAt) {
+        version.expiresAt = new Date((version.endedAt ? new Date(version.endedAt).getTime() : now.getTime()) + DEFAULT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+      }
       version.markModified('endSnapshot');
       await version.save();
       closedCount++;
@@ -48,10 +66,10 @@ async function closeExpiredDraftVersions() {
   return { closedCount };
 }
 
-async function pruneOldDraftOps(retentionDays = 180) {
+async function pruneOldDraftOps(retentionDays = DEFAULT_RETENTION_DAYS) {
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
 
-  // Find pinned versions to preserve their ops
+  // Find pinned (permanently saved) versions to preserve their ops
   const pinnedVersions = await M.DraftVersion.find({ pinned: true }).select('draftId firstSeq lastSeq').lean();
 
   const protectQueries = pinnedVersions.map(pv => ({
@@ -71,10 +89,27 @@ async function pruneOldDraftOps(retentionDays = 180) {
   return { prunedOps: res.deletedCount || 0 };
 }
 
+async function pruneExpiredDraftVersions(retentionDays = DEFAULT_RETENTION_DAYS) {
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000);
+  const res = await M.DraftVersion.deleteMany({
+    pinned: { $ne: true },
+    $or: [
+      { expiresAt: { $lte: now } },
+      { expiresAt: null, endedAt: { $lt: cutoff } },
+      { expiresAt: { $exists: false }, endedAt: { $lt: cutoff } }
+    ]
+  });
+  return { prunedVersions: res.deletedCount || 0 };
+}
+
 async function runJob() {
   try {
+    await migrateLegacyBucketMinutes();
     const { closedCount } = await closeExpiredDraftVersions();
-    return { ok: true, closedCount };
+    const { prunedVersions } = await pruneExpiredDraftVersions(DEFAULT_RETENTION_DAYS);
+    const { prunedOps } = await pruneOldDraftOps(DEFAULT_RETENTION_DAYS);
+    return { ok: true, closedCount, prunedVersions, prunedOps };
   } catch (err) {
     console.error('[timetableVersionClose] Error:', err);
     return { ok: false, error: err.message };
@@ -110,6 +145,7 @@ function stopJob() {
 module.exports = {
   closeExpiredDraftVersions,
   pruneOldDraftOps,
+  pruneExpiredDraftVersions,
   runJob,
   startJob,
   stopJob

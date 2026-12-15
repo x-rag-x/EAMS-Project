@@ -11,7 +11,7 @@
   var root = null, S = null, poll = null, tick = null;
 
   function fresh() {
-    return { phase: 'pre', starting: false, ending: false, saving: false, extraBusy: false, err: '', msg: '', id: '', trackId: '', qr: null, parts: [], skew: 0, tab: 'live', f: 'need',
+    return { phase: 'pre', starting: false, ending: false, saving: false, extraBusy: false, boardBusy: false, onBoard: false, roomId: '', roomHallNo: '', err: '', msg: '', id: '', trackId: '', qr: null, parts: [], skew: 0, tab: 'live', f: 'need',
       big: false, roster: [], facts: { entitlements: {}, leaves: {} }, loading: true, loadErr: '', saved: false, savedAt: null, fin: {}, verifying: {}, qrToken: '', status: null };
   }
 
@@ -55,8 +55,11 @@
     var s = TA.sel; S.err = '';
     TA.busy(btn, function () {
       S.starting = true; render();
-      return TA.post('/api/live-session/start', { classId: s.classId, subjectId: s.subjectId, date: s.date, attendanceMode: 'qr', periodNumber: s.periodNumbers[0], periodNumbers: s.periodNumbers, topic: TA.topic || '' }).then(function (d) {
-        S.id = String(d._id); S.trackId = d.trackId; S.phase = 'live'; begin();
+      return TA.post('/api/live-session/start', { classId: s.classId, subjectId: s.subjectId, date: s.date, attendanceMode: 'qr', periodNumber: s.periodNumbers[0], periodNumbers: s.periodNumbers, roomId: s.roomId || undefined, topic: TA.topic || '' }).then(function (d) {
+        S.id = String(d._id); S.trackId = d.trackId; S.phase = 'live';
+        S.roomId = d.roomId ? String(d.roomId) : (s.roomId || '');
+        S.roomHallNo = d.roomHallNo || s.room || '';
+        begin();
       });
     }, function (e) { S.err = e.message; }).then(function () { S.starting = false; render(); });
   }
@@ -165,8 +168,8 @@
         (st && st.extraPass && st.extraPass.used ? '<span class="chip n">' + TA.icon('check', 14) + '<span class="mt">Extra pass of ' + esc(st.extraPass.seconds) + ' s used</span></span>' : '');
     }
     var recent = S.parts.slice().sort(function (a, b) { return new Date(b.markedAt) - new Date(a.markedAt); }).slice(0, 9);
-    return '<div class="sl' + (S.big ? ' big' : '') + '" id="sl-main"><section class="qrc" aria-label="Rotating QR code"><div class="hd2"><span class="mtag sl">' + TA.icon('camera', 14) + '<span class="mt">' + (S.phase === 'live' ? 'Rotation ' + (q ? q.currentRotation : 1) + ' of ' + (q ? q.totalRotations : TA.policy.rotationCount) + (q && q.extraPass && q.extraPass.used ? ' · extra' : '') : S.phase === 'pre' ? 'Not started' : 'Scanning closed') + '</span></span>' +
-      (S.phase === 'live' ? '<span class="sp"><button class="bt sm" type="button" aria-pressed="' + S.big + '" data-ta="big">' + TA.icon('maximize', 14) + ' ' + (S.big ? 'Exit projector' : 'Projector view') + '</button></span>' : '') + '</div>' + qrBlock + '</section>' +
+    return '<div class="sl' + (S.big ? ' big' : '') + '" id="sl-main"><section class="qrc" aria-label="Rotating QR code"><div class="hd2"><span class="mtag sl">' + TA.icon('camera', 14) + '<span class="mt">' + (S.phase === 'live' ? 'Rotation ' + (q ? q.currentRotation : 1) + ' of ' + (q ? q.totalRotations : TA.policy.rotationCount) + (q && q.extraPass && q.extraPass.used ? ' · extra' : '') + (S.roomHallNo ? ' · Room ' + esc(S.roomHallNo) : '') : S.phase === 'pre' ? 'Not started' : 'Scanning closed') + '</span></span>' +
+      (S.phase === 'live' ? '<span class="sp"><button class="bt sm" type="button" data-ta="showboard"' + (S.boardBusy ? ' disabled' : '') + '>' + TA.icon('monitor', 14) + ' ' + (S.boardBusy ? 'Sending…' : S.onBoard ? 'Shown on board' : 'Show on board') + '</button><button class="bt sm" type="button" aria-pressed="' + S.big + '" data-ta="big">' + TA.icon('maximize', 14) + ' ' + (S.big ? 'Exit projector' : 'Projector view') + '</button></span>' : '') + '</div>' + qrBlock + '</section>' +
       '<section class="card" aria-labelledby="rs-h"><div class="ch"><span class="ti2" style="background:#e0e7ff;color:#3730a3">' + TA.icon('camera', 20) + '</span><div><h3 id="rs-h">Recent scans</h3><p>Newest first · updates every 3 seconds</p></div></div>' +
       (!recent.length ? '<p class="emp2">No scans yet.</p>' : '<div class="fh" aria-hidden="true"><span>No.</span><span>Student</span><span>Trust</span><span style="text-align:right">Time</span></div><ul class="recent">' + recent.map(function (p) {
         var sc = L.trustOf(p), low = L.isLowTrust(sc), lt = p.status === 'pending' && !tv(p).result ? 'Needs your check' : p.qrWindowType === 'grace' ? 'Verified · grace' : 'Verified', lc = p.status === 'pending' && !tv(p).result ? 'pd' : p.qrWindowType === 'grace' ? 'gr' : 'ok';
@@ -225,6 +228,18 @@
     out: function (el) { decide(el, 'absent'); },
     setp: function (el) { if (S.saved) return; S.fin[el.getAttribute('data-id')] = 'present'; render(); },
     seta: function (el) { if (S.saved) return; S.fin[el.getAttribute('data-id')] = 'absent'; render(); },
+    showboard: function (el) {
+      if (!S.id || S.phase !== 'live') return;
+      S.err = ''; S.boardBusy = true; render();
+      TA.busy(el, function () {
+        return TA.post('/api/timetable/boards/show-session', { sessionType: 'scanlive', sessionId: S.id, roomId: S.roomId || undefined }).then(function (d) {
+          S.onBoard = true;
+          if (d.roomId) S.roomId = String(d.roomId);
+          if (d.roomHallNo) S.roomHallNo = d.roomHallNo;
+          S.msg = d.message || 'Scan Live shown on the room Smart Board.';
+        });
+      }, function (e) { S.err = e.message || 'Could not display Scan Live on Smart Board.'; }).then(function () { S.boardBusy = false; render(); });
+    },
     big: function () { S.big = !S.big; render(); var el = document.getElementById('sl-main'); if (S.big && el && el.requestFullscreen) { el.requestFullscreen().catch(function () {}); } else if (!S.big && document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} } },
     save: function (el) { saveNow(el); }
   };

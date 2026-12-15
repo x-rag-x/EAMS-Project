@@ -152,8 +152,18 @@
           if (el('ms-bar-fill')) el('ms-bar-fill').style.width = pct + '%';
         }
         if (remEnd === 0) {
-          d.phase = 'running-late';
-          render();
+          if (d.timetableActive) {
+            if (el('ms-metric')) el('ms-metric').textContent = '00:00:00';
+            if (el('ms-metric-sub')) el('ms-metric-sub').textContent = 'Window ended · reopening…';
+            var nowTick = Date.now();
+            if (!state.lastZeroFetchAt || (nowTick - state.lastZeroFetchAt) >= 3000) {
+              state.lastZeroFetchAt = nowTick;
+              fetchStatus();
+            }
+          } else {
+            d.phase = 'running-late';
+            render();
+          }
         }
       } else if (el('ms-metric')) {
         el('ms-metric').textContent = 'LIVE';

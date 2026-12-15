@@ -547,13 +547,17 @@ async function getScheduleSlots({ weekStart } = {}) {
   const mapTt = (w) => {
     const dept = w.departmentId ? deptById.get(String(w.departmentId)) : null;
     const deptLabel = dept?.code || dept?.name || (Array.isArray(w.classNames) && w.classNames[0] ? w.classNames[0].split(/[- ]/)[0] : 'Timetable');
+    const isRunning = w.status === 'active';
     return {
       kind: 'timetable',
       editable: false,
+      canStop: isRunning,
+      canCancel: w.status === 'scheduled',
       trackId: w.trackId,
+      commitTrackId: w.commitTrackId || '',
       title: `${deptLabel} go-live`,
       subtitle: w.coordinatorName ? `Booked by the ${deptLabel} coordinator (${w.coordinatorName})` : `Booked by the ${deptLabel} coordinator`,
-      lockNote: "Booked in Timetable, can't be edited here",
+      lockNote: isRunning ? 'Active timetable maintenance' : 'Booked in Timetable',
       status: w.status,
       startTime: w.startTime,
       endTime: w.endTime,
@@ -1054,7 +1058,15 @@ async function getPublicMaintenanceStatus() {
   let timetableWin = null;
   try {
     const ttSvc = require('./maintenanceWindow.service');
-    timetableWin = await ttSvc.getCachedActiveMaintenanceWindow();
+    const candidate = await ttSvc.getCachedActiveMaintenanceWindow();
+    if (candidate) {
+      const nowMs = Date.now();
+      const endMs = candidate.endTime ? new Date(candidate.endTime).getTime() : NaN;
+      const pastEnd = Number.isFinite(endMs) && endMs <= nowMs;
+      if (!pastEnd && !ttSvc.isAfter0815Cutoff(candidate, new Date(nowMs))) {
+        timetableWin = candidate;
+      }
+    }
   } catch (_) {}
 
   if (!st.active && timetableWin) {

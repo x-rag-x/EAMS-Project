@@ -1,21 +1,10 @@
 .env
-.env.*
-!.env.example
 
 node_modules/
-coverage/
 logs/
 *.log
-routes.json
 
 tests/*
-!tests/index.js
-!tests/helpers/
-!tests/notify/
-!tests/students/
-!tests/grievances/
-!tests/archive/
-!tests/trust/
 
 docs/
 dev/
@@ -29,3 +18,5 @@ scratch/
 CLAUDE.md
 AGENTS.md
 skills-lock.json
+
+routes.json

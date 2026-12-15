@@ -48,7 +48,8 @@ const SettingsSchema = new mongoose.Schema({
       'Google Drive Sync',
       'Mail Notifications',
       'Grievances',
-      'Data & Safety'
+      'Data & Safety',
+      'Timetable Rule Book'
     ], 
     required: true, maxlength: 64, trim: true 
   },

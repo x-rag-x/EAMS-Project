@@ -19,7 +19,7 @@ const path = require('path');
 const MusterRoute = require('../public/js/shared/route.shared');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
-const ASSET_DIRS = ['css', 'js', 'img', 'assets'];
+const ASSET_DIRS = ['css', 'js', 'img', 'assets', 'vendor'];
 const SKIP_PORTALS = new Set(['timetable']);
 const PAGE_FILES = new Set(fs.readdirSync(PUBLIC_DIR).filter(n => n.endsWith('.html')));
 

@@ -22,6 +22,7 @@ module.exports = {
       date: f.dateYmd,
       periodNumber: f.period.optional(),
       periodNumbers: z.array(f.period).min(1).max(12).optional(),
+      roomId: z.union([f.ref, z.literal('')]).nullable().optional(),
       topic: optText(200, 'topic').optional(),
       latitude: optLat,
       longitude: optLng,

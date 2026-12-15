@@ -389,6 +389,10 @@
       });
 
       var refreshData = await refreshRes.json().catch(function () { return null; });
+      if (refreshRes.status === 503 && refreshData && refreshData.maintenance) {
+        try { sessionStorage.setItem('maint_data', JSON.stringify(refreshData)); } catch (_) {}
+        return refreshData;
+      }
       if (refreshRes.status === 403 && refreshData && (refreshData.requiresPasswordChange || refreshData.code === 'PASSWORD_CHANGE_REQUIRED')) {
         return refreshData;
       }

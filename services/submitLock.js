@@ -10,9 +10,7 @@
 
 'use strict';
 
-const mongoose = require('mongoose');
 const M = require('../models');
-const TTBlocks = require('../utils/spanBlocks');
 const ttAccess = require('./ttAccess');
 const { resolveHodTeacher } = require('../utils/timetableResolver');
 
@@ -95,37 +93,6 @@ async function resolveDeptEntry(deptIdStr, classIdSet) {
   };
 }
 
-function buildTeacherDeptMap(teachers = []) {
-  const map = new Map();
-  for (const t of teachers) {
-    if (!t || !t.deptId) continue;
-    if (t._id) map.set(String(t._id), String(t.deptId));
-    if (t.trackId) map.set(String(t.trackId).trim().toLowerCase(), String(t.deptId));
-    if (t.fullName) map.set(String(t.fullName).trim().toLowerCase(), String(t.deptId));
-    if (t.name) map.set(String(t.name).trim().toLowerCase(), String(t.deptId));
-  }
-  return map;
-}
-
-function collectSlotTeacherDepts(slot, teacherDeptMap) {
-  const found = [];
-  if (!slot) return found;
-  if (slot.teacherDeptId) found.push(String(slot.teacherDeptId));
-  const idFields = [slot.teacherId, slot.theoryTeacherId, slot.labTeacherId];
-  for (const rawId of idFields) {
-    if (!rawId) continue;
-    const hit = teacherDeptMap.get(String(rawId));
-    if (hit) found.push(hit);
-  }
-  const strFields = [slot.teacherTrackId, slot.teacher, slot.theoryTeacher, slot.labTeacher];
-  for (const rawStr of strFields) {
-    if (!rawStr) continue;
-    const hit = teacherDeptMap.get(String(rawStr).trim().toLowerCase());
-    if (hit) found.push(hit);
-  }
-  return found;
-}
-
 async function collectApprovingDepts({
   workspace,
   drafts = [],
@@ -138,29 +105,12 @@ async function collectApprovingDepts({
     if (c && c._id && c.deptId) classDeptById.set(String(c._id), String(c.deptId));
   }
 
-  let teachers = [];
-  if (ttAccess.isModelQueryable(M.Teacher, 'find')) {
-    teachers = (await safeExec(M.Teacher.find({}))) || [];
-  }
-  const teacherDeptMap = buildTeacherDeptMap(teachers);
-
   const addedSet = new Set((addedCombinedClassIds || []).filter(Boolean).map(String));
   const primarySet = Array.isArray(primaryClassIds) && primaryClassIds.length > 0
     ? new Set(primaryClassIds.filter(Boolean).map(String))
     : new Set((drafts || []).filter(d => d && d.classId && !addedSet.has(String(d.classId))).map(d => String(d.classId)));
 
   const wsDeptId = workspace?.deptId ? String(workspace.deptId) : '';
-  const primaryCombinedGroups = new Set();
-  for (const d of (drafts || [])) {
-    if (!d || !d.classId) continue;
-    const cId = String(d.classId);
-    const ownDept = classDeptById.get(cId) || (d.deptId ? String(d.deptId) : '') || wsDeptId;
-    const isExtCombined = addedSet.has(cId) && (!wsDeptId || (ownDept && ownDept !== wsDeptId));
-    if (isExtCombined || (!primarySet.has(cId) && addedSet.has(cId))) continue;
-    for (const b of TTBlocks.blocksOf(d.grid || [])) {
-      if (b && b.combinedGroupId) primaryCombinedGroups.add(String(b.combinedGroupId));
-    }
-  }
 
   const approvingMap = new Map();
   const combinedOnlyMap = new Map();
@@ -183,18 +133,6 @@ async function collectApprovingDepts({
       addTo(combinedOnlyMap, ownDept, cId);
     } else if (ownDept) {
       addTo(approvingMap, ownDept, cId);
-    }
-
-    const blocks = TTBlocks.blocksOf(d.grid || []);
-    for (const s of blocks) {
-      if (!s) continue;
-      if (isExternalCombinedSibling) {
-        const matchesPrimaryCombined = Boolean(s.combinedGroupId && primaryCombinedGroups.has(String(s.combinedGroupId)));
-        if (!matchesPrimaryCombined) continue;
-      }
-      for (const tDept of collectSlotTeacherDepts(s, teacherDeptMap)) {
-        addTo(approvingMap, tDept, cId);
-      }
     }
   }
 

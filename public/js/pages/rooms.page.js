@@ -143,6 +143,12 @@ function switchMainTab(tab) {
   } else if (tab === 'boards') {
     applyRoomsSettingsLock(window._pubSettings);
     renderBoardsTable();
+    roomsApi('/api/timetable/boards').then(boards => {
+      if (Array.isArray(boards)) {
+        ALL_BOARDS = boards;
+        if (CURRENT_MAIN_TAB === 'boards') renderBoardsTable();
+      }
+    }).catch(() => {});
   } else if (tab === 'audit') {
     renderAuditLogsTable();
   } else {
@@ -1069,37 +1075,37 @@ function renderUnitDetail(unitId) {
       <div class="board-cred-box">
         <div class="board-cred-header">
           <div class="board-cred-title">
-            <re-icon icon="key" size="14"></re-icon> Board Kiosk Login Credentials
+            <re-icon icon="key" size="14"></re-icon> Board Kiosk 6-Digit Login
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <span class="board-cred-badge">Autonomous Display Sign-In</span>
+            <span class="board-cred-badge">6-Digit Display Sign-In</span>
             <button type="button" class="btn-out btn-xs" style="padding:3px 9px;font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:5px;border-radius:6px;border-color:rgba(46,125,50,0.35);color:var(--gD);background:#fff;" onclick="openChangeBoardPasswordModal('${assignedBoard._id}', '${esc(assignedBoard.deviceId)}', '${esc(assignedBoard.boardName)}')">
-              <re-icon icon="key" size="13"></re-icon> Change Password
+              <re-icon icon="key" size="13"></re-icon> Set 6-Digit Code
             </button>
           </div>
         </div>
         <div class="board-cred-row">
           <div class="board-cred-field">
-            <div class="board-cred-lbl">Login Username / Device ID</div>
+            <div class="board-cred-lbl">Board Device ID</div>
             <div class="board-cred-val-wrap">
               <span class="board-cred-val" id="b-cred-user-${assignedBoard._id}">${esc(assignedBoard.deviceId)}</span>
-              <button type="button" class="board-cred-btn" title="Copy Username" onclick="copyBoardCredText('${esc(assignedBoard.deviceId)}', 'Username')">
+              <button type="button" class="board-cred-btn" title="Copy Device ID" onclick="copyBoardCredText('${esc(assignedBoard.deviceId)}', 'Device ID')">
                 <re-icon icon="copy" size="14"></re-icon>
               </button>
             </div>
           </div>
           <div class="board-cred-field">
-            <div class="board-cred-lbl">Login Password / Device Key</div>
+            <div class="board-cred-lbl">6-Digit Login Code</div>
             <div class="board-cred-val-wrap">
-              <span class="board-cred-val" id="b-cred-pwd-${assignedBoard._id}">••••••••••••</span>
+              <span class="board-cred-val" id="b-cred-pwd-${assignedBoard._id}">••••••</span>
               <div style="display:flex;gap:4px;align-items:center;">
                 <button type="button" class="board-cred-btn" id="b-cred-eye-${assignedBoard._id}" title="Toggle Visibility" onclick="toggleBoardCredVisibility('${assignedBoard._id}', '${esc(assignedBoard.boardApiKey || '')}')">
                   <re-icon icon="eye" size="14"></re-icon>
                 </button>
-                <button type="button" class="board-cred-btn" title="Copy Password" onclick="copyBoardCredText('${esc(assignedBoard.boardApiKey || '')}', 'Password')">
+                <button type="button" class="board-cred-btn" title="Copy 6-Digit Code" onclick="copyBoardCredText('${esc(assignedBoard.boardApiKey || '')}', '6-Digit Code')">
                   <re-icon icon="copy" size="14"></re-icon>
                 </button>
-                <button type="button" class="board-cred-btn" title="Change Password" onclick="openChangeBoardPasswordModal('${assignedBoard._id}', '${esc(assignedBoard.deviceId)}', '${esc(assignedBoard.boardName)}')">
+                <button type="button" class="board-cred-btn" title="Set 6-Digit Code" onclick="openChangeBoardPasswordModal('${assignedBoard._id}', '${esc(assignedBoard.deviceId)}', '${esc(assignedBoard.boardName)}')">
                   <re-icon icon="edit" size="14"></re-icon>
                 </button>
               </div>
@@ -1108,7 +1114,7 @@ function renderUnitDetail(unitId) {
         </div>
         <div style="font-size:11px;color:var(--tmu);display:flex;align-items:center;gap:6px;margin-top:2px;">
           <re-icon icon="info" size="13"></re-icon>
-          <span>Use these credentials on the sign-in screen (<a href="/signin" target="_blank" style="color:var(--gD);font-weight:600;text-decoration:underline;">/signin</a>) or the physical classroom kiosk display to log into this board.</span>
+          <span>Use the Device ID and 6-digit login code on the Smart Board display to sign back in if logged out.</span>
         </div>
       </div>` : ''}
     </div>` : ''}`;
@@ -2107,15 +2113,50 @@ function renderMaintenanceTable() {
 }
 
 function renderBoardsTable() {
+  const awaitingSec = document.getElementById('boards-awaiting-section');
+  const awaitingBody = document.getElementById('tbody-boards-awaiting');
+  const awaitingCount = document.getElementById('boards-awaiting-count');
   const tbody = document.getElementById('tbody-boards-list');
   if (!tbody) return;
 
-  if (ALL_BOARDS.length === 0) {
+  const awaitingBoards = ALL_BOARDS.filter(b => b.status === 'Awaiting');
+  const regularBoards = ALL_BOARDS.filter(b => b.status !== 'Awaiting');
+
+  if (awaitingSec && awaitingBody) {
+    if (awaitingBoards.length > 0) {
+      awaitingSec.style.display = 'block';
+      if (awaitingCount) awaitingCount.textContent = String(awaitingBoards.length);
+      awaitingBody.innerHTML = awaitingBoards.map(b => {
+        const dt = b.registeredAt || b.createdAt;
+        const when = dt ? new Date(dt).toLocaleString() : '—';
+        return `
+          <tr>
+            <td><b>${esc(b.boardName)}</b></td>
+            <td><code>${esc(b.deviceId)}</code></td>
+            <td><code>${esc(b.currentIp || '—')}</code></td>
+            <td>${esc(when)}</td>
+            <td><span class="badge badge-warning">Awaiting</span></td>
+            <td>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <button type="button" class="btn-pri btn-xs" onclick="openApproveBoardModal('${esc(b._id)}')">Approve &amp; Assign Room</button>
+                <button type="button" class="btn-out btn-xs" onclick="approveBoardPairingOnly('${esc(b._id)}', this)">Approve (Pairing)</button>
+                <button type="button" class="btn-out btn-xs text-danger" onclick="openRemoveBoardModal('${esc(b._id)}', '')"><re-icon icon="trash2" size="12"></re-icon> Reject</button>
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
+    } else {
+      awaitingSec.style.display = 'none';
+      awaitingBody.innerHTML = '';
+    }
+  }
+
+  if (regularBoards.length === 0) {
     tbody.innerHTML = '<tr><td colspan="7" class="td-empty">No smart boards registered yet. Click "+ Register Smart Board" to add.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = ALL_BOARDS.map(b => {
+  tbody.innerHTML = regularBoards.map(b => {
     const room = ALL_ROOMS.find(r => String(r._id) === String(b.roomId?._id || b.roomId));
     const bldg = ALL_BLOCKS.find(x => String(x._id) === String(b.buildingId?._id || b.buildingId || room?.buildingId));
     const isActive = b.status === 'Active';
@@ -2123,6 +2164,9 @@ function renderBoardsTable() {
     const toggleBtnText = isActive ? 'Disable' : 'Enable';
     const toggleBtnClass = isActive ? 'btn-danger' : 'btn-success';
     const statusBadgeClass = isActive ? 'badge-success' : (b.status === 'Disabled' ? 'badge-danger' : 'badge-warning');
+    const connBadge = b.connectionStatus === 'Connected'
+      ? '<span class="badge badge-success" style="margin-left:4px;">Online</span>'
+      : '<span class="badge" style="margin-left:4px;opacity:.75;">Offline</span>';
 
     return `
       <tr>
@@ -2130,11 +2174,13 @@ function renderBoardsTable() {
         <td><code>${esc(b.deviceId)}</code></td>
         <td>${room ? esc(room.hallNo) : '<span style="color:var(--tmu);">Unassigned</span>'}</td>
         <td>${esc(bldg?.name || '—')}</td>
-        <td><code>${esc(b.currentIp || '192.168.10.15')}</code></td>
-        <td><span class="badge ${statusBadgeClass}">${esc(b.status)}</span></td>
+        <td><code>${esc(b.currentIp || '—')}</code></td>
+        <td><span class="badge ${statusBadgeClass}">${esc(b.status)}</span>${connBadge}</td>
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="btn-out btn-xs" onclick="openBoardLogsModal('${esc(b._id)}')">Logs</button>
+            <button type="button" class="btn-out btn-xs" onclick="openRegisterBoardModal('${esc(b._id)}')">Edit / Assign</button>
+            ${room ? `<button type="button" class="btn-out btn-xs" onclick="disconnectBoardToPairing('${esc(b._id)}', this)" title="Soft disconnect into pairing mode (keeps lastRoomId for Wake Up)">Disconnect</button>` : ''}
             <button type="button" class="${toggleBtnClass} btn-xs" onclick="toggleBoardStatus('${esc(b._id)}', '${nextStatus}')">${toggleBtnText}</button>
             <button type="button" class="btn-pri btn-xs" onclick="location.href='/board?device=${encodeURIComponent(b.deviceId)}'" ${!isActive ? 'disabled title="Board is disabled"' : ''}>Open Kiosk</button>
             <button type="button" class="btn-out btn-xs text-danger" onclick="openRemoveBoardModal('${esc(b._id)}', '${esc(room?._id || '')}')"><re-icon icon="trash2" size="12"></re-icon> Remove</button>
@@ -2142,6 +2188,50 @@ function renderBoardsTable() {
         </td>
       </tr>`;
   }).join('');
+}
+
+async function approveBoardPairingOnly(boardId, btn) {
+  try {
+    await withBtn(btn, { busy: 'Approving…', done: 'Approved' }, async () => {
+      const res = await roomsApi(`/api/timetable/boards/${encodeURIComponent(boardId)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: 'Active', reason: 'Approved into pairing mode' })
+      });
+      if (res.error) throw new Error(res.error);
+      notify('Board approved into pairing mode. A 6-digit pairing code is now active on the screen.', 'success');
+      await loadInitialData();
+      return res;
+    });
+  } catch (err) {
+    customAlert('Failed to approve board: ' + err.message, 'Server Error');
+  }
+}
+
+function openApproveBoardModal(boardId) {
+  openRegisterBoardModal(boardId);
+  const titleEl = document.getElementById('register-board-title');
+  const subEl = document.getElementById('register-board-sub');
+  const saveBtn = document.getElementById('btn-save-register-board');
+  if (titleEl) titleEl.innerHTML = '<re-icon icon="check-circle"></re-icon> Approve &amp; Assign Smart Board';
+  if (subEl) subEl.textContent = 'Assign a building and room to approve this self-registered display.';
+  if (saveBtn) saveBtn.innerHTML = '<re-icon icon="check" size="14"></re-icon> Approve &amp; Assign';
+}
+
+async function disconnectBoardToPairing(boardId, btn) {
+  try {
+    await withBtn(btn, { busy: 'Disconnecting…', done: 'Pairing Mode' }, async () => {
+      const res = await roomsApi(`/api/timetable/boards/${encodeURIComponent(boardId)}/disconnect`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Soft disconnected to pairing mode' })
+      });
+      if (res.error) throw new Error(res.error);
+      notify(res.message || 'Board switched to pairing mode.', 'success');
+      await loadInitialData();
+      return res;
+    });
+  } catch (err) {
+    customAlert('Failed to disconnect board: ' + err.message, 'Server Error');
+  }
 }
 
 async function loadInitialData() {
@@ -2276,10 +2366,10 @@ function toggleBoardCredVisibility(boardId, actualKey, prefix = 'b-cred-') {
   if (!el) return;
   const isMasked = el.textContent.includes('•');
   if (isMasked) {
-    el.textContent = actualKey || '(No key configured)';
+    el.textContent = actualKey || '(Set a new 6-digit code)';
     if (eye) eye.innerHTML = '<re-icon icon="eye-off" size="14"></re-icon>';
   } else {
-    el.textContent = '••••••••••••';
+    el.textContent = '••••••';
     if (eye) eye.innerHTML = '<re-icon icon="eye" size="14"></re-icon>';
   }
 }
@@ -2303,7 +2393,7 @@ function openChangeBoardPasswordModal(boardId, deviceId, boardName) {
 
   if (idInp) idInp.value = boardId;
   if (devInp) devInp.value = resolvedDeviceId;
-  if (subEl) subEl.textContent = `Update sign-in password for ${resolvedBoardName} (${resolvedDeviceId})`;
+  if (subEl) subEl.textContent = `Update 6-digit sign-in code for ${resolvedBoardName} (${resolvedDeviceId})`;
 
   if (newInp) {
     newInp.value = '';
@@ -2335,19 +2425,7 @@ function toggleInputVisibility(inputId, btnEl) {
 window.toggleInputVisibility = toggleInputVisibility;
 
 function generateRandomBoardPassword() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-  let rand = '';
-  for (let i = 0; i < 6; i++) {
-    rand += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  const devInp = document.getElementById('change-board-pwd-device');
-  let suffix = rand;
-  if (devInp && devInp.value) {
-    const parts = devInp.value.split('-');
-    const hallPart = parts[parts.length - 1] || 'LH';
-    suffix = `${hallPart}_${rand}`;
-  }
-  const generated = `Board@${suffix}`;
+  const generated = String(Math.floor(100000 + Math.random() * 900000));
 
   const newInp = document.getElementById('change-board-pwd-new');
   const confInp = document.getElementById('change-board-pwd-confirm');
@@ -2380,11 +2458,11 @@ async function submitChangeBoardPassword() {
     return;
   }
   if (!newPassword) {
-    customAlert('Please enter a new password.', 'Validation Error');
+    customAlert('Please enter a 6-digit login code.', 'Validation Error');
     return;
   }
-  if (newPassword.length < 4) {
-    customAlert('Password must be at least 4 characters long.', 'Validation Error');
+  if (!/^\d{6}$/.test(newPassword)) {
+    customAlert('Board login code must be exactly 6 numeric digits (0–9).', 'Validation Error');
     return;
   }
   if (newPassword !== confirmPassword) {
@@ -2463,34 +2541,34 @@ function openBoardLogsModal(boardId) {
             <re-icon icon="key" size="14"></re-icon> Board Kiosk Sign-In Credentials
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <span class="board-cred-badge">Kiosk Sign-In Credentials</span>
+            <span class="board-cred-badge">6-Digit Kiosk Sign-In</span>
             <button type="button" class="btn-out btn-xs" style="padding:3px 9px;font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:5px;border-radius:6px;border-color:rgba(46,125,50,0.35);color:var(--gD);background:#fff;" onclick="openChangeBoardPasswordModal('${board._id}', '${esc(board.deviceId)}', '${esc(board.boardName)}')">
-              <re-icon icon="key" size="13"></re-icon> Change Password
+              <re-icon icon="key" size="13"></re-icon> Set 6-Digit Code
             </button>
           </div>
         </div>
         <div class="board-cred-row">
           <div class="board-cred-field">
-            <div class="board-cred-lbl">Login Username / Device ID</div>
+            <div class="board-cred-lbl">Board Device ID</div>
             <div class="board-cred-val-wrap">
               <span class="board-cred-val">${esc(board.deviceId)}</span>
-              <button type="button" class="board-cred-btn" title="Copy Username" onclick="copyBoardCredText('${esc(board.deviceId)}', 'Username')">
+              <button type="button" class="board-cred-btn" title="Copy Device ID" onclick="copyBoardCredText('${esc(board.deviceId)}', 'Device ID')">
                 <re-icon icon="copy" size="14"></re-icon>
               </button>
             </div>
           </div>
           <div class="board-cred-field">
-            <div class="board-cred-lbl">Login Password / Device Key</div>
+            <div class="board-cred-lbl">6-Digit Login Code</div>
             <div class="board-cred-val-wrap">
-              <span class="board-cred-val" id="b-log-pwd-${board._id}">••••••••••••</span>
+              <span class="board-cred-val" id="b-log-pwd-${board._id}">••••••</span>
               <div style="display:flex;gap:4px;align-items:center;">
                 <button type="button" class="board-cred-btn" id="b-log-eye-${board._id}" title="Toggle Visibility" onclick="toggleBoardCredVisibility('${board._id}', '${esc(board.boardApiKey || '')}', 'b-log-')">
                   <re-icon icon="eye" size="14"></re-icon>
                 </button>
-                <button type="button" class="board-cred-btn" title="Copy Password" onclick="copyBoardCredText('${esc(board.boardApiKey || '')}', 'Password')">
+                <button type="button" class="board-cred-btn" title="Copy 6-Digit Code" onclick="copyBoardCredText('${esc(board.boardApiKey || '')}', '6-Digit Code')">
                   <re-icon icon="copy" size="14"></re-icon>
                 </button>
-                <button type="button" class="board-cred-btn" title="Change Password" onclick="openChangeBoardPasswordModal('${board._id}', '${esc(board.deviceId)}', '${esc(board.boardName)}')">
+                <button type="button" class="board-cred-btn" title="Set 6-Digit Code" onclick="openChangeBoardPasswordModal('${board._id}', '${esc(board.deviceId)}', '${esc(board.boardName)}')">
                   <re-icon icon="edit" size="14"></re-icon>
                 </button>
               </div>
@@ -2654,6 +2732,13 @@ function openRegisterBoardModal(boardId = null) {
   const modal = document.getElementById('modal-register-board');
   if (!modal) return;
 
+  const saveBtnEl = document.getElementById('btn-save-register-board');
+  if (saveBtnEl) {
+    saveBtnEl.innerHTML = isEdit
+      ? '<re-icon icon="save" size="14"></re-icon> Save Changes'
+      : '<re-icon icon="save" size="14"></re-icon> Register Board';
+  }
+
   document.getElementById('register-board-title').innerHTML = isEdit
     ? '<re-icon icon="edit"></re-icon> Edit Smart Board'
     : '<re-icon icon="tv"></re-icon> Register Smart Board';
@@ -2707,7 +2792,7 @@ function openRegisterBoardModal(boardId = null) {
       document.getElementById('register-board-firmware').value = board.firmwareVersion || '';
       document.getElementById('register-board-device-id-input').readOnly = true;
       document.getElementById('register-board-key-section').style.display = 'block';
-      document.getElementById('register-board-api-key').value = board.boardApiKey || '••••••••••••••••••••••••';
+      document.getElementById('register-board-api-key').value = board.boardApiKey || '••••••';
       document.getElementById('register-board-actions-section').style.display = 'block';
 
       if (buildingSelect) buildingSelect.value = board.buildingId?._id || board.buildingId || '';
@@ -2784,7 +2869,7 @@ function onRegisterBoardRoomChange() {
 }
 
 async function saveRegisterBoard() {
-  const saveBtn = document.getElementById('btn-save-board');
+  const saveBtn = document.getElementById('btn-save-register-board') || document.getElementById('btn-save-board');
   if (saveBtn && (saveBtn.disabled || saveBtn.classList.contains('btn-loading'))) return;
 
   const editId = document.getElementById('register-board-edit-id').value;
@@ -2822,7 +2907,9 @@ async function saveRegisterBoard() {
       let board;
       if (isEdit) {
         board = await roomsApi(`/api/timetable/boards/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
-        notify('Smart Board updated successfully', 'success');
+        notify('Smart Board approved and updated successfully', 'success');
+        await loadInitialData();
+        closeModal('modal-register-board');
       } else {
         board = await roomsApi('/api/timetable/boards', { method: 'POST', body: JSON.stringify(payload) });
         notify('Smart Board registered successfully', 'success');
@@ -2832,6 +2919,7 @@ async function saveRegisterBoard() {
         document.getElementById('register-board-key-warning').textContent = 'Copy now — won\'t be shown again';
         document.getElementById('register-board-actions-section').style.display = 'block';
         document.getElementById('register-board-device-id-input').readOnly = true;
+        await loadInitialData();
       }
       return board;
     });
@@ -2845,15 +2933,15 @@ function copyBoardApiKey() {
   const input = document.getElementById('register-board-api-key');
   if (!input || !input.value || input.value.includes('•')) return;
   navigator.clipboard.writeText(input.value).then(() => {
-    notify('API Key copied to clipboard', 'success');
+    notify('6-digit login code copied to clipboard', 'success');
   });
 }
 
 function confirmRegenerateBoardKey() {
   const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="confirmRegenerateBoardKey"]');
   customConfirm(
-    'Regenerating the API key will invalidate the current key immediately. The board device will need to be reconfigured with the new key. Are you sure?',
-    'Regenerate API Key',
+    'Generating a new 6-digit login code will invalidate the current code immediately. You will need the new code to sign back in on the board. Continue?',
+    'Generate New 6-Digit Code',
     async () => {
       await regenerateBoardApiKey(btn);
     }
@@ -2870,7 +2958,7 @@ async function regenerateBoardApiKey(btnArg) {
       const data = await roomsApi(`/api/timetable/boards/${editId}/token/regenerate`, { method: 'POST' });
       currentRegisterBoardApiKey = data.boardApiKey;
       document.getElementById('register-board-api-key').value = data.boardApiKey;
-      document.getElementById('register-board-key-warning').textContent = 'New key generated — copy now';
+      document.getElementById('register-board-key-warning').textContent = 'New 6-digit code generated — copy now';
       return data;
     });
   } catch (err) {
@@ -3000,6 +3088,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // Expose functions globally for HTML onclick handlers
 window.openRegisterBoardModal = openRegisterBoardModal;
+window.openApproveBoardModal = openApproveBoardModal;
+window.approveBoardPairingOnly = approveBoardPairingOnly;
+window.disconnectBoardToPairing = disconnectBoardToPairing;
 window.openRemoveBoardModal = openRemoveBoardModal;
 window.autoGenerateDeviceId = autoGenerateDeviceId;
 window.onRegisterBoardNameInput = onRegisterBoardNameInput;
@@ -3014,3 +3105,197 @@ window.sendReloadCommand = sendReloadCommand;
 window.sendResyncCommand = sendResyncCommand;
 window.detectBlockLocation = detectBlockLocation;
 window.detectUnitLocation = detectUnitLocation;
+
+
+// ═══════════════════════════════════════════════════════════
+// SMART BOARD WALL, STALE ALERTS, BROADCAST, BULK & TEMP CODE
+// ═══════════════════════════════════════════════════════════
+let BOARDS_WALL_MODE = false;
+
+function isBoardStaleOffline(board) {
+  if (!board || board.status === 'Awaiting') return false;
+  if (board.isOnline || board.online || board.status === 'Online') return false;
+  const lastSeen = board.lastPingAt || board.lastSeenAt || board.updatedAt;
+  if (!lastSeen) return true;
+  return (Date.now() - new Date(lastSeen).getTime()) > 5 * 60 * 1000;
+}
+
+function updateBoardsStaleAlertAndWall() {
+  const regularBoards = (Array.isArray(ALL_BOARDS) ? ALL_BOARDS : []).filter(b => b.status !== 'Awaiting');
+  const stale = regularBoards.filter(isBoardStaleOffline);
+  const alertEl = document.getElementById('boards-stale-alert');
+  const alertTxt = document.getElementById('boards-stale-alert-text');
+  if (alertEl && alertTxt) {
+    if (stale.length > 0) {
+      const names = stale.slice(0, 3).map(b => b.boardName || b.deviceId).join(', ');
+      alertTxt.textContent = `${stale.length} Smart Board${stale.length > 1 ? 's' : ''} offline for > 5 mins (${names}${stale.length > 3 ? '…' : ''}).`;
+      alertEl.style.display = 'flex';
+    } else {
+      alertEl.style.display = 'none';
+    }
+  }
+
+  const wallEl = document.getElementById('boards-wall-grid');
+  const tblWrap = document.getElementById('boards-table-wrap');
+  if (!wallEl) return;
+  wallEl.style.display = BOARDS_WALL_MODE ? 'grid' : 'none';
+  if (tblWrap) tblWrap.style.display = BOARDS_WALL_MODE ? 'none' : 'block';
+  if (!BOARDS_WALL_MODE) return;
+
+  if (!regularBoards.length) {
+    wallEl.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:32px;color:#64748b;">No registered Smart Boards yet.</div>';
+    return;
+  }
+
+  wallEl.innerHTML = regularBoards.map(b => {
+    const online = Boolean(b.isOnline || b.online || b.status === 'Online');
+    const isStale = isBoardStaleOffline(b);
+    const roomLabel = (b.roomId && (b.roomId.hallNo || b.roomId.name)) || b.roomName || 'Unassigned Room';
+    const bldgLabel = (b.buildingId && b.buildingId.name) || b.buildingName || '';
+    const lastPing = b.lastPingAt || b.lastSeenAt ? new Date(b.lastPingAt || b.lastSeenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Never';
+    const latency = b.telemetry && b.telemetry.latencyMs ? `${b.telemetry.latencyMs}ms` : '—';
+    const borderCol = online ? '#10b981' : (isStale ? '#f59e0b' : '#cbd5e1');
+    const dotCol = online ? '#10b981' : (isStale ? '#f59e0b' : '#94a3b8');
+    const statusText = online ? 'Online' : (isStale ? 'Stale (>5m)' : 'Offline');
+    const safeId = esc(String(b._id));
+    return `
+      <div style="background:#fff;border:1.5px solid ${borderCol};border-radius:16px;padding:15px;box-shadow:0 4px 14px rgba(15,23,42,0.06);display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <div>
+            <div style="font-size:14px;font-weight:800;color:#0f172a;">${esc(b.boardName || 'Smart Board')}</div>
+            <div style="font-size:12px;color:#475569;margin-top:2px;">${esc(roomLabel)}${bldgLabel ? ' · ' + esc(bldgLabel) : ''}</div>
+          </div>
+          <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;background:${online ? '#d1fae5' : (isStale ? '#fef3c7' : '#f1f5f9')};color:${online ? '#065f46' : (isStale ? '#92400e' : '#475569')};">
+            <span style="width:7px;height:7px;border-radius:50%;background:${dotCol};"></span>${statusText}
+          </span>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;color:#64748b;background:#f8fafc;padding:7px 10px;border-radius:10px;">
+          <span>ID: <code>${esc(b.deviceId || '—')}</code></span>
+          <span>Ping: ${esc(lastPing)} (${esc(latency)})</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;">
+          <button class="btn-out btn-sm" style="font-size:11px;padding:4px 8px;" onclick="sendBoardCommand('${safeId}','ping')">Ping</button>
+          <button class="btn-out btn-sm" style="font-size:11px;padding:4px 8px;" onclick="sendBoardCommand('${safeId}','reload')">Reload</button>
+          <button class="btn-out btn-sm" style="font-size:11px;padding:4px 8px;border-color:#059669;color:#047857;" onclick="issueTempBoardLoginCode('${safeId}','${esc(b.boardName || b.deviceId)}')">10m Temp Code</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function toggleBoardsWallView() {
+  BOARDS_WALL_MODE = !BOARDS_WALL_MODE;
+  const btn = document.getElementById('btn-toggle-boards-wall');
+  if (btn) btn.innerHTML = BOARDS_WALL_MODE ? '<re-icon icon="list"></re-icon> Table View' : '<re-icon icon="grid"></re-icon> Live Wall';
+  updateBoardsStaleAlertAndWall();
+}
+
+async function dispatchBulkBoardCommand(command) {
+  try {
+    const res = await roomsApi('/api/timetable/boards/bulk-command', {
+      method: 'POST',
+      body: JSON.stringify({ command })
+    });
+    if (typeof dbToast === 'function') {
+      dbToast(`Bulk "${command}" dispatched to ${res.sentCount || 0} online board(s).`, 'success');
+    }
+  } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Bulk command failed: ' + err.message, 'error');
+  }
+}
+
+async function issueTempBoardLoginCode(boardId, label) {
+  try {
+    const res = await roomsApi(`/api/timetable/boards/${encodeURIComponent(boardId)}/temp-code`, {
+      method: 'POST',
+      body: JSON.stringify({ ttlMin: 10 })
+    });
+    const expStr = res.expiresAt ? new Date(res.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '10 mins';
+    if (navigator.clipboard && res.tempCode) {
+      navigator.clipboard.writeText(res.tempCode).catch(() => {});
+    }
+    const msg = `Temporary 6-Digit Login Code for ${label || res.deviceId}:\n\n${res.tempCode}\n\nValid for 10 minutes (until ${expStr}). Permanent code unchanged. Copied to clipboard.`;
+    if (typeof customAlert === 'function') customAlert(msg, 'Temporary 10-Min Board Code');
+    else alert(msg);
+  } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Failed to generate temp code: ' + err.message, 'error');
+  }
+}
+
+function openBoardBroadcastModal() {
+  const modal = document.getElementById('modal-board-broadcast');
+  if (!modal) return;
+  const bSel = document.getElementById('bc-board-building');
+  if (bSel && Array.isArray(ALL_BUILDINGS)) {
+    bSel.innerHTML = ALL_BUILDINGS.map(b => `<option value="${esc(String(b._id))}">${esc(b.name || b.code || 'Building')}</option>`).join('');
+  }
+  const rSel = document.getElementById('bc-board-room');
+  if (rSel && Array.isArray(ALL_ROOMS)) {
+    rSel.innerHTML = ALL_ROOMS.map(r => `<option value="${esc(String(r._id))}">${esc(r.hallNo || r.name || 'Room')}</option>`).join('');
+  }
+  onBoardBroadcastScopeChange();
+  modal.style.display = 'flex';
+}
+
+function closeBoardBroadcastModal() {
+  const modal = document.getElementById('modal-board-broadcast');
+  if (modal) modal.style.display = 'none';
+}
+
+function onBoardBroadcastScopeChange() {
+  const scope = (document.getElementById('bc-board-scope') && document.getElementById('bc-board-scope').value) || 'all';
+  const bw = document.getElementById('bc-board-building-wrap');
+  const rw = document.getElementById('bc-board-room-wrap');
+  if (bw) bw.style.display = scope === 'building' ? 'block' : 'none';
+  if (rw) rw.style.display = scope === 'room' ? 'block' : 'none';
+}
+
+async function submitBoardBroadcast(active) {
+  const scope = (document.getElementById('bc-board-scope') && document.getElementById('bc-board-scope').value) || 'all';
+  const priority = (document.getElementById('bc-board-priority') && document.getElementById('bc-board-priority').value) || 'normal';
+  const durationMin = Number((document.getElementById('bc-board-duration') && document.getElementById('bc-board-duration').value) || 10);
+  const label = (document.getElementById('bc-board-label') && document.getElementById('bc-board-label').value.trim()) || (priority === 'urgent' ? 'URGENT ALERT' : 'Campus Notice');
+  const message = (document.getElementById('bc-board-message') && document.getElementById('bc-board-message').value.trim()) || '';
+  const buildingId = scope === 'building' ? (document.getElementById('bc-board-building')?.value || null) : null;
+  const roomId = scope === 'room' ? (document.getElementById('bc-board-room')?.value || null) : null;
+
+  if (active && !message) {
+    if (typeof dbToast === 'function') dbToast('Please enter a broadcast message.', 'warn');
+    return;
+  }
+  try {
+    const res = await roomsApi('/api/timetable/boards/broadcast', {
+      method: 'POST',
+      body: JSON.stringify({
+        scope,
+        buildingId,
+        roomId,
+        label,
+        message: active ? message : '',
+        emergency: priority === 'urgent',
+        category: priority === 'urgent' ? 'alert' : 'announcement',
+        durationMin,
+        active
+      })
+    });
+    closeBoardBroadcastModal();
+    if (typeof dbToast === 'function') {
+      dbToast(active ? `Broadcast pushed to ${res.sentCount || 0} online board(s).` : 'Active broadcast cleared.', 'success');
+    }
+  } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Broadcast failed: ' + err.message, 'error');
+  }
+}
+
+// Wrap renderBoardsTable to always refresh stale alerts & live wall
+(function hookRenderBoardsTable() {
+  if (typeof renderBoardsTable === 'function' && !renderBoardsTable._wallHooked) {
+    const orig = renderBoardsTable;
+    renderBoardsTable = function () {
+      const out = orig.apply(this, arguments);
+      try { updateBoardsStaleAlertAndWall(); } catch (_) {}
+      return out;
+    };
+    renderBoardsTable._wallHooked = true;
+  }
+})();

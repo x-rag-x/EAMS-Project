@@ -108,6 +108,7 @@ const TimetableCommitSchema = new Schema({
     reason:     { type: String, default: 'combined-section', maxlength: 500, trim: true }
   }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'notified exceeds max length 2000' } },
   classes:       [{ type: Schema.Types.Mixed }],
+  checks:        [{ type: Schema.Types.Mixed }],
   resolution:    { type: String, enum: ['none', 'merged', 'keep-mine'], default: 'none', maxlength: 64, trim: true },
   status: {
     type: String,

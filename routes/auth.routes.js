@@ -20,8 +20,10 @@ const { sendGenericMail } = require('../utils/mailer');
 const { reverseGeocode } = require('../utils/reverseGeocode');
 const { getSettings, getSettingsVersion } = require('../utils/settingsCache');
 const { hasSpecial, isAdminUser, resolveAccess } = require('../utils/access');
+const { resolvePreferredLandingFile } = require('../utils/staffPages');
 const { buildPagesDictionary } = require('../config/pageRegistry');
-const { matchesMaintenanceRole, computeRetryAfterSeconds } = require('../middleware/maintenance');
+const ttAccess = require('../services/ttAccess');
+const { getAuthMaintenanceSnapshot, evaluateAuthMaintenanceBlock } = require('../middleware/maintenance');
 const systemMaintenanceService = require('../services/systemMaintenance.service');
 
 const LANDING_PAGE_SETTING_MAP = {
@@ -45,8 +47,12 @@ function isPageStateHidden(pages, key) {
   return val === false || String(val || '').toLowerCase() === 'hidden';
 }
 
-function resolveSafeLanding({ isAnyAdmin, isBootstrapPending, isDev, access, pages, userRole }) {
+function resolveSafeLanding({ isAnyAdmin, isBootstrapPending, isDev, access, pages, userRole, userDoc }) {
   if (!isDev && isBootstrapPending) return 'index.html';
+  if (userRole !== 'student' && userDoc && userDoc.preferences && userDoc.preferences.defaultLandingPage) {
+    const preferred = resolvePreferredLandingFile(userDoc.preferences.defaultLandingPage, userDoc, access, pages);
+    if (preferred) return preferred;
+  }
   const selectorHidden = isPageStateHidden(pages, 'pageSelector');
   if (isAnyAdmin && !selectorHidden) return 'selector.html';
   const accessLanding = access && access.landing ? String(access.landing) : '';
@@ -255,6 +261,91 @@ async function lockForLocation(shadowUser, settingsMap, req, res, reason) {
     lockedUntil
   });
 }
+
+const runQueryWithTimeout = (q, ms = 2000) => (q && typeof q.maxTimeMS === 'function' ? q.maxTimeMS(ms) : q);
+
+// Fast pre-auth maintenance check (runs before geolocation/deviceProof/bcrypt on Sign In click)
+router.post('/maintenance-check', validate(S['POST /maintenance-check']), loginLimiter, async (req, res) => {
+  try {
+    const restoreLock = require('../services/restoreLock');
+    if (restoreLock.isActive()) {
+      return res.status(503).json({
+        ok: false,
+        blocked: true,
+        error: restoreLock.MESSAGE,
+        code: 'MAINTENANCE',
+        maintenance: true,
+        restoring: true
+      });
+    }
+
+    const snapshot = await getAuthMaintenanceSnapshot();
+    if (!snapshot.hasAnyMaintenance) {
+      return res.json({ ok: true, maintenance: false, blocked: false });
+    }
+
+    const rawIdentifier = (req.body.identifier || req.body.username || '').toLowerCase().trim();
+    const identifier = sanitizeLogField(rawIdentifier, 100);
+    if (!identifier) {
+      return res.json({ ok: true, maintenance: true, blocked: false });
+    }
+
+    const [shadowUser, teacherDoc] = await Promise.all([
+      runQueryWithTimeout(
+        M.User.findOne({ username: identifier }, null, { sanitizeFilter: true })
+          .select('username role trackId status')
+          .lean(),
+        2000
+      ),
+      runQueryWithTimeout(
+        M.Teacher.findOne({ username: identifier }, null, { sanitizeFilter: true })
+          .select('username role trackId departmentId deptId isTimeTableCoordinator specials pageRights adminFlag isAdmin isSudoAdmin isSuperAdmin isSubAdmin isHod isPrincipal')
+          .lean(),
+        2000
+      )
+    ]);
+
+    if (!shadowUser || String(shadowUser.status || '').toLowerCase() !== 'active') {
+      return res.json({ ok: true, maintenance: true, blocked: false });
+    }
+
+    const role = shadowUser.role;
+    let userDoc = null;
+    if (role === 'teacher' || role === 'admin' || role === 'sudo') {
+      userDoc = teacherDoc;
+    } else if (role === 'student') {
+      userDoc = shadowUser.trackId
+        ? { _id: shadowUser._id, username: shadowUser.username, role: 'student', trackId: shadowUser.trackId }
+        : await runQueryWithTimeout(
+            M.Student.findOne({ username: identifier }, null, { sanitizeFilter: true })
+              .select('username trackId')
+              .lean(),
+            2000
+          );
+    }
+
+    if (!userDoc) {
+      return res.json({ ok: true, maintenance: true, blocked: false });
+    }
+
+    const access = resolveAccess(role, userDoc, { env: cfg.NODE_ENV, now: new Date() });
+    const checkUser = {
+      ...userDoc,
+      _id: userDoc._id || shadowUser._id,
+      role,
+      trackId: userDoc.trackId || shadowUser.trackId
+    };
+    const gate = evaluateAuthMaintenanceBlock({ user: checkUser, access, snapshot });
+    if (gate.blocked) {
+      if (gate.retryAfter) res.set('Retry-After', String(gate.retryAfter));
+      return res.status(gate.status || 503).json({ ...gate.body, blocked: true });
+    }
+
+    return res.json({ ok: true, maintenance: true, blocked: false });
+  } catch (err) {
+    return res.json({ ok: true, maintenance: false, blocked: false });
+  }
+});
 
 // Unified authenticate: resolve identity, verify credentials, create session (S6.3: protected by IP and per-username limiters)
 router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLimiter, async (req, res) => {
@@ -484,13 +575,14 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
 
     // ── Parallel Batch 1: SecurityBlock, User, Roles, Password, Settings (S6.2: 1 Round Trip, no LoginHistory read) ──
     const initReadStart = process.hrtime.bigint();
-    const [blockResult, shadowUser, teacherDoc, studentDoc, passwordDoc, settingsMap] = await Promise.all([
+    const [blockResult, shadowUser, teacherDoc, studentDoc, passwordDoc, settingsMap, maintSnapshot] = await Promise.all([
       isDev ? Promise.resolve({ blocked: false }) : checkBlock(identifier, deviceId, clientDetails.ip),
       M.User.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('username role trackId status failedLogins lockedUntil bootstrapPending').lean().maxTimeMS(4000),
-      M.Teacher.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword isDefaultPassword firstBootAt email +passwordChangedAt').lean().maxTimeMS(4000),
+      M.Teacher.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword isDefaultPassword firstBootAt email +passwordChangedAt preferences').lean().maxTimeMS(4000),
       M.Student.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password fullName name department deptName registerNo rollNo trackId mustChangePassword email').lean().maxTimeMS(4000),
       M.Password ? M.Password.findOne({ username: identifier }, null, { sanitizeFilter: true }).lean().maxTimeMS(4000) : Promise.resolve(null),
       getSettings(['security', 'pages', 'advanced', 'maintenance', 'device']),
+      getAuthMaintenanceSnapshot(),
     ]);
     timer.mark('db_read', 'DB Read Batch (1 Round Trip)', Number(process.hrtime.bigint() - initReadStart) / 1e6);
     isDebug = !!(settingsMap?.advanced?.debugMode);
@@ -538,7 +630,6 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     const security = settingsMap?.security || {};
     const pages = settingsMap?.pages || {};
     const advanced = settingsMap?.advanced || {};
-    const maintenance = settingsMap?.maintenance || {};
 
     const maxAttempts = security.maxLoginAttempts || 3;
     const lockoutMins = security.lockoutDurationMins || 15;
@@ -606,51 +697,18 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       return res.status(401).json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' });
     }
 
-    // Maintenance & phase gates (Sudo Admin and Special-Access users are always exempt)
-    const rtMaint = await systemMaintenanceService.getMaintenanceRuntimeState().catch(() => null);
-    const loginUserObj = userDoc ? { ...userDoc, role, trackId: userDoc.trackId || shadowUser?.trackId } : { role, trackId: shadowUser?.trackId };
-    const isSpecialMaintUser = systemMaintenanceService.isUserSpecialAccess(loginUserObj, access, rtMaint);
-
-    if (!isSpecialMaintUser) {
-      if (maintenance.active) {
-        const affected = maintenance.affectedRoles?.length ? maintenance.affectedRoles : ['teacher', 'student'];
-        if (matchesMaintenanceRole({ user: loginUserObj, access, affected })) {
-          res.set('Retry-After', String(computeRetryAfterSeconds(maintenance.endTime)));
-          return res.status(503).json({
-            error: maintenance.message || 'System under maintenance.',
-            code: 'MAINTENANCE',
-            maintenance: true,
-            message: maintenance.message || 'System under maintenance.',
-            affectedRoles: affected,
-            endTime: maintenance.endTime || null,
-            startedAt: maintenance.startedAt || null,
-          });
-        }
-      } else if (rtMaint && rtMaint.inSignOutClose) {
-        res.set('Retry-After', String(computeRetryAfterSeconds(rtMaint.endsAt || rtMaint.startsAt)));
-        return res.status(503).json({
-          error: 'Scheduled maintenance starts soon. Sign-in is closed.',
-          code: 'MAINTENANCE',
-          maintenance: true,
-          phase: 'closing',
-          message: rtMaint.message || 'Scheduled maintenance is starting shortly.',
-          affectedRoles: rtMaint.affectedRoles || ['teacher', 'student'],
-          endTime: rtMaint.endsAt || null,
-          startedAt: rtMaint.startsAt || null
-        });
-      } else if (rtMaint && rtMaint.inPreLock && (access.flags?.isSub || access.flags?.isSuper)) {
-        res.set('Retry-After', String(computeRetryAfterSeconds(rtMaint.endsAt || rtMaint.startsAt)));
-        return res.status(503).json({
-          error: 'Scheduled maintenance freeze is active. Admin sign-in is on hold.',
-          code: 'MAINT_ADMIN_HELD',
-          maintenance: true,
-          phase: 'freeze',
-          message: rtMaint.message || 'Scheduled maintenance starts within 15 minutes.',
-          affectedRoles: rtMaint.affectedRoles || ['teacher', 'student'],
-          endTime: rtMaint.endsAt || null,
-          startedAt: rtMaint.startsAt || null
-        });
-      }
+    // Maintenance & phase gates (system maintenance, scheduled phases, and timetable push windows)
+    const loginUserObj = userDoc
+      ? { ...userDoc, _id: userDoc._id || shadowUser?._id, role, trackId: userDoc.trackId || shadowUser?.trackId }
+      : { _id: shadowUser?._id, role, trackId: shadowUser?.trackId };
+    const loginMaintGate = evaluateAuthMaintenanceBlock({
+      user: loginUserObj,
+      access,
+      snapshot: maintSnapshot
+    });
+    if (loginMaintGate.blocked) {
+      if (loginMaintGate.retryAfter) res.set('Retry-After', String(loginMaintGate.retryAfter));
+      return res.status(loginMaintGate.status || 503).json(loginMaintGate.body);
     }
     // ── Verify password (bcrypt) (B13: verify M.Password belongs to same trackId) ──
     const validPasswordDoc = (passwordDoc && passwordDoc.trackId && shadowUser.trackId && passwordDoc.trackId === shadowUser.trackId)
@@ -1314,10 +1372,11 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       isDev,
       access,
       pages,
-      userRole: role
+      userRole: role,
+      userDoc
     });
     const redirectTo = finalLanding;
-    const redirectUrl = `/${finalLanding}`;
+    const redirectUrl = finalLanding.startsWith('/') ? finalLanding : `/${finalLanding}`;
 
     const specialsArr = Array.isArray(userDoc.specials) ? userDoc.specials : [];
     const isHod = access.flags.isHod;
@@ -1374,6 +1433,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
         isTimeTableCoordinator,
         TTdeptName,
         specials: specialsArr,
+        preferences: userDoc.preferences || {},
       }
     });
 
@@ -1626,6 +1686,10 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
   if (!isDev) {
     return res.status(403).json({ error: 'Available only in development mode' });
   }
+  const restoreLock = require('../services/restoreLock');
+  if (restoreLock.isActive()) {
+    return res.status(503).json({ error: restoreLock.MESSAGE, code: 'MAINTENANCE', maintenance: true, restoring: true });
+  }
   try {
     const rawIdentifier = (req.body.identifier || req.body.username || '').toLowerCase().trim();
     const identifier = sanitizeLogField(rawIdentifier, 100);
@@ -1649,11 +1713,12 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
     clientDevice.deviceName = deviceName;
     if (clientDevice.deviceType) clientDevice.deviceType = sanitizeLogField(clientDevice.deviceType, 50);
 
-    const [shadowUserFound, teacherDoc, studentDoc, settingsMap] = await Promise.all([
+    const [shadowUserFound, teacherDoc, studentDoc, settingsMap, maintSnapshot] = await Promise.all([
       M.User.findOne({ username: identifier }).select('username role trackId status failedLogins lockedUntil bootstrapPending').lean(),
-      M.Teacher.findOne({ username: identifier }).select('username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword').lean(),
+      M.Teacher.findOne({ username: identifier }).select('username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword preferences').lean(),
       M.Student.findOne({ username: identifier }).select('username fullName name department deptName registerNo rollNo trackId').lean(),
       getSettings(['pages', 'security', 'advanced']),
+      getAuthMaintenanceSnapshot(),
     ]);
 
     let shadowUser = shadowUserFound;
@@ -1719,6 +1784,21 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
     }
 
     const access = resolveAccess(role, userDoc, { env: cfg.NODE_ENV, now: new Date() });
+    const devUserObj = {
+      ...userDoc,
+      _id: userDoc._id || shadowUser._id,
+      role,
+      trackId: userDoc.trackId || shadowUser.trackId
+    };
+    const devMaintGate = evaluateAuthMaintenanceBlock({
+      user: devUserObj,
+      access,
+      snapshot: maintSnapshot
+    });
+    if (devMaintGate.blocked) {
+      if (devMaintGate.retryAfter) res.set('Retry-After', String(devMaintGate.retryAfter));
+      return res.status(devMaintGate.status || 503).json(devMaintGate.body);
+    }
     const pages = settingsMap?.pages || {};
 
     if (role === 'student') {
@@ -1938,7 +2018,8 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
       isDev: false,
       access,
       pages,
-      userRole: role
+      userRole: role,
+      userDoc
     });
 
     const specialsArr = Array.isArray(userDoc.specials) ? userDoc.specials : [];
@@ -1964,7 +2045,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
       mustChangePassword: false,
       bootstrapPending: false,
       redirectTo: finalLanding,
-      redirectUrl: `/${finalLanding}`,
+      redirectUrl: finalLanding.startsWith('/') ? finalLanding : `/${finalLanding}`,
       sessionClass,
       role,
       identityType: 'human',
@@ -1995,6 +2076,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
         isTimeTableCoordinator,
         TTdeptName,
         specials: specialsArr,
+        preferences: userDoc.preferences || {},
       }
     });
 
@@ -2238,7 +2320,21 @@ router.post('/refresh', validate(S['POST /refresh']), async (req, res) => {
       return res.status(401).json({ error: 'Account is inactive, locked, or not found', code: 'ACCOUNT_INACTIVE' });
     }
 
-    const secSettings = (await getSettings(['security'])).security || {};
+    const [secSettingsMap, maintSnapshot] = await Promise.all([
+      getSettings(['security']),
+      getAuthMaintenanceSnapshot()
+    ]);
+    const secSettings = secSettingsMap.security || {};
+    const refreshAccess = resolveAccess('student', studentDoc, { env: cfg.NODE_ENV, now: new Date() });
+    const refreshMaintGate = evaluateAuthMaintenanceBlock({
+      user: { ...studentDoc, _id: studentDoc._id, role: 'student', trackId: studentDoc.trackId || userDoc.trackId },
+      access: refreshAccess,
+      snapshot: maintSnapshot
+    });
+    if (refreshMaintGate.blocked) {
+      if (refreshMaintGate.retryAfter) res.set('Retry-After', String(refreshMaintGate.retryAfter));
+      return res.status(refreshMaintGate.status || 503).json(refreshMaintGate.body);
+    }
     if (secSettings.forcePasswordChange !== false && studentDoc.mustChangePassword) {
       const pwChangeToken = createPwChangeToken({
         _id: userDoc._id,
@@ -2340,6 +2436,41 @@ router.get('/access', authMiddleware, validate(S['GET /access']), asyncHandler(a
     }
 
     const pages = buildPagesDictionary ? buildPagesDictionary(req.user, access) : (access.pages || {});
+    // Timetable shares:
+    // - Non-coordinator with active Edit share gets Timetable Matrix-only access on /timetable (Workspace Hub hidden).
+    // - View/Comment-only sharees do NOT get pages.timetable; they use /timetable/share/... instead.
+    if (pages && req.user && req.user.role !== 'student' && req.user.kind !== 'student') {
+      try {
+        const activeShares = await ttAccess.getActiveSharesForUser(req.user);
+        if (!pages.timetable) {
+          const hasEditShare = activeShares.some(s => ttAccess.normalizeShareLevel(s.level) === 'edit');
+          if (hasEditShare) {
+            pages.timetable = {
+              module: '+grid',
+              actions: ['view', 'edit'],
+              scope: 'shared',
+              dept: req.user.department || req.user.deptName || null,
+              deptId: req.user.deptId || null,
+              allowedTabs: ['grid'],
+              via: 'share:edit',
+              hideWorkspaceHub: true
+            };
+          }
+        }
+        if (activeShares.length > 0 || pages.timetable) {
+          pages['timetable-share'] = {
+            module: '*',
+            actions: ['view', 'comment'],
+            scope: 'shared',
+            dept: req.user.department || req.user.deptName || null,
+            deptId: req.user.deptId || null,
+            allowedTabs: ['*']
+          };
+        }
+      } catch (ttErr) {
+        console.warn('[GET /api/auth/access] timetable share check failed:', ttErr.message);
+      }
+    }
     // Bulk imports: class advisors in a department where "Class advisors can use Bulk imports" is on,
     // and staff an import is shared with, may open the page. Every bulk route still checks the
     // action on the server (services/bulk/access.js requireBulk + loadBatch).
@@ -2403,7 +2534,8 @@ router.get('/access', authMiddleware, validate(S['GET /access']), asyncHandler(a
         TTdeptName: req.user.TTdeptName || '',
         isHod: Boolean(req.user.isHod || access.isHod),
         isPrincipal: Boolean(req.user.isPrincipal || access.isPrincipal),
-        pages: pages || access.pages || {}
+        pages: pages || access.pages || {},
+        preferences: req.user?.preferences || {}
       },
       access,
       accessRole,

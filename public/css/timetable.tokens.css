@@ -4,21 +4,27 @@
  * ───────────────────────────────────────────────────────────────── */
 
 :root {
+  /* Stacking scale: drawer < modal < dropdown < toast (C1). Modals must open above the Scratchpad drawer (1050). */
+  --z-drawer: 1050;
+  --z-modal: 1100;
+  --z-dropdown: 1150;
+  --z-toast: 1200;
+
   /* Enhanced accessibility contrast for muted text */
-  --tmu: #557555;            /* was #5a7a5a, now passes 4.5:1 AA on --gP canvas */
+  --tmu: #5c5a80;            /* passes 6.5:1 AA on white */
   --danger-tx: #b91c1c;      /* 5.3:1 accessible danger text on light red tint */
 
   /* Development Lens Tokens */
-  --tt-dev-ink: #92400e;
-  --tt-dev-bg: #fef3c7;
-  --tt-dev-edge: #fde68a;
-  --tt-dev-accent: #d97706;
+  --tt-dev-ink: #3b3770;
+  --tt-dev-bg: #ecebf7;
+  --tt-dev-edge: #d3d0ee;
+  --tt-dev-accent: #3b3770;
 
   /* Production Lens Tokens */
-  --tt-prod-ink: #166534;
-  --tt-prod-bg: #dcfce7;
-  --tt-prod-edge: #bbf7d0;
-  --tt-prod-accent: var(--gD, #1b5e20);
+  --tt-prod-ink: #b3361b;
+  --tt-prod-bg: #fff0ec;
+  --tt-prod-edge: #ffd2c6;
+  --tt-prod-accent: var(--gB, #ff6b4a);
 
   /* Diff / Delta Tokens */
   --tt-add-ink: #166534;
@@ -29,7 +35,7 @@
   --tt-del-bg: #fee2e2;   /* Diff: removed (6.8:1) */
 
   /* High-Contrast Focus Ring */
-  --tt-focus: 0 0 0 2px #ffffff, 0 0 0 4px var(--gD, #1b5e20);
+  --tt-focus: 0 0 0 2px #ffffff, 0 0 0 4px var(--gD, #1d1b3a);
 
   /* Unified Radii & Spacing Scale */
   --tt-r-cell: 8px;

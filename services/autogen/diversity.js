@@ -71,10 +71,11 @@ function summarizeGridDiff(baseGrid, candidateGrid) {
 }
 
 function candidateRankTuple(c) {
-  // Lower hardViolations, lower unplacedCount, higher prefScore
+  // Lower hardViolations, lower unplacedCount, lower postAuditIssues, higher prefScore
   return [
     Number(c.hardViolationCount ?? 999),
     Number(c.unplacedCount ?? 999),
+    Number(c.postAuditIssues ?? 0),
     -(Number(c.prefScore ?? 0))
   ];
 }

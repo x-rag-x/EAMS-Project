@@ -183,7 +183,23 @@
     const rawTeachers = (ctx.TEACHERS && ctx.TEACHERS.length)
       ? ctx.TEACHERS
       : [...new Set((annotatedAll || []).map(e => e.teacher).filter(Boolean))];
-    const teachers = [...new Set(rawTeachers)].filter(Boolean).sort((a, b) => a.localeCompare(b));
+    // Only the signed-in user's department staff are listed (a TTC sees their own department's load,
+    // not the load of other departments' staff who teach into the same classes).
+    const deptScopeId = String(ctx.userDeptId || '');
+    const teacherDeptId = tDoc => {
+      const d = tDoc && tDoc.deptId;
+      return d ? String(d._id || d.id || d) : '';
+    };
+    const inScope = name => {
+      if (!deptScopeId) return true;
+      try {
+        const lim = ctx.getTeacherPolicyLimits(name, null);
+        return teacherDeptId(lim && lim.tDoc) === deptScopeId;
+      } catch (_) {
+        return false;
+      }
+    };
+    const teachers = [...new Set(rawTeachers)].filter(Boolean).filter(inScope).sort((a, b) => a.localeCompare(b));
 
     const activeNamesSet = new Set();
     annotatedAll.forEach(e => {
@@ -196,7 +212,7 @@
       activeNamesSet.add(selectedTeacher);
     }
 
-    const facultyRows = Array.from(activeNamesSet).map(facName => {
+    const facultyRows = Array.from(activeNamesSet).filter(inScope).map(facName => {
       const sum = ctx.getTeacherSummaryData(facName, annotatedAll, ctxForWl);
       const lim = ctx.getTeacherPolicyLimits(facName, ctxForWl);
       const dept = ctx.getTeacherDeptCode(facName) || '';
@@ -293,9 +309,8 @@
   }
 
   function renderHeaderAndTabs(ds, ctx) {
-    const isSettingsTab = ctx.workloadTab === 'settings';
     const isScheduleTab = ctx.workloadTab === 'schedule';
-    const isWorkloadTab = !isScheduleTab && !isSettingsTab;
+    const isWorkloadTab = !isScheduleTab;
     const exportBtnLabel = isScheduleTab ? 'Export schedule CSV' : 'Export workload CSV';
 
     const gliderStyle = _lastGliderRect
@@ -303,63 +318,90 @@
       : '';
 
     return `
+      <div class="tt-hub-header wl-top-header">
+        <div>
+          <h1>Faculty Workload &amp; Schedule</h1>
+          <p>Inspect teaching load balance, weekly schedules, and Rule Book policy compliance.</p>
+        </div>
+        <div class="wl-head-actions">
+          ${isScheduleTab ? renderFacultyDropdownOnly(ds.selectedTeacher, ds.teachers, ctx) : ''}
+          ${ctx.canEditSettings ? `<button type="button" class="wl-btn wl-pill-btn" id="wl-open-rulebook-policy-btn"><span>Workload limits in Rule Book</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></button>` : ''}
+          <button type="button" class="wl-btn wl-pill-btn" id="export-workload-btn">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M8 11l4 4 4-4M5 20h14"></path></svg>
+            <span>${esc(exportBtnLabel)}</span>
+          </button>
+        </div>
+      </div>
+      ${isScheduleTab ? `
       <div class="wl-header-shell">
         <div class="wl-tabs-strip">
           <div class="wl-tabs-list tt-hub-pills has-glider" role="tablist" aria-label="Faculty workload views"${gliderStyle}>
             <span class="tt-hub-pill-glider" aria-hidden="true"${_lastGliderRect ? ' style="opacity:1"' : ''}></span>
             <button type="button" class="wl-tab-btn tt-hub-filter-btn ${isWorkloadTab ? 'active is-active' : ''}" id="tab-workload-fac" role="tab" aria-selected="${isWorkloadTab ? 'true' : 'false'}">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M3 20h18"></path></svg>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"></path></svg>
               <span>Workload distribution</span>
             </button>
             <button type="button" class="wl-tab-btn tt-hub-filter-btn ${isScheduleTab ? 'active is-active' : ''}" id="tab-workload-sch" role="tab" aria-selected="${isScheduleTab ? 'true' : 'false'}">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M9 3v5M15 3v5"></path></svg>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg>
               <span>Weekly schedule</span>
             </button>
-            ${ctx.canEditSettings ? `
-              <button type="button" class="wl-tab-btn tt-hub-filter-btn ${isSettingsTab ? 'active is-active' : ''}" id="tab-workload-set" role="tab" aria-selected="${isSettingsTab ? 'true' : 'false'}">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                <span>Settings</span>
-              </button>
-            ` : ''}
           </div>
-          ${!isSettingsTab ? `
-            <div class="wl-head-actions">
-              ${isScheduleTab ? renderFacultyDropdownOnly(ds.selectedTeacher, ds.teachers, ctx) : ''}
-              <button type="button" class="wl-btn" id="export-workload-btn">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 11l5 5 5-5M4 21h16"></path></svg>
-                <span>${esc(exportBtnLabel)}</span>
-              </button>
-            </div>
-          ` : ''}
         </div>
       </div>
+      ` : ''}
     `;
   }
 
   function renderWorkloadDistributionTab(ds) {
     const c = ds.counts;
     const filters = [
-      { id: 'all', label: 'All faculty', count: c.all, dot: '#2E7D32' },
-      { id: 'over', label: 'Over limit', count: c.over, dot: '#C62828' },
-      { id: 'ok', label: 'Within range', count: c.ok, dot: '#66BB6A' },
-      { id: 'low', label: 'Below minimum', count: c.low, dot: '#D97706' },
-      { id: 'none', label: 'No policy', count: c.none, dot: '#9AA89A' }
+      { id: 'all', label: 'All faculty', count: c.all, dotStyle: '' },
+      { id: 'over', label: 'Over limit', count: c.over, dotStyle: 'background:#ff6b4a;' },
+      { id: 'ok', label: 'Within range', count: c.ok, dotStyle: 'background:#3b3770;' },
+      { id: 'low', label: 'Below minimum', count: c.low, dotStyle: 'border:2px solid #ff6b4a;background:transparent;' },
+      { id: 'none', label: 'No policy', count: c.none, dotStyle: 'background:#a6a3cc;' }
     ];
 
-    const filterBarHtml = `
-      <div class="wl-filter-bar">
-        ${filters.map(f => `
-          <button type="button" class="wl-btn ${uiState.filter === f.id ? 'is-active-filter' : ''}" data-wl-filter="${f.id}" aria-pressed="${uiState.filter === f.id ? 'true' : 'false'}">
-            <span class="wl-filter-dot" style="background:${f.dot};"></span>
-            <span>${esc(f.label)}</span>
-            <b>${f.count}</b>
-          </button>
-        `).join('')}
+    const gliderStyle = _lastGliderRect
+      ? ` style="--tt-glider-x:${_lastGliderRect.x}px;--tt-glider-w:${_lastGliderRect.w}px;"`
+      : '';
 
-        <input type="search" class="wl-fc wl-search-fc" id="wl-search-input" aria-label="Search faculty" placeholder="Search faculty" value="${esc(uiState.searchQuery)}" autocomplete="off" spellcheck="false">
-        <button type="button" class="wl-btn wl-sort-btn" id="wl-sort-toggle">
-          ${uiState.sortDesc ? 'Highest load first' : 'Lowest load first'}
-        </button>
+    const filterBarHtml = `
+      <div class="wl-filter-bar wf-toolbar" style="flex-direction:column;align-items:stretch;gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%;">
+          <div class="wl-tabs-list tt-hub-pills has-glider" role="tablist" aria-label="Faculty workload views"${gliderStyle}>
+            <span class="tt-hub-pill-glider" aria-hidden="true"${_lastGliderRect ? ' style="opacity:1"' : ''}></span>
+            <button type="button" class="wl-tab-btn tt-hub-filter-btn active is-active" id="tab-workload-fac" role="tab" aria-selected="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"></path></svg>
+              <span>Workload distribution</span>
+            </button>
+            <button type="button" class="wl-tab-btn tt-hub-filter-btn" id="tab-workload-sch" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg>
+              <span>Weekly schedule</span>
+            </button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto;">
+            <div class="wl-search-wrap">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4 4"></path></svg>
+              <input type="search" class="wl-fc wl-search-fc" id="wl-search-input" aria-label="Search faculty" placeholder="Search faculty" value="${esc(uiState.searchQuery)}" autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%;">
+          <div class="wl-fchips">
+            ${filters.map(f => `
+              <button type="button" class="wl-fchip ${uiState.filter === f.id ? 'on' : ''}" data-wl-filter="${f.id}" aria-pressed="${uiState.filter === f.id ? 'true' : 'false'}">
+                ${f.dotStyle ? `<i style="${f.dotStyle}"></i>` : ''}
+                <span>${esc(f.label)}</span>
+                <b>${f.count}</b>
+              </button>
+            `).join('')}
+          </div>
+          <button type="button" class="wl-btn wl-pill-btn wl-sort-btn" id="wl-sort-toggle" style="margin-left:auto;">
+            <span>${uiState.sortDesc ? 'Highest load first' : 'Lowest load first'}</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+          </button>
+        </div>
       </div>
     `;
 
@@ -374,34 +416,55 @@
   function renderWorkloadCardInner(ds) {
     const filtered = filterAndSortRows(ds.facultyRows);
     const scaleMax = ds.scaleMax || 24;
-    const pc = n => ((Math.max(0, Number(n || 0)) / scaleMax) * 100).toFixed(2) + '%';
+    const pc = n => ((Math.max(0, Number(n || 0)) / scaleMax) * 100).toFixed(3) + '%';
+
+    // Dominant policy for legend & footer summary
+    const polRows = ds.facultyRows.filter(r => r.hasPolicy && r.allowedMax !== null && r.allowedMax > 0);
+    const domPol = polRows[0] || null;
+    const domMin = domPol && domPol.weeklyMin > 0 ? Number(domPol.weeklyMin) : null;
+    const domMax = domPol ? Number(domPol.allowedMax) : scaleMax;
+    const domRole = domPol ? domPol.role : 'Faculty';
+
+    const cardTopBar = `
+      <div class="wl-card-top">
+        <b>Periods a week</b>
+        <span style="flex:1"></span>
+        <span class="wl-legend-item"><i style="background:#3b3770;"></i>Theory</span>
+        <span class="wl-legend-item"><i style="background:#a9a4e3;"></i>Lab</span>
+        <span class="wl-legend-item"><i style="border:2px dashed #ff6b4a;background:#fff0eb;box-sizing:border-box;"></i>Short of the minimum</span>
+        ${domPol ? `<span class="wl-legend-item"><i style="background:#e0def3;"></i>Policy range, ${domMin || 0} to ${domMax}</span>` : ''}
+      </div>
+    `;
+
+    const midTick = Math.round(scaleMax / 2);
+    const q1Tick = Math.round(scaleMax / 4);
+    const minTickHtml = (domMin && domMin > 0 && domMin < scaleMax)
+      ? `<span class="wl-tick-min" style="left:${pc(domMin)};">${domMin} min</span>`
+      : '';
 
     const headRow = `
       <div class="wl-ledger-head">
         <span>Faculty</span>
-        <span class="wl-ledger-scale">
-          <span>0</span>
-          <span class="wl-scale-legend">
-            <span>Periods/wk:</span>
-            <span class="wl-scale-key"><i class="wl-scale-swatch" style="background:#D97706;"></i> Lab</span>
-            <span class="wl-scale-key"><i class="wl-scale-swatch" style="background:#2E7D32;"></i> Theory</span>
-            <span class="wl-scale-key"><i class="wl-scale-swatch" style="background:#0F766E;"></i> Total</span>
-            <span>· Shaded band = policy range</span>
-          </span>
-          <span>${scaleMax}</span>
-        </span>
-        <span>Total</span>
+        <div class="wl-scale-axis">
+          <span class="wl-tick" style="left:0%;">0</span>
+          ${q1Tick > 0 && q1Tick < midTick ? `<span class="wl-tick" style="left:${pc(q1Tick)};">${q1Tick}</span>` : ''}
+          <span class="wl-tick" style="left:${pc(midTick)};">${midTick}</span>
+          ${minTickHtml}
+          <span class="wl-tick" style="left:100%;">${scaleMax}</span>
+        </div>
+        <span style="text-align:right;">Total</span>
         <span>Status</span>
       </div>
     `;
 
     if (!filtered.length) {
       return `
+        ${cardTopBar}
         <div class="wl-ledger-scroll">
           ${headRow}
           <div class="wl-empty-row">
             <span>No faculty match this search and filter.</span>
-            <button type="button" class="wl-btn" id="wl-clear-find">Show all faculty</button>
+            <button type="button" class="wl-btn wl-pill-btn" id="wl-clear-find">Show all faculty</button>
           </div>
         </div>
       `;
@@ -412,35 +475,33 @@
       const hasPol = Boolean(r.hasPolicy && r.allowedMax !== null && r.allowedMax > 0);
       const maxTxt = hasPol ? String(r.allowedMax) : '—';
       const minVal = (hasPol && r.weeklyMin !== null && r.weeklyMin > 0) ? Number(r.weeklyMin) : 0;
-      const capVal = hasPol ? Number(r.allowedMax) : 0;
-      const bandWidth = Math.max(0, capVal - minVal);
+      const capVal = hasPol ? Number(r.allowedMax) : scaleMax;
+      const bandRight = Math.max(0, 100 - (Math.min(scaleMax, capVal) / scaleMax) * 100).toFixed(3) + '%';
       const isOpen = Boolean(uiState.expandedFaculty && uiState.expandedFaculty.toLowerCase() === r.name.toLowerCase());
-      const isOver = key === 'over';
       const courses = buildExpandedCourses(r);
       const theoryH = Number(r.theoryHours || 0);
       const labH = Number(r.labHours || 0);
       const workH = theoryH + labH;
-      const theoryLabel = theoryH >= 2 ? `${theoryH}T` : (theoryH > 0 ? String(theoryH) : '');
-      const labLabel = labH >= 2 ? `${labH}L` : (labH > 0 ? String(labH) : '');
-      const barTitle = hasPol
-        ? `Lab ${labH} · Theory ${theoryH} · Total ${workH} / Policy ${minVal}–${capVal}`
-        : `Lab ${labH} · Theory ${theoryH} · Total ${workH} (No policy)`;
+      const gapCount = (hasPol && minVal > 0 && workH < minVal) ? (minVal - workH) : 0;
 
-      let barLayersHtml = '';
-      if (theoryH > 0 && labH > 0) {
-        const isEqual = theoryH === labH;
-        const labZ = labH <= theoryH ? 3 : 2;
-        const theoryZ = theoryH < labH ? 3 : 2;
-        barLayersHtml = `
-          <span class="wl-bar-seg is-total ${isOver ? 'is-over' : ''}" style="width:${pc(workH)};">${workH}</span>
-          <span class="wl-bar-seg is-theory" style="width:${pc(theoryH)};z-index:${theoryZ};">${theoryLabel}</span>
-          <span class="wl-bar-seg is-lab ${isEqual ? 'is-half' : ''}" style="width:${pc(labH)};z-index:${labZ};">${labLabel}</span>
-        `;
-      } else if (theoryH > 0) {
-        barLayersHtml = `<span class="wl-bar-seg is-theory ${isOver ? 'is-over-solo' : ''}" style="width:${pc(theoryH)};z-index:2;box-shadow:none;">${theoryLabel}</span>`;
-      } else if (labH > 0) {
-        barLayersHtml = `<span class="wl-bar-seg is-lab ${isOver ? 'is-over-solo' : ''}" style="width:${pc(labH)};z-index:2;box-shadow:none;">${labLabel}</span>`;
-      }
+      const theoryLabel = theoryH >= 3 ? `${theoryH} theory` : (theoryH > 0 ? String(theoryH) : '');
+      const labLabel = labH >= 4 ? `${labH} lab` : (labH > 0 ? String(labH) : '');
+      const theoryRadius = labH > 0 ? '9px 0 0 9px' : '9px';
+      const labRadius = theoryH > 0 ? '0 9px 9px 0' : '9px';
+
+      const tipTitle = esc(r.name);
+      const tipLine1 = `${theoryH} theory + ${labH} lab = ${workH} periods a week.`;
+      const tipLine2 = !hasPol
+        ? 'No workload policy configured for this role.'
+        : (gapCount > 0
+          ? `${gapCount} periods below the minimum of ${minVal}. The allowed range is ${minVal} to ${capVal}.`
+          : (workH > capVal
+            ? `${workH - capVal} periods above the maximum of ${capVal}. The allowed range is ${minVal} to ${capVal}.`
+            : `Within the allowed range of ${minVal} to ${capVal} periods.`));
+
+      const statusBadge = key === 'ok'
+        ? `<span class="wl-stt is-ok"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>${esc(statusLabel(r))}</span>`
+        : `<span class="wl-stt is-${key}">${esc(statusLabel(r))}</span>`;
 
       return `
         <div class="wl-row-item ${isOpen ? 'is-open' : ''} ${_skipRowEntrance ? 'no-anim' : ''}" style="--wl-i:${idx};" data-wl-row-name="${esc(r.name)}">
@@ -453,16 +514,25 @@
               </span>
             </span>
 
-            <span class="wl-bar-track" title="${esc(barTitle)}">
-              ${hasPol ? `<span class="wl-bar-band" style="left:${pc(minVal)};width:${pc(bandWidth)};"></span>` : ''}
-              <span class="wl-bar-fill-layer">${barLayersHtml}</span>
+            <span class="wl-bar-track" style="--wl-max:${scaleMax};">
+              <span class="wl-trk" style="--wl-max:${scaleMax};"></span>
+              ${hasPol && minVal > 0 ? `<span class="wl-band" style="left:${pc(minVal)};right:${bandRight};--wl-band-cols:${Math.max(1, capVal - minVal)};"></span>` : ''}
+              ${gapCount > 0 ? `<span class="wl-gap" style="left:${pc(workH)};width:${pc(gapCount)};">${gapCount >= 2 ? '−' + gapCount : ''}</span>` : ''}
+              ${theoryH > 0 ? `<span class="wl-grp is-theory" style="--n:${theoryH};left:0%;width:${pc(Math.min(scaleMax, theoryH))};border-radius:${theoryRadius};" title="${theoryH} theory periods">${esc(theoryLabel)}</span>` : ''}
+              ${labH > 0 ? `<span class="wl-grp is-lab" style="--n:${labH};left:${pc(Math.min(scaleMax, theoryH))};width:${pc(Math.max(0, Math.min(scaleMax - theoryH, labH)))};border-radius:${labRadius};" title="${labH} lab periods">${esc(labLabel)}</span>` : ''}
+              ${hasPol && minVal > 0 ? `<span class="wl-minl" style="left:${pc(minVal)};"></span>` : ''}
+              <span class="wl-tip" role="tooltip">
+                <b>${tipTitle}</b>
+                <span class="wl-tip-sub">${esc(tipLine1)}</span>
+                <span class="wl-tip-note">${esc(tipLine2)}</span>
+              </span>
             </span>
 
             <span class="wl-total-cell">
-              <b class="wl-total-num">${r.totalLoad}</b><span class="wl-mu"> / ${esc(maxTxt)}</span>
+              <b class="wl-total-num">${r.totalLoad}</b><span class="wl-mu"> of ${esc(maxTxt)}</span>
             </span>
 
-            <span class="wl-status-chip is-${key}">${esc(statusLabel(r))}</span>
+            <span>${statusBadge}</span>
           </button>
 
           <div class="wl-acc-drawer" aria-hidden="${isOpen ? 'false' : 'true'}">
@@ -491,9 +561,13 @@
     }).join('');
 
     return `
+      ${cardTopBar}
       <div class="wl-ledger-scroll">
         ${headRow}
         ${rowsHtml}
+      </div>
+      <div class="wl-card-foot">
+        ${filtered.length} faculty${domPol ? ` · ${esc(domRole)} policy: minimum ${domMin || 0}, maximum ${domMax} periods a week` : ''}
       </div>
     `;
   }
@@ -632,14 +706,14 @@
           <div class="wl-detail-foot-box">
             <h4>Subjects (${target.subjectsArr.length})</h4>
             <div class="wl-pill-wrap">
-              ${target.subjectsArr.length ? target.subjectsArr.map(sub => `<span class="wl-tag wl-hover-chip" data-wl-hl-kind="subject" data-wl-hl-val="${esc(sub)}">${esc(sub)}</span>`).join('') : '<span style="font-size:11.5px;color:var(--tmu)">—</span>'}
+              ${target.subjectsArr.length ? target.subjectsArr.map(sub => `<button type="button" class="wl-tag wl-chip-sub wl-hover-chip" data-wl-hl-kind="subject" data-wl-hl-val="${esc(sub)}"><span class="wl-chip-dot"></span>${esc(sub)}</button>`).join('') : '<span style="font-size:11.5px;color:var(--tmu)">—</span>'}
             </div>
           </div>
           <div class="wl-detail-foot-box">
             <h4>Sections &amp; Rooms</h4>
             <div class="wl-pill-wrap">
-              ${target.sectionsArr.map(sec => `<span class="pill pri wl-hover-chip" data-wl-hl-kind="section" data-wl-hl-val="${esc(sec)}" style="font-size:10.5px;padding:2px 7px;">${esc(sec)}</span>`).join('')}
-              ${target.roomsArr.map(rm => `<span class="wl-tag wl-hover-chip" data-wl-hl-kind="room" data-wl-hl-val="${esc(rm)}"><re-icon icon="pin"></re-icon> ${esc(rm)}</span>`).join('')}
+              ${target.sectionsArr.map(sec => `<button type="button" class="wl-tag wl-chip-sec wl-hover-chip" data-wl-hl-kind="section" data-wl-hl-val="${esc(sec)}">${esc(sec)}</button>`).join('')}
+              ${target.roomsArr.map(rm => `<button type="button" class="wl-tag wl-chip-room wl-hover-chip" data-wl-hl-kind="room" data-wl-hl-val="${esc(rm)}"><re-icon icon="pin" size="12"></re-icon> ${esc(rm)}</button>`).join('')}
               ${(!target.sectionsArr.length && !target.roomsArr.length) ? '<span style="font-size:11.5px;color:var(--tmu)">—</span>' : ''}
             </div>
           </div>
@@ -660,124 +734,20 @@
     return `<div class="wl-sched-stack">${ds.facultyRows.map(r => renderSingleFacultyScheduleOnly(ds, ctx, r.name)).join('')}</div>`;
   }
 
-  const DEFAULT_POLICY_RULES = [
-    { designation: 'Professor', minPerWeek: 14, maxPerWeek: 18, maxPerDay: 4, maxInRow: 2, floorLoad: 8 },
-    { designation: 'Associate Professor', minPerWeek: 16, maxPerWeek: 20, maxPerDay: 4, maxInRow: 3, floorLoad: 10 },
-    { designation: 'Assistant Professor', minPerWeek: 18, maxPerWeek: 24, maxPerDay: 5, maxInRow: 3, floorLoad: 10 },
-    { designation: 'Lecturer', minPerWeek: 18, maxPerWeek: 24, maxPerDay: 5, maxInRow: 3, floorLoad: 10 },
-    { designation: 'Default', minPerWeek: 18, maxPerWeek: 24, maxPerDay: 5, maxInRow: 3, floorLoad: 10 }
-  ];
-
-  function getSettingsRulesForDept(deptId, ctx) {
-    const list = Array.isArray(ctx.workloadPolicies) ? ctx.workloadPolicies : [];
-    const found = list.find(p => String((p.deptId && (p.deptId._id || p.deptId)) || '') === String(deptId || ''));
-    if (found && Array.isArray(found.designationRules) && found.designationRules.length) {
-      return found.designationRules.map(r => ({
-        designation: r.designation || 'Default',
-        minPerWeek: Number(r.minPerWeek ?? 18),
-        maxPerWeek: Number(r.maxPerWeek ?? 24),
-        maxPerDay: Number(r.maxPerDay ?? 5),
-        maxInRow: Number(r.maxInRow ?? 3),
-        floorLoad: Number(r.floorLoad ?? 0)
-      }));
-    }
-    return DEFAULT_POLICY_RULES.map(r => ({ ...r }));
-  }
-
-  function renderSettingsTab(ctx) {
-    if (!ctx.canEditSettings) {
-      return `<div class="wl-card"><div class="wl-empty-inline"><h3>Access restricted</h3><p>Only Timetable Coordinators (TTC) and Heads of Department (HoD) can configure workload settings.</p></div></div>`;
-    }
-
-    const depts = Array.isArray(ctx.departments) ? ctx.departments : [];
-    if (!uiState.settingsDeptId) {
-      uiState.settingsDeptId = String(ctx.userDeptId || (depts[0] && (depts[0]._id || depts[0].id)) || '');
-      uiState.settingsRules = null;
-    }
-    if (!uiState.settingsRules) {
-      uiState.settingsRules = getSettingsRulesForDept(uiState.settingsDeptId, ctx);
-    }
-
-    const rules = uiState.settingsRules || [];
-
-    return `
-      <div class="wl-settings-bar">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <label for="wl-settings-dept" style="font-size:12.5px;font-weight:600;color:#1A2E1A;">Department</label>
-          <select id="wl-settings-dept" class="wl-fc" style="min-width:240px;">
-            ${depts.length ? depts.map(d => {
-              const id = String(d._id || d.id || '');
-              const label = d.name ? `${d.name}${d.code ? ` (${d.code})` : ''}` : (d.code || id);
-              return `<option value="${esc(id)}" ${id === String(uiState.settingsDeptId) ? 'selected' : ''}>${esc(label)}</option>`;
-            }).join('') : `<option value="">No departments found</option>`}
-          </select>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <button type="button" class="wl-btn" id="wl-settings-add-row">+ Add designation</button>
-          <button type="button" class="wl-btn" id="wl-settings-reset">Reset to defaults</button>
-        </div>
-      </div>
-
-      <div class="wl-card">
-        <div class="wl-table-wrap">
-          <table class="wl-settings-table">
-            <thead>
-              <tr>
-                <th>Designation</th>
-                <th>Min / week</th>
-                <th>Max / week</th>
-                <th>Max / day</th>
-                <th>Max in row</th>
-                <th>Floor load</th>
-                <th style="width:70px;text-align:right;">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rules.map((r, i) => `
-                <tr data-wl-rule-idx="${i}">
-                  <td><input type="text" class="wl-settings-desig" data-wl-rule-field="designation" value="${esc(r.designation)}" placeholder="e.g. Professor"></td>
-                  <td><input type="number" min="0" max="60" class="wl-settings-num" data-wl-rule-field="minPerWeek" value="${Number(r.minPerWeek ?? 0)}"></td>
-                  <td><input type="number" min="1" max="60" class="wl-settings-num" data-wl-rule-field="maxPerWeek" value="${Number(r.maxPerWeek ?? 24)}"></td>
-                  <td><input type="number" min="1" max="12" class="wl-settings-num" data-wl-rule-field="maxPerDay" value="${Number(r.maxPerDay ?? 5)}"></td>
-                  <td><input type="number" min="1" max="10" class="wl-settings-num" data-wl-rule-field="maxInRow" value="${Number(r.maxInRow ?? 3)}"></td>
-                  <td><input type="number" min="0" max="40" class="wl-settings-num" data-wl-rule-field="floorLoad" value="${Number(r.floorLoad ?? 0)}"></td>
-                  <td style="text-align:right;">
-                    <button type="button" class="wl-btn" data-wl-rule-remove="${i}" style="height:30px;padding:0 10px;font-size:11.5px;" ${rules.length <= 1 ? 'disabled' : ''}>Remove</button>
-                  </td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-        <div class="wl-settings-foot">
-          <span class="wl-mu">Changes apply immediately to Workload distribution policy bands and status limits.</span>
-          <button type="button" class="wl-btn wl-soft" id="wl-settings-save">Save workload policy</button>
-        </div>
-      </div>
-    `;
-  }
+  /* Workload policy settings migrated to Rule Book & Settings (public/js/pages/timetableRulebook.module.js) */
 
   function render(ctx) {
     _lastCtx = ctx;
     _skipRowEntrance = false;
-    const isSettingsTab = ctx.workloadTab === 'settings';
     const isScheduleTab = ctx.workloadTab === 'schedule';
 
     const ds = collectFacultyDataset(ctx);
-    if (!isScheduleTab && !isSettingsTab && !ds.isAll && !uiState.expandedFaculty) {
+    if (!isScheduleTab && !ds.isAll && !uiState.expandedFaculty) {
       uiState.expandedFaculty = ds.selectedTeacher;
     }
 
     const headerHtml = renderHeaderAndTabs(ds, ctx);
-    let bodyHtml;
-
-    if (isSettingsTab) {
-      bodyHtml = renderSettingsTab(ctx);
-    } else if (isScheduleTab) {
-      bodyHtml = renderScheduleContent(ds, ctx);
-    } else {
-      bodyHtml = renderWorkloadDistributionTab(ds);
-    }
+    const bodyHtml = isScheduleTab ? renderScheduleContent(ds, ctx) : renderWorkloadDistributionTab(ds);
 
     return `<div class="wl-shell" id="tt-wl-root">${headerHtml}<div class="wl-shell" id="tt-wl-body">${bodyHtml}</div></div>`;
   }
@@ -823,9 +793,7 @@
       ? document.activeElement.selectionStart
       : null;
 
-    if (_lastCtx.workloadTab === 'settings') {
-      body.innerHTML = renderSettingsTab(_lastCtx);
-    } else if (_lastCtx.workloadTab === 'schedule') {
+    if (_lastCtx.workloadTab === 'schedule') {
       body.innerHTML = renderScheduleContent(ds, _lastCtx);
     } else {
       _skipRowEntrance = false;
@@ -924,43 +892,8 @@
         return;
       }
 
-      if (e.target.closest('#wl-settings-add-row')) {
-        uiState.settingsRules = [...(uiState.settingsRules || []), { designation: '', minPerWeek: 16, maxPerWeek: 22, maxPerDay: 5, maxInRow: 3, floorLoad: 10 }];
-        refreshPartial('all');
-        return;
-      }
-
-      if (e.target.closest('#wl-settings-reset')) {
-        uiState.settingsRules = DEFAULT_POLICY_RULES.map(r => ({ ...r }));
-        refreshPartial('all');
-        return;
-      }
-
-      const removeRuleBtn = e.target.closest('[data-wl-rule-remove]');
-      if (removeRuleBtn) {
-        const idx = Number(removeRuleBtn.dataset.wlRuleRemove);
-        if (Array.isArray(uiState.settingsRules) && uiState.settingsRules.length > 1) {
-          uiState.settingsRules.splice(idx, 1);
-          refreshPartial('all');
-        }
-        return;
-      }
-
-      if (e.target.closest('#wl-settings-save')) {
-        if (!uiState.settingsDeptId || typeof _lastCtx.saveWorkloadPolicy !== 'function') return;
-        const cleaned = (uiState.settingsRules || [])
-          .map(r => ({
-            designation: String(r.designation || '').trim(),
-            minPerWeek: Number(r.minPerWeek || 0),
-            maxPerWeek: Number(r.maxPerWeek || 1),
-            maxPerDay: Number(r.maxPerDay || 1),
-            maxInRow: Number(r.maxInRow || 1),
-            floorLoad: Number(r.floorLoad || 0)
-          }))
-          .filter(r => r.designation);
-        if (cleaned.length) {
-          _lastCtx.saveWorkloadPolicy(uiState.settingsDeptId, cleaned);
-        }
+      if (e.target.closest('#wl-open-rulebook-policy-btn')) {
+        if (typeof _lastCtx.selectWorkloadTab === 'function') _lastCtx.selectWorkloadTab('settings');
       }
     });
 
@@ -979,32 +912,12 @@
       }
     });
 
-    root.addEventListener('change', function (e) {
-      const target = e.target;
-      if (!target || !_lastCtx) return;
-
-      if (target.id === 'wl-settings-dept') {
-        uiState.settingsDeptId = target.value || '';
-        uiState.settingsRules = getSettingsRulesForDept(uiState.settingsDeptId, _lastCtx);
-        refreshPartial('all');
+    function applyChipHighlight(item, chip) {
+      if (!chip) {
+        item.classList.remove('wl-has-hover');
+        item.querySelectorAll('.ttx-card-wrap.wl-slot-hl').forEach(card => card.classList.remove('wl-slot-hl'));
         return;
       }
-
-      const ruleField = target.dataset.wlRuleField;
-      if (ruleField) {
-        const rowEl = target.closest('[data-wl-rule-idx]');
-        const idx = rowEl ? Number(rowEl.dataset.wlRuleIdx) : -1;
-        if (idx >= 0 && Array.isArray(uiState.settingsRules) && uiState.settingsRules[idx]) {
-          uiState.settingsRules[idx][ruleField] = ruleField === 'designation' ? target.value : Number(target.value || 0);
-        }
-      }
-    });
-
-    root.addEventListener('mouseover', function (e) {
-      const chip = e.target.closest('[data-wl-hl-kind]');
-      if (!chip) return;
-      const item = chip.closest('.wl-sched-item');
-      if (!item) return;
       const kind = chip.dataset.wlHlKind;
       const val = String(chip.dataset.wlHlVal || '').trim().toLowerCase();
       if (!val) return;
@@ -1020,6 +933,29 @@
           : norm === val;
         card.classList.toggle('wl-slot-hl', isMatch);
       });
+    }
+
+    root.addEventListener('click', function (e) {
+      const chip = e.target.closest('[data-wl-hl-kind]');
+      if (!chip) return;
+      const item = chip.closest('.wl-sched-item');
+      if (!item) return;
+      const wasActive = chip.classList.contains('is-active');
+      item.querySelectorAll('[data-wl-hl-kind].is-active').forEach(c => c.classList.remove('is-active'));
+      if (wasActive) {
+        applyChipHighlight(item, null);
+        return;
+      }
+      chip.classList.add('is-active');
+      applyChipHighlight(item, chip);
+    });
+
+    root.addEventListener('mouseover', function (e) {
+      const chip = e.target.closest('[data-wl-hl-kind]');
+      if (!chip) return;
+      const item = chip.closest('.wl-sched-item');
+      if (!item) return;
+      applyChipHighlight(item, chip);
     });
 
     root.addEventListener('mouseout', function (e) {
@@ -1029,8 +965,8 @@
       if (related === chip) return;
       const item = chip.closest('.wl-sched-item');
       if (!item) return;
-      item.classList.remove('wl-has-hover');
-      item.querySelectorAll('.ttx-card-wrap.wl-slot-hl').forEach(card => card.classList.remove('wl-slot-hl'));
+      const activeChip = item.querySelector('[data-wl-hl-kind].is-active');
+      applyChipHighlight(item, activeChip);
     });
   }
 

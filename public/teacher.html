@@ -15,6 +15,7 @@
   <script src="/js/core/btnState.js" defer></script>
   <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/teacher.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/mxm.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/control.attendance.css">
   <link rel="stylesheet" href="/css/teacher.attendance.css">
 
@@ -80,6 +81,11 @@
             <button class="sb-item msb-item" id="sn-registry" onclick="nav('registry')" type="button">
               <span class="msb-ico"><re-icon icon="table"></re-icon></span>
               <span class="msb-lbl-clip"><span class="msb-lbl">Attendance Registry</span></span>
+              <span class="sb-badge msb-badge">ADV</span>
+            </button>
+            <button class="sb-item msb-item" id="sn-advisor-tt" onclick="nav('advisor-tt')" type="button">
+              <span class="msb-ico"><re-icon icon="calendar-days"></re-icon></span>
+              <span class="msb-lbl-clip"><span class="msb-lbl">Class Timetable</span></span>
               <span class="sb-badge msb-badge">ADV</span>
             </button>
           </div>
@@ -1130,7 +1136,9 @@
           </tr>
         </thead>
         <tbody id="lh-table-body">
-          <tr><td colspan="7" style="text-align:center;padding:32px;color:var(--tdi);">Loading leave records…</td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:68%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:64%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:58%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:72%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:66%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:54%;"></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -1207,7 +1215,9 @@
           </tr>
         </thead>
         <tbody id="od-pending-tbody">
-          <tr><td colspan="7" style="text-align:center;padding:32px;color:var(--tdi);">Loading pending OD approvals…</td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:68%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:64%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:58%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:72%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:66%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:54%;"></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -1258,7 +1268,9 @@
           </tr>
         </thead>
         <tbody id="od-history-tbody">
-          <tr><td colspan="9" style="text-align:center;padding:32px;color:var(--tdi);">Loading OD history…</td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:68%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:64%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:58%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:72%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:66%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:54%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -1335,7 +1347,9 @@
           </tr>
         </thead>
         <tbody id="tl-apps-tbody">
-          <tr><td colspan="9" style="text-align:center;padding:28px;color:var(--tdi);">Loading your leave requests…</td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:68%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:64%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:58%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:72%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:66%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:54%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -1386,7 +1400,9 @@
           </tr>
         </thead>
         <tbody id="tl-sub-inbox-tbody">
-          <tr><td colspan="7" style="text-align:center;padding:28px;color:var(--tdi);">Loading substitution requests…</td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:68%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:64%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:58%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:72%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:66%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:54%;"></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -1415,7 +1431,9 @@
           </tr>
         </thead>
         <tbody id="tl-hod-tbody">
-          <tr><td colspan="7" style="text-align:center;padding:28px;color:var(--tdi);">Loading department requests…</td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:68%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:64%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:58%;"></div></td></tr>
+          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:72%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:66%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:54%;"></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -1603,7 +1621,9 @@
             </tr>
           </thead>
           <tbody id="dv-disputes-tbody">
-            <tr><td colspan="8" style="text-align:center;padding:28px;color:var(--tdi);">Loading disputes queue…</td></tr>
+            <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td></tr>
+            <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:68%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:64%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:58%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td></tr>
+            <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:72%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:66%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:54%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td></tr>
           </tbody>
         </table>
       </div>
@@ -1617,6 +1637,16 @@
   </div>
 </div>
 
+
+<div class="pg" id="pg-advisor-tt">
+  <div class="page-hd">
+    <div>
+      <div class="page-title"><re-icon icon="calendar-days"></re-icon> Class Timetable</div>
+      <div class="page-sub">Read-only published Month, Week &amp; Day timetable for your advised class.</div>
+    </div>
+  </div>
+  <div id="advisor-tt-root"></div>
+</div>
 
 <div class="pg" id="pg-roster">
   <div class="page-hd">
@@ -2249,6 +2279,7 @@
         <div style="font-size:16px;font-weight:700;margin-top:4px;" id="qr-modal-title">Live Attendance Session</div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;">
+        <button id="btn-qr-push-board" onclick="pushActiveQrToBoard()" style="background:#059669;border:1px solid rgba(52,211,153,0.5);color:#fff;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;"><re-icon icon="tv" size="14"></re-icon> Push to Board</button>
         <button onclick="toggleQrFullscreen()" style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#fff;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;"><re-icon icon="fullscreen" size="14"></re-icon> Projector</button>
         <button onclick="hideQrModal()" style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#fff;border-radius:8px;padding:6px 10px;font-size:14px;cursor:pointer;line-height:1;" title="Close QR View (keep running)" aria-label="Close QR View"><re-icon icon="x" size="14"></re-icon></button>
       </div>
@@ -2285,7 +2316,7 @@
       <div><div style="font-size:16px;font-weight:700;color:#0f172a;">Live QR Attendance Review</div><div style="font-size:12px;color:#64748b;">Verify student participation before saving to official attendance record</div></div>
       <button onclick="closeQrReviewModal()" style="background:none;border:none;font-size:20px;cursor:pointer;color:#64748b;" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
     </div>
-    <div style="padding:16px 20px;overflow-y:auto;flex:1;" id="qr-review-body"><table class="tbl" style="width:100%;font-size:12.5px;"><thead><tr><th style="width:40px;">#</th><th>Reg No</th><th>Student Name</th><th>Live Status</th><th>Security</th><th>QR Token &amp; Timing</th><th>Mark Final</th></tr></thead><tbody id="qr-review-tbody"><tr><td colspan="7" style="text-align:center;padding:20px;color:#94a3b8;">Loading participation records...</td></tr></tbody></table></div>
+    <div style="padding:16px 20px;overflow-y:auto;flex:1;" id="qr-review-body"><table class="tbl" style="width:100%;font-size:12.5px;"><thead><tr><th style="width:40px;">#</th><th>Reg No</th><th>Student Name</th><th>Live Status</th><th>Security</th><th>QR Token &amp; Timing</th><th>Mark Final</th></tr></thead><tbody id="qr-review-tbody"><tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td></tr><tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td></tr></tbody></table></div>
     <div style="padding:14px 20px;border-top:1px solid #e2e8f0;background:#f8fafc;display:flex;justify-content:space-between;align-items:center;"><button onclick="closeQrReviewModal()" style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;color:#334155;">Back to Session</button><button class="btn-pri" onclick="applyAndSaveQrAttendance()" style="background:#16a34a;padding:9px 20px;font-size:13px;"><re-icon icon="save" size="14"></re-icon> Apply &amp; Save Attendance</button></div>
   </div>
 </div>
@@ -2779,6 +2810,7 @@
 <script src="/js/core/searchableDropdown.js" defer></script>
 <script src="/js/pages/teacherTimetable.module.js?v=3.0.0-sb1" defer></script>
 <script src="/js/shared/ttNotice.shared.js" defer></script>
+<script src="/js/shared/mxmReadOnly.shared.js" defer></script>
 <script src="/js/shared/grievance.shared.js" defer></script>
 <script src="/js/pages/teacher/griev.js" defer></script>
 <script src="/js/pages/teacher.page.js?v=3.0.0-sb1" defer></script>
@@ -2809,5 +2841,67 @@
   </div>
 </div>
 <script src="/js/core/notifications.page.js" defer></script>
+
+<!-- ── QR START: PUSH TO SMART BOARD CHOICE MODAL ── -->
+<div id="modal-qr-board-choice" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.78);backdrop-filter:blur(6px);z-index:9995;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#ffffff;border-radius:22px;width:100%;max-width:440px;box-shadow:0 24px 48px rgba(0,0,0,0.35);overflow:hidden;text-align:center;">
+    <div style="background:linear-gradient(135deg,#064e3b,#047857);color:#ecfdf5;padding:22px 24px;">
+      <div style="display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:14px;background:rgba(255,255,255,0.15);margin-bottom:10px;">
+        <re-icon icon="tv" size="22"></re-icon>
+      </div>
+      <div style="font-size:18px;font-weight:800;">Push Live QR to Smart Board?</div>
+      <div style="font-size:13px;opacity:0.9;margin-top:6px;line-height:1.45;">Display the rotating QR code and live student check-in feed on the classroom Smart Board when the timer starts.</div>
+    </div>
+    <div style="padding:20px 22px;display:flex;flex-direction:column;gap:10px;">
+      <button onclick="confirmQrBoardChoice(true)" style="width:100%;padding:13px 16px;border-radius:12px;border:none;background:linear-gradient(135deg,#059669,#047857);color:#fff;font-size:14px;font-weight:800;cursor:pointer;box-shadow:0 6px 16px rgba(5,150,105,0.28);">
+        <re-icon icon="tv" size="15"></re-icon> Push to Board &amp; Start Timer
+      </button>
+      <button onclick="confirmQrBoardChoice(false)" style="width:100%;padding:12px 16px;border-radius:12px;border:1.5px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13.5px;font-weight:700;cursor:pointer;">
+        Phone Only (Start Timer)
+      </button>
+      <button onclick="closeQrBoardChoiceModal()" style="width:100%;padding:8px;border:none;background:transparent;color:#64748b;font-size:12.5px;font-weight:600;cursor:pointer;">
+        Cancel
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ── FACULTY ONE-TAP PUSH NOTICE TO SMART BOARD MODAL ── -->
+<div id="modal-faculty-board-prompt" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.72);backdrop-filter:blur(5px);z-index:9992;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#ffffff;border-radius:20px;width:100%;max-width:460px;box-shadow:0 24px 48px rgba(0,0,0,0.3);overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#064e3b,#047857);color:#ecfdf5;padding:16px 20px;display:flex;align-items:center;justify-content:space-between;">
+      <div>
+        <div style="font-size:15px;font-weight:800;">Push Notice to Classroom Board</div>
+        <div style="font-size:12px;opacity:0.85;">Instantly show a timed prompt on your current room's Smart Board</div>
+      </div>
+      <button onclick="closeFacultyBoardPromptModal()" style="background:rgba(255,255,255,0.15);border:none;color:#fff;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700;">✕</button>
+    </div>
+    <div style="padding:18px 20px;display:flex;flex-direction:column;gap:12px;">
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        <button type="button" onclick="setFacultyBoardPreset('Quiz starts in 5 minutes — keep phones away.')" style="font-size:11.5px;padding:5px 10px;border-radius:999px;border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46;font-weight:700;cursor:pointer;">Quiz in 5 mins</button>
+        <button type="button" onclick="setFacultyBoardPreset('Please submit your lab records on the desk now.')" style="font-size:11.5px;padding:5px 10px;border-radius:999px;border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46;font-weight:700;cursor:pointer;">Submit Lab Records</button>
+        <button type="button" onclick="setFacultyBoardPreset('Silence please — Viva / Evaluation in progress.')" style="font-size:11.5px;padding:5px 10px;border-radius:999px;border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46;font-weight:700;cursor:pointer;">Viva in Progress</button>
+      </div>
+      <div>
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Notice Message</label>
+        <textarea id="fac-board-msg" rows="3" style="width:100%;padding:10px 12px;border-radius:10px;border:1.5px solid #cbd5e1;font-size:13.5px;box-sizing:border-box;" placeholder="Type a short notice for the classroom Smart Board…" maxlength="240"></textarea>
+      </div>
+      <div>
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Display Duration</label>
+        <select id="fac-board-dur" style="width:100%;padding:9px 12px;border-radius:10px;border:1.5px solid #cbd5e1;font-size:13px;">
+          <option value="5">5 minutes</option>
+          <option value="10" selected>10 minutes</option>
+          <option value="15">15 minutes</option>
+          <option value="30">30 minutes</option>
+        </select>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+        <button onclick="closeFacultyBoardPromptModal()" style="padding:9px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;font-size:13px;font-weight:700;cursor:pointer;">Cancel</button>
+        <button onclick="submitFacultyBoardPrompt()" style="padding:9px 16px;border-radius:10px;border:none;background:#059669;color:#fff;font-size:13px;font-weight:800;cursor:pointer;">Push to Board</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 </body>
 </html>

@@ -8,11 +8,11 @@
 
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('./ttTime.shared'));
   } else {
-    root.TTConflicts = factory();
+    root.TTConflicts = factory(root.TTTime);
   }
-}(typeof self !== 'undefined' ? self : this, function () {
+}(typeof self !== 'undefined' ? self : this, function (TTTime) {
   'use strict';
 
   const DEFAULT_TIMING_SETS = [
@@ -87,6 +87,9 @@
    * Calculates startMin and endMin for a slot based on timing set.
    */
   function getSlotInterval(slot, timingSet) {
+    if (TTTime && typeof TTTime.getSlotInterval === 'function') {
+      return TTTime.getSlotInterval(slot, timingSet);
+    }
     const day = String(slot.day || 'Monday').trim();
     const periodNum = Number(slot.period || 1);
     const span = Math.max(1, Number(slot.span || 1));

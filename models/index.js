@@ -58,12 +58,16 @@ const autoGenModels = require('./autoGen.model');
 const semesterSubjectSetModels = require('./semesterSubjectSet.model');
 const userTimetableScratchpadModels = require('./userTimetableScratchpad.model');
 const aggregatedCountModels = require('./aggregatedCount.model');
+const mxmModels = require('./mxm.model');
+const timetableExportModels = require('./timetableExport.model');
 
 module.exports = {
   ...timetableCommitModels,
   ...timetableWorkspaceModels,
   ...timetablePhase4Models,
   ...aggregatedCountModels,
+  ...mxmModels,
+  ...timetableExportModels,
   ...userTimetableScratchpadModels,
   ...bulkImportBatchModels,
   ...importWindowModels,

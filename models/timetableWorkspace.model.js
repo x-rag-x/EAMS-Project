@@ -74,7 +74,7 @@ const TimetableWorkspaceSchema = new Schema({
     addedBy:     { type: Schema.Types.ObjectId, ref: 'User' },
     addedAt:     { type: Date, default: Date.now }
   }], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'collaborators exceeds max length 200' } },
-  versionBucketMinutes: { type: Number, enum: [5, 10, 15, 30, 60], default: 15 },
+  versionBucketMinutes: { type: Number, enum: [5, 10, 15, 30, 60], default: 30 },
   seq:           { type: Number, default: 0 },
   draftAllocations: { type: [Schema.Types.Mixed], default: [] },
   lastActivityAt:{ type: Date, default: Date.now },
@@ -194,6 +194,7 @@ const WorkspaceShareSchema = new Schema({
   levelChangedAt: { type: Date, default: null },
   doneAt:         { type: Date, default: null },
   revokedAt:      { type: Date, default: null },
+  shareCode:      { type: String, default: '', trim: true, maxlength: 64 },
   note:           { type: String, default: '', trim: true, maxlength: 2000 }
 }, { timestamps: true });
 
@@ -202,6 +203,7 @@ WorkspaceShareSchema.index({ toDeptId: 1, status: 1 });
 WorkspaceShareSchema.index({ workspaceId: 1, userId: 1, status: 1 });
 WorkspaceShareSchema.index({ userId: 1, status: 1 });
 WorkspaceShareSchema.index({ status: 1, expiresAt: 1 });
+WorkspaceShareSchema.index({ shareCode: 1 }, { sparse: true });
 
 // ── TimetableUserState: Replaces localStorage / sessionStorage for Timetable State ──
 const TimetableUserStateSchema = new Schema({
@@ -246,10 +248,12 @@ TimetableDraftSchema.index({ workspaceId: 1, seq: -1 });
 const DraftOpSchema = new Schema({
   draftId:     { type: Schema.Types.ObjectId, required: true, index: true },
   workspaceId: { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', default: null, index: true },
-  classId:     { type: Schema.Types.ObjectId, ref: 'Class', required: true },
+  classId:     { type: Schema.Types.ObjectId, ref: 'Class', default: null },
   seq:         { type: Number, required: true },
-  slotKey:     { type: String, required: true, maxlength: 64, trim: true }, // e.g. 'Monday_1'
-  type:        { type: String, enum: ['slot.set', 'slot.clear', 'slot.move', 'slot.swap', 'slot.span', 'class.add', 'class.remove', 'autogen', 'restore', 'merge', 'import'], required: true, maxlength: 64, trim: true },
+  slotKey:     { type: String, default: '', maxlength: 64, trim: true }, // e.g. 'Monday_1'
+  type:        { type: String, enum: ['slot.set', 'slot.clear', 'slot.move', 'slot.swap', 'slot.span', 'slot.pin', 'slot.comment', 'comment.add', 'comment.resolve', 'class.add', 'class.remove', 'autogen', 'autogen.option', 'autogen.clash_resolve', 'autogen.apply', 'restore', 'merge', 'import'], required: true, maxlength: 64, trim: true },
+  actionLabel: { type: String, default: '', maxlength: 200, trim: true },
+  meta:        { type: Schema.Types.Mixed, default: null },
   before:      { type: Schema.Types.Mixed, default: null },
   after:       { type: Schema.Types.Mixed, default: null },
   userId:      { type: Schema.Types.ObjectId, ref: 'User', required: true },
@@ -262,18 +266,21 @@ const DraftOpSchema = new Schema({
   kind:        { type: String, enum: ['edit', 'undo', 'redo'], default: 'edit', maxlength: 64, trim: true },
   revertsGroup:{ type: String, default: null, maxlength: 64, trim: true },       // for undo/redo: the step it undoes or redoes
   replaced:    { type: [Schema.Types.Mixed], default: [] }, // sessions this action displaced (so undo can bring them back)
-  offline:     { type: Boolean, default: false }
+  offline:     { type: Boolean, default: false },
+  expiresAt:   { type: Date, default: null }
 }, { timestamps: true });
 
 DraftOpSchema.index({ draftId: 1, clientOpId: 1 }, { unique: true });
 DraftOpSchema.index({ draftId: 1, seq: -1 });
 DraftOpSchema.index({ draftId: 1, classId: 1, slotKey: 1, seq: -1 });
+DraftOpSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
-// ── DraftVersion: 15-Minute IST Time Bucket Version ──
+// ── DraftVersion: 30-Minute IST Time Bucket Version (20-day TTL unless permanently saved) ──
 const DraftVersionSchema = new Schema({
   draftId:     { type: Schema.Types.ObjectId, required: true, index: true },
   workspaceId: { type: Schema.Types.ObjectId, ref: 'TimetableWorkspace', default: null },
-  bucketKey:   { type: String, required: true, maxlength: 64, trim: true }, // e.g. '2026-10-31T16:15'
+  ownerUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  bucketKey:   { type: String, required: true, maxlength: 64, trim: true }, // e.g. '2026-10-31T16:00'
   startedAt:   { type: Date, required: true },
   endedAt:     { type: Date, required: true },
   firstSeq:    { type: Number, required: true },
@@ -288,17 +295,26 @@ const DraftVersionSchema = new Schema({
   stats: {
     added:     { type: Number, default: 0 },
     changed:   { type: Number, default: 0 },
-    removed:   { type: Number, default: 0 }
+    removed:   { type: Number, default: 0 },
+    moved:     { type: Number, default: 0 },
+    comments:  { type: Number, default: 0 },
+    autogen:   { type: Number, default: 0 }
   },
   endSnapshot: { type: Schema.Types.Mixed, default: {} }, // { [classId]: [GridSlot] }
   pinned:      { type: Boolean, default: false },
+  savedAt:     { type: Date, default: null },
+  savedBy:     { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  savedByName: { type: String, default: '', maxlength: 120, trim: true },
+  expiresAt:   { type: Date, default: () => new Date(Date.now() + 20 * 24 * 60 * 60 * 1000) },
   label:       { type: String, default: '', maxlength: 120, trim: true },
-  source:      { type: String, enum: ['auto', 'manual', 'autogen', 'restore', 'merge'], default: 'auto', maxlength: 64, trim: true },
+  source:      { type: String, enum: ['auto', 'manual', 'autogen', 'restore', 'merge', 'comment', 'move'], default: 'auto', maxlength: 64, trim: true },
   late:        { type: Boolean, default: false }
 }, { timestamps: true });
 
 DraftVersionSchema.index({ draftId: 1, bucketKey: 1, source: 1 });
 DraftVersionSchema.index({ draftId: 1, startedAt: -1 });
+DraftVersionSchema.index({ draftId: 1, ownerUserId: 1, status: 1 });
+DraftVersionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 // ── WorkspaceLink: Shareable Cryptographic URL State ──
 const WorkspaceLinkSchema = new Schema({

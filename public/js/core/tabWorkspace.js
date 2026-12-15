@@ -141,6 +141,114 @@
       window.addEventListener('keydown', this._onGlobalShortcut);
     }
 
+    _positionLauncherMenu(newTabBtn, launcherMenu) {
+      if (!newTabBtn || !launcherMenu) return;
+      const bar = document.getElementById('tt-tabstrip-bar');
+      const btnRect = newTabBtn.getBoundingClientRect();
+      const barRect = bar ? bar.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth };
+      const menuWidth = 290;
+      let left = btnRect.left - barRect.left;
+      if (left + menuWidth > barRect.width - 12) {
+        left = Math.max(8, barRect.width - menuWidth - 12);
+      }
+      launcherMenu.style.left = `${Math.max(8, Math.round(left))}px`;
+      launcherMenu.style.right = 'auto';
+      launcherMenu.style.top = `${Math.round(btnRect.bottom - barRect.top + 6)}px`;
+    }
+
+    _hideTabHoverTip() {
+      const tip = document.getElementById('tt-tab-hover-tip');
+      if (tip) tip.remove();
+    }
+
+    _showTabHoverTip(chip, fullTitle) {
+      this._hideTabHoverTip();
+      if (!chip || !fullTitle) return;
+      const tip = document.createElement('div');
+      tip.id = 'tt-tab-hover-tip';
+      tip.className = 'tt-tab-hover-tip';
+      tip.textContent = fullTitle;
+      document.body.appendChild(tip);
+      const rect = chip.getBoundingClientRect();
+      const tipRect = tip.getBoundingClientRect();
+      let left = rect.left + (rect.width / 2) - (tipRect.width / 2);
+      left = Math.max(8, Math.min(left, window.innerWidth - tipRect.width - 8));
+      const top = Math.max(4, rect.top - tipRect.height - 8);
+      tip.style.left = `${Math.round(left)}px`;
+      tip.style.top = `${Math.round(top)}px`;
+    }
+
+    _closeTabContextMenu() {
+      const existing = document.getElementById('tt-tab-context-menu');
+      if (existing) existing.remove();
+    }
+
+    _showTabContextMenu(e, tab) {
+      e.preventDefault();
+      e.stopPropagation();
+      this._closeTabContextMenu();
+      this._hideTabHoverTip();
+
+      const menu = document.createElement('div');
+      menu.id = 'tt-tab-context-menu';
+      menu.className = 'tt-tab-context-menu';
+      menu.setAttribute('role', 'menu');
+
+      const activeTab = this.activeTabId ? this.tabs.get(this.activeTabId) : null;
+      const otherClosable = Array.from(this.tabs.values()).filter(t => !t.isPinned && t.id !== tab.id);
+
+      const addItem = (label, onClick, isDanger = false) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tt-tab-ctx-item' + (isDanger ? ' danger' : '');
+        btn.setAttribute('role', 'menuitem');
+        btn.textContent = label;
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          this._closeTabContextMenu();
+          onClick();
+        });
+        menu.appendChild(btn);
+      };
+
+      const addSep = () => {
+        const sep = document.createElement('div');
+        sep.className = 'tt-tab-ctx-sep';
+        menu.appendChild(sep);
+      };
+
+      if (this.isSplit) {
+        addItem('Exit Split View', () => this.exitSplit());
+      } else if (activeTab && activeTab.id !== tab.id) {
+        addItem(`Split with ${activeTab.title}`, () => this.toggleSplit(tab.id));
+      } else if (this.tabs.size >= 2) {
+        addItem('Split View', () => this.toggleSplit());
+      }
+
+      if (tab.id !== this.activeTabId) {
+        addItem(`Switch to ${tab.title}`, () => this.activateTab(tab.id));
+      }
+
+      if (!tab.isPinned || otherClosable.length > 0) {
+        addSep();
+      }
+      if (!tab.isPinned) {
+        addItem('Close Tab', () => this.closeTab(tab.id), true);
+      }
+      if (otherClosable.length > 0) {
+        addItem('Close Other Tabs', () => {
+          otherClosable.forEach(t => this.closeTab(t.id));
+        }, true);
+      }
+
+      document.body.appendChild(menu);
+      const mRect = menu.getBoundingClientRect();
+      const left = Math.max(8, Math.min(e.clientX, window.innerWidth - mRect.width - 8));
+      const top = Math.max(8, Math.min(e.clientY, window.innerHeight - mRect.height - 8));
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.top = `${Math.round(top)}px`;
+    }
+
     _initControls() {
       // New Tab Button
       const newTabBtn = document.getElementById('tt-new-tab-btn');
@@ -153,6 +261,7 @@
             this.onPopulateLauncher(launcherMenu);
           }
           launcherMenu.style.display = isOpen ? 'none' : 'flex';
+          if (!isOpen) this._positionLauncherMenu(newTabBtn, launcherMenu);
           const overflowMenu = document.getElementById('tt-overflow-menu');
           if (overflowMenu) overflowMenu.style.display = 'none';
         });
@@ -218,6 +327,9 @@
         }
         if (!e.target.closest('#tt-overflow-menu') && !e.target.closest('#tt-overflow-btn')) {
           if (overflowMenu) overflowMenu.style.display = 'none';
+        }
+        if (!e.target.closest('#tt-tab-context-menu')) {
+          this._closeTabContextMenu();
         }
       });
 
@@ -352,11 +464,13 @@
       this._mountTabChip(tab);
       this._mountTabPane(tab);
 
-      // Invoke page renderer to populate pane content
-      try {
-        this.renderTab(tab, tab.paneEl);
-      } catch (err) {
-        console.error(`[TabWorkspace] Error rendering tab "${id}":`, err);
+      // Invoke page renderer only when the tab is activated (avoid background restore clobbering full-page views)
+      if (activate) {
+        try {
+          this.renderTab(tab, tab.paneEl);
+        } catch (err) {
+          console.error(`[TabWorkspace] Error rendering tab "${id}":`, err);
+        }
       }
 
       // Update tabstrip overflow button state
@@ -379,16 +493,20 @@
     _mountTabChip(tab) {
       if (!this.tabstripEl) return;
 
+      const isHubTab = tab.id === 'main-matrix';
+      const isLockedTab = isHubTab || Boolean(tab.isPinned);
+
       const chip = document.createElement('div');
-      chip.className = 'tt-tab-chip' + (tab.isPinned ? ' tt-tab-pinned' : '');
+      chip.className = 'tt-tab-chip'
+        + (tab.isPinned ? ' tt-tab-pinned' : '')
+        + (isHubTab ? ' tt-tab-hub' : '');
       chip.id = `tab-${tab.id.replace(/[^a-zA-Z0-9-_]/g, '_')}`;
       chip.dataset.tabId = tab.id;
       chip.setAttribute('role', 'tab');
       chip.setAttribute('aria-controls', `pane-${tab.id.replace(/[^a-zA-Z0-9-_]/g, '_')}`);
       chip.setAttribute('aria-selected', 'false');
       chip.setAttribute('tabindex', '-1');
-      chip.setAttribute('draggable', 'true');
-      chip.title = tab.title;
+      chip.setAttribute('draggable', isLockedTab ? 'false' : 'true');
 
       chip.innerHTML = `
         <span class="tt-tab-icon" aria-hidden="true">${tab.icon}</span>
@@ -400,7 +518,21 @@
       // Click to activate
       chip.addEventListener('click', (e) => {
         if (e.target.closest('.tt-tab-close')) return;
+        this._hideTabHoverTip();
         this.activateTab(tab.id);
+      });
+
+      // Right-click Chrome-style context menu (Split with active tab, Close, etc.)
+      chip.addEventListener('contextmenu', (e) => {
+        this._showTabContextMenu(e, tab);
+      });
+
+      // Hover full tab name tooltip
+      chip.addEventListener('mouseenter', () => {
+        this._showTabHoverTip(chip, tab.title);
+      });
+      chip.addEventListener('mouseleave', () => {
+        this._hideTabHoverTip();
       });
 
       // Close button
@@ -408,16 +540,18 @@
       if (closeBtn) {
         closeBtn.addEventListener('click', (e) => {
           e.stopPropagation();
+          this._hideTabHoverTip();
           this.closeTab(tab.id);
         });
       }
 
-      // Drag & Move Event Listeners
+      // Drag & Move Event Listeners (disabled for Workspaces Hub / pinned tabs)
       chip.addEventListener('dragstart', (e) => {
-        if (e.target.closest('.tt-tab-close')) {
+        if (isLockedTab || e.target.closest('.tt-tab-close')) {
           e.preventDefault();
           return false;
         }
+        this._hideTabHoverTip();
         this._draggedTabId = tab.id;
         e.dataTransfer.setData('text/plain', tab.id);
         e.dataTransfer.effectAllowed = 'move';
@@ -437,7 +571,7 @@
         e.dataTransfer.dropEffect = 'move';
 
         const rect = chip.getBoundingClientRect();
-        const isAfter = (e.clientX - rect.left) > (rect.width / 2);
+        const isAfter = isHubTab ? true : ((e.clientX - rect.left) > (rect.width / 2));
 
         chip.classList.toggle('tt-tab-drop-before', !isAfter);
         chip.classList.toggle('tt-tab-drop-after', isAfter);
@@ -455,7 +589,7 @@
         const draggedId = this._draggedTabId || e.dataTransfer.getData('text/plain');
         if (draggedId && draggedId !== tab.id) {
           const rect = chip.getBoundingClientRect();
-          const isAfter = (e.clientX - rect.left) > (rect.width / 2);
+          const isAfter = isHubTab ? true : ((e.clientX - rect.left) > (rect.width / 2));
           this.moveTab(draggedId, tab.id, isAfter ? 'after' : 'before');
         }
       });
@@ -475,9 +609,11 @@
      */
     moveTab(fromTabId, toTabId, position = 'before') {
       if (!fromTabId || !toTabId || fromTabId === toTabId) return;
+      if (fromTabId === 'main-matrix') return;
+      if (toTabId === 'main-matrix' && position === 'before') position = 'after';
       const fromTab = this.tabs.get(fromTabId);
       const toTab = this.tabs.get(toTabId);
-      if (!fromTab || !toTab) return;
+      if (!fromTab || !toTab || fromTab.isPinned) return;
 
       // Reorder DOM chips in tabstrip
       if (fromTab.chipEl && toTab.chipEl && this.tabstripEl) {
@@ -1321,9 +1457,14 @@
         if (e.key === 't' || e.key === 'T') {
           e.preventDefault();
           const launcher = document.getElementById('tt-tab-launcher');
+          const newTabBtn = document.getElementById('tt-new-tab-btn');
           if (launcher) {
             const isOpen = launcher.style.display !== 'none';
+            if (!isOpen && typeof this.onPopulateLauncher === 'function') {
+              this.onPopulateLauncher(launcher);
+            }
             launcher.style.display = isOpen ? 'none' : 'flex';
+            if (!isOpen && newTabBtn) this._positionLauncherMenu(newTabBtn, launcher);
           }
           return;
         }

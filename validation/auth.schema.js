@@ -42,6 +42,14 @@ const loginLocationSchema = z.object({
 }).passthrough().nullable().optional();
 
 module.exports = {
+  'POST /maintenance-check': {
+    body: z.object({
+      identifier: noControl(100, 'identifier').optional(),
+      username: noControl(100, 'username').optional()
+    }).strict().refine(b => Boolean(b.identifier || b.username), {
+      message: 'Username or identifier is required'
+    })
+  },
   'POST /login': {
     body: z.object({
       identifier: noControl(100, 'identifier').optional(),

@@ -456,8 +456,23 @@ function showView(name, skipHash) {
     if (_data) {
       if (name === 'profile') renderProfilePage(_data);
       else if (name === 'rep-att') loadRepPendingSession();
+      else if (name === 'timetable') {
+        if (_stTimetableData) {
+          renderTimetablePage(_stTimetableData);
+          loadStudentTimetable(true);
+        } else {
+          loadStudentTimetable(false);
+        }
+      }
     } else if (name === 'rep-att') {
       loadRepPendingSession();
+    } else if (name === 'timetable') {
+      if (_stTimetableData) {
+        renderTimetablePage(_stTimetableData);
+        loadStudentTimetable(true);
+      } else {
+        loadStudentTimetable(false);
+      }
     }
   }
   closeSidebar();
@@ -1397,246 +1412,205 @@ function renderProfilePage(d) {
 
   }
 
+  var attObj = att || {};
+  var academicYears = Array.isArray(attObj.academicYears) ? attObj.academicYears : [];
+  var minReq = typeof attObj.minRequired === 'number' ? attObj.minRequired : (_GLOBAL_ACAD.minAttendance || 75);
+  var recordedYears = academicYears.filter(function(y) { return y && y.finalPct !== null && y.finalPct !== undefined; });
+  var cumulativePct = recordedYears.length > 0
+    ? Math.round((recordedYears.reduce(function(sum, y) { return sum + Number(y.finalPct || 0); }, 0) / recordedYears.length) * 10) / 10
+    : (attObj.totalClasses > 0 ? attObj.overall : null);
+
   var html = '';
 
   // ── PROFILE HERO
+  var heroOverallText = attObj.totalClasses > 0 ? (String(attObj.overall) + '%') : (cumulativePct !== null ? (String(cumulativePct) + '%') : '—');
+  var heroEligible = attObj.totalClasses > 0 ? (attObj.overall >= minReq) : (cumulativePct !== null ? (cumulativePct >= minReq) : null);
 
   html += '<div class="prof-hero">'
-
+    + '<div class="prof-hero-main">'
     + '<div class="prof-hero-av">'+escapeHtml(initials)+'</div>'
-
     + '<div class="prof-hero-info">'
-
     + '<div class="prof-hero-name">'+escapeHtml(cleanName)+'</div>'
-
     + '<div class="prof-hero-reg">'+escapeHtml(stu.regNo)+' &nbsp;·&nbsp; '+escapeHtml(stu.deptName||'—')+'</div>'
-
     + '<div class="prof-hero-tags">'
-
     + '<span class="prof-hero-tag"><re-icon icon="chalkboard"></re-icon> '+escapeHtml(stu.className||'—')+'</span>'
-
-    + '<span class="prof-hero-tag"><re-icon icon="calendar"></re-icon> '+escapeHtml(stu.academicYear||'—')+'</span>'
-
+    + '<span class="prof-hero-tag"><re-icon icon="calendar"></re-icon> '+escapeHtml(stu.batch || stu.academicYear || '—')+'</span>'
     + '<span class="prof-hero-tag"><re-icon icon="book-open"></re-icon> '+escapeHtml(stu.courseType||'—')+'</span>'
-
     + (stu.isClassRep?'<span class="prof-hero-tag rep"><re-icon icon="sparkles"></re-icon> Class Representative</span>':'')
-
-    + '</div></div>'
-
+    + '</div></div></div>'
+    + '<div class="prof-hero-stats">'
+    + '<div class="prof-hstat"><span class="prof-hstat-lbl">Current Overall</span><b class="prof-hstat-val">'+escapeHtml(heroOverallText)+'</b></div>'
+    + '<div class="prof-hstat"><span class="prof-hstat-lbl">Standing</span><b class="prof-hstat-val">'+(heroEligible === null ? 'No Classes' : (heroEligible ? 'Eligible (≥ '+escapeHtml(String(minReq))+'%)' : 'Below '+escapeHtml(String(minReq))+'%'))+'</b></div>'
+    + '<div class="prof-hstat"><span class="prof-hstat-lbl">Total Logins</span><b class="prof-hstat-val">'+escapeHtml(String((usr && usr.loginCount) || 0))+'</b></div>'
+    + '</div>'
     + '</div>';
 
-  // ── SECTION 1: PROFILE INFO
-
-  html += '<div class="prof-section" id="prof-info-section">'
-
-    + '<div class="prof-section-hd">'
-
-    + '<div class="prof-section-title"><re-icon icon="personalcard"></re-icon> Profile Information</div>'
-
-    + '</div>'
-
-    + '<div class="prof-section-body">'
-
-    // ─ Identity fields
-
-    + '<div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--tdi);margin-bottom:10px;">Identity</div>'
-
-    + '<div class="fields-grid" style="margin-bottom:18px;">'
-
-    + profFieldReadonly('Full Name', cleanName || '—')
-
-    + profFieldReadonly('First Name', firstName || '—')
-
-    + profFieldReadonly('Last Name', lastName || '—')
-
-    + '</div>'
-
-    // ─ Academic fields
-
-    + '<div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--tdi);margin-bottom:10px;">Academic Details</div>'
-
-    + '<div class="fields-grid" style="margin-bottom:18px;">'
-
-    + profFieldReadonly('Register No.', stu.regNo || '—')
-
-    + profFieldReadonly('Class', stu.className || '—')
-
-    + profFieldReadonly('Branch', stu.branch || '—')
-
-    + profFieldReadonly('Course', stu.courseType || '—')
-
-    + profFieldReadonly('Department', stu.deptName || '—')
-
-    + profFieldReadonly('Current Year', stu.year || '—')
-
-    + profFieldReadonly('Academic Year', stu.academicYear || '—')
-
-    + profFieldReadonly('Admission Type', stu.admissionType || 'Regular')
-
-    + '</div>'
-
-    // ─ Contact & Account fields
-
-    + '<div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--tdi);margin-bottom:10px;">Contact &amp; Account</div>'
-
-    + '<div class="fields-grid" style="margin-bottom:18px;">'
-
-    + profFieldReadonly('Email', stu.email || usr.email || '—')
-
-    + profFieldReadonly('Username', usr.username || '—')
-
-    + profFieldReadonly('Password', '••••••••')
-
-    + '</div>'
-
-    // ─ Status fields
-
-    + '<div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--tdi);margin-bottom:10px;">Status &amp; Roles</div>'
-
-    + '<div class="fields-grid">'
-
-    + profFieldBadge('Class Representative', stu.isClassRep ? 'Yes' : 'No', stu.isClassRep ? 'fb-yes' : 'fb-no', '<re-icon icon="sparkles"></re-icon>')
-
-    + '</div>'
-
-    + '</div></div>';
-
-  // ── SECTION 2: LOGIN ACTIVITY
-
-  var firstAccess = getFirstAccessTime(usr);
-
-  var firstDays   = daysSince(firstAccess);
-
-  var currentTime = new Date().toISOString();
-
-  var currentSub  = 'Session started: ' + fmtDateTime(sessionStorage.getItem('eams_session_start') || currentTime);
-
-  html += '<div class="prof-section">'
-
-    + '<div class="prof-section-hd">'
-
-    + '<div class="prof-section-title"><re-icon icon="lock"></re-icon> Login Activity</div>'
-
-    + '</div>'
-
-    + '<div class="prof-section-body">'
-
-    + '<div class="activity-header">'
-
-    + '<div class="act-stat"><div class="act-stat-label">First Access to Site</div>'
-
-    + '<div class="act-stat-val">'+fmtDateTime(firstAccess)+'</div>'
-
-    + '<div class="act-stat-sub">('+firstDays+')</div></div>'
-
-    + '<div class="act-stat"><div class="act-stat-label">Current Time</div>'
-
-    + '<div class="act-stat-val">'+fmtDateTime(currentTime)+'</div>'
-
-    + '<div class="act-stat-sub">'+currentSub+'</div></div>'
-
-    + '</div>'
-
-    + '<div class="act-btns">'
-
-    + '<button class="btn-out"' + studentCall('openLoginActivity') + ' style="font-size:12px;padding:8px 16px;"><re-icon icon="clipboard-list"></re-icon> View Activity</button>'
-
-    + '<button class="btn-warn"' + studentCall('openModal', ['m-unknown']) + ' style="font-size:12px;padding:8px 16px;"><re-icon icon="alert-triangle"></re-icon> Unknown Login?</button>'
-
-    + '<button class="btn-danger"' + studentCall('logoutAllDevices') + ' style="font-size:12px;padding:8px 16px;"><span class="status-dot red"></span> Logout from All Devices</button>'
-
-    + '</div>'
-
-    + '</div></div>';
-
-  // ── SECTION 3: SESSION INFO
-
-  var sessionStart = sessionStorage.getItem('eams_session_start') || new Date().toISOString();
-
-  if (!sessionStorage.getItem('eams_session_start')) {
-
-    sessionStorage.setItem('eams_session_start', sessionStart);
-
+  // ── FOUR ACADEMIC YEARS OVERALL FINAL ATTENDANCE
+  if (academicYears.length === 0) {
+    academicYears = [1, 2, 3, 4].map(function(idx) {
+      var romans = ['I', 'II', 'III', 'IV'];
+      var sems = ['Sem I & II', 'Sem III & IV', 'Sem V & VI', 'Sem VII & VIII'];
+      return { yearIndex: idx, roman: romans[idx - 1], label: 'Year ' + romans[idx - 1], academicYear: '', semLabel: sems[idx - 1], held: 0, present: 0, finalPct: null, eligible: null, status: idx === 1 ? 'in_progress' : 'upcoming', isCurrent: idx === 1 };
+    });
   }
 
-  html += '<div class="prof-section">'
-
+  html += '<div class="prof-section stu-years-section">'
     + '<div class="prof-section-hd">'
-
-    + '<div class="prof-section-title"><re-icon icon="radio"></re-icon> Current Session Info</div>'
-
-    + '<span id="session-live-badge" style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;padding:3px 10px;border-radius:10px;background:rgba(76,175,80,.12);color:var(--gK);">'
-
-    + '<span class="act-dot"></span> Active</span>'
-
-    + '</div>'
-
+    + '<div class="prof-section-title"><span class="prof-sec-ico"><re-icon icon="graduation-cap" size="16"></re-icon></span><span>Academic Years · Overall Final Attendance</span></div>'
+    + '<div class="stu-years-meta">'
+    + '<span class="stu-meta-pill">Min Required: '+escapeHtml(String(minReq))+'%</span>'
+    + (cumulativePct !== null ? '<span class="stu-meta-pill is-accent">Cumulative Avg: '+escapeHtml(String(cumulativePct))+'%</span>' : '')
+    + '</div></div>'
     + '<div class="prof-section-body">'
+    + '<div class="stu-years-grid">';
 
-    + '<div class="session-grid">'
+  academicYears.forEach(function(yr) {
+    var hasPct = yr.finalPct !== null && yr.finalPct !== undefined;
+    var pctNum = hasPct ? Number(yr.finalPct) : 0;
+    var barWidth = hasPct ? Math.min(100, Math.max(0, pctNum)) : 0;
+    var toneClass = 'is-muted';
+    if (hasPct) {
+      toneClass = pctNum >= minReq ? 'is-eligible' : 'is-low';
+    } else if (yr.status === 'upcoming') {
+      toneClass = 'is-upcoming';
+    }
+    var cardClass = 'stu-year-card ' + toneClass + (yr.isCurrent ? ' is-current' : '');
 
-    + '<div class="sess-item"><div class="sess-label">Session Duration</div><div class="sess-val live" id="session-timer">Calculating…</div><div class="sess-sub">Time since login</div></div>'
+    var statusLabel = 'No Records';
+    if (yr.status === 'lateral_exempt') statusLabel = 'Lateral Entry';
+    else if (yr.status === 'upcoming') statusLabel = 'Upcoming';
+    else if (yr.status === 'in_progress') statusLabel = yr.isCurrent ? 'Current Year' : 'In Progress';
+    else if (yr.status === 'eligible') statusLabel = 'Final · Eligible';
+    else if (yr.status === 'below_threshold') statusLabel = 'Final · Low';
 
-    + '<div class="sess-item"><div class="sess-label">Session Started</div><div class="sess-val">'+fmtDateTime(sessionStart)+'</div><div class="sess-sub">This session began at this time</div></div>'
+    var subLine = yr.held > 0
+      ? (escapeHtml(String(yr.present)) + ' / ' + escapeHtml(String(yr.held)) + ' periods attended')
+      : (yr.status === 'upcoming' ? 'Starts in upcoming academic year' : (yr.status === 'lateral_exempt' ? 'Joined in Year II' : 'No classes recorded yet'));
 
-    + '<div class="sess-item"><div class="sess-label">Device Type</div><div class="sess-val">'+getDeviceType()+'</div><div class="sess-sub">Browser: '+getBrowserName()+'</div></div>'
+    html += '<div class="'+cardClass+'">'
+      + '<div class="stu-yr-top">'
+      + '<div class="stu-yr-title">'+escapeHtml(yr.label || ('Year ' + yr.roman))+'</div>'
+      + '<span class="stu-yr-badge">'+escapeHtml(statusLabel)+'</span>'
+      + '</div>'
+      + '<div class="stu-yr-sub">'+escapeHtml(yr.semLabel || '')+(yr.academicYear ? (' · ' + escapeHtml(yr.academicYear)) : '')+'</div>'
+      + '<div class="stu-yr-pct">'+(hasPct ? (escapeHtml(String(yr.finalPct)) + '%') : '—')+'</div>'
+      + '<div class="stu-yr-bar"><div class="stu-yr-fill" style="width:'+barWidth+'%;"></div></div>'
+      + '<div class="stu-yr-foot">'+subLine
+      + (yr.adjustmentDelta ? (' <span class="stu-yr-adj">('+(yr.adjustmentDelta > 0 ? '+' : '')+escapeHtml(String(yr.adjustmentDelta))+'% adj)</span>') : '')
+      + '</div>'
+      + '</div>';
+  });
 
-    + '<div class="sess-item"><div class="sess-label">Token Expiry</div><div class="sess-val" id="token-expiry">—</div><div class="sess-sub">Automatic session timeout</div></div>'
+  html += '</div></div></div>';
 
+  // ── SECTION 1: PROFILE INFO
+  html += '<div class="prof-section" id="prof-info-section">'
+    + '<div class="prof-section-hd">'
+    + '<div class="prof-section-title"><span class="prof-sec-ico"><re-icon icon="personalcard" size="16"></re-icon></span><span>Profile Information</span></div>'
     + '</div>'
-
+    + '<div class="prof-section-body">'
+    + '<div class="prof-subhead">Identity</div>'
+    + '<div class="fields-grid" style="margin-bottom:18px;">'
+    + profFieldReadonly('Full Name', cleanName || '—')
+    + profFieldReadonly('First Name', firstName || '—')
+    + profFieldReadonly('Last Name', lastName || '—')
+    + '</div>'
+    + '<div class="prof-subhead">Academic Details</div>'
+    + '<div class="fields-grid" style="margin-bottom:18px;">'
+    + profFieldReadonly('Register No.', stu.regNo || '—')
+    + profFieldReadonly('Class', stu.className || '—')
+    + profFieldReadonly('Branch', stu.branch || '—')
+    + profFieldReadonly('Course', stu.courseType || '—')
+    + profFieldReadonly('Department', stu.deptName || '—')
+    + profFieldReadonly('Current Year', stu.year || '—')
+    + profFieldReadonly('Batch / Academic Year', stu.batch || stu.academicYear || '—')
+    + profFieldReadonly('Admission Type', stu.admissionType || 'Regular')
+    + '</div>'
+    + '<div class="prof-subhead">Contact &amp; Account</div>'
+    + '<div class="fields-grid" style="margin-bottom:18px;">'
+    + profFieldReadonly('Email', stu.email || usr.email || '—')
+    + profFieldReadonly('Username', usr.username || '—')
+    + profFieldReadonly('Password', '••••••••')
+    + '</div>'
+    + '<div class="prof-subhead">Status &amp; Roles</div>'
+    + '<div class="fields-grid">'
+    + profFieldBadge('Class Representative', stu.isClassRep ? 'Yes' : 'No', stu.isClassRep ? 'fb-yes' : 'fb-no', '<re-icon icon="sparkles"></re-icon>')
+    + profFieldReadonly('Residency', stu.residency === 'hostel' ? 'Hostel Resident' : 'Day Scholar')
+    + '</div>'
     + '</div></div>';
 
-  // ── SECTION 4: CHANGE PASSWORD
+  // ── SECTION 2 & 3: LOGIN ACTIVITY + SESSION INFO (2-COLUMN BENTO)
+  var firstAccess = getFirstAccessTime(usr);
+  var firstDays   = daysSince(firstAccess);
+  var currentTime = new Date().toISOString();
+  var currentSub  = 'Session started: ' + fmtDateTime(sessionStorage.getItem('eams_session_start') || currentTime);
+  var sessionStart = sessionStorage.getItem('eams_session_start') || new Date().toISOString();
+  if (!sessionStorage.getItem('eams_session_start')) {
+    sessionStorage.setItem('eams_session_start', sessionStart);
+  }
 
-  html += '<div class="prof-section">'
-
+  html += '<div class="prof-bento">'
+    + '<div class="prof-section">'
     + '<div class="prof-section-hd">'
-
-    + '<div class="prof-section-title"><re-icon icon="shield-lock"></re-icon> Change Password</div>'
-
+    + '<div class="prof-section-title"><span class="prof-sec-ico"><re-icon icon="lock" size="16"></re-icon></span><span>Login Activity</span></div>'
     + '</div>'
-
     + '<div class="prof-section-body">'
+    + '<div class="activity-header">'
+    + '<div class="act-stat"><div class="act-stat-label">First Access to Site</div>'
+    + '<div class="act-stat-val">'+fmtDateTime(firstAccess)+'</div>'
+    + '<div class="act-stat-sub">('+escapeHtml(String(firstDays))+')</div></div>'
+    + '<div class="act-stat"><div class="act-stat-label">Current Time</div>'
+    + '<div class="act-stat-val">'+fmtDateTime(currentTime)+'</div>'
+    + '<div class="act-stat-sub">'+escapeHtml(currentSub)+'</div></div>'
+    + '</div>'
+    + '<div class="act-btns">'
+    + '<button class="btn-out"' + studentCall('openLoginActivity') + ' style="font-size:12px;padding:8px 14px;"><re-icon icon="clipboard-list"></re-icon> View Activity</button>'
+    + '<button class="btn-warn"' + studentCall('openModal', ['m-unknown']) + ' style="font-size:12px;padding:8px 14px;"><re-icon icon="alert-triangle"></re-icon> Unknown Login?</button>'
+    + '<button class="btn-danger"' + studentCall('logoutAllDevices') + ' style="font-size:12px;padding:8px 14px;"><re-icon icon="log-out" size="13"></re-icon> Logout All Devices</button>'
+    + '</div>'
+    + '</div></div>'
 
+    + '<div class="prof-section">'
+    + '<div class="prof-section-hd">'
+    + '<div class="prof-section-title"><span class="prof-sec-ico"><re-icon icon="radio" size="16"></re-icon></span><span>Current Session Info</span></div>'
+    + '<span id="session-live-badge" style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;padding:3px 10px;border-radius:10px;background:rgba(76,175,80,.12);color:var(--gK);">'
+    + '<span class="act-dot"></span> Active</span>'
+    + '</div>'
+    + '<div class="prof-section-body">'
+    + '<div class="session-grid">'
+    + '<div class="sess-item"><div class="sess-label">Session Duration</div><div class="sess-val live" id="session-timer">Calculating…</div><div class="sess-sub">Time since login</div></div>'
+    + '<div class="sess-item"><div class="sess-label">Session Started</div><div class="sess-val">'+fmtDateTime(sessionStart)+'</div><div class="sess-sub">This session began at this time</div></div>'
+    + '<div class="sess-item"><div class="sess-label">Device Type</div><div class="sess-val">'+getDeviceType()+'</div><div class="sess-sub">Browser: '+escapeHtml(getBrowserName())+'</div></div>'
+    + '<div class="sess-item"><div class="sess-label">Token Expiry</div><div class="sess-val" id="token-expiry">—</div><div class="sess-sub">Automatic session timeout</div></div>'
+    + '</div>'
+    + '</div></div>'
+    + '</div>';
+
+  // ── SECTION 4: CHANGE PASSWORD
+  html += '<div class="prof-section">'
+    + '<div class="prof-section-hd">'
+    + '<div class="prof-section-title"><span class="prof-sec-ico"><re-icon icon="shield-lock" size="16"></re-icon></span><span>Security &amp; Change Password</span></div>'
+    + '</div>'
+    + '<div class="prof-section-body">'
     + '<div id="prof-pw-err" class="err-msg"></div>'
-
     + '<div class="chpw-grid">'
-
     + '<div class="fg" style="margin-bottom:0;">'
-
     + '<label class="fl">Current Password</label>'
-
-    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-old" placeholder="Current password"><button type="button" class="pw-eye"' + studentCall('togglePw', ['prof-pw-old']) + '><re-icon icon="eye"></re-icon></button></div>'
-
+    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-old" placeholder="Current password"><button type="button" class="pw-eye" aria-label="Show current password"' + studentCall('togglePw', ['prof-pw-old']) + '><re-icon icon="eye"></re-icon></button></div>'
     + '</div>'
-
     + '<div class="fg" style="margin-bottom:0;">'
-
     + '<label class="fl">New Password</label>'
-
-    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-new" placeholder="Min. 6 characters"' + studentCall('updateStrength', ['prof-pw-strength'], 'input') + '><button type="button" class="pw-eye"' + studentCall('togglePw', ['prof-pw-new']) + '><re-icon icon="eye"></re-icon></button></div>'
-
+    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-new" placeholder="Min. 6 characters"' + studentCall('updateStrength', ['prof-pw-strength'], 'input') + '><button type="button" class="pw-eye" aria-label="Show new password"' + studentCall('togglePw', ['prof-pw-new']) + '><re-icon icon="eye"></re-icon></button></div>'
     + '<div class="strength-bar"><div class="strength-fill" id="prof-pw-strength" style="width:0%;"></div></div>'
-
     + '</div>'
-
     + '<div class="fg" style="margin-bottom:0;">'
-
     + '<label class="fl">Confirm New Password</label>'
-
-    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-confirm" placeholder="Repeat new password"><button type="button" class="pw-eye"' + studentCall('togglePw', ['prof-pw-confirm']) + '><re-icon icon="eye"></re-icon></button></div>'
-
+    + '<div class="pw-wrap"><input type="password" class="fc2" id="prof-pw-confirm" placeholder="Repeat new password"><button type="button" class="pw-eye" aria-label="Show confirm password"' + studentCall('togglePw', ['prof-pw-confirm']) + '><re-icon icon="eye"></re-icon></button></div>'
     + '</div>'
-
     + '</div>'
-
     + '<div style="margin-top:16px;">'
-
     + '<button class="btn-pri"' + studentCall('doChangePwInline') + ' style="padding:10px 28px;">Update Password</button>'
-
     + '</div>'
-
     + '</div></div>';
 
   function isStudentTrustHidden() {
@@ -1671,7 +1645,7 @@ function renderProfilePage(d) {
 
     + '<div class="prof-section-hd">'
 
-    + '<div class="prof-section-title"><re-icon icon="shield"></re-icon> Trust Score &amp; Registered Device</div>'
+    + '<div class="prof-section-title"><span class="prof-sec-ico"><re-icon icon="shield" size="16"></re-icon></span><span>Trust Score &amp; Registered Device</span></div>'
 
     + '</div>'
 
@@ -5695,7 +5669,7 @@ document.addEventListener('visibilitychange', function() {
 
 var _stTimetableData = null;
 var _activeTimetableDay = 'Today';
-var _activeTimetableMode = 'day'; // 'day' | 'week'
+var _activeTimetableMode = 'week'; // 'week' | 'day'
 
 async function loadStudentTimetable(silent, triggerBtn) {
   var container = document.getElementById('timetable-main-content');
@@ -5718,13 +5692,19 @@ async function loadStudentTimetable(silent, triggerBtn) {
 
     _stTimetableData = res.data;
     renderDashboardCurrentSlot(_stTimetableData);
-    if (!silent && container) {
+    if (container && (!silent || _currentView === 'timetable')) {
       renderTimetablePage(_stTimetableData);
     }
   } catch (err) {
     console.error('[Student Timetable Error]:', err);
     if (!silent && container) {
-      container.innerHTML = '<div style="text-align:center;padding:48px 20px;color:#dc2626;"><re-icon icon="alert-triangle" size="32"></re-icon><h3 style="margin-top:12px;">Unable to fetch timetable</h3><p style="color:var(--tmu);font-size:12px;">Check your connection or try again later.</p></div>';
+      if (window.MxmReadOnly && typeof window.MxmReadOnly.mount === 'function') {
+        container.innerHTML = '<div id="st-mxm-readonly-root"></div>';
+        var roEl = document.getElementById('st-mxm-readonly-root');
+        if (roEl) window.MxmReadOnly.mount(roEl, { portal: 'student', defaultScreen: 'month' });
+        return;
+      }
+      container.innerHTML = '<div style="text-align:center;padding:48px 20px;color:#dc2626;"><re-icon icon="alert-triangle" size="32"></re-icon><h3 style="margin-top:12px;">Unable to fetch timetable</h3><p style="color:var(--tmu);font-size:12px;">Check your connection or try again later.</p><button class="btn-pri" data-action="refresh-student-timetable" style="margin-top:12px;">Retry</button></div>';
     }
     if (!silent && typeof dbToast === 'function') dbToast(errMsg, 'error');
   }
@@ -5915,21 +5895,33 @@ function renderTimetablePage(data) {
     + '    <button class="btn-pri" data-action="open-self-absent" style="background:#dc2626;border-color:#dc2626;font-size:12.5px;padding:8px 16px;">'
     + '      <re-icon icon="user-x" size="14"></re-icon> Mark Self Period Absent'
     + '    </button>'
-    + '    <button class="btn-out" data-action="refresh-student-timetable" style="border-color:rgba(255,255,255,0.4);color:#fff;font-size:12px;padding:8px 14px;">'
+    + '    <button class="btn-out" data-action="refresh-student-timetable" style="background:transparent;border-color:rgba(255,255,255,0.4);color:#fff;font-size:12px;padding:8px 14px;">'
     + '      <re-icon icon="refresh" size="13"></re-icon> Refresh'
     + '    </button>'
     + '  </div>'
     + '</div>';
 
-  // Controls: Day Pills + View Mode Toggle
-  html += '<div class="tt-controls-row">'
-    + '  <div class="tt-day-pills">'
+  // Read-only Published Month / Week / Day Matrix (MxmReadOnly)
+  if (window.MxmReadOnly && typeof window.MxmReadOnly.mount === 'function') {
+    html += '<div id="st-mxm-readonly-root"></div>';
+    container.innerHTML = html;
+    if (window.TimetableNotice && typeof window.TimetableNotice.render === 'function') {
+      window.TimetableNotice.render(container, data.notice || null, { id: 'st-pub19-notice-banner' });
+    }
+    var roEl = document.getElementById('st-mxm-readonly-root');
+    if (roEl) window.MxmReadOnly.mount(roEl, { portal: 'student', defaultScreen: 'month' });
+    return;
+  }
+
+  // Fallback Controls: Day Pills (Day View only) + View Mode Toggle
+  html += '<div class="tt-controls-row"' + (_activeTimetableMode === 'week' ? ' style="justify-content:flex-end;"' : '') + '>'
+    + '  <div class="tt-day-pills"' + (_activeTimetableMode === 'week' ? ' style="display:none;"' : '') + '>'
     + '    <button class="tt-day-pill ' + (_activeTimetableDay === 'Today' ? 'active' : '') + '" data-action="switch-timetable-day" data-day="Today">'
     + '      <re-icon icon="sparkles" size="13"></re-icon> Today (' + currentDay.slice(0, 3) + ')'
     + '    </button>';
 
   dayList.forEach(function(day) {
-    var isAct = (_activeTimetableDay === day) || (_activeTimetableDay === 'Today' && day === currentDay);
+    var isAct = (_activeTimetableDay === day);
     var isToday = day === currentDay;
     html += '<button class="tt-day-pill ' + (isAct ? 'active' : '') + '" data-action="switch-timetable-day" data-day="' + day + '">'
       + day
@@ -5939,11 +5931,11 @@ function renderTimetablePage(data) {
 
   html += '  </div>'
     + '  <div class="tt-mode-toggle">'
-    + '    <button class="tt-mode-btn ' + (_activeTimetableMode === 'day' ? 'active' : '') + '" data-action="toggle-timetable-view" data-mode="day">'
-    + '      <re-icon icon="list" size="13"></re-icon> Day View'
-    + '    </button>'
     + '    <button class="tt-mode-btn ' + (_activeTimetableMode === 'week' ? 'active' : '') + '" data-action="toggle-timetable-view" data-mode="week">'
     + '      <re-icon icon="table" size="13"></re-icon> Weekly Matrix'
+    + '    </button>'
+    + '    <button class="tt-mode-btn ' + (_activeTimetableMode === 'day' ? 'active' : '') + '" data-action="toggle-timetable-view" data-mode="day">'
+    + '      <re-icon icon="list" size="13"></re-icon> Day View'
     + '    </button>'
     + '  </div>'
     + '</div>';
@@ -6009,13 +6001,26 @@ function renderDaySchedule(day, periods, allSlots, fullData) {
 
   html += '<div class="tt-schedule-grid">';
 
-  periods.forEach(function(p) {
+  var effectivePeriods = Array.isArray(periods) && periods.length > 0
+    ? periods
+    : daySlots.map(function(s) {
+        return { periodNumber: s.period, start: s.start || '', end: s.end || '', label: 'Period ' + s.period, isBreak: false };
+      });
+
+  function findSlotCoveringPeriod(list, pNum) {
+    return list.find(function(s) {
+      var sp = Math.max(1, Number(s.span) || 1);
+      return Number(s.period) <= pNum && pNum < Number(s.period) + sp;
+    });
+  }
+
+  effectivePeriods.forEach(function(p) {
     if (p.isBreak) {
       html += '<div class="tt-slot-card break">'
         + '  <div style="display:flex;align-items:center;gap:10px;color:var(--tmu);font-size:12px;font-weight:600;">'
         + '    <re-icon icon="' + (p.type === 'lunch' ? 'utensils' : 'coffee') + '" size="14"></re-icon>'
         + '    <span>' + escapeHtml(p.label || 'Interval') + '</span>'
-        + '    <span style="font-family:JetBrains Mono,monospace;font-size:11px;opacity:.8;">(' + escapeHtml(p.start) + ' – ' + escapeHtml(p.end) + ')</span>'
+        + '    <span style="font-family:JetBrains Mono,monospace;font-size:11px;opacity:.8;">(' + escapeHtml(p.start || '') + ' – ' + escapeHtml(p.end || '') + ')</span>'
         + '  </div>'
         + '</div>';
       return;
@@ -6024,51 +6029,57 @@ function renderDaySchedule(day, periods, allSlots, fullData) {
     var pNum = p.periodNumber;
     var slot = null;
     if (isCurrentDay && todaySchedule.length > 0) {
-      slot = todaySchedule.find(function(s) { return s.period === pNum; });
+      slot = findSlotCoveringPeriod(todaySchedule, pNum);
     }
     if (!slot) {
-      slot = daySlots.find(function(s) { return s.period === pNum; });
+      slot = findSlotCoveringPeriod(daySlots, pNum);
     }
 
     if (!slot) {
       html += '<div class="tt-slot-card" style="opacity:.65;">'
         + '  <div class="tt-slot-left">'
-        + '    <div class="tt-period-box"><div class="tt-period-num">P' + pNum + '</div><div class="tt-period-time">' + escapeHtml(p.start) + '</div></div>'
+        + '    <div class="tt-period-box"><div class="tt-period-num">P' + pNum + '</div><div class="tt-period-time">' + escapeHtml(p.start || '—') + '</div></div>'
         + '    <div class="tt-slot-info"><div class="tt-subject-name" style="color:var(--tmu);font-weight:500;">Free / Self Study</div></div>'
         + '  </div>'
         + '</div>';
       return;
     }
 
-    var isLive = isCurrentDay && currentSlot && currentSlot.period === pNum;
+    var isSpanCont = Number(slot.period) !== pNum;
+    var spanVal = Math.max(1, Number(slot.span) || 1);
+    var isLive = isCurrentDay && currentSlot && (Number(currentSlot.period) === Number(slot.period) || Number(currentSlot.period) === pNum);
     var isSelfAbs = slot.isSelfAbsent || (selfAbsences.some(function(sa){ return (sa.periods || []).includes(pNum); }));
     var cardClass = 'tt-slot-card' + (isLive ? ' live' : '');
 
     var typeBadge = slot.isLab
-      ? '<span class="tt-badge-lab"><re-icon icon="flask" size="10"></re-icon> Laboratory</span>'
+      ? '<span class="tt-badge-lab"><re-icon icon="flask" size="10"></re-icon> Laboratory' + (spanVal > 1 ? ' (' + spanVal + 'P)' : '') + '</span>'
       : '<span class="tt-badge-theory"><re-icon icon="book" size="10"></re-icon> Theory</span>';
 
     var teacherName = slot.teacher || 'Department Faculty';
     if (slot.isSubstituted) {
       teacherName += ' <span style="color:#d97706;font-size:11px;font-weight:700;">(Substitute)</span>';
     }
+    var timeWindow = (p.start && p.end)
+      ? (p.start + ' – ' + p.end)
+      : ((slot.start && slot.end) ? (slot.start + ' – ' + slot.end) : '—');
 
     html += '<div class="' + cardClass + '">'
       + '  <div class="tt-slot-left">'
       + '    <div class="tt-period-box">'
       + '      <div class="tt-period-num">P' + pNum + '</div>'
-      + '      <div class="tt-period-time">' + escapeHtml(p.start || slot.start || '') + '</div>'
+      + '      <div class="tt-period-time">' + escapeHtml(p.start || slot.start || '—') + '</div>'
       + '    </div>'
       + '    <div class="tt-slot-info">'
       + '      <div class="tt-subject-row">'
       + '        <span class="tt-subject-name">' + escapeHtml(formatSubjectDisplay(slot)) + '</span>'
       + typeBadge
+      + (isSpanCont ? '<span class="badge" style="background:var(--gLt);color:var(--gD);font-size:10px;font-weight:700;">Cont. P' + slot.period + '–P' + (Number(slot.period) + spanVal - 1) + '</span>' : '')
       + (isLive ? '<span class="tt-badge-live"><span class="live-dot" style="background:#fff;"></span> LIVE</span>' : '')
       + (slot.isCancelled ? '<span class="badge badge-danger">Cancelled</span>' : '')
       + (isSelfAbs ? '<span class="badge badge-danger" style="font-weight:700;"><re-icon icon="user-x" size="11"></re-icon> Self-Marked Absent</span>' : '')
       + '      </div>'
       + '      <div class="tt-slot-meta">'
-      + '        <span><re-icon icon="clock" size="13"></re-icon> ' + escapeHtml((p.start && p.end) ? (p.start + ' – ' + p.end) : (slot.start + ' – ' + slot.end)) + '</span>'
+      + '        <span><re-icon icon="clock" size="13"></re-icon> ' + escapeHtml(timeWindow) + '</span>'
       + '        <span><re-icon icon="map-pin" size="13"></re-icon> <strong>' + escapeHtml(slot.room || 'Room TBD') + '</strong></span>'
       + '        <span><re-icon icon="teacher" size="13"></re-icon> ' + teacherName + '</span>'
       + '      </div>'
@@ -6087,59 +6098,146 @@ function renderDaySchedule(day, periods, allSlots, fullData) {
   return html;
 }
 
+var TT_STUDENT_PALETTE = [
+  { t: '#efecfc', b: '#7c73d1', lt: '#e5e1fa' },
+  { t: '#edf0f6', b: '#7a8ab0', lt: '#e2e7f1' },
+  { t: '#e6f5f2', b: '#3fa79a', lt: '#d9eee9' },
+  { t: '#fdedf2', b: '#d96b8f', lt: '#fae0e8' },
+  { t: '#e8f3fc', b: '#5a99d6', lt: '#dcebf9' },
+  { t: '#fcf2df', b: '#d6a449', lt: '#f8e9cb' },
+  { t: '#e9f7ed', b: '#49a868', lt: '#dcf2e2' },
+  { t: '#fdf0e6', b: '#df854b', lt: '#fae4d4' },
+  { t: '#eaeeff', b: '#6978d8', lt: '#dfe5fc' },
+  { t: '#e5f7fa', b: '#3ba3b8', lt: '#d6f0f5' },
+  { t: '#f8ecfc', b: '#b862cc', lt: '#f2dff8' },
+  { t: '#f1f8e4', b: '#7ea838', lt: '#e7f2d3' },
+  { t: '#fdeaeb', b: '#d96a6a', lt: '#fadcdc' },
+  { t: '#f7f3eb', b: '#b08b4f', lt: '#efe8da' }
+];
+
+function ttStudentBaseKey(slot) {
+  return String(formatSubjectDisplay(slot) || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s*\(lab\)\s*$/i, '')
+    .replace(/\s+lab\s*$/i, '')
+    .replace(/-l$/i, '')
+    .trim();
+}
+
+function ttStudentFormat12h(hhmm) {
+  var m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return String(hhmm || '');
+  var h = parseInt(m[1], 10);
+  var ap = h >= 12 ? 'PM' : 'AM';
+  var h12 = h % 12 || 12;
+  return h12 + ':' + m[2] + ' ' + ap;
+}
+
 function renderWeeklyMatrix(days, periods, slots, currentDay, selfAbsences) {
   var academicPeriods = periods.filter(function(p) { return !p.isBreak; });
+  var parseMin = function(hhmm) {
+    var m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
+    return m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : null;
+  };
 
-  var html = '<div class="tt-matrix-wrap">'
-    + '<table class="tt-matrix-tbl">'
-    + '  <thead>'
-    + '    <tr>'
-    + '      <th style="width:110px;">Day / Time</th>';
-
-  academicPeriods.forEach(function(p) {
-    html += '<th>'
-      + '<div>Period ' + p.periodNumber + '</div>'
-      + '<div style="font-size:10px;font-family:JetBrains Mono,monospace;font-weight:400;color:var(--tmu);margin-top:2px;">' + escapeHtml(p.start) + '–' + escapeHtml(p.end) + '</div>'
-      + '</th>';
+  var breakCols = [];
+  var prevEndMin = null;
+  var sawBreak = false;
+  var tCol = 0;
+  periods.forEach(function(p) {
+    if (p.isBreak) {
+      sawBreak = true;
+      return;
+    }
+    var startMin = parseMin(p.start);
+    var endMin = parseMin(p.end);
+    if (tCol > 0 && (sawBreak || (prevEndMin !== null && startMin !== null && startMin > prevEndMin))) {
+      breakCols.push(tCol + 2);
+    }
+    sawBreak = false;
+    prevEndMin = endMin;
+    tCol += 1;
   });
 
-  html += '    </tr>'
-    + '  </thead>'
-    + '  <tbody>';
+  var keySet = [];
+  var seenKeys = {};
+  (slots || []).forEach(function(s) {
+    var k = ttStudentBaseKey(s);
+    if (k && !seenKeys[k]) {
+      seenKeys[k] = true;
+      keySet.push(k);
+    }
+  });
+  keySet.sort();
+  var colorMap = {};
+  keySet.forEach(function(k, idx) { colorMap[k] = idx; });
 
-  days.forEach(function(day) {
+  var totalRows = days.length + 1;
+  var clsName = (_stTimetableData && _stTimetableData.class && _stTimetableData.class.name) ? _stTimetableData.class.name : 'Weekly';
+
+  var html = '<div class="tt-matrix-wrap tt-wm-student">'
+    + '<div class="tt-wm-matrix-scroll">'
+    + '<div class="tt-wm-grid" style="--wm-cols:' + Math.max(1, academicPeriods.length) + ';--wm-days:' + Math.max(1, days.length) + ';">';
+
+  breakCols.forEach(function(col) {
+    html += '<div class="tt-wm-break-line" style="grid-column:' + col + ';grid-row:1/' + (totalRows + 1) + ';"></div>';
+  });
+
+  html += '<div class="tt-wm-corner" style="grid-column:1;grid-row:1;"><b>Day /<br>Time</b></div>';
+
+  academicPeriods.forEach(function(p, idx) {
+    html += '<div class="ph" style="grid-column:' + (idx + 2) + ';grid-row:1;">'
+      + '<b>Period ' + p.periodNumber + '</b>'
+      + '<span>' + escapeHtml(ttStudentFormat12h(p.start)) + ' – ' + escapeHtml(ttStudentFormat12h(p.end)) + '</span>'
+      + '</div>';
+  });
+
+  days.forEach(function(day, dIdx) {
     var isToday = day === currentDay;
-    var rowCls = isToday ? 'today-row' : '';
+    var gridRow = dIdx + 2;
 
-    html += '<tr class="' + rowCls + '">'
-      + '  <td style="font-weight:700;color:var(--td);background:var(--gLt);">'
-      + day
-      + (isToday ? '<div style="font-size:10px;color:var(--gD);font-weight:800;">(Today)</div>' : '')
-      + '  </td>';
+    html += '<div class="dd' + (isToday ? ' is-today' : '') + '" style="grid-column:1;grid-row:' + gridRow + ';--r:' + (dIdx + 1) + ';">'
+      + '<b>' + escapeHtml(day) + (isToday ? ' <em class="tt-today-tag">Today</em>' : '') + '</b>'
+      + '<span>' + escapeHtml(clsName) + '</span>'
+      + '</div>';
 
-    academicPeriods.forEach(function(p) {
-      var slot = slots.find(function(s) { return s.day === day && s.period === p.periodNumber; });
+    for (var pIdx = 0; pIdx < academicPeriods.length; pIdx++) {
+      var p = academicPeriods[pIdx];
+      var slot = slots.find(function(s) { return s.day === day && Number(s.period) === Number(p.periodNumber); });
       if (!slot) {
-        html += '<td style="color:var(--tdi);text-align:center;font-size:11px;">—</td>';
+        html += '<div class="slot empty pe" style="grid-column:' + (pIdx + 2) + ';grid-row:' + gridRow + ';--c:' + pIdx + ';" aria-label="Free period">—</div>';
       } else {
-        var cardCls = 'tt-cell-card' + (slot.isLab ? ' lab' : '');
-        html += '<td>'
-          + '<div class="' + cardCls + '">'
-          + '  <strong style="color:var(--td);font-size:11.5px;">' + escapeHtml(formatSubjectDisplay(slot)) + '</strong>'
-          + '  <span style="color:var(--tmu);font-size:10.5px;"><re-icon icon="map-pin" size="10"></re-icon> ' + escapeHtml(slot.room || '—') + '</span>'
-          + '  <span style="color:var(--tdi);font-size:10px;">' + escapeHtml(slot.teacher || '') + '</span>'
-          + '</div>'
-          + '</td>';
-      }
-    });
+        var span = Math.max(1, Number(slot.span) || 1);
+        var actualSpan = 1;
+        while (actualSpan < span && (pIdx + actualSpan) < academicPeriods.length) {
+          var nextPNum = Number(academicPeriods[pIdx + actualSpan].periodNumber);
+          var hasSeparate = slots.some(function(s) { return s.day === day && Number(s.period) === nextPNum; });
+          if (hasSeparate) break;
+          actualSpan++;
+        }
+        var baseKey = ttStudentBaseKey(slot);
+        var palIdx = Object.prototype.hasOwnProperty.call(colorMap, baseKey) ? colorMap[baseKey] : 0;
+        var pal = TT_STUDENT_PALETTE[palIdx % TT_STUDENT_PALETTE.length];
+        var bg = slot.isLab ? pal.lt : pal.t;
+        var startCol = pIdx + 2;
+        var endCol = startCol + actualSpan;
+        var tagHtml = !slot.isLab && actualSpan === 2
+          ? '<i>Double</i>'
+          : (!slot.isLab && actualSpan > 2 ? '<i>' + actualSpan + 'P</i>' : '');
 
-    html += '</tr>';
+        html += '<div class="slot pc' + (slot.isLab ? ' lab' : '') + '"'
+          + ' style="grid-column:' + startCol + '/' + endCol + ';grid-row:' + gridRow + ';--t:' + bg + ';--b:' + pal.b + ';--c:' + pIdx + ';">'
+          + '<div class="cd">' + escapeHtml(formatSubjectDisplay(slot)) + '</div>'
+          + '<div class="tc">' + escapeHtml(slot.teacher || '—') + '</div>'
+          + '<div class="hl">' + escapeHtml(slot.room || '—') + tagHtml + '</div>'
+          + '</div>';
+        pIdx += (actualSpan - 1);
+      }
+    }
   });
 
-  html += '  </tbody>'
-    + '</table>'
-    + '</div>';
-
+  html += '</div></div></div>';
   return html;
 }
 
@@ -6152,8 +6250,7 @@ async function openSelfAbsentModal(prefPeriod) {
   }
 
   var dateInput = document.getElementById('sa-date');
-  var todayFn = typeof todayIST === 'function' ? todayIST : (window.todayIST || function() { return new Date().toISOString().split('T')[0]; });
-  var todayStr = todayFn();
+  var todayStr = (_stTimetableData && _stTimetableData.dateStr) || (typeof todayIST === 'function' ? todayIST() : (window.todayIST ? window.todayIST() : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())));
   if (dateInput) {
     dateInput.value = todayStr;
     dateInput.min = todayStr;
@@ -6179,9 +6276,9 @@ async function populateAbsentPeriodsForDate(targetDate, prefPeriod) {
   var periodsInfo = (_stTimetableData?.timingSet?.periods || []).filter(function(p){ return !p.isBreak; });
 
   if (_stTimetableData) {
-    var dateObj = new Date(targetDate + 'T00:00:00');
+    var dateObj = new Date(targetDate + 'T12:00:00Z');
     var days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    var dayName = days[dateObj.getDay()];
+    var dayName = days[dateObj.getUTCDay()];
 
     slotsForDay = (_stTimetableData.slots || []).filter(function(s) { return s.day === dayName; });
   }
@@ -6205,7 +6302,10 @@ async function populateAbsentPeriodsForDate(targetDate, prefPeriod) {
 
   for (var i = 1; i <= maxPeriods; i++) {
     var pNum = i;
-    var slot = slotsForDay.find(function(s) { return s.period === pNum; });
+    var slot = slotsForDay.find(function(s) {
+      var sp = Math.max(1, Number(s.span) || 1);
+      return Number(s.period) <= pNum && pNum < Number(s.period) + sp;
+    });
     var pInfo = periodsInfo.find(function(pi) { return pi.periodNumber === pNum; });
     var subName = slot ? formatSubjectDisplay(slot) : 'Lecture';
     var timeStr = pInfo ? (pInfo.start + '–' + pInfo.end) : '';

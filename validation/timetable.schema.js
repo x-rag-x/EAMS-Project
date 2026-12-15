@@ -120,20 +120,36 @@ const roomUpdateBody = roomBody.partial().extend({
 module.exports = {
   // SmartBoard pre-auth & auth
   'POST /boards/monitor-ticket': {},
+  'POST /boards/self-register': {
+    body: z.object({
+      boardName: optText(120, 'boardName').optional(),
+      telemetry: z.record(z.string().max(64), z.unknown()).optional()
+    }).strict().optional()
+  },
+  'GET /boards/self-status': {
+    query: z.object({ _t: optCacheBuster }).strict().optional()
+  },
+  'POST /boards/logout': {
+    body: z.object({
+      deviceId: z.union([safeId, z.literal('')]).optional()
+    }).strict().optional()
+  },
   'POST /boards/ws-ticket': {
     body: z.object({
-      deviceId: safeId,
+      deviceId: z.union([safeId, z.literal('')]).optional(),
       boardApiKey: noControl(256, 'boardApiKey').optional(),
+      loginCode: z.string().trim().regex(/^\d{6}$/, 'Login code must be 6 digits').optional(),
       key: noControl(256, 'key').optional()
-    }).strict().refine(b => Boolean(b.boardApiKey || b.key), { message: 'Board API Key is required' })
+    }).strict().optional()
   },
   'POST /boards/auth/handshake': {
     body: z.object({
       deviceId: safeId,
-      boardApiKey: noControl(256, 'boardApiKey'),
+      boardApiKey: noControl(256, 'boardApiKey').optional(),
+      loginCode: z.string().trim().regex(/^\d{6}$/, 'Login code must be 6 digits').optional(),
       clientInfo: z.record(z.string().max(64), z.unknown()).optional(),
       telemetry: z.record(z.string().max(64), z.unknown()).optional()
-    }).strict()
+    }).strict().refine(b => Boolean(b.loginCode || b.boardApiKey), { message: '6-digit login code is required' })
   },
   'GET /boards/:id/context': {
     params: z.object({ id: safeId }).strict(),
@@ -336,20 +352,57 @@ module.exports = {
   'PATCH /boards/:id/password': {
     params: z.object({ id: f.ref }).strict(),
     body: z.object({
-      password: noControl(256, 'password').min(4).optional(),
-      boardApiKey: noControl(256, 'boardApiKey').min(4).optional()
-    }).strict().refine(b => Boolean(b.password || b.boardApiKey), { message: 'Password required' })
+      password: z.string().trim().regex(/^\d{6}$/, 'Board login code must be exactly 6 digits').optional(),
+      loginCode: z.string().trim().regex(/^\d{6}$/, 'Board login code must be exactly 6 digits').optional(),
+      boardApiKey: z.string().trim().regex(/^\d{6}$/, 'Board login code must be exactly 6 digits').optional()
+    }).strict().refine(b => Boolean(b.loginCode || b.password || b.boardApiKey), { message: '6-digit login code is required' })
   },
   'PUT /boards/:id/password': {
     params: z.object({ id: f.ref }).strict(),
     body: z.object({
-      password: noControl(256, 'password').min(4).optional(),
-      boardApiKey: noControl(256, 'boardApiKey').min(4).optional()
-    }).strict().refine(b => Boolean(b.password || b.boardApiKey), { message: 'Password required' })
+      password: z.string().trim().regex(/^\d{6}$/, 'Board login code must be exactly 6 digits').optional(),
+      loginCode: z.string().trim().regex(/^\d{6}$/, 'Board login code must be exactly 6 digits').optional(),
+      boardApiKey: z.string().trim().regex(/^\d{6}$/, 'Board login code must be exactly 6 digits').optional()
+    }).strict().refine(b => Boolean(b.loginCode || b.password || b.boardApiKey), { message: '6-digit login code is required' })
   },
   'GET /boards/:id/telemetry': {
     params: z.object({ id: f.ref }).strict(),
     query: z.object({ _t: optCacheBuster }).strict()
+  },
+  'POST /boards/broadcast': {
+    body: z.object({
+      scope: z.enum(['all', 'building', 'room']).default('all'),
+      buildingId: z.union([f.ref, z.literal('')]).nullable().optional(),
+      roomId: z.union([f.ref, z.literal('')]).nullable().optional(),
+      label: z.string().trim().max(80).optional(),
+      message: z.string().trim().max(500).optional(),
+      category: z.enum(['announcement', 'alert', 'circular']).optional(),
+      emergency: z.boolean().optional(),
+      active: z.boolean().optional(),
+      durationMin: z.coerce.number().int().min(1).max(240).optional()
+    }).strict()
+  },
+  'POST /boards/bulk-command': {
+    body: z.object({
+      command: z.enum(['reload', 'resync', 'ping']),
+      deviceIds: z.array(z.string().trim().min(1).max(64)).max(200).optional()
+    }).strict()
+  },
+  'POST /boards/:id/temp-code': {
+    params: z.object({ id: f.ref }).strict(),
+    body: z.object({
+      ttlMin: z.coerce.number().int().min(1).max(60).optional()
+    }).strict().optional()
+  },
+  'POST /boards/faculty-prompt': {
+    body: z.object({
+      roomId: z.union([f.ref, z.literal('')]).nullable().optional(),
+      classId: z.union([f.ref, z.literal('')]).nullable().optional(),
+      message: z.string().trim().min(1).max(240),
+      label: z.string().trim().max(60).optional(),
+      durationMin: z.coerce.number().int().min(1).max(60).optional(),
+      active: z.boolean().optional()
+    }).strict()
   },
   'POST /boards/:id/command': {
     params: z.object({ id: f.ref }).strict(),
@@ -364,6 +417,25 @@ module.exports = {
       roomId: f.objectId,
       reason: f.reason.optional()
     }).strict()
+  },
+  'POST /boards/pair-by-code': {
+    body: z.object({
+      code: f.code(16),
+      roomId: optRef,
+      reason: f.reason.optional()
+    }).strict()
+  },
+  'POST /boards/show-session': {
+    body: z.object({
+      sessionType: z.enum(['quickpass', 'scanlive', 'live']),
+      sessionId: f.ref,
+      roomId: optRef
+    }).strict()
+  },
+  'POST /boards/wake-up': {
+    body: z.object({
+      roomId: optRef
+    }).strict().optional()
   },
   'PUT /boards/:id': {
     params: z.object({ id: f.ref }).strict(),
@@ -380,6 +452,10 @@ module.exports = {
     }).strict()
   },
   'POST /boards/:id/unlink': {
+    params: z.object({ id: f.ref }).strict(),
+    body: z.object({ reason: f.reason.optional(), hard: z.boolean().optional(), soft: z.boolean().optional() }).strict().optional()
+  },
+  'POST /boards/:id/disconnect': {
     params: z.object({ id: f.ref }).strict(),
     body: z.object({ reason: f.reason.optional() }).strict().optional()
   },

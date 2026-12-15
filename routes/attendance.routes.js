@@ -31,6 +31,7 @@ const { getSetting } = require('../utils/settingsCache');
 const { sendError } = require('../utils/sendError');
 const { todayInInstitutionTz, todayIST, getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
 const { verifyDestructiveAuth } = require('../utils/deleteAuth');
+const ttRulebook = require('../services/ttRulebook');
 
 function parseYearNum(val) {
   if (typeof val === 'number') return val;
@@ -1401,9 +1402,11 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
       ? 'admin'
       : (req.body.isSubstitution ? 'substitution' : 'direct');
 
-    let currentVerNum = sessionDoc?.timetableVersion || null;
-    let currentProdVerId = sessionDoc?.productionVersionId || null;
-    if (!currentProdVerId) {
+    const rbRules = await ttRulebook.getEnabledRulesMap();
+    const att2Active = ttRulebook.isEnabledInMap(rbRules, 'ATT-2');
+    let currentVerNum = att2Active ? (sessionDoc?.timetableVersion || null) : null;
+    let currentProdVerId = att2Active ? (sessionDoc?.productionVersionId || null) : '';
+    if (att2Active && !currentProdVerId) {
       try {
         const { getTimetable } = require('../services/timetableEffective');
         const currentTt = await getTimetable(targetClassId, dateInput);

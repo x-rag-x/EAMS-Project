@@ -319,7 +319,8 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (
         department: cleanStuDept,
         deptCode: teacher.deptCode,
         desig: teacher.designation,
-        designation: teacher.designation
+        designation: teacher.designation,
+        displayName: teacher.displayName || ''
       });
     }
 
@@ -352,6 +353,7 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (
       deptCode: teacher.deptCode,
       desig: teacher.designation,
       designation: teacher.designation,
+      displayName: teacher.displayName || '',
       email: isSameDept ? teacher.email : '',
       username: isSameDept ? teacher.username : '',
       trackId: teacher.trackId,
@@ -551,7 +553,8 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
           dept: cleanListDept,
           department: cleanListDept,
           desig: t.designation,
-          designation: t.designation
+          designation: t.designation,
+          displayName: t.displayName || ''
         };
       }
 
@@ -567,6 +570,7 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
         deptCode: t.deptCode,
         desig: t.designation,
         designation: t.designation,
+        displayName: t.displayName || '',
         email: isSameDept ? t.email : '',
         username: isSameDept ? t.username : '',
         trackId: t.trackId,
@@ -601,7 +605,7 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers
         req.body.department = req.scope.deptName;
       }
     }
-    const { fullName, firstName, lastName, employeeNo, department, deptId, deptCode, designation, username, password, email, gender, specials } = req.body;
+    const { fullName, firstName, lastName, employeeNo, department, deptId, deptCode, designation, displayName, username, password, email, gender, specials } = req.body;
 
     if (!fullName || !username || !password || !email) {
       return res.status(400).json({
@@ -683,7 +687,7 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers
     const teacher = await M.Teacher.create({
       fullName: cleanFullName, firstName: finalFirstName, lastName: finalLastName, employeeNo: (employeeNo || '').trim(),
       department: finalDept || '', deptId: finalDeptId || null, deptCode: finalDeptCode || '',
-      designation: designation || '', email: (email || '').replace(/\s+/g, '').toLowerCase(), gender: gender || 'unspecified', username: normalizedUsername, password: hash,
+      designation: designation || '', displayName: String(displayName || '').trim(), email: (email || '').replace(/\s+/g, '').toLowerCase(), gender: gender || 'unspecified', username: normalizedUsername, password: hash,
       trackId: generatedTrackId,
       specials: finalSpecials,
       pageRights: finalPageRights,
@@ -729,7 +733,7 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'teachers
 
 router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers' }), validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
   try {
-    const { password, name, empId, dept, deptId, deptCode, desig, email, username, specials, active, status, firstName, lastName } = req.body;
+    const { password, name, empId, dept, deptId, deptCode, desig, displayName, email, username, specials, active, status, firstName, lastName } = req.body;
     let teacher = null;
     if (mongoose.isValidObjectId(req.params.id)) {
       teacher = await M.Teacher.findById(req.params.id);
@@ -785,6 +789,7 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
       }
     }
     if (desig !== undefined) teacher.designation = desig;
+    if (displayName !== undefined) teacher.displayName = String(displayName || '').trim();
     if (email !== undefined) teacher.email = (email || '').replace(/\s+/g, '').toLowerCase();
     if (req.body.joiningDate !== undefined) teacher.joiningDate = req.body.joiningDate ? new Date(req.body.joiningDate) : null;
     if (username) {

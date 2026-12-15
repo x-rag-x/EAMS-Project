@@ -278,6 +278,46 @@
 
   // ── OVERVIEW & CARDS ──
 
+  function _rolesSkeletonCards(count) {
+    var cards = [];
+    for (var i = 0; i < (count || 6); i++) {
+      cards.push(
+        '<div class="ui-skeleton-card" aria-hidden="true">'
+        + '<div class="ui-skeleton-header">'
+        + '<div class="ui-skeleton ui-skeleton-avatar"></div>'
+        + '<div style="flex:1;min-width:0;">'
+        + '<div class="ui-skeleton ui-skeleton-title" style="width:' + (64 + (i % 3) * 10) + '%;"></div>'
+        + '<div class="ui-skeleton ui-skeleton-line" style="width:' + (40 + (i % 2) * 15) + '%;"></div>'
+        + '</div>'
+        + '</div>'
+        + '<div class="ui-skeleton-pills">'
+        + '<div class="ui-skeleton ui-skeleton-pill"></div>'
+        + '<div class="ui-skeleton ui-skeleton-pill"></div>'
+        + '</div>'
+        + '<div class="ui-skeleton ui-skeleton-btn"></div>'
+        + '</div>'
+      );
+    }
+    return '<div class="ui-skeleton-grid" style="grid-column:1/-1;" aria-busy="true" aria-label="Loading">' + cards.join('') + '</div>';
+  }
+
+  function _rolesSkeletonList(count) {
+    var rows = [];
+    for (var i = 0; i < (count || 5); i++) {
+      rows.push(
+        '<div class="ui-skeleton-row" aria-hidden="true">'
+        + '<div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div>'
+        + '<div style="flex:1;min-width:0;">'
+        + '<div class="ui-skeleton ui-skeleton-title" style="width:' + (42 + (i % 3) * 12) + '%;height:13px;"></div>'
+        + '<div class="ui-skeleton ui-skeleton-line" style="width:' + (26 + (i % 2) * 10) + '%;height:10px;"></div>'
+        + '</div>'
+        + '<div class="ui-skeleton ui-skeleton-line" style="width:80px;height:26px;border-radius:8px;"></div>'
+        + '</div>'
+      );
+    }
+    return '<div class="ui-skeleton-list" aria-busy="true" aria-label="Loading">' + rows.join('') + '</div>';
+  }
+
   function loadExecutiveRolesOverview() {
     var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
       ? event.target.closest('button[onclick*="loadExecutiveRolesOverview"]')
@@ -285,7 +325,7 @@
     updateExecutiveRolesTabVisibility();
     var gridEl = document.getElementById('roles-dept-grid');
     if (gridEl) {
-      gridEl.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--tmu);"><re-icon icon="refresh-cw" size="20" class="spin"></re-icon> Loading executive roles…</div>';
+      gridEl.innerHTML = _rolesSkeletonCards(6);
     }
 
     return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function () {
@@ -623,7 +663,7 @@
       : null;
     var container = document.getElementById('exec-portal-admins-list');
     if (container) {
-      container.innerHTML = '<div class="pa-empty"><re-icon icon="refresh-cw" size="16" class="spin"></re-icon> Loading Manage Portal Admins…</div>';
+      container.innerHTML = _rolesSkeletonList(5);
     }
     populatePortalAdminDeptFilter();
 
@@ -2442,7 +2482,7 @@
       return;
     }
     if (container) {
-      container.innerHTML = '<div style="text-align:center;padding:40px;color:var(--tmu);">Loading hostel wardens…</div>';
+      container.innerHTML = _rolesSkeletonCards(4);
     }
 
     apiCall('/api/roles/wardens')
@@ -2744,7 +2784,7 @@
       : null;
     var container = document.getElementById('roles-requests-container');
     if (container) {
-      container.innerHTML = '<div style="text-align:center;padding:40px;color:var(--tmu);"><div class="spin" style="margin:0 auto 10px;"></div>Loading access requests…</div>';
+      container.innerHTML = _rolesSkeletonList(5);
     }
 
     return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function () {

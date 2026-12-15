@@ -4,6 +4,8 @@ const TTBlocks = require('../utils/spanBlocks');
 const { applyChangedSlotsToGrid } = require('./timetableDiff');
 const { todayIST } = require('../utils/institutionTime');
 const { isPristineDraft } = require('./pristineDraft');
+const { skipsDateWait } = require('../public/js/shared/ttEffectiveDate.shared');
+const ttRulebook = require('./ttRulebook');
 
 // LRU / TTL cache for effective read model
 const effectiveCache = new Map();
@@ -398,7 +400,8 @@ function isGoLivePending(commit, window, now = new Date()) {
 
   // If no matching window booked yet
   // If effective date has arrived or cutoff (07:15) passed on effective date, no longer pending
-  if (todayKey >= effKey) {
+  // Development keeps a same-day push pending so its notice can be tested.
+  if (todayKey >= effKey && !(skipsDateWait() && todayKey === effKey)) {
     const cutoff0715 = new Date(`${effKey}T07:15:00+05:30`);
     if (new Date(now) >= cutoff0715) return false;
   }
@@ -408,8 +411,9 @@ function isGoLivePending(commit, window, now = new Date()) {
 /**
  * Evaluates whether the class carries the "New timetable from <date>" notice at `now` (Rule PUB-19).
  */
-function buildCommitNotice(commit, classId, windowOrNow = null, maybeNow = null) {
+function buildCommitNotice(commit, classId, windowOrNow = null, maybeNow = null, enabledRules = null) {
   if (!commit) return null;
+  if (!ttRulebook.isEnabledInMap(enabledRules, 'PUB-19')) return null;
   let window = null;
   let now = new Date();
   if (windowOrNow instanceof Date) {
@@ -469,8 +473,11 @@ async function resolveClassTimetableInternal({
   versionsMap = new Map(),
   targetDateKey,
   todayKey,
-  now
+  now,
+  enabledRules = null
 }) {
+  const resolvedRules = enabledRules || await ttRulebook.getEnabledRulesMap();
+  const pub15Active = ttRulebook.isEnabledInMap(resolvedRules, 'PUB-15');
   const className = prodDoc?.className || classDoc?.name || '';
   const deptId = prodDoc?.deptId || classDoc?.deptId || null;
   const deptName = prodDoc?.deptName || classDoc?.deptName || '';
@@ -493,11 +500,11 @@ async function resolveClassTimetableInternal({
     const win = (effKey ? windowsMap.get(`${commit.trackId}:${effKey}`) : null) || windowsMap.get(commit.trackId) || null;
 
     if (!activeNotice) {
-      const candidateNotice = buildCommitNotice(commit, classId, win, now);
+      const candidateNotice = buildCommitNotice(commit, classId, win, now, resolvedRules);
       if (candidateNotice) activeNotice = candidateNotice;
     }
 
-    if (!matchedCommitted && commit.status === 'committed') {
+    if (pub15Active && !matchedCommitted && commit.status === 'committed') {
       const windowStartKey = effKey ? addDaysToDateKey(effKey, -7) : '';
       if (effKey && windowStartKey && todayKey >= windowStartKey && targetDateKey >= effKey && isClassViewRunReady(commit, classId, now)) {
         if (isGoLivePending(commit, win, now)) {
@@ -745,6 +752,7 @@ async function getBatchTimetables(classIds = [], date = null, options = {}) {
   }
 
   // Resolve each class
+  const enabledRules = (options && options.enabledRules) || await ttRulebook.getEnabledRulesMap();
   const result = {};
   for (const cid of normClassIds) {
     const classDoc = classMap.get(cid) || null;
@@ -759,7 +767,8 @@ async function getBatchTimetables(classIds = [], date = null, options = {}) {
       versionsMap,
       targetDateKey,
       todayKey,
-      now
+      now,
+      enabledRules
     });
   }
 

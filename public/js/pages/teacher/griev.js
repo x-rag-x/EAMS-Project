@@ -42,7 +42,9 @@
   function render() {
     var box = el('grievlist');
     if (!box) return;
-    box.innerHTML = '<div class="est"><span class="ei"><re-icon icon="clock"></re-icon></span><p style="font-size:12px;">Loading grievances…</p></div>';
+    box.innerHTML = (window.UIStates && typeof window.UIStates.skeletonCards === 'function')
+      ? window.UIStates.skeletonCards(3)
+      : '<div class="ui-skeleton-feed"><div class="ui-skeleton-card"><div class="ui-skeleton ui-skeleton-title" style="width:45%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:80%;margin-top:8px;"></div></div></div>';
     call('?view=filed&limit=200').then(function (rows) {
       list = rows || [];
       stats();

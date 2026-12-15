@@ -1022,17 +1022,20 @@ router.get('/affected-slots', authMiddleware, staffLeaveGuard, validate(S['GET /
         }
 
         const pNum = Number(slot.periodNumber);
-        if (targetPeriods.length > 0 && !targetPeriods.includes(pNum)) {
+        const spanPeriods = (Array.isArray(slot.periods) && slot.periods.length)
+          ? slot.periods.map(Number)
+          : Array.from({ length: Number(slot.span || 1) }, (_, idx) => pNum + idx);
+        if (targetPeriods.length > 0 && !spanPeriods.some(p => targetPeriods.includes(p))) {
           continue;
         }
 
         // Determine session (FN vs AN) via sessionOfPeriod
         if (slotType === 'FN' || slotType === 'AN') {
-          const tSet = timingSets.find(ts => ts.name === slot.timingSetName)
+          const tSet = timingSets.find(ts => (slot.timingSetCode && ts.code === slot.timingSetCode) || (slot.timingSetName && ts.name === slot.timingSetName))
             || timingSets.find(ts => ts.isDefault)
             || timingSets[0];
-          const session = sessionOfPeriod(tSet, pNum);
-          if (session !== slotType) {
+          const matchesSession = spanPeriods.some(p => sessionOfPeriod(tSet, p) === slotType);
+          if (!matchesSession) {
             continue;
           }
         }
@@ -1042,6 +1045,7 @@ router.get('/affected-slots', authMiddleware, staffLeaveGuard, validate(S['GET /
           day: dayObj.dayFull || slot.day,
           periodNumber: pNum,
           span: slot.span || 1,
+          isLab: Boolean(slot.isLab || slot.type === 'Lab'),
           classId: slot.classId,
           className: slot.className,
           subjectId: slot.subjectId,

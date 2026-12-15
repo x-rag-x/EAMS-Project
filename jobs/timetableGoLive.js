@@ -16,6 +16,7 @@ const timetableDeploy = require('../services/timetableDeploy');
 const maintenanceWindowService = require('../services/maintenanceWindow.service');
 const { sendGenericMail } = require('../utils/mailer');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
+const { skipsDateWait } = require('../public/js/shared/ttEffectiveDate.shared');
 
 let goLiveInterval = null;
 let _initialGoLiveTimeout = null;
@@ -109,6 +110,14 @@ async function checkAndDeployScheduledCommits() {
                 if (typeof commit.save === 'function') await commit.save();
               }
               maintenanceWindowService.clearActiveWindowCache();
+            } else if (window.endTime && now >= new Date(window.endTime)) {
+              maintenanceWindowService.clearActiveWindowCache();
+              try {
+                const boardSocketService = require('../services/board.socket');
+                if (typeof boardSocketService.broadcastBoardMaintenance === 'function') {
+                  boardSocketService.broadcastBoardMaintenance(null);
+                }
+              } catch (_) {}
             }
             continue; // While in force-edit, do not auto-run deploy
           }
@@ -148,6 +157,12 @@ async function checkAndDeployScheduledCommits() {
               forceEditAllowedUntil: window.forceEditAllowedUntil
             });
             maintenanceWindowService.clearActiveWindowCache();
+            try {
+              const boardSocketService = require('../services/board.socket');
+              if (typeof boardSocketService.broadcastBoardMaintenance === 'function') {
+                boardSocketService.broadcastBoardMaintenance(null);
+              }
+            } catch (_) {}
             await dispatchGoLiveErrors(window, window.openErrors);
             continue;
           }
@@ -220,6 +235,9 @@ async function checkAndDeployScheduledCommits() {
       : [];
 
     for (const commit of dueCommits) {
+      // Development: a same-day push is "due" at once, before anyone can book its
+      // window. Without this the sweep would log a failed deploy every minute.
+      if (skipsDateWait() && commit.windowBooking?.status !== 'booked') continue;
       try {
         console.log(`[Timetable Go-Live] Deploying legacy scheduled commit ${commit.trackId}...`);
         const result = await timetableDeploy.executeDeployPipeline(commit, {
@@ -251,9 +269,9 @@ async function checkAndDeployScheduledCommits() {
 
 /**
  * Starts the periodic scheduled go-live worker
- * @param {number} intervalMs - Poll interval in milliseconds (defaults to 60s)
+ * @param {number} intervalMs - Poll interval in milliseconds (defaults to 20s)
  */
-function startTimetableGoLiveJob(intervalMs = 60 * 1000) {
+function startTimetableGoLiveJob(intervalMs = 20 * 1000) {
   if (goLiveInterval) return;
 
   const scheduleInitialSweep = () => {

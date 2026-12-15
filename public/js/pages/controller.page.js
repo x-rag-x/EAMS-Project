@@ -123,7 +123,7 @@ var pendingLeaveAction = null; // { type: 'approve'|'reject', ids: [] }
   var dateBadge = document.getElementById('topbar-date-label');
   if (dateBadge) {
     var d = new Date();
-    dateBadge.textContent = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+    dateBadge.textContent = d.toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
   }
 
   // Bootstrap controller context from backend
@@ -145,13 +145,16 @@ var pendingLeaveAction = null; // { type: 'approve'|'reject', ids: [] }
       var parts = initialHash.split('/');
       nav(parts[0], parts[1]);
     } else {
-      if (controllerContext && controllerContext.role === 'principal') {
+      if (isCtrlPrincipal()) {
         nav('dashboard', 'overview');
       } else {
         nav('dashboard', 'board');
       }
     }
     initRealtimeStream();
+    if (window.MusterNotifications && typeof window.MusterNotifications.watchBell === 'function') {
+      window.MusterNotifications.watchBell({ badgeId: 'ctrl-notif-bell-badge' });
+    }
   });
 })();
 
@@ -165,8 +168,14 @@ function setLiveIndicator(state, text) {
   var textEl = document.getElementById('topbar-live-text');
   if (!indicator || !textEl) return;
 
-  indicator.classList.remove('live', 'polling', 'error');
+  indicator.classList.remove('live', 'polling', 'error', 'stale');
   if (state) indicator.classList.add(state);
+
+  if (state === 'polling' || state === 'error') {
+    if (window.CtrlSSEGuard) window.CtrlSSEGuard.markStale();
+  } else if (state === 'live') {
+    if (window.CtrlSSEGuard) window.CtrlSSEGuard.markFresh();
+  }
 
   if (text) {
     textEl.textContent = text;
@@ -318,10 +327,23 @@ function fetchControllerInit() {
 
       controllerContext = data.context || {};
       _serverDateIST = data.serverDateIST || null;
+      if (window.CtrlAccess) {
+        window.CtrlAccess.initFromPayload(data);
+      }
+      if (_serverDateIST) {
+        var istBadge = document.getElementById('topbar-date-label');
+        if (istBadge) {
+          var istParts = _serverDateIST.split('-');
+          if (istParts.length === 3) {
+            var istDate = new Date(Date.UTC(Number(istParts[0]), Number(istParts[1]) - 1, Number(istParts[2]), 12, 0, 0));
+            istBadge.textContent = istDate.toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+          }
+        }
+      }
       hydrateControllerHeader(controllerContext);
 
       // Populate Department dropdown if Principal
-      if (controllerContext.role === 'principal') {
+      if (isCtrlPrincipal()) {
         var wrap = document.getElementById('dept-filter-wrap');
         var select = document.getElementById('global-dept-select');
         if (wrap && select) {
@@ -329,7 +351,7 @@ function fetchControllerInit() {
           var depts = data.departments || [];
           select.innerHTML = '<option value="">All Departments (College-wide)</option>' +
             depts.map(function (d) {
-              return '<option value="' + d._id + '">' + d.name + ' (' + (d.code || d.threeLetterCode || '') + ')</option>';
+              return '<option value="' + escapeHtml(String(d._id || '')) + '">' + escapeHtml(String(d.name || '')) + ' (' + escapeHtml(String(d.code || d.threeLetterCode || '')) + ')</option>';
             }).join('');
         }
 
@@ -357,25 +379,19 @@ function fetchControllerInit() {
     });
 }
 
+function isCtrlPrincipal() {
+  return window.CtrlAccess ? window.CtrlAccess.isPrincipal : Boolean(controllerContext && controllerContext.role === 'principal');
+}
+
+function canCtrl(key) {
+  return window.CtrlAccess ? window.CtrlAccess.can(key) : false;
+}
+
 function hydrateControllerHeader(ctx) {
-  var name = ctx.name || 'User';
-  var initial = (name.charAt(0) || 'C').toUpperCase();
-
-  var avEl = document.getElementById('u-av');
-  if (avEl) avEl.textContent = initial;
-
-  var nameEl = document.getElementById('u-name');
-  if (nameEl) nameEl.textContent = name;
-
-  var roleEl = document.getElementById('u-role');
-  if (roleEl) {
-    roleEl.textContent = ctx.role === 'principal' ? 'Principal' : ('HOD · ' + (ctx.deptCode || ctx.deptName || 'Dept'));
-  }
-
   var scopeText = document.getElementById('scope-text');
   var scopeIcon = document.getElementById('scope-icon');
   if (scopeText && scopeIcon) {
-    if (ctx.role === 'principal') {
+    if (isCtrlPrincipal()) {
       scopeIcon.innerHTML = '<re-icon icon="chalkboard"></re-icon>';
       scopeText.textContent = 'Institutional Scope (All Departments)';
     } else {
@@ -387,7 +403,7 @@ function hydrateControllerHeader(ctx) {
   var titleEl = document.getElementById('sidebar-role-title');
   var subEl = document.getElementById('sidebar-role-subtitle');
   if (titleEl && subEl) {
-    if (ctx.role === 'principal') {
+    if (isCtrlPrincipal()) {
       titleEl.textContent = 'Principal Hub';
       subEl.textContent = 'COLLEGE EXECUTIVE';
     } else {
@@ -399,7 +415,7 @@ function hydrateControllerHeader(ctx) {
   window.controllerCtx = ctx;
   var authorTag = document.getElementById('broadcast-author-tag');
   if (authorTag) {
-    authorTag.textContent = ctx.role === 'principal' ? 'Principal Directive' : ('HOD · ' + (ctx.deptCode || 'Department'));
+    authorTag.textContent = isCtrlPrincipal() ? 'Principal Directive' : ('HOD · ' + (ctx.deptCode || 'Department'));
   }
   if (typeof syncControllerBroadcastTypeUI === 'function') {
     syncControllerBroadcastTypeUI();
@@ -423,6 +439,13 @@ function nav(pageId, tabId) {
     var mapped = LEGACY_PAGE_MAP[pageId];
     if (!tabId && mapped.tab) tabId = mapped.tab;
     pageId = mapped.page;
+  }
+
+  if (window.CtrlHttp && typeof window.CtrlHttp.resetNavigationAbort === 'function') {
+    window.CtrlHttp.resetNavigationAbort();
+  }
+  if (pageId !== 'notifications' && window.MusterNotifications && typeof window.MusterNotifications.unmount === 'function') {
+    window.MusterNotifications.unmount();
   }
 
   _activePage = pageId;
@@ -463,26 +486,80 @@ function nav(pageId, tabId) {
   loadSectionData(pageId, activeTab);
 }
 
+var CTRL_TAB_MAP = {
+  dashboard: {
+    board:    { btn: 'tab-btn-dash-board',    panel: 'pg-board' },
+    overview: { btn: 'tab-btn-dash-overview', panel: 'pg-dash' },
+    alerts:   { btn: 'tab-btn-dash-alerts',   panel: 'tab-dash-alerts' }
+  },
+  timetable: {
+    view:     { btn: 'tab-btn-tt-view',       panel: 'tab-tt-view' },
+    verify:   { btn: 'tab-btn-tt-verify',     panel: 'pg-tt-verify' },
+    calendar: { btn: 'tab-btn-tt-calendar',   panel: 'pg-calendar' }
+  },
+  attendance: {
+    overview:   { btn: 'tab-btn-att-overview',   panel: 'tab-att-overview' },
+    daily:      { btn: 'tab-btn-att-daily',      panel: 'tab-att-daily' },
+    defaulters: { btn: 'tab-btn-att-defaulters', panel: 'pg-defaulters' },
+    records:    { btn: 'tab-btn-att-records',    panel: 'pg-records' },
+    reports:    { btn: 'tab-btn-att-reports',    panel: 'pg-reports' }
+  },
+  students: {
+    directory:     { btn: 'tab-btn-stu-directory',     panel: 'tab-stu-directory' },
+    participation: { btn: 'tab-btn-stu-participation', panel: 'pg-participation' },
+    leaves:        { btn: 'tab-btn-stu-leaves',        panel: 'pg-leaves' }
+  },
+  staff: {
+    directory:  { btn: 'tab-btn-staff-directory',  panel: 'pg-teachers' },
+    workload:   { btn: 'tab-btn-staff-workload',   panel: 'pg-workload' },
+    leaves:     { btn: 'tab-btn-staff-leaves',     panel: 'pg-faculty-leave' },
+    compliance: { btn: 'tab-btn-staff-compliance', panel: 'tab-staff-compliance' }
+  },
+  broadcast: {
+    compose: { btn: 'tab-btn-bc-compose', panel: 'tab-bc-compose' },
+    history: { btn: 'tab-btn-bc-history', panel: 'tab-bc-history' }
+  },
+  'policy-audit': {
+    policy: { btn: 'tab-btn-pa-policy', panel: 'pg-settings' },
+    audit:  { btn: 'tab-btn-pa-audit',  panel: 'pg-audit' }
+  }
+};
+
 function activatePageTab(pageId, tabId) {
   var parent = document.getElementById('pg-' + pageId);
   if (!parent) return;
 
-  // Tab buttons
-  var tabs = parent.querySelectorAll('.ctrl-tab');
+  var pageMap = CTRL_TAB_MAP[pageId];
+  if (pageMap) {
+    var targetKey = pageMap[tabId] ? tabId : Object.keys(pageMap)[0];
+    Object.keys(pageMap).forEach(function (key) {
+      var entry = pageMap[key];
+      var isTarget = (key === targetKey);
+      var btnEl = document.getElementById(entry.btn);
+      var panelEl = document.getElementById(entry.panel);
+      if (btnEl) {
+        btnEl.classList.toggle('act', isTarget);
+        btnEl.setAttribute('aria-selected', isTarget ? 'true' : 'false');
+      }
+      if (panelEl) {
+        panelEl.classList.toggle('act', isTarget);
+      }
+    });
+    return;
+  }
+
+  // Fallback for any future unmapped page (scoped to direct top-level tablist only)
+  var topTablist = parent.querySelector(':scope > .ctrl-tabs');
+  var tabs = topTablist ? topTablist.querySelectorAll('.ctrl-tab') : [];
   tabs.forEach(function (t) {
     var idMatch = t.id && t.id.toLowerCase().includes(tabId.toLowerCase());
     var clickMatch = t.getAttribute('onclick') && t.getAttribute('onclick').includes("'" + tabId + "'");
-    if (idMatch || clickMatch) {
-      t.classList.add('act');
-      t.setAttribute('aria-selected', 'true');
-    } else {
-      t.classList.remove('act');
-      t.setAttribute('aria-selected', 'false');
-    }
+    var matched = Boolean(idMatch || clickMatch);
+    t.classList.toggle('act', matched);
+    t.setAttribute('aria-selected', matched ? 'true' : 'false');
   });
 
-  // Tab panels
-  var panels = parent.querySelectorAll('.ctrl-tab-panel');
+  var panels = parent.querySelectorAll(':scope > .ctrl-tab-panel');
   panels.forEach(function (p) {
     var match = (p.id === 'tab-' + pageId + '-' + tabId) ||
                 (p.id === 'tab-tt-' + tabId) ||
@@ -490,11 +567,7 @@ function activatePageTab(pageId, tabId) {
                 (p.id === 'pg-' + tabId) ||
                 (p.id === 'pg-tt-' + tabId) ||
                 (p.id === tabId);
-    if (match) {
-      p.classList.add('act');
-    } else {
-      p.classList.remove('act');
-    }
+    p.classList.toggle('act', match);
   });
 }
 
@@ -520,7 +593,12 @@ function toggleSidebar() {
 
 // Account menu (shared sidebar): Profile is a view on this page. Registered here, not at the end of the
 // file, so an error further down cannot leave the menu pointing at another page.
-if (window.MusterSidebar) window.MusterSidebar.configure({ profile: function () { nav('profile'); } });
+if (window.MusterSidebar) {
+  window.MusterSidebar.configure({
+    profile: function () { nav('profile'); },
+    notifications: function () { nav('notifications'); }
+  });
+}
 
 function loadSectionData(pageId, tabId) {
   if (LEGACY_PAGE_MAP[pageId]) {
@@ -559,7 +637,7 @@ function loadSectionData(pageId, tabId) {
       } else if (tabId === 'records') {
         loadPeriodRecords();
       } else if (tabId === 'reports') {
-        loadMonthlyReport();
+        switchReportTab(window._activeReportTab || 'daily');
       } else {
         loadDailyAttendance();
       }
@@ -595,7 +673,17 @@ function loadSectionData(pageId, tabId) {
       }
       break;
     case 'profile':
+      if (window.CtrlSkeleton) window.CtrlSkeleton.form('profile-content', 4);
       if (window.MusterProfile) window.MusterProfile.show('profile-content');
+      break;
+    case 'notifications':
+      if (window.MusterNotifications && typeof window.MusterNotifications.mount === 'function') {
+        var notifMount = document.getElementById('ctrl-notifications-mount');
+        if (notifMount) {
+          if (window.CtrlSkeleton) window.CtrlSkeleton.list(notifMount, 5);
+          window.MusterNotifications.mount({ el: notifMount, portal: 'controller' });
+        }
+      }
       break;
   }
 }
@@ -632,6 +720,7 @@ function toggleAttendanceChartView() {
 }
 
 function loadAttendanceOverview() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.kpiStart(['att-overview-headline']);
   var token = getToken();
   var url = '/api/controller/attendance/overview?range=' + encodeURIComponent(_attOverviewScope) + '&_t=' + Date.now();
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
@@ -665,6 +754,9 @@ function loadAttendanceOverview() {
       console.error('[Attendance Overview Load Error]:', err);
       var hl = document.getElementById('att-overview-headline');
       if (hl) hl.textContent = '—%';
+    })
+    .finally(function () {
+      if (window.CtrlSkeleton) window.CtrlSkeleton.kpiEnd(['att-overview-headline']);
     });
 }
 
@@ -790,6 +882,7 @@ function renderClassRankings(rankings) {
 
 
 function loadStaffCompliance() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('staff-compliance-tbody', 6, 6);
   var token = getToken();
   var url = '/api/controller/staff/compliance?_t=' + Date.now();
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
@@ -877,6 +970,7 @@ var _subCandidatesCache = [];
 var _currentStudentRecord = null;
 
 function reloadLiveBoardData() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.cards('board-tiles-container', 6);
   var token = getToken();
   var url = '/api/controller/board?_t=' + Date.now();
   if (_timeMachineActive && _tmDate) {
@@ -1052,6 +1146,7 @@ function switchLiveBoardView(view) {
 }
 
 function loadDayMatrix() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('matrix-tbody', 8, 5);
   var tbody = document.getElementById('matrix-tbody');
   if (!tbody) return;
   tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:30px;color:var(--tmu);"><div class="spin" style="margin:0 auto 10px;"></div>Loading day matrix…</td></tr>';
@@ -1287,9 +1382,15 @@ function confirmExtendAttendanceLock() {
 
 function loadLiveAlerts() {
   var list = document.getElementById('board-alerts-list');
+  var fullList = document.getElementById('full-alerts-container');
   var badge = document.getElementById('alerts-count-badge');
   var sbBadge = document.getElementById('sb-live-alert-badge');
-  if (!list) return;
+  if (!list && !fullList) return;
+
+  if (window.CtrlSkeleton) {
+    if (list) window.CtrlSkeleton.list(list, 3);
+    if (fullList) window.CtrlSkeleton.list(fullList, 5);
+  }
 
   var token = getToken();
   fetch('/api/controller/alerts?status=active', {
@@ -1306,32 +1407,43 @@ function loadLiveAlerts() {
     }
 
     if (!alerts.length) {
-      list.innerHTML = '<div style="text-align:center;padding:24px 10px;color:#94a3b8;font-size:12px;">No active alerts. System running smoothly.</div>';
+      var emptyHtml = '<div class="ctrl-empty-state"><div style="font-weight:700;color:var(--gD);">All Clear</div><div style="font-size:12.5px;color:var(--tmu);">No active operational alerts. System running smoothly.</div></div>';
+      if (list) list.innerHTML = '<div style="text-align:center;padding:24px 10px;color:var(--tdi);font-size:12px;">No active alerts. System running smoothly.</div>';
+      if (fullList) fullList.innerHTML = emptyHtml;
       return;
     }
 
-    list.innerHTML = alerts.map(function (a) {
-      var id = a._id || a.id;
-      var sevBg = a.severity === 'critical' ? '#fef2f2' : a.severity === 'warning' ? '#fffbeb' : '#eff6ff';
-      var sevCol = a.severity === 'critical' ? '#dc2626' : a.severity === 'warning' ? '#d97706' : '#2563eb';
-      return '<div class="alert-item" style="padding:10px;border-radius:8px;background:' + sevBg + ';border:1px solid ' + sevCol + '33;margin-bottom:8px;">' +
-        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">' +
-          '<div style="font-size:12.5px;font-weight:700;color:' + sevCol + ';">' + escapeHtml(a.title || a.message || 'Alert') + '</div>' +
-          '<span style="font-size:10px;color:#64748b;">' + (a.createdAt ? new Date(a.createdAt).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' }) : '') + '</span>' +
+    var rendered = alerts.map(function (a) {
+      var id = escapeHtml(a._id || a.id || '');
+      var sevBg = a.severity === 'critical' ? 'var(--danger-lt)' : a.severity === 'warning' ? 'var(--warn-lt)' : 'var(--gLt)';
+      var sevCol = a.severity === 'critical' ? 'var(--danger)' : a.severity === 'warning' ? 'var(--warn)' : 'var(--gD)';
+      var sevBr = a.severity === 'critical' ? 'var(--danger-br)' : a.severity === 'warning' ? 'var(--warn-br)' : 'var(--gLr)';
+      var timeStr = a.createdAt ? new Date(a.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+      return '<div class="alert-item" style="padding:12px 14px;border-radius:12px;background:' + sevBg + ';border:1px solid ' + sevBr + ';margin-bottom:10px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">' +
+          '<div style="font-size:13px;font-weight:700;color:' + sevCol + ';">' + escapeHtml(a.title || a.message || 'Alert') + '</div>' +
+          '<span style="font-size:11px;color:var(--tdi);font-family:\'JetBrains Mono\',monospace;">' + escapeHtml(timeStr) + '</span>' +
         '</div>' +
-        '<div style="font-size:11.5px;color:#475569;margin-top:3px;">' + escapeHtml(a.description || a.context?.reason || '') + '</div>' +
-        '<div style="display:flex;gap:4px;justify-content:flex-end;margin-top:6px;">' +
-          '<button class="btn btn-sm btn-sec" style="font-size:10.5px;padding:2px 6px;" onclick="ackAlert(\'' + id + '\')">Acknowledge</button>' +
-          '<button class="btn btn-sm btn-sec" style="font-size:10.5px;padding:2px 6px;" onclick="resolveAlert(\'' + id + '\')">Resolve</button>' +
+        '<div style="font-size:12px;color:var(--tmu);margin-top:4px;line-height:1.5;">' + escapeHtml(a.description || (a.context && a.context.reason) || '') + '</div>' +
+        '<div style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px;">' +
+          '<button type="button" class="btn btn-sm btn-sec" style="font-size:11px;padding:3px 9px;" onclick="ackAlert(\'' + id + '\')">Acknowledge</button>' +
+          '<button type="button" class="btn btn-sm btn-pri" style="font-size:11px;padding:3px 9px;" onclick="resolveAlert(\'' + id + '\')">Resolve</button>' +
         '</div>' +
       '</div>';
     }).join('');
+
+    if (list) list.innerHTML = rendered;
+    if (fullList) fullList.innerHTML = rendered;
   })
   .catch(function (err) {
     console.error('[Live Alerts Error]:', err);
+    var errHtml = '<div class="ctrl-inline-error"><span>Could not load active alerts.</span><button type="button" class="btn btn-sm btn-sec" onclick="loadLiveAlerts()">Retry</button></div>';
+    if (list) list.innerHTML = errHtml;
+    if (fullList) fullList.innerHTML = errHtml;
     if (typeof dbToast === 'function') dbToast('Couldn’t load the alerts. Wait a few seconds and try again.', 'error');
   });
 }
+var loadLiveAlertsRail = loadLiveAlerts;
 
 function ackAlert(id) {
   var token = getToken();
@@ -1773,6 +1885,7 @@ function printWarningLetter() {
 
 // ── DASHBOARD OVERVIEW ───
 function loadDashboardData() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.kpiStart(['stat-students', 'stat-faculty', 'stat-classes', 'stat-today-att']);
   var token = getToken();
   var url = '/api/controller/dashboard?_t=' + Date.now();
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
@@ -1780,6 +1893,7 @@ function loadDashboardData() {
   fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
     .then(function (r) { return r.json(); })
     .then(function (data) {
+      if (window.CtrlSkeleton) window.CtrlSkeleton.kpiEnd(['stat-students', 'stat-faculty', 'stat-classes', 'stat-today-att']);
       if (!data || data.error) return;
 
       var m = data.metrics || {};
@@ -1825,6 +1939,7 @@ function loadDashboardData() {
       }
     })
     .catch(function (err) {
+      if (window.CtrlSkeleton) window.CtrlSkeleton.kpiEnd(['stat-students', 'stat-faculty', 'stat-classes', 'stat-today-att']);
       console.error('[Dashboard Load Error]:', err);
     });
 }
@@ -1901,6 +2016,7 @@ function setAttendanceToday() {
 }
 
 function loadDailyAttendance() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('att-classes-tbody', 6, 6);
   var token = getToken();
   var dateStr = document.getElementById('att-date-picker')?.value || todayIST();
   var url = '/api/controller/attendance/daily?date=' + encodeURIComponent(dateStr);
@@ -1975,6 +2091,7 @@ function filterLeaves(status, btn) {
 }
 
 function loadLeavesData() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('leaves-tbody', 7, 6);
   var token = getToken();
   var endpoint = activeLeaveTab === 'teacher' ? '/api/controller/leaves/teacher' : '/api/controller/leaves/student';
   var url = endpoint + '?status=' + encodeURIComponent(leaveFilterStatus);
@@ -2180,6 +2297,7 @@ function confirmLeaveAction() {
 
 // ── FACULTY OVERVIEW ─
 function loadFacultyData() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('faculty-tbody', 6, 6);
   var token = getToken();
   var url = '/api/controller/faculty?_t=' + Date.now();
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
@@ -2248,7 +2366,6 @@ function filterFacultyTable(q) {
 }
 
 // ── STUDENT DIRECTORY
-var cachedStudents = [];
 var _stuFilter = {
   search: '',
   entryType: '',
@@ -2264,6 +2381,7 @@ var _stuTotalPages = 1;
 var _stuSearchDebounce = null;
 
 function loadStudentsData() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('students-tbody', 10, 8);
   var token = getToken();
   var params = new URLSearchParams();
   params.append('_t', String(Date.now()));
@@ -2429,6 +2547,7 @@ function filterStudentsTable(q) {
 var cachedPeriodRecords = [];
 
 function loadPeriodRecords() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('records-tbody', 7, 6);
   var token = getToken();
   var dateStr = document.getElementById('records-date-picker')?.value || todayIST();
   var url = '/api/controller/records?date=' + encodeURIComponent(dateStr);
@@ -2506,6 +2625,7 @@ function changeRecordsDate(delta) {
 var _activeDefaulterBand = 'all';
 
 function loadDefaultersData(band) {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('defaulters-tbody', 7, 6);
   if (band) _activeDefaulterBand = band;
   var token = getToken();
   var url = '/api/controller/defaulters?band=' + encodeURIComponent(_activeDefaulterBand) + '&_t=' + Date.now();
@@ -2654,6 +2774,7 @@ function confirmSendMeetNotice() {
 
 // ── ATTENDANCE REPORTS & CSV EXPORT ───
 function switchReportTab(tab) {
+  window._activeReportTab = tab;
   var tabs = ['daily', 'punctuality', 'heatmap', 'monthly', 'semester'];
   tabs.forEach(function (t) {
     var btn = document.getElementById(t === 'daily' ? 'tab-btn-daily-rpt' : t === 'punctuality' ? 'tab-btn-punct-rpt' : t === 'heatmap' ? 'tab-btn-heat-rpt' : t === 'monthly' ? 'tab-btn-monthly-rpt' : 'tab-btn-sem-rpt');
@@ -2675,6 +2796,7 @@ function switchReportTab(tab) {
 }
 
 function loadDailyReport() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('daily-rpt-tbody', 6, 6);
   var token = getToken();
   var dateStr = document.getElementById('rpt-daily-picker')?.value || todayIST();
   var url = '/api/controller/reports/daily?date=' + encodeURIComponent(dateStr);
@@ -2735,6 +2857,7 @@ function exportDailyReportCsv() {
 }
 
 function loadPunctualityReport() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('punct-rpt-tbody', 6, 6);
   var token = getToken();
   var url = '/api/controller/reports/punctuality?_t=' + Date.now();
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
@@ -2777,6 +2900,7 @@ function exportPunctualityCsv() {
 }
 
 function loadHeatmapReport() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('heatmap-grid-tbody', 8, 6);
   var token = getToken();
   var url = '/api/controller/reports/heatmap?_t=' + Date.now();
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
@@ -2820,6 +2944,7 @@ function loadHeatmapReport() {
 }
 
 function loadMonthlyReport() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('monthly-rpt-tbody', 6, 6);
   var token = getToken();
   var monthStr = document.getElementById('rpt-month-picker')?.value || todayIST().slice(0, 7);
   var url = '/api/controller/reports/monthly?month=' + encodeURIComponent(monthStr);
@@ -2856,6 +2981,7 @@ function loadMonthlyReport() {
 }
 
 function loadSemesterReport() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('sem-rpt-tbody', 6, 6);
   var token = getToken();
   var sem = document.getElementById('rpt-sem-select')?.value || '1';
   var url = '/api/controller/reports/semester?sem=' + encodeURIComponent(sem);
@@ -2978,7 +3104,7 @@ function handleSendBroadcast(e) {
   var token = getToken();
   var btn = (e && e.target && e.target.querySelector)
     ? e.target.querySelector('button[type="submit"]')
-    : document.getElementById('bc-submit-btn');
+    : null;
   var runSend = function () {
     return fetch('/api/controller/broadcast', {
       method: 'POST',
@@ -3009,6 +3135,7 @@ function handleSendBroadcast(e) {
 }
 
 function loadBroadcastHistory() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.list('broadcast-history-list', 5);
   var token = getToken();
   fetch('/api/controller/broadcast/history?_t=' + Date.now(), {
     headers: { 'Authorization': 'Bearer ' + token }
@@ -3054,6 +3181,7 @@ function loadBroadcastHistory() {
 
 // ── ACADEMIC CALENDAR ───
 function loadAcademicCalendar() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('calendar-tbody', 4, 6);
   var token = getToken();
   var tbody = document.getElementById('calendar-tbody');
   if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="text-center">Loading academic calendar…</td></tr>';
@@ -3168,11 +3296,12 @@ function renderClassTimetable(idxStr) {
 
 // ── FACULTY WORKLOAD & SCHEDULE
 function loadWorkloadSection() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.cards('ctrl-workload-container', 4);
   if (typeof WorkloadShared === 'undefined') {
     console.warn('[WorkloadShared] Module not loaded');
     return;
   }
-  var isPrincipal = controllerContext.role === 'principal';
+  var isPrincipal = isCtrlPrincipal();
   WorkloadShared.init({
     containerId: 'ctrl-workload-container',
     deptSelectId: 'ctrl-workload-dept-select',
@@ -3202,7 +3331,7 @@ function updateCtrlTtVerificationBadge(optionalCount) {
     applyCtrlTtVerificationBadge(optionalCount);
     return Promise.resolve(optionalCount);
   }
-  if (typeof controllerContext !== 'undefined' && controllerContext && controllerContext.role === 'principal') {
+  if (isCtrlPrincipal()) {
     applyCtrlTtVerificationBadge(0);
     return Promise.resolve(0);
   }
@@ -3239,6 +3368,7 @@ var _pendingUndoAction = null;
 var _undoActionTimer = null;
 
 function loadInboxData() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.list('inbox-items-container', 6);
   var listContainer = document.getElementById('inbox-items-container');
   var detailEmpty = document.getElementById('ctrl-inbox-detail-empty');
   var detailContent = document.getElementById('ctrl-inbox-detail-content');
@@ -3285,7 +3415,7 @@ function loadInboxData() {
 
     var chipEsc = document.getElementById('chip-inbox-escalations');
     if (chipEsc) {
-      chipEsc.style.display = (counts.escalations > 0 || controllerContext?.role === 'principal') ? 'inline-flex' : 'none';
+      chipEsc.style.display = (counts.escalations > 0 || isCtrlPrincipal()) ? 'inline-flex' : 'none';
     }
 
     var sbBadge = document.getElementById('sb-inbox-badge');
@@ -3596,7 +3726,7 @@ function selectInboxItem(id) {
   }
 
   // Build Action Buttons
-  var isPrincipal = controllerContext?.role === 'principal';
+  var isPrincipal = isCtrlPrincipal();
   var actionsHtml = '';
 
   if (item.type === 'faculty_leave') {
@@ -3624,10 +3754,15 @@ function selectInboxItem(id) {
       '<button type="button" class="btn btn-pri" style="background:#16a34a;font-weight:700;padding:8px 20px;" onclick="executeInboxAction(\'approve\', \'' + id + '\')"><re-icon icon="check" size="14"></re-icon> Approve OD</button>' +
     '</div>';
   } else if (item.type === 'attendance_unlock') {
-    actionsHtml = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
-      '<button type="button" class="btn btn-danger" onclick="executeInboxAction(\'reject\', \'' + id + '\')"><re-icon icon="x" size="13"></re-icon> Reject Unlock</button>' +
-      '<button type="button" class="btn btn-pri" style="background:#16a34a;font-weight:700;padding:8px 20px;" onclick="executeInboxAction(\'approve\', \'' + id + '\')"><re-icon icon="check" size="14"></re-icon> Unlock Attendance Session</button>' +
-    '</div>';
+    if (item.readOnly || !canCtrl('approveUnlockRequest')) {
+      actionsHtml = '<div class="ctrl-readonly-notice">Awaiting HOD decision' +
+        (item.department ? ' (' + escapeHtml(item.department) + ')' : '') + '</div>';
+    } else {
+      actionsHtml = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
+        '<button type="button" class="btn btn-danger" onclick="executeInboxAction(\'reject\', \'' + id + '\')"><re-icon icon="x" size="13"></re-icon> Reject Unlock</button>' +
+        '<button type="button" class="btn btn-pri" style="background:#16a34a;font-weight:700;padding:8px 20px;" onclick="executeInboxAction(\'approve\', \'' + id + '\')"><re-icon icon="check" size="14"></re-icon> Unlock Attendance Session</button>' +
+      '</div>';
+    }
   } else if (item.type === 'timetable_verification') {
     actionsHtml = '<div style="display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;">' +
       '<a href="/timetable/approvals" class="btn btn-pri" style="background:#16a34a;font-weight:700;padding:8px 20px;"><re-icon icon="grid" size="14"></re-icon> Open Timetable Approvals</a>' +
@@ -3685,7 +3820,7 @@ async function executeInboxAction(actionType, id) {
   var item = _inboxItems.find(function (it) { return String(it.id || it._id) === String(id); });
   if (!item) return;
 
-  var isPrincipal = controllerContext?.role === 'principal';
+  var isPrincipal = isCtrlPrincipal();
   var token = getToken();
 
   try {
@@ -3756,7 +3891,7 @@ async function executeInboxAction(actionType, id) {
         hodDenyInboxSubAdmin(id, btn);
       }
     } else if (item.type === 'timetable_verification') {
-      if (controllerContext?.role === 'principal') {
+      if (!canCtrl('verifyTimetable')) {
         showToast('Timetable verification is reserved for departmental HoD jurisdiction.', 'warning');
         return;
       }
@@ -3867,6 +4002,7 @@ async function hodDenyInboxSubAdmin(requestId, btnArg) {
 }
 
 function loadFacultyLeaveData() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('fl-pending-tbody', 6, 5);
   var token = getToken();
   var url = '/api/leave/faculty/pending?_t=' + Date.now();
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
@@ -4062,12 +4198,14 @@ function switchFacultyLeaveTab(tab) {
 }
 
 function loadFacultyLeaveCalendar() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.form('fl-calendar-container', 4);
   var container = document.getElementById('fl-calendar-container');
   if (!container) return;
   container.innerHTML = '<div class="card" style="padding:24px;text-align:center;color:var(--tmu);"><re-icon icon="calendar" size="24"></re-icon><div style="font-size:14px;font-weight:600;margin-top:8px;color:var(--td);">Faculty Leave Schedule</div><div style="font-size:12px;margin-top:4px;">No faculty scheduled on leave for this month outside today.</div></div>';
 }
 
 function loadFacultyLeavePolicyView() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.form('fl-policy-container', 4);
   var container = document.getElementById('fl-policy-container');
   if (!container) return;
   var token = getToken();
@@ -4127,7 +4265,7 @@ function openFacultyLeaveReviewModal(id) {
   .then(function (r) { return r.json(); })
   .then(function (data) {
     var req = data.leaveRequest || data;
-    var isPrincipal = controllerContext?.role === 'principal';
+    var isPrincipal = isCtrlPrincipal();
 
     if (body) {
       var subsHtml = (req.substitutions || []).map(function (s) {
@@ -4478,7 +4616,7 @@ function renderDeptPolicyHistory(history) {
 }
 
 function saveDeptPolicySettings() {
-  if (controllerContext?.role === 'principal') {
+  if (isCtrlPrincipal()) {
     showToast('Department leave policy configuration is reserved for departmental HoD jurisdiction.', 'warning');
     return;
   }
@@ -4585,6 +4723,7 @@ var _cachedParticipationRecords = [];
 var _pendingODRevocationId = null;
 
 function loadParticipationTracker() {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('part-roster-tbody', 7, 6);
   var token = getToken();
   var search = document.getElementById('part-filter-search')?.value || '';
   var type = document.getElementById('part-filter-type')?.value || '';
@@ -5146,6 +5285,7 @@ var _auditCurrentPage = 1;
 var _auditTotalPages = 1;
 
 function loadAuditLogData(page) {
+  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('audit-log-tbody', 6, 8);
   var tbody = document.getElementById('audit-log-tbody');
   if (!tbody) return;
   tbody.innerHTML = '<tr><td colspan="7" class="text-center"><div class="spin" style="margin:0 auto 10px;"></div>Loading executive audit stream…</td></tr>';
@@ -5649,17 +5789,47 @@ window.toggleAttendanceChartView = toggleAttendanceChartView;
 window.loadStaffCompliance = loadStaffCompliance;
 
 
+// ── SHARED DIALOG FOCUS TRAP & RETURN HELPER ──
+function bindDialog(el, onClose) {
+  if (!el || el._dialogBound) return;
+  el._dialogBound = true;
+  el.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (typeof onClose === 'function') onClose();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    var focusable = Array.prototype.slice.call(
+      el.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    ).filter(function (node) { return node.offsetParent !== null; });
+    if (!focusable.length) return;
+    var first = focusable[0];
+    var last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+}
+
 // ── GLOBAL SEARCH (Ctrl+K) & ATTENTION STRIP ─
 var _globalSearchDebounce = null;
 var _globalSearchResults = [];
 var _globalSearchActiveIndex = -1;
+var _globalSearchOpener = null;
 
 function openGlobalSearch() {
   var modal = document.getElementById('m-global-search');
   var input = document.getElementById('global-search-input');
   var results = document.getElementById('global-search-results');
+  _globalSearchOpener = document.activeElement;
 
   if (modal) {
+    bindDialog(modal, closeGlobalSearch);
     modal.style.display = 'flex';
     modal.classList.add('open');
   }
@@ -5682,6 +5852,10 @@ function closeGlobalSearch() {
   }
   _globalSearchResults = [];
   _globalSearchActiveIndex = -1;
+  if (_globalSearchOpener && typeof _globalSearchOpener.focus === 'function') {
+    _globalSearchOpener.focus();
+    _globalSearchOpener = null;
+  }
 }
 
 function onGlobalSearchInput(val) {
@@ -5689,9 +5863,49 @@ function onGlobalSearchInput(val) {
   var query = (val || '').trim();
   var container = document.getElementById('global-search-results');
 
+  // Phase 5 (5.10): Command Palette v2 (prefix '>' for capability-filtered commands)
+  if (query.charAt(0) === '>') {
+    var cmdQuery = query.slice(1).trim().toLowerCase();
+    var allCommands = [
+      { label: 'Go to Live Board', hint: 'Dashboard', action: function () { nav('dashboard', 'board'); } },
+      { label: 'Go to Overview', hint: 'Dashboard', action: function () { nav('dashboard', 'overview'); } },
+      { label: 'Go to Approvals Inbox', hint: 'Inbox', action: function () { nav('inbox'); } },
+      { label: 'Go to Notifications', hint: 'Alerts & Circulars', action: function () { nav('notifications'); } },
+      { label: 'Go to Defaulters', hint: 'Attendance', action: function () { nav('attendance', 'defaulters'); } },
+      { label: 'Sync Today Timetable Sessions', hint: 'Action', can: 'liveBoard', action: function () { generateTodaySessions(); } },
+      { label: 'Declare Holiday / Half-Day', hint: 'Action', can: 'declareHoliday', action: function () { openModal('m-declare-holiday'); } }
+    ].filter(function (c) {
+      if (c.can && window.CtrlAccess && !window.CtrlAccess.can(c.can)) return false;
+      return !cmdQuery || c.label.toLowerCase().indexOf(cmdQuery) !== -1;
+    });
+
+    if (container) {
+      if (!allCommands.length) {
+        container.innerHTML = '<div class="ctrl-search-hint">No matching commands for your role.</div>';
+      } else {
+        container.innerHTML = allCommands.map(function (c, idx) {
+          return '<div class="ctrl-search-item" data-cmd-idx="' + idx + '">' +
+            '<span>' + escapeHtml(c.label) + '</span>' +
+            '<span class="search-kbd">' + escapeHtml(c.hint) + '</span>' +
+          '</div>';
+        }).join('');
+        var cmdEls = container.querySelectorAll('[data-cmd-idx]');
+        for (var ci = 0; ci < cmdEls.length; ci++) {
+          (function (cmd) {
+            cmdEls[ci].addEventListener('click', function () {
+              closeGlobalSearch();
+              cmd.action();
+            });
+          })(allCommands[ci]);
+        }
+      }
+    }
+    return;
+  }
+
   if (query.length < 2) {
     if (container) {
-      container.innerHTML = '<div class="ctrl-search-hint">Type at least 2 characters to search across your institutional directory.</div>';
+      container.innerHTML = '<div class="ctrl-search-hint">Type at least 2 characters to search directory, or type <code>&gt;</code> for commands.</div>';
     }
     _globalSearchResults = [];
     _globalSearchActiveIndex = -1;

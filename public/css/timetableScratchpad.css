@@ -13,13 +13,13 @@
   justify-content: center;
   width: 48px;
   height: 48px;
-  background: linear-gradient(135deg, #1b5e20 0%, #2e7d32 100%);
+  background: linear-gradient(135deg, #1d1b3a 0%, #2a2755 100%);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 50%;
   padding: 0;
   cursor: pointer;
-  box-shadow: 0 10px 28px -4px rgba(27, 94, 32, 0.42), 0 4px 12px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 10px 28px -4px rgba(29, 27, 58, 0.42), 0 4px 12px rgba(0, 0, 0, 0.12);
   transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   user-select: none;
   outline: none;
@@ -27,19 +27,19 @@
 
 .tt-scratchpad-fab:hover {
   transform: translateY(-3px) scale(1.06);
-  box-shadow: 0 14px 34px -4px rgba(27, 94, 32, 0.52), 0 6px 16px rgba(0, 0, 0, 0.16);
-  background: linear-gradient(135deg, #144a19 0%, #256a29 100%);
+  box-shadow: 0 14px 34px -4px rgba(29, 27, 58, 0.52), 0 6px 16px rgba(0, 0, 0, 0.16);
+  background: linear-gradient(135deg, #1d1b3a 0%, #2a2755 100%);
 }
 
 .tt-scratchpad-fab.dragover {
   transform: translateY(-4px) scale(1.18) !important;
-  box-shadow: 0 0 0 5px rgba(46, 125, 50, 0.45), 0 16px 36px rgba(0, 0, 0, 0.28) !important;
+  box-shadow: 0 0 0 5px rgba(42, 39, 85, 0.45), 0 16px 36px rgba(0, 0, 0, 0.28) !important;
   background: linear-gradient(135deg, #15803d 0%, #16a34a 100%) !important;
 }
 
 .tt-scratchpad-drawer.drag-receiving {
-  box-shadow: -8px 0 32px rgba(27, 94, 32, 0.35) !important;
-  border-left: 2px dashed var(--gM, #2e7d32);
+  box-shadow: -8px 0 32px rgba(29, 27, 58, 0.35) !important;
+  border-left: 2px dashed var(--gM, #2a2755);
 }
 
 .tt-scratchpad-fab:active {
@@ -67,7 +67,7 @@
   top: -4px;
   right: -4px;
   background: #ffea00;
-  color: #1b5e20;
+  color: #1d1b3a;
   font-size: 10.5px;
   font-weight: 800;
   min-width: 19px;
@@ -120,7 +120,7 @@
   width: 440px;
   max-width: calc(100vw - 24px);
   background: var(--cd, #ffffff);
-  border-left: 1px solid var(--br, rgba(27, 94, 32, 0.14));
+  border-left: 1px solid var(--br, rgba(29, 27, 58, 0.14));
   box-shadow: -10px 0 40px rgba(0, 0, 0, 0.14), -2px 0 8px rgba(0, 0, 0, 0.04);
   z-index: 1050;
   display: flex;
@@ -147,11 +147,11 @@
 /* Drawer Header */
 .tt-drawer-hd {
   padding: 16px 20px 14px;
-  border-bottom: 1px solid var(--br, rgba(27, 94, 32, 0.1));
+  border-bottom: 1px solid var(--br, rgba(29, 27, 58, 0.1));
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: var(--gP, #f4f7f4);
+  background: var(--gP, #f7f6fb);
   flex-shrink: 0;
 }
 
@@ -164,7 +164,7 @@
 .tt-drawer-title {
   font-size: 15px;
   font-weight: 700;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -173,7 +173,7 @@
 .tt-drawer-scope {
   font-size: 11px;
   font-weight: 500;
-  color: var(--gD, #1b5e20);
+  color: var(--gD, #1d1b3a);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -187,8 +187,8 @@
 
 .tt-drawer-btn {
   background: #ffffff;
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.15));
-  color: var(--td, #1a2e1a);
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.15));
+  color: var(--td, #1d1b3a);
   border-radius: 8px;
   width: 32px;
   height: 32px;
@@ -201,9 +201,9 @@
 }
 
 .tt-drawer-btn:hover {
-  background: var(--gLt, #e8f5e9);
-  color: var(--gD, #1b5e20);
-  border-color: var(--gM, #2e7d32);
+  background: var(--gLt, #ecebf7);
+  color: var(--gD, #1d1b3a);
+  border-color: var(--gM, #2a2755);
 }
 
 /* Drawer Tab Switcher */
@@ -211,7 +211,7 @@
   display: flex;
   background: #ffffff;
   padding: 8px 16px 6px;
-  border-bottom: 1px solid var(--br, rgba(27, 94, 32, 0.1));
+  border-bottom: 1px solid var(--br, rgba(29, 27, 58, 0.1));
   gap: 6px;
   position: relative;
   flex-shrink: 0;
@@ -225,7 +225,7 @@
   border-radius: 8px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--tmu, #557055);
+  color: var(--tmu, #5c5a80);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -235,13 +235,13 @@
 }
 
 .tt-drawer-tab-btn:hover {
-  color: var(--td, #1a2e1a);
-  background: var(--gP, #f4f7f4);
+  color: var(--td, #1d1b3a);
+  background: var(--gP, #f7f6fb);
 }
 
 .tt-drawer-tab-btn.active {
-  background: var(--gLt, #e8f5e9);
-  color: var(--gD, #1b5e20);
+  background: var(--gLt, #ecebf7);
+  color: var(--gD, #1d1b3a);
 }
 
 .tt-drawer-tab-badge {
@@ -249,12 +249,12 @@
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 10px;
-  background: rgba(27, 94, 32, 0.12);
-  color: var(--gD, #1b5e20);
+  background: rgba(29, 27, 58, 0.12);
+  color: var(--gD, #1d1b3a);
 }
 
 .tt-drawer-tab-btn.active .tt-drawer-tab-badge {
-  background: var(--gD, #1b5e20);
+  background: var(--gD, #1d1b3a);
   color: #ffffff;
 }
 
@@ -287,9 +287,9 @@
 .tt-notes-doc-bar {
   display: flex;
   align-items: center;
-  background: var(--gP, #f4f7f4);
+  background: var(--gP, #f7f6fb);
   padding: 6px 12px;
-  border-bottom: 1px solid var(--br, rgba(27, 94, 32, 0.1));
+  border-bottom: 1px solid var(--br, rgba(29, 27, 58, 0.1));
   gap: 6px;
   overflow-x: auto;
   scrollbar-width: thin;
@@ -301,12 +301,12 @@
   align-items: center;
   gap: 6px;
   background: #ffffff;
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.15));
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.15));
   padding: 5px 10px;
   border-radius: 6px;
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.15s ease;
@@ -314,13 +314,13 @@
 }
 
 .tt-note-doc-tab:hover {
-  border-color: var(--gM, #2e7d32);
+  border-color: var(--gM, #2a2755);
 }
 
 .tt-note-doc-tab.active {
-  background: var(--gD, #1b5e20);
+  background: var(--gD, #1d1b3a);
   color: #ffffff;
-  border-color: var(--gD, #1b5e20);
+  border-color: var(--gD, #1d1b3a);
   font-weight: 600;
 }
 
@@ -348,8 +348,8 @@
   padding: 4px 8px;
   border-radius: 6px;
   background: #ffffff;
-  border: 1px dashed var(--gM, #2e7d32);
-  color: var(--gD, #1b5e20);
+  border: 1px dashed var(--gM, #2a2755);
+  color: var(--gD, #1d1b3a);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -358,7 +358,7 @@
 }
 
 .tt-note-add-btn:hover {
-  background: var(--gLt, #e8f5e9);
+  background: var(--gLt, #ecebf7);
 }
 
 .tt-notes-editor-wrap {
@@ -372,10 +372,10 @@
 .tt-note-title-input {
   font-size: 14px;
   font-weight: 600;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   background: transparent;
   border: none;
-  border-bottom: 1.5px solid var(--br, rgba(27, 94, 32, 0.12));
+  border-bottom: 1.5px solid var(--br, rgba(29, 27, 58, 0.12));
   padding: 4px 0 6px;
   outline: none;
   transition: border-color 0.2s ease;
@@ -383,21 +383,21 @@
 }
 
 .tt-note-title-input:focus {
-  border-bottom-color: var(--gD, #1b5e20);
+  border-bottom-color: var(--gD, #1d1b3a);
 }
 
 .tt-note-textarea {
   flex: 1;
   width: 100%;
   min-height: 240px;
-  background: var(--bg2, #fafbfa);
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.12));
+  background: var(--bg2, #fafafb);
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.12));
   border-radius: 10px;
   padding: 12px 14px;
   font-family: 'DM Mono', monospace, sans-serif;
   font-size: 12.5px;
   line-height: 1.6;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   resize: none;
   outline: none;
   box-sizing: border-box;
@@ -405,7 +405,7 @@
 }
 
 .tt-note-textarea:focus {
-  border-color: var(--gM, #2e7d32);
+  border-color: var(--gM, #2a2755);
   background: #ffffff;
 }
 
@@ -414,9 +414,9 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 16px 14px;
-  border-top: 1px solid var(--br, rgba(27, 94, 32, 0.08));
+  border-top: 1px solid var(--br, rgba(29, 27, 58, 0.08));
   font-size: 11px;
-  color: var(--tmu, #557055);
+  color: var(--tmu, #5c5a80);
 }
 
 .tt-note-tools {
@@ -425,9 +425,9 @@
 }
 
 .tt-note-tool-btn {
-  background: var(--gP, #f4f7f4);
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.1));
-  color: var(--td, #1a2e1a);
+  background: var(--gP, #f7f6fb);
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.1));
+  color: var(--td, #1d1b3a);
   padding: 4px 10px;
   border-radius: 6px;
   font-size: 11px;
@@ -440,8 +440,8 @@
 }
 
 .tt-note-tool-btn:hover {
-  background: var(--gLt, #e8f5e9);
-  color: var(--gD, #1b5e20);
+  background: var(--gLt, #ecebf7);
+  color: var(--gD, #1d1b3a);
 }
 
 /* ── 5. Tab 2 & 3: Slot Cards & Lists ───────────────────────────────── */
@@ -452,24 +452,24 @@
   justify-content: space-between;
   gap: 8px;
   background: #ffffff;
-  border-bottom: 1px solid var(--br, rgba(27, 94, 32, 0.08));
+  border-bottom: 1px solid var(--br, rgba(29, 27, 58, 0.08));
   flex-shrink: 0;
 }
 
 .tt-slot-search-input {
   flex: 1;
-  background: var(--gP, #f4f7f4);
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.12));
+  background: var(--gP, #f7f6fb);
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.12));
   border-radius: 8px;
   padding: 6px 10px;
   font-size: 11.5px;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   outline: none;
   font-family: inherit;
 }
 
 .tt-slot-search-input:focus {
-  border-color: var(--gM, #2e7d32);
+  border-color: var(--gM, #2a2755);
   background: #ffffff;
 }
 
@@ -492,13 +492,13 @@
 /* Slot Drop Zone for Stash */
 .tt-stash-dropzone {
   margin: 10px 16px 4px;
-  border: 2px dashed rgba(27, 94, 32, 0.25);
-  background: var(--gP, #f4f7f4);
+  border: 2px dashed rgba(29, 27, 58, 0.25);
+  background: var(--gP, #f7f6fb);
   border-radius: 10px;
   padding: 12px;
   text-align: center;
   font-size: 11.5px;
-  color: var(--gD, #1b5e20);
+  color: var(--gD, #1d1b3a);
   font-weight: 500;
   display: flex;
   flex-direction: column;
@@ -508,8 +508,8 @@
 }
 
 .tt-stash-dropzone.dragover {
-  border-color: var(--gM, #2e7d32);
-  background: var(--gLt, #e8f5e9);
+  border-color: var(--gM, #2a2755);
+  background: var(--gLt, #ecebf7);
   transform: scale(1.02);
 }
 
@@ -525,8 +525,8 @@
 /* Slot Card Styling */
 .tt-slot-card {
   background: #ffffff;
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.14));
-  border-left: 4px solid var(--gM, #2e7d32);
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.14));
+  border-left: 4px solid var(--gM, #2a2755);
   border-radius: 10px;
   padding: 10px 12px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
@@ -541,7 +541,7 @@
 .tt-slot-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 6px 14px rgba(0, 0, 0, 0.08);
-  border-color: var(--gM, #2e7d32);
+  border-color: var(--gM, #2a2755);
 }
 
 .tt-slot-card.is-lab {
@@ -565,14 +565,14 @@
 .tt-slot-subj-code {
   font-size: 10.5px;
   font-weight: 700;
-  color: var(--gD, #1b5e20);
+  color: var(--gD, #1d1b3a);
   letter-spacing: 0.3px;
 }
 
 .tt-slot-subj-name {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   line-height: 1.35;
 }
 
@@ -587,8 +587,8 @@
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--gLt, #e8f5e9);
-  color: var(--gD, #1b5e20);
+  background: var(--gLt, #ecebf7);
+  color: var(--gD, #1d1b3a);
 }
 
 .tt-slot-type-badge.lab {
@@ -602,7 +602,7 @@
   flex-wrap: wrap;
   gap: 10px;
   font-size: 11px;
-  color: var(--tmu, #557055);
+  color: var(--tmu, #5c5a80);
 }
 
 .tt-slot-meta-item {
@@ -627,7 +627,7 @@
   justify-content: space-between;
   margin-top: 4px;
   padding-top: 6px;
-  border-top: 1px dashed var(--br, rgba(27, 94, 32, 0.1));
+  border-top: 1px dashed var(--br, rgba(29, 27, 58, 0.1));
 }
 
 .tt-slot-actions-left {
@@ -636,7 +636,7 @@
 }
 
 .tt-slot-paste-btn {
-  background: linear-gradient(135deg, #1b5e20 0%, #2e7d32 100%);
+  background: linear-gradient(135deg, #1d1b3a 0%, #2a2755 100%);
   color: #ffffff;
   border: none;
   padding: 4px 10px;
@@ -651,14 +651,14 @@
 }
 
 .tt-slot-paste-btn:hover {
-  background: linear-gradient(135deg, #144a19 0%, #256a29 100%);
+  background: linear-gradient(135deg, #1d1b3a 0%, #2a2755 100%);
   transform: translateY(-1px);
 }
 
 .tt-slot-icon-btn {
   background: #ffffff;
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.15));
-  color: var(--td, #1a2e1a);
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.15));
+  color: var(--td, #1d1b3a);
   padding: 4px 8px;
   border-radius: 6px;
   font-size: 11px;
@@ -670,9 +670,9 @@
 }
 
 .tt-slot-icon-btn:hover {
-  background: var(--gP, #f4f7f4);
-  border-color: var(--gM, #2e7d32);
-  color: var(--gD, #1b5e20);
+  background: var(--gP, #f7f6fb);
+  border-color: var(--gM, #2a2755);
+  color: var(--gD, #1d1b3a);
 }
 
 .tt-slot-icon-btn.pin.active {
@@ -695,19 +695,19 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  color: var(--tmu, #557055);
+  color: var(--tmu, #5c5a80);
 }
 
 .tt-drawer-empty-icon {
   font-size: 32px;
-  color: var(--gM, #2e7d32);
+  color: var(--gM, #2a2755);
   opacity: 0.6;
 }
 
 .tt-drawer-empty-title {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
 }
 
 .tt-drawer-empty-sub {
@@ -746,20 +746,20 @@
 @keyframes ttFabAbsorb {
   0% {
     transform: scale(1);
-    box-shadow: 0 10px 28px -4px rgba(27, 94, 32, 0.42), 0 4px 12px rgba(0, 0, 0, 0.12);
+    box-shadow: 0 10px 28px -4px rgba(29, 27, 58, 0.42), 0 4px 12px rgba(0, 0, 0, 0.12);
   }
   35% {
     transform: scale(1.28);
-    box-shadow: 0 0 0 10px rgba(46, 125, 50, 0.25), 0 16px 36px -4px rgba(27, 94, 32, 0.6);
+    box-shadow: 0 0 0 10px rgba(42, 39, 85, 0.25), 0 16px 36px -4px rgba(29, 27, 58, 0.6);
     background: linear-gradient(135deg, #15803d 0%, #16a34a 100%);
   }
   70% {
     transform: scale(0.94);
-    box-shadow: 0 0 0 18px rgba(46, 125, 50, 0), 0 10px 28px -4px rgba(27, 94, 32, 0.42);
+    box-shadow: 0 0 0 18px rgba(42, 39, 85, 0), 0 10px 28px -4px rgba(29, 27, 58, 0.42);
   }
   100% {
     transform: scale(1);
-    background: linear-gradient(135deg, #1b5e20 0%, #2e7d32 100%);
+    background: linear-gradient(135deg, #1d1b3a 0%, #2a2755 100%);
   }
 }
 
@@ -827,10 +827,10 @@
   max-width: 220px;
   padding: 8px 12px;
   background: #ffffff;
-  border: 1.5px solid rgba(27, 94, 32, 0.28);
-  border-left: 4.5px solid var(--gM, #2e7d32);
+  border: 1.5px solid rgba(29, 27, 58, 0.28);
+  border-left: 4.5px solid var(--gM, #2a2755);
   border-radius: 10px;
-  box-shadow: 0 18px 40px -6px rgba(27, 94, 32, 0.42), 0 8px 20px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 18px 40px -6px rgba(29, 27, 58, 0.42), 0 8px 20px rgba(0, 0, 0, 0.16);
   pointer-events: none;
   user-select: none;
   z-index: 10000;
@@ -844,8 +844,8 @@
 }
 
 .tt-stash-ghost.is-lab {
-  border-left-color: #7c3aed;
   border-color: rgba(124, 58, 237, 0.32);
+  border-left-color: #7c3aed;
   box-shadow: 0 18px 40px -6px rgba(124, 58, 237, 0.4), 0 8px 20px rgba(0, 0, 0, 0.16);
 }
 
@@ -859,7 +859,7 @@
 .tt-stash-ghost-code {
   font-size: 10px;
   font-weight: 800;
-  color: var(--gD, #1b5e20);
+  color: var(--gD, #1d1b3a);
   letter-spacing: 0.4px;
 }
 
@@ -872,8 +872,8 @@
   font-weight: 700;
   padding: 1px 5px;
   border-radius: 4px;
-  background: var(--gLt, #e8f5e9);
-  color: var(--gD, #1b5e20);
+  background: var(--gLt, #ecebf7);
+  color: var(--gD, #1d1b3a);
 }
 
 .tt-stash-ghost.is-lab .tt-stash-ghost-type {
@@ -884,7 +884,7 @@
 .tt-stash-ghost-title {
   font-size: 11.5px;
   font-weight: 700;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -893,7 +893,7 @@
 
 .tt-stash-ghost-meta {
   font-size: 10px;
-  color: var(--tmu, #557055);
+  color: var(--tmu, #5c5a80);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -925,7 +925,7 @@
   }
   100% {
     transform: scale(1);
-    border-color: var(--br, rgba(27, 94, 32, 0.14));
+    border-color: var(--br, rgba(29, 27, 58, 0.14));
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
     background: #ffffff;
   }
@@ -948,14 +948,14 @@
   align-items: center;
   gap: 6px;
   padding: 8px 14px;
-  background: var(--gP, #f1f8e9);
-  border-bottom: 1px solid var(--br, rgba(27, 94, 32, 0.14));
+  background: var(--gP, #ecebf7);
+  border-bottom: 1px solid var(--br, rgba(29, 27, 58, 0.14));
 }
 
 .tt-shared-pill {
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.18));
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.18));
   background: #ffffff;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   font-size: 11.5px;
   font-weight: 600;
   padding: 4px 10px;
@@ -965,13 +965,13 @@
 }
 
 .tt-shared-pill:hover {
-  background: var(--gLt, #e8f5e9);
+  background: var(--gLt, #ecebf7);
 }
 
 .tt-shared-pill.active {
-  background: var(--gD, #1b5e20);
+  background: var(--gD, #1d1b3a);
   color: #ffffff;
-  border-color: var(--gD, #1b5e20);
+  border-color: var(--gD, #1d1b3a);
 }
 
 /* ── Saved Notes Panel (SCR-2) ──────────────────────────────────────── */
@@ -986,9 +986,9 @@
   gap: 4px;
   padding: 4px 9px;
   border-radius: 6px;
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.18));
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.18));
   background: #ffffff;
-  color: var(--gD, #1b5e20);
+  color: var(--gD, #1d1b3a);
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
@@ -997,13 +997,13 @@
 
 .tt-note-saved-btn:hover,
 .tt-note-saved-btn.active {
-  background: var(--gLt, #e8f5e9);
-  border-color: var(--gD, #1b5e20);
+  background: var(--gLt, #ecebf7);
+  border-color: var(--gD, #1d1b3a);
 }
 
 .tt-saved-notes-panel {
-  border-bottom: 1px solid var(--br, rgba(27, 94, 32, 0.14));
-  background: #f8faf8;
+  border-bottom: 1px solid var(--br, rgba(29, 27, 58, 0.14));
+  background: #f8f8fa;
   padding: 10px 14px;
   max-height: 220px;
   overflow-y: auto;
@@ -1015,7 +1015,7 @@
   justify-content: space-between;
   font-size: 11.5px;
   font-weight: 700;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   margin-bottom: 8px;
 }
 
@@ -1032,7 +1032,7 @@
   gap: 10px;
   padding: 8px 10px;
   background: #ffffff;
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.14));
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.14));
   border-radius: 8px;
 }
 
@@ -1051,7 +1051,7 @@
 .tt-saved-note-title {
   font-size: 12px;
   font-weight: 700;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1067,8 +1067,8 @@
 }
 
 .tt-saved-note-badge.open {
-  background: var(--gLt, #e8f5e9);
-  color: var(--gD, #1b5e20);
+  background: var(--gLt, #ecebf7);
+  color: var(--gD, #1d1b3a);
 }
 
 .tt-saved-note-badge.closed {
@@ -1078,7 +1078,7 @@
 
 .tt-saved-note-sub {
   font-size: 11px;
-  color: var(--tmu, #557055);
+  color: var(--tmu, #5c5a80);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1093,7 +1093,7 @@
 
 .tt-saved-notes-empty {
   font-size: 12px;
-  color: var(--tmu, #557055);
+  color: var(--tmu, #5c5a80);
   text-align: center;
   padding: 10px 4px;
 }
@@ -1101,7 +1101,7 @@
 /* ── Share Candidates & Outgoing Shares List (SCR-9) ────────────────── */
 .tt-sp-share-results {
   margin-top: 6px;
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.16));
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.16));
   border-radius: 8px;
   background: #ffffff;
   max-height: 170px;
@@ -1122,7 +1122,7 @@
   background: transparent;
   text-align: left;
   font-size: 12px;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   cursor: pointer;
 }
 
@@ -1131,7 +1131,7 @@
 }
 
 .tt-sp-cand-row:hover {
-  background: var(--gLt, #e8f5e9);
+  background: var(--gLt, #ecebf7);
 }
 
 .tt-sp-share-row {
@@ -1140,14 +1140,16 @@
   justify-content: space-between;
   gap: 10px;
   padding: 8px 10px;
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.14));
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.14));
   border-radius: 8px;
-  background: #f8faf8;
+  background: #f8f8fa;
   font-size: 12px;
 }
 
-/* Ensure Scratchpad Share & Confirm Modals sit above the drawer (1050) & backdrop (1048) */
-#tt-scratchpad-share-modal.modal-bg,
+/* Scratchpad Share & Confirm modals sit above the drawer (--z-drawer) and its backdrop; confirm stays above other modals */
+#tt-scratchpad-share-modal.modal-bg {
+  z-index: var(--z-modal, 1100);
+}
 #confirm-modal.modal-bg {
-  z-index: 1100;
+  z-index: calc(var(--z-modal, 1100) + 3);
 }

@@ -14,6 +14,37 @@
   var config = { profile: null, home: null, logout: null, notifications: null };
   var navs = [];
   var ripFlip = false;
+  var SHORTCUT_PAGE_ROUTES = {
+    selector: '/home',
+    teacher: '/teacher',
+    controller: '/hod',
+    admin: '/admin',
+    control: '/control',
+    manage: '/manage',
+    timetable: '/timetable/dashboard',
+    'timetable-share': '/timetable/share',
+    bulk: '/bulk',
+    export: '/export',
+    logs: '/logs',
+    rooms: '/rooms',
+    settings: '/settings',
+    hostel: '/hostel',
+    maintenance: '/maintenance-admin.html'
+  };
+  var SHORTCUT_SETTING_KEYS = {
+    selector: 'pageSelector',
+    teacher: 'pageTeachers',
+    controller: 'pageController',
+    control: 'pageControl',
+    manage: 'pageManage',
+    timetable: 'pageTimeTable',
+    'timetable-share': 'pageTimeTable',
+    bulk: 'pageBulk',
+    export: 'pageExport',
+    logs: 'pageLogs',
+    rooms: 'pageRooms',
+    hostel: 'pageHostel'
+  };
 
   // ── pure rules (tests/sidebar.test.js) ─────────────────────────────────────
 
@@ -129,6 +160,68 @@
     if (user.role === 'student') return '/student/profile';
     if (isAdmin(user)) return '/admin/profile';
     return '/teacher/profile';
+  }
+
+  function currentAccessObj() {
+    if (window.Guard && window.Guard.access) return window.Guard.access;
+    try {
+      return JSON.parse(sessionStorage.getItem('eams_access') || 'null');
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function currentPubSettings() {
+    return window._pubSettings || (window.Guard && window.Guard.publicSettings) || null;
+  }
+
+  function shortcutTarget(user, accessObj, pubSettings) {
+    if (!user || user.role === 'student' || user.role === 'board') return null;
+    var acc = accessObj || currentAccessObj() || {};
+    var pub = pubSettings || currentPubSettings() || {};
+    var sc = (user.preferences && user.preferences.profileShortcut) ||
+      (acc.user && acc.user.preferences && acc.user.preferences.profileShortcut) || null;
+    if (!sc || typeof sc !== 'object') return null;
+    var label = String(sc.label || '').trim().slice(0, 20);
+    var page = String(sc.page || '').trim().toLowerCase();
+    if (!label || !page || !SHORTCUT_PAGE_ROUTES[page]) return null;
+
+    var flags = acc.flags || {};
+    var pages = acc.pages || user.pages || {};
+    var isSudo = Boolean(flags.isSudo || (typeof isSudoAdmin === 'function' && isSudoAdmin(user)));
+    var settingKey = SHORTCUT_SETTING_KEYS[page];
+    if (settingKey && pub && pub.pages) {
+      var st = pub.pages[settingKey];
+      if (st === false || String(st || '').toLowerCase() === 'hidden') return null;
+      if (!isSudo && String(st || '').toLowerCase() === 'disabled') return null;
+    }
+
+    var isWarden = Boolean(user.isWarden || (Array.isArray(user.specials) && user.specials.some(function (s) {
+      return s && s.option === 'isWarden' && s.value !== false && s.value !== 'false';
+    })));
+    var isHodRole = Boolean(flags.isHod || flags.isPrincipal || user.isHOD || user.isHod || user.isPrincipal);
+    var hasPagesMap = Object.keys(pages).length > 0;
+    var allowed = false;
+    if (isSudo) {
+      allowed = page !== 'timetable-share';
+    } else if (page === 'hostel') {
+      allowed = Boolean(pages.hostel || isWarden);
+    } else if (page === 'timetable') {
+      allowed = Boolean(pages.timetable || isTtCoordinator(user));
+    } else if (page === 'controller') {
+      allowed = Boolean(pages.controller || isHodRole);
+    } else if (hasPagesMap) {
+      allowed = Boolean(pages[page]);
+    } else {
+      allowed = page === 'teacher' || page === 'selector';
+    }
+    if (!allowed) return null;
+
+    var href = SHORTCUT_PAGE_ROUTES[page];
+    if (page === 'timetable' && pages.timetable && pages.timetable.via === 'share:edit') {
+      href = '/timetable/grid';
+    }
+    return { label: label, page: page, href: href };
   }
 
   /** Item height and gap that let every rail icon show: 42px, shrinking to 28px in short windows. */
@@ -516,6 +609,53 @@
         home.setAttribute('href', homeTarget(u));
       }
     }
+    syncShortcut(prof);
+  }
+
+  function syncShortcut(prof) {
+    var menu = prof.querySelector('.msb-menu');
+    if (!menu) return;
+    var existing = menu.querySelector('.msb-mi--shortcut');
+    var target = shortcutTarget(currentUserData());
+    if (!target) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (!existing) {
+      existing = document.createElement('a');
+      existing.className = 'msb-mi msb-mi--shortcut';
+      existing.setAttribute('role', 'menuitem');
+      existing.setAttribute('data-msb', 'shortcut');
+
+      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'msb-mi-ic');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', '18');
+      svg.setAttribute('height', '18');
+      svg.setAttribute('aria-hidden', 'true');
+      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'm19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z');
+      svg.appendChild(path);
+
+      var lbl = document.createElement('span');
+      lbl.className = 'msb-mi-lbl';
+
+      var badge = document.createElement('span');
+      badge.className = 'msb-mi-shortcut-tag';
+      badge.textContent = 'Pinned';
+
+      existing.appendChild(svg);
+      existing.appendChild(lbl);
+      existing.appendChild(badge);
+
+      var sep = menu.querySelector('.msb-sep');
+      if (sep) menu.insertBefore(existing, sep);
+      else menu.appendChild(existing);
+    }
+    existing.setAttribute('href', target.href);
+    existing.setAttribute('title', target.label + ' (' + target.href + ')');
+    var lblNode = existing.querySelector('.msb-mi-lbl');
+    if (lblNode) setText(lblNode, target.label);
   }
 
   function menuItems(prof) {
@@ -730,7 +870,20 @@
     };
     if (phoneQuery.addEventListener) phoneQuery.addEventListener('change', onBreakpoint);
     window.addEventListener('resize', refreshAll);
-    window.addEventListener('eams:guard:ready', function () { fillUser(); refreshAll(); });
+    window.addEventListener('eams:guard:ready', function (e) {
+      try {
+        var accUser = e && e.detail && e.detail.user;
+        if (accUser && accUser.preferences) {
+          var cur = currentUserData();
+          if (cur && typeof cur === 'object') {
+            cur.preferences = Object.assign({}, cur.preferences || {}, accUser.preferences);
+            sessionStorage.setItem('eams_user', JSON.stringify(cur));
+          }
+        }
+      } catch (err) {}
+      fillUser();
+      refreshAll();
+    });
     window.addEventListener('load', function () { fillUser(); refreshAll(); });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(refreshAll);
   }
@@ -755,7 +908,8 @@
     initial: initial,
     roleLabel: roleLabel,
     homeTarget: homeTarget,
-    profileTarget: profileTarget
+    profileTarget: profileTarget,
+    shortcutTarget: shortcutTarget
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

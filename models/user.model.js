@@ -16,6 +16,7 @@ const TeacherSchema = new mongoose.Schema({
   deptId:       { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
   deptCode:     { type: String, default: '', trim: true, uppercase: true, maxlength: 64, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
   designation:  { type: String, default: '', trim: true, maxlength: 120 },
+  displayName:  { type: String, default: '', trim: true, maxlength: 160 },
   email:        { type: String, default: '', lowercase: true, trim: true, set: v => (v ? String(v).replace(/\s+/g, '').toLowerCase() : ''), maxlength: 254, match: /^(?:$|[^\s@]+@[^\s@]+\.[^\s@]+)$/ },
   username:     { type: String, required: true, unique: true, trim: true, lowercase: true, set: v => (v ? String(v).replace(/\s+/g, '').toLowerCase() : ''), maxlength: 120 },
   password:     { type: String, required: true, select: false, maxlength: 256 },
@@ -57,6 +58,11 @@ const TeacherSchema = new mongoose.Schema({
     defaultAttendanceStatus: { type: String, enum: ['Present', 'Absent', 'Unmarked'], default: 'Present', maxlength: 64, trim: true },
     autoAttendancePrompt: { type: Boolean, default: true },
     promptLeadMinutes: { type: Number, enum: [0, 5, 10], default: 5 },
+    defaultLandingPage: { type: String, default: '', maxlength: 64, trim: true },
+    profileShortcut: {
+      label: { type: String, default: '', maxlength: 20, trim: true },
+      page: { type: String, default: '', maxlength: 64, trim: true }
+    }
   },
 
   mustChangePassword: { type: Boolean, default: false },

@@ -142,7 +142,7 @@ function broadcastToMonitors(event, payload) {
  * Generate a cryptographically secure high-entropy API key for a board
  */
 function generateBoardApiKey() {
-  return 'sbk_' + crypto.randomBytes(24).toString('hex');
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 /**
@@ -435,6 +435,7 @@ async function handleBoardConnection(ws, req) {
   // Send init acknowledgment to board
   ws.send(JSON.stringify({
     type: 'init_ack',
+    activeBroadcast: getActiveBoardBroadcast(authenticatedBoard.roomId ? String(authenticatedBoard.roomId._id || authenticatedBoard.roomId) : null),
     deviceId,
     boardName: authenticatedBoard.boardName,
     status: 'Connected',
@@ -800,6 +801,28 @@ async function pushContextToRoomBoards(roomId) {
 }
 
 /**
+ * Push a lightweight single-student attendance mark to online boards in a room (zero DB queries).
+ */
+function pushAttendanceMarkToRoomBoards(roomId, markPayload) {
+  if (!roomId || !markPayload) return 0;
+  const targetRoomStr = String(roomId);
+  const msg = JSON.stringify({
+    type: 'attendance_mark',
+    mark: markPayload
+  });
+  let sent = 0;
+  for (const [, session] of activeBoardSockets.entries()) {
+    if (session && session.roomId && String(session.roomId) === targetRoomStr && session.ws && session.ws.readyState === WebSocket.OPEN) {
+      try {
+        session.ws.send(msg);
+        sent++;
+      } catch (_) {}
+    }
+  }
+  return sent;
+}
+
+/**
  * Notify an active board socket & monitors that it was unlinked from its room
  */
 function notifyBoardUnlinked(deviceId, oldRoomId = null) {
@@ -1007,6 +1030,152 @@ function broadcastBoardBroadcast(payload = {}, { deptId = null, deptCode = '' } 
   return { targetedCount, sentCount };
 }
 
+
+// ─────────────────────────────────────────────────────────
+// Temporary 10-Minute 6-Digit Board Re-Login Codes (in-memory)
+// ─────────────────────────────────────────────────────────
+const tempBoardCodes = new Map(); // Map<boardIdStr, { code: string, expiresAtMs: number }>
+
+function issueTempBoardCode(boardId, ttlMs = 10 * 60 * 1000) {
+  const key = String(boardId || '');
+  if (!key) return null;
+  const code = String(crypto.randomInt(100000, 1000000));
+  const expiresAtMs = Date.now() + Math.max(60 * 1000, Number(ttlMs) || 10 * 60 * 1000);
+  tempBoardCodes.set(key, { code, expiresAtMs });
+  return { code, expiresAt: new Date(expiresAtMs).toISOString(), ttlSec: Math.round((expiresAtMs - Date.now()) / 1000) };
+}
+
+function verifyTempBoardCode(boardId, rawCode) {
+  const key = String(boardId || '');
+  if (!key || !rawCode) return false;
+  const rec = tempBoardCodes.get(key);
+  if (!rec) return false;
+  if (Date.now() > rec.expiresAtMs) {
+    tempBoardCodes.delete(key);
+    return false;
+  }
+  const supplied = String(rawCode).trim();
+  if (supplied.length !== rec.code.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(rec.code));
+  } catch (_) {
+    return false;
+  }
+}
+
+// ─────────────────────────────────────────────────────────
+// Scoped Timed Broadcasts (All / Building / Room) + Active Cache
+// ─────────────────────────────────────────────────────────
+const activeScopedBroadcasts = new Map(); // Map<'global' | 'room:<id>', payloadObj>
+
+function getActiveBoardBroadcast(roomId) {
+  const now = Date.now();
+  const keys = [];
+  if (roomId) keys.push('room:' + String(roomId));
+  keys.push('global');
+  for (const k of keys) {
+    const rec = activeScopedBroadcasts.get(k);
+    if (!rec) continue;
+    if (rec.endsAt && new Date(rec.endsAt).getTime() <= now) {
+      activeScopedBroadcasts.delete(k);
+      continue;
+    }
+    return rec;
+  }
+  return null;
+}
+
+function pushScopedBoardBroadcast({
+  scope = 'all',
+  roomId = null,
+  roomIds = [],
+  message = '',
+  label = 'Notice',
+  category = 'announcement',
+  emergency = false,
+  durationMin = 10,
+  active = true,
+  senderName = '',
+  senderRole = ''
+} = {}) {
+  const mins = Math.max(1, Math.min(240, Number(durationMin) || 10));
+  const endsAt = active ? new Date(Date.now() + mins * 60 * 1000).toISOString() : null;
+  const payloadObj = {
+    type: 'broadcast',
+    active: active !== false && Boolean(String(message || '').trim()),
+    id: 'bc_' + Date.now(),
+    category: emergency ? 'alert' : (category || 'announcement'),
+    emergency: Boolean(emergency),
+    statusTier: emergency ? 'imp' : 'normal',
+    label: String(label || (emergency ? 'URGENT ALERT' : 'Notice')).trim(),
+    message: String(message || '').trim(),
+    endsAt,
+    expiresAt: endsAt,
+    durationMin: mins,
+    senderName: String(senderName || '').trim(),
+    senderRole: String(senderRole || '').trim(),
+    scope,
+    dispatchedAt: new Date().toISOString()
+  };
+
+  const targetRoomSet = new Set();
+  if (scope === 'room' && roomId) targetRoomSet.add(String(roomId));
+  if (scope === 'building' && Array.isArray(roomIds)) {
+    for (const rid of roomIds) if (rid) targetRoomSet.add(String(rid));
+  }
+
+  if (!payloadObj.active) {
+    if (scope === 'all') activeScopedBroadcasts.clear();
+    else for (const rid of targetRoomSet) activeScopedBroadcasts.delete('room:' + rid);
+  } else {
+    if (scope === 'all') activeScopedBroadcasts.set('global', payloadObj);
+    else for (const rid of targetRoomSet) activeScopedBroadcasts.set('room:' + rid, payloadObj);
+  }
+
+  const serialized = JSON.stringify(payloadObj);
+  let targetedCount = 0;
+  let sentCount = 0;
+  for (const [, entry] of activeBoardSockets.entries()) {
+    if (!entry) continue;
+    if (scope !== 'all') {
+      const entryRoomId = entry.roomId ? String(entry.roomId) : '';
+      if (!entryRoomId || !targetRoomSet.has(entryRoomId)) continue;
+    }
+    targetedCount++;
+    if (entry.ws && entry.ws.readyState === WebSocket.OPEN) {
+      try {
+        entry.ws.send(serialized);
+        sentCount++;
+      } catch (_) {}
+    }
+  }
+  return { targetedCount, sentCount, endsAt, payload: payloadObj };
+}
+
+function bulkCommandBoards(command, deviceIds = null) {
+  const allowed = new Set(['reload', 'resync', 'ping']);
+  const cmd = String(command || '').trim().toLowerCase();
+  if (!allowed.has(cmd)) return { ok: false, targetedCount: 0, sentCount: 0, error: 'Unsupported bulk command' };
+  const filterSet = Array.isArray(deviceIds) && deviceIds.length
+    ? new Set(deviceIds.map(d => String(d).trim().toUpperCase()))
+    : null;
+  const serialized = JSON.stringify({ type: 'command', command: cmd, dispatchedAt: new Date().toISOString() });
+  let targetedCount = 0;
+  let sentCount = 0;
+  for (const [devId, entry] of activeBoardSockets.entries()) {
+    if (!entry) continue;
+    if (filterSet && !filterSet.has(String(devId).toUpperCase())) continue;
+    targetedCount++;
+    if (entry.ws && entry.ws.readyState === WebSocket.OPEN) {
+      try {
+        entry.ws.send(serialized);
+        sentCount++;
+      } catch (_) {}
+    }
+  }
+  return { ok: true, command: cmd, targetedCount, sentCount };
+}
+
 module.exports = {
   initBoardSocket,
   stopStaleSweeper,
@@ -1018,11 +1187,17 @@ module.exports = {
   resolveRoomTimetableContext,
   sendCommandToBoard,
   pushContextToRoomBoards,
+  pushAttendanceMarkToRoomBoards,
   notifyBoardUnlinked,
   notifyBoardDeleted,
   broadcastToMonitors,
   broadcastBoardMaintenance,
   broadcastBoardBroadcast,
   activeBoardSockets,
-  activeMonitors
+  activeMonitors,
+  issueTempBoardCode,
+  verifyTempBoardCode,
+  pushScopedBoardBroadcast,
+  getActiveBoardBroadcast,
+  bulkCommandBoards
 };

@@ -37,6 +37,7 @@ const runnerSvc = require('../services/autogen/runner');
 const applySvc = require('../services/autogen/apply');
 const clashResolverSvc = require('../services/autogen/clashResolver');
 const optionWorkspacesSvc = require('../services/autogen/optionWorkspaces');
+const ttRulebook = require('../services/ttRulebook');
 require('../services/autogen/notifier');
 
 /**
@@ -181,15 +182,17 @@ function sendKnownError(res, err, next) {
   return next(err);
 }
 
-// GET /api/autogen/conditions — Catalog of locked + selectable conditions + steps + budgets
+// GET /api/autogen/conditions — Catalog of locked + selectable conditions + steps + budgets + live Rule Book flags
 router.get('/conditions', authMiddleware, noInput(), denySudoAndPrincipal, asyncHandler(async (_req, res) => {
+  const rulebookRules = await ttRulebook.getEnabledRulesMap();
   res.json({
     ok: true,
     message: 'AutoGen conditions loaded.',
     data: {
       steps: conditionsSvc.AUTOGEN_STEPS,
       timeBudgets: conditionsSvc.TIME_BUDGETS,
-      ...conditionsSvc.describeConditions()
+      ...conditionsSvc.describeConditions(rulebookRules),
+      rulebookRules
     }
   });
 }));
@@ -344,7 +347,7 @@ router.post('/runs', authMiddleware, validate(S['POST /runs']), denySudoAndPrinc
       saturdayMode
     });
 
-    const policy = conditionsSvc.buildConditionPolicy(conditions);
+    const policy = conditionsSvc.buildConditionPolicy(conditions, snap.enabledRules || null);
     const { blockers, warnings } = certifySvc.checkFeasibility(snap, policy);
     if (blockers.length > 0) {
       return res.status(400).json({
@@ -538,7 +541,8 @@ router.post('/runs/:runId/validate-selection', authMiddleware, validate(S['POST 
         staleClasses: check.staleClasses,
         editedClasses: check.editedClasses || [],
         mixedClashes: check.mixedClashes,
-        externalClashes: check.externalClashes
+        externalClashes: check.externalClashes,
+        workspaceClashes: check.workspaceClashes || []
       }
     });
   } catch (err) {
@@ -555,7 +559,9 @@ router.post('/runs/:runId/resolve-clashes', authMiddleware, validate(S['POST /ru
       runId: resolvedRunId,
       selections: req.body.selections,
       previewOnly,
-      runDoc: req.autogenRun
+      targetClashKey: req.body.targetClashKey || '',
+      runDoc: req.autogenRun,
+      actor: req.user || null
     });
     return res.json({
       ok: true,

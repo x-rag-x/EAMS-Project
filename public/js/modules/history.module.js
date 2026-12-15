@@ -2,7 +2,7 @@
  * public/js/modules/history.module.js
  * EAMS Timetable v3 — Universal History View (Development Versions & Production Commits)
  * Follows the Single Lens:
- * - Development Lens: 15-Minute IST Time Bucket Versions, Author Badges, Stats & Time-Travel Restore.
+ * - Development Lens: 30-Minute IST Time Bucket Versions, 20-Day Retention, Author Badges & Time-Travel Restore.
  * - Production Lens: Immutable Commits, Author Badges, Timestamps & Diff Inspector.
  */
 
@@ -93,7 +93,7 @@
 
         const title = this.lens === 'development' ? 'No Development Versions Found' : 'No Production Commits Found';
         const sub = this.lens === 'development'
-          ? 'Edits in this workspace will automatically group into 15-minute versions.'
+          ? 'Edits, movements, comments, and AutoGen actions automatically group into 30-minute versions (kept 20 days unless permanently saved).'
           : 'Published timetables will appear here with traceable commits and grid diffs.';
 
         this.containerEl.style.display = '';
@@ -130,6 +130,116 @@
           await this._restoreVersion(versionId, btn);
         });
       });
+
+      // Right-click version list context menu: Revert to this version, Delete (own only), Save (permanent)
+      this.containerEl.querySelectorAll('.tt-version-card[data-version-id]').forEach(card => {
+        card.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const versionId = card.dataset.versionId;
+          const ver = this.items.find(x => String(x._id) === String(versionId));
+          if (ver) this._showVersionContextMenu(e, ver);
+        });
+      });
+    }
+
+    _hideVersionContextMenu() {
+      document.getElementById('tt-mod-version-ctx')?.remove();
+    }
+
+    _showVersionContextMenu(event, version) {
+      this._hideVersionContextMenu();
+      const menu = document.createElement('div');
+      menu.id = 'tt-mod-version-ctx';
+      menu.className = 'tt-context-menu open';
+      const isPerm = Boolean(version.pinned || version.isPermanent);
+      const canDelete = Boolean(version.canDelete);
+
+      const revertBtn = document.createElement('button');
+      revertBtn.type = 'button';
+      revertBtn.textContent = 'Revert to this version';
+      revertBtn.addEventListener('click', () => {
+        this._hideVersionContextMenu();
+        this._restoreVersion(version._id);
+      });
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'tt-ctx-danger';
+      deleteBtn.textContent = 'Delete';
+      deleteBtn.disabled = !canDelete;
+      if (!canDelete) deleteBtn.title = 'Only the editor who created or edited this version can delete it';
+      deleteBtn.addEventListener('click', () => {
+        this._hideVersionContextMenu();
+        if (canDelete) this._deleteVersion(version);
+      });
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.textContent = isPerm ? 'Save (Saved permanently)' : 'Save';
+      saveBtn.disabled = isPerm;
+      if (isPerm) saveBtn.title = 'Already saved permanently';
+      saveBtn.addEventListener('click', () => {
+        this._hideVersionContextMenu();
+        if (!isPerm) this._saveVersionPermanently(version);
+      });
+
+      menu.appendChild(revertBtn);
+      menu.appendChild(deleteBtn);
+      menu.appendChild(saveBtn);
+      menu.style.left = `${Math.max(8, Math.min(Number(event.clientX || 0), (window.innerWidth || 1280) - 210))}px`;
+      menu.style.top = `${Math.max(8, Math.min(Number(event.clientY || 0), (window.innerHeight || 720) - 140))}px`;
+      document.body.appendChild(menu);
+
+      const closeOnOutside = (ev) => {
+        if (!ev.target.closest('#tt-mod-version-ctx')) {
+          this._hideVersionContextMenu();
+          document.removeEventListener('click', closeOnOutside);
+        }
+      };
+      setTimeout(() => document.addEventListener('click', closeOnOutside), 0);
+    }
+
+    async _saveVersionPermanently(version) {
+      try {
+        const token = (typeof getToken === 'function' ? getToken() : null) || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null);
+        const res = await fetch(`/api/timetable/workspaces/${this.workspaceId}/versions/${version._id}/save`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': 'Bearer ' + token } : {})
+          },
+          body: JSON.stringify({})
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || 'Save failed');
+        }
+        if (typeof showToast === 'function') showToast('Version saved permanently.', 'success');
+        await this.load({ lens: 'development', workspaceId: this.workspaceId });
+      } catch (err) {
+        if (typeof dbToast === 'function') dbToast(err.message || 'Couldn’t save version permanently.', 'error');
+      }
+    }
+
+    async _deleteVersion(version) {
+      const ok = await showConfirm('Delete this version from version history? Only your own edited versions can be deleted.', 'Delete Version', null, null, { confirmText: 'Delete' });
+      if (!ok) return;
+      try {
+        const token = (typeof getToken === 'function' ? getToken() : null) || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null);
+        const res = await fetch(`/api/timetable/workspaces/${this.workspaceId}/versions/${version._id}`, {
+          method: 'DELETE',
+          headers: token ? { 'Authorization': 'Bearer ' + token } : {}
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || 'Delete failed');
+        }
+        if (typeof showToast === 'function') showToast('Version deleted.', 'success');
+        await this.load({ lens: 'development', workspaceId: this.workspaceId });
+      } catch (err) {
+        if (typeof dbToast === 'function') dbToast(err.message || 'Couldn’t delete this version.', 'error');
+      }
     }
 
     _renderVersionCard(version) {
@@ -142,19 +252,27 @@
       const stats = version.stats || {};
       const added = stats.added || 0;
       const changed = stats.changed || 0;
+      const moved = stats.moved || 0;
       const removed = stats.removed || 0;
-      const authorNames = (version.authors || []).map(a => a.name).filter(Boolean).join(', ') || 'Coordinator';
+      const comments = stats.comments || 0;
+      const autogen = stats.autogen || 0;
+      const authorNames = escapeHtml((version.authors || []).map(a => a.name).filter(Boolean).join(', ') || 'Coordinator');
+      const isPerm = Boolean(version.pinned || version.isPermanent);
+      const expDays = version.expiresAt ? Math.max(1, Math.ceil((new Date(version.expiresAt).getTime() - Date.now()) / 86400000)) : 20;
+      const expiryBadge = isPerm
+        ? '<span style="font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #e8f5e9; color: #1b5e20; font-weight: 700;">Saved permanently</span>'
+        : `<span style="font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fef3c7; color: #92400e; font-weight: 600;">Expires in ${expDays}d</span>`;
 
       return `
-        <div class="tt-version-card" data-version-id="${version._id}" style="border: 1px solid #e2e8f0; border-left: 5px solid #d97706; border-radius: 8px; background: #ffffff; padding: 16px 20px; box-shadow: 0 2px 6px rgba(0,0,0,0.03);">
+        <div class="tt-version-card" data-version-id="${escapeHtml(version._id)}" title="Right-click for Revert to this version, Delete, or Save" style="border: 1px solid #e2e8f0; border-left: 5px solid #d97706; border-radius: 8px; background: #ffffff; padding: 16px 20px; box-shadow: 0 2px 6px rgba(0,0,0,0.03); cursor: context-menu;">
           <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
             <div>
-              <div style="display: flex; align-items: center; gap: 10px;">
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                 <span style="font-size: 14px; font-weight: 700; color: #92400e; background: #fef3c7; padding: 3px 8px; border-radius: 4px; border: 1px solid #fde68a;">
-                  ${version.label || `${dateStr} version`}
+                  ${escapeHtml(version.label || `${dateStr} version`)}
                 </span>
-                ${version.pinned ? '<span style="font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fef08a; color: #854d0e; font-weight: 700;">📌 PINNED</span>' : ''}
-                <span style="font-size: 12px; color: #64748b;">${version.opCount || 1} operation(s)</span>
+                ${expiryBadge}
+                <span style="font-size: 12px; color: #64748b;">${version.opCount || 1} action(s)</span>
               </div>
               <div style="font-size: 12.5px; color: #475569; margin-top: 8px;">
                 <span>Author(s): <strong>${authorNames}</strong></span>
@@ -162,13 +280,16 @@
             </div>
 
             <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px;">
-              <div style="display: flex; gap: 6px; font-size: 11px; font-weight: 600;">
+              <div style="display: flex; gap: 6px; font-size: 11px; font-weight: 600; flex-wrap: wrap;">
                 <span style="color: #16a34a; background: #dcfce7; padding: 2px 6px; border-radius: 4px;">+${added}</span>
                 <span style="color: #d97706; background: #fef3c7; padding: 2px 6px; border-radius: 4px;">~${changed}</span>
+                ${moved ? `<span style="color: #0369a1; background: #e0f2fe; padding: 2px 6px; border-radius: 4px;">⇄${moved}</span>` : ''}
                 <span style="color: #dc2626; background: #fee2e2; padding: 2px 6px; border-radius: 4px;">-${removed}</span>
+                ${comments ? `<span style="color: #7c3aed; background: #f3e8ff; padding: 2px 6px; border-radius: 4px;">💬${comments}</span>` : ''}
+                ${autogen ? `<span style="color: #1b5e20; background: #e8f5e9; padding: 2px 6px; border-radius: 4px;">⚡${autogen}</span>` : ''}
               </div>
-              <button class="btn-pri btn-restore-version" data-version-id="${version._id}" style="padding: 5px 12px; font-size: 12px; font-weight: 600; border-radius: 6px; cursor: pointer;">
-                Restore Draft to This Version
+              <button class="btn-pri btn-restore-version" data-version-id="${escapeHtml(version._id)}" style="padding: 5px 12px; font-size: 12px; font-weight: 600; border-radius: 6px; cursor: pointer;">
+                Revert to this version
               </button>
             </div>
           </div>

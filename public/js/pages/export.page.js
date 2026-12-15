@@ -932,7 +932,6 @@ async function confirmDeleteTemplateAction() {
   }, async function() {
     await apiCall('DELETE', '/export/templates/' + id);
     savedTemplates = savedTemplates.filter(function (t) { return t._id !== id; });
-    renderTemplatesList();
     await loadTemplates();
     return { id: id };
   }).catch(function() {
@@ -1105,12 +1104,12 @@ if (typeof window.showToast !== 'function') {
 
 // ══ TIME TABLE EXPORT CENTER INTEGRATION ═════════════════════════════════
 var ttState = {
+  env: 'production',
   classes: [],
-  activeClassId: '',
-  activeClassName: '',
-  activeSlots: [],
   masterData: null,
-  allSectionsData: null,
+  timingSets: [],
+  publicSettings: null,
+  slotSourceByEnv: { production: null, development: null },
   periods: [
     ['P1', '08:30', '09:15', 'Period 1'],
     ['P2', '09:15', '10:00', 'Period 2'],
@@ -1122,7 +1121,7 @@ var ttState = {
     ['P8', '14:45', '15:30', 'Period 8'],
     ['P9', '15:45', '16:30', 'Period 9']
   ],
-  days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+  days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
   loading: false,
   initialized: false
 };
@@ -1137,39 +1136,113 @@ function format12hTime(time24) {
   return h12 + ':' + m + ' ' + ampm;
 }
 
-function spanTimeForPeriod(periodCode, span) {
-  span = span || 1;
-  var idx = ttState.periods.findIndex(function (p) { return p[0] === periodCode; });
-  if (idx === -1) return periodCode;
-  var start = ttState.periods[idx][1];
-  var endIdx = Math.min(idx + span - 1, ttState.periods.length - 1);
-  var end = ttState.periods[endIdx][2];
-  return format12hTime(start) + ' – ' + format12hTime(end);
+function resolveTTPageRoomBlock(rDoc) {
+  return String((rDoc && ((rDoc.buildingId && rDoc.buildingId.name) || rDoc.buildingName || rDoc.building || rDoc.block)) || 'Academic Block').trim() || 'Academic Block';
 }
 
-function downloadTTFile(content, filename, mimeType) {
-  var blob = new Blob([content], { type: mimeType });
-  var url = URL.createObjectURL(blob);
-  var link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+function updateTTPageEnvPills() {
+  var isDev = ttState.env === 'development';
+  document.querySelectorAll('#pg-tt .tt-env-pill').forEach(function (el) {
+    el.textContent = isDev ? 'Draft' : 'Live';
+    el.style.color = isDev ? '#b45309' : '#15803d';
+  });
+}
+
+async function ensureTTPageSlotSource(force) {
+  var env = ttState.env || 'production';
+  if (!force && Array.isArray(ttState.slotSourceByEnv[env])) {
+    return ttState.slotSourceByEnv[env];
+  }
+  try {
+    var res = await apiCall('GET', '/timetable/slot-source?env=' + encodeURIComponent(env));
+    var rows = (res && Array.isArray(res.data)) ? res.data : [];
+    ttState.slotSourceByEnv[env] = rows;
+    return rows;
+  } catch (err) {
+    if (env === 'development') {
+      showToast((err && err.message) || 'Development draft access is restricted.', 'warn');
+      ttState.env = 'production';
+      var envSel = document.getElementById('tt-export-env-select');
+      if (envSel) envSel.value = 'production';
+      updateTTPageEnvPills();
+      return ensureTTPageSlotSource(force);
+    }
+    return ttState.slotSourceByEnv[env] || [];
+  }
+}
+
+function getTTPageAllEntries() {
+  var rows = ttState.slotSourceByEnv[ttState.env || 'production'] || [];
+  var list = [];
+  rows.forEach(function (st) {
+    var stClassId = (st.classId && typeof st.classId === 'object') ? (st.classId._id || st.classId.id || '') : st.classId;
+    var stClassName = st.className || (st.classId && typeof st.classId === 'object' ? st.classId.name : '') || '';
+    var slots = st.slots || {};
+    Object.keys(slots).forEach(function (key) {
+      var s = slots[key];
+      if (!s || s.isSpanContinuation || Number(s.spanIndex) > 0) return;
+      list.push({
+        id: s._id || s.id || key,
+        day: s.day || key.split('_')[0],
+        period: s.period ? ('P' + s.period) : (key.split('_')[1] || 'P1'),
+        duration: s.span || s.duration || 1,
+        subject: s.subject || '',
+        subjectId: s.subjectId || null,
+        teacher: s.teacher || '',
+        teacherId: s.teacherId || null,
+        room: s.room || '',
+        roomId: s.roomId || null,
+        section: stClassName,
+        classId: stClassId || '',
+        combinedWith: Array.isArray(s.combinedWith) ? s.combinedWith : [],
+        type: (s.isLab || s.kind === 'lab' || s.type === 'Lab') ? 'Lab' : 'Theory',
+      });
+    });
+  });
+  return list;
 }
 
 async function initTTExportTab() {
-  var secSelect = document.getElementById('tt-export-sec-select');
-  if (!secSelect) return;
+  var root = document.getElementById('tt-export-cards-root');
+  if (!root) return;
 
   if (!ttState.initialized) {
     ttState.initialized = true;
-    secSelect.addEventListener('change', function (e) {
-      ttState.activeClassId = e.target.value;
-      var selectedOpt = e.target.options[e.target.selectedIndex];
-      ttState.activeClassName = selectedOpt ? selectedOpt.textContent : '';
-      loadTTSectionSlots(ttState.activeClassId);
+    var envSel = document.getElementById('tt-export-env-select');
+    if (envSel) {
+      envSel.addEventListener('change', async function (e) {
+        ttState.env = e.target.value === 'development' ? 'development' : 'production';
+        updateTTPageEnvPills();
+        await ensureTTPageSlotSource(true);
+        renderTTPageDropdowns();
+      });
+    }
+    var histBtn = document.getElementById('tt-page-export-history-refresh');
+    if (histBtn) {
+      histBtn.addEventListener('click', function () { loadTTExportHistory(); });
+    }
+    root.addEventListener('click', function (e) {
+      var bulkBtn = e.target.closest('[data-tt-bulk-export]');
+      if (bulkBtn) {
+        e.preventDefault();
+        runTTPageBulkExport({
+          bulkType: bulkBtn.dataset.ttBulkExport || 'batch',
+          copy: bulkBtn.dataset.ttExportCopy || 'sharable',
+          format: bulkBtn.dataset.ttExportFormat || 'xlsx',
+        });
+        return;
+      }
+      var directBtn = e.target.closest('[data-tt-export-copy][data-tt-export-format]');
+      if (directBtn) {
+        e.preventDefault();
+        var kind = directBtn.dataset.ttExportKind || 'class';
+        var copy = directBtn.dataset.ttExportCopy || 'sharable';
+        var format = directBtn.dataset.ttExportFormat || 'xlsx';
+        var target = '';
+        if (kind === 'faculty') target = document.getElementById('tt-export-faculty-select')?.value || '';
+        else target = document.getElementById('tt-export-class-select')?.value || '';
+        runTTPageExport(kind, copy, format, target);
+      }
     });
   }
 
@@ -1179,13 +1252,27 @@ async function initTTExportTab() {
       var data = await apiCall('GET', '/timetable/master-data');
       ttState.masterData = data;
       ttState.classes = (data.classes || []).map(function (c) {
-        return { id: c._id || c.id, name: c.name || c.section || 'Class' };
+        return {
+          id: c._id || c.id,
+          name: c.name || c.section || 'Class',
+          batch: c.batch || c.batchName || '',
+          deptId: c.deptId || null,
+        };
       });
 
-      // Load timing sets if available
+      try {
+        var pubSettings = (window.Guard && window.Guard.publicSettings) || window._pubSettings || null;
+        if (!pubSettings) {
+          var pubRes = await apiCall('GET', '/settings/public');
+          pubSettings = (pubRes && pubRes.data) ? pubRes.data : (pubRes || {});
+        }
+        ttState.publicSettings = pubSettings;
+      } catch (_) {}
+
       try {
         var sets = await apiCall('GET', '/timetable/timing-sets');
         if (Array.isArray(sets) && sets.length) {
+          ttState.timingSets = sets;
           var activeSet = sets.find(function (s) { return s.isDefault; }) || sets[0];
           if (activeSet && Array.isArray(activeSet.periods)) {
             var parsed = [];
@@ -1200,12 +1287,10 @@ async function initTTExportTab() {
         }
       } catch (_) {}
 
-      renderTTSectionDropdown();
-      if (ttState.classes.length) {
-        ttState.activeClassId = ttState.classes[0].id;
-        ttState.activeClassName = ttState.classes[0].name;
-        await loadTTSectionSlots(ttState.activeClassId);
-      }
+      await ensureTTPageSlotSource(true);
+      updateTTPageEnvPills();
+      renderTTPageDropdowns();
+      loadTTExportHistory();
     } catch (err) {
       if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while loading the timetable sections. Please try again.', 'error');
     } finally {
@@ -1214,439 +1299,521 @@ async function initTTExportTab() {
   }
 }
 
-function renderTTSectionDropdown() {
-  var secSelect = document.getElementById('tt-export-sec-select');
-  if (!secSelect) return;
-  if (!ttState.classes.length) {
-    secSelect.innerHTML = '<option value="">No sections available</option>';
-    return;
-  }
-  secSelect.innerHTML = ttState.classes.map(function (c) {
-    return '<option value="' + escapeHtml(c.id) + '" ' + (c.id === ttState.activeClassId ? 'selected' : '') + '>' + escapeHtml(c.name) + '</option>';
-  }).join('');
-}
+function renderTTPageDropdowns() {
+  var md = ttState.masterData || {};
+  var allEntries = getTTPageAllEntries();
+  var classNames = ttState.classes.map(function (c) { return c.name; }).filter(Boolean)
+    .sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }); });
 
-async function loadTTSectionSlots(classId) {
-  var countEl = document.getElementById('tt-sec-slots-count');
-  var descEl = document.getElementById('tt-sec-desc');
-  if (!classId) {
-    ttState.activeSlots = [];
-    if (countEl) countEl.textContent = '0';
-    return;
+  var clsSel = document.getElementById('tt-export-class-select');
+  if (clsSel) {
+    var prevCls = clsSel.value;
+    clsSel.innerHTML = classNames.length
+      ? classNames.map(function (n) { return '<option value="' + escapeHtml(n) + '">' + escapeHtml(n) + '</option>'; }).join('')
+      : '<option value="">No classes available</option>';
+    if (prevCls && classNames.indexOf(prevCls) !== -1) clsSel.value = prevCls;
   }
-  try {
-    var res = await apiCall('GET', '/timetable/section/' + classId);
-    var slotsObj = res.slots || {};
-    var flat = [];
-    Object.keys(slotsObj).forEach(function (key) {
-      var s = slotsObj[key];
-      if (!s) return;
-      flat.push({
-        id: s._id || s.id || key,
-        day: s.day || key.split('_')[0],
-        period: s.period ? ('P' + s.period) : (key.split('_')[1] || 'P1'),
-        duration: s.span || 1,
-        subject: s.subject || '',
-        teacher: s.teacher || '',
-        room: s.room || '',
-        section: ttState.activeClassName,
-        type: s.isLab ? 'Lab' : 'Theory'
-      });
+
+  var facSel = document.getElementById('tt-export-faculty-select');
+  if (facSel) {
+    var prevFac = facSel.value;
+    var teachers = (md.teachers || []).map(function (t) { return t.fullName || t.name || ''; }).filter(Boolean);
+    if (!teachers.length) {
+      teachers = Array.from(new Set(allEntries.map(function (e) { return e.teacher; }).filter(Boolean)));
+    }
+    teachers = Array.from(new Set(teachers)).sort(function (a, b) { return a.localeCompare(b); });
+    facSel.innerHTML = teachers.length
+      ? teachers.map(function (n) { return '<option value="' + escapeHtml(n) + '">' + escapeHtml(n) + '</option>'; }).join('')
+      : '<option value="">No faculty found</option>';
+    if (prevFac && teachers.indexOf(prevFac) !== -1) facSel.value = prevFac;
+  }
+
+  var rmBlkSel = document.getElementById('tt-export-room-block-select');
+  if (rmBlkSel) {
+    var prevBlk = rmBlkSel.value;
+    var roomNames = Array.from(new Set([].concat(
+      (md.rooms || []).map(function (r) { return r.hallNo || r.name; }).filter(Boolean),
+      allEntries.map(function (e) { return e.room; }).filter(Boolean)
+    )));
+    var blkSet = new Set();
+    (md.rooms || []).forEach(function (r) {
+      var b = resolveTTPageRoomBlock(r);
+      if (b) blkSet.add(b);
     });
-    ttState.activeSlots = flat;
-    if (countEl) countEl.textContent = String(flat.length);
-    if (descEl) descEl.innerHTML = 'Weekly schedule for <b>' + escapeHtml(ttState.activeClassName) + '</b> (' + flat.length + ' active slots)';
-  } catch (err) {
-    ttState.activeSlots = [];
-    if (countEl) countEl.textContent = '0';
+    var blkList = Array.from(blkSet).sort(function (a, b) { return a.localeCompare(b); });
+    rmBlkSel.innerHTML = '<option value="__by_block__">All Blocks (Each Block = 1 Sheet Tab, Rooms Stacked)</option>' +
+      '<option value="__single_tab__">All Rooms in One Single Sheet Tab (' + roomNames.length + ')</option>' +
+      blkList.map(function (b) { return '<option value="block:' + escapeHtml(b) + '">Block: ' + escapeHtml(b) + ' (1 Sheet Tab)</option>'; }).join('');
+    if (prevBlk && rmBlkSel.querySelector('option[value="' + CSS.escape(prevBlk) + '"]')) rmBlkSel.value = prevBlk;
   }
+
+  var batchSel = document.getElementById('tt-export-batch-select');
+  if (batchSel) {
+    var prevBatch = batchSel.value;
+    var batchSet = new Set();
+    (md.classes || []).forEach(function (c) {
+      var m = String(c.name || '').trim().match(/^(\d{2,4}[-–]\d{2,4})/);
+      var b = String(c.batch || c.batchName || '').trim() || (m ? m[1].replace('–', '-') : '');
+      if (b) batchSet.add(b);
+    });
+    var batches = Array.from(batchSet).sort(function (a, b) { return b.localeCompare(a); });
+    batchSel.innerHTML = '<option value="__all__">All Batches / All Classes (' + classNames.length + ')</option>' +
+      batches.map(function (b) { return '<option value="' + escapeHtml(b) + '">Batch ' + escapeHtml(b) + '</option>'; }).join('');
+    if (prevBatch && batches.indexOf(prevBatch) !== -1) batchSel.value = prevBatch;
+  }
+
+  var deptSel = document.getElementById('tt-export-dept-select');
+  if (deptSel) {
+    var prevDept = deptSel.value;
+    var depts = (md.departments || []).map(function (d) {
+      return { id: String(d._id || d.id || ''), name: d.name || d.code || '' };
+    }).filter(function (d) { return d.name; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    deptSel.innerHTML = '<option value="__all__">All Departments</option>' +
+      depts.map(function (d) { return '<option value="' + escapeHtml(d.id || d.name) + '">' + escapeHtml(d.name) + '</option>'; }).join('');
+    if (prevDept && deptSel.querySelector('option[value="' + CSS.escape(prevDept) + '"]')) deptSel.value = prevDept;
+  }
+
+  attachTTPageSearchableDropdowns();
 }
 
-async function ensureAllTTSections() {
-  if (ttState.allSectionsData && ttState.allSectionsData.length) return ttState.allSectionsData;
-  showToast('Fetching all department section schedules…', 'info');
-  var all = [];
-  for (var i = 0; i < ttState.classes.length; i++) {
-    var c = ttState.classes[i];
-    try {
-      var res = await apiCall('GET', '/timetable/section/' + c.id);
-      var slotsObj = res.slots || {};
-      Object.keys(slotsObj).forEach(function (key) {
-        var s = slotsObj[key];
-        if (!s) return;
-        all.push({
-          id: s._id || s.id || key,
-          day: s.day || key.split('_')[0],
-          period: s.period ? ('P' + s.period) : (key.split('_')[1] || 'P1'),
-          duration: s.span || 1,
-          subject: s.subject || '',
-          teacher: s.teacher || '',
-          room: s.room || '',
-          section: c.name,
-          type: s.isLab ? 'Lab' : 'Theory'
-        });
-      });
-    } catch (_) {}
-  }
-  ttState.allSectionsData = all;
-  return all;
-}
-
-// ── Export Actions ──
-function exportTTCurrentCSV() {
-  if (!ttState.activeSlots || !ttState.activeSlots.length) {
-    return showToast('No timetable slots available to export for this section.', 'warn');
-  }
-  var header = ['Day', 'Period', '12h Time', 'Duration', 'Subject', 'Faculty', 'Room', 'Section', 'Type'];
-  var rows = [header];
-  ttState.activeSlots.forEach(function (x) {
-    rows.push([
-      x.day,
-      x.period,
-      spanTimeForPeriod(x.period, x.duration),
-      x.duration || 1,
-      x.subject,
-      x.teacher,
-      x.room,
-      x.section || ttState.activeClassName,
-      x.type || 'Theory'
-    ].map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }));
+function attachTTPageSearchableDropdowns() {
+  if (typeof window.SearchableDropdown === 'undefined') return;
+  [
+    { id: 'tt-export-env-select', kind: 'status', search: false, placeholder: 'Select Environment' },
+    { id: 'tt-export-class-select', kind: 'class', search: true, placeholder: 'Select Class / Section', searchPlaceholder: 'Search class or section…' },
+    { id: 'tt-export-faculty-select', kind: 'teacher', search: true, placeholder: 'Select Faculty', searchPlaceholder: 'Search faculty name…' },
+    { id: 'tt-export-room-block-select', kind: 'room', search: true, placeholder: 'Select Block / Room Mode', searchPlaceholder: 'Search block or room option…' },
+    { id: 'tt-export-batch-select', kind: 'batch', search: true, placeholder: 'Select Batch', searchPlaceholder: 'Search batch…' },
+    { id: 'tt-export-dept-select', kind: 'dept', search: true, placeholder: 'Select Department', searchPlaceholder: 'Search department…' },
+  ].forEach(function (cfg) {
+    var el = document.getElementById(cfg.id);
+    if (!el) return;
+    if (window.SearchableDropdown.get(el)) {
+      window.SearchableDropdown.sync(el);
+    } else {
+      window.SearchableDropdown.attach(el, cfg);
+    }
   });
-  var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-  downloadTTFile(csv, 'Muster-Timetable-' + (ttState.activeClassName || 'Section') + '-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
-  showToast('Section timetable exported to CSV.', 'success');
 }
 
-function exportTTCurrentExcel() {
-  var secName = ttState.activeClassName || 'Section';
-  var slots = ttState.activeSlots || [];
-  if (!slots.length) return showToast('No timetable records to export.', 'warn');
+async function loadTTExportHistory() {
+  var host = document.getElementById('tt-page-export-history-body');
+  if (!host) return;
+  try {
+    var res = await apiCall('GET', '/timetable/exports?limit=25');
+    var payload = (res && res.data) ? res.data : res;
+    var items = (payload && Array.isArray(payload.items)) ? payload.items : [];
+    if (!items.length) {
+      host.innerHTML = '<div style="padding:14px 0;color:var(--tmu);font-size:13px;">No tracked timetable exports yet.</div>';
+      return;
+    }
+    host.innerHTML = '<div class="table-wrap"><table class="ec-history-table"><thead><tr>' +
+      '<th>Track ID</th><th>Kind</th><th>Target</th><th>Copy</th><th>Format</th><th>Status</th><th>Exported By</th><th>Date</th>' +
+      '</tr></thead><tbody>' +
+      items.map(function (it) {
+        var dt = it.exportedAt ? new Date(it.exportedAt).toLocaleString() : '—';
+        var by = (it.exportedBy && it.exportedBy.name) ? it.exportedBy.name : '—';
+        var isExec = it.copy === 'executive';
+        var isPub = it.status === 'published';
+        return '<tr>' +
+          '<td><code class="tt-track-code">' + escapeHtml(it.trackId || '') + '</code></td>' +
+          '<td style="text-transform:capitalize;">' + escapeHtml(it.kind || 'class') + '</td>' +
+          '<td><b>' + escapeHtml(it.title || it.section || '—') + '</b></td>' +
+          '<td><span class="status-badge ' + (isExec ? 'status-executive' : 'status-sharable') + '">' + escapeHtml(isExec ? 'Executive' : 'Shareable') + '</span></td>' +
+          '<td>' + escapeHtml(String(it.format || '').toUpperCase()) + '</td>' +
+          '<td><span class="status-badge ' + (isPub ? 'status-completed' : 'status-draft') + '">' + escapeHtml(isPub ? 'Published' : 'Draft') + '</span></td>' +
+          '<td>' + escapeHtml(by) + '</td>' +
+          '<td style="font-size:12px;color:var(--tmu);white-space:nowrap;">' + escapeHtml(dt) + '</td>' +
+          '</tr>';
+      }).join('') +
+      '</tbody></table></div>';
+  } catch (err) {
+    host.innerHTML = '<div style="padding:14px 0;color:var(--tmu);font-size:13px;">Could not load export history.</div>';
+  }
+}
 
-  var html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">' +
-    '<head><meta http-equiv="content-type" content="application/vnd.ms-excel; charset=UTF-8">' +
-    '<style>' +
-    'table { border-collapse: collapse; width: 100%; font-family: Calibri, Arial, sans-serif; font-size: 11pt; }' +
-    'th { background-color: #2e7d32; color: #ffffff; border: 1px solid #1b5e20; padding: 8px; text-align: center; font-weight: bold; }' +
-    'td { border: 1px solid #cccccc; padding: 6px; text-align: center; vertical-align: middle; }' +
-    '.header-title { font-size: 14pt; font-weight: bold; text-align: left; }' +
-    '.sub-title { font-size: 11pt; color: #555555; text-align: left; }' +
-    '.day-col { font-weight: bold; background-color: #f4f7f4; }' +
-    '.lab-slot { background-color: #fff3e0; color: #e65100; font-weight: bold; }' +
-    '.theory-slot { background-color: #e8f5e9; color: #1b5e20; font-weight: bold; }' +
-    '</style></head><body><table>' +
-    '<tr><td colspan="' + (ttState.periods.length + 1) + '" class="header-title">Muster Academic Timetable · Section: ' + escapeHtml(secName) + '</td></tr>' +
-    '<tr><td colspan="' + (ttState.periods.length + 1) + '" class="sub-title">Exported on ' + new Date().toLocaleDateString('en-IN', { dateStyle: 'full' }) + '</td></tr>' +
-    '<tr><td></td></tr>' +
-    '<tr><th>Day / Period</th>' +
-    ttState.periods.map(function (p) {
-      return '<th>' + escapeHtml(p[3] || p[0]) + '<br><span style="font-size:9pt;font-weight:normal;">' + format12hTime(p[1]) + ' - ' + format12hTime(p[2]) + '</span></th>';
-    }).join('') + '</tr>';
+function ttShortClock(t24) {
+  return format12hTime(t24).replace(/\s*(AM|PM)$/i, '').trim();
+}
 
-  ttState.days.forEach(function (day) {
-    html += '<tr><td class="day-col">' + day + '</td>';
-    var daySlots = slots.filter(function (s) { return s.day === day; });
-    var starts = {};
-    daySlots.forEach(function (s) { starts[s.period] = s; });
-    var occupied = {};
-
-    ttState.periods.forEach(function (p, idx) {
-      var pId = p[0];
-      if (occupied[pId]) return;
-      var entry = starts[pId];
-      if (entry) {
-        var span = Math.min(3, Math.max(1, Number(entry.duration || 1)));
-        for (var i = 1; i < span; i++) {
-          if (ttState.periods[idx + i]) occupied[ttState.periods[idx + i][0]] = true;
+function resolveTTPageTimingConfig(classDoc) {
+  var sets = ttState.timingSets || [];
+  var picked = null;
+  if (classDoc && classDoc.timingSetCode) {
+    picked = sets.find(function (s) { return s.code === classDoc.timingSetCode; });
+  }
+  if (!picked) {
+    picked = sets.find(function (s) { return s.isDefault; }) || sets[0] || null;
+  }
+  if (picked && Array.isArray(picked.periods) && picked.periods.length) {
+    var periods = [];
+    var lunch = null;
+    var breaksAfter = [];
+    var lastNo = 0;
+    picked.periods.forEach(function (p, idx) {
+      var num = p.periodNumber !== undefined ? p.periodNumber : (p.number !== undefined ? p.number : (idx + 1));
+      var isBrk = p.isBreak === true || p.type === 'break' || p.type === 'lunch' || p.type === 'tea' || p.type === 'Interval' || num === 0;
+      if (isBrk || num === 0) {
+        var isLunch = p.breakType === 'Lunch' || p.type === 'lunch' || /lunch/i.test(p.label || '');
+        if (isLunch && lastNo > 0) {
+          lunch = { after: lastNo, start: ttShortClock(p.start), end: ttShortClock(p.end), label: ttShortClock(p.start) + ' – ' + ttShortClock(p.end) };
+        } else if (lastNo > 0) {
+          breaksAfter.push(lastNo);
         }
-        var cls = entry.type === 'Lab' ? 'lab-slot' : 'theory-slot';
-        html += '<td colspan="' + span + '" class="' + cls + '">' + escapeHtml(entry.subject) + '<br><span style="font-size:9pt;font-weight:normal;">' + escapeHtml(entry.teacher) + ' · ' + escapeHtml(entry.room) + '</span></td>';
       } else {
-        html += '<td>—</td>';
+        lastNo = Number(num);
+        periods.push({ no: Number(num), start: ttShortClock(p.start), end: ttShortClock(p.end) });
       }
     });
-    html += '</tr>';
+    if (periods.length) return { periods: periods, lunch: lunch || false, breaksAfter: breaksAfter };
+  }
+  return {
+    periods: ttState.periods.map(function (p, idx) {
+      return { no: parseInt(String(p[0]).replace(/\D/g, ''), 10) || (idx + 1), start: ttShortClock(p[1]), end: ttShortClock(p[2]) };
+    }),
+    lunch: undefined,
+    breaksAfter: undefined,
+  };
+}
+
+function mapTTPageSlots(slots, fallbackSection) {
+  var md = ttState.masterData || {};
+  var subjects = md.subjects || [];
+  var teachers = md.teachers || [];
+  var rooms = md.rooms || [];
+  return (slots || []).map(function (x) {
+    var subjKey = String(x.subject || '').trim().toLowerCase();
+    var sDoc = subjects.find(function (s) {
+      return String(s.name || '').toLowerCase() === subjKey || String(s.code || '').toLowerCase() === subjKey || String(s.shortName || '').toLowerCase() === subjKey;
+    });
+    var tchKey = String(x.teacher || '').trim().toLowerCase();
+    var tDoc = teachers.find(function (t) {
+      return String(t.fullName || '').toLowerCase() === tchKey || String(t.name || '').toLowerCase() === tchKey;
+    });
+    var rmKey = String(x.room || '').trim().toLowerCase();
+    var rDoc = rooms.find(function (r) {
+      return String(r.hallNo || '').toLowerCase() === rmKey || String(r.name || '').toLowerCase() === rmKey;
+    });
+    var pNum = parseInt(String(x.period || '1').replace(/\D/g, ''), 10) || 1;
+    var span = Math.max(1, Number(x.duration || x.span || 1));
+    return {
+      day: x.day,
+      period: pNum,
+      span: span,
+      code: (sDoc && sDoc.code) || '',
+      name: (sDoc && (sDoc.shortName || sDoc.name)) || x.subject || 'Subject',
+      title: (sDoc && sDoc.name) || x.subject || '',
+      credits: (sDoc && sDoc.credits != null) ? sDoc.credits : undefined,
+      type: x.type === 'Lab' ? 'Lab' : 'Theory',
+      faculty: (tDoc && (tDoc.fullName || tDoc.name)) || x.teacher || '',
+      room: (rDoc && (rDoc.hallNo || rDoc.name)) || x.room || '',
+      section: x.section || fallbackSection || '',
+    };
   });
-
-  html += '</table></body></html>';
-  downloadTTFile(html, 'Muster-Timetable-' + secName + '-' + todayIST() + '.xls', 'application/vnd.ms-excel;charset=utf-8');
-  showToast('Excel timetable downloaded for ' + secName, 'success');
 }
 
-function exportTTCurrentPrint() {
-  if (!ttState.activeSlots || !ttState.activeSlots.length) {
-    return showToast('No timetable records to print.', 'warn');
-  }
-  window.print();
-}
-
-async function exportTTAllSectionsCSV() {
-  try {
-    var all = await ensureAllTTSections();
-    if (!all.length) return showToast('No timetable records found across sections.', 'warn');
-    var header = ['Section', 'Day', 'Period', '12h Time', 'Duration', 'Subject', 'Faculty', 'Room', 'Type'];
-    var rows = [header];
-    all.forEach(function (x) {
-      rows.push([
-        x.section,
-        x.day,
-        x.period,
-        spanTimeForPeriod(x.period, x.duration),
-        x.duration || 1,
-        x.subject,
-        x.teacher,
-        x.room,
-        x.type || 'Theory'
-      ].map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }));
-    });
-    var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'Muster-All-Sections-Master-Timetable-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
-    showToast(all.length + ' timetable records exported for all sections.', 'success');
-  } catch (err) {
-    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
-  }
-}
-
-async function exportTTJSON() {
-  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="exportTTJSON"]');
-  try {
-    await withBtn(btn, { busy: 'Exporting…', done: 'Exported' }, async function() {
-      var all = await ensureAllTTSections();
-      var snapshot = {
-        academicYear: '2026-2027',
-        exportedAt: new Date().toISOString(),
-        sectionsCount: ttState.classes.length,
-        totalSlots: all.length,
-        slots: all
-      };
-      var jsonStr = JSON.stringify(snapshot, null, 2);
-      downloadTTFile(jsonStr, 'Muster-Timetable-Snapshot-' + todayIST() + '.json', 'application/json');
-      return snapshot;
-    });
-  } catch (err) {
-    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
-  }
-}
-
-async function exportTTFacultyCSV() {
-  try {
-    var all = await ensureAllTTSections();
-    if (!all.length) return showToast('No timetable records found to export faculty schedules.', 'warn');
-    var header = ['Faculty Name', 'Day', 'Period', '12h Time', 'Duration', 'Subject', 'Section', 'Room', 'Type'];
-    var rows = [header];
-    all.slice().sort(function (a, b) {
-      return (a.teacher || '').localeCompare(b.teacher || '');
-    }).forEach(function (x) {
-      rows.push([
-        x.teacher || 'Unassigned',
-        x.day,
-        x.period,
-        spanTimeForPeriod(x.period, x.duration),
-        x.duration || 1,
-        x.subject,
-        x.section,
-        x.room,
-        x.type || 'Theory'
-      ].map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }));
-    });
-    var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'Muster-Faculty-Schedules-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
-    showToast('Faculty teaching schedules exported.', 'success');
-  } catch (err) {
-    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
-  }
-}
-
-async function exportTTWorkloadCSV() {
-  try {
-    var all = await ensureAllTTSections();
-    if (!all.length) return showToast('No timetable records found for workload analysis.', 'warn');
-    var map = new Map();
-    all.forEach(function (x) {
-      var f = x.teacher || 'Unassigned';
-      if (!map.has(f)) map.set(f, { periods: 0, labs: 0, theory: 0, sections: new Set() });
-      var cur = map.get(f);
-      var dur = Number(x.duration || 1);
-      cur.periods += dur;
-      if (x.type === 'Lab') cur.labs += dur;
-      else cur.theory += dur;
-      if (x.section) cur.sections.add(x.section);
-    });
-    var header = ['Faculty Name', 'Total Weekly Periods', 'Theory Periods', 'Lab Periods', 'Assigned Sections', 'Load Status'];
-    var rows = [header];
-    Array.from(map.entries()).sort(function (a, b) {
-      return b[1].periods - a[1].periods;
-    }).forEach(function (pair) {
-      var name = pair[0];
-      var data = pair[1];
-      var status = data.periods > 18 ? 'Heavy Load' : (data.periods > 12 ? 'Standard Load' : 'Light Load');
-      rows.push([
-        name,
-        data.periods,
-        data.theory,
-        data.labs,
-        Array.from(data.sections).join('; '),
-        status
-      ].map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }));
-    });
-    var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'Muster-Faculty-Workload-Summary-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
-    showToast('Faculty workload matrix exported.', 'success');
-  } catch (err) {
-    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
-  }
-}
-
-async function exportTTRoomsCSV() {
-  try {
-    var all = await ensureAllTTSections();
-    if (!all.length) return showToast('No timetable records found for room allocation matrix.', 'warn');
-    var header = ['Room / Venue', 'Day', 'Period', '12h Time', 'Duration', 'Section', 'Subject', 'Faculty'];
-    var rows = [header];
-    all.slice().sort(function (a, b) {
-      return (a.room || '').localeCompare(b.room || '');
-    }).forEach(function (x) {
-      rows.push([
-        x.room || 'Unassigned',
-        x.day,
-        x.period,
-        spanTimeForPeriod(x.period, x.duration),
-        x.duration || 1,
-        x.section,
-        x.subject,
-        x.teacher
-      ].map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }));
-    });
-    var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'Muster-Room-Allocations-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
-    showToast('Room allocations matrix exported.', 'success');
-  } catch (err) {
-    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
-  }
-}
-
-async function exportTTSubjectDistributionCSV() {
-  try {
-    var all = await ensureAllTTSections();
-    if (!all.length) return showToast('No timetable records found for subject distribution.', 'warn');
-
-    var subjectMap = new Map();
-    all.forEach(function (e) {
-      var s = e.subject || 'Unassigned';
-      var dur = Number(e.duration || 1);
-      var isLab = e.type === 'Lab' || s.toLowerCase().includes('lab');
-      if (!subjectMap.has(s)) subjectMap.set(s, { total: 0, theory: 0, lab: 0, teachers: new Set(), sections: new Set() });
-      var r = subjectMap.get(s);
-      r.total += dur;
-      if (isLab) r.lab += dur; else r.theory += dur;
-      if (e.teacher) r.teachers.add(e.teacher);
-      if (e.section) r.sections.add(e.section);
-    });
-
-    var totalHours = Array.from(subjectMap.values()).reduce(function (sum, r) { return sum + r.total; }, 0);
-    var header = ['Course Name', 'Total Hours/Wk', 'Theory Hours', 'Lab Hours', 'Theory %', 'Lab %', 'Schedule Share %', 'Faculty Assigned', 'Sections'];
-    var rows = [header];
-
-    Array.from(subjectMap.entries()).sort(function (a, b) { return b[1].total - a[1].total; }).forEach(function (entry) {
-      var name = entry[0];
-      var r = entry[1];
-      var sharePct = totalHours ? ((r.total / totalHours) * 100).toFixed(1) : '0.0';
-      var tPct = r.total ? Math.round((r.theory / r.total) * 100) : 100;
-      var lPct = 100 - tPct;
-      rows.push([
-        '"' + name.replace(/"/g, '""') + '"',
-        r.total,
-        r.theory,
-        r.lab,
-        tPct + '%',
-        lPct + '%',
-        sharePct + '%',
-        '"' + Array.from(r.teachers).join(', ').replace(/"/g, '""') + '"',
-        '"' + Array.from(r.sections).join(', ').replace(/"/g, '""') + '"'
-      ]);
-    });
-
-    var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'Muster-Subject-Distribution-Report-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
-    showToast('Subject distribution report exported.', 'success');
-  } catch (err) {
-    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
-  }
-}
-
-async function exportTTRoomUtilizationCSV() {
-  try {
-    var all = await ensureAllTTSections();
-    if (!all.length) return showToast('No timetable records found for room utilization.', 'warn');
-
-    var rooms = (ttState.masterData && ttState.masterData.rooms) ? ttState.masterData.rooms : [];
-    var roomMap = new Map();
-    rooms.forEach(function (r) {
-      var key = r.hallNo || r.name;
-      roomMap.set(key, {
-        name: key,
-        capacity: r.capacity || '—',
-        building: (r.buildingId && r.buildingId.name) ? r.buildingId.name : (r.block || 'Academic Block'),
-        type: r.type || (key.toLowerCase().includes('lab') ? 'Laboratory' : 'Lecture Hall'),
-        hours: 0,
-        sections: new Set()
-      });
-    });
-
-    all.forEach(function (e) {
-      if (!e.room) return;
-      if (!roomMap.has(e.room)) {
-        roomMap.set(e.room, {
-          name: e.room,
-          capacity: '—',
-          building: 'Academic Block',
-          type: e.room.toLowerCase().includes('lab') ? 'Laboratory' : 'Lecture Hall',
-          hours: 0,
-          sections: new Set()
-        });
+function buildTTPageExportData(kind, targetName) {
+  var md = ttState.masterData || {};
+  var classes = md.classes || [];
+  var depts = md.departments || [];
+  var teachers = md.teachers || [];
+  var rooms = md.rooms || [];
+  var pub = ttState.publicSettings || {};
+  var inst = pub.institution || {};
+  var acad = pub.academic || {};
+  var nowYr = new Date().getFullYear();
+  var academicYear = acad.academicYear || (nowYr + '-' + String(nowYr + 1).slice(-2));
+  var curUser = (typeof getUser === 'function' ? getUser() : null) || {};
+  var status = ttState.env === 'development' ? 'draft' : 'published';
+  var allEntries = getTTPageAllEntries();
+  var dualTimingSets = (ttState.timingSets || []).map(function (ts, idx) {
+    var ps = [];
+    (ts && Array.isArray(ts.periods) ? ts.periods : []).forEach(function (p, pi) {
+      var num = p.periodNumber !== undefined ? p.periodNumber : (p.number !== undefined ? p.number : (pi + 1));
+      var isBrk = p.isBreak === true || p.type === 'break' || p.type === 'lunch' || p.type === 'tea' || p.type === 'Interval' || num === 0;
+      if (!isBrk && Number(num) > 0) {
+        ps.push({ no: Number(num), start: format12hTime(p.start), end: format12hTime(p.end) });
       }
-      var r = roomMap.get(e.room);
-      r.hours += Number(e.duration || 1);
-      if (e.section) r.sections.add(e.section);
     });
+    var yrs = Array.isArray(ts && ts.applicableYears) && ts.applicableYears.length
+      ? ts.applicableYears.map(function (y) { return 'Yr ' + y; }).join(' & ')
+      : (idx === 0 ? 'Yr I & IV' : 'Yr II & III');
+    return ps.length ? { code: 'S' + (idx + 1), name: ts.name || ('Timing Set ' + (idx + 1)), yearsLabel: yrs, periods: ps } : null;
+  }).filter(Boolean);
 
-    var standardCapacity = 35;
-    var header = ['Room / Hall No', 'Type', 'Building', 'Seating Capacity', 'Weekly Hours Scheduled', 'Utilization % (35h Base)', 'Status', 'Utilizing Sections'];
-    var rows = [header];
-
-    Array.from(roomMap.values()).sort(function (a, b) { return b.hours - a.hours; }).forEach(function (r) {
-      var utilPct = Math.min(100, Math.round((r.hours / standardCapacity) * 100));
-      var status = utilPct > 70 ? 'High Load (>70%)' : (utilPct >= 30 ? 'Optimal (30-70%)' : 'Underutilized (<30%)');
-      rows.push([
-        '"' + r.name.replace(/"/g, '""') + '"',
-        '"' + r.type.replace(/"/g, '""') + '"',
-        '"' + r.building.replace(/"/g, '""') + '"',
-        r.capacity,
-        r.hours,
-        utilPct + '%',
-        status,
-        '"' + Array.from(r.sections).join(', ').replace(/"/g, '""') + '"'
-      ]);
+  if (kind === 'faculty') {
+    var facName = targetName || '';
+    var tDoc = teachers.find(function (t) {
+      var needle = facName.toLowerCase();
+      return String(t.fullName || '').toLowerCase() === needle || String(t.name || '').toLowerCase() === needle || String(t.username || '').toLowerCase() === needle;
     });
+    var facAliases = [facName, tDoc && tDoc.fullName, tDoc && tDoc.name, tDoc && tDoc.username]
+      .filter(Boolean).map(function (v) { return String(v).trim().toLowerCase(); });
+    var tId = tDoc ? String(tDoc._id || tDoc.id || '') : '';
+    var matching = allEntries.filter(function (x) {
+      return (tId && x.teacherId && String(x.teacherId) === tId) ||
+        facAliases.indexOf(String(x.teacher || '').trim().toLowerCase()) !== -1;
+    });
+    var dDoc = tDoc && tDoc.deptId ? depts.find(function (d) { return String(d._id || d.id) === String(tDoc.deptId._id || tDoc.deptId); }) : null;
+    var timing = resolveTTPageTimingConfig(null);
+    return {
+      kind: 'faculty',
+      title: (tDoc && (tDoc.fullName || tDoc.name)) || facName,
+      facultyDisplayName: (tDoc && tDoc.displayName) || '',
+      designation: (tDoc && (tDoc.designation || tDoc.desig)) || 'Faculty',
+      deptCode: (dDoc && (dDoc.code || dDoc.shortName)) || (tDoc && (tDoc.deptCode || tDoc.department)) || '',
+      department: (dDoc && dDoc.name) || (tDoc && tDoc.department) || '',
+      semester: acad.semester || '',
+      academicYear: academicYear,
+      maxHours: Number((tDoc && (tDoc.maxHours || tDoc.weeklyMaxHours || tDoc.workloadLimit)) || 24),
+      minHours: Number((tDoc && (tDoc.minHours || tDoc.weeklyMinHours)) || 0),
+      status: status,
+      hodName: (dDoc && dDoc.hodName) || '',
+      coordinatorName: curUser.fullName || curUser.name || '',
+      principalName: inst.principalName || '',
+      periods: timing.periods,
+      dualTimingSets: dualTimingSets,
+      lunch: false,
+      breaksAfter: timing.breaksAfter,
+      days: ttState.days,
+      slots: mapTTPageSlots(matching, ''),
+    };
+  }
 
-    var csv = rows.map(function (r) { return r.join(','); }).join('\n');
-    downloadTTFile(csv, 'Muster-Room-Utilization-Report-' + todayIST() + '.csv', 'text/csv;charset=utf-8');
-    showToast('Room utilization report exported.', 'success');
+  if (kind === 'room') {
+    var rmName = targetName || '';
+    var rDoc = rooms.find(function (r) {
+      var needle = rmName.toLowerCase();
+      return String(r.hallNo || '').toLowerCase() === needle || String(r.name || '').toLowerCase() === needle;
+    });
+    var rmAliases = [rmName, rDoc && rDoc.hallNo, rDoc && rDoc.name]
+      .filter(Boolean).map(function (v) { return String(v).trim().toLowerCase(); });
+    var rId = rDoc ? String(rDoc._id || rDoc.id || '') : '';
+    var rmMatching = allEntries.filter(function (x) {
+      return (rId && x.roomId && String(x.roomId) === rId) ||
+        rmAliases.indexOf(String(x.room || '').trim().toLowerCase()) !== -1;
+    });
+    var bldg = resolveTTPageRoomBlock(rDoc);
+    var rmTiming = resolveTTPageTimingConfig(null);
+    return {
+      kind: 'room',
+      title: (rDoc && (rDoc.hallNo || rDoc.name)) || rmName,
+      department: bldg,
+      roomBuilding: bldg,
+      roomType: (rDoc && rDoc.type) || (/lab/i.test(rmName) ? 'Laboratory' : 'Lecture Hall'),
+      roomCapacity: (rDoc && rDoc.capacity) ? (rDoc.capacity + ' seats') : '—',
+      roomMaxSlots: Math.max(1, ttState.days.length * ((rmTiming.periods && rmTiming.periods.length) || 9)),
+      roomInCharge: (rDoc && (rDoc.inChargeName || rDoc.inCharge)) || '',
+      semester: acad.semester || '',
+      academicYear: academicYear,
+      status: status,
+      coordinatorName: curUser.fullName || curUser.name || '',
+      principalName: inst.principalName || '',
+      periods: rmTiming.periods,
+      dualTimingSets: dualTimingSets,
+      lunch: false,
+      breaksAfter: rmTiming.breaksAfter,
+      days: ttState.days,
+      slots: mapTTPageSlots(rmMatching, ''),
+    };
+  }
+
+  var secName = targetName || '';
+  var secLower = secName.toLowerCase();
+  var cDoc = classes.find(function (c) { return String(c.name || '').toLowerCase() === secLower; });
+  var classId = cDoc ? String(cDoc._id || cDoc.id) : '';
+  var cDept = cDoc && cDoc.deptId ? depts.find(function (d) { return String(d._id || d.id) === String(cDoc.deptId._id || cDoc.deptId); }) : null;
+  var cTiming = resolveTTPageTimingConfig(cDoc);
+  var secSlots = [];
+  var seen = new Set();
+  allEntries.forEach(function (x) {
+    var xSec = String(x.section || '').trim().toLowerCase();
+    var isDirect = xSec === secLower;
+    var isComb = !isDirect && Array.isArray(x.combinedWith) && x.combinedWith.some(function (c) { return String(c || '').toLowerCase() === secLower; });
+    if (!isDirect && !isComb) return;
+    var k = x.day + '_' + x.period + '_' + (x.subject || '');
+    if (seen.has(k)) return;
+    seen.add(k);
+    secSlots.push(isDirect ? x : Object.assign({}, x, { section: secName }));
+  });
+  return {
+    kind: 'class',
+    title: secName,
+    section: secName,
+    classId: classId,
+    department: (cDept && cDept.name) || (cDoc && cDoc.department) || '',
+    year: (cDoc && (cDoc.yearLabel || cDoc.year)) || '',
+    semester: (cDoc && (cDoc.sem || cDoc.semester)) || acad.semester || '',
+    advisor: (cDoc && cDoc.advisorTeacherName) || '',
+    academicYear: academicYear,
+    status: status,
+    hodName: (cDept && cDept.hodName) || '',
+    coordinatorName: curUser.fullName || curUser.name || '',
+    principalName: inst.principalName || '',
+    periods: cTiming.periods,
+    lunch: cTiming.lunch,
+    breaksAfter: cTiming.breaksAfter,
+    days: ttState.days,
+    slots: mapTTPageSlots(secSlots, secName),
+  };
+}
+
+async function runTTPageExport(kind, copy, format, target) {
+  if (!window.TimetableExport || typeof window.TimetableExport.exportTimetable !== 'function') {
+    return showToast('Export library is still loading. Please try again in a moment.', 'warn');
+  }
+  await ensureTTPageSlotSource(false);
+  var data = buildTTPageExportData(kind, target);
+  if (!data.title) return showToast('Please select a ' + kind + ' first.', 'warn');
+  if (!data.slots || !data.slots.length) return showToast('No timetable slots found for ' + data.title + '.', 'warn');
+
+  try {
+    var out = await window.TimetableExport.exportTimetable({
+      copy: copy === 'executive' ? 'executive' : 'sharable',
+      format: format === 'pdf' ? 'pdf' : 'xlsx',
+      data: data,
+      settings: ttState.publicSettings || {},
+      showCombined: true,
+    });
+    showToast('Downloaded ' + out.fileName + ' (' + out.trackId + ')', 'success');
+    loadTTExportHistory();
   } catch (err) {
-    if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while exporting the timetable. Please try again in a moment.', 'error');
+    showToast((err && err.message) || 'Could not export timetable.', 'error');
   }
 }
 
-// Expose handlers to global scope for HTML onclick
-window.exportTTCurrentCSV = exportTTCurrentCSV;
-window.exportTTCurrentExcel = exportTTCurrentExcel;
-window.exportTTCurrentPrint = exportTTCurrentPrint;
-window.exportTTAllSectionsCSV = exportTTAllSectionsCSV;
-window.exportTTJSON = exportTTJSON;
-window.exportTTFacultyCSV = exportTTFacultyCSV;
-window.exportTTWorkloadCSV = exportTTWorkloadCSV;
-window.exportTTRoomsCSV = exportTTRoomsCSV;
-window.exportTTSubjectDistributionCSV = exportTTSubjectDistributionCSV;
-window.exportTTRoomUtilizationCSV = exportTTRoomUtilizationCSV;
+async function runTTPageBulkExport(opts) {
+  if (!window.TimetableExport || typeof window.TimetableExport.exportBulkTimetable !== 'function') {
+    return showToast('Export library is still loading. Please try again in a moment.', 'warn');
+  }
+  await ensureTTPageSlotSource(false);
+  var bulkType = opts.bulkType || 'batch';
+  var copy = opts.copy === 'executive' ? 'executive' : 'sharable';
+  var format = opts.format === 'pdf' ? 'pdf' : 'xlsx';
+  var md = ttState.masterData || {};
+  var allClasses = md.classes || [];
+  var allDepts = md.departments || [];
+  var allRooms = md.rooms || [];
+  var allEntries = getTTPageAllEntries();
+
+  var resolvedBulkType = bulkType;
+  var items = [];
+  var classItems = [];
+  var facultyItems = [];
+  var title = '';
+  var department = '';
+  var sheetName = '';
+
+  var matchDept = function (doc, deptSel, deptDoc) {
+    if (deptSel === '__all__') return true;
+    if (!doc) return false;
+    var dId = String((doc.deptId && doc.deptId._id) || doc.deptId || '');
+    var dName = String(doc.department || doc.deptCode || '').toLowerCase();
+    if (deptDoc && dId && dId === String(deptDoc._id || deptDoc.id || '')) return true;
+    if (deptDoc && dName && (dName === String(deptDoc.name || '').toLowerCase() || dName === String(deptDoc.code || '').toLowerCase())) return true;
+    return dName === deptSel.toLowerCase();
+  };
+
+  if (bulkType === 'batch') {
+    var batchSel = document.getElementById('tt-export-batch-select')?.value || '__all__';
+    var secPool = allClasses.map(function (c) { return c.name; }).filter(Boolean);
+    var matchingSecs = batchSel === '__all__'
+      ? secPool
+      : secPool.filter(function (sec) {
+          var cDoc = allClasses.find(function (c) { return String(c.name || '').toLowerCase() === String(sec).toLowerCase(); });
+          var cBatch = cDoc ? String(cDoc.batch || cDoc.batchName || '').trim() : '';
+          return cBatch === batchSel || String(sec).trim().startsWith(batchSel);
+        });
+    if (!matchingSecs.length) return showToast('No classes found for the selected batch.', 'warn');
+    items = matchingSecs.map(function (sec) { return buildTTPageExportData('class', sec); });
+    title = batchSel === '__all__' ? 'All_Batches_Timetables' : ('Batch_' + batchSel + '_Timetables');
+  } else if (bulkType === 'room-utilization') {
+    var blockSel = document.getElementById('tt-export-room-block-select')?.value || '__by_block__';
+    var roomPool = Array.from(new Set([].concat(
+      allRooms.map(function (r) { return r.hallNo || r.name; }).filter(Boolean),
+      allEntries.map(function (e) { return e.room; }).filter(Boolean)
+    ))).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }); });
+    var filteredRooms = roomPool.map(function (rm) { return buildTTPageExportData('room', rm); });
+    if (blockSel.indexOf('block:') === 0) {
+      var targetBlk = blockSel.slice(6);
+      filteredRooms = filteredRooms.filter(function (r) { return String(r.roomBuilding || r.department || '').trim().toLowerCase() === targetBlk.toLowerCase(); });
+      resolvedBulkType = 'all-rooms';
+      title = targetBlk + '_Room_Utilization';
+      sheetName = targetBlk;
+    } else if (blockSel === '__single_tab__') {
+      resolvedBulkType = 'all-rooms';
+      title = 'All_Rooms_Utilization';
+      sheetName = 'All_Rooms_Load';
+    } else {
+      resolvedBulkType = 'rooms-by-block';
+      title = 'Room_Utilization_By_Block';
+    }
+    if (!filteredRooms.length) return showToast('No rooms found for the selected block.', 'warn');
+    items = filteredRooms;
+  } else if (bulkType === 'department-matrix') {
+    var deptSel = document.getElementById('tt-export-dept-select')?.value || '__all__';
+    var deptDoc = deptSel !== '__all__'
+      ? allDepts.find(function (d) { return String(d._id || d.id || '') === deptSel || String(d.name || '') === deptSel; })
+      : null;
+    department = (deptDoc && deptDoc.name) || (deptSel !== '__all__' ? deptSel : 'All Departments');
+    var deptSecs = allClasses.map(function (c) { return c.name; }).filter(function (sec) {
+      if (deptSel === '__all__') return true;
+      var cDoc = allClasses.find(function (c) { return String(c.name || '').toLowerCase() === String(sec).toLowerCase(); });
+      if (matchDept(cDoc, deptSel, deptDoc)) return true;
+      var dCode = deptDoc ? String(deptDoc.code || deptDoc.shortName || '').toUpperCase() : '';
+      return dCode && String(sec).toUpperCase().indexOf(dCode) !== -1;
+    });
+    classItems = deptSecs.map(function (sec) { return buildTTPageExportData('class', sec); });
+
+    var facByKey = new Map();
+    var addFac = function (rawName) {
+      var nm = String(rawName || '').trim();
+      if (!nm) return;
+      var tDoc = (md.teachers || []).find(function (t) {
+        var needle = nm.toLowerCase();
+        return String(t.fullName || '').toLowerCase() === needle || String(t.name || '').toLowerCase() === needle;
+      });
+      if (deptSel !== '__all__' && !matchDept(tDoc, deptSel, deptDoc)) return;
+      var key = tDoc ? String(tDoc._id || tDoc.id) : ('name:' + nm.toLowerCase());
+      if (!facByKey.has(key)) facByKey.set(key, (tDoc && (tDoc.fullName || tDoc.name)) || nm);
+    };
+    (md.teachers || []).forEach(function (t) { addFac(t.fullName || t.name || ''); });
+    allEntries.forEach(function (e) { addFac(e.teacher); });
+    facultyItems = Array.from(facByKey.values()).sort(function (a, b) { return a.localeCompare(b); })
+      .map(function (name) { return buildTTPageExportData('faculty', name); });
+
+    if (!classItems.length && !facultyItems.length) return showToast('No classes or faculty found for the selected department.', 'warn');
+    var deptSlug = (deptDoc && (deptDoc.code || deptDoc.shortName || deptDoc.name)) || (deptSel === '__all__' ? 'All_Dept' : deptSel);
+    title = deptSlug + '_Department_Matrix';
+  }
+
+  var allCheck = resolvedBulkType === 'department-matrix' ? classItems.concat(facultyItems) : items;
+  if (!allCheck.some(function (it) { return it && Array.isArray(it.slots) && it.slots.length > 0; })) {
+    return showToast('No timetable slots found to export.', 'warn');
+  }
+
+  try {
+    showToast('Generating ' + (format === 'pdf' ? 'PDF' : 'Excel') + ' export…', 'info');
+    var result = await window.TimetableExport.exportBulkTimetable({
+      bulkType: resolvedBulkType,
+      copy: copy,
+      format: format,
+      items: items,
+      classItems: classItems,
+      facultyItems: facultyItems,
+      title: title,
+      department: department,
+      sheetName: sheetName,
+      settings: ttState.publicSettings || {},
+    });
+    showToast('Downloaded ' + result.fileName + ' (' + result.count + ' items · ' + result.trackId + ')', 'success');
+    loadTTExportHistory();
+  } catch (err) {
+    showToast((err && err.message) || 'Bulk export failed.', 'error');
+  }
+}
+
+window.loadTTExportHistory = loadTTExportHistory;
 window.initTTExportTab = initTTExportTab;
 
 // ── Account menu (shared sidebar) ── Profile keeps this page's own routing.

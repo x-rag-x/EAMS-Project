@@ -9,6 +9,7 @@
 
 'use strict';
 
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const M = require('../models');
 const { getCoordinator } = require('../utils/departmentCoordinator');
@@ -199,8 +200,103 @@ async function isCoordinatorForAnyDept(user, caller) {
   );
 }
 
-async function resolveActiveShareForUser(workspace, user, caller, now = new Date()) {
-  if (!workspace || !user || !M.WorkspaceShare) return { share: null, expiredShare: null };
+function generateShareCode() {
+  return crypto.randomBytes(9).toString('base64url');
+}
+
+async function ensureShareCode(share) {
+  if (!share) return '';
+  if (share.shareCode && String(share.shareCode).trim()) {
+    return String(share.shareCode).trim();
+  }
+  const code = generateShareCode();
+  share.shareCode = code;
+  try {
+    if (share._id && isModelQueryable(M.WorkspaceShare, 'updateOne')) {
+      await M.WorkspaceShare.updateOne({ _id: share._id }, { $set: { shareCode: code } });
+    }
+  } catch (_) {}
+  return code;
+}
+
+function hasExplicitTimetableGrant(user) {
+  if (!user) return false;
+  const raw = Array.isArray(user.rawPageRights)
+    ? user.rawPageRights
+    : (Array.isArray(user.pageRights) ? user.pageRights : (Array.isArray(user.pageRights?.grants) ? user.pageRights.grants : []));
+  return raw.some(g => g && g.enabled !== false && g.via !== 'share:edit' && (g.page === 'timetable' || g.page === '*'));
+}
+
+async function hasFullTimetableAccess(user, caller = null) {
+  if (!user || user.role === 'student' || user.kind === 'student') return false;
+  if (isRealSudoUser(user) || isPrincipalUser(user) || isHodUserRole(user, caller)) return true;
+  if (hasExplicitTimetableGrant(user)) return true;
+  const resolved = caller || await resolveCallerContext({ user });
+  if (await isCoordinatorForAnyDept(user, resolved)) return true;
+  return false;
+}
+
+function requireFullTimetableAccess(tabName = 'timetable', opts = {}) {
+  return async function fullTimetableGuard(req, res, next) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'Authentication required (Rule VIEW-1)', code: 'VIEW-1' });
+      }
+      if (req.user.role === 'student' || req.user.kind === 'student') {
+        return res.status(403).json({ error: 'Students do not have timetable access (Rule VIEW-2)', code: 'VIEW-2' });
+      }
+      if (opts.allowPageRight && req.access?.pages?.[opts.allowPageRight]) {
+        return next();
+      }
+      const caller = req.callerContext || await resolveCallerContext(req);
+      req.callerContext = caller;
+      if (await hasFullTimetableAccess(req.user, caller)) {
+        return next();
+      }
+      if (opts.denyIfActiveShare) {
+        const shares = await getActiveSharesForUser(req.user, caller);
+        if (!shares || shares.length === 0) {
+          return next();
+        }
+      }
+      const perm = {
+        code: 'SHR-TAB-RESTRICTED',
+        status: 403,
+        reason: `Access denied: '${tabName}' is restricted to Timetable Coordinators, HoDs, or authorized staff. Shared Edit access only permits Timetable Matrix.`
+      };
+      await logPermissionRefusal(req, `tab:${tabName}`, perm);
+      return res.status(403).json({
+        error: perm.reason,
+        code: perm.code,
+        tab: tabName
+      });
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+function resolveShareLinkTarget(share, { workspace = null, isCoordinator = false } = {}) {
+  if (!share) return '/timetable';
+  const lvl = normalizeShareLevel(share.level);
+  const wsTrackId = workspace?.trackId || share.workspaceTrackId || '';
+  const wsId = workspace?._id || share.workspaceId || '';
+  if (isCoordinator) {
+    return wsTrackId ? `/timetable/workspace/${wsTrackId}` : '/timetable/workspaces';
+  }
+  if (lvl === 'edit') {
+    return '/timetable/grid';
+  }
+  const ids = getAllowedShareClassIds(share);
+  const codeSeg = share.shareCode ? `/${encodeURIComponent(share.shareCode)}` : '';
+  if (ids.length === 1) {
+    return `/timetable/share/class/${encodeURIComponent(ids[0])}${codeSeg}`;
+  }
+  return `/timetable/share/workspace/${encodeURIComponent(String(wsId))}${codeSeg}`;
+}
+
+async function resolveActiveShareForUser(workspace, user, caller, now = new Date(), classId = null) {
+  if (!workspace || !user || !M.WorkspaceShare) return { share: null, expiredShare: null, allAllowedClassIds: [] };
   let candidates = [];
 
   try {
@@ -219,7 +315,7 @@ async function resolveActiveShareForUser(workspace, user, caller, now = new Date
       }
     }
   } catch (_) {
-    return { share: null, expiredShare: null };
+    return { share: null, expiredShare: null, allAllowedClassIds: [] };
   }
 
   // Filter rows matching this user (or un-targeted dept shares; auto-supporting requires current dept coordinator;
@@ -258,7 +354,20 @@ async function resolveActiveShareForUser(workspace, user, caller, now = new Date
     }
   }
 
-  if (!active.length) return { share: null, expiredShare };
+  if (!active.length) return { share: null, expiredShare, allAllowedClassIds: [] };
+
+  // Union of allowed classIds across all active shares for this user in this workspace
+  let hasWholeWorkspace = false;
+  const classIdUnion = new Set();
+  for (const row of active) {
+    const ids = getAllowedShareClassIds(row);
+    if (ids.length === 0) {
+      hasWholeWorkspace = true;
+      break;
+    }
+    ids.forEach(id => classIdUnion.add(id));
+  }
+  const allAllowedClassIds = hasWholeWorkspace ? [] : Array.from(classIdUnion);
 
   // Prefer highest privilege among active matching shares (edit > comment > view)
   const weight = s => {
@@ -267,8 +376,63 @@ async function resolveActiveShareForUser(workspace, user, caller, now = new Date
     if (lvl === 'comment') return 1;
     return 0;
   };
-  active.sort((a, b) => weight(b) - weight(a));
-  return { share: active[0], expiredShare: null };
+  let pool = active;
+  if (classId) {
+    const targetCls = String(classId);
+    const matchingClassPool = active.filter(s => {
+      const ids = getAllowedShareClassIds(s);
+      return ids.length === 0 || ids.includes(targetCls);
+    });
+    if (matchingClassPool.length > 0) {
+      pool = matchingClassPool;
+    }
+  }
+  pool.sort((a, b) => weight(b) - weight(a));
+  return { share: pool[0], expiredShare: null, allAllowedClassIds };
+}
+
+async function getActiveSharesForUser(user, caller = null, now = new Date()) {
+  if (!user || user.role === 'student' || user.kind === 'student' || !M.WorkspaceShare) return [];
+  const resolved = caller || await resolveCallerContext({ user });
+  const userIds = [user._id, user.teacherId, resolved?.teacherId].filter(id => id && OBJECT_ID_RE.test(String(id)));
+  const orConds = [];
+  userIds.forEach(id => orConds.push({ userId: id }));
+  if (resolved?.deptId && OBJECT_ID_RE.test(String(resolved.deptId))) {
+    orConds.push({ toDeptId: resolved.deptId });
+  }
+  if (!orConds.length) return [];
+
+  let rows = [];
+  try {
+    if (isModelQueryable(M.WorkspaceShare, 'find')) {
+      rows = (await safeExec(M.WorkspaceShare.find({ $or: orConds, status: 'active' }))) || [];
+    }
+  } catch (_) {
+    return [];
+  }
+  const out = [];
+  for (const row of rows) {
+    if (!row || isShareExpired(row, now)) continue;
+    if (row.kind === 'auto-supporting') {
+      const sDept = row.toDeptId || row.targetDeptId;
+      if (sDept && await isCoordinatorForDept(sDept, user, resolved)) {
+        out.push(row);
+      }
+      continue;
+    }
+    if (row.kind === 'approval-hod') {
+      if (!isHodUserRole(user, resolved)) continue;
+      const sDept = row.toDeptId || row.targetDeptId;
+      if ((sDept && resolved?.deptId && String(sDept) === String(resolved.deptId)) || matchesShareRecipient(row, user, resolved)) {
+        out.push(row);
+      }
+      continue;
+    }
+    if (matchesShareRecipient(row, user, resolved)) {
+      out.push(row);
+    }
+  }
+  return out;
 }
 
 async function isWorkspaceSubmittedForHod(workspace, drafts = [], user = null, caller = null) {
@@ -422,10 +586,12 @@ async function checkWorkspacePermission({
   // Resolve service-department/regular shares if caller is not the owner coordinator
   let activeShare = share === undefined ? null : share;
   let expiredShare = null;
+  let unionAllowedClassIds = null;
   if (share === undefined && workspace && !isCoord) {
-    const resolved = await resolveActiveShareForUser(workspace, user, caller, now);
+    const resolved = await resolveActiveShareForUser(workspace, user, caller, now, classId);
     activeShare = resolved.share;
     expiredShare = resolved.expiredShare;
+    unionAllowedClassIds = Array.isArray(resolved.allAllowedClassIds) ? resolved.allAllowedClassIds : null;
   } else if (activeShare && isShareExpired(activeShare, now)) {
     expiredShare = activeShare;
     activeShare = null;
@@ -459,7 +625,9 @@ async function checkWorkspacePermission({
 
   const shareLvl = activeShare ? normalizeShareLevel(activeShare.level) : null;
   const isFillOnly = Boolean(activeShare && (activeShare.editorMode === 'fill' || activeShare.level === 'fill' || activeShare.scope === 'fill-in'));
-  const allowedClassIds = getAllowedShareClassIds(activeShare);
+  const allowedClassIds = (!classId && Array.isArray(unionAllowedClassIds))
+    ? unionAllowedClassIds
+    : getAllowedShareClassIds(activeShare);
 
   // Determine canonical role label & capabilities payload (UI hint only)
   let role = 'none';
@@ -470,15 +638,18 @@ async function checkWorkspacePermission({
   else if (isHodU && sameDeptAsWs) role = 'hod';
   else if (isSuperAdmin(user)) role = 'superAdmin';
 
+  const isAnyTtc = isCoord || await isCoordinatorForAnyDept(user, caller);
   const capabilities = {
     role,
     shareLevel: shareLvl,
     isFillOnly,
     isCoordinator: isCoord,
+    isAnyCoordinator: isAnyTtc,
     isHod: Boolean(isHodU && (sameDeptAsWs || isCommitApprover)),
     isSudoAdmin: isSudoU,
     isPrincipal: isPrincipalU,
-    canAccessDev: Boolean(isCoord || activeShare || hodSubmittedView),
+    canAccessDev: Boolean(isCoord || hodSubmittedView || (activeShare && (isAnyTtc || shareLvl === 'edit'))),
+    canAccessShareView: Boolean(activeShare || isCoord || isSudoU || isPrincipalU || hodSubmittedView),
     canView: Boolean(isCoord || isSudoU || isPrincipalU || activeShare || hodSubmittedView),
     canComment: Boolean(isCoord || (activeShare && (shareLvl === 'comment' || shareLvl === 'edit')) || hodSubmittedView),
     canEditSlots: Boolean(isCoord || (activeShare && shareLvl === 'edit' && !isFillOnly)),
@@ -1046,10 +1217,17 @@ module.exports = {
   normalizeShareLevel,
   isShareExpired,
   getAllowedShareClassIds,
+  generateShareCode,
+  ensureShareCode,
+  hasExplicitTimetableGrant,
+  hasFullTimetableAccess,
+  requireFullTimetableAccess,
+  resolveShareLinkTarget,
   resolveDeptCoordinator,
   isCoordinatorForDept,
   isCoordinatorForAnyDept,
   resolveActiveShareForUser,
+  getActiveSharesForUser,
   resolveCallerContext,
   checkOwnSubjectOps,
   checkWorkspacePermission,

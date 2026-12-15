@@ -7,6 +7,7 @@ const { normalizeYearRange } = require('../utils/yearFormat');
 const { timingSetCodeForYear } = require('../utils/timingSet');
 const TTBlocks = require('../utils/spanBlocks');
 const workloadService = require('./workload');
+const ttRulebook = require('./ttRulebook');
 
 /**
  * Staff Allocator Service (Rules STF-1..16, PER-11, GEN-7, GEN-8, GEN-10, GEN-12, SAT-8)
@@ -21,9 +22,9 @@ let _warnedMissingPolicyRule = false;
 /**
  * Computes allowed weekly load using department WorkloadPolicy + Responsibility cuts (STF-5, STF-9).
  */
-async function getTeacherAllowedLoad(teacher, workloadPolicy) {
+async function getTeacherAllowedLoad(teacher, workloadPolicy, options = {}) {
   try {
-    return { ...(await workloadService.getTeacherAllowedLoad(teacher, workloadPolicy)), source: 'policy' };
+    return { ...(await workloadService.getTeacherAllowedLoad(teacher, workloadPolicy, options)), source: 'policy' };
   } catch (err) {
     if (!/No WorkloadPolicy/.test(String(err && err.message))) throw err;
     if (!_warnedMissingPolicyRule) {
@@ -73,8 +74,8 @@ async function getTeacherAllowedLoad(teacher, workloadPolicy) {
 /**
  * Seniority score (STF-11): designation rank first, then joining date.
  */
-function computeSeniorityScore(joiningDate, designation = '', policyRules = null) {
-  return workloadService.computeSeniorityScore(joiningDate, designation, policyRules);
+function computeSeniorityScore(joiningDate, designation = '', policyRules = null, enabledRules = null) {
+  return workloadService.computeSeniorityScore(joiningDate, designation, policyRules, enabledRules);
 }
 
 /**
@@ -122,15 +123,16 @@ function subjectPartKey(subjectId, part) {
  * Builds synthetic representative slots for proposed allocations so workloadService.computeTeacherLoad
  * computes exact STF-5 / STF-7 / STF-16 / SAT-8 numbers without duplicating prep/load math.
  */
-function simulateTotalLoadWithCandidate(teacherId, baseExternalSlots, existingAssignedItems, candidateItem, saturdayMode, classTimingSets) {
+function simulateTotalLoadWithCandidate(teacherId, baseExternalSlots, existingAssignedItems, candidateItem, saturdayMode, classTimingSets, enabledRules = null) {
   const synthSlots = [...(baseExternalSlots || [])];
   const combinedSeen = new Set();
   const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
   let synthSeq = 0;
+  const useStf7 = ttRulebook.isEnabledInMap(enabledRules, 'STF-7');
 
   const appendItem = item => {
     if (!item || !item.periodsPerWeek) return;
-    if (item.combinedGroupId) {
+    if (useStf7 && item.combinedGroupId) {
       const ck = String(item.combinedGroupId);
       if (combinedSeen.has(ck)) return; // STF-7: combined counted once
       combinedSeen.add(ck);
@@ -176,7 +178,8 @@ function simulateTotalLoadWithCandidate(teacherId, baseExternalSlots, existingAs
 
   return workloadService.computeTeacherLoad(teacherId, synthSlots, {
     saturdayMode: normalizeSatModeForWorkload(saturdayMode),
-    classTimingSets
+    classTimingSets,
+    enabledRules
   });
 }
 
@@ -213,6 +216,14 @@ async function proposeAllocations(options = {}) {
     repairTarget = null,
     fixture = null
   } = options;
+  const enabledRules = options.enabledRules || await ttRulebook.getEnabledRulesMap();
+  const stf2Enabled = ttRulebook.isEnabledInMap(enabledRules, 'STF-2');
+  const stf3Enabled = ttRulebook.isEnabledInMap(enabledRules, 'STF-3');
+  const stf5Enabled = ttRulebook.isEnabledInMap(enabledRules, 'STF-5');
+  const stf6Enabled = ttRulebook.isEnabledInMap(enabledRules, 'STF-6');
+  const stf11Enabled = ttRulebook.isEnabledInMap(enabledRules, 'STF-11');
+  const gen10Enabled = ttRulebook.isEnabledInMap(enabledRules, 'GEN-10') && ttRulebook.isEnabledInMap(enabledRules, 'ROLE-4');
+  const gen12Enabled = ttRulebook.isEnabledInMap(enabledRules, 'GEN-12');
 
   const isDbConnected = !fixture && (mongoose.connection && mongoose.connection.readyState === 1);
   const droppedTeacherId = repairTarget && repairTarget.droppedTeacherId ? String(repairTarget.droppedTeacherId) : null;
@@ -407,10 +418,11 @@ async function proposeAllocations(options = {}) {
   const facultyTracker = {};
   for (const t of eligibleTeachers) {
     const tId = idOf(t);
-    const loadInfo = await getTeacherAllowedLoad(t, policyRules);
+    const loadInfo = await getTeacherAllowedLoad(t, policyRules, { enabledRules });
     const baseLoad = workloadService.computeTeacherLoad(tId, externalSlots, {
       saturdayMode: normalizeSatModeForWorkload(saturdayMode),
-      classTimingSets
+      classTimingSets,
+      enabledRules
     });
     facultyTracker[tId] = {
       teacher: { ...t, id: tId, name: t.fullName || t.name || tId },
@@ -448,7 +460,7 @@ async function proposeAllocations(options = {}) {
     const partKey = subjectPartKey(candidateItem.subjectId, candidateItem.component);
     const simulatedSet = new Set(existingSet);
     simulatedSet.add(partKey);
-    if (simulatedSet.size > 2) {
+    if (stf2Enabled && simulatedSet.size > 2) {
       return { ok: false, reason: `${tr.teacher.name} already has ${existingSet.size} subjects in class (STF-2 cap 2)` };
     }
     const loadRes = simulateTotalLoadWithCandidate(
@@ -457,9 +469,10 @@ async function proposeAllocations(options = {}) {
       tr.assignedItems,
       candidateItem,
       saturdayMode,
-      classTimingSets
+      classTimingSets,
+      enabledRules
     );
-    if (loadRes.totalLoad > tr.allowed) {
+    if (stf5Enabled && loadRes.totalLoad > tr.allowed) {
       return {
         ok: false,
         reason: `${tr.teacher.name}: projected total ${loadRes.totalLoad} exceeds allowed ${tr.allowed} (STF-5/STF-16)`
@@ -565,13 +578,14 @@ async function proposeAllocations(options = {}) {
       if (!check.ok) continue;
 
       const tr = facultyTracker[tId];
-      // STF-6: same subject already taught by this teacher in another section/class (or external slots)
-      const hasSameSubject = tr.assignedItems.some(
+      const hasSameSubject = stf6Enabled && (tr.assignedItems.some(
         it => (it.subjectId === task.subId || (it.subjectCode && it.subjectCode === task.subCode))
       ) || tr.externalSlots.some(
         sl => String(sl.subjectId || '') === task.subId || (sl.subjectCode && sl.subjectCode === task.subCode)
-      );
-      const seniority = computeSeniorityScore(t.joiningDate || t.joined, t.designation, policyRules);
+      ));
+      const seniority = stf11Enabled
+        ? computeSeniorityScore(t.joiningDate || t.joined, t.designation, policyRules, enabledRules)
+        : 0;
       const projectedTotal = check.loadRes.totalLoad;
 
       candidates.push({
@@ -584,9 +598,9 @@ async function proposeAllocations(options = {}) {
     }
 
     candidates.sort((a, b) => {
-      if (b.hasSameSubject !== a.hasSameSubject) return b.hasSameSubject - a.hasSameSubject; // STF-6
-      if (b.seniority !== a.seniority) return b.seniority - a.seniority;                     // STF-11
-      return a.projectedTotal - b.projectedTotal;                                            // lowest load
+      if (stf6Enabled && b.hasSameSubject !== a.hasSameSubject) return b.hasSameSubject - a.hasSameSubject; // STF-6
+      if (stf11Enabled && b.seniority !== a.seniority) return b.seniority - a.seniority;                   // STF-11
+      return a.projectedTotal - b.projectedTotal;                                                          // lowest load
     });
     return candidates[0] || null;
   };
@@ -596,32 +610,34 @@ async function proposeAllocations(options = {}) {
   const resolvedSet = new Set(); // `${clsId}|${subId}|${part}`
   const taskKey = task => `${task.clsId}|${task.subId}|${task.comp.type}`;
 
-  // Pass 0: Service-department subjects left unstaffed (GEN-10)
-  for (const task of pendingTasks) {
-    if (!task.supporting) continue;
-    resolvedSet.add(taskKey(task));
-    const supDeptId = idOf(task.sub.teachingDeptId || task.sub.departmentId || task.sub.deptId);
-    result.allocations.push({
-      classId: task.cls._id || task.clsId,
-      className: task.cls.name || task.cls.section || task.clsId,
-      subjectId: task.sub._id || task.subId,
-      subjectName: task.subName,
-      subjectCode: task.subCode,
-      component: task.comp.type,
-      periodsPerWeek: task.comp.slots,
-      category: task.sub.category || 'easy',
-      combinedGroupId: task.combinedGroupId,
-      staffId: null,
-      staffName: '',
-      isSupporting: true,
-      supportingDeptId: supDeptId,
-      reason: 'Service department subject — left unstaffed for service department coordinator to fill (GEN-10)'
-    });
+  // Pass 0: Service-department subjects left unstaffed (GEN-10 & ROLE-4)
+  if (gen10Enabled) {
+    for (const task of pendingTasks) {
+      if (!task.supporting) continue;
+      resolvedSet.add(taskKey(task));
+      const supDeptId = idOf(task.sub.teachingDeptId || task.sub.departmentId || task.sub.deptId);
+      result.allocations.push({
+        classId: task.cls._id || task.clsId,
+        className: task.cls.name || task.cls.section || task.clsId,
+        subjectId: task.sub._id || task.subId,
+        subjectName: task.subName,
+        subjectCode: task.subCode,
+        component: task.comp.type,
+        periodsPerWeek: task.comp.slots,
+        category: task.sub.category || 'easy',
+        combinedGroupId: task.combinedGroupId,
+        staffId: null,
+        staffName: '',
+        isSupporting: true,
+        supportingDeptId: supDeptId,
+        reason: 'Service department subject — left unstaffed for service department coordinator to fill (GEN-10)'
+      });
+    }
   }
 
   // Pass 1 (keep mode GEN-12): honor existing links UNLESS a Hard rule refuses that teacher
   const hardBrokenReplacements = [];
-  if (result.staffingMode === 'keep') {
+  if (result.staffingMode === 'keep' || !gen12Enabled) {
     for (const task of pendingTasks) {
       if (resolvedSet.has(taskKey(task))) continue;
       // Check blend direct fields first if no explicit link
@@ -662,7 +678,8 @@ async function proposeAllocations(options = {}) {
   // Build forcedReasonMap early so advisor replacement also preserves replacedPreviousTeacherId
   const forcedReasonMap = new Map(hardBrokenReplacements.map(r => [taskKey(r.task), r]));
   const classesSeen = new Set(classes.map(idOf));
-  for (const clsId of classesSeen) {
+  if (stf3Enabled) {
+    for (const clsId of classesSeen) {
     const classTasks = pendingTasks.filter(t => t.clsId === clsId && !resolvedSet.has(taskKey(t)));
     if (!classTasks.length) continue;
     const advisors = classTasks[0].clsAdvisors;
@@ -706,6 +723,7 @@ async function proposeAllocations(options = {}) {
           break;
         }
       }
+    }
     }
   }
 

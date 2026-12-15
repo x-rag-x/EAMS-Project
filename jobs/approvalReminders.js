@@ -78,6 +78,10 @@ function buildDedupeKey(trackId, deptId, dateKey) {
  * Scans pending_approval commits and dispatches one reminder per pending HOD row per IST day (PUB-11).
  */
 async function sendPendingApprovalReminders(now = new Date(), opts = {}) {
+  const ttRulebook = require('../services/ttRulebook');
+  if (!(await ttRulebook.isRuleEnabled('PUB-11'))) {
+    return { sentCount: 0, skippedCount: 0, skipped: true, skippedByRule: 'PUB-11' };
+  }
   const refNow = now instanceof Date ? now : new Date(now);
   if (!opts.force && mongoose.connection?.readyState !== 1) {
     return { sentCount: 0, skippedCount: 0, skipped: true };

@@ -1,4 +1,5 @@
 // System settings default configurations and seed definitions
+const { DEFAULT_RULES_MAP } = require('../public/js/shared/timetableRulebook.shared');
 
 const DEFAULT_SETTINGS_MAP = {
   // Institution details configuration
@@ -9,6 +10,10 @@ const DEFAULT_SETTINGS_MAP = {
       institutionShort: '',
       institutionTagline: '',
       institutionLogoUrl: '',
+      institutionLogoUrl2: '',
+      institutionLogoUrl3: '',
+      collegeHeaderLogo: '',
+      principalName: '',
       institutionAddress: '',
       institutionEmail: '',
       institutionPhone: '',
@@ -386,6 +391,23 @@ const DEFAULT_SETTINGS_MAP = {
       keepLast: 14,
       backupBeforeDelete: true,
       emailReport: true,
+    }
+  },
+
+  // Timetable Rule Book rule enablement flags (149 canonical rules)
+  timetableRulebook: {
+    card: 'Timetable Rule Book',
+    value: {
+      rules: { ...DEFAULT_RULES_MAP },
+      updatedNote: ''
+    }
+  },
+
+  // Institutional Bell Timing Sets snapshot mirror (authoritative data in M.TimingSet)
+  timetableTimingSets: {
+    card: 'Timetable Rule Book',
+    value: {
+      sets: []
     }
   }
 };

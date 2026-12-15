@@ -13,9 +13,6 @@
    "data-view": "rooms"
   },
   {
-   "data-view": "overview"
-  },
-  {
    "data-view": "exports"
   },
   {
@@ -28,9 +25,6 @@
   {
    "id": "sb-nav-approvals",
    "data-view": "approvals"
-  },
-  {
-   "data-view": "history"
   },
   {
    "data-view": "attendance"

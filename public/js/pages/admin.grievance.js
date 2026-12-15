@@ -232,11 +232,30 @@
         '</button></div>';
     }).join('');
 
+    var listBody;
+    if (state.loading && !state.rows.length) {
+      var skRows = [];
+      for (var s = 0; s < 6; s++) {
+        skRows.push(
+          '<div class="ui-skeleton-row" style="margin:8px 10px;border-radius:12px;" aria-hidden="true">'
+          + '<div class="ui-skeleton ui-skeleton-avatar" style="width:32px;height:32px;"></div>'
+          + '<div style="flex:1;min-width:0;">'
+          + '<div class="ui-skeleton ui-skeleton-title" style="width:' + (55 + (s % 3) * 12) + '%;height:12px;"></div>'
+          + '<div class="ui-skeleton ui-skeleton-line" style="width:' + (35 + (s % 2) * 15) + '%;height:10px;"></div>'
+          + '</div>'
+          + '</div>'
+        );
+      }
+      listBody = '<div class="ui-skeleton-list" aria-busy="true" aria-label="Loading grievances">' + skRows.join('') + '</div>';
+    } else {
+      listBody = items || '<p class="none">No grievances match.</p>';
+    }
+
     return '<section class="pane lst" aria-label="Grievance list"><div class="ltool"><div class="tabs">' +
       tab('inbox', 'Open') + tab('mine', 'Mine') + tab('unassigned', 'Unassigned') + tab('overdue', 'Overdue') +
       '</div><div class="srow"><label class="srch">' + icon('search', 15) + '<input type="search" id="grv-q" maxlength="64" placeholder="Search ID, teacher or words" value="' + esc(state.q) + '"></label>' +
       '<button type="button" class="ib" data-act="filters" aria-expanded="' + state.showFilters + '" aria-label="Filters">' + icon('filter', 15) + '</button></div>' + filters + '</div>' +
-      '<div class="list">' + (items || '<p class="none">No grievances match.</p>') + '</div>' +
+      '<div class="list">' + listBody + '</div>' +
       '<div class="lfoot">Sorted by due time · ' + ((state.meta && state.meta.total) || 0) + ' shown</div></section>';
   }
 

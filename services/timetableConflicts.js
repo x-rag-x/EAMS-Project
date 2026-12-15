@@ -21,6 +21,8 @@ const { sendNotice } = require('./notify/legacy');
 const TTBlocks = require('../utils/spanBlocks');
 const { resolveHodTeacher } = require('../utils/timetableResolver');
 const { checkRoomEligibility } = require('./roomEligibility');
+const TTTime = require('../public/js/shared/ttTime.shared');
+const timingSetsService = require('./timingSets.service');
 
 // ── Default Timing Sets Seed for Unit Tests / Standalone Environments ──
 
@@ -144,21 +146,23 @@ function generateDedupeKey(workspaceId, classId, otherClassId, kind, day, startM
 
 // ── Timing Set Resolver Helper ──
 
+function getFallbackTimingSets() {
+  return (TTTime && typeof TTTime.getConfiguredTimingSets === 'function')
+    ? TTTime.getConfiguredTimingSets()
+    : DEFAULT_TIMING_SETS;
+}
+
 async function resolveTimingSets() {
   try {
-    const q = M.TimingSet.find({});
-    const res = typeof q?.lean === 'function' ? q.lean() : q;
-    const dbSets = await Promise.race([
-      res,
-      new Promise(resolve => setTimeout(() => resolve(null), 200))
-    ]);
-    if (dbSets && dbSets.length > 0) return dbSets;
-  } catch (_) {}
-  return DEFAULT_TIMING_SETS;
+    const liveSets = await timingSetsService.getTimingSets();
+    if (Array.isArray(liveSets) && liveSets.length > 0) return liveSets;
+  } catch { /* fall back to active TTTime */ }
+  return getFallbackTimingSets();
 }
 
 function matchTimingSetForClass(cls, timingSets) {
-  if (!timingSets || !timingSets.length) return DEFAULT_TIMING_SETS[0];
+  const pool = (timingSets && timingSets.length) ? timingSets : getFallbackTimingSets();
+  if (!pool || !pool.length) return DEFAULT_TIMING_SETS[0];
 
   // Explicit timingSetCode or timingSetId on class
   if (cls?.timingSetCode) {
@@ -449,32 +453,6 @@ async function detectConflictsV2({
       }
     }
 
-    // C. Span crosses lunch or tea break (Check 6)
-    if (interval.span > 1 && timingSet.periods) {
-      const endPeriodNum = interval.period + interval.span - 1;
-      const breaksCrossed = timingSet.periods.filter(p => {
-        if (!p.isBreak) return false;
-        const bStart = parseMinutes(p.start);
-        const bEnd = parseMinutes(p.end);
-        return interval.startMin < bEnd && bStart < interval.endMin;
-      });
-      if (breaksCrossed.length > 0) {
-        conflicts.push({
-          kind: 'span_crosses_break',
-          severity: 'warning',
-          layer: 'L0',
-          classId,
-          className,
-          day: interval.day,
-          period: interval.period,
-          startMin: interval.startMin,
-          endMin: interval.endMin,
-          message: `Multi-period slot on ${interval.day} P${interval.period} (span ${interval.span}) crosses ${breaksCrossed.map(b => b.label || b.breakType).join(', ')}`,
-          dedupeKey: generateDedupeKey(ws?._id, classId, null, 'span_crosses_break', interval.day, interval.startMin)
-        });
-      }
-    }
-
     // D. Room Registered, Eligibility, Unavailable & Capacity (Checks 3 & 4)
     if (slot.roomId || slot.room) {
       const roomKey = slot.roomId ? String(slot.roomId) : String(slot.room).trim().toLowerCase();
@@ -588,11 +566,25 @@ async function detectConflictsV2({
   function evaluateSlotPair(itemA, itemB, layer) {
     if (!intervalsOverlap(itemA.interval, itemB.interval)) return;
 
-    // Combined classes exemption: only exempt if sharing identical combinedGroupId
+    // Combined classes exemption: identical combinedGroupId, OR legacy saved combined slots
+    // whose combinedGroupId was stripped but still carry combinedWith / matching teacher+room+subject+period
     const aComb = itemA.slot.combinedGroupId;
     const bComb = itemB.slot.combinedGroupId;
     if (aComb && bComb && String(aComb) === String(bComb)) {
       return; // Lawfully combined
+    }
+    const aIsComb = Boolean((Array.isArray(itemA.slot.combinedWith) && itemA.slot.combinedWith.length > 0) || itemA.slot.kind === 'combined');
+    const bIsComb = Boolean((Array.isArray(itemB.slot.combinedWith) && itemB.slot.combinedWith.length > 0) || itemB.slot.kind === 'combined');
+    if (aIsComb && bIsComb) {
+      const sameT = (itemA.slot.teacherId && itemB.slot.teacherId && String(itemA.slot.teacherId) === String(itemB.slot.teacherId))
+        || (itemA.slot.teacher && itemB.slot.teacher && itemA.slot.teacher.trim().toLowerCase() === itemB.slot.teacher.trim().toLowerCase());
+      const sameR = (itemA.slot.roomId && itemB.slot.roomId && String(itemA.slot.roomId) === String(itemB.slot.roomId))
+        || (itemA.slot.room && itemB.slot.room && itemA.slot.room.trim().toLowerCase() === itemB.slot.room.trim().toLowerCase());
+      const sA = String(itemA.slot.subjectId || itemA.slot.shortName || itemA.slot.subjectCode || itemA.slot.subject || '').trim().toLowerCase();
+      const sB = String(itemB.slot.subjectId || itemB.slot.shortName || itemB.slot.subjectCode || itemB.slot.subject || '').trim().toLowerCase();
+      if (sameT && sameR && sA && sA === sB && Number(itemA.slot.period) === Number(itemB.slot.period)) {
+        return; // Lawfully combined
+      }
     }
 
     const teacherMatch = (

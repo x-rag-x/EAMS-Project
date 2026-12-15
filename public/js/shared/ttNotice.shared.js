@@ -108,8 +108,10 @@
     banner.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 14px;margin:0 0 12px 0;border-radius:10px;border:1px solid var(--br,#d1e7dd);background:var(--gP,#eef7f0);color:var(--gD,#1b5e20);font-size:13px;font-weight:600;line-height:1.4;';
     while (banner.firstChild) banner.removeChild(banner.firstChild);
 
+    const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const allEffective = items.every(function (n) { return n.effectiveDateKey && n.effectiveDateKey <= todayKey; });
     const badge = document.createElement('span');
-    badge.textContent = 'Upcoming Schedule';
+    badge.textContent = allEffective ? 'Active Schedule' : 'Upcoming Schedule';
     badge.style.cssText = 'display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:var(--gD,#1b5e20);color:#fff;font-size:11px;font-weight:700;letter-spacing:0.2px;flex-shrink:0;';
     banner.appendChild(badge);
 

@@ -249,15 +249,97 @@ function _persistDraftNow(modalEl) {
   } catch (_) {}
 }
 
-function _nudgeModal(modalEl) {
+var _MUSTER_CLOSE_BTN_SELECTOR = [
+  '.modal-close',
+  '.modal-close-btn',
+  '.yr-modal-close',
+  '.rp-close-btn',
+  '.dpriv-close-btn',
+  '.rsp-close-btn',
+  '.stu-modal-close',
+  '.cls-modal-close',
+  '.dept-modal-close',
+  '.modal-hd .x',
+  '.mh .x',
+  '.dh .x'
+].join(', ');
+
+function _findModalCloseButton(modalEl) {
+  if (!modalEl || !modalEl.querySelectorAll) return null;
+  var candidates = Array.from(modalEl.querySelectorAll(_MUSTER_CLOSE_BTN_SELECTOR));
+  if (!candidates.length) {
+    candidates = Array.from(modalEl.querySelectorAll('button[aria-label*="close" i]')).filter(function (btn) {
+      return !btn.closest('.modal-ft, .modal-footer, .mf');
+    });
+  }
+  for (var i = 0; i < candidates.length; i++) {
+    var btn = candidates[i];
+    if (btn && (btn.offsetParent !== null || btn.getClientRects().length > 0)) {
+      return btn;
+    }
+  }
+  return candidates[0] || null;
+}
+
+function _clearCloseBtnHighlight(btn) {
+  if (!btn) return;
+  if (btn._closeHighlightTimer) {
+    clearTimeout(btn._closeHighlightTimer);
+    btn._closeHighlightTimer = null;
+  }
+  btn.classList.remove('muster-close-highlight');
+  if (btn._prevCloseHighlightStyle) {
+    var prev = btn._prevCloseHighlightStyle;
+    ['color', 'backgroundColor', 'borderColor'].forEach(function (prop) {
+      var cssProp = prop === 'backgroundColor' ? 'background-color' : (prop === 'borderColor' ? 'border-color' : prop);
+      if (prev[prop] && prev[prop].val) {
+        btn.style.setProperty(cssProp, prev[prop].val, prev[prop].prio || '');
+      } else {
+        btn.style.removeProperty(cssProp);
+      }
+    });
+    btn._prevCloseHighlightStyle = null;
+  }
+}
+
+function _clearModalCloseHighlight(modalEl) {
+  if (!modalEl || !modalEl.querySelectorAll) return;
+  var highlighted = modalEl.querySelectorAll('.muster-close-highlight');
+  for (var i = 0; i < highlighted.length; i++) {
+    _clearCloseBtnHighlight(highlighted[i]);
+  }
+}
+
+function highlightModalCloseButton(modalEl) {
   if (!modalEl) return;
-  var card = modalEl.querySelector(_MUSTER_CARD_SELECTOR) || modalEl;
-  card.classList.remove('modal-shake');
-  void card.offsetWidth;
-  card.classList.add('modal-shake');
-  setTimeout(function () {
-    card.classList.remove('modal-shake');
-  }, 340);
+  var closeBtn = _findModalCloseButton(modalEl);
+  if (!closeBtn) return;
+
+  if (closeBtn._closeHighlightTimer) {
+    clearTimeout(closeBtn._closeHighlightTimer);
+  }
+  if (!closeBtn._prevCloseHighlightStyle) {
+    closeBtn._prevCloseHighlightStyle = {
+      color: { val: closeBtn.style.getPropertyValue('color'), prio: closeBtn.style.getPropertyPriority('color') },
+      backgroundColor: { val: closeBtn.style.getPropertyValue('background-color'), prio: closeBtn.style.getPropertyPriority('background-color') },
+      borderColor: { val: closeBtn.style.getPropertyValue('border-color'), prio: closeBtn.style.getPropertyPriority('border-color') }
+    };
+  }
+
+  closeBtn.classList.remove('muster-close-highlight');
+  void closeBtn.offsetWidth;
+  closeBtn.classList.add('muster-close-highlight');
+  closeBtn.style.setProperty('color', '#dc2626', 'important');
+  closeBtn.style.setProperty('background-color', '#fef2f2', 'important');
+  closeBtn.style.setProperty('border-color', '#dc2626', 'important');
+
+  closeBtn._closeHighlightTimer = setTimeout(function () {
+    _clearCloseBtnHighlight(closeBtn);
+  }, 1000);
+}
+
+function _nudgeModal(modalEl) {
+  highlightModalCloseButton(modalEl);
 }
 
 function _shouldBlockBackdropClose(modalEl) {
@@ -302,6 +384,7 @@ function _scheduleDraftInit(el) {
 
 function _handleModalClosedCleanup(el) {
   if (!el) return;
+  _clearModalCloseHighlight(el);
   if (el._draftInitTimer) {
     clearTimeout(el._draftInitTimer);
     el._draftInitTimer = null;
@@ -588,7 +671,8 @@ function closeModalBg(id, force) { return closeModal(id, force); }
     openModal_: openModal_,
     closeModal: closeModal,
     openModalBg: openModalBg,
-    closeModalBg: closeModalBg
+    closeModalBg: closeModalBg,
+    highlightModalCloseButton: highlightModalCloseButton
   };
   global.openModal = openModal;
   global.openModal_ = openModal_;
@@ -598,5 +682,6 @@ function closeModalBg(id, force) { return closeModal(id, force); }
   global.isModalDirty = isModalDirty;
   global.canCloseModalOnBackdrop = canCloseModalOnBackdrop;
   global.clearModalDraft = clearModalDraft;
+  global.highlightModalCloseButton = highlightModalCloseButton;
   global.om = openModal;
 })(typeof window !== 'undefined' ? window : this);

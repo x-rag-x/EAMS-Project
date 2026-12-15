@@ -7,15 +7,21 @@
 
 'use strict';
 
+const TTTime = require('../public/js/shared/ttTime.shared');
+
 const SET_1_TOKENS = new Set(['1', '1ST', 'I', 'FIRST', '4', '4TH', 'IV', 'FOURTH']);
 const SET_2_TOKENS = new Set(['2', '2ND', 'II', 'SECOND', '3', '3RD', 'III', 'THIRD']);
 
 /**
  * @param {string|number} year  e.g. "II Year", "3rd", "IV", 2
- * @returns {'SET_1'|'SET_2'|null} null when the year is not recognised (the admin must decide)
+ * @returns {string|null} Configured timing set code (e.g. 'SET_1', 'SET_2') or null when unrecognised
  */
 function timingSetCodeForYear(year) {
   if (year === null || year === undefined) return null;
+  if (TTTime && typeof TTTime.timingSetForYear === 'function') {
+    const resolved = TTTime.timingSetForYear(year);
+    if (resolved) return resolved;
+  }
   const tokens = String(year).trim().toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
   for (const tok of tokens) {
     if (SET_1_TOKENS.has(tok)) return 'SET_1';

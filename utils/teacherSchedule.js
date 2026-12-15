@@ -12,6 +12,8 @@
 const mongoose = require('mongoose');
 const M = require('../models');
 const TTBlocks = require('./spanBlocks');
+const TTTime = require('../public/js/shared/ttTime.shared');
+const timingSetsService = require('../services/timingSets.service');
 const { isSudoAdmin } = require('./access');
 const {
   getTimetable,
@@ -21,6 +23,7 @@ const {
   gridToSlotsObj
 } = require('../services/timetableEffective');
 const { areSlotsEqual, normalizeSlot } = require('../services/timetableDiff');
+const { nowParts } = require('./institutionTime');
 
 const DAY_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAY_ABBR = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -82,75 +85,9 @@ function invalidateProductionCache() {
 
 async function getTimingSets() {
   if (_timingCache.docs && Date.now() - _timingCache.at < 60000) {
-    return _timingCache.docs;
+    return TTTime.applyTimingSets(_timingCache.docs);
   }
-  let docs = isTsQueryable(M.TimingSet, 'find') ? (await execTsQuery(M.TimingSet.find({}))) || [] : [];
-  if (!docs || !docs.length) {
-    docs = [
-      {
-        code: 'SET_1',
-        name: 'Timing Set 1 (Years 1-2)',
-        lunchAfter: 5,
-        isDefault: true,
-        periods: [
-          { periodNumber: 1, number: 1, start: '08:30', end: '09:15', label: 'Period 1', isBreak: false, breakType: 'None' },
-          { periodNumber: 2, number: 2, start: '09:15', end: '10:00', label: 'Period 2', isBreak: false, breakType: 'None' },
-          { periodNumber: 0, number: 0, start: '10:00', end: '10:15', label: 'Morning Break', isBreak: true, breakType: 'Interval' },
-          { periodNumber: 3, number: 3, start: '10:15', end: '11:00', label: 'Period 3', isBreak: false, breakType: 'None' },
-          { periodNumber: 4, number: 4, start: '11:00', end: '11:45', label: 'Period 4', isBreak: false, breakType: 'None' },
-          { periodNumber: 5, number: 5, start: '11:45', end: '12:30', label: 'Period 5', isBreak: false, breakType: 'None' },
-          { periodNumber: 0, number: 0, start: '12:30', end: '13:15', label: 'Lunch Break', isBreak: true, breakType: 'Lunch' },
-          { periodNumber: 6, number: 6, start: '13:15', end: '14:00', label: 'Period 6', isBreak: false, breakType: 'None' },
-          { periodNumber: 7, number: 7, start: '14:00', end: '14:45', label: 'Period 7', isBreak: false, breakType: 'None' },
-          { periodNumber: 0, number: 0, start: '14:45', end: '15:00', label: 'Tea Break', isBreak: true, breakType: 'Tea' },
-          { periodNumber: 8, number: 8, start: '15:00', end: '15:45', label: 'Period 8', isBreak: false, breakType: 'None' },
-          { periodNumber: 9, number: 9, start: '15:45', end: '16:30', label: 'Period 9', isBreak: false, breakType: 'None' }
-        ]
-      },
-      {
-        code: 'SET_2',
-        name: 'Timing Set 2 (Years 3-4)',
-        lunchAfter: 6,
-        isDefault: false,
-        periods: [
-          { periodNumber: 1, number: 1, start: '08:30', end: '09:15', label: 'Period 1', isBreak: false, breakType: 'None' },
-          { periodNumber: 2, number: 2, start: '09:15', end: '10:00', label: 'Period 2', isBreak: false, breakType: 'None' },
-          { periodNumber: 0, number: 0, start: '10:00', end: '10:15', label: 'Morning Break', isBreak: true, breakType: 'Interval' },
-          { periodNumber: 3, number: 3, start: '10:15', end: '11:00', label: 'Period 3', isBreak: false, breakType: 'None' },
-          { periodNumber: 4, number: 4, start: '11:00', end: '11:45', label: 'Period 4', isBreak: false, breakType: 'None' },
-          { periodNumber: 5, number: 5, start: '11:45', end: '12:30', label: 'Period 5', isBreak: false, breakType: 'None' },
-          { periodNumber: 6, number: 6, start: '12:30', end: '13:15', label: 'Period 6', isBreak: false, breakType: 'None' },
-          { periodNumber: 0, number: 0, start: '13:15', end: '14:00', label: 'Lunch Break', isBreak: true, breakType: 'Lunch' },
-          { periodNumber: 7, number: 7, start: '14:00', end: '14:45', label: 'Period 7', isBreak: false, breakType: 'None' },
-          { periodNumber: 0, number: 0, start: '14:45', end: '15:00', label: 'Tea Break', isBreak: true, breakType: 'Tea' },
-          { periodNumber: 8, number: 8, start: '15:00', end: '15:45', label: 'Period 8', isBreak: false, breakType: 'None' },
-          { periodNumber: 9, number: 9, start: '15:45', end: '16:30', label: 'Period 9', isBreak: false, breakType: 'None' }
-        ]
-      }
-    ];
-  } else {
-    const s1 = docs.find(s => s.code === 'SET_1');
-    if (s1 && (s1.lunchAfter === 6 || !s1.periods || !s1.periods.some(p => p.isBreak && p.start === '12:30'))) {
-      s1.lunchAfter = 5;
-      s1.periods = [
-        { periodNumber: 1, number: 1, start: '08:30', end: '09:15', label: 'Period 1', isBreak: false, breakType: 'None' },
-        { periodNumber: 2, number: 2, start: '09:15', end: '10:00', label: 'Period 2', isBreak: false, breakType: 'None' },
-        { periodNumber: 0, number: 0, start: '10:00', end: '10:15', label: 'Morning Break', isBreak: true, breakType: 'Interval' },
-        { periodNumber: 3, number: 3, start: '10:15', end: '11:00', label: 'Period 3', isBreak: false, breakType: 'None' },
-        { periodNumber: 4, number: 4, start: '11:00', end: '11:45', label: 'Period 4', isBreak: false, breakType: 'None' },
-        { periodNumber: 5, number: 5, start: '11:45', end: '12:30', label: 'Period 5', isBreak: false, breakType: 'None' },
-        { periodNumber: 0, number: 0, start: '12:30', end: '13:15', label: 'Lunch Break', isBreak: true, breakType: 'Lunch' },
-        { periodNumber: 6, number: 6, start: '13:15', end: '14:00', label: 'Period 6', isBreak: false, breakType: 'None' },
-        { periodNumber: 7, number: 7, start: '14:00', end: '14:45', label: 'Period 7', isBreak: false, breakType: 'None' },
-        { periodNumber: 0, number: 0, start: '14:45', end: '15:00', label: 'Tea Break', isBreak: true, breakType: 'Tea' },
-        { periodNumber: 8, number: 8, start: '15:00', end: '15:45', label: 'Period 8', isBreak: false, breakType: 'None' },
-        { periodNumber: 9, number: 9, start: '15:45', end: '16:30', label: 'Period 9', isBreak: false, breakType: 'None' }
-      ];
-      if (isTsQueryable(M.TimingSet, 'updateOne')) {
-        M.TimingSet.updateOne({ code: 'SET_1' }, { $set: { lunchAfter: 5, periods: s1.periods } }).catch(() => {});
-      }
-    }
-  }
+  const docs = await timingSetsService.getTimingSets();
   _timingCache = { at: Date.now(), docs };
   return docs;
 }
@@ -244,8 +181,21 @@ function timingForClass(cls, sets = [], section = null, rawSlot = null) {
 }
 
 function sessionOfPeriod(set, p) {
-  const lunchAfter = set?.lunchAfter || 6;
-  return Number(p) <= lunchAfter ? 'FN' : 'AN';
+  let lunchAfter = set?.lunchAfter;
+  if (!lunchAfter && Array.isArray(set?.periods)) {
+    const lunchIdx = set.periods.findIndex(per =>
+      per.isBreak && /lunch/i.test(String(per.breakType || per.label || ''))
+    );
+    if (lunchIdx > 0) {
+      for (let i = lunchIdx - 1; i >= 0; i--) {
+        if (!set.periods[i].isBreak && Number(set.periods[i].periodNumber)) {
+          lunchAfter = Number(set.periods[i].periodNumber);
+          break;
+        }
+      }
+    }
+  }
+  return Number(p) <= (lunchAfter || 6) ? 'FN' : 'AN';
 }
 
 function readOverrideSlot(s = {}) {
@@ -401,13 +351,16 @@ function normalizeProdSlot(key, raw, section, classDoc, timingSet, timingSets = 
     start,
     end,
     timingSetCode: effectiveTimingSet?.code || 'SET_1',
+    timingSetName: effectiveTimingSet?.name || '',
     subject: raw.subject || raw.subjectName || '',
     subjectName: raw.subjectName || raw.subject || '',
+    subjectCode: raw.subjectCode || '',
     subjectId: raw.subjectId ? String(raw.subjectId) : null,
     teacher: raw.teacher || raw.teacherName || '',
     teacherName: raw.teacherName || raw.teacher || '',
     teacherTrackId: raw.teacherTrackId || '',
     room: raw.room || raw.hallNo || '',
+    roomId: raw.roomId ? String(raw.roomId) : '',
     type,
     isLab,
     isCombined,
@@ -471,8 +424,9 @@ async function buildWeeklyTemplate(idn) {
           const matchSub = matchSubjectDoc(canonical.subject, subjects);
           if (matchSub) {
             canonical.subjectId = String(matchSub._id);
-            if (!canonical.subjectName || canonical.subjectName === 'Subject') {
-              canonical.subjectName = matchSub.name || canonical.subject;
+            canonical.subjectCode = matchSub.code || matchSub.subjectCode || matchSub.shortForm || canonical.subjectCode || '';
+            if (matchSub.name) {
+              canonical.subjectName = matchSub.name;
             }
           }
         }
@@ -778,8 +732,9 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
           const matchSub = matchSubjectDoc(slot.subject, subjects);
           if (matchSub) {
             slot.subjectId = String(matchSub._id);
-            if (!slot.subjectName || slot.subjectName === 'Subject') {
-              slot.subjectName = matchSub.name || slot.subject;
+            slot.subjectCode = matchSub.code || matchSub.subjectCode || matchSub.shortForm || slot.subjectCode || '';
+            if (matchSub.name) {
+              slot.subjectName = matchSub.name;
             }
           }
         }
@@ -871,6 +826,7 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
         teacherName: subInfo.teacherName || idn.fullName,
         teacherTrackId: idn.trackId,
         room: subInfo.room || origInfo.room || origRaw?.room || '',
+        roomId: subInfo.roomId || origInfo.roomId || origRaw?.roomId || '',
         type: isLab ? 'Lab' : 'Theory',
         isLab,
         combinedWith: [],
@@ -1163,6 +1119,79 @@ async function getTeacherCommitChanges(idn, options = {}) {
   };
 }
 
+/**
+ * Resolve a teacher's currently active slot and target Room document.
+ * Used by both POST /boards/pair-by-code and POST /boards/wake-up.
+ */
+async function resolveTeacherCurrentSlotAndRoom(user, customTime = null) {
+  const idn = await getTeacherIdentity(user);
+  if (!idn) {
+    return { ok: false, reason: 'NO_TEACHER_PROFILE', slot: null, room: null, classDoc: null };
+  }
+
+  const { dateStr, hhmm } = await nowParts(customTime || new Date());
+  const days = await resolveTeacherRange(idn, dateStr, dateStr);
+  const today = (days && days[0]) || { slots: [] };
+  const slots = Array.isArray(today.slots) ? today.slots : [];
+
+  const toMin = (t) => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(t || ''));
+    return m ? (+m[1]) * 60 + (+m[2]) : NaN;
+  };
+  const nowMin = toMin(hhmm);
+
+  const activeSlots = slots.filter(s => {
+    if (!s || s.status === 'cancelled') return false;
+    if (s.status === 'substituted' && s.role === 'owner') return false;
+    const st = toMin(s.start);
+    const en = toMin(s.end);
+    return !isNaN(st) && !isNaN(en) && nowMin >= st && nowMin <= en;
+  });
+
+  const slot = activeSlots.find(s => !s.isSpanContinuation) || activeSlots[0] || null;
+  if (!slot) {
+    return { ok: false, reason: 'NO_CURRENT_SLOT', slot: null, room: null, classDoc: null, dateStr, hhmm };
+  }
+
+  let classDoc = null;
+  if (slot.classId && mongoose.isValidObjectId(slot.classId)) {
+    classDoc = await M.Class.findById(slot.classId).lean();
+  }
+
+  let room = null;
+  if (slot.roomId && mongoose.isValidObjectId(slot.roomId)) {
+    room = await M.Room.findById(slot.roomId).lean();
+  }
+  const cleanRoomName = str => String(str || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  const targetRoomName = String(slot.room || '').trim();
+  if (!room && targetRoomName) {
+    const allRooms = await M.Room.find({ status: { $ne: 'Inactive' } }).lean();
+    room = (allRooms || []).find(r =>
+      (r.hallNo && String(r.hallNo).trim().toLowerCase() === targetRoomName.toLowerCase()) ||
+      (r.hallNo && cleanRoomName(r.hallNo) === cleanRoomName(targetRoomName)) ||
+      (r.name && cleanRoomName(r.name) === cleanRoomName(targetRoomName))
+    ) || null;
+  }
+  if (!room && classDoc) {
+    if (classDoc.roomId && mongoose.isValidObjectId(classDoc.roomId)) {
+      room = await M.Room.findById(classDoc.roomId).lean();
+    }
+    if (!room && classDoc.hallNo) {
+      const allRooms = await M.Room.find({ status: { $ne: 'Inactive' } }).lean();
+      room = (allRooms || []).find(r =>
+        (r.hallNo && String(r.hallNo).trim().toLowerCase() === String(classDoc.hallNo).trim().toLowerCase()) ||
+        (r.hallNo && cleanRoomName(r.hallNo) === cleanRoomName(classDoc.hallNo))
+      ) || null;
+    }
+  }
+
+  if (!room) {
+    return { ok: false, reason: 'NO_ROOM_FOR_SLOT', slot, room: null, classDoc, dateStr, hhmm };
+  }
+
+  return { ok: true, reason: null, slot, room, classDoc, dateStr, hhmm };
+}
+
 module.exports = {
   normalizeProdSlot,
   readOverrideSlot,
@@ -1174,6 +1203,7 @@ module.exports = {
   sessionOfPeriod,
   buildWeeklyTemplate,
   resolveTeacherRange,
+  resolveTeacherCurrentSlotAndRoom,
   getTeacherActiveNotices,
   getTeacherCommitChanges,
   getProductionSections,

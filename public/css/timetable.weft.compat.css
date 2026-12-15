@@ -1,0 +1,231 @@
+/* ══════════════════════════════════════════════════════════════════════════════════════════
+ * GENERATED FILE. DO NOT EDIT BY HAND.   Run: node scripts/gen-weft-compat.js
+ *
+ * Weft colours for hard-coded Muster greens in the timetable stylesheets.
+ * 62 rules, 95 declarations, 1 keyframes, from: base.css, timetable.css, timetable.mobile.css, timetableScratchpad.css, ttViews.css, timetableWorkload.css, timetableAutogen.css, sidebar.css.
+ * Loads LAST (after timetable.weft.css) so each line wins over the rule it restates.
+ * Ends with an inline-style bridge for colours the page script writes into style="" attributes.
+ * Delete this file when the source stylesheets use var(--gD) and friends instead of literals.
+ * ══════════════════════════════════════════════════════════════════════════════════════════ */
+:root{--gD:#1d1b3a;--gK:#2a2755;--gM:#3b3770;--gB:#ff6b4a;--gL:#8a87bf;--gLr:#d3d0ee;--gLt:#ecebf7;--gP:#f6f5fb;--td:#1d1b3a;--tmu:#5c5a80;--tdi:#6a688c;--br:rgba(29, 27, 58, 0.1);--brl:rgba(29, 27, 58, 0.06);--sh:0 4px 24px rgba(29, 27, 58, 0.10)}
+.btn-pri, .btnp{box-shadow:0 4px 14px rgba(29, 27, 58, .22)}
+.btn-pri:hover, .btnp:hover{box-shadow:0 5px 16px rgba(29, 27, 58, .3)}
+.btn-out .btn-spinner, .btno .btn-spinner{border-color:rgba(29, 27, 58, .25)}
+.btn-out, .btno{border:1.5px solid #d0cfd8}
+.sp-btn-out{border:1.5px solid #d0cfd8}
+.sched-tab.act, .sched-tab.active{box-shadow:0 2px 6px rgba(29, 27, 58, 0.2)}
+.ver-matrix-tabs{background:var(--bg2, #f8f8fa)}
+.ver-matrix-tab:hover{background:rgba(29, 27, 58, 0.04)}
+.ver-matrix-tab.act, .ver-matrix-tab.active{background:rgba(29, 27, 58, 0.06)}
+.fc:focus, .fci:focus{box-shadow:0 0 0 3px rgba(59, 55, 112, .08)}
+.fc2:focus, .fs:focus{box-shadow:0 0 0 3px rgba(59, 55, 112, .08)}
+select.fc:hover:not(:disabled), select.fc2:hover:not(:disabled), select.fci:hover:not(:disabled), select.fs:hover:not(:disabled){background-color:#fbfbfd !important;box-shadow:0 2px 6px rgba(42, 39, 85, 0.08)}
+select.fc:focus, select.fc2:focus, select.fci:focus, select.fs:focus{box-shadow:0 0 0 3px rgba(42, 39, 85, 0.14)}
+.bgg{background:rgba(255, 107, 74, .12)}
+.modal-close:hover{border-color:rgba(29, 27, 58, 0.35)}
+.toast{background:#1d1b3a}
+.db-toast-item{background:#1d1b3a}
+#msg-toast{background:#1d1b3a}
+.logout-freeze-overlay{background:rgba(17, 16, 34, 0.75)}
+.tt-dropdown-trigger:hover:not(:disabled){background:#fbfbfd;box-shadow:0 2px 6px rgba(42, 39, 85, 0.08)}
+.tt-dropdown-search-input::placeholder{color:#8f8ea2}
+.tt-dropdown-list::-webkit-scrollbar-thumb{background:rgba(29, 27, 58, 0.25)}
+.tt-dropdown-item:hover, .tt-dropdown-item.is-selected{background:#f1f0f7}
+.tt-dd-item-badge, .tt-dropdown-item-badge{background:#ecebf7;border:1px solid rgba(29, 27, 58, 0.16)}
+.tt-dd-item-sub, .tt-dropdown-item-sub{background:#f2f1f5}
+.muster-draft-discard-btn{border:1px solid rgba(29, 27, 58, 0.25)}
+.t-stat-mini{box-shadow:0 2px 10px rgba(29, 27, 58, .05)}
+#muster-maint-portal-banner[data-phase="heads-up"]{color:#1d1b3a}
+#muster-maint-portal-banner[data-phase="freeze"]{color:#1d1b3a}
+#muster-maint-portal-banner[data-phase="special"]{background:#1d1b3a;border-bottom:1px solid #615f74}
+#muster-maint-portal-banner .mmpb-btn{color:#1d1b3a;border:1px solid #dddce4}
+#muster-maint-portal-banner .mmpb-btn:hover{background:#f6f5f9}
+#muster-maint-portal-banner[data-phase="special"] .mmpb-btn{background:#373642;border-color:#6d6b83}
+#muster-maint-portal-banner[data-phase="special"] .mmpb-btn:hover{background:#444352}
+#muster-maint-modal-overlay{background:rgba(29, 27, 58, 0.55)}
+.muster-maint-dialog{box-shadow:0 24px 70px rgba(12, 11, 23, 0.28);color:#1d1b3a}
+.mmd-title{color:#1d1b3a}
+.mmd-sub{color:#5c5a80}
+.mmd-divider{background:#e4e3eb}
+.mmd-tl-desc{color:#1d1b3a}
+.mmd-tip{color:#5c5a80}
+.mmd-callout{background:#f3f3f6}
+.mmd-callout-hd{color:#5c5a80}
+.mmd-callout-body{color:#1d1b3a}
+.mmd-btn-pri{background:#1d1b3a}
+.mmd-btn-pri:hover{background:#312c68}
+.mmd-spec-list{border:1px solid #e4e3eb}
+.mmd-spec-row + .mmd-spec-row{border-top:1px solid #eeedf2}
+.mmd-spec-av{background:#eae9f4}
+.muster-maint-paused-btn{background:#eeedf3 !important;color:#87859b !important;border:1px solid #d9d8e0 !important}
+.msb, .msb-toggle{--msb-pill:#cdcbe6;--msb-on-sec:#131129;--msb-tint-line:#c3c1de;--msb-line:#d3d3dc;--msb-inverse:#2b2a34;--msb-on-inverse:#ebeaf2;--msb-hover:rgba(24, 24, 29, .08);--msb-press:rgba(24, 24, 29, .12);--msb-piece-shadow:inset 0 0 0 1px var(--msb-line), 0 8px 24px rgba(24, 24, 29, .09), 0 1px 3px rgba(24, 24, 29, .06)}
+.msb .msb-tip, .msb-toggle .msb-tip{box-shadow:0 10px 28px rgba(24, 24, 29, .22)}
+.msb .msb-av{box-shadow:0 1px 3px rgba(24, 24, 29, .28)}
+.msb .msb-name-tip{box-shadow:0 10px 28px rgba(24, 24, 29, .22)}
+.msb .msb-menu{background:#25242c;box-shadow:inset 0 0 0 1px rgba(255, 255, 255, .08), 0 18px 40px rgba(16, 16, 20, .32), 0 2px 8px rgba(16, 16, 20, .18);color:#edecf1}
+.msb .msb-menu-mail{color:#a5a3b4}
+.msb .msb-menu .msb-mi-shortcut-tag{background:rgba(138, 135, 191, .18);color:#d3d0ee}
+.msb .msb-menu .msb-mi:focus-visible{outline-color:#d3d0ee}
+.msb .msb-menu.msb-menu--light{box-shadow:inset 0 0 0 1px var(--msb-line), 0 18px 40px rgba(24, 24, 29, .14), 0 2px 8px rgba(24, 24, 29, .08)}
+@media (min-width: 769px){
+html.msb-collapsed .msb.sb .msb-foot{box-shadow:inset 0 0 0 1px var(--msb-line), 0 10px 30px rgba(24, 24, 29, .10), 0 2px 6px rgba(24, 24, 29, .06)}
+}
+@media (max-width: 768px){
+.sb-overlay.visible, #sb-backdrop.visible{background:rgba(24, 24, 29, .32)}
+}
+@keyframes msb-ping{0% { box-shadow: 0 0 0 0 rgba(54, 48, 113, .45); } 70%, 100% { box-shadow: 0 0 0 7px rgba(54, 48, 113, 0); }}
+
+/* ── Inline-style bridge (see gen-weft-compat.js) ── */
+[style^="color:#1b5e20" i],
+[style*=";color:#1b5e20" i],
+[style*="; color:#1b5e20" i],
+[style^="color: #1b5e20" i],
+[style*=";color: #1b5e20" i],
+[style*="; color: #1b5e20" i],
+[style^="color:#1a2e1a" i],
+[style*=";color:#1a2e1a" i],
+[style*="; color:#1a2e1a" i],
+[style^="color: #1a2e1a" i],
+[style*=";color: #1a2e1a" i],
+[style*="; color: #1a2e1a" i]{color:#1d1b3a !important}
+[style*="background:#1b5e20" i],
+[style*="background-color:#1b5e20" i],
+[style*="background: #1b5e20" i],
+[style*="background-color: #1b5e20" i],
+[style*="background:#1a2e1a" i],
+[style*="background-color:#1a2e1a" i],
+[style*="background: #1a2e1a" i],
+[style*="background-color: #1a2e1a" i]{background-color:#1d1b3a !important}
+[style*="border-color:#1b5e20" i],
+[style*="border-color: #1b5e20" i],
+[style*="border:"][style*="solid #1b5e20" i],
+[style*="border-color:#1a2e1a" i],
+[style*="border-color: #1a2e1a" i],
+[style*="border:"][style*="solid #1a2e1a" i]{border-color:#1d1b3a !important}
+[style*="border-left:"][style*="solid #1b5e20" i],
+[style*="border-left:"][style*="solid #1a2e1a" i]{border-left-color:#1d1b3a !important}
+[style*="border-right:"][style*="solid #1b5e20" i],
+[style*="border-right:"][style*="solid #1a2e1a" i]{border-right-color:#1d1b3a !important}
+[style*="border-top:"][style*="solid #1b5e20" i],
+[style*="border-top:"][style*="solid #1a2e1a" i]{border-top-color:#1d1b3a !important}
+[style*="border-bottom:"][style*="solid #1b5e20" i],
+[style*="border-bottom:"][style*="solid #1a2e1a" i]{border-bottom-color:#1d1b3a !important}
+[style^="color:#2e7d32" i],
+[style*=";color:#2e7d32" i],
+[style*="; color:#2e7d32" i],
+[style^="color: #2e7d32" i],
+[style*=";color: #2e7d32" i],
+[style*="; color: #2e7d32" i]{color:#2a2755 !important}
+[style*="background:#2e7d32" i],
+[style*="background-color:#2e7d32" i],
+[style*="background: #2e7d32" i],
+[style*="background-color: #2e7d32" i]{background-color:#2a2755 !important}
+[style*="border-color:#2e7d32" i],
+[style*="border-color: #2e7d32" i],
+[style*="border:"][style*="solid #2e7d32" i]{border-color:#2a2755 !important}
+[style*="border-left:"][style*="solid #2e7d32" i]{border-left-color:#2a2755 !important}
+[style*="border-right:"][style*="solid #2e7d32" i]{border-right-color:#2a2755 !important}
+[style*="border-top:"][style*="solid #2e7d32" i]{border-top-color:#2a2755 !important}
+[style*="border-bottom:"][style*="solid #2e7d32" i]{border-bottom-color:#2a2755 !important}
+[style^="color:#388e3c" i],
+[style*=";color:#388e3c" i],
+[style*="; color:#388e3c" i],
+[style^="color: #388e3c" i],
+[style*=";color: #388e3c" i],
+[style*="; color: #388e3c" i]{color:#3b3770 !important}
+[style*="background:#388e3c" i],
+[style*="background-color:#388e3c" i],
+[style*="background: #388e3c" i],
+[style*="background-color: #388e3c" i]{background-color:#3b3770 !important}
+[style*="border-color:#388e3c" i],
+[style*="border-color: #388e3c" i],
+[style*="border:"][style*="solid #388e3c" i]{border-color:#3b3770 !important}
+[style*="border-left:"][style*="solid #388e3c" i]{border-left-color:#3b3770 !important}
+[style*="border-right:"][style*="solid #388e3c" i]{border-right-color:#3b3770 !important}
+[style*="border-top:"][style*="solid #388e3c" i]{border-top-color:#3b3770 !important}
+[style*="border-bottom:"][style*="solid #388e3c" i]{border-bottom-color:#3b3770 !important}
+[style^="color:#4caf50" i],
+[style*=";color:#4caf50" i],
+[style*="; color:#4caf50" i],
+[style^="color: #4caf50" i],
+[style*=";color: #4caf50" i],
+[style*="; color: #4caf50" i]{color:#ff6b4a !important}
+[style*="background:#4caf50" i],
+[style*="background-color:#4caf50" i],
+[style*="background: #4caf50" i],
+[style*="background-color: #4caf50" i]{background-color:#ff6b4a !important}
+[style*="border-color:#4caf50" i],
+[style*="border-color: #4caf50" i],
+[style*="border:"][style*="solid #4caf50" i]{border-color:#ff6b4a !important}
+[style*="border-left:"][style*="solid #4caf50" i]{border-left-color:#ff6b4a !important}
+[style*="border-right:"][style*="solid #4caf50" i]{border-right-color:#ff6b4a !important}
+[style*="border-top:"][style*="solid #4caf50" i]{border-top-color:#ff6b4a !important}
+[style*="border-bottom:"][style*="solid #4caf50" i]{border-bottom-color:#ff6b4a !important}
+[style^="color:#66bb6a" i],
+[style*=";color:#66bb6a" i],
+[style*="; color:#66bb6a" i],
+[style^="color: #66bb6a" i],
+[style*=";color: #66bb6a" i],
+[style*="; color: #66bb6a" i]{color:#8a87bf !important}
+[style*="background:#66bb6a" i],
+[style*="background-color:#66bb6a" i],
+[style*="background: #66bb6a" i],
+[style*="background-color: #66bb6a" i]{background-color:#8a87bf !important}
+[style*="border-color:#66bb6a" i],
+[style*="border-color: #66bb6a" i],
+[style*="border:"][style*="solid #66bb6a" i]{border-color:#8a87bf !important}
+[style*="border-left:"][style*="solid #66bb6a" i]{border-left-color:#8a87bf !important}
+[style*="border-right:"][style*="solid #66bb6a" i]{border-right-color:#8a87bf !important}
+[style*="border-top:"][style*="solid #66bb6a" i]{border-top-color:#8a87bf !important}
+[style*="border-bottom:"][style*="solid #66bb6a" i]{border-bottom-color:#8a87bf !important}
+[style^="color:#a5d6a7" i],
+[style*=";color:#a5d6a7" i],
+[style*="; color:#a5d6a7" i],
+[style^="color: #a5d6a7" i],
+[style*=";color: #a5d6a7" i],
+[style*="; color: #a5d6a7" i]{color:#d3d0ee !important}
+[style*="background:#a5d6a7" i],
+[style*="background-color:#a5d6a7" i],
+[style*="background: #a5d6a7" i],
+[style*="background-color: #a5d6a7" i]{background-color:#d3d0ee !important}
+[style*="border-color:#a5d6a7" i],
+[style*="border-color: #a5d6a7" i],
+[style*="border:"][style*="solid #a5d6a7" i]{border-color:#d3d0ee !important}
+[style*="border-left:"][style*="solid #a5d6a7" i]{border-left-color:#d3d0ee !important}
+[style*="border-right:"][style*="solid #a5d6a7" i]{border-right-color:#d3d0ee !important}
+[style*="border-top:"][style*="solid #a5d6a7" i]{border-top-color:#d3d0ee !important}
+[style*="border-bottom:"][style*="solid #a5d6a7" i]{border-bottom-color:#d3d0ee !important}
+[style^="color:#e8f5e9" i],
+[style*=";color:#e8f5e9" i],
+[style*="; color:#e8f5e9" i],
+[style^="color: #e8f5e9" i],
+[style*=";color: #e8f5e9" i],
+[style*="; color: #e8f5e9" i]{color:#ecebf7 !important}
+[style*="background:#e8f5e9" i],
+[style*="background-color:#e8f5e9" i],
+[style*="background: #e8f5e9" i],
+[style*="background-color: #e8f5e9" i]{background-color:#ecebf7 !important}
+[style*="border-color:#e8f5e9" i],
+[style*="border-color: #e8f5e9" i],
+[style*="border:"][style*="solid #e8f5e9" i]{border-color:#ecebf7 !important}
+[style*="border-left:"][style*="solid #e8f5e9" i]{border-left-color:#ecebf7 !important}
+[style*="border-right:"][style*="solid #e8f5e9" i]{border-right-color:#ecebf7 !important}
+[style*="border-top:"][style*="solid #e8f5e9" i]{border-top-color:#ecebf7 !important}
+[style*="border-bottom:"][style*="solid #e8f5e9" i]{border-bottom-color:#ecebf7 !important}
+[style^="color:#f4f7f4" i],
+[style*=";color:#f4f7f4" i],
+[style*="; color:#f4f7f4" i],
+[style^="color: #f4f7f4" i],
+[style*=";color: #f4f7f4" i],
+[style*="; color: #f4f7f4" i]{color:#f6f5fb !important}
+[style*="background:#f4f7f4" i],
+[style*="background-color:#f4f7f4" i],
+[style*="background: #f4f7f4" i],
+[style*="background-color: #f4f7f4" i]{background-color:#f6f5fb !important}
+[style*="border-color:#f4f7f4" i],
+[style*="border-color: #f4f7f4" i],
+[style*="border:"][style*="solid #f4f7f4" i]{border-color:#f6f5fb !important}
+[style*="border-left:"][style*="solid #f4f7f4" i]{border-left-color:#f6f5fb !important}
+[style*="border-right:"][style*="solid #f4f7f4" i]{border-right-color:#f6f5fb !important}
+[style*="border-top:"][style*="solid #f4f7f4" i]{border-top-color:#f6f5fb !important}
+[style*="border-bottom:"][style*="solid #f4f7f4" i]{border-bottom-color:#f6f5fb !important}

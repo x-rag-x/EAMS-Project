@@ -13,13 +13,13 @@ const M = require('../models');
 const { sendNotice } = require('./notify/legacy');
 const ttAccess = require('./ttAccess');
 const submitLock = require('./submitLock');
-const { loadCalendarContextForClasses, evaluateSubmitChecks } = require('./submitChecks');
+const { loadCalendarContextForClasses, evaluateSubmitChecks, SUBMIT_CHECK_DEFS } = require('./submitChecks');
 const { getCoordinator } = require('../utils/departmentCoordinator');
 const { endAutoSharesForWorkspace } = require('./ttShareSync');
 const { todayIST } = require('../utils/institutionTime');
 const { timingSetCodeForYear } = require('../utils/timingSet');
 const TTTime = require('../public/js/shared/ttTime.shared');
-const { validateEffectiveDate } = require('../public/js/shared/ttEffectiveDate.shared');
+const { validateEffectiveDate, skipsDateWait, devWindowRange } = require('../public/js/shared/ttEffectiveDate.shared');
 const { sanitizeToObjectId, sanitizeToString } = require('../utils/sanitizeQuery');
 const { logAction } = require('../utils/logAction');
 
@@ -280,7 +280,8 @@ function isEffectiveDatePassed(commit, now = new Date()) {
   const effKey = getCommitEffectiveDateKey(commit);
   const { dateKey: todayIstKey, hhmm } = getIstClockParts(now);
   if (!effKey) return { passed: false, effKey: '', todayIstKey, hhmm };
-  const passed = effKey < todayIstKey || (effKey === todayIstKey && hhmm >= '07:15');
+  // Development: a push dated today stays usable after 07:15.
+  const passed = effKey < todayIstKey || (!skipsDateWait() && effKey === todayIstKey && hhmm >= '07:15');
   return { passed, effKey, todayIstKey, hhmm };
 }
 
@@ -304,8 +305,9 @@ async function validateCommitEffectiveDateOnApprove(commit, now = new Date()) {
     };
   }
 
+  const isProjectDev = process.env.NODE_ENV === 'development';
   const passedCheck = isEffectiveDatePassed(commit, now);
-  if (passedCheck.passed) {
+  if (passedCheck.passed && !(isProjectDev && effKey >= passedCheck.todayIstKey)) {
     return {
       ok: true,
       needsNewEffectiveDate: true,
@@ -321,7 +323,7 @@ async function validateCommitEffectiveDateOnApprove(commit, now = new Date()) {
     effKey,
     refSendDate,
     calCtx.calendarRows || [],
-    { classYears: calCtx.classYears || [], exams: calCtx.exams || [] }
+    { classYears: calCtx.classYears || [], exams: calCtx.exams || [], minLeadDays: isProjectDev ? 0 : 7, allowAnyDate: isProjectDev }
   );
   if (!effCheck.ok) {
     return {
@@ -899,7 +901,8 @@ async function applyNewEffectiveDate({ commit, req, effectiveDate, now: nowOpt }
           effectiveDateKey: effKey,
           needsNewEffectiveDate: false,
           lateApprovalAt: null,
-          lateApprovalReason: ''
+          lateApprovalReason: '',
+          checks: evalRes.checks || []
         }
       },
       { returnDocument: 'after' }
@@ -1159,7 +1162,10 @@ function computeViewRunSchedule(commit, classDocs = [], now = new Date()) {
   const perClass = ids.map(cid => {
     const cls = classMap.get(cid) || null;
     const setCode = cls?.timingSetCode || (cls?.year ? timingSetCodeForYear(cls.year) : null) || 'SET_1';
-    const nextBrk = computeNextBreakAfter(now, setCode);
+    // Development: run now instead of at the class's next break.
+    const nextBrk = skipsDateWait()
+      ? { ...computeNextBreakAfter(now, setCode), scheduledAt: now }
+      : computeNextBreakAfter(now, setCode);
     return {
       classId: cid,
       className: cls?.name || nameByIndex.get(cid) || '',
@@ -1193,11 +1199,12 @@ function computeViewRunSchedule(commit, classDocs = [], now = new Date()) {
 function computeWindowBookingEnvelope(commit, now = new Date()) {
   const effKey = getCommitEffectiveDateKey(commit);
   const prevKey = effKey ? addDaysToDateKey(effKey, -1) : '';
+  const range = effKey && skipsDateWait() ? devWindowRange(effKey, now) : null;
   return {
     open: true,
     openedAt: now,
-    allowedFrom: prevKey ? istDateTimeToUtcDate(prevKey, 18 * 60) : null,
-    allowedUntil: effKey ? istDateTimeToUtcDate(effKey, 7 * 60 + 15) : null,
+    allowedFrom: range ? range.allowedFrom : (prevKey ? istDateTimeToUtcDate(prevKey, 18 * 60) : null),
+    allowedUntil: range ? range.allowedUntil : (effKey ? istDateTimeToUtcDate(effKey, 7 * 60 + 15) : null),
     status: 'unbooked',
     windowId: null
   };
@@ -1471,6 +1478,23 @@ async function enrichCommitsForTracker(commits = [], req, callerOpt = null) {
     } catch {}
   }
 
+  const windowByCommitTrack = new Map();
+  if (trackIds.length > 0 && ttAccess.isModelQueryable(M.MaintenanceWindow, 'find')) {
+    try {
+      const winDocs = (await safeExec(
+        M.MaintenanceWindow.find({
+          commitTrackId: { $in: trackIds },
+          status: { $in: ['scheduled', 'active'] }
+        }).select('trackId commitTrackId status startTime endTime hasOpenErrors')
+      )) || [];
+      for (const w of winDocs) {
+        if (w && w.commitTrackId && !windowByCommitTrack.has(String(w.commitTrackId))) {
+          windowByCommitTrack.set(String(w.commitTrackId), w);
+        }
+      }
+    } catch {}
+  }
+
   return commits.map(c => {
     const classSet = new Set((c.classIds || []).filter(Boolean).map(String));
     const ws = c.workspaceId ? wsById.get(String(c.workspaceId)) : null;
@@ -1538,10 +1562,23 @@ async function enrichCommitsForTracker(commits = [], req, callerOpt = null) {
       c.status === 'committed' &&
       (!c.windowBooking || c.windowBooking.status === 'unbooked' || c.windowBooking.open)
     );
+    const bookedWin = windowByCommitTrack.get(String(c.trackId)) || null;
+    const canManageWin = Boolean(ttAccess.isRealSudoUser(req?.user) || ttAccess.isSuperAdmin?.(req?.user) || req?.access?.flags?.isSuper || isCoordForCommit);
     const canRescheduleWindow = Boolean(
-      (ttAccess.isRealSudoUser(req?.user) || isCoordForCommit) &&
+      canManageWin &&
       c.status === 'committed' &&
-      c.windowBooking?.status === 'booked'
+      c.windowBooking?.status === 'booked' &&
+      (!bookedWin || bookedWin.status === 'scheduled')
+    );
+    const canStopWindow = Boolean(
+      canManageWin &&
+      bookedWin &&
+      bookedWin.status === 'active'
+    );
+    const canCancelWindow = Boolean(
+      canManageWin &&
+      bookedWin &&
+      bookedWin.status === 'scheduled'
     );
 
     const ccList = commitClassesByTrack.get(String(c.trackId)) || [];
@@ -1570,14 +1607,102 @@ async function enrichCommitsForTracker(commits = [], req, callerOpt = null) {
       }
     }
 
+    const fmtSlotSummary = (s) => {
+      if (!s) return 'Free';
+      const subj = s.subject || s.activityLabel || 'Session';
+      return [subj, s.teacher, s.room].filter(Boolean).join(' · ') || 'Free';
+    };
+    const changes = [];
+    let addedCount = 0;
+    let modifiedCount = 0;
+    let removedCount = 0;
+    const summaryClasses = Array.isArray(c.classes) ? c.classes : [];
+    const changeSources = ccList.length ? ccList : summaryClasses;
+    for (const cc of changeSources) {
+      const clsStr = String(cc.classId || '');
+      const clsName = cc.className || classNameMap.get(clsStr) || 'Class';
+      const csList = Array.isArray(cc.changedSlots) ? cc.changedSlots : [];
+      for (const cs of csList) {
+        if (!cs) continue;
+        const op = cs.op === 'add' ? 'add' : (cs.op === 'remove' ? 'del' : 'mod');
+        if (op === 'add') addedCount++;
+        else if (op === 'del') removedCount++;
+        else modifiedCount++;
+        const dayShort = String(cs.day || '').slice(0, 3);
+        const span = Number(cs.span || 1);
+        const pNum = Number(cs.period || 1);
+        const slotLbl = `${dayShort} P${pNum}${span > 1 ? `–${pNum + span - 1}` : ''}`;
+        changes.push({
+          cls: clsName,
+          classId: clsStr,
+          day: cs.day || '',
+          period: pNum,
+          span,
+          slot: slotLbl,
+          op,
+          before: op === 'add' ? 'Free' : fmtSlotSummary(cs.before),
+          after: op === 'del' ? 'Free' : fmtSlotSummary(cs.slot),
+          short: op === 'del' ? '—' : (cs.slot?.subject || cs.slot?.activityLabel || 'Slot')
+        });
+      }
+      if (csList.length === 0 && cc.diff) {
+        addedCount += Number(cc.diff.added || 0);
+        modifiedCount += Number(cc.diff.modified || 0);
+        removedCount += Number(cc.diff.removed || 0);
+      }
+    }
+
+    const savedCheckMap = new Map(
+      (Array.isArray(c.checks) ? c.checks : [])
+        .filter(Boolean)
+        .map(ch => [String(ch.id || ch.key || ''), ch])
+    );
+    const checks = (SUBMIT_CHECK_DEFS || []).map(def => {
+      if (def.id === 'effectiveDate' && needsNewEffectiveDate) {
+        return {
+          id: def.id,
+          label: def.label,
+          status: 'fail',
+          message: c.lateApprovalReason || `Effective date ${lateState.effKey} has passed. Coordinator must pick a new date.`
+        };
+      }
+      const saved = savedCheckMap.get(def.id);
+      if (!saved) {
+        return { id: def.id, label: def.label, status: 'pass', message: '' };
+      }
+      const findings = Array.isArray(saved.findings) ? saved.findings : [];
+      const hasFail = saved.ok === false;
+      const warnFinding = findings.find(f => f && f.level === 'Warning');
+      const failFinding = findings.find(f => f && f.level !== 'Warning') || findings[0];
+      const status = hasFail ? 'fail' : (warnFinding ? 'warn' : 'pass');
+      const message = hasFail
+        ? (failFinding?.message || '')
+        : (warnFinding?.message || '');
+      return { id: def.id, label: def.label, status, message };
+    });
+
     const wsComments = c.workspaceId ? (commentsByWs.get(String(c.workspaceId)) || []) : [];
-    const scopedComments = wsComments
-      .filter(cm => {
-        if (!cm) return false;
-        if (cm.anchor?.type === 'workspace') return true;
-        if (cm.anchor?.classId && classSet.size > 0) return classSet.has(String(cm.anchor.classId));
-        return classSet.size === 0;
-      })
+    const scopedRaw = wsComments.filter(cm => {
+      if (!cm) return false;
+      if (cm.anchor?.type === 'workspace') return true;
+      if (cm.anchor?.classId && classSet.size > 0) return classSet.has(String(cm.anchor.classId));
+      return classSet.size === 0;
+    });
+    const repliesByParent = new Map();
+    for (const cm of scopedRaw) {
+      const pKey = cm.parentId ? String(cm.parentId) : (cm.threadId ? String(cm.threadId) : '');
+      if (pKey) {
+        if (!repliesByParent.has(pKey)) repliesByParent.set(pKey, []);
+        repliesByParent.get(pKey).push({
+          _id: cm._id,
+          who: cm.authorName || 'Faculty',
+          body: cm.body || '',
+          createdAt: cm.createdAt || null
+        });
+      }
+    }
+    const scopedComments = scopedRaw
+      .filter(cm => !cm.parentId)
       .map(cm => ({
         _id: cm._id,
         workspaceId: cm.workspaceId,
@@ -1586,7 +1711,8 @@ async function enrichCommitsForTracker(commits = [], req, callerOpt = null) {
         body: cm.body || '',
         authorName: cm.authorName || 'Faculty',
         status: cm.status || 'open',
-        createdAt: cm.createdAt || null
+        createdAt: cm.createdAt || null,
+        replies: repliesByParent.get(String(cm._id)) || []
       }));
 
     return {
@@ -1598,9 +1724,19 @@ async function enrichCommitsForTracker(commits = [], req, callerOpt = null) {
         : '',
       approvals,
       notified,
+      changes,
+      diffCounts: { added: addedCount, modified: modifiedCount, removed: removedCount },
+      checks,
       comments: scopedComments,
       slotChoices,
       todayIstKey,
+      activeWindow: bookedWin ? {
+        trackId: bookedWin.trackId,
+        status: bookedWin.status,
+        startTime: bookedWin.startTime,
+        endTime: bookedWin.endTime,
+        hasOpenErrors: Boolean(bookedWin.hasOpenErrors)
+      } : null,
       viewer: {
         isAuthor,
         isCoordinator: isCoordForCommit,
@@ -1612,6 +1748,8 @@ async function enrichCommitsForTracker(commits = [], req, callerOpt = null) {
         canPickNewDate,
         canBookWindow,
         canRescheduleWindow,
+        canStopWindow,
+        canCancelWindow,
         isNotifiedOnly,
         isReadOnlyReader: isSudoOrPrincipal
       }

@@ -399,6 +399,19 @@ async function buildLiveBroadcastFeed({ settingsBroadcast, caller = null, public
   return { snapshot: snap, items: collected, primary: collected[0] || null };
 }
 
+
+function sanitizeSmartBoardPolicy(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const hhmmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  return {
+    displayStartTime: hhmmRe.test(String(src.displayStartTime || '')) ? String(src.displayStartTime) : '08:00',
+    displayEndTime: hhmmRe.test(String(src.displayEndTime || '')) ? String(src.displayEndTime) : '17:00',
+    chimeEnabled: src.chimeEnabled !== false,
+    burnInIntervalMin: Math.max(5, Math.min(60, Number(src.burnInIntervalMin) || 15)),
+    showLiveAttendanceList: src.showLiveAttendanceList !== false
+  };
+}
+
 function buildEffectiveModels(mods) {
   const m = mods || {};
   const masterLeave = m.modelLeave !== false;
@@ -440,6 +453,7 @@ function buildEffectiveModels(mods) {
     modelSmartBoards: m.modelSmartBoards !== false,
     modelBlendSubjects: m.modelBlendSubjects === true,
     timetable: m.timetable || (DEFAULT_SETTINGS_MAP.models?.value?.timetable || {}),
+    smartBoard: sanitizeSmartBoardPolicy(m.smartBoard),
     disabledReasons,
   };
 }
@@ -466,7 +480,10 @@ router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (
     try {
       const maintenanceWindowService = require('../services/maintenanceWindow.service');
       const activeTtWin = await maintenanceWindowService.getCachedActiveMaintenanceWindow();
-      if (activeTtWin) {
+      const nowMs = Date.now();
+      const endMs = activeTtWin?.endTime ? new Date(activeTtWin.endTime).getTime() : NaN;
+      const pastEnd = Number.isFinite(endMs) && endMs <= nowMs;
+      if (activeTtWin && !pastEnd && !maintenanceWindowService.isAfter0815Cutoff(activeTtWin, new Date(nowMs))) {
         timetableMaintenance = {
           active: true,
           message: 'Timetable push deployment is in progress. System will reopen shortly.',
@@ -477,7 +494,17 @@ router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (
       }
     } catch (_) {}
 
-    const logoResolved = inst.institutionLogoUrl || inst.logoUrl || '';
+    const logoResolved = inst.institutionLogoUrl || inst.logoUrl || inst.logo1 || '';
+    const logoResolved2 = inst.institutionLogoUrl2 || inst.logo2 || '';
+    const logoResolved3 = inst.institutionLogoUrl3 || inst.logo3 || '';
+    const collegeHeaderLogoResolved = inst.collegeHeaderLogo || inst.collegeHeaderLogoUrl || inst.institutionHeaderLogoUrl || '';
+    let principalNameResolved = (inst.principalName || '').trim();
+    if (!principalNameResolved && M.Teacher && typeof M.Teacher.findOne === 'function') {
+      try {
+        const prinDoc = await M.Teacher.findOne({ 'specials.option': 'isPrincipal' }).select('fullName name').lean();
+        principalNameResolved = (prinDoc && (prinDoc.fullName || prinDoc.name)) || '';
+      } catch (_) {}
+    }
     const publicFeed = await buildLiveBroadcastFeed({
       settingsBroadcast: settingsMap.broadcast,
       caller: null,
@@ -522,6 +549,10 @@ router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (
         institutionShort: inst.institutionShort || '',
         logoUrl: logoResolved,
         institutionLogoUrl: logoResolved,
+        institutionLogoUrl2: logoResolved2,
+        institutionLogoUrl3: logoResolved3,
+        collegeHeaderLogo: collegeHeaderLogoResolved,
+        principalName: principalNameResolved,
         timezone: inst.timezone || 'Asia/Kolkata',
       },
       isDev: isDev,
@@ -1042,14 +1073,23 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
     throw err;
   }
 
-  const checked = validateSettingDomain(key, incomingValue);
+  let incomingSmartBoardPolicy = null;
+  let valueForSchema = incomingValue;
+  if (key === 'models' && isPlainObject(incomingValue) && isPlainObject(incomingValue.smartBoard)) {
+    incomingSmartBoardPolicy = sanitizeSmartBoardPolicy(incomingValue.smartBoard);
+    const { smartBoard: _sb, ...restModels } = incomingValue;
+    valueForSchema = restModels;
+  }
+  const checked = validateSettingDomain(key, valueForSchema);
   if (!checked.ok) {
     const err = new Error(checked.error || 'Validation failed');
     err.status = 400;
     err.details = checked.details;
     throw err;
   }
-  const newValue = checked.value;
+  const newValue = (key === 'models' && incomingSmartBoardPolicy && isPlainObject(checked.value))
+    ? { ...checked.value, smartBoard: incomingSmartBoardPolicy }
+    : checked.value;
 
   const existing = await M.Settings.findOne({ key }).lean();
   const prevValue = existing?.value ?? (Array.isArray(newValue) ? [] : {});

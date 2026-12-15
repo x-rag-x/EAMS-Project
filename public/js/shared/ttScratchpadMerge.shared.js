@@ -195,14 +195,18 @@
       clipboardHistory: clipboardHistory.length
     };
 
+    var ignoreNotesCap = Boolean(opts && opts.ignoreNotesCap);
+    var ignoreSavedSlotsCap = Boolean(opts && opts.ignoreSavedSlotsCap);
+    var ignoreClipboardCap = Boolean(opts && opts.ignoreClipboardCap);
+
     var overLimit = [];
-    if (counts.notes > CAPS.notes) {
+    if (!ignoreNotesCap && counts.notes > CAPS.notes) {
       overLimit.push({ scope: 'notes', count: counts.notes, limit: CAPS.notes });
     }
-    if (counts.savedSlots > CAPS.savedSlots) {
+    if (!ignoreSavedSlotsCap && counts.savedSlots > CAPS.savedSlots) {
       overLimit.push({ scope: 'savedSlots', count: counts.savedSlots, limit: CAPS.savedSlots });
     }
-    if (counts.clipboardHistory > CAPS.clipboardHistory) {
+    if (!ignoreClipboardCap && counts.clipboardHistory > CAPS.clipboardHistory) {
       overLimit.push({ scope: 'clipboardHistory', count: counts.clipboardHistory, limit: CAPS.clipboardHistory });
     }
 

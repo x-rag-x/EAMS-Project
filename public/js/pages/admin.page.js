@@ -391,12 +391,7 @@ function bootApp() {
       loader.classList.add('loader-fade');
       setTimeout(function () {
         loader.style.display = 'none';
-        var nonSavingToasts = _toastQueue.filter(function (a) { return a[1] !== 'saving'; });
-        if (nonSavingToasts.length) {
-          var last = nonSavingToasts[nonSavingToasts.length - 1];
-          dbToast(last[0], last[1], last[2]);
-        }
-        _toastQueue = [];
+        if (typeof flushToastQueue === 'function') flushToastQueue();
       }, 360);
     }
     document.getElementById('app-shell').classList.add('vis');
@@ -485,6 +480,102 @@ function _restoreClassAndSubjectFromUrl() {
 
 window.decryptUrlParam = decryptUrlParam;
 window.updateStructureUrlParams = updateStructureUrlParams;
+
+function _sameId(a, b) {
+  var idA = (a && typeof a === 'object' && a._id) ? a._id : a;
+  var idB = (b && typeof b === 'object' && b._id) ? b._id : b;
+  return String(idA || '') === String(idB || '');
+}
+
+function _adminSkeletonInline(width) {
+  return '<span class="ui-skeleton ui-skeleton-inline" style="width:' + (width || '36px') + ';" aria-hidden="true"></span>';
+}
+
+function _adminSkeletonCards(count, withBtn) {
+  var cards = [];
+  for (var i = 0; i < (count || 6); i++) {
+    cards.push(
+      '<div class="ui-skeleton-card" aria-hidden="true">'
+      + '<div class="ui-skeleton-header">'
+      + '<div class="ui-skeleton ui-skeleton-avatar"></div>'
+      + '<div style="flex:1;min-width:0;">'
+      + '<div class="ui-skeleton ui-skeleton-title" style="width:' + (68 + (i % 3) * 10) + '%;"></div>'
+      + '<div class="ui-skeleton ui-skeleton-line" style="width:' + (42 + (i % 2) * 14) + '%;"></div>'
+      + '</div>'
+      + '</div>'
+      + '<div class="ui-skeleton-pills">'
+      + '<div class="ui-skeleton ui-skeleton-pill"></div>'
+      + '<div class="ui-skeleton ui-skeleton-pill"></div>'
+      + '</div>'
+      + (withBtn ? '<div class="ui-skeleton ui-skeleton-btn"></div>' : '')
+      + '</div>'
+    );
+  }
+  return '<div class="ui-skeleton-grid" aria-busy="true" aria-label="Loading">' + cards.join('') + '</div>';
+}
+
+function _adminSkeletonGroupedCards(groups, cardsPerGroup) {
+  var out = [];
+  for (var g = 0; g < (groups || 2); g++) {
+    out.push(
+      '<section class="ui-skeleton-group" aria-hidden="true">'
+      + '<div class="ui-skeleton ui-skeleton-group-label"></div>'
+      + _adminSkeletonCards(cardsPerGroup || 4, false)
+      + '</section>'
+    );
+  }
+  return out.join('');
+}
+
+function _adminSkeletonList(count) {
+  var rows = [];
+  for (var i = 0; i < (count || 6); i++) {
+    rows.push(
+      '<div class="ui-skeleton-row" aria-hidden="true">'
+      + '<div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div>'
+      + '<div style="flex:1;min-width:0;">'
+      + '<div class="ui-skeleton ui-skeleton-title" style="width:' + (38 + (i % 3) * 12) + '%;height:13px;"></div>'
+      + '<div class="ui-skeleton ui-skeleton-line" style="width:' + (24 + (i % 2) * 10) + '%;height:10px;"></div>'
+      + '</div>'
+      + '<div class="ui-skeleton ui-skeleton-line" style="width:72px;height:22px;border-radius:99px;"></div>'
+      + '<div class="ui-skeleton ui-skeleton-line" style="width:84px;height:28px;border-radius:8px;"></div>'
+      + '</div>'
+    );
+  }
+  return '<div class="ui-skeleton-list" aria-busy="true" aria-label="Loading">' + rows.join('') + '</div>';
+}
+
+function _adminSkeletonTableRows(cols, rows) {
+  var trs = [];
+  var colCount = cols || 6;
+  var rowCount = rows || 6;
+  for (var r = 0; r < rowCount; r++) {
+    var tds = [];
+    for (var c = 0; c < colCount; c++) {
+      var w = c === 0 ? '28px' : (c === 1 ? '75%' : (c === colCount - 1 ? '56px' : (52 + ((r + c) % 3) * 15) + '%'));
+      tds.push('<td><div class="ui-skeleton ui-skeleton-td" style="width:' + w + ';"></div></td>');
+    }
+    trs.push('<tr class="ui-skeleton-tr" aria-hidden="true">' + tds.join('') + '</tr>');
+  }
+  return trs.join('');
+}
+
+function _adminSkeletonPage() {
+  var kpis = [];
+  for (var i = 0; i < 5; i++) {
+    kpis.push(
+      '<div class="ui-skeleton-kpi" aria-hidden="true">'
+      + '<div class="ui-skeleton ui-skeleton-line" style="width:45%;height:10px;"></div>'
+      + '<div class="ui-skeleton ui-skeleton-title" style="width:55%;height:22px;margin-bottom:0;"></div>'
+      + '<div class="ui-skeleton ui-skeleton-line" style="width:70%;height:10px;"></div>'
+      + '</div>'
+    );
+  }
+  return '<div class="ui-skeleton-page" aria-busy="true" aria-label="Loading">'
+    + '<div class="ui-skeleton-kpis">' + kpis.join('') + '</div>'
+    + _adminSkeletonList(6)
+    + '</div>';
+}
 
 // ─── NAVIGATION ──
 var PAGE_NAMES = ['dash', 'depts', 'struct', 'students', 'teachers', 'roles', 'reports', 'logs', 'trust', 'grievance', 'profile', 'notifications'];
@@ -637,6 +728,10 @@ function nav(pageName) {
       });
     },
     'students': function () {
+      var pgStu = document.getElementById('pg-students');
+      if (pgStu && !pgStu.querySelector('.stx')) {
+        pgStu.innerHTML = _adminSkeletonPage();
+      }
       return ensureLoaded(['classes', 'depts'], function () { window.initStudentsPage(); })
         .catch(function (err) {
           window.initStudentsPage();
@@ -1112,7 +1207,7 @@ function genDeptRpt() {
     return;
   }
 
-  tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tdi);"><re-icon icon="hourglass"></re-icon> Loading report data...</td></tr>';
+  tbody.innerHTML = _adminSkeletonTableRows(8, 6);
 
   var url = '/attendance?';
   if (from) url += 'from=' + encodeURIComponent(from) + '&';
@@ -1196,7 +1291,7 @@ function genOverallRpt() {
     return;
   }
 
-  tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tdi);"><re-icon icon="hourglass"></re-icon> Loading report data...</td></tr>';
+  tbody.innerHTML = _adminSkeletonTableRows(8, 6);
 
   var url = '/attendance?';
   if (from) url += 'from=' + encodeURIComponent(from) + '&';
@@ -1293,7 +1388,7 @@ function genStuRpt() {
     return;
   }
 
-  tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--tdi);"><re-icon icon="hourglass"></re-icon> Loading report data...</td></tr>';
+  tbody.innerHTML = _adminSkeletonTableRows(5, 6);
 
   var url = '/attendance?';
   if (from) url += 'from=' + encodeURIComponent(from) + '&';
@@ -1404,26 +1499,19 @@ function expAdminRpt(type, format) {
 
 // ─── DASHBOARD ───
 function initDash() {
-  // FAST PATH — runs immediately from cached data
-  populateChartFilters();
-  renderNotificationsMain();
-  renderActivityFeed();
-  renderSystemHealth();
   apiCall('GET', '/settings/maintenance').then(function (d) {
     var badge = document.getElementById('sb-maint-badge');
     if (badge) badge.style.display = (d && d.active) ? 'inline-flex' : 'none';
   }).catch(function () { });
-  // DEFERRED PATH — runs after shell paints
-  requestAnimationFrame(function () {
-    setTimeout(function () {
-      withBtn(null, { busy: 'Loading…', done: 'Loaded' }, function () {
-        return renderDeferredDashboard();
-      }).catch(function (err) {
-        console.error(err);
-        if (typeof dbToast === 'function') dbToast('We couldn’t load the dashboard just now. Wait a few seconds and try again.', 'error');
-      });
-    }, 50);
-  });
+  if (window.MusterAdminDashboard && typeof window.MusterAdminDashboard.init === 'function') {
+    window.MusterAdminDashboard.init();
+    return;
+  }
+  // Fallback legacy path
+  populateChartFilters();
+  renderNotificationsMain();
+  renderActivityFeed();
+  renderSystemHealth();
 }
 function shiftToMenu(fun1, fun2) {
   if (fun1 === 'm-add-class-quick' || fun1 === 'm-add-class' || fun1 === 'class') {
@@ -1747,6 +1835,12 @@ function renderNotificationsMain() {
   }
 
   var listEl = document.getElementById('notif-list-main');
+  if (!listEl) {
+    if (window.MusterAdminDashboard && typeof window.MusterAdminDashboard.refreshNotifications === 'function') {
+      window.MusterAdminDashboard.refreshNotifications();
+    }
+    return;
+  }
   if (!notifications.length) {
     listEl.innerHTML = '<div class="empty-state"><span class="ei"><re-icon icon="confetti"></re-icon></span><p>No notifications</p></div>';
     return;
@@ -2094,6 +2188,7 @@ var AVATAR_COLORS = ['#388e3c', '#3b82f6', '#8b5cf6', '#f59e0b', '#0891b2', '#ef
 function renderActivityFeed() {
   var recentLogs = DB.get('logs').slice().reverse().slice(0, 6);
   var listEl = document.getElementById('activity-list');
+  if (!listEl) return;
 
   if (!recentLogs.length) {
     listEl.innerHTML = '<div class="empty-state"><span class="ei"><re-icon icon="clipboard-list"></re-icon></span><p>No activity yet</p></div>';
@@ -2511,6 +2606,11 @@ function renderDepartments() {
   }
 
   if (!activeList.length) {
+    if (!_loaded.depts && !depts.length) {
+      grid.className = '';
+      grid.innerHTML = _adminSkeletonCards(6, true);
+      return;
+    }
     var isSupp = _deptCategoryFilter === 'supporting';
     var isProg = _deptCategoryFilter === 'programme';
     var emptyTitle = isSupp ? 'No Service Departments Found' : (isProg ? 'No Programme Departments Found' : 'No Departments Found');
@@ -2536,9 +2636,9 @@ function renderDepartments() {
     var deptSubjects = _getDeptSubjects(dept);
     var studyingClasses = isSupporting ? _getDeptStudyingClasses(dept) : [];
 
-    var classCount = isClassesLoaded ? (isSupporting ? studyingClasses.length : deptClasses.length) : '<re-icon icon="hourglass"></re-icon>';
-    var subjectCount = isSubjectsLoaded ? deptSubjects.length : '<re-icon icon="hourglass"></re-icon>';
-    var studentCount = isClassesLoaded ? (isSupporting ? studyingClasses.reduce(function (sum, item) { return sum + (Number(item.cls.studentCount) || 0); }, 0) : deptClasses.reduce(function (sum, c) { return sum + (c.studentCount || 0); }, 0)) : '<re-icon icon="hourglass"></re-icon>';
+    var classCount = isClassesLoaded ? (isSupporting ? studyingClasses.length : deptClasses.length) : _adminSkeletonInline('28px');
+    var subjectCount = isSubjectsLoaded ? deptSubjects.length : _adminSkeletonInline('28px');
+    var studentCount = isClassesLoaded ? (isSupporting ? studyingClasses.reduce(function (sum, item) { return sum + (Number(item.cls.studentCount) || 0); }, 0) : deptClasses.reduce(function (sum, c) { return sum + (c.studentCount || 0); }, 0)) : _adminSkeletonInline('28px');
 
     var allTch = (_teacherData && _teacherData.length) ? _teacherData : (DB.get('users') || []);
     var deptTeachers = allTch.filter(function (t) {
@@ -2546,7 +2646,7 @@ function renderDepartments() {
       var matchDept = String(t.deptId) === String(dept._id) || (t.dept && (t.dept === dept.name || t.dept === dept.code));
       return isTchRole && matchDept;
     });
-    var teacherCount = isUsersLoaded ? deptTeachers.length : '<re-icon icon="hourglass"></re-icon>';
+    var teacherCount = isUsersLoaded ? deptTeachers.length : _adminSkeletonInline('28px');
 
     var deptDesc = dept.description || (isSupporting ? 'Teaches courses to programme depts' : 'Runs its own classes and student batches');
 
@@ -3484,9 +3584,9 @@ function _renderDeptStats(depts) {
   var d = _counts;
   var cards = [
     { label: 'Total Departments', val: list.length || d.depts || 0, icon: '<re-icon icon="building2"></re-icon>', cls: 'amber', id: 'dept-stat-depts' },
-    { label: 'Total Classes', val: d.classes !== undefined && d.classes !== null ? d.classes : (_loaded.classes ? DB.get('classes').length : '<re-icon icon="hourglass"></re-icon>'), icon: '<re-icon icon="chalkboard"></re-icon>', cls: 'purple', id: 'dept-stat-classes' },
-    { label: 'Total Students', val: d.students !== undefined && d.students !== null ? d.students : '<re-icon icon="hourglass"></re-icon>', icon: '<re-icon icon="graduation-cap"></re-icon>', cls: 'blue', id: 'dept-stat-students' },
-    { label: 'Total Teachers', val: d.teachers !== undefined && d.teachers !== null ? d.teachers : (_loaded.users ? DB.get('users').filter(function (u) { return u.role === 'teacher'; }).length : '<re-icon icon="hourglass"></re-icon>'), icon: '<re-icon icon="teacher"></re-icon>', cls: 'orange', id: 'dept-stat-teachers' }
+    { label: 'Total Classes', val: d.classes !== undefined && d.classes !== null ? d.classes : (_loaded.classes ? DB.get('classes').length : _adminSkeletonInline('36px')), icon: '<re-icon icon="chalkboard"></re-icon>', cls: 'purple', id: 'dept-stat-classes' },
+    { label: 'Total Students', val: d.students !== undefined && d.students !== null ? d.students : _adminSkeletonInline('36px'), icon: '<re-icon icon="graduation-cap"></re-icon>', cls: 'blue', id: 'dept-stat-students' },
+    { label: 'Total Teachers', val: d.teachers !== undefined && d.teachers !== null ? d.teachers : (_loaded.users ? DB.get('users').filter(function (u) { return u.role === 'teacher'; }).length : _adminSkeletonInline('36px')), icon: '<re-icon icon="teacher"></re-icon>', cls: 'orange', id: 'dept-stat-teachers' }
   ];
   el.innerHTML = cards.map(function (c) {
     return '<div class="t-stat-mini">'
@@ -3511,6 +3611,12 @@ function renderDepartmentSelector() {
   grid.className = 'tgrd';
 
   if (!depts.length) {
+    if (!_loaded.depts) {
+      grid.className = '';
+      grid.innerHTML = _adminSkeletonCards(6, true);
+      if (!structureContext.deptId) showStructureView('dept');
+      return;
+    }
     grid.innerHTML =
       '<div class="emst">' +
       '<span class="emico"><re-icon icon="building2"></re-icon></span>' +
@@ -3527,8 +3633,8 @@ function renderDepartmentSelector() {
 
   grid.innerHTML = depts.map(function (dept) {
     var isSupporting = _isServiceDeptCategory(dept.category);
-    var classCount = _loaded.classes ? classes.filter(function (c) { return c.deptId === dept._id; }).length : '<re-icon icon="hourglass"></re-icon>';
-    var subjectCount = _loaded.subjects ? subjects.filter(function (s) { return getSubjectDeptId(s) === String(dept._id); }).length : '<re-icon icon="hourglass"></re-icon>';
+    var classCount = _loaded.classes ? classes.filter(function (c) { return _sameId(c.deptId, dept._id); }).length : _adminSkeletonInline('28px');
+    var subjectCount = _loaded.subjects ? subjects.filter(function (s) { return getSubjectDeptId(s) === String(dept._id); }).length : _adminSkeletonInline('28px');
     var catBadge = '<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:5px;background:' + (isSupporting ? 'rgba(2,132,199,0.1)' : 'var(--gLt)') + ';color:' + (isSupporting ? '#0284c7' : 'var(--gD)') + ';border:1px solid ' + (isSupporting ? 'rgba(2,132,199,0.25)' : 'rgba(16,185,129,0.25)') + ';">' + (isSupporting ? 'Service' : 'Programme') + '</span>';
 
     var statsHtml = isSupporting
@@ -3587,20 +3693,28 @@ function _applyDeptCategoryUI() {
 window._applyDeptCategoryUI = _applyDeptCategoryUI;
 
 function dtoDept(deptId, targetTab) {
-  var dept = DB.get('depts').find(function (d) { return d._id === deptId; });
+  var dept = DB.get('depts').find(function (d) { return _sameId(d._id, deptId); });
   if (!dept) return;
-  structureContext.deptId = deptId;
+  structureContext.deptId = dept._id;
   structureContext.deptName = dept.name;
   structureContext.deptCode = dept.code;
   structureContext.category = dept.category || 'programme';
-  renderClassSubjectView(deptId);
+  renderClassSubjectView(dept._id);
   showStructureView('cs');
   _applyDeptCategoryUI();
   var clsPageBtn = document.getElementById('cls-page-btn');
   if (clsPageBtn) clsPageBtn.style.display = 'flex';
-  updateStructureUrlParams({ depts: deptId, cls: null, subj: null });
+  updateStructureUrlParams({ depts: dept._id, cls: null, subj: null });
   if (targetTab) {
     switchStructureTab(targetTab);
+  }
+  if (!_loaded.classes || !_loaded.subjects || !_loaded.assignments || !_loaded.users) {
+    ensureLoaded(['classes', 'subjects', 'assignments', 'users'], function () {
+      if (structureContext && _sameId(structureContext.deptId, dept._id)) {
+        renderClassSubjectView(dept._id);
+        _restoreClassAndSubjectFromUrl();
+      }
+    });
   }
 }
 window.dtoDept = dtoDept;
@@ -3612,7 +3726,7 @@ function _renderClassStats() {
   var isSupporting = structureContext && _isServiceDeptCategory(structureContext.category);
 
   var allSubjects = DB.get('subjects').filter(function (s) { return !deptId || getSubjectDeptId(s) === String(deptId); }) || [];
-  var totalSubjects = _loaded.subjects ? allSubjects.length : (_counts.subjects || '<re-icon icon="hourglass"></re-icon>');
+  var totalSubjects = _loaded.subjects ? allSubjects.length : _adminSkeletonInline('36px');
 
   var cards;
   if (isSupporting) {
@@ -3654,12 +3768,12 @@ function _renderClassStats() {
       { label: 'Teaching Allocations', val: allocationsCount, icon: '<re-icon icon="clipboard-list"></re-icon>', cls: 'blue', id: 'cls-stat-assignments' }
     ];
   } else {
-    var allClasses = DB.get('classes').filter(function (c) { return !deptId || c.deptId === deptId; }) || [];
-    var totalClasses = _loaded.classes ? allClasses.length : (_counts.classes || '<re-icon icon="hourglass"></re-icon>');
-    var totalStudents = _loaded.classes ? allClasses.reduce(function (sum, c) { return sum + (c.studentCount || 0); }, 0) : (_counts.students || '<re-icon icon="hourglass"></re-icon>');
+    var allClasses = DB.get('classes').filter(function (c) { return !deptId || _sameId(c.deptId, deptId); }) || [];
+    var totalClasses = _loaded.classes ? allClasses.length : _adminSkeletonInline('36px');
+    var totalStudents = _loaded.classes ? allClasses.reduce(function (sum, c) { return sum + (c.studentCount || 0); }, 0) : _adminSkeletonInline('36px');
     var totalAssignments = _loaded.assignments ? DB.get('assignments').filter(function (a) {
-      return allClasses.some(function (c) { return c._id === a.classId; });
-    }).length : (_counts.assignments || '<re-icon icon="hourglass"></re-icon>');
+      return allClasses.some(function (c) { return _sameId(c._id, a.classId); });
+    }).length : _adminSkeletonInline('36px');
 
     cards = [
       { label: 'Total Classes', val: totalClasses, icon: '<re-icon icon="chalkboard"></re-icon>', cls: 'amber', id: 'cls-stat-classes' },
@@ -3808,6 +3922,10 @@ function _csGroupLabel(text, count, noun) {
 function _renderClassGrid(classes) {
   var classGrid = document.getElementById('scg');
   if (!classGrid) return;
+  if (!_loaded.classes) {
+    classGrid.innerHTML = _adminSkeletonGroupedCards(2, 4);
+    return;
+  }
   if (!classes.length) {
     classGrid.innerHTML = '<div class="emst"><span class="emico"><re-icon icon="chalkboard"></re-icon></span><div class="emtx">No classes. Click "+ Add Class".</div></div>';
     return;
@@ -3880,6 +3998,10 @@ window.toggleSubjectView = toggleSubjectView;
 function _renderClassTable(classes) {
   var body = document.getElementById('scg-tbl-body');
   if (!body) return;
+  if (!_loaded.classes) {
+    body.innerHTML = _adminSkeletonList(6);
+    return;
+  }
   if (!classes.length) {
     body.innerHTML = '<div class="emst"><span class="emico"><re-icon icon="chalkboard"></re-icon></span><div class="emtx">No classes found.</div></div>';
     return;
@@ -4261,6 +4383,11 @@ function _csVisibleSubjectGroups(subjects) {
 function _renderSubjectGrid(subjects) {
   var subjectGrid = document.getElementById('ssg2');
   if (!subjectGrid) return;
+  if (!_loaded.subjects) {
+    _renderSubjectRegulationPills([], 0);
+    subjectGrid.innerHTML = _adminSkeletonGroupedCards(2, 4);
+    return;
+  }
 
   var displaySubjects = _expandSubjectsForDisplay(subjects);
 
@@ -4316,6 +4443,10 @@ function _renderSubjectGrid(subjects) {
 function _renderSubjectTable(subjects) {
   var body = document.getElementById('ssg2-tbl-body');
   if (!body) return;
+  if (!_loaded.subjects) {
+    body.innerHTML = _adminSkeletonList(6);
+    return;
+  }
 
   var displaySubjects = _expandSubjectsForDisplay(subjects);
 
@@ -4368,7 +4499,7 @@ function _renderSubjectTable(subjects) {
 
 function renderClassSubjectView(deptId) {
   _renderClassStats();
-  var classes = DB.get('classes').filter(function (c) { return !deptId || c.deptId === deptId; }) || [];
+  var classes = DB.get('classes').filter(function (c) { return !deptId || _sameId(c.deptId, deptId); }) || [];
   var subjects = DB.get('subjects').filter(function (s) { return !deptId || getSubjectDeptId(s) === String(deptId); }) || [];
   _renderClassGrid(classes);
   _renderClassTable(classes);
@@ -5624,14 +5755,15 @@ window.filterClassRoster = filterClassRoster;
 function loadClassStudents() {
   if (!currentClassId) return;
   var container = document.getElementById('cm-roster-container');
-  var clickedBtn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
+  var rawClicked = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
     ? event.target.closest('button')
     : null;
+  var clickedBtn = (rawClicked && !rawClicked.classList.contains('tab')) ? rawClicked : null;
   var isDemographicsBtn = Boolean(clickedBtn && clickedBtn.id !== 'cm-full-load-stus-btn');
   var btn = clickedBtn || document.getElementById('cm-full-load-stus-btn');
 
   if (container) {
-    container.innerHTML = '<div style="text-align:center;padding:28px 18px;color:var(--tmu);font-size:13px;"><re-icon icon="hourglass" size="20"></re-icon><div style="margin-top:6px;">Loading enrolled student demographics &amp; stats…</div></div>';
+    container.innerHTML = _adminSkeletonCards(4, false);
   }
 
   var tok = getToken();
@@ -5642,13 +5774,17 @@ function loadClassStudents() {
   return withBtn(btn, { busy: 'Loading stats…', done: 'Loaded' }, function () {
     return fetch('/api/students?classId=' + encodeURIComponent(currentClassId) + '&roster=1', { headers: { 'Authorization': 'Bearer ' + tok } })
       .then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (!r.ok) {
+          return r.json().catch(function () { return {}; }).then(function (body) {
+            throw new Error((body && body.error) || ('HTTP ' + r.status));
+          });
+        }
         return r.json();
       })
       .then(function (roster) {
-        var list = Array.isArray(roster) ? roster : [];
+        var list = Array.isArray(roster) ? roster : (roster && Array.isArray(roster.students) ? roster.students : (roster && Array.isArray(roster.data) ? roster.data : []));
         _classRosterCache = list;
-        var cls = DB.get('classes').find(function (c) { return c._id === currentClassId; });
+        var cls = DB.get('classes').find(function (c) { return _sameId(c._id, currentClassId); });
         if (cls) cls.studentCount = list.length;
 
         // Update badges and cards
@@ -5762,6 +5898,17 @@ function openClassModal(classId, initialTab, fromSource) {
   // Tab contents
   _renderClassUnifiedOverview(cls);
   _renderClassSubjectsTab(cls);
+  apiCall('GET', '/assignments?classId=' + encodeURIComponent(classId)).then(function (freshList) {
+    if (!Array.isArray(freshList)) return;
+    var merged = (DB.get('assignments') || []).filter(function (a) { return String(a.classId) !== String(classId); }).concat(freshList);
+    DB.set('assignments', merged);
+    if (currentClassId === classId) {
+      _renderClassUnifiedOverview(cls);
+      _renderClassSubjectsTab(cls, freshList);
+      var badge = document.getElementById('cm-badge-subj');
+      if (badge) badge.textContent = String(freshList.length);
+    }
+  }).catch(function () {});
   _renderClassStudentsTab(cls, null);
   if ((initialTab || 'overview') !== 'edit') {
     _populateEditClassForm(cls).catch(function () {});
@@ -10748,12 +10895,67 @@ function updateAddTeacherLivePreview() {
 }
 window.updateAddTeacherLivePreview = updateAddTeacherLivePreview;
 
+function _shortDesignationCode(desig) {
+  var d = String(desig || '').trim();
+  if (!d) return '';
+  if (/^(?:asst\.?|assistant)\s+prof(?:essor)?/i.test(d) || /^ap$/i.test(d)) return 'AP';
+  if (/^(?:assoc\.?|associate)\s+prof(?:essor)?/i.test(d) || /^asp$/i.test(d)) return 'ASP';
+  if (/^prof(?:essor)?\.?$/i.test(d) || /^senior\s+prof(?:essor)?/i.test(d)) return 'Prof.';
+  if (/^head\s+of|^hod$/i.test(d)) return 'HOD';
+  if (/^(?:sr\.?\s+|senior\s+)?lect(?:urer)?\.?$/i.test(d)) return 'Lect.';
+  return d;
+}
+
+function _buildTeacherDisplayName(fullName, desig, deptCode, existingVal) {
+  var nm = String(fullName || '').trim();
+  if (!nm) return '';
+  // Preserve any Mr./Mrs./Ms./Dr. prefix the user already typed
+  var prefix = 'Mr./Ms.';
+  var m = /^(Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.|Mr\/Ms\.|Mr\.\/Ms\.)\s*/i.exec(String(existingVal || '').trim());
+  if (m) prefix = m[1];
+  else if (/^(Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.)\s+/i.test(nm)) prefix = '';
+  var shortDesig = _shortDesignationCode(desig);
+  var dCode = String(deptCode || '').trim().toUpperCase();
+  var suffix = [shortDesig, dCode].filter(Boolean).join(' ');
+  var head = prefix ? (prefix + ' ' + nm) : nm;
+  return suffix ? (head + '  ' + suffix) : head;
+}
+
+function _resolveDeptCodeById(deptId) {
+  var depts = (typeof DB !== 'undefined' && DB.get) ? (DB.get('depts') || []) : [];
+  var matched = depts.find(function (d) { return String(d._id) === String(deptId); });
+  return matched ? (matched.code || matched.threeLetterCode || '') : '';
+}
+
+function _syncAddTeacherDisplayName() {
+  var dnEl = document.getElementById('t-dn');
+  if (!dnEl || dnEl.dataset.manual === 'true') return;
+  var nm = (document.getElementById('t-nm')?.value || '').trim();
+  var dg = (document.getElementById('t-dg')?.value || '').trim();
+  var dpId = (document.getElementById('t-dp')?.value || '').trim();
+  var dCode = _resolveDeptCodeById(dpId);
+  dnEl.value = _buildTeacherDisplayName(nm, dg, dCode, dnEl.value);
+}
+
+function onEditTchAutoDisplayName() {
+  var dnEl = document.getElementById('td-edit-dn');
+  if (!dnEl || dnEl.dataset.manual === 'true') return;
+  var nm = (document.getElementById('td-edit-nm')?.value || '').trim();
+  var dg = (document.getElementById('td-edit-dg')?.value || '').trim();
+  var dpId = (document.getElementById('td-edit-dept')?.value || '').trim();
+  var dCode = _resolveDeptCodeById(dpId);
+  dnEl.value = _buildTeacherDisplayName(nm, dg, dCode, dnEl.value);
+}
+window.onEditTchAutoDisplayName = onEditTchAutoDisplayName;
+
 function onTchDeptChange() {
+  _syncAddTeacherDisplayName();
   if (typeof updateAddTeacherLivePreview === 'function') updateAddTeacherLivePreview();
 }
 window.onTchDeptChange = onTchDeptChange;
 
 function onTchDesigChange() {
+  _syncAddTeacherDisplayName();
   if (typeof updateAddTeacherLivePreview === 'function') updateAddTeacherLivePreview();
 }
 window.onTchDesigChange = onTchDesigChange;
@@ -10776,6 +10978,7 @@ function onTchNameInput() {
   if (fnEl) fnEl.value = split.firstName;
   if (lnEl) lnEl.value = split.lastName;
 
+  _syncAddTeacherDisplayName();
   if (typeof updateAddTeacherLivePreview === 'function') updateAddTeacherLivePreview();
 }
 window.onTchNameInput = onTchNameInput;
@@ -10959,7 +11162,9 @@ function _defaultAddTeacherDeptId(depts) {
 }
 
 function resetTeacherForm() {
-  clearInputs(['t-nm', 't-fn', 't-ln', 't-us', 't-em']);
+  clearInputs(['t-nm', 't-dn', 't-fn', 't-ln', 't-us', 't-em']);
+  var dnResetEl = document.getElementById('t-dn');
+  if (dnResetEl) delete dnResetEl.dataset.manual;
 
   prepareAddTeacherForm(true);
 
@@ -11107,8 +11312,10 @@ function onTeacherDeptChange() {
   var dept = document.getElementById('tf-dept') ? document.getElementById('tf-dept').value : '';
   var grid = document.getElementById('tgr');
   if (!grid) return;
-  grid.className = 'tgrd';
-  grid.innerHTML = '<div class="emst"><span class="emico" style="font-size:28px;"><re-icon icon="hourglass"></re-icon></span><div class="emtx">Loading teachers…</div></div>';
+  grid.className = '';
+  grid.innerHTML = _adminSkeletonCards(6, false);
+  var tbody = document.getElementById('ttbl-body');
+  if (tbody) tbody.innerHTML = _adminSkeletonTableRows(9, 6);
   var params = dept ? '?deptId=' + encodeURIComponent(dept) : '';
   apiCall('GET', '/teachers' + params)
     .then(function (list) {
@@ -11532,7 +11739,10 @@ function renderTeachers() {
   if (_teacherData.length) {
     _renderTeacherGrid(_teacherData);
   } else {
-    grid.innerHTML = '<div class="emst"><span class="emico" style="font-size:28px;"><re-icon icon="hourglass"></re-icon></span><div class="emtx">Loading teachers…</div></div>';
+    grid.className = '';
+    grid.innerHTML = _adminSkeletonCards(6, false);
+    var tbody = document.getElementById('ttbl-body');
+    if (tbody) tbody.innerHTML = _adminSkeletonTableRows(9, 6);
     _refreshTeacherList();
   }
 }
@@ -11601,6 +11811,17 @@ function _populateEditTeacherForm(teacher) {
 
   var editNmEl = document.getElementById('td-edit-nm');
   if (editNmEl) editNmEl.value = tName;
+  var editDnEl = document.getElementById('td-edit-dn');
+  if (editDnEl) {
+    var existingDn = (teacher.displayName || '').trim();
+    if (existingDn) {
+      editDnEl.value = existingDn;
+      editDnEl.dataset.manual = 'true';
+    } else {
+      editDnEl.value = _buildTeacherDisplayName(tName, tDesig, teacher.deptCode || '', '');
+      delete editDnEl.dataset.manual;
+    }
+  }
   var editEiEl = document.getElementById('td-edit-ei');
   if (editEiEl) editEiEl.value = tEmpId;
   var editEmEl = document.getElementById('td-edit-em');
@@ -11966,7 +12187,8 @@ function saveTchEdit() {
     dept = matchedDept.name;
   }
 
-  var updates = { name: name, firstName: firstName, lastName: lastName, empId: empId, dept: dept, deptId: deptId, deptCode: deptCode, desig: desig, email: email, username: username };
+  var displayName = (getFieldValue('td-edit-dn') || '').trim() || _buildTeacherDisplayName(name, desig, deptCode, '');
+  var updates = { name: name, firstName: firstName, lastName: lastName, empId: empId, dept: dept, deptId: deptId, deptCode: deptCode, desig: desig, displayName: displayName, email: email, username: username };
   if (password) updates.password = password;
 
   var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveTchEdit"]');
@@ -12035,9 +12257,10 @@ function addTch() {
   if (!uname) { showToast('Username could not be generated from email', 'warn'); return; }
   if (!trackId) { showToast('Track ID could not be generated — enter Employee ID first', 'warn'); return; }
 
+  var displayName = (getFieldValue('t-dn') || '').trim() || _buildTeacherDisplayName(fullName, desig, deptCode, '');
   const payload = {
     fullName, firstName, lastName, employeeNo: empId, email: email,
-    department: dept, deptId: deptId, deptCode: deptCode, designation: desig, username: uname, password: passwd,
+    department: dept, deptId: deptId, deptCode: deptCode, designation: desig, displayName: displayName, username: uname, password: passwd,
     trackId, specials: [], mustChangePassword: true
   };
 

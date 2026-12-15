@@ -25,6 +25,8 @@ const { timingSetCodeForYear } = require('../utils/timingSet');
 const { computeSeniorityScore } = require('./workload');
 const { isPristineDraft } = require('./pristineDraft');
 const { getCoordinator } = require('../utils/departmentCoordinator');
+const ttRulebook = require('./ttRulebook');
+const timingSetsService = require('./timingSets.service');
 
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 
@@ -109,6 +111,14 @@ async function buildCheckContext(params = {}) {
   // Members of a combined session may differ from this class's copy (PER-6), so all of them are read
   const touchedGroups = new Set((params.touchedGroups || []).map(g => String(g)));
 
+  const enabledRules = params.enabledRules || await ttRulebook.getEnabledRulesMap();
+  const env10Enabled = ttRulebook.isEnabledInMap(enabledRules, 'ENV-10');
+  if (Array.isArray(params.timingSets) && params.timingSets.length) {
+    TTTime.applyTimingSets(params.timingSets);
+  } else {
+    await timingSetsService.getTimingSets();
+  }
+
   // Parallel fetch of reference data
   const [
     classesDocs,
@@ -130,7 +140,7 @@ async function buildCheckContext(params = {}) {
     // 5. Production Timetables (every class that is not being edited)
     safeFind(M.SectionTimetable),
     // 6. Other departments' open drafts (for ENV-10)
-    currentWsId
+    (currentWsId && env10Enabled)
       ? safeFind(M.WorkspaceClassDraft, { workspaceId: { $ne: currentWsId } })
       : Promise.resolve([]),
     // 7. Teachers (the model the slots' teacherId values point at)
@@ -238,6 +248,7 @@ async function buildCheckContext(params = {}) {
     staffLinks,
     productionSlots,
     draftSlots,
+    enabledRules,
     classId: currentClassId,
     workspaceId: currentWsId
   };
@@ -294,8 +305,11 @@ function usedIn(slots = []) {
  *   PER-14  a combined session is edited only by the coordinator of the subject's department
  * @returns {Promise<Array>} Hard findings (empty when the caller may do all of it)
  */
-async function permissionFindings({ ops, baseSlots, subjects, caller, workspaceDeptId }) {
+async function permissionFindings({ ops, baseSlots, subjects, caller, workspaceDeptId, enabledRules = null }) {
   if (!caller) return [];
+  const allowPer12 = ttRulebook.isEnabledInMap(enabledRules, 'PER-12');
+  const allowPer14 = ttRulebook.isEnabledInMap(enabledRules, 'PER-14');
+  if (!allowPer12 && !allowPer14) return [];
   const mine = caller.teacherId ? String(caller.teacherId) : '';
   const isCoordinatorOf = async deptId => {
     if (!deptId || !mine) return false;
@@ -314,7 +328,7 @@ async function permissionFindings({ ops, baseSlots, subjects, caller, workspaceD
     const before = baseAt(cId, day, period);
     const after = op.type === 'slot.clear' || op.type === 'clear' ? null : op.after;
 
-    if ((before && before.pinned) || (after && after.pinned)) {
+    if (allowPer12 && ((before && before.pinned) || (after && after.pinned))) {
       if (!pinCache.has('p')) pinCache.set('p', await isCoordinatorOf(workspaceDeptId));
       if (!pinCache.get('p')) {
         findings.push({ id: 'PER-12', level: 'Hard', when: 'edit',
@@ -324,7 +338,7 @@ async function permissionFindings({ ops, baseSlots, subjects, caller, workspaceD
     }
 
     const combined = (after && (after.combinedGroupId || after.kind === 'combined')) || (before && (before.combinedGroupId || before.kind === 'combined'));
-    if (combined) {
+    if (allowPer14 && combined) {
       const sub = subjectMap.get(String((after && (after.subjectId || after.subject)) || (before && (before.subjectId || before.subject)) || ''));
       if (sub && sub.deptId) {
         const key = 'c' + String(sub.deptId);
@@ -488,7 +502,8 @@ async function evaluateAction(draftRef = {}, ops = [], user = null, opts = {}) {
   // PER-12 / PER-14: who may do this
   const denied = await permissionFindings({
     ops, baseSlots: baseAll, subjects: context.subjects, caller: opts.caller,
-    workspaceDeptId: opts.workspaceDeptId || (draftRef.workspace && draftRef.workspace.deptId)
+    workspaceDeptId: opts.workspaceDeptId || (draftRef.workspace && draftRef.workspace.deptId),
+    enabledRules: context.enabledRules
   });
   if (denied.length) {
     return { allowed: false, error: denied[0].message, code: denied[0].id, findings: denied, warnings: [], preferences: [] };
@@ -509,7 +524,7 @@ async function evaluateAction(draftRef = {}, ops = [], user = null, opts = {}) {
     slots,
     staffLinks: deriveStaffLinks([...slots, ...context.productionSlots], context.subjects),
     workloadSlots: [...slots, ...context.productionSlots]
-  });
+  }, { enabledRules: context.enabledRules });
   const baseEval = evalWith(baseSlots);
   const propEval = evalWith(propSlots);
 
@@ -556,14 +571,15 @@ async function evaluateDraft(workspaceId, classId, when = 'both', options = {}) 
   const classDoc = classId ? await safeFind(M.Class, { _id: classId }) : [];
   const context = await buildCheckContext({
     classId, workspaceId, workspaceDrafts,
-    touchedTeachers: used.teachers, touchedGroups: used.groups, advisorClasses: classDoc
+    touchedTeachers: used.teachers, touchedGroups: used.groups, advisorClasses: classDoc,
+    enabledRules: options && options.enabledRules ? options.enabledRules : null
   });
   return TTRules.evaluate(when, {
     ...context,
     slots,
     staffLinks: deriveStaffLinks([...slots, ...context.productionSlots], context.subjects),
     workloadSlots: [...slots, ...context.productionSlots]
-  }, options);
+  }, { ...(options || {}), enabledRules: context.enabledRules });
 }
 
 /**
@@ -592,7 +608,7 @@ async function checkConflicts(params = {}) {
     slots,
     staffLinks: deriveStaffLinks([...slots, ...context.productionSlots], context.subjects),
     workloadSlots: [...slots, ...context.productionSlots]
-  });
+  }, { enabledRules: context.enabledRules });
 
   return {
     ok: result.ok,

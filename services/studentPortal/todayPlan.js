@@ -50,22 +50,28 @@ async function loadTodayPlan(reqUser, nowP) {
 
   const classId = cls._id;
 
-  // Fetch published SemesterTemplate
+  // Fetch timing set (prefer class timingSetId, then published/archived template, then applicableYears, then timingSets service / default)
   let template = null;
   const isTplQueryable = (mongoose.connection && mongoose.connection.readyState === 1) || (M.SemesterTemplate && M.SemesterTemplate.findOne !== mongoose.Model.findOne);
   if (isTplQueryable && typeof M.SemesterTemplate?.findOne === 'function' && mongoose.isValidObjectId(classId)) {
     try {
       template = await M.SemesterTemplate.findOne({ classId, status: 'published' }).lean();
+      if (!template) {
+        template = await M.SemesterTemplate.findOne({ classId, status: 'archived' }).sort({ updatedAt: -1 }).lean();
+      }
     } catch (_) {}
   }
 
-  // Fetch timing set
   let timingSet = null;
   const isTimingQueryable = (mongoose.connection && mongoose.connection.readyState === 1) || (M.TimingSet && M.TimingSet.findOne !== mongoose.Model.findOne);
   if (isTimingQueryable && typeof M.TimingSet?.findOne === 'function') {
     try {
-      if (template?.timingSetId && mongoose.isValidObjectId(template.timingSetId) && typeof M.TimingSet.findById === 'function') {
-        timingSet = await M.TimingSet.findById(template.timingSetId).lean();
+      const targetTsId = cls.timingSetId || template?.timingSetId || null;
+      if (targetTsId && mongoose.isValidObjectId(targetTsId) && typeof M.TimingSet.findById === 'function') {
+        timingSet = await M.TimingSet.findById(targetTsId).lean();
+      }
+      if (!timingSet && cls.timingSetCode) {
+        timingSet = await M.TimingSet.findOne({ code: String(cls.timingSetCode).trim() }).lean();
       }
       if (!timingSet && cls.year) {
         const clsYear = String(cls.year).trim().toUpperCase();
@@ -75,6 +81,21 @@ async function loadTodayPlan(reqUser, nowP) {
       }
       if (!timingSet) {
         timingSet = await M.TimingSet.findOne({ isDefault: true }).lean();
+      }
+    } catch (_) {}
+  }
+  if (!timingSet) {
+    try {
+      const timingSetsSvc = require('../timingSets.service');
+      const sets = await timingSetsSvc.getTimingSets();
+      if (Array.isArray(sets) && sets.length > 0) {
+        const clsYear = cls.year ? String(cls.year).trim().toUpperCase() : '';
+        const TO_ROMAN_MAP = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV' };
+        const clsYearRoman = TO_ROMAN_MAP[clsYear] || clsYear;
+        timingSet = sets.find(s => cls.timingSetCode && s.code === cls.timingSetCode) ||
+          (clsYear ? sets.find(s => Array.isArray(s.applicableYears) && (s.applicableYears.includes(clsYear) || s.applicableYears.includes(clsYearRoman))) : null) ||
+          sets.find(s => s.isDefault) ||
+          sets[0];
       }
     } catch (_) {}
   }
@@ -102,24 +123,40 @@ async function loadTodayPlan(reqUser, nowP) {
       ];
 
   // Compile slots for the entire week from canonical date-aware resolver (ENV-7, PUB-15)
+  const normalizeDayName = (rawDay, fallbackKey = '') => {
+    const map = {
+      mon: 'Monday', monday: 'Monday',
+      tue: 'Tuesday', tuesday: 'Tuesday',
+      wed: 'Wednesday', wednesday: 'Wednesday',
+      thu: 'Thursday', thursday: 'Thursday',
+      fri: 'Friday', friday: 'Friday',
+      sat: 'Saturday', saturday: 'Saturday',
+      sun: 'Sunday', sunday: 'Sunday'
+    };
+    const cand = String(rawDay || '').trim().toLowerCase();
+    if (map[cand]) return map[cand];
+    const keyPart = String(fallbackKey || '').split('_')[0].trim().toLowerCase();
+    if (map[keyPart]) return map[keyPart];
+    return String(rawDay || '').trim();
+  };
+
   let allSlots = [];
   const resolved = await getTimetable(classId, todayDateStr);
   const planNotice = resolved?.notice || null;
   if (resolved && resolved.slots && Object.keys(resolved.slots).length > 0) {
-    const dayMap = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday' };
     Object.entries(resolved.slots).forEach(([k, raw]) => {
-      if (!raw) return;
-      const sDay = dayMap[raw.day] || raw.day || '';
+      if (!raw || raw.isSpanContinuation) return;
+      const sDay = normalizeDayName(raw.day, k);
       const pNum = typeof raw.period === 'number' ? raw.period : (parseInt(String(raw.period || k).replace(/\D/g, ''), 10) || 1);
       allSlots.push({
         day: sDay,
         period: pNum,
-        subject: raw.subject || raw.subjectName || '',
+        subject: raw.subject || raw.subjectName || raw.activityLabel || '',
         subjectId: raw.subjectId || null,
         teacher: raw.teacher || raw.teacherName || '',
         teacherId: raw.teacherId || null,
         teacherTrackId: raw.teacherTrackId || '',
-        room: raw.room || raw.hallNo || '',
+        room: raw.room || raw.hallNo || raw.hallName || raw.roomName || '',
         type: raw.type || (raw.isLab ? 'Lab' : 'Theory'),
         isLab: Boolean(raw.isLab || raw.type === 'Lab'),
         span: raw.span || raw.duration || 1
@@ -134,24 +171,30 @@ async function loadTodayPlan(reqUser, nowP) {
       }
     } catch (_) {}
     if (prodVer && prodVer.snapshot) {
-        const rawSlots = Array.isArray(prodVer.snapshot.slots) ? prodVer.snapshot.slots : (prodVer.snapshot.grid || []);
-        const dayMap = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday' };
-        rawSlots.forEach(raw => {
-          if (!raw) return;
-          const sDay = dayMap[raw.day] || raw.day || '';
-          const pNum = typeof raw.period === 'number' ? raw.period : (parseInt(String(raw.period).replace(/\D/g, ''), 10) || 1);
-          allSlots.push({
-            day: sDay,
-            period: pNum,
-            subject: raw.subject || raw.subjectName || '',
-            teacher: raw.teacher || raw.teacherName || '',
-            room: raw.room || raw.hallNo || '',
-            type: raw.type || (raw.isLab ? 'Lab' : 'Theory'),
-            isLab: Boolean(raw.isLab || raw.type === 'Lab'),
-            span: raw.span || 1
-          });
+      const rawEntries = Array.isArray(prodVer.snapshot.slots)
+        ? prodVer.snapshot.slots.map((r, i) => [String(i), r])
+        : (prodVer.snapshot.slots && typeof prodVer.snapshot.slots === 'object'
+          ? Object.entries(prodVer.snapshot.slots)
+          : (Array.isArray(prodVer.snapshot.grid) ? prodVer.snapshot.grid.map((r, i) => [String(i), r]) : []));
+      rawEntries.forEach(([k, raw]) => {
+        if (!raw || raw.isSpanContinuation) return;
+        const sDay = normalizeDayName(raw.day, k);
+        const pNum = typeof raw.period === 'number' ? raw.period : (parseInt(String(raw.period || k).replace(/\D/g, ''), 10) || 1);
+        allSlots.push({
+          day: sDay,
+          period: pNum,
+          subject: raw.subject || raw.subjectName || raw.activityLabel || '',
+          subjectId: raw.subjectId || null,
+          teacher: raw.teacher || raw.teacherName || '',
+          teacherId: raw.teacherId || null,
+          teacherTrackId: raw.teacherTrackId || '',
+          room: raw.room || raw.hallNo || raw.hallName || raw.roomName || '',
+          type: raw.type || (raw.isLab ? 'Lab' : 'Theory'),
+          isLab: Boolean(raw.isLab || raw.type === 'Lab'),
+          span: raw.span || raw.duration || 1
         });
-      }
+      });
+    }
   }
 
   // F6: Ensure no raw ObjectIds display as subject names on student screen

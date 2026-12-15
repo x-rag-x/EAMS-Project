@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Muster · Shared Timetable</title>
+  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=DM+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/timetable.tokens.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/timetableShare.css?v=1.0.0">
+  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/router.shared.js"></script>
+  <script defer src="/js/core/escape.js"></script>
+  <script src="/js/core/icons.js?v=2.6.2"></script>
+</head>
+<body class="ts-body">
+  <header class="ts-topbar">
+    <div class="ts-brand-wrap">
+      <a href="/home" class="ts-back-link" title="Back to App Hub">
+        <re-icon icon="arrow-left"></re-icon>
+        <span>App Hub</span>
+      </a>
+      <div class="ts-divider"></div>
+      <div class="ts-brand">
+        <span class="ts-brand-dot" aria-hidden="true"></span>
+        <div>
+          <div class="ts-title" id="ts-page-title">Shared Timetable</div>
+          <div class="ts-subtitle" id="ts-page-subtitle">Read-only workspace access</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ts-meta-bar" id="ts-meta-bar">
+      <span class="ts-pill ts-pill-role" id="ts-access-pill">Loading…</span>
+      <span class="ts-pill ts-pill-sync" id="ts-sync-pill" hidden>Live Sync</span>
+      <a href="/timetable/share" class="ts-btn ts-btn-ghost" id="ts-all-shares-btn" hidden>All Shared Links</a>
+      <a href="/timetable" class="ts-btn ts-btn-primary" id="ts-open-main-btn" hidden>Open in Timetable</a>
+    </div>
+  </header>
+
+  <main class="ts-main">
+    <section id="ts-loading-view" class="ts-state-card">
+      <div class="ts-spinner" aria-hidden="true"></div>
+      <h2 class="ts-state-title">Loading shared timetable…</h2>
+      <p class="ts-state-desc">Verifying your per-user share link and fetching the latest schedule.</p>
+    </section>
+
+    <section id="ts-error-view" class="ts-state-card ts-state-error" hidden>
+      <div class="ts-state-icon"><re-icon icon="lock"></re-icon></div>
+      <h2 class="ts-state-title" id="ts-error-title">Access Unavailable</h2>
+      <p class="ts-state-desc" id="ts-error-desc">Unable to open this shared timetable link.</p>
+      <div class="ts-state-actions">
+        <a href="/timetable/share" class="ts-btn ts-btn-primary">My Shared Timetables</a>
+        <a href="/home" class="ts-btn ts-btn-ghost">Back to App Hub</a>
+      </div>
+    </section>
+
+    <section id="ts-index-view" class="ts-index-wrap" hidden>
+      <div class="ts-index-head">
+        <div>
+          <h1 class="ts-index-h1">Shared With You</h1>
+          <p class="ts-index-sub">Select a shared timetable workspace or class below. Each link uses your unique personal access token.</p>
+        </div>
+      </div>
+      <div id="ts-index-grid" class="ts-index-grid"></div>
+    </section>
+
+    <section id="ts-workspace-view" class="ts-workspace-wrap" hidden>
+      <div class="ts-info-strip">
+        <div class="ts-info-left">
+          <div class="ts-ws-badges">
+            <span class="ts-badge ts-badge-dept" id="ts-dept-badge">—</span>
+            <span class="ts-badge ts-badge-year" id="ts-term-badge">—</span>
+            <span class="ts-badge ts-badge-ro" id="ts-readonly-badge">Read-Only Matrix</span>
+          </div>
+          <div class="ts-shared-meta" id="ts-shared-meta"></div>
+        </div>
+        <div class="ts-info-right">
+          <button type="button" class="ts-btn ts-btn-ghost" id="ts-refresh-btn">Refresh</button>
+          <button type="button" class="ts-btn ts-btn-accent" id="ts-toggle-comments-btn">
+            Comments (<span id="ts-total-comments-count">0</span>)
+          </button>
+        </div>
+      </div>
+
+      <div class="ts-class-bar" id="ts-class-bar" hidden></div>
+
+      <div class="ts-layout" id="ts-layout">
+        <div class="ts-matrix-panel">
+          <div class="ts-matrix-head">
+            <div>
+              <h2 class="ts-matrix-class-name" id="ts-active-class-name">Class Schedule</h2>
+              <p class="ts-matrix-hint" id="ts-matrix-hint">Hover or click a slot to inspect details.</p>
+            </div>
+            <div class="ts-legend">
+              <span><i class="ts-dot ts-dot-theory"></i>Theory</span>
+              <span><i class="ts-dot ts-dot-lab"></i>Lab</span>
+              <span><i class="ts-dot ts-dot-comment"></i>Has Comments</span>
+            </div>
+          </div>
+
+          <div class="ts-table-scroll">
+            <table class="ts-grid" id="ts-matrix-table">
+              <thead id="ts-matrix-thead"></thead>
+              <tbody id="ts-matrix-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <aside class="ts-comments-panel" id="ts-comments-panel" hidden>
+          <div class="ts-comments-head">
+            <div>
+              <h3 class="ts-comments-title" id="ts-comments-title">Linked Comments</h3>
+              <div class="ts-comments-sub" id="ts-comments-sub">Synced directly with Main Timetable Matrix</div>
+            </div>
+            <div class="ts-comments-head-actions">
+              <button type="button" class="ts-chip-btn" id="ts-clear-slot-filter-btn" hidden>All Slots</button>
+              <button type="button" class="ts-icon-close" id="ts-close-comments-btn" aria-label="Close comments">&times;</button>
+            </div>
+          </div>
+
+          <div class="ts-comments-filter-bar">
+            <label class="ts-filter-label">
+              <span>Slot Filter:</span>
+              <strong id="ts-active-anchor-label">Entire Class / Workspace</strong>
+            </label>
+          </div>
+
+          <div class="ts-comments-list" id="ts-comments-list"></div>
+
+          <div class="ts-comment-composer" id="ts-comment-composer" hidden>
+            <textarea id="ts-comment-input" class="ts-textarea" rows="3" maxlength="2000" placeholder="Add a comment on this slot or class (updates main Timetable Matrix live)…"></textarea>
+            <div class="ts-composer-foot">
+              <span class="ts-composer-hint" id="ts-composer-hint">Visible on main Timetable Matrix</span>
+              <button type="button" class="ts-btn ts-btn-primary" id="ts-submit-comment-btn">Post Comment</button>
+            </div>
+          </div>
+
+          <div class="ts-comment-ro-note" id="ts-comment-ro-note" hidden>
+            You have <strong>View-Only</strong> access. Ask the coordinator for <strong>Comment</strong> access to post notes.
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <script defer src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script defer src="/js/core/api.js"></script>
+  <script defer src="/js/core/toast.js"></script>
+  <script defer src="/js/shared/ttTime.shared.js?v=2.6.6-p6-fix2"></script>
+  <script defer src="/js/pages/timetableShare.page.js?v=1.0.0"></script>
+</body>
+</html>

@@ -15,6 +15,8 @@ const { logAction } = require('../utils/logAction');
 const { evaluateDeviceTrust } = require('../utils/deviceTrust');
 const { verifyAttendanceGeofence } = require('../utils/geofence');
 const { verifySessionOwner } = require('../utils/assignmentAuth');
+const { maskRegNo } = require('../utils/sessionRoomResolver');
+const { pushContextToRoomBoards, pushAttendanceMarkToRoomBoards } = require('../services/board.socket');
 const {
   encryptQrPayload,
   decryptQrPayload,
@@ -133,6 +135,9 @@ router.get('/qr-data/:sessionId', authMiddleware, validate(S['GET /qr-data/:sess
         M.LiveSession.updateOne({ _id: session._id }, { active: false }),
         M.ScanLiveSession.updateOne({ sessionTrackId: session.trackId }, { active: false, endedAt: new Date() })
       ]);
+      if (session.showOnBoard && session.roomId) {
+        pushContextToRoomBoards(session.roomId).catch(() => {});
+      }
       return res.json({ active: false, error: 'Session rotation time completed', expired: true });
     }
 
@@ -713,6 +718,16 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
         );
       } catch (scanUpdErr) {
         console.warn('ScanLiveSession update warning:', scanUpdErr.message);
+      }
+
+      if (liveSession.showOnBoard && liveSession.roomId) {
+        pushAttendanceMarkToRoomBoards(liveSession.roomId, {
+          sessionTrackId: liveSession.trackId,
+          mode: 'scanlive',
+          studentName: studentName || 'Student',
+          maskedRegNo: maskRegNo(regNo),
+          markedAt: recordPayload.markedAt.toISOString()
+        });
       }
 
       return res.json({

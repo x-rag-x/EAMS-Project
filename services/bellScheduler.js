@@ -61,17 +61,19 @@ async function tick() {
 
       const currentPeriodNum = context.period?.periodNumber || null;
       const currentStatus = context.state;
+      const currentClassId = context.slot?.classId ? String(context.slot.classId) : null;
 
       const key = String(roomId);
       const last = lastKnownPeriods.get(key);
 
-      // Detect period boundary crossing
+      // Detect period boundary crossing or occupant class switch
       if (last) {
         const periodChanged = last.periodNumber !== currentPeriodNum;
         const statusChanged = last.scheduleStatus !== currentStatus;
+        const classChanged = last.classId !== currentClassId;
 
-        if (periodChanged || statusChanged) {
-          console.log(`[BellScheduler] Room ${roomId}: period ${last.periodNumber}->${currentPeriodNum}, status ${last.scheduleStatus}->${currentStatus}`);
+        if (periodChanged || statusChanged || classChanged) {
+          console.log(`[BellScheduler] Room ${roomId}: period ${last.periodNumber}->${currentPeriodNum}, status ${last.scheduleStatus}->${currentStatus}, class ${last.classId}->${currentClassId}`);
           roomsToUpdate.add(roomId);
         }
       }
@@ -79,7 +81,8 @@ async function tick() {
       // Update last known state
       lastKnownPeriods.set(key, {
         periodNumber: currentPeriodNum,
-        scheduleStatus: currentStatus
+        scheduleStatus: currentStatus,
+        classId: currentClassId
       });
     } catch (err) {
       console.error(`[BellScheduler] Error resolving context for room ${roomId}:`, err.message);
@@ -106,7 +109,8 @@ async function forcePushRoomContext(roomId) {
     const context = await resolveRoomCurrentContext(roomId);
     lastKnownPeriods.set(String(roomId), {
       periodNumber: context.period?.periodNumber || null,
-      scheduleStatus: context.state
+      scheduleStatus: context.state,
+      classId: context.slot?.classId ? String(context.slot.classId) : null
     });
     return true;
   } catch (err) {

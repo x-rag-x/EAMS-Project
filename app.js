@@ -324,6 +324,19 @@ app.get('/tt-sw.js', (req, res) => {
   res.sendFile(path.resolve(__dirname, 'public/js/tt-sw.js'));
 });
 
+// Local vendor libraries for client-side Excel (.xlsx) & PDF generation (offline-safe & 'self' CSP)
+const VENDOR_ASSETS = {
+  '/vendor/exceljs.min.js': path.join(__dirname, 'node_modules/exceljs/dist/exceljs.min.js'),
+  '/vendor/pdfmake.min.js': path.join(__dirname, 'node_modules/pdfmake/build/pdfmake.min.js'),
+  '/vendor/vfs_fonts.js': path.join(__dirname, 'node_modules/pdfmake/build/vfs_fonts.js'),
+};
+Object.entries(VENDOR_ASSETS).forEach(([routePath, filePath]) => {
+  app.get(routePath, (req, res) => {
+    res.setHeader('Cache-Control', cfg.NODE_ENV === 'production' ? 'public, max-age=604800' : 'public, max-age=3600');
+    res.sendFile(filePath);
+  });
+});
+
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html')) {
@@ -363,6 +376,10 @@ app.use('/api', writeIpCeilingLimiter, systemLockGuard, setNoStoreHeaders, requi
 // Forward direct /timetable API requests to index router with write limiter + no-store, or serve timetable shell for HTML navigation (P3-T9, SHR-9, M8)
 app.use('/timetable', (req, res, next) => {
   if (req.accepts('html') && (req.method === 'GET' || req.method === 'HEAD') && !req.url.startsWith('/api') && !req.headers['x-requested-with']) {
+    const cleanPath = String(req.url || '').split('?')[0];
+    if (/^\/share(?:\/|$)/i.test(cleanPath)) {
+      return serveStampedHtml(path.join(__dirname, 'public', 'timetable-share.html'), res, req);
+    }
     return serveStampedHtml(path.join(__dirname, 'public', 'timetable.html'), res, req);
   }
   writeIpCeilingLimiter(req, res, (limitErr) => {

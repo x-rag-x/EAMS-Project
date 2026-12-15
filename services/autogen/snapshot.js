@@ -14,6 +14,8 @@ const { computeSeniorityScore } = require('../workload');
 const { isPristineDraft } = require('../pristineDraft');
 const { timingSetCodeForYear } = require('../../utils/timingSet');
 const { normalizeYearRange } = require('../../utils/yearFormat');
+const ttRulebook = require('../ttRulebook');
+const timingSetsService = require('../timingSets.service');
 
 const WEEKDAYS_5 = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 const WEEKDAYS_6 = [...WEEKDAYS_5, 'Saturday'];
@@ -368,6 +370,12 @@ async function buildWorkspaceSnapshot(params = {}) {
     targetClassId = null,
     saturdayMode = 'Mode 1'
   } = params;
+  const enabledRules = params.enabledRules || await ttRulebook.getEnabledRulesMap();
+  const timingSets = Array.isArray(params.timingSets) && params.timingSets.length
+    ? TTTime.applyTimingSets(params.timingSets)
+    : await timingSetsService.getTimingSets();
+  const gen6Enabled = ttRulebook.isEnabledInMap(enabledRules, 'GEN-6');
+  const env10Enabled = ttRulebook.isEnabledInMap(enabledRules, 'ENV-10');
 
   const workspace = await safeFindById(M.TimetableWorkspace, workspaceId);
   if (!workspace) {
@@ -545,43 +553,47 @@ async function buildWorkspaceSnapshot(params = {}) {
     };
   });
 
-  // GEN-6 + sibling draft override for non-target classes in SAME workspace
+  // GEN-6 + sibling draft override for non-target classes in SAME workspace (when GEN-6 enabled)
   const productionSlots = [];
   const overriddenClassIds = new Set();
 
-  for (const dd of currentWsDrafts) {
-    const cid = String(dd.classId);
-    if (targetClassIdSet.has(cid) || isPristineDraft(dd)) continue;
-    overriddenClassIds.add(cid);
-    const clsName = dd.className || 'Draft';
-    for (const b of extractBlocksFromSource(dd.grid, cid)) {
-      productionSlots.push({ ...b, classId: cid, className: clsName });
+  if (gen6Enabled) {
+    for (const dd of currentWsDrafts) {
+      const cid = String(dd.classId);
+      if (targetClassIdSet.has(cid) || isPristineDraft(dd)) continue;
+      overriddenClassIds.add(cid);
+      const clsName = dd.className || 'Draft';
+      for (const b of extractBlocksFromSource(dd.grid, cid)) {
+        productionSlots.push({ ...b, classId: cid, className: clsName });
+      }
+    }
+
+    for (const prodDoc of allProdDocs) {
+      const cid = String(prodDoc.classId);
+      if (targetClassIdSet.has(cid) || overriddenClassIds.has(cid)) continue;
+      const clsName = prodDoc.className || 'Production';
+      for (const b of extractBlocksFromSource(prodDoc.slots, cid)) {
+        productionSlots.push({ ...b, classId: cid, className: clsName });
+      }
     }
   }
 
-  for (const prodDoc of allProdDocs) {
-    const cid = String(prodDoc.classId);
-    if (targetClassIdSet.has(cid) || overriddenClassIds.has(cid)) continue;
-    const clsName = prodDoc.className || 'Production';
-    for (const b of extractBlocksFromSource(prodDoc.slots, cid)) {
-      productionSlots.push({ ...b, classId: cid, className: clsName });
-    }
-  }
-
-  // D7 softOccupancy (ENV-10) from other open workspaces' drafts
+  // D7 softOccupancy (ENV-10) from other open workspaces' drafts (when ENV-10 enabled)
   const draftSlots = [];
-  for (const od of otherWsDrafts) {
-    const cid = String(od.classId);
-    if (targetClassIdSet.has(cid)) continue; // another draft of a class this run builds
-    const wsMeta = otherWsById.get(String(od.workspaceId));
-    for (const b of extractBlocksFromSource(od.grid, cid)) {
-      draftSlots.push({
-        ...b,
-        classId: cid,
-        className: od.className || 'Other Draft',
-        departmentId: wsMeta?.deptId ? String(wsMeta.deptId) : '',
-        deptName: wsMeta?.deptName || ''
-      });
+  if (env10Enabled) {
+    for (const od of otherWsDrafts) {
+      const cid = String(od.classId);
+      if (targetClassIdSet.has(cid)) continue; // another draft of a class this run builds
+      const wsMeta = otherWsById.get(String(od.workspaceId));
+      for (const b of extractBlocksFromSource(od.grid, cid)) {
+        draftSlots.push({
+          ...b,
+          classId: cid,
+          className: od.className || 'Other Draft',
+          departmentId: wsMeta?.deptId ? String(wsMeta.deptId) : '',
+          deptName: wsMeta?.deptName || ''
+        });
+      }
     }
   }
 
@@ -676,6 +688,8 @@ async function buildWorkspaceSnapshot(params = {}) {
     combinedGroups,
     productionSlots,
     draftSlots,
+    enabledRules,
+    timingSets,
     classConfigs,
     baseVersions
   };

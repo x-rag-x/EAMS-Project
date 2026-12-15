@@ -42,9 +42,18 @@ function groupOps(ops) {
  * @param {string} [classId] limit to one class
  * @returns {{undo: string[], redo: string[]}} step ids, newest last
  */
+const NON_GRID_AUDIT_TYPES = new Set([
+  'comment.add',
+  'comment.resolve',
+  'autogen.option',
+  'autogen.clash_resolve'
+]);
+
 function historyStacks(ops, userId, classId = null) {
   const mine = (ops || []).filter(op =>
-    sameId(op.userId, userId) && (!classId || sameId(op.classId, classId)));
+    sameId(op.userId, userId) &&
+    (!classId || sameId(op.classId, classId)) &&
+    !NON_GRID_AUDIT_TYPES.has(op.type));
   const undo = [];
   const redo = [];
   for (const step of groupOps(mine)) {

@@ -112,16 +112,9 @@ async function scopeMiddleware(req, res, next) {
     let actingInfo = false;
 
     if (isPrincipalUser) {
-      if (requestedAs === 'hod' && requestedDept) {
-        if (!allDeptCodes.includes(requestedDept)) {
-          return res.status(404).json({ error: `Department '${requestedDept}' not found` });
-        }
-        asRole = 'hod';
-        deptCodes = [requestedDept];
-      } else {
-        asRole = 'principal';
-        deptCodes = allDeptCodes;
-      }
+      // D5: Principal view-as-HOD removed; department switcher handles drill-down
+      asRole = 'principal';
+      deptCodes = allDeptCodes;
     } else {
       // HOD or Acting HOD
       if (requestedAs === 'principal') {
@@ -169,8 +162,8 @@ async function scopeMiddleware(req, res, next) {
         cancelPeriod: true,
         moveRoom: true,
         addExtraClass: true,
-        approveUnlockRequest: true,
-        permitFacultyLeave: true,
+        approveUnlockRequest: !isPrincipalView,
+        permitFacultyLeave: !isPrincipalView,
         finalApproveFacultyLeave: isPrincipalView,
         setDeptLeavePolicy: !isPrincipalView && !actingInfo,
         studentODHODStage: true,

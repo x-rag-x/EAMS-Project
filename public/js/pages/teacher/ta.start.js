@@ -7,7 +7,7 @@
   'use strict';
   var TA = window.TeacherTA, L = TA.L, esc = TA.esc;
   var root = null;
-  var S = { loading: true, error: '', week: null, days: {}, day: '', selKey: '', manual: false, m: { classId: '', subjectId: '', date: '', per: {} }, mMatch: null, n: null, toast: '' };
+  var S = { loading: true, error: '', week: null, days: {}, day: '', selKey: '', manual: false, m: { classId: '', subjectId: '', date: '', per: {} }, mMatch: null, n: null, toast: '', wake: null, wakeCode: '' };
 
   var NOW = function () { return TA.now(); };
 
@@ -83,7 +83,7 @@
     var st = stateOf(date, b);
     if (!st.selectable) return;
     S.manual = false; S.selKey = date + '|' + key;
-    TA.sel = { classId: b.classId, className: b.className, subjectId: b.subjectId, subjectName: b.subject, date: date, periodNumbers: b.periodNumbers.slice(), start: b.start, end: b.end, kind: st.kind, note: st.note, sessionId: b.sessionId, attendance: b.attendance, editUntil: st.editUntil, inTimetable: true, role: b.role };
+    TA.sel = { classId: b.classId, className: b.className, subjectId: b.subjectId, subjectName: b.subject, date: date, periodNumbers: b.periodNumbers.slice(), start: b.start, end: b.end, room: b.room || '', roomId: b.roomId || '', kind: st.kind, note: st.note, sessionId: b.sessionId, attendance: b.attendance, editUntil: st.editUntil, inTimetable: true, role: b.role };
     S.n = null; loadCount();
   }
   function loadCount() {
@@ -114,7 +114,7 @@
       S.mMatch = !!hit;
       var cls = classOptions().find(function (c) { return c.id === String(m.classId); }), sub = subjectOptions(m.classId).find(function (s) { return s.id === String(m.subjectId); });
       var diff = L.dayDiff(m.date, today), kind = diff > 0 ? 'later' : (diff < 0 ? 'miss' : 'now');
-      TA.sel = { classId: String(m.classId), className: cls ? cls.name : '', subjectId: String(m.subjectId), subjectName: sub ? sub.name : '', date: m.date, periodNumbers: per, start: hit ? hit.start : '', end: hit ? hit.end : '', kind: kind, note: 'Not in your timetable', inTimetable: !!hit, sessionId: hit ? hit.sessionId : null, attendance: hit ? hit.attendance : null };
+      TA.sel = { classId: String(m.classId), className: cls ? cls.name : '', subjectId: String(m.subjectId), subjectName: sub ? sub.name : '', date: m.date, periodNumbers: per, start: hit ? hit.start : '', end: hit ? hit.end : '', room: (hit && hit.room) || '', roomId: (hit && hit.roomId) || '', kind: kind, note: 'Not in your timetable', inTimetable: !!hit, sessionId: hit ? hit.sessionId : null, attendance: hit ? hit.attendance : null };
       S.n = null; loadCount();
     });
   }
@@ -175,7 +175,7 @@
     var sel = TA.sel, notIn = S.manual && S.mMatch === false ? matchMode() : null;
     var kind = sel ? sel.kind : '';
     var av = L.methodAvailability({ kind: kind, policy: pol, notInTimetable: notIn === 'block' ? 'block' : null });
-    var html = head() +
+    var html = head() + wakeBanner() +
       (enf ? '<div class="ban g" role="note">' + TA.icon('info', 18) + '<span><b>Timetable enforced.</b> You can mark only your scheduled slots and approved substitutions. Classes, subjects and periods come from your timetable.</span></div>' : '') +
       (kind === 'miss' && sel ? '<div class="ban a" role="note">' + TA.icon('alert-triangle', 16) + '<span><b>Late marking.</b> ' + esc(sel.className) + ' ' + esc(L.periodLabel(sel.periodNumbers)) + ' on ' + esc(L.dmy(sel.date)) + ' was not marked. You can mark it with roll call.</span></div>' : '') +
       (locked ? '<div class="ban r" role="alert">' + TA.icon('lock', 16) + '<span><b>Attendance marking is locked by the administrator.</b> You can still view saved attendance. Ask the admin office to unlock marking.</span></div>' : '') +
@@ -183,9 +183,27 @@
     root.innerHTML = html;
   }
 
+  function wakeBanner() {
+    var w = S.wake;
+    if (!w) return '';
+    if (w.ok) return '<div class="ban g" role="status">' + TA.icon('monitor', 16) + '<span><b>Smart Board ready.</b> ' + esc(w.message) + '</span></div>';
+    if (w.err) {
+      var cls = w.code === 'NO_CURRENT_SLOT' ? 'a' : 'r';
+      var pairForm = w.canPairByCode
+        ? '<div class="ta-rw" style="margin-top:8px;gap:8px;align-items:center">' +
+            '<input class="fi" style="max-width:140px" maxlength="6" inputmode="numeric" placeholder="6-digit code" value="' + esc(S.wakeCode || '') + '" data-ta-input="wakecode" autocomplete="off" aria-label="Smart Board 6-digit pairing code">' +
+            '<button class="bt sm pri" type="button" data-ta="paircode"' + (w.pairBusy ? ' disabled' : '') + '>' + TA.icon('key', 14) + ' ' + (w.pairBusy ? 'Pairing…' : 'Pair Board') + '</button>' +
+          '</div>'
+        : '';
+      return '<div class="ban ' + cls + '" role="alert">' + TA.icon('alert-triangle', 16) + '<div><b>Wake Up Board:</b> ' + esc(w.err) + pairForm + '</div></div>';
+    }
+    return '';
+  }
+
   function head() {
-    var pol = TA.policy;
-    return '<div class="hd"><div><h2>Which class are you taking?</h2><p>Pick a slot from this week’s timetable, then choose how to take attendance.</p></div><span class="sp">' +
+    var pol = TA.policy, wakeBusy = !!(S.wake && S.wake.busy);
+    return '<div class="hd"><div><h2>Which class are you taking?</h2><p>Pick a slot from this week’s timetable, then choose how to take attendance.</p></div><span class="sp" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+      '<button class="bt sm" type="button" data-ta="wakeup"' + (wakeBusy ? ' disabled' : '') + '>' + TA.icon('zap', 14) + ' ' + (wakeBusy ? 'Waking…' : 'Wake Up Board') + '</button>' +
       (pol && matchMode() === 'block' ? TA.chip('g', 'Timetable enforced', 'shield-check') : '') + '</span></div>' + (S.toast ? TA.toastBar(S.toast) : '');
   }
 
@@ -233,7 +251,7 @@
   function summary(sel) {
     if (!sel) return '<div class="sum" aria-live="polite"><div><small>Taking attendance for</small><b>Pick a class above</b><p>Choose a slot from your schedule or pick another class.</p></div></div>';
     var left = sel.kind === 'now' && sel.end ? Math.max(0, L.toMin(sel.end) - NOW().nowMin) + ' min left in this slot' : (sel.kind === 'ok' || sel.kind === 'lk' ? sel.note : sel.note);
-    return '<div class="sum" aria-live="polite"><div><small>Taking attendance for</small><b>' + esc(sel.className) + ' · ' + esc(sel.subjectName) + '</b><p>' + esc(L.periodLabel(sel.periodNumbers)) + (sel.start ? ' · ' + esc(L.fmt12(sel.start)) + ' – ' + esc(L.fmt12(sel.end)) : '') + ' · ' + esc(L.longDate(sel.date)) + '</p></div>' +
+    return '<div class="sum" aria-live="polite"><div><small>Taking attendance for</small><b>' + esc(sel.className) + ' · ' + esc(sel.subjectName) + '</b><p>' + esc(L.periodLabel(sel.periodNumbers)) + (sel.start ? ' · ' + esc(L.fmt12(sel.start)) + ' – ' + esc(L.fmt12(sel.end)) : '') + (sel.room ? ' · Room ' + esc(sel.room) : '') + ' · ' + esc(L.longDate(sel.date)) + '</p></div>' +
       '<div class="sp"><span class="pill">' + TA.icon('users', 14) + ' ' + (S.n == null ? '…' : S.n) + ' students</span><span class="pill">' + TA.icon('clock', 14) + ' ' + esc(left) + '</span></div></div>';
   }
   function topicBlock() {
@@ -291,7 +309,55 @@
     mdate: function (el) { S.m.date = el.value; evalManual().then(render); },
     topic: function (el) { TA.topic = el.value; },
     notes: function (el) { TA.notes = el.value; },
-    reload: function () { init(null); },
+    reload: function () { S.wake = null; S.wakeCode = ''; init(null); },
+    wakecode: function (el) { S.wakeCode = String(el.value || '').replace(/\D/g, '').slice(0, 6); },
+    wakeup: function (el) {
+      S.wake = { busy: true }; render();
+      TA.busy(el, function () {
+        return TA.post('/api/timetable/boards/wake-up', {}).then(function (d) {
+          S.wake = { ok: true, message: d.message || ('Smart Board woken up' + (d.room && d.room.hallNo ? ' for Room ' + d.room.hallNo : '') + '.') };
+        });
+      }, function (e) {
+        var ed = (e && e.data) || {};
+        S.wake = {
+          err: e.message || 'Could not wake up Smart Board.',
+          code: ed.code || '',
+          canPairByCode: !!ed.canPairByCode,
+          roomId: ed.roomId || '',
+          roomHallNo: ed.roomHallNo || ''
+        };
+      }).then(function () { render(); });
+    },
+    paircode: function (el) {
+      var code = String(S.wakeCode || '').trim();
+      if (!/^\d{6}$/.test(code)) {
+        if (S.wake) { S.wake.err = 'Enter the 6-digit pairing code shown on the board.'; }
+        render();
+        return;
+      }
+      var curWake = S.wake || {};
+      curWake.pairBusy = true;
+      S.wake = curWake;
+      render();
+      TA.busy(el, function () {
+        return TA.post('/api/timetable/boards/pair-by-code', {
+          code: code,
+          roomId: curWake.roomId || undefined
+        }).then(function (d) {
+          S.wakeCode = '';
+          S.wake = { ok: true, message: d.message || 'Board paired and woken up for your room.' };
+        });
+      }, function (e) {
+        var ed = (e && e.data) || {};
+        S.wake = {
+          err: e.message || 'Pairing failed.',
+          code: ed.code || curWake.code || '',
+          canPairByCode: curWake.canPairByCode !== false,
+          roomId: curWake.roomId || '',
+          roomHallNo: curWake.roomHallNo || ''
+        };
+      }).then(function () { render(); });
+    },
     method: function (el) {
       var k = el.getAttribute('data-m');
       if (!ready()) return;

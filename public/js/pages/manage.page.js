@@ -155,9 +155,8 @@ function applyManageReadOnlyRestrictions() {
       loader.classList.add('loader-fade');
       setTimeout(function () {
         loader.style.display = 'none';
-        // Fire queued toasts after loader is visually gone
-        _toastQueue.forEach(function (a) { dbToast(a[0], a[1], a[2]); });
-        _toastQueue = [];
+        // Fire queued toasts after loader is visually gone (one by one, stacked)
+        if (typeof flushToastQueue === 'function') flushToastQueue();
       }, 360);
     }
     document.getElementById('app-shell').classList.add('vis');

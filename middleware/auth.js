@@ -484,6 +484,19 @@ async function authMiddleware(req, res, next) {
         if (activeWindows && activeWindows.length > 0) {
           const reqPath = String(req.originalUrl || req.url || '').split('?')[0];
           const userIdStr = String(user?._id || req.user?._id || '');
+          const userIdCandidates = [userIdStr, req.user?.teacherId ? String(req.user.teacherId) : '', req.user?.roleId ? String(req.user.roleId) : ''].filter(Boolean);
+          const matchesCoordWindow = (w) => {
+            if (!w) return false;
+            if (typeof maintenanceWindowService.isUserCoordinatorForWindow === 'function') {
+              if (maintenanceWindowService.isUserCoordinatorForWindow({ user: req.user || user, access, win: w })) return true;
+            }
+            return Boolean(
+              userIdCandidates.length && (
+                (w.coordinatorId && userIdCandidates.includes(String(w.coordinatorId))) ||
+                (Array.isArray(w.allowedUsers) && w.allowedUsers.some(id => userIdCandidates.includes(String(id))))
+              )
+            );
+          };
           let windowAdmitted = false;
 
           const isSudoUser = Boolean(
@@ -502,12 +515,14 @@ async function authMiddleware(req, res, next) {
             isSuperAdmin(req.user)
           );
 
-          // Sudo admin is allowed through on maintenance window management routes
-          // (end-early, reschedule, active window inspection) even while the window is running
-          const isSudoMaintenanceRoute = isSudoUser && (
-            (/\/maintenance-windows\/[^/]+\/(?:end-early|reschedule|active)(?:\/|$)/.test(reqPath)) ||
+          // Sudo admin (and Super Admin on stop/cancel/active) allowed through on maintenance management routes
+          const isSudoMaintenanceRoute = (isSudoUser && (
+            (/\/maintenance-windows\/[^/]+\/(?:end-early|cancel|reschedule|active)(?:\/|$)/.test(reqPath)) ||
             reqPath.endsWith('/maintenance-windows/active')
-          );
+          )) || (isSudoOrSuperAdmin && (
+            (/\/maintenance-windows\/[^/]+\/(?:end-early|cancel)(?:\/|$)/.test(reqPath)) ||
+            reqPath.endsWith('/maintenance-windows/active')
+          ));
 
           // Force-edit routes: match pathname only (M9: ignore query string)
           const isForceEditRoute = /\/(?:force-edit|force-edit-slot|force-edit-resolve)(?:\/|$)/.test(reqPath);
@@ -593,12 +608,7 @@ async function authMiddleware(req, res, next) {
           // (except for that window's coordinator or sudo on window management routes)
           const liveRunWindow = !windowAdmitted && activeWindows.find(w => !w.runFinishedAt && !w.hasOpenErrors && !maintenanceWindowService.isAfter0815Cutoff(w));
           if (liveRunWindow) {
-            const isCoordForLive = Boolean(
-              userIdStr && (
-                userIdStr === String(liveRunWindow.coordinatorId) ||
-                (Array.isArray(liveRunWindow.allowedUsers) && liveRunWindow.allowedUsers.some(id => String(id) === userIdStr))
-              )
-            );
+            const isCoordForLive = matchesCoordWindow(liveRunWindow);
             if (!isCoordForLive && !isSudoMaintenanceRoute) {
               return res.status(503).json({
                 error: 'System is undergoing scheduled timetable maintenance.',
@@ -613,28 +623,27 @@ async function authMiddleware(req, res, next) {
           }
 
           // Rule b): If neither is in its live run, but either has open errors (before 08:15):
+          // Admit the window's coordinator and Sudo/Super Admin so they can fix errors or stop maintenance.
           const errorWindows = !windowAdmitted ? activeWindows.filter(w => w.hasOpenErrors && !maintenanceWindowService.isAfter0815Cutoff(w)) : [];
           if (!windowAdmitted && errorWindows.length > 0 && !isSudoMaintenanceRoute) {
-            return res.status(503).json({
-              error: 'System is undergoing scheduled timetable maintenance.',
-              maintenance: true,
-              message: 'Timetable push encountered errors during go-live. System remains in maintenance mode pending resolution (Rule PUB-21).',
-              windowTrackId: errorWindows[0].trackId,
-              endTime: errorWindows[0].endTime,
-              startedAt: errorWindows[0].startTime,
-              hasOpenErrors: true
-            });
+            const isCoordForError = errorWindows.some(w => matchesCoordWindow(w));
+            if (!isCoordForError && !isSudoOrSuperAdmin) {
+              return res.status(503).json({
+                error: 'System is undergoing scheduled timetable maintenance.',
+                maintenance: true,
+                message: 'Timetable push encountered errors during go-live. System remains in maintenance mode pending resolution (Rule PUB-21).',
+                windowTrackId: errorWindows[0].trackId,
+                endTime: errorWindows[0].endTime,
+                startedAt: errorWindows[0].startTime,
+                hasOpenErrors: true
+              });
+            }
           }
 
           // Rule d): Completed / run finished without open errors, holding until endTime (PUB-24)
           // Before endTime: only coordinator, sudo admin and super admin get in.
           if (!windowAdmitted && !liveRunWindow && errorWindows.length === 0 && past0815Windows.length === 0) {
-            const isAnyCoordinator = activeWindows.some(w =>
-              userIdStr && (
-                userIdStr === String(w.coordinatorId) ||
-                (Array.isArray(w.allowedUsers) && w.allowedUsers.some(id => String(id) === userIdStr))
-              )
-            );
+            const isAnyCoordinator = activeWindows.some(w => matchesCoordWindow(w));
             if (!isAnyCoordinator && !isSudoOrSuperAdmin) {
               return res.status(503).json({
                 error: 'System is undergoing scheduled timetable maintenance.',

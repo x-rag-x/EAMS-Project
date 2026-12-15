@@ -25,6 +25,9 @@ const app = require('./app');
 // Start HTTP & WebSocket server listener
 const http = require('http');
 const server = http.createServer(app);
+// Prevent Node's 5s default keepAliveTimeout from closing idle sockets mid-POST under Chrome reuse
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
 // Unified WebSocket upgrade router (B10): single router for /ws/board, /ws/monitor, /ws/timetable; closes unknown paths
 const { initBoardSocket, handleBoardUpgrade } = require('./services/board.socket');
 initBoardSocket(server, { attachUpgrade: false });
@@ -138,6 +141,9 @@ const onServerListen = () => {
     try { require('./utils/devRuntimeRegistry').registerStart(PORT); } catch (_) {}
   }
   console.log(`  [1/4] Environment   →  ${cfg.NODE_ENV}`);
+  if (cfg.NODE_ENV === 'development') {
+    console.log('        • Timetable   : TEST MODE, effective-date and go-live waits are OFF');
+  }
   console.log(`  [2/4] HTTP Server   →  http://${LISTEN_HOST || 'localhost'}:${PORT}`);
   console.log(`        • WebSockets  : /ws/board, /ws/monitor, /ws/timetable active`);
   if (isDevFastBoot) {

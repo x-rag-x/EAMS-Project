@@ -611,124 +611,153 @@
           <div class="page-hd">
             <div>
               <div class="page-title"><re-icon icon="calendar"></re-icon> Time Table Exports</div>
-              <div class="page-sub">Institutional Export Center — Download certified academic schedules in CSV, Excel, and PDF formats.</div>
+              <div class="page-sub">Download verified Shareable (pastel) and Executive (greyscale) timetables in Excel (.xlsx) and 1-page PDF with TR-EPTT track IDs.</div>
             </div>
-            <div class="page-actions">
-              <button class="btn-secondary" onclick="window.location.href='/timetable'"><re-icon icon="arrow-left"></re-icon> Back to Timetable</button>
-              <button class="btn-pri" onclick="exportTTAllSectionsCSV()"><re-icon icon="grid" size="14"></re-icon> Export All (CSV)</button>
+            <div class="page-actions" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <select id="tt-export-env-select" class="select" style="height:36px;padding:0 12px;border-radius:9px;border:1.5px solid var(--br);font-size:12.5px;background:#fff;font-weight:600;">
+                <option value="production" selected>Production (Live)</option>
+                <option value="development">Development (Draft)</option>
+              </select>
+              <button type="button" class="btn-secondary" onclick="window.location.href='/timetable'"><re-icon icon="arrow-left"></re-icon> Back to Timetable</button>
             </div>
           </div>
 
-          <div class="tt-export-grid">
-            
+          <div class="tt-export-grid" id="tt-export-cards-root">
+            <!-- CARD 1: Class Timetable Exporter -->
             <div class="tt-export-card">
               <div class="tt-export-card-head">
-                <div class="tt-export-card-icon">▦</div>
+                <div class="tt-export-card-icon" style="background:#e8f5e9;color:#1b5e20;">▦</div>
                 <div>
-                  <h3>Class / Section Timetable</h3>
-                  <p id="tt-sec-desc">Weekly schedule for selected section (<span id="tt-sec-slots-count">0</span> slots)</p>
+                  <h3>Class Timetable Exporter</h3>
+                  <p>Individual class weekly timetable · <span class="tt-env-pill" style="font-weight:700;">Live</span></p>
                 </div>
               </div>
+              <div class="tt-export-card-desc">
+                Select any class/section to export its Shareable (pastel matrix + blended subject details) or Executive (greyscale with college header &amp; signatures) timetable in Excel or 1-page PDF.
+              </div>
               <div class="tt-export-card-controls">
-                <label style="font-size:11.5px;font-weight:700;color:var(--td);text-transform:uppercase;margin-bottom:6px;display:block;">Select Class / Section</label>
-                <select id="tt-export-sec-select" class="select" style="width:100%;height:38px;padding:0 12px;border-radius:9px;border:1.5px solid var(--br);font-size:13px;background:#fff;">
-                  <option value="">Loading sections…</option>
+                <select id="tt-export-class-select" class="select" style="width:100%;height:36px;padding:0 12px;border-radius:9px;border:1.5px solid var(--br);font-size:13px;background:#fff;">
+                  <option value="">Loading classes…</option>
                 </select>
               </div>
               <div class="tt-export-card-actions">
-                <button type="button" class="btn-pri" onclick="exportTTCurrentCSV()"><re-icon icon="file-text" size="14"></re-icon> Download CSV</button>
-                <button type="button" class="btn-secondary" onclick="exportTTCurrentExcel()"><re-icon icon="grid" size="14"></re-icon> Download Excel (.xlsx)</button>
-                <button type="button" class="btn-secondary" onclick="exportTTCurrentPrint()"><re-icon icon="printer" size="14"></re-icon> Print / PDF</button>
+                <button type="button" class="btn-pri" data-tt-export-kind="class" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Shareable (.xlsx)</button>
+                <button type="button" class="btn-pri" data-tt-export-kind="class" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Shareable (PDF)</button>
+                <button type="button" class="btn-secondary" data-tt-export-kind="class" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Executive (.xlsx)</button>
+                <button type="button" class="btn-secondary" data-tt-export-kind="class" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Executive (PDF)</button>
               </div>
             </div>
 
-            
+            <!-- CARD 2: Faculty Work Matrix -->
             <div class="tt-export-card">
               <div class="tt-export-card-head">
-                <div class="tt-export-card-icon"><re-icon icon="folder"></re-icon></div>
+                <div class="tt-export-card-icon" style="background:#f3e8ff;color:#7e22ce;"><re-icon icon="teacher"></re-icon></div>
                 <div>
-                  <h3>Department Master Schedule</h3>
-                  <p id="tt-dept-desc">Consolidated schedule across all department sections</p>
+                  <h3>Faculty Work Matrix</h3>
+                  <p>Individual 9-period dual-set faculty schedule · <span class="tt-env-pill" style="font-weight:700;">Live</span></p>
                 </div>
               </div>
               <div class="tt-export-card-desc">
-                Single-file tabular workbook containing master timetable slots across all registered department classes.
+                Select a faculty member to download their 9-period dual-set weekly matrix, section allocations, and live workload summary in Shareable or Executive Excel / 1-page PDF.
+              </div>
+              <div class="tt-export-card-controls">
+                <select id="tt-export-faculty-select" class="select" style="width:100%;height:36px;padding:0 12px;border-radius:9px;border:1.5px solid var(--br);font-size:13px;background:#fff;">
+                  <option value="">Loading faculty…</option>
+                </select>
               </div>
               <div class="tt-export-card-actions">
-                <button type="button" class="btn-pri" onclick="exportTTAllSectionsCSV()"><re-icon icon="grid" size="14"></re-icon> Export All Sections (CSV)</button>
-                <button type="button" class="btn-secondary" onclick="exportTTJSON()"><re-icon icon="settings" size="14"></re-icon> Raw JSON Dump</button>
+                <button type="button" class="btn-pri" data-tt-export-kind="faculty" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Shareable (.xlsx)</button>
+                <button type="button" class="btn-pri" data-tt-export-kind="faculty" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Shareable (PDF)</button>
+                <button type="button" class="btn-secondary" data-tt-export-kind="faculty" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Executive (.xlsx)</button>
+                <button type="button" class="btn-secondary" data-tt-export-kind="faculty" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Executive (PDF)</button>
               </div>
             </div>
 
-            
+            <!-- CARD 3: Room Utilization -->
             <div class="tt-export-card">
               <div class="tt-export-card-head">
-                <div class="tt-export-card-icon"><re-icon icon="teacher"></re-icon></div>
+                <div class="tt-export-card-icon" style="background:#fef3c7;color:#b45309;"><re-icon icon="building"></re-icon></div>
                 <div>
-                  <h3>Faculty Schedule &amp; Workload</h3>
-                  <p>Master breakdown of assigned teaching hours and instructor class commitments</p>
+                  <h3>Room Utilization</h3>
+                  <p>All rooms stacked one by one · each block on its own tab · <span class="tt-env-pill" style="font-weight:700;">Live</span></p>
                 </div>
               </div>
               <div class="tt-export-card-desc">
-                Teaching allocation report with total hours, assigned classrooms, and cross-section theory/lab load per teacher.
+                Export room utilization matrices with each block in its own Excel sheet tab (or all rooms in a single sheet tab) stacked one by one. PDF places each room cleanly on its own page.
+              </div>
+              <div class="tt-export-card-controls">
+                <select id="tt-export-room-block-select" class="select" style="width:100%;height:36px;padding:0 12px;border-radius:9px;border:1.5px solid var(--br);font-size:13px;background:#fff;">
+                  <option value="__by_block__">All Blocks (Each Block = 1 Sheet Tab, Rooms Stacked)</option>
+                  <option value="__single_tab__">All Rooms in One Single Sheet Tab</option>
+                </select>
               </div>
               <div class="tt-export-card-actions">
-                <button type="button" class="btn-pri" onclick="exportTTFacultyCSV()"><re-icon icon="teacher" size="14"></re-icon> Export Faculty Schedules (CSV)</button>
-                <button type="button" class="btn-secondary" onclick="exportTTWorkloadCSV()"><re-icon icon="grid" size="14"></re-icon> Faculty Workload Matrix (CSV)</button>
+                <button type="button" class="btn-pri" data-tt-bulk-export="room-utilization" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Shareable (.xlsx)</button>
+                <button type="button" class="btn-pri" data-tt-bulk-export="room-utilization" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Shareable (PDF)</button>
+                <button type="button" class="btn-secondary" data-tt-bulk-export="room-utilization" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Executive (.xlsx)</button>
+                <button type="button" class="btn-secondary" data-tt-bulk-export="room-utilization" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Executive (PDF)</button>
               </div>
             </div>
 
-            
+            <!-- CARD 4: Batch Timetable Exporter -->
             <div class="tt-export-card">
               <div class="tt-export-card-head">
-                <div class="tt-export-card-icon"><re-icon icon="arrow-door-in"></re-icon></div>
+                <div class="tt-export-card-icon" style="background:#e0f2fe;color:#0369a1;"><re-icon icon="folder"></re-icon></div>
                 <div>
-                  <h3>Room Booking Matrix</h3>
-                  <p>Classroom, lecture hall, and laboratory period occupancy grids</p>
+                  <h3>Batch Timetable Exporter</h3>
+                  <p>Each batch · each class on its own sheet tab / PDF page · <span class="tt-env-pill" style="font-weight:700;">Live</span></p>
                 </div>
               </div>
               <div class="tt-export-card-desc">
-                Venue booking matrix showing which periods each hall or laboratory is reserved throughout the academic week.
+                Select a batch to download one Excel workbook with each class on its own tab, or a multi-page PDF with each class formatted on its own page.
+              </div>
+              <div class="tt-export-card-controls">
+                <select id="tt-export-batch-select" class="select" style="width:100%;height:36px;padding:0 12px;border-radius:9px;border:1.5px solid var(--br);font-size:13px;background:#fff;">
+                  <option value="__all__">All Batches / All Classes</option>
+                </select>
               </div>
               <div class="tt-export-card-actions">
-                <button type="button" class="btn-pri" onclick="exportTTRoomsCSV()"><re-icon icon="arrow-door-in" size="14"></re-icon> Export Room Matrix (CSV)</button>
-                <button type="button" class="btn-secondary" onclick="window.location.href='/rooms'"><re-icon icon="home" size="14"></re-icon> View Rooms Workspace</button>
+                <button type="button" class="btn-pri" data-tt-bulk-export="batch" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Shareable (.xlsx)</button>
+                <button type="button" class="btn-pri" data-tt-bulk-export="batch" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Shareable (PDF)</button>
+                <button type="button" class="btn-secondary" data-tt-bulk-export="batch" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Executive (.xlsx)</button>
+                <button type="button" class="btn-secondary" data-tt-bulk-export="batch" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Executive (PDF)</button>
               </div>
             </div>
 
-            
+            <!-- CARD 5: Department Matrix -->
             <div class="tt-export-card">
               <div class="tt-export-card-head">
-                <div class="tt-export-card-icon" style="background:#fce7f3;color:#be185d;border-color:#fbcfe8;"><re-icon icon="book-open"></re-icon></div>
+                <div class="tt-export-card-icon" style="background:#fce7f3;color:#be185d;"><re-icon icon="book-open"></re-icon></div>
                 <div>
-                  <h3>Subject Distribution &amp; Ratio Report</h3>
-                  <p>Curriculum balance, lab-theory ratios &amp; weekly contact shares</p>
+                  <h3>Department Matrix</h3>
+                  <p>All classes (1 tab each) + Faculty Workload Overview + All Faculty Matrix · <span class="tt-env-pill" style="font-weight:700;">Live</span></p>
                 </div>
               </div>
               <div class="tt-export-card-desc">
-                Detailed curriculum distribution analysis showing weekly theory vs practical contact hours, core subject weights, and lecture share percentages across all classes.
+                Complete department pack: every class gets its own tab, plus a Faculty Workload Overview tab and All Faculty Matrices stacked in one tab. PDF prints 1 class/faculty per page.
+              </div>
+              <div class="tt-export-card-controls">
+                <select id="tt-export-dept-select" class="select" style="width:100%;height:36px;padding:0 12px;border-radius:9px;border:1.5px solid var(--br);font-size:13px;background:#fff;">
+                  <option value="__all__">All Departments</option>
+                </select>
               </div>
               <div class="tt-export-card-actions">
-                <button type="button" class="btn-pri" onclick="exportTTSubjectDistributionCSV()"><re-icon icon="book-open" size="14"></re-icon> Export Subject Report (CSV)</button>
+                <button type="button" class="btn-pri" data-tt-bulk-export="department-matrix" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Shareable (.xlsx)</button>
+                <button type="button" class="btn-pri" data-tt-bulk-export="department-matrix" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Shareable (PDF)</button>
               </div>
             </div>
+          </div>
 
-            
-            <div class="tt-export-card">
-              <div class="tt-export-card-head">
-                <div class="tt-export-card-icon" style="background:#fef3c7;color:#b45309;border-color:#fde68a;"><re-icon icon="building"></re-icon></div>
-                <div>
-                  <h3>Room Utilization &amp; Facility Audit</h3>
-                  <p>Campus occupancy rates, capacity metrics &amp; weekly hours audit</p>
-                </div>
+          <div class="tt-history-panel">
+            <div class="tt-history-panel-hd">
+              <div>
+                <h3>Timetable Export History (TR-EPTT)</h3>
+                <p>Tracked Shareable &amp; Executive Excel/PDF downloads</p>
               </div>
-              <div class="tt-export-card-desc">
-                Audited campus-wide classroom and lab occupancy percentages, seat capacities, and weekly reserved hours to identify underutilized facilities.
-              </div>
-              <div class="tt-export-card-actions">
-                <button type="button" class="btn-pri" onclick="exportTTRoomUtilizationCSV()"><re-icon icon="building" size="14"></re-icon> Export Utilization (CSV)</button>
-                <button type="button" class="btn-secondary" onclick="window.location.href='/rooms'"><re-icon icon="building2" size="14"></re-icon> ️ Campus Facilities</button>
-              </div>
+              <button type="button" class="btn-secondary" id="tt-page-export-history-refresh"><re-icon icon="refresh-cw" size="14"></re-icon> Refresh</button>
+            </div>
+            <div id="tt-page-export-history-body" class="tt-history-panel-bd">
+              <div style="padding:14px 0;color:var(--tmu);font-size:13px;">Loading export history…</div>
             </div>
           </div>
         </div>
@@ -1055,10 +1084,15 @@
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/modal.js"></script>
   <script src="/js/core/popup.js"></script>
+  <script src="/js/core/searchableDropdown.js"></script>
   <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
   <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
   <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
   <script src="/js/pages/pages.routes.js"></script>
+  <script src="/vendor/exceljs.min.js"></script>
+  <script src="/vendor/pdfmake.min.js"></script>
+  <script src="/vendor/vfs_fonts.js"></script>
+  <script src="/js/shared/timetableExport.shared.js?v=3.5.0"></script>
   <script src="/js/pages/export.page.js?v=3.0.0-sb1"></script>
 </body>
 </html>

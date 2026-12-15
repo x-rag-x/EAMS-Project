@@ -138,10 +138,11 @@ async function getNextAcademicRequestId(type, deps = {}) {
   const yy = academicYearYY(label);
   if (!yy) throw new Error('Academic year is not configured correctly (expected a value like 2026-2027)');
 
-  const key = 'TR-' + t + yy;
+  const prefix = t === 'LEAVE' ? 'TR-LEV' : 'TR-' + t + yy;
+  const key = t === 'LEAVE' ? 'TR-LEV' + yy : prefix;
   const counter = deps.counter || M.Counter;
   const doc = await counter.findByIdAndUpdate(key, { $inc: { seq: 1 } }, { returnDocument: 'after', upsert: true });
-  return key + '-' + String(doc.seq).padStart(6, '0');
+  return prefix + '-' + String(doc.seq).padStart(6, '0');
 }
 
 module.exports = {

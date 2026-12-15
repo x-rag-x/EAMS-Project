@@ -165,10 +165,256 @@ function blockWritesDuringRestore(req, res) {
   return true;
 }
 
+/**
+ * Fetches cached maintenance state across restoreLock, Settings('maintenance'),
+ * scheduled SystemMaintenanceWindow phases, and timetable MaintenanceWindow runs.
+ * All backing services have in-memory TTL caches, so steady-state overhead is <1ms.
+ */
+async function getAuthMaintenanceSnapshot() {
+  const restoreLock = require('../services/restoreLock');
+  const sysMaint = require('../services/systemMaintenance.service');
+  const maintWinSvc = require('../services/maintenanceWindow.service');
+
+  const isRestoring = Boolean(restoreLock.isActive());
+  const [maint, rtMaint, ttWindows] = await Promise.all([
+    getSetting('maintenance').catch(() => ({})),
+    typeof sysMaint.getMaintenanceRuntimeState === 'function'
+      ? sysMaint.getMaintenanceRuntimeState().catch(() => null)
+      : Promise.resolve(null),
+    typeof maintWinSvc.getCachedActiveMaintenanceWindows === 'function'
+      ? maintWinSvc.getCachedActiveMaintenanceWindows().catch(() => [])
+      : (typeof maintWinSvc.getCachedActiveMaintenanceWindow === 'function'
+          ? maintWinSvc.getCachedActiveMaintenanceWindow().then(w => (w ? [w] : [])).catch(() => [])
+          : Promise.resolve([]))
+  ]);
+
+  const ttList = Array.isArray(ttWindows) ? ttWindows : [];
+  const hasTtMaint = ttList.some(w => !maintWinSvc.isAfter0815Cutoff(w));
+  const hasSysMaint = Boolean(
+    maint?.active ||
+    (rtMaint && (
+      rtMaint.inSignOutClose ||
+      rtMaint.inPreLock ||
+      rtMaint.phase === 'closing' ||
+      rtMaint.phase === 'active' ||
+      rtMaint.phase === 'running-late'
+    ))
+  );
+
+  return {
+    isRestoring,
+    maint: maint || {},
+    rtMaint,
+    ttWindows: ttList,
+    hasAnyMaintenance: isRestoring || hasSysMaint || hasTtMaint
+  };
+}
+
+/**
+ * Evaluates whether a sign-in / refresh attempt is blocked by any active maintenance gate.
+ * Matches both system maintenance gates and timetable push maintenance window gates in authMiddleware.
+ * @returns {{ blocked: boolean, status?: number, retryAfter?: number, body?: object }}
+ */
+function evaluateAuthMaintenanceBlock({ user, access, snapshot } = {}) {
+  if (!snapshot || !snapshot.hasAnyMaintenance) {
+    return { blocked: false };
+  }
+
+  const restoreLock = require('../services/restoreLock');
+  const sysMaint = require('../services/systemMaintenance.service');
+  const maintWinSvc = require('../services/maintenanceWindow.service');
+
+  const isSudoUser = Boolean(access?.flags?.isSudo || isSudoAdmin(user) || user?.role === 'sudo');
+  const isSudoOrSuperAdmin = Boolean(isSudoUser || access?.flags?.isSuper || isSuperAdmin(user));
+
+  if (snapshot.isRestoring && !isSudoUser) {
+    return {
+      blocked: true,
+      status: 503,
+      body: {
+        error: restoreLock.MESSAGE,
+        code: 'MAINTENANCE',
+        maintenance: true,
+        restoring: true
+      }
+    };
+  }
+
+  const maint = snapshot.maint || {};
+  const rtMaint = snapshot.rtMaint;
+  const isSpecialMaintUser = user ? sysMaint.isUserSpecialAccess(user, access, rtMaint) : false;
+
+  if (!isSpecialMaintUser && user) {
+    if (maint.active) {
+      const affected = maint.affectedRoles?.length ? maint.affectedRoles : ['teacher', 'student'];
+      if (matchesMaintenanceRole({ user, access, affected })) {
+        return {
+          blocked: true,
+          status: 503,
+          retryAfter: computeRetryAfterSeconds(maint.endTime),
+          body: {
+            error: maint.message || 'System under maintenance.',
+            code: 'MAINTENANCE',
+            maintenance: true,
+            message: maint.message || 'System under maintenance.',
+            affectedRoles: affected,
+            endTime: maint.endTime || null,
+            startedAt: maint.startedAt || null
+          }
+        };
+      }
+    } else if (rtMaint && (rtMaint.inSignOutClose || rtMaint.phase === 'closing')) {
+      return {
+        blocked: true,
+        status: 503,
+        retryAfter: computeRetryAfterSeconds(rtMaint.endsAt || rtMaint.startsAt),
+        body: {
+          error: 'Scheduled maintenance starts soon. Sign-in is closed.',
+          code: 'MAINTENANCE',
+          maintenance: true,
+          phase: 'closing',
+          message: rtMaint.message || 'Scheduled maintenance is starting shortly.',
+          affectedRoles: rtMaint.affectedRoles || ['teacher', 'student'],
+          endTime: rtMaint.endsAt || null,
+          startedAt: rtMaint.startsAt || null
+        }
+      };
+    } else if (rtMaint && (rtMaint.phase === 'active' || rtMaint.phase === 'running-late')) {
+      const affected = rtMaint.affectedRoles?.length ? rtMaint.affectedRoles : ['teacher', 'student'];
+      if (matchesMaintenanceRole({ user, access, affected })) {
+        return {
+          blocked: true,
+          status: 503,
+          retryAfter: computeRetryAfterSeconds(rtMaint.endsAt),
+          body: {
+            error: rtMaint.message || 'System under maintenance.',
+            code: 'MAINTENANCE',
+            maintenance: true,
+            phase: rtMaint.phase,
+            message: rtMaint.message || 'System under maintenance.',
+            affectedRoles: affected,
+            endTime: rtMaint.endsAt || null,
+            startedAt: rtMaint.startsAt || null
+          }
+        };
+      }
+    } else if (rtMaint && rtMaint.inPreLock && (access?.flags?.isSub || access?.flags?.isSuper)) {
+      return {
+        blocked: true,
+        status: 503,
+        retryAfter: computeRetryAfterSeconds(rtMaint.endsAt || rtMaint.startsAt),
+        body: {
+          error: 'Scheduled maintenance freeze is active. Admin sign-in is on hold.',
+          code: 'MAINT_ADMIN_HELD',
+          maintenance: true,
+          phase: 'freeze',
+          message: rtMaint.message || 'Scheduled maintenance starts within 15 minutes.',
+          affectedRoles: rtMaint.affectedRoles || ['teacher', 'student'],
+          endTime: rtMaint.endsAt || null,
+          startedAt: rtMaint.startsAt || null
+        }
+      };
+    }
+  }
+
+  // Timetable push maintenance windows (Rules PUB-21, PUB-23, PUB-24)
+  const nowMs = Date.now();
+  const unexpiredWindows = (snapshot.ttWindows || []).filter(w => {
+    if (!w || maintWinSvc.isAfter0815Cutoff(w)) return false;
+    if (w.endTime && new Date(w.endTime).getTime() < nowMs) return false;
+    return true;
+  });
+  if (unexpiredWindows.length > 0 && user) {
+    const isCoordForWin = (w) => {
+      if (typeof maintWinSvc.isUserCoordinatorForWindow === 'function') {
+        return maintWinSvc.isUserCoordinatorForWindow({ user, access, win: w });
+      }
+      const ids = [user._id, user.teacherId, user.roleId].filter(Boolean).map(String);
+      return Boolean(
+        ids.length && (
+          (w.coordinatorId && ids.includes(String(w.coordinatorId))) ||
+          (Array.isArray(w.allowedUsers) && w.allowedUsers.some(id => ids.includes(String(id))))
+        )
+      );
+    };
+
+    const liveRunWindow = unexpiredWindows.find(w => !w.runFinishedAt && !w.hasOpenErrors);
+    if (liveRunWindow) {
+      if (!isCoordForWin(liveRunWindow) && !isSudoUser) {
+        return {
+          blocked: true,
+          status: 503,
+          retryAfter: computeRetryAfterSeconds(liveRunWindow.endTime),
+          body: {
+            error: 'System is undergoing scheduled timetable maintenance.',
+            code: 'MAINTENANCE',
+            maintenance: true,
+            timetableActive: true,
+            message: 'Timetable push deployment is in progress. System will reopen shortly.',
+            windowTrackId: liveRunWindow.trackId,
+            endTime: liveRunWindow.endTime,
+            startedAt: liveRunWindow.startTime,
+            runFinishedAt: null
+          }
+        };
+      }
+    }
+
+    const errorWindows = unexpiredWindows.filter(w => w.hasOpenErrors);
+    if (!liveRunWindow && errorWindows.length > 0) {
+      const isCoordForAnyError = errorWindows.some(w => isCoordForWin(w));
+      if (!isCoordForAnyError && !isSudoOrSuperAdmin) {
+        return {
+          blocked: true,
+          status: 503,
+          retryAfter: computeRetryAfterSeconds(errorWindows[0].endTime),
+          body: {
+            error: 'System is undergoing scheduled timetable maintenance.',
+            code: 'MAINTENANCE',
+            maintenance: true,
+            timetableActive: true,
+            message: 'Timetable push encountered errors during go-live. System remains in maintenance mode pending resolution (Rule PUB-21).',
+            windowTrackId: errorWindows[0].trackId,
+            endTime: errorWindows[0].endTime,
+            startedAt: errorWindows[0].startTime,
+            hasOpenErrors: true
+          }
+        };
+      }
+    }
+
+    if (!liveRunWindow && errorWindows.length === 0) {
+      const isAnyCoordinator = unexpiredWindows.some(w => isCoordForWin(w));
+      if (!isAnyCoordinator && !isSudoOrSuperAdmin) {
+        return {
+          blocked: true,
+          status: 503,
+          retryAfter: computeRetryAfterSeconds(unexpiredWindows[0].endTime),
+          body: {
+            error: 'System is undergoing scheduled timetable maintenance.',
+            code: 'MAINTENANCE',
+            maintenance: true,
+            timetableActive: true,
+            message: 'Timetable push deployment is in progress. System will reopen shortly.',
+            windowTrackId: unexpiredWindows[0].trackId,
+            endTime: unexpiredWindows[0].endTime,
+            startedAt: unexpiredWindows[0].startTime,
+            runFinishedAt: unexpiredWindows[0].runFinishedAt || null
+          }
+        };
+      }
+    }
+  }
+
+  return { blocked: false };
+}
+
 module.exports = {
   checkMaintenance,
   enforceSystemMaintenanceGate,
   blockWritesDuringRestore,
+  getAuthMaintenanceSnapshot,
+  evaluateAuthMaintenanceBlock,
   matchesMaintenanceRole,
   matchesAffectedRole,
   computeRetryAfterSeconds,

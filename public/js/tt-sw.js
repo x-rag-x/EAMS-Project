@@ -12,12 +12,13 @@
 
 'use strict';
 
-const CACHE_VERSION = 'tt-shell-v1.0.5';
+const CACHE_VERSION = 'tt-shell-v1.0.8';
 const PRECACHE_ASSETS = [
   '/timetable.html',
   '/css/base.css',
   '/css/prodGuard.css',
   '/css/timetable.css',
+  '/css/timetableCvc.css',
   '/css/timetable.tokens.css',
   '/css/timetable.mobile.css',
   '/js/core/session.js',
@@ -36,6 +37,7 @@ const PRECACHE_ASSETS = [
   '/js/modules/offline.module.js',
   '/js/modules/hub.module.js',
   '/js/modules/compare.module.js',
+  '/js/modules/conflictCenter.module.js',
   '/js/modules/approvals.module.js',
   '/js/modules/share.module.js',
   '/js/modules/deploy.module.js'

@@ -25,7 +25,7 @@ const { applyDraftOps } = require('./draftOps');
  * @param {string} [o.label]    prefix of the step id, e.g. 'autogen'
  * @returns {Promise<{sent: number, groupId: string}>}
  */
-async function applyGridToDraft({ workspaceId, classId, grid, actor = {}, label = 'apply' }) {
+async function applyGridToDraft({ workspaceId, classId, grid, actor = {}, label = 'apply', actionLabel = '' }) {
   const wanted = TTBlocks.blocksOf(grid || []);
 
   const draft = await M.WorkspaceClassDraft.findOne({ workspaceId, classId }).lean();
@@ -38,7 +38,16 @@ async function applyGridToDraft({ workspaceId, classId, grid, actor = {}, label 
   }
 
   const groupId = `${label}-${crypto.randomUUID()}`;
-  const ops = TTOps.diffToOps(current, wanted, { classId: String(classId), force: true, groupId });
+  const isAutogen = label === 'autogen' || String(label || '').startsWith('autogen');
+  const resolvedActionLabel = actionLabel || (isAutogen ? 'AutoGen applied schedule changes' : '');
+  const ops = TTOps.diffToOps(current, wanted, {
+    classId: String(classId),
+    force: true,
+    groupId,
+    opType: isAutogen ? 'autogen' : undefined,
+    actionLabel: resolvedActionLabel,
+    meta: isAutogen ? { source: 'autogen', label } : null
+  });
 
   // The same draft reference the routes use: the workspace's draft, or the workspace itself.
   const scenario = await M.TimetableDraft.findOne({ workspaceId }).lean();

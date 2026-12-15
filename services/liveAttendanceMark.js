@@ -4,6 +4,8 @@ const mongoose = require('mongoose');
 const M = require('../models');
 const { isCampusIpAllowed } = require('../utils/ipCheck');
 const { evaluateDeviceTrust } = require('../utils/deviceTrust');
+const { maskRegNo } = require('../utils/sessionRoomResolver');
+const { pushAttendanceMarkToRoomBoards } = require('./board.socket');
 
 /**
  * Shared live-session passcode attendance submission handler.
@@ -207,6 +209,18 @@ async function markLiveAttendanceByPasscode(req, res, next) {
         }
       }
       return res.status(409).json({ error: 'Failed to record attendance. Session may be inactive or already marked.' });
+    }
+
+    if (markStatus === 'completed' && session.showOnBoard && session.roomId) {
+      const completedCount = (session.markedStudents || []).filter(m => m.status !== 'pending').length + 1;
+      pushAttendanceMarkToRoomBoards(session.roomId, {
+        sessionTrackId: session.trackId || String(session._id),
+        mode: 'code',
+        studentName: student.fullName || student.name || 'Student',
+        maskedRegNo: maskRegNo(student.registerNo || student.regNo || ''),
+        markedAt: markRecord.time.toISOString(),
+        totalMarked: completedCount
+      });
     }
 
     return res.json({

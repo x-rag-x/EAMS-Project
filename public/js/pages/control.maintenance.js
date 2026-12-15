@@ -37,7 +37,9 @@
     diagDebounceTimer: null,
     specSearchTimer: null,
     expiryAutoShown: false,
-    expiryDismissedKey: ''
+    expiryDismissedKey: '',
+    ttActiveWindow: null,
+    ttCanStop: false
   };
 
   function el(id) {
@@ -452,6 +454,79 @@
       updateOffChecklist();
       var startBtn = el('mt-start-btn');
       if (startBtn) startBtn.disabled = false;
+    }
+    renderTimetableActiveCard();
+  }
+
+  function renderTimetableActiveCard() {
+    var slot = el('mt-overview-hero-slot');
+    if (!slot) return;
+    var oldCard = el('mt-tt-active-card');
+    var win = S.ttActiveWindow;
+    if (!win || win.status !== 'active') {
+      if (oldCard && oldCard.parentNode) oldCard.parentNode.removeChild(oldCard);
+      return;
+    }
+
+    if (!oldCard) {
+      oldCard = document.createElement('div');
+      oldCard.id = 'mt-tt-active-card';
+      slot.appendChild(oldCard);
+    }
+
+    var tid = win.trackId || win._id || '';
+    var endTxt = win.endTime ? fmtShortWhen(win.endTime) : '—';
+    var clsList = Array.isArray(win.classNames) && win.classNames.length ? win.classNames.slice(0, 4).join(', ') : '';
+    oldCard.style.cssText = 'margin-top:12px;border:1px solid var(--mt-amBr,#f59e0b);background:var(--mt-amBg,#fffbeb);border-radius:14px;padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;';
+    oldCard.innerHTML = ''
+      + '<div style="min-width:0;flex:1 1 260px;">'
+      +   '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
+      +     '<span class="mt-dot mt-pulse" style="width:8px;height:8px;margin:0;background:var(--mt-am);"></span>'
+      +     '<span style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--mt-amD);">Timetable Maintenance Active · ' + esc(tid) + '</span>'
+      +   '</div>'
+      +   '<div style="font-size:15px;font-weight:700;color:var(--mt-ink);margin-top:4px;">Booked by ' + esc(win.coordinatorName || 'Timetable Coordinator') + ' · Ends ' + esc(endTxt) + '</div>'
+      +   '<div style="font-size:12.5px;color:var(--mt-mut);margin-top:2px;">'
+      +     (clsList ? ('Classes: ' + esc(clsList) + ' · ') : '')
+      +     'Non-exempt users see the maintenance screen while this timetable window is active.'
+      +   '</div>'
+      + '</div>'
+      + (S.ttCanStop
+        ? '<button type="button" class="mt-btn" id="mt-tt-stop-hero-btn" style="background:var(--mt-rd,#dc2626);border-color:var(--mt-rd,#dc2626);color:#fff;font-weight:700;">Stop timetable maintenance</button>'
+        : '');
+
+    var stopBtn = el('mt-tt-stop-hero-btn');
+    if (stopBtn) {
+      stopBtn.addEventListener('click', function () {
+        if (stopBtn.getAttribute('data-armed') !== '1') {
+          stopBtn.setAttribute('data-armed', '1');
+          stopBtn.textContent = 'Confirm stop?';
+          setTimeout(function () {
+            if (stopBtn && stopBtn.parentNode && stopBtn.getAttribute('data-armed') === '1') {
+              stopBtn.removeAttribute('data-armed');
+              stopBtn.textContent = 'Stop timetable maintenance';
+            }
+          }, 4000);
+          return;
+        }
+        withBtn(stopBtn, { busy: 'Stopping…', done: 'Stopped' }, function () {
+          return apiCall('POST', '/timetable/maintenance-windows/' + encodeURIComponent(tid) + '/end-early', {
+            reason: 'Stopped early by administrator from Control Maintenance'
+          }).then(function (d) {
+            if (!d || d.error) throw new Error((d && d.error) || 'Failed to stop timetable maintenance.');
+            S.ttActiveWindow = null;
+            S.ttCanStop = false;
+            renderTimetableActiveCard();
+            loadScheduleSlots();
+            loadActivityLog();
+            fetchDiagnostics();
+            return d;
+          });
+        }).catch(function () {
+          stopBtn.removeAttribute('data-armed');
+          stopBtn.textContent = 'Stop timetable maintenance';
+          if (typeof dbToast === 'function') dbToast('Couldn’t stop the timetable maintenance window. Please try again.', 'error');
+        });
+      });
     }
   }
 
@@ -1256,12 +1331,19 @@
       var scope = w.kind === 'timetable'
         ? (w.subtitle || 'Timetable publish')
         : ('Blocks: ' + formatCompactRoles(w.affectedRoles));
-      var actions = w.editable
-        ? '<div style="display:flex;gap:6px;">'
+      var actions = '';
+      if (w.editable) {
+        actions = '<div style="display:flex;gap:6px;">'
           + '<button type="button" class="mt-btn xs lt mt-list-edit" data-track-id="' + esc(w.trackId) + '">Edit</button>'
           + '<button type="button" class="mt-btn xs lt mt-list-cancel" data-track-id="' + esc(w.trackId) + '" style="color:var(--mt-rd);border-color:var(--mt-rdBr);">Cancel window</button>'
-          + '</div>'
-        : '<span style="font-size:11.5px;color:var(--mt-mut);">' + esc(w.lockNote || 'Read-only') + '</span>';
+          + '</div>';
+      } else if (w.kind === 'timetable' && w.canStop) {
+        actions = '<button type="button" class="mt-btn xs lt mt-tt-stop" data-track-id="' + esc(w.trackId) + '" style="color:var(--mt-rd);border-color:var(--mt-rdBr);font-weight:700;">Stop maintenance</button>';
+      } else if (w.kind === 'timetable' && w.canCancel) {
+        actions = '<button type="button" class="mt-btn xs lt mt-tt-cancel" data-track-id="' + esc(w.trackId) + '" style="color:var(--mt-rd);border-color:var(--mt-rdBr);">Cancel window</button>';
+      } else {
+        actions = '<span style="font-size:11.5px;color:var(--mt-mut);">' + esc(w.lockNote || 'Read-only') + '</span>';
+      }
 
       rows += '<tr>'
         + '<td>' + kindTag + '</td>'
@@ -1303,11 +1385,21 @@
         + '<div style="font-size:12px;color:var(--mt-mut);margin-top:2px;">' + esc(timeMeta) + '</div>';
 
       if (isTt) {
-        html += '<div style="font-size:12px;color:var(--mt-mut);margin-top:3px;">' + esc(w.subtitle || '') + '</div>'
-          + '<span class="mt-tag" style="margin-top:8px;background:var(--mt-bg);color:var(--mt-mut);font-weight:500;">'
-          + '<svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
-          + '<span>' + esc(w.lockNote || "Booked in Timetable, can't be edited here") + '</span>'
-          + '</span>';
+        html += '<div style="font-size:12px;color:var(--mt-mut);margin-top:3px;">' + esc(w.subtitle || '') + '</div>';
+        if (w.canStop) {
+          html += '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center;">'
+            + '<button type="button" class="mt-btn xs lt mt-tt-stop" data-track-id="' + esc(w.trackId) + '" style="color:var(--mt-rd);border-color:var(--mt-rdBr);font-weight:700;">Stop maintenance</button>'
+            + '</div>';
+        } else if (w.canCancel) {
+          html += '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center;">'
+            + '<button type="button" class="mt-btn xs lt mt-tt-cancel" data-track-id="' + esc(w.trackId) + '" style="color:var(--mt-rd);border-color:var(--mt-rdBr);">Cancel window</button>'
+            + '</div>';
+        } else {
+          html += '<span class="mt-tag" style="margin-top:8px;background:var(--mt-bg);color:var(--mt-mut);font-weight:500;">'
+            + '<svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
+            + '<span>' + esc(w.lockNote || "Booked in Timetable, can't be edited here") + '</span>'
+            + '</span>';
+        }
       } else {
         html += '<div style="font-size:12px;color:var(--mt-mut);margin-top:3px;">Blocks ' + esc(formatCompactRoles(w.affectedRoles)) + ' · ' + esc((w.headsUpMinutes || 30) + ' min notice') + '</div>';
         if (w.editable) {
@@ -1376,6 +1468,61 @@
         });
       });
     }
+
+    function bindTtStopOrCancel(selector, isCancelOnly) {
+      var btns = container.querySelectorAll(selector);
+      var origLabel = isCancelOnly ? 'Cancel window' : 'Stop maintenance';
+      for (var k = 0; k < btns.length; k++) {
+        btns[k].addEventListener('click', function () {
+          var btn = this;
+          var tid = btn.getAttribute('data-track-id');
+          if (btn.getAttribute('data-armed') !== '1') {
+            btn.setAttribute('data-armed', '1');
+            btn.textContent = isCancelOnly ? 'Confirm cancel?' : 'Confirm stop?';
+            btn.style.background = 'var(--mt-rd)';
+            btn.style.color = '#fff';
+            btn.style.borderColor = 'var(--mt-rd)';
+            setTimeout(function () {
+              if (btn && btn.parentNode && btn.getAttribute('data-armed') === '1') {
+                btn.removeAttribute('data-armed');
+                btn.textContent = origLabel;
+                btn.style.background = '';
+                btn.style.color = 'var(--mt-rd)';
+                btn.style.borderColor = 'var(--mt-rdBr)';
+              }
+            }, 4000);
+            return;
+          }
+          var ep = isCancelOnly
+            ? '/timetable/maintenance-windows/' + encodeURIComponent(tid) + '/cancel'
+            : '/timetable/maintenance-windows/' + encodeURIComponent(tid) + '/end-early';
+          var payload = { reason: isCancelOnly ? 'Cancelled by administrator from Control Maintenance' : 'Stopped early by administrator from Control Maintenance' };
+          withBtn(btn, { busy: isCancelOnly ? 'Cancelling…' : 'Stopping…', done: isCancelOnly ? 'Cancelled' : 'Stopped' }, function () {
+            return apiCall('POST', ep, payload).then(function (d) {
+              if (!d || d.error) throw new Error((d && d.error) || 'Request failed.');
+              if (S.ttActiveWindow && S.ttActiveWindow.trackId === tid) {
+                S.ttActiveWindow = null;
+                S.ttCanStop = false;
+                renderTimetableActiveCard();
+              }
+              loadScheduleSlots();
+              loadActivityLog();
+              fetchDiagnostics();
+              return d;
+            });
+          }).catch(function () {
+            btn.removeAttribute('data-armed');
+            btn.textContent = origLabel;
+            btn.style.background = '';
+            btn.style.color = 'var(--mt-rd)';
+            btn.style.borderColor = 'var(--mt-rdBr)';
+            if (typeof dbToast === 'function') dbToast('Could not update the timetable maintenance window. Please try again.', 'error');
+          });
+        });
+      }
+    }
+    bindTtStopOrCancel('.mt-tt-stop', false);
+    bindTtStopOrCancel('.mt-tt-cancel', true);
   }
 
   function loadScheduleSlots() {
@@ -2121,6 +2268,16 @@
     loadSpecialUsers();
     loadScheduleSlots();
     loadActivityLog();
+    apiCall('GET', '/timetable/maintenance-windows/active').then(function (resp) {
+      var data = (resp && resp.data) || resp || {};
+      S.ttActiveWindow = data.window || null;
+      S.ttCanStop = Boolean(data.canStop);
+      renderTimetableActiveCard();
+    }).catch(function () {
+      S.ttActiveWindow = null;
+      S.ttCanStop = false;
+      renderTimetableActiveCard();
+    });
     S.srvLogSince = null;
     loadServerLogs();
   }

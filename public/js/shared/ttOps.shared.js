@@ -60,10 +60,39 @@
     return 'op-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   }
 
+  function slotDiffKind(before, after) {
+    if (!before || !after) return null;
+    const changed = [];
+    for (const f of COMPARED) {
+      let bv = norm(before[f]);
+      let av = norm(after[f]);
+      if (f === 'span') {
+        bv = String(Math.max(1, Number(before.span || before.duration || 1)));
+        av = String(Math.max(1, Number(after.span || after.duration || 1)));
+      } else if (f === 'isLab') {
+        bv = before.isLab || before.type === 'Lab' ? '1' : '0';
+        av = after.isLab || after.type === 'Lab' ? '1' : '0';
+      } else if (f === 'pinned') {
+        bv = before.pinned ? '1' : '0';
+        av = after.pinned ? '1' : '0';
+      } else if (f === 'state') {
+        bv = norm(before.state !== undefined ? before.state : before.comment);
+        av = norm(after.state !== undefined ? after.state : after.comment);
+      }
+      if (bv !== av) changed.push(f);
+    }
+    if (changed.length === 1) {
+      if (changed[0] === 'state') return 'comment';
+      if (changed[0] === 'pinned') return 'pin';
+      if (changed[0] === 'span') return 'span';
+    }
+    return null;
+  }
+
   /**
    * @param {Array} baseGrid  blocks the server has (one entry per session)
    * @param {Array} nextGrid  blocks the user now has
-   * @param {Object} o        { classId, slotRevs, force, newId, now }
+   * @param {Object} o        { classId, slotRevs, force, newId, now, opType, actionLabel, meta }
    * @returns {Array} actions, clears first
    */
   function diffToOps(baseGrid, nextGrid, o = {}) {
@@ -81,6 +110,28 @@
       if (!before || fingerprint(before) !== fingerprint(b)) sets.push([k, b]);
     }
 
+    // Detect simple 1-slot move or 2-slot swap so movements commit rich history metadata
+    let autoMeta = o.meta || null;
+    let autoLabel = o.actionLabel || '';
+    if (clears.length === 1 && sets.length === 1) {
+      const [fromKey, fromB] = clears[0];
+      const [toKey, toB] = sets[0];
+      const sameSession = norm(fromB.subject) === norm(toB.subject) && norm(fromB.teacher) === norm(toB.teacher);
+      if (sameSession || /^Move\b/i.test(autoLabel)) {
+        autoMeta = { ...(autoMeta || {}), movement: 'move', fromSlotKey: fromKey, toSlotKey: toKey };
+        if (!autoLabel) autoLabel = `Moved ${toB.subject || 'slot'} (${fromKey.replace('_', ' P')} → ${toKey.replace('_', ' P')})`;
+      }
+    } else if (clears.length === 0 && sets.length === 2) {
+      const [k1, b1] = sets[0];
+      const [k2, b2] = sets[1];
+      const prev1 = base.get(k1);
+      const prev2 = base.get(k2);
+      if (prev1 && prev2 && norm(prev1.subject) === norm(b2.subject) && norm(prev2.subject) === norm(b1.subject)) {
+        autoMeta = { ...(autoMeta || {}), movement: 'swap', slotKeys: [k1, k2] };
+        if (!autoLabel) autoLabel = `Swapped ${b1.subject || 'slot'} (${k1.replace('_', ' P')}) & ${b2.subject || 'slot'} (${k2.replace('_', ' P')})`;
+      }
+    }
+
     // Every action of one save shares a groupId: one save is one step for undo and redo, and a move
     // (a clear plus a set) can never be half undone.
     const groupId = o.groupId || 'save-' + newId();
@@ -89,12 +140,37 @@
       const op = { clientOpId: newId(), classId: o.classId, slotKey: k, editedAt: now(), groupId, ...extra };
       if (slotRevs[k] !== undefined && slotRevs[k] !== null && !o.force) op.baseRev = Number(slotRevs[k]);
       if (o.force) op.force = true;
+      if (autoLabel && !op.actionLabel) op.actionLabel = autoLabel;
+      if (autoMeta && !op.meta) op.meta = autoMeta;
       return op;
     };
 
+    const setType = o.opType || 'slot.set';
     return [
-      ...clears.map(([k]) => stamp(k, { type: 'slot.clear' })),
-      ...sets.map(([k, b]) => stamp(k, { type: 'slot.set', after: b }))
+      ...clears.map(([k, b]) => stamp(k, {
+        type: 'slot.clear',
+        actionLabel: autoLabel || `Cleared ${b.subject || 'slot'} (${k.replace('_', ' P')})`
+      })),
+      ...sets.map(([k, b]) => {
+        const prev = base.get(k);
+        const kindHint = slotDiffKind(prev, b);
+        const derivedMeta = kindHint ? { ...(autoMeta || {}), kind: kindHint } : autoMeta;
+        const derivedLabel = autoLabel || (
+          kindHint === 'comment'
+            ? `Comment updated on ${b.subject || 'slot'} (${k.replace('_', ' P')})`
+            : (kindHint === 'pin'
+              ? `${b.pinned ? 'Pinned' : 'Unpinned'} ${b.subject || 'slot'} (${k.replace('_', ' P')})`
+              : (kindHint === 'span'
+                ? `Resized ${b.subject || 'slot'} (${k.replace('_', ' P')}, ${b.span || 1}p)`
+                : (prev ? `Updated ${b.subject || 'slot'} (${k.replace('_', ' P')})` : `Placed ${b.subject || 'slot'} (${k.replace('_', ' P')})`)))
+        );
+        return stamp(k, {
+          type: setType,
+          after: b,
+          actionLabel: derivedLabel,
+          ...(derivedMeta ? { meta: derivedMeta } : {})
+        });
+      })
     ];
   }
 

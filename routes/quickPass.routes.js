@@ -18,6 +18,8 @@ const { isCampusIpAllowed } = require('../utils/ipCheck');
 const { logAction } = require('../utils/logAction');
 const { evaluateDeviceTrust } = require('../utils/deviceTrust');
 const { verifyAttendanceGeofence } = require('../utils/geofence');
+const { resolveSessionRoom, maskRegNo } = require('../utils/sessionRoomResolver');
+const { pushContextToRoomBoards, pushAttendanceMarkToRoomBoards } = require('../services/board.socket');
 
 function generate12CharCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -90,6 +92,13 @@ router.post('/start', authMiddleware, checkQuickPassGuard, validate(S['POST /sta
     const expiresAt = new Date(now.getTime() + rotationTimeSec * 1000);
     const { generateSessionTrackId } = require('../utils/codeGenerator');
     const sessionTrackId = generateSessionTrackId('QP');
+    const resolvedRoom = await resolveSessionRoom({
+      classId: targetClassId,
+      date,
+      periodNumber: targetPeriodNumber,
+      periodNumbers: targetPeriodNumbers,
+      overrideRoomId: req.body.roomId || null
+    });
 
     const session = await M.QuickPassSession.create({
       sessionTrackId,
@@ -97,6 +106,7 @@ router.post('/start', authMiddleware, checkQuickPassGuard, validate(S['POST /sta
       teacherTrackId,
       classId: targetClassId,
       subjectId: targetSubjectId,
+      roomId: resolvedRoom.roomId || null,
       date,
       periodNumber: targetPeriodNumber,
       periodNumbers: targetPeriodNumbers,
@@ -152,6 +162,9 @@ router.post('/start', authMiddleware, checkQuickPassGuard, validate(S['POST /sta
       ok: true,
       sessionId: session._id,
       sessionTrackId: session.sessionTrackId,
+      roomId: resolvedRoom.roomId || null,
+      roomHallNo: resolvedRoom.room?.hallNo || '',
+      roomName: resolvedRoom.room?.name || '',
       currentCode: initialCode,
       currentRotation: 1,
       rotationCount,
@@ -200,11 +213,17 @@ router.get('/status/:sessionId', authMiddleware, validate(S['GET /status/:sessio
         });
         await session.save();
         currentCodeObj = session.codes[session.codes.length - 1];
+        if (session.showOnBoard && session.roomId) {
+          pushContextToRoomBoards(session.roomId).catch(() => {});
+        }
       } else {
         // All rotations exhausted -> Session completed
         session.active = false;
         session.endedAt = now;
         await session.save();
+        if (session.showOnBoard && session.roomId) {
+          pushContextToRoomBoards(session.roomId).catch(() => {});
+        }
       }
     }
 
@@ -274,6 +293,9 @@ router.post('/rotate/:sessionId', authMiddleware, checkQuickPassGuard, validate(
       session.active = false;
       session.endedAt = new Date();
       await session.save();
+      if (session.showOnBoard && session.roomId) {
+        pushContextToRoomBoards(session.roomId).catch(() => {});
+      }
       return res.json({ ok: true, active: false, message: 'All rotations exhausted' });
     }
 
@@ -288,6 +310,9 @@ router.post('/rotate/:sessionId', authMiddleware, checkQuickPassGuard, validate(
       expiresAt: newExpiresAt
     });
     await session.save();
+    if (session.showOnBoard && session.roomId) {
+      pushContextToRoomBoards(session.roomId).catch(() => {});
+    }
 
     res.json({
       ok: true,
@@ -463,6 +488,18 @@ router.post('/mark', authMiddleware, checkQuickPassGuard, validate(S['POST /mark
 
     await session.save();
 
+    if (recordStatus === 'completed' && session.showOnBoard && session.roomId) {
+      const completedCount = session.records.filter(r => r.status === 'completed').length;
+      pushAttendanceMarkToRoomBoards(session.roomId, {
+        sessionTrackId: session.sessionTrackId,
+        mode: 'quickpass',
+        studentName: student.fullName || student.name || 'Student',
+        maskedRegNo: maskRegNo(student.registerNo || student.regNo || ''),
+        markedAt: new Date().toISOString(),
+        totalMarked: completedCount
+      });
+    }
+
     res.json({
       ok: true,
       status: recordStatus,
@@ -558,6 +595,9 @@ router.post('/extra/:sessionId', authMiddleware, checkQuickPassGuard, validate(S
       { returnDocument: 'after' }
     );
     if (!claimed) return res.status(409).json({ error: 'The extra pass for this session has already been used.', code: 'already_used' });
+    if (claimed.showOnBoard && claimed.roomId) {
+      pushContextToRoomBoards(claimed.roomId).catch(() => {});
+    }
 
     try {
       await logAction(
@@ -605,6 +645,9 @@ router.post('/end/:sessionId', authMiddleware, validate(S['POST /end/:sessionId'
     session.active = false;
     session.endedAt = new Date();
     await session.save();
+    if (session.showOnBoard && session.roomId) {
+      pushContextToRoomBoards(session.roomId).catch(() => {});
+    }
 
     res.json({ ok: true, message: 'Quick Pass session ended' });
   } catch (err) {

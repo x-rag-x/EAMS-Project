@@ -142,8 +142,37 @@ const attendanceUpdateIpLimiter = rateLimit({
 
 const boardHandshakeLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // minutes
-  max: 10,
+  max: 25,
+  skipSuccessfulRequests: true,
+  skip: shouldSkipInDevOrPayloadTest,
   message: { error: 'Too many handshake attempts. Please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const boardStatusPollLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000, // minutes
+  max: 300,
+  skip: shouldSkipInDevOrPayloadTest,
+  message: { error: 'Too many board status requests. Please slow down.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const boardSelfRegisterLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: { error: 'Too many board self-registration attempts. Please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const boardPairCodeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  keyGenerator: (req) => req.user?.trackId || req.user?._id?.toString() || req.ip,
+  validate: { keyGeneratorIpFallback: false },
+  message: { error: 'Too many pairing code attempts. Please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -484,6 +513,7 @@ const studentResetLimiter = perUser(60 * 60 * 1000, 10, 'Too many password reset
 
 // Client-reported activity logs (M17): prevent audit log flood/spam
 const clientLogLimiter = perUser(60 * 1000, 30, 'Too many client log requests. Please slow down.');
+const controllerNoticeLimiter = perUser(10 * 60 * 1000, 30, 'Too many controller notice/broadcast requests. Please wait a few minutes.');
 
 module.exports = {
   clientLogLimiter,
@@ -517,6 +547,9 @@ module.exports = {
   attendanceUpdateLimiter,
   attendanceUpdateIpLimiter,
   boardHandshakeLimiter,
+  boardStatusPollLimiter,
+  boardSelfRegisterLimiter,
+  boardPairCodeLimiter,
   loginLimiter,
   loginUsernameLimiter,
   deviceTicketGenerateLimiter,
@@ -533,5 +566,6 @@ module.exports = {
   trustActionLimiter,
   participationLimiter,
   studentAccessLimiter,
+  controllerNoticeLimiter,
 };
 

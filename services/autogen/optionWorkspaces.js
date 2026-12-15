@@ -12,6 +12,7 @@ const mongoose = require('mongoose');
 const M = require('../../models');
 const TTBlocks = require('../../public/js/shared/ttBlocks.shared');
 const ttAccess = require('../ttAccess');
+const { recordHistoryEvents } = require('../draftOps');
 
 function sanitizeGridSlotForDraft(slot) {
   if (!slot || typeof slot !== 'object' || !slot.day || slot.period === undefined) return null;
@@ -321,6 +322,54 @@ async function syncOptionWorkspacesFromRun(runId, opts = {}) {
         }
       }
     );
+
+    const optActor = {
+      _id: run.startedByUserId || run.deptId,
+      name: run.startedBy || 'AutoGen'
+    };
+    const optEvents = (run.classResults || [])
+      .map(cr => {
+        const optObj = (cr.options || []).find(o => Number(o.option) === optNum);
+        if (!optObj || !Array.isArray(optObj.grid)) return null;
+        return {
+          type: 'autogen.option',
+          classId: cr.classId,
+          slotKey: '',
+          actionLabel: `AutoGen ${run.trackId || ''} Option ${optNum} (${cr.className || 'Class'} · ${optObj.grid.length} slots)`,
+          meta: {
+            runId: String(run._id),
+            runTrackId: run.trackId || '',
+            optionNumber: optNum,
+            slotCount: optObj.grid.length,
+            strategy: run.strategy || 'overwrite'
+          }
+        };
+      })
+      .filter(Boolean);
+    if (optEvents.length) {
+      await recordHistoryEvents({ workspaceId: wsId, draftId: wsId }, optEvents, optActor).catch(() => {});
+    }
+  }
+
+  if (run.workspaceId) {
+    const parentActor = {
+      _id: run.startedByUserId || run.deptId,
+      name: run.startedBy || 'AutoGen'
+    };
+    const summaryEvent = {
+      type: 'autogen.option',
+      classId: run.targetClassId || (run.classResults?.[0]?.classId || null),
+      slotKey: '',
+      actionLabel: `AutoGen ${run.trackId || ''} generated Option 1 & Option 2 for ${(run.classResults || []).length} class(es)`,
+      meta: {
+        runId: String(run._id),
+        runTrackId: run.trackId || '',
+        strategy: run.strategy || 'overwrite',
+        scope: run.scope || 'batch',
+        classCount: (run.classResults || []).length
+      }
+    };
+    await recordHistoryEvents({ workspaceId: run.workspaceId, draftId: run.workspaceId }, [summaryEvent], parentActor).catch(() => {});
   }
 
   if (ttAccess.isModelQueryable(M.AutoGenRun, 'updateOne')) {

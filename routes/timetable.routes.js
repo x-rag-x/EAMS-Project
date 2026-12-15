@@ -8,7 +8,7 @@ const M = require('../models');
 const { sendNotice } = require('../services/notify/legacy');
 const { getEffective, getTimetable, getBatchTimetables, toIstDateKey } = require('../services/timetableEffective');
 const workspaceRoutes = require('./timetableWorkspace.routes');
-const { authMiddleware, requirePage } = require('../middleware/auth');
+const { authMiddleware, requirePage, requireRole } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/timetable.schema');
 const { isSudo, isSudoAdmin, isAdminUser, hasPageRight, hasInstitutionReach } = require('../utils/access');
@@ -33,10 +33,17 @@ const {
   pushContextToRoomBoards,
   notifyBoardUnlinked,
   notifyBoardDeleted,
-  broadcastToMonitors
+  broadcastToMonitors,
+  activeBoardSockets,
+  issueTempBoardCode,
+  verifyTempBoardCode,
+  pushScopedBoardBroadcast,
+  bulkCommandBoards
 } = require('../services/board.socket');
+const { verifySessionOwner } = require('../utils/assignmentAuth');
 const { forcePushRoomContext } = require('../services/bellScheduler');
-const { boardHandshakeLimiter } = require('../utils/rateLimiters');
+const { boardHandshakeLimiter, boardStatusPollLimiter, boardSelfRegisterLimiter, boardPairCodeLimiter } = require('../utils/rateLimiters');
+const { signBoardSelfCookie, verifyBoardSelfCookie, setBoardSelfCookie } = require('../utils/boardCookie');
 const { computeTeacherLoad, getTeacherAllowedLoad } = require('../services/workload');
 const {
   getProductionSections,
@@ -47,6 +54,7 @@ const {
   getTeacherIdentity,
   buildWeeklyTemplate,
   resolveTeacherRange,
+  resolveTeacherCurrentSlotAndRoom,
   getTeacherActiveNotices,
   getTeacherCommitChanges,
   dayFull
@@ -60,6 +68,8 @@ const { findFreeTeachersByClock } = require('../services/freeTeachersClock');
 const { findFreeRoomSlotsByClock } = require('../services/freeRoomsClock');
 const ttAccess = require('../services/ttAccess');
 const commitApproval = require('../services/commitApproval');
+const TTTime = require('../public/js/shared/ttTime.shared');
+const timingSetsService = require('../services/timingSets.service');
 
 // ── User Timetable Scratchpad & Clipboard History (Notes, Stash & Win+V) ──
 // Mounted before parameterized /:id routes so PUT/GET /user-scratchpad is never swallowed.
@@ -868,36 +878,86 @@ router.post('/boards/monitor-ticket', authMiddleware, validate(S['POST /boards/m
 // POST /boards/ws-ticket — Generate single-use ticket for WebSocket authentication (valid for 30s)
 router.post('/boards/ws-ticket', validate(S['POST /boards/ws-ticket']), boardHandshakeLimiter, async (req, res) => {
   try {
-    const { deviceId, boardApiKey, key } = req.body;
-    const rawKey = (boardApiKey || key || '').trim();
-    if (!deviceId || !rawKey) {
-      return res.status(400).json({ error: 'Device ID and Board API Key are required.' });
+    const settingsMap = await getSettings(['models']);
+    if (settingsMap?.models?.modelSmartBoards === false) {
+      return res.status(403).json({ error: 'Smart Board feature is currently disabled by administrator.' });
     }
-    const cleanDeviceId = deviceId.trim().toUpperCase();
-    const bQuery = M.SmartBoard.findOne({ deviceId: cleanDeviceId });
-    if (bQuery && typeof bQuery.select === 'function') bQuery.select('+boardApiKey +boardApiKeyHash');
-    const board = await bQuery;
-    if (!board || !verifyBoardApiKey(board, rawKey)) {
-      const ip = getClientIp(req);
-      try {
-        await logAction(
-          'SYSTEM', 'Smart Board Gateway', 'system',
-          'Unauthorized Board Ticket Request',
-          `Rejected ticket request for device "${cleanDeviceId}" from IP ${ip}`,
-          'security', 'warn', ip, 'TICKET',
-          { deviceId: cleanDeviceId, ip }
-        );
-      } catch (e) { /* ignore */ }
-      return res.status(401).json({ error: 'Invalid device credentials. Unauthorized board.' });
+
+    const { deviceId, loginCode, boardApiKey, key } = req.body || {};
+    const rawKey = String(loginCode || boardApiKey || key || '').trim();
+    const selfCookie = verifyBoardSelfCookie(req);
+
+    let board = null;
+    let cleanDeviceId = String(deviceId || '').trim().toUpperCase();
+
+    if (cleanDeviceId && rawKey) {
+      const bQuery = M.SmartBoard.findOne({ deviceId: cleanDeviceId });
+      if (bQuery && typeof bQuery.select === 'function') bQuery.select('+boardApiKey +boardApiKeyHash');
+      board = await bQuery;
+      if (!board || (!verifyBoardApiKey(board, rawKey) && !verifyTempBoardCode(board._id, rawKey))) {
+        const ip = getClientIp(req);
+        try {
+          await logAction(
+            'SYSTEM', 'Smart Board Gateway', 'system',
+            'Unauthorized Board Ticket Request',
+            `Rejected ticket request for device "${cleanDeviceId}" from IP ${ip}`,
+            'security', 'warn', ip, 'TICKET',
+            { deviceId: cleanDeviceId, ip }
+          );
+        } catch (e) { /* ignore */ }
+        return res.status(401).json({ error: 'Invalid device credentials. Unauthorized board.' });
+      }
+    } else if (selfCookie) {
+      const cookieDeviceId = String(selfCookie.deviceId || '').trim().toUpperCase();
+      if (cleanDeviceId && cleanDeviceId !== cookieDeviceId) {
+        return res.status(401).json({ error: 'Board cookie does not match requested device ID.' });
+      }
+      cleanDeviceId = cookieDeviceId;
+      board = selfCookie.boardId
+        ? await M.SmartBoard.findById(selfCookie.boardId)
+        : await M.SmartBoard.findOne({ deviceId: cleanDeviceId });
+      if (!board) {
+        return res.status(401).json({ error: 'Board registration not found for cookie.' });
+      }
+    } else {
+      return res.status(400).json({ error: 'Device ID and 6-digit login code (or board cookie) are required.' });
+    }
+
+    if (board.status === 'Awaiting') {
+      return res.status(403).json({
+        error: 'Board is awaiting administrator approval in Rooms > Smart Board Center.',
+        code: 'BOARD_AWAITING',
+        status: board.status,
+        deviceId: board.deviceId
+      });
     }
     if (board.status !== 'Active') {
-      return res.status(403).json({ error: `Board is currently ${board.status}. Contact administrator.` });
+      return res.status(403).json({
+        error: `Board is currently ${board.status}. Contact administrator.`,
+        code: 'BOARD_INACTIVE',
+        status: board.status,
+        deviceId: board.deviceId
+      });
     }
+
     const ticketData = issueWsTicket(board.deviceId, board._id);
+    const sessionToken = jwt.sign(
+      {
+        role: 'board',
+        boardId: board._id,
+        deviceId: board.deviceId,
+        roomId: board.roomId || null,
+        aud: 'board'
+      },
+      cfg.BOARD_JWT_SECRET,
+      { expiresIn: '24h' }
+    );
     return res.json({
       ok: true,
       ticket: ticketData.ticket,
-      expiresIn: ticketData.expiresIn
+      expiresIn: ticketData.expiresIn,
+      token: sessionToken,
+      deviceId: board.deviceId
     });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to generate board ticket' });
@@ -907,9 +967,10 @@ router.post('/boards/ws-ticket', validate(S['POST /boards/ws-ticket']), boardHan
 // POST /boards/auth/handshake — Public authentication handshake for Smart Board devices/kiosks
 router.post('/boards/auth/handshake', validate(S['POST /boards/auth/handshake']), boardHandshakeLimiter, async (req, res) => {
   try {
-    const { deviceId, boardApiKey, clientInfo, telemetry } = req.body;
-    if (!deviceId || !boardApiKey) {
-      return res.status(400).json({ error: 'Device ID and Board API Key are required for handshake.' });
+    const { deviceId, loginCode, boardApiKey, clientInfo, telemetry } = req.body;
+    const rawCode = String(loginCode || boardApiKey || '').trim();
+    if (!deviceId || !rawCode) {
+      return res.status(400).json({ error: 'Device ID and 6-digit login code are required.' });
     }
     const cleanDeviceId = deviceId.trim().toUpperCase();
     let hQuery = M.SmartBoard.findOne({ deviceId: cleanDeviceId });
@@ -918,7 +979,7 @@ router.post('/boards/auth/handshake', validate(S['POST /boards/auth/handshake'])
       hQuery = hQuery.populate('buildingId').populate('roomId');
     }
     let board = await hQuery;
-    if (board && !verifyBoardApiKey(board, boardApiKey)) {
+    if (board && !verifyBoardApiKey(board, rawCode) && !verifyTempBoardCode(board._id, rawCode)) {
       board = null;
     }
 
@@ -935,7 +996,7 @@ router.post('/boards/auth/handshake', validate(S['POST /boards/auth/handshake'])
           { deviceId: cleanDeviceId, ip }
         );
       } catch (e) { /* ignore */ }
-      return res.status(401).json({ error: 'Invalid device credentials. Unauthorized board.' });
+      return res.status(401).json({ error: 'Invalid Device ID or 6-digit login code.' });
     }
 
     const settingsMap = await getSettings(['models']);
@@ -1018,6 +1079,233 @@ router.post('/boards/auth/handshake', validate(S['POST /boards/auth/handshake'])
   }
 });
 
+// POST /boards/self-register — Public kiosk self-registration with TR-BOD-XXX ID, Awaiting status, and httpOnly cookie
+router.post('/boards/self-register', validate(S['POST /boards/self-register']), boardSelfRegisterLimiter, asyncHandler(async (req, res) => {
+  const settingsMap = await getSettings(['models']);
+  if (settingsMap?.models?.modelSmartBoards === false) {
+    return res.status(403).json({ error: 'Smart Board feature is currently disabled by administrator.' });
+  }
+
+  const ip = getClientIp(req);
+  const ipType = ip.includes(':') ? 'IPv6' : 'IPv4';
+  const now = new Date();
+  const { boardName, telemetry } = req.body || {};
+  const selfCookie = verifyBoardSelfCookie(req);
+
+  let board = null;
+  if (selfCookie) {
+    board = selfCookie.boardId
+      ? await M.SmartBoard.findById(selfCookie.boardId).populate('buildingId').populate('roomId')
+      : await M.SmartBoard.findOne({ deviceId: String(selfCookie.deviceId || '').toUpperCase() }).populate('buildingId').populate('roomId');
+  }
+
+  if (board) {
+    const previousIp = board.currentIp;
+    const ipChanged = previousIp && previousIp !== ip;
+    board.currentIp = ip;
+    board.ipType = ipType;
+    board.lastSeenAt = now;
+    if (telemetry && typeof telemetry === 'object') {
+      board.telemetry = { ...(board.telemetry || {}), ...telemetry };
+    }
+    if (ipChanged || !Array.isArray(board.ipHistory) || !board.ipHistory.length) {
+      board.ipHistory = Array.isArray(board.ipHistory) ? board.ipHistory : [];
+      board.ipHistory.unshift({
+        ip,
+        ipType,
+        detectedAt: now,
+        userAgent: req.headers['user-agent'] || 'Muster-Board-Kiosk'
+      });
+      if (board.ipHistory.length > 20) board.ipHistory = board.ipHistory.slice(0, 20);
+    }
+    await board.save();
+  } else {
+    let deviceId = '';
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const counter = await M.Counter.findByIdAndUpdate(
+        'smartBoardSeq',
+        { $inc: { seq: 1 } },
+        { returnDocument: 'after', upsert: true }
+      );
+      const candidate = `TR-BOD-${String(counter.seq).padStart(3, '0')}`;
+      const exists = await M.SmartBoard.findOne({ deviceId: candidate }).select('_id').lean();
+      if (!exists) {
+        deviceId = candidate;
+        break;
+      }
+    }
+    if (!deviceId) {
+      return res.status(500).json({ error: 'Unable to allocate unique board identifier.' });
+    }
+
+    const generatedApiKey = generateBoardApiKey();
+    const resolvedName = (boardName && boardName.trim()) || `Smart Board (${deviceId})`;
+    board = await M.SmartBoard.create({
+      boardName: resolvedName,
+      deviceId,
+      status: 'Awaiting',
+      boardApiKey: '',
+      boardApiKeyHash: hashBoardApiKey(generatedApiKey),
+      connectionStatus: 'Disconnected',
+      networkStatus: 'offline',
+      currentIp: ip,
+      ipType,
+      lastSeenAt: now,
+      registeredAt: now,
+      registeredBy: 'Self-Registered',
+      telemetry: (telemetry && typeof telemetry === 'object') ? telemetry : {},
+      ipHistory: [{
+        ip,
+        ipType,
+        detectedAt: now,
+        userAgent: req.headers['user-agent'] || 'Muster-Board-Kiosk'
+      }]
+    });
+
+    try {
+      await logAction(
+        'SYSTEM', 'Smart Board Kiosk', 'system',
+        'Board Self-Registered', `${board.boardName} (${board.deviceId}) registered as Awaiting`,
+        'data', 'info', ip, 'SELF_REGISTER',
+        { deviceId: board.deviceId, status: 'Awaiting', ip }
+      );
+    } catch (e) { /* ignore */ }
+
+    broadcastToMonitors('board:self_registered', {
+      deviceId: board.deviceId,
+      boardId: board._id,
+      boardName: board.boardName,
+      status: board.status,
+      ip,
+      ipType,
+      registeredAt: now.toISOString()
+    });
+  }
+
+  const cookieToken = signBoardSelfCookie(board);
+  setBoardSelfCookie(res, req, cookieToken);
+
+  return res.status(board.status === 'Awaiting' ? 201 : 200).json({
+    ok: true,
+    isAwaiting: board.status === 'Awaiting',
+    board: {
+      id: board._id,
+      deviceId: board.deviceId,
+      boardName: board.boardName,
+      status: board.status,
+      currentIp: ip,
+      ipType,
+      roomId: board.roomId?._id || board.roomId || null,
+      roomHallNo: board.roomId?.hallNo || '',
+      buildingName: board.buildingId?.name || ''
+    }
+  });
+}));
+
+// GET /boards/self-status — Check approval & room assignment status using board httpOnly cookie or bearer token
+router.get('/boards/self-status', validate(S['GET /boards/self-status']), boardStatusPollLimiter, asyncHandler(async (req, res) => {
+  const settingsMap = await getSettings(['models']);
+  if (settingsMap?.models?.modelSmartBoards === false) {
+    return res.status(403).json({ error: 'Smart Board feature is currently disabled by administrator.' });
+  }
+
+  const selfCookie = verifyBoardSelfCookie(req);
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+  let board = null;
+  if (selfCookie) {
+    board = selfCookie.boardId
+      ? await M.SmartBoard.findById(selfCookie.boardId).populate('roomId').populate('buildingId').lean()
+      : await M.SmartBoard.findOne({ deviceId: String(selfCookie.deviceId || '').toUpperCase() }).populate('roomId').populate('buildingId').lean();
+  } else if (bearerToken) {
+    try {
+      const dec = jwt.verify(bearerToken, cfg.BOARD_JWT_SECRET, { algorithms: ['HS256'] });
+      if (dec && dec.aud === 'board') {
+        board = dec.boardId
+          ? await M.SmartBoard.findById(dec.boardId).populate('roomId').populate('buildingId').lean()
+          : await M.SmartBoard.findOne({ deviceId: String(dec.deviceId || '').toUpperCase() }).populate('roomId').populate('buildingId').lean();
+      }
+    } catch (_) {}
+  }
+
+  if (!board) {
+    return res.status(401).json({ error: 'Valid board identity cookie or token required.' });
+  }
+
+  return res.json({
+    ok: true,
+    status: board.status,
+    deviceId: board.deviceId,
+    boardName: board.boardName,
+    linked: Boolean(board.roomId),
+    roomId: board.roomId?._id || board.roomId || null,
+    roomHallNo: board.roomId?.hallNo || '',
+    buildingName: board.buildingId?.name || ''
+  });
+}));
+
+// POST /boards/logout — End active Smart Board kiosk session
+router.post('/boards/logout', validate(S['POST /boards/logout']), boardHandshakeLimiter, asyncHandler(async (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const headerBoardKey = String(req.headers['x-board-key'] || '').trim();
+  const bodyDeviceId = String(req.body?.deviceId || '').trim().toUpperCase();
+  const selfCookie = verifyBoardSelfCookie(req);
+
+  let board = null;
+  if (bearerToken) {
+    try {
+      const decoded = jwt.verify(bearerToken, cfg.BOARD_JWT_SECRET, { algorithms: ['HS256'] });
+      if (decoded && decoded.aud === 'board') {
+        board = decoded.boardId
+          ? await M.SmartBoard.findById(decoded.boardId)
+          : await M.SmartBoard.findOne({ deviceId: String(decoded.deviceId || '').toUpperCase() });
+      }
+    } catch (_) {}
+  }
+
+  if (!board && selfCookie) {
+    board = selfCookie.boardId
+      ? await M.SmartBoard.findById(selfCookie.boardId)
+      : await M.SmartBoard.findOne({ deviceId: String(selfCookie.deviceId || '').toUpperCase() });
+  }
+
+  if (!board && headerBoardKey && bodyDeviceId) {
+    const q = M.SmartBoard.findOne({ deviceId: bodyDeviceId });
+    if (q && typeof q.select === 'function') q.select('+boardApiKey +boardApiKeyHash');
+    const candidate = await q;
+    if (candidate && verifyBoardApiKey(candidate, headerBoardKey)) {
+      board = candidate;
+    }
+  }
+
+  if (board) {
+    const now = new Date();
+    board.connectionStatus = 'Disconnected';
+    board.networkStatus = 'offline';
+    board.lastSeenAt = now;
+    await board.save();
+
+    broadcastToMonitors('board:disconnected', {
+      deviceId: board.deviceId,
+      boardId: board._id,
+      disconnectedAt: now.toISOString()
+    });
+
+    try {
+      await logAction(
+        'SYSTEM', 'Smart Board Kiosk', 'system',
+        'Board Logged Out', `${board.boardName} (${board.deviceId})`,
+        'auth', 'info', getClientIp(req), 'BOARD_LOGOUT',
+        { deviceId: board.deviceId }
+      );
+    } catch (e) { /* ignore */ }
+  }
+
+  return res.json({ ok: true, message: 'Smart board session logged out.' });
+}));
+
 // GET /boards/:id/context — Real-time room and timetable slot context (requires board token)
 router.get('/boards/:id/context', validate(S['GET /boards/:id/context']), async (req, res) => {
   try {
@@ -1098,7 +1386,7 @@ router.get('/boards/:id/context', validate(S['GET /boards/:id/context']), async 
 
 // GET /boards/pairing-code — Get 6-digit pairing code for an unlinked board (Checklist S10 & A6)
 // GET /boards/pairing-code — Require staff auth, board JWT, or matching x-board-key (L7)
-router.get('/boards/pairing-code', validate(S['GET /boards/pairing-code']), boardHandshakeLimiter, asyncHandler(async (req, res, next) => {
+router.get('/boards/pairing-code', validate(S['GET /boards/pairing-code']), boardStatusPollLimiter, asyncHandler(async (req, res, next) => {
   try {
     const deviceId = (req.query.device || req.query.deviceId || '').trim().toUpperCase();
     if (!deviceId) {
@@ -1108,13 +1396,17 @@ router.get('/boards/pairing-code', validate(S['GET /boards/pairing-code']), boar
     const authHeader = req.headers.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const headerBoardKey = String(req.headers['x-board-key'] || '').trim();
+    const selfCookie = verifyBoardSelfCookie(req);
 
-    if (!bearerToken && !headerBoardKey && !req.user) {
+    if (!bearerToken && !headerBoardKey && !req.user && !selfCookie) {
       return res.status(401).json({ error: 'Authentication required to fetch board pairing status.' });
     }
 
     let isAuthorizedCaller = false;
     if (req.user && req.user.role !== 'student') {
+      isAuthorizedCaller = true;
+    }
+    if (!isAuthorizedCaller && selfCookie && String(selfCookie.deviceId || '').toUpperCase() === deviceId) {
       isAuthorizedCaller = true;
     }
 
@@ -1153,6 +1445,14 @@ router.get('/boards/pairing-code', validate(S['GET /boards/pairing-code']), boar
 
     if (!board) {
       return res.status(404).json({ error: 'Smart board not registered. Please register the board from the management portal first.' });
+    }
+    if (board.status !== 'Active') {
+      return res.status(403).json({
+        error: board.status === 'Awaiting'
+          ? 'Smart board is awaiting administrator approval before pairing.'
+          : `Smart board is currently ${board.status}.`,
+        code: board.status === 'Awaiting' ? 'BOARD_AWAITING' : 'BOARD_INACTIVE'
+      });
     }
 
     // If board is already linked to a room, do NOT show a pairing code ("only unlinked boards")
@@ -1223,6 +1523,9 @@ function invalidateTimetableMasterCache() {
   _ttMasterDataCache = null;
   _ttMasterDataCacheTime = 0;
   _ttMasterDataInFlight = null;
+  if (timingSetsService && typeof timingSetsService.invalidateTimingSetsCache === 'function') {
+    timingSetsService.invalidateTimingSetsCache();
+  }
 }
 
 async function loadMasterDataBasePayload() {
@@ -1231,7 +1534,7 @@ async function loadMasterDataBasePayload() {
     M.Class.find({ status: { $ne: 'archived' } }).sort({ name: 1 }).lean(),
     M.Subject.find().sort({ name: 1 }).lean(),
     M.Teacher.find()
-      .select('_id name fullName username department deptId deptCode designation employeeNo email status trackId')
+      .select('_id name fullName displayName username department deptId deptCode designation employeeNo email status trackId')
       .sort({ fullName: 1 })
       .lean(),
     M.Room.find({ status: { $ne: 'Inactive' } })
@@ -1239,32 +1542,18 @@ async function loadMasterDataBasePayload() {
       .sort({ hallNo: 1, name: 1 })
       .lean(),
     M.Year.findOne({ isCurrent: true }).lean(),
-    M.TimingSet.find().sort({ code: 1 }).lean(),
+    timingSetsService.getTimingSets(),
     M.LayoutPreset.find({ active: { $ne: false } }).sort({ isDefault: -1, name: 1 }).lean()
   ]);
 
-  let timingSets = timingSetsRaw || [];
+  const timingSets = Array.isArray(timingSetsRaw) && timingSetsRaw.length
+    ? TTTime.applyTimingSets(timingSetsRaw)
+    : TTTime.getConfiguredTimingSets();
   let layoutPresets = layoutPresetsRaw || [];
 
-  // Auto-seed defaults on empty connected DB so client avoids follow-up /timing-sets & /layout-presets roundtrips
-  if (mongoose.connection?.readyState === 1) {
-    const seedTasks = [];
-    if (!timingSets.length) {
-      seedTasks.push(
-        M.TimingSet.insertMany(TIMING_SEED)
-          .catch(() => {})
-          .then(() => M.TimingSet.find().sort({ code: 1 }).lean())
-          .then(rows => { timingSets = rows || []; })
-      );
-    }
-    if (!layoutPresets.length) {
-      seedTasks.push(
-        seedDefaultPresetsIfNeeded()
-          .then(() => M.LayoutPreset.find({ active: { $ne: false } }).sort({ isDefault: -1, name: 1 }).lean())
-          .then(rows => { layoutPresets = rows || []; })
-      );
-    }
-    if (seedTasks.length) await Promise.all(seedTasks);
+  if (mongoose.connection?.readyState === 1 && !layoutPresets.length) {
+    await seedDefaultPresetsIfNeeded();
+    layoutPresets = (await M.LayoutPreset.find({ active: { $ne: false } }).sort({ isDefault: -1, name: 1 }).lean()) || [];
   }
 
   const classesWithCount = classes.map(c => ({
@@ -1332,9 +1621,42 @@ router.get('/master-data', authMiddleware, validate(S['GET /master-data']), asyn
       classes: baseData.classesWithCount
     });
 
+    // Include classes from active workspace/class shares so shared Matrix/Editors have class metadata
+    let finalClasses = filteredClasses;
+    try {
+      const shares = await ttAccess.getActiveSharesForUser(req.user, req.callerContext);
+      if (Array.isArray(shares) && shares.length) {
+        const sharedClassIdSet = new Set();
+        const wholeWsIds = [];
+        for (const sh of shares) {
+          const ids = ttAccess.getAllowedShareClassIds(sh);
+          if (ids.length) {
+            ids.forEach(id => sharedClassIdSet.add(String(id)));
+          } else if (sh.workspaceId && (sh.scope === 'workspace' || sh.scope === 'all')) {
+            wholeWsIds.push(sh.workspaceId);
+          }
+        }
+        if (wholeWsIds.length && ttAccess.isModelQueryable(M.TimetableWorkspace, 'find')) {
+          const wsDocs = await M.TimetableWorkspace.find({ _id: { $in: wholeWsIds } }).select('classIds').lean().catch(() => []);
+          (wsDocs || []).forEach(w => (w.classIds || []).forEach(cid => cid && sharedClassIdSet.add(String(cid))));
+          if (ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'find')) {
+            const drafts = await M.WorkspaceClassDraft.find({ workspaceId: { $in: wholeWsIds } }).select('classId').lean().catch(() => []);
+            (drafts || []).forEach(d => d.classId && sharedClassIdSet.add(String(d.classId)));
+          }
+        }
+        if (sharedClassIdSet.size) {
+          const existingIds = new Set(filteredClasses.map(c => String(c._id)));
+          const extra = (baseData.classesWithCount || []).filter(c => c && !existingIds.has(String(c._id)) && sharedClassIdSet.has(String(c._id)));
+          if (extra.length) {
+            finalClasses = [...filteredClasses, ...extra];
+          }
+        }
+      }
+    } catch (_) {}
+
     res.json({
       departments: baseData.departments,
-      classes: filteredClasses,
+      classes: finalClasses,
       subjects: baseData.subjects,
       teachers: baseData.teachers,
       rooms: baseData.rooms,
@@ -2036,27 +2358,12 @@ router.put('/teachers/:id/availability', validate(S['PUT /teachers/:id/availabil
 
 router.get('/timing-sets', validate(S['GET /timing-sets']), asyncHandler(async (req, res, next) => {
   try {
-    let sets = await M.TimingSet.find().sort({ code: 1 }).lean();
-    if (!sets || !sets.length) {
-      await M.TimingSet.insertMany(TIMING_SEED);
-      invalidateTimetableMasterCache();
-      sets = await M.TimingSet.find().sort({ code: 1 }).lean();
-    } else {
-      const s1 = sets.find(s => s.code === 'SET_1');
-      if (s1 && (s1.lunchAfter === 6 || !s1.periods.some(p => p.isBreak && p.start === '12:30'))) {
-        await M.TimingSet.updateOne(
-          { code: 'SET_1' },
-          { $set: { lunchAfter: 5, periods: TIMING_SEED[0].periods } }
-        );
-        invalidateTimetableMasterCache();
-        sets = await M.TimingSet.find().sort({ code: 1 }).lean();
-      }
-    }
+    const sets = await timingSetsService.getTimingSets();
     res.json(sets);
   } catch (err) {
     if (typeof next === 'function') return next(err);
     return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
-      error: 'Auto-generation failed.'
+      error: 'Failed to load timing sets.'
     });
   }
 }));
@@ -2537,7 +2844,7 @@ router.get('/lookups/rooms', validate(S['GET /lookups/rooms']), asyncHandler(asy
 }));
 
 // GET /rooms — List rooms with filters, populated building/dept, board info, and derived occupied status
-router.get('/rooms', validate(S['GET /rooms']), asyncHandler(async (req, res, next) => {
+router.get('/rooms', validate(S['GET /rooms']), ttAccess.requireFullTimetableAccess('rooms', { allowPageRight: 'rooms' }), asyncHandler(async (req, res, next) => {
   try {
     const filter = {};
     if (req.query.buildingId) filter.buildingId = sanitizeToObjectId(req.query.buildingId);
@@ -2602,7 +2909,7 @@ router.get('/rooms', validate(S['GET /rooms']), asyncHandler(async (req, res, ne
 }));
 
 // GET /rooms/:id — Get single room with capacity history, status history, boards, and timetable slots
-router.get('/rooms/:id', validate(S['GET /rooms/:id']), asyncHandler(async (req, res, next) => {
+router.get('/rooms/:id', validate(S['GET /rooms/:id']), ttAccess.requireFullTimetableAccess('rooms', { allowPageRight: 'rooms' }), asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id)
       .populate('buildingId')
@@ -3179,7 +3486,7 @@ router.delete('/rooms/:id/bookings/:bookingId', validate(S['DELETE /rooms/:id/bo
 }));
 
 // GET /rooms/:id/capacity-history — Capacity revision timeline
-router.get('/rooms/:id/capacity-history', validate(S['GET /rooms/:id/capacity-history']), asyncHandler(async (req, res, next) => {
+router.get('/rooms/:id/capacity-history', validate(S['GET /rooms/:id/capacity-history']), ttAccess.requireFullTimetableAccess('rooms', { allowPageRight: 'rooms' }), asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id).select('hallNo name capacity capacityHistory').lean();
     if (!room) return res.status(404).json({ error: 'Room not found' });
@@ -3198,7 +3505,7 @@ router.get('/rooms/:id/capacity-history', validate(S['GET /rooms/:id/capacity-hi
 }));
 
 // GET /rooms/:id/timetable-slots — All timetable slots assigned to room
-router.get('/rooms/:id/timetable-slots', validate(S['GET /rooms/:id/timetable-slots']), asyncHandler(async (req, res, next) => {
+router.get('/rooms/:id/timetable-slots', validate(S['GET /rooms/:id/timetable-slots']), ttAccess.requireFullTimetableAccess('rooms', { allowPageRight: 'rooms' }), asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id).lean();
     if (!room) return res.status(404).json({ error: 'Room not found' });
@@ -3248,7 +3555,7 @@ router.get('/rooms/:id/timetable-slots', validate(S['GET /rooms/:id/timetable-sl
 // ══════════════════════════════════════════════════════
 
 // GET /rooms/:id/affected-slots — Preview slots affected by status change
-router.get('/rooms/:id/affected-slots', validate(S['GET /rooms/:id/affected-slots']), asyncHandler(async (req, res, next) => {
+router.get('/rooms/:id/affected-slots', validate(S['GET /rooms/:id/affected-slots']), ttAccess.requireFullTimetableAccess('rooms', { allowPageRight: 'rooms' }), asyncHandler(async (req, res, next) => {
   try {
     const room = await M.Room.findById(req.params.id).lean();
     if (!room) return res.status(404).json({ error: 'Room not found' });
@@ -3599,7 +3906,7 @@ router.post('/boards', authMiddleware, requireManager, validate(S['POST /boards'
       // Check if room already has an active board
       const activeInRoom = await M.SmartBoard.findOne({
         roomId: targetRoom._id,
-        status: { $ne: 'Inactive' }
+        status: { $nin: ['Inactive', 'Awaiting'] }
       }).lean();
       if (activeInRoom) {
         return res.status(400).json({
@@ -3654,6 +3961,7 @@ router.post('/boards', authMiddleware, requireManager, validate(S['POST /boards'
       deviceId: cleanDeviceId,
       buildingId: resolvedBuildingId,
       roomId: targetRoom ? targetRoom._id : undefined,
+      lastRoomId: targetRoom ? targetRoom._id : null,
       status: status || 'Active',
       firmwareVersion: firmwareVersion?.trim() || '',
       boardApiKey: '',
@@ -3729,7 +4037,7 @@ router.post('/boards/:id/token/regenerate', authMiddleware, validate(S['POST /bo
       { boardId: board._id, deviceId: board.deviceId }
     );
 
-    res.json({ ok: true, boardApiKey: newKey });
+    res.json({ ok: true, boardApiKey: newKey, loginCode: newKey });
   } catch (err) {
     if (typeof next === 'function') return next(err);
     return res.status(err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500).json({
@@ -3747,9 +4055,9 @@ const updateBoardPasswordHandler = asyncHandler(async (req, res, next) => {
     const board = await M.SmartBoard.findById(req.params.id);
     if (!board) return res.status(404).json({ error: 'Smart board not found' });
 
-    const newPassword = (req.body.password || req.body.boardApiKey || '').trim();
-    if (!newPassword || newPassword.length < 4) {
-      return res.status(400).json({ error: 'Password must be at least 4 characters long.' });
+    const newPassword = String(req.body.loginCode || req.body.password || req.body.boardApiKey || '').trim();
+    if (!/^\d{6}$/.test(newPassword)) {
+      return res.status(400).json({ error: 'Board login code must be exactly 6 digits (0-9).' });
     }
 
     board.boardApiKey = '';
@@ -3771,7 +4079,7 @@ const updateBoardPasswordHandler = asyncHandler(async (req, res, next) => {
 
     res.json({
       ok: true,
-      message: `Password updated successfully for board ${board.deviceId}.`,
+      message: `6-digit login code updated successfully for board ${board.deviceId}.`,
       data: {
         _id: board._id,
         deviceId: board.deviceId
@@ -3818,6 +4126,113 @@ router.get('/boards/:id/telemetry', validate(S['GET /boards/:id/telemetry']), re
   }
 }));
 
+// POST /boards/broadcast — Push timed campus/building/room notice or emergency alert to Smart Boards
+router.post('/boards/broadcast', validate(S['POST /boards/broadcast']), requireManager, asyncHandler(async (req, res, next) => {
+  try {
+    const { scope = 'all', buildingId, roomId, label, message, category, emergency, active = true, durationMin = 10 } = req.body || {};
+    if (active !== false && !String(message || '').trim()) {
+      return res.status(400).json({ error: 'Broadcast message is required.' });
+    }
+    let roomIds = [];
+    if (scope === 'building' && buildingId) {
+      const rooms = await M.Room.find({ buildingId }).select('_id').lean();
+      roomIds = rooms.map(r => String(r._id));
+    }
+    const result = pushScopedBoardBroadcast({
+      scope,
+      roomId: roomId || null,
+      roomIds,
+      label: label || (emergency ? 'URGENT ALERT' : 'Campus Notice'),
+      message: String(message || '').trim(),
+      category: category || (emergency ? 'alert' : 'announcement'),
+      emergency: Boolean(emergency),
+      active: active !== false,
+      durationMin: Number(durationMin) || 10,
+      senderName: req.user?.fullName || req.user?.name || req.user?.username || 'Admin',
+      senderRole: req.user?.role || 'admin'
+    });
+    await logAction(
+      req.user.trackId || req.user._id, req.user.name || req.user.fullName, req.user.role,
+      active === false ? 'Board Broadcast Cleared' : 'Board Broadcast Sent',
+      `${active === false ? 'Cleared' : 'Pushed'} broadcast (${scope}) to ${result.sentCount}/${result.targetedCount} boards`,
+      'system', emergency ? 'warn' : 'info', req.ip, req.user.sessionId,
+      { scope, buildingId, roomId, emergency: Boolean(emergency), sentCount: result.sentCount }
+    );
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+// POST /boards/bulk-command — Bulk reload or resync across all online Smart Boards
+router.post('/boards/bulk-command', validate(S['POST /boards/bulk-command']), requireManager, asyncHandler(async (req, res, next) => {
+  try {
+    const { command, deviceIds } = req.body || {};
+    const result = bulkCommandBoards(command, deviceIds);
+    await logAction(
+      req.user.trackId || req.user._id, req.user.name || req.user.fullName, req.user.role,
+      'Board Bulk Command', `Dispatched bulk "${command}" to ${result.sentCount}/${result.targetedCount} online boards`,
+      'system', 'info', req.ip, req.user.sessionId,
+      { command, sentCount: result.sentCount, targetedCount: result.targetedCount }
+    );
+    res.json(result);
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+// POST /boards/:id/temp-code — Issue a temporary 6-digit login code valid for 10 minutes without changing permanent code
+router.post('/boards/:id/temp-code', validate(S['POST /boards/:id/temp-code']), requireManager, asyncHandler(async (req, res, next) => {
+  try {
+    const board = await M.SmartBoard.findById(req.params.id);
+    if (!board) return res.status(404).json({ error: 'Smart board not found' });
+    if (!(await assertBoardRoomDeptScope(req, res, board, 'smart board'))) return;
+    const ttlMin = Math.max(1, Math.min(60, Number(req.body?.ttlMin) || 10));
+    const issued = issueTempBoardCode(board._id, ttlMin * 60 * 1000);
+    await logAction(
+      req.user.trackId || req.user._id, req.user.name || req.user.fullName, req.user.role,
+      'Board Temp Login Code Issued', `Issued ${ttlMin}-min temporary 6-digit login code for ${board.boardName} (${board.deviceId})`,
+      'security', 'info', req.ip, req.user.sessionId,
+      { boardId: board._id, deviceId: board.deviceId, ttlMin }
+    );
+    res.json({ ok: true, boardId: String(board._id), deviceId: board.deviceId, tempCode: issued.code, expiresAt: issued.expiresAt, ttlMin });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+// POST /boards/faculty-prompt — Teacher pushes a timed quick prompt to their active classroom Smart Board
+router.post('/boards/faculty-prompt', validate(S['POST /boards/faculty-prompt']), authMiddleware, requireRole('teacher', 'hod', 'principal', 'admin', 'sudo'), asyncHandler(async (req, res, next) => {
+  try {
+    const { roomId, message, label, durationMin = 10, active = true } = req.body || {};
+    let targetRoomId = roomId || null;
+    if (!targetRoomId && typeof resolveTeacherCurrentSlotAndRoom === 'function') {
+      try {
+        const cur = await resolveTeacherCurrentSlotAndRoom(req.user);
+        if (cur && cur.roomId) targetRoomId = String(cur.roomId);
+      } catch (_) {}
+    }
+    if (!targetRoomId) {
+      return res.status(400).json({ error: 'No active classroom detected for your current period. Select a room or try during a scheduled slot.' });
+    }
+    const result = pushScopedBoardBroadcast({
+      scope: 'room',
+      roomId: targetRoomId,
+      label: label || 'Faculty Notice',
+      message: String(message || '').trim(),
+      category: 'announcement',
+      emergency: false,
+      active: active !== false,
+      durationMin: Math.max(1, Math.min(60, Number(durationMin) || 10)),
+      senderName: req.user?.fullName || req.user?.name || req.user?.username || 'Faculty',
+      senderRole: req.user?.role || 'teacher'
+    });
+    res.json({ ok: true, roomId: targetRoomId, ...result });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
 // POST /boards/:id/command — Remote control command dispatch (Admin only)
 router.post('/boards/:id/command', validate(S['POST /boards/:id/command']), requireManager, asyncHandler(async (req, res, next) => {
   try {
@@ -3847,8 +4262,12 @@ router.post('/boards/:id/command', validate(S['POST /boards/:id/command']), requ
 }));
 
 // POST /boards/pair — Pair an unlinked board to a room using 6-digit pairing code
-router.post('/boards/pair', validate(S['POST /boards/pair']), requireManager, asyncHandler(async (req, res, next) => {
+router.post('/boards/pair', validate(S['POST /boards/pair']), requireManager, boardPairCodeLimiter, asyncHandler(async (req, res, next) => {
   try {
+    const settingsMap = await getSettings(['models']);
+    if (settingsMap?.models?.modelSmartBoards === false) {
+      return res.status(403).json({ error: 'Smart Board feature is currently disabled by administrator.' });
+    }
     const { code, roomId, reason } = req.body;
     if (!code || !String(code).trim()) {
       return res.status(400).json({ error: '6-digit pairing code is required.' });
@@ -3866,6 +4285,9 @@ router.post('/boards/pair', validate(S['POST /boards/pair']), requireManager, as
     if (!board) {
       return res.status(400).json({ error: 'Invalid or expired 6-digit pairing code. Please verify the code displayed on the board screen.' });
     }
+    if (board.status === 'Awaiting' || board.status === 'Disabled' || board.status === 'Inactive') {
+      return res.status(403).json({ error: `Board is currently ${board.status} and cannot be paired yet.` });
+    }
 
     const room = await M.Room.findById(roomId);
     if (!room) {
@@ -3879,7 +4301,7 @@ router.post('/boards/pair', validate(S['POST /boards/pair']), requireManager, as
     const activeInRoom = await M.SmartBoard.findOne({
       _id: { $ne: board._id },
       roomId: room._id,
-      status: { $ne: 'Inactive' }
+      status: { $nin: ['Inactive', 'Awaiting'] }
     }).lean();
 
     if (activeInRoom) {
@@ -3898,7 +4320,9 @@ router.post('/boards/pair', validate(S['POST /boards/pair']), requireManager, as
 
     // Link board
     board.roomId = room._id;
+    board.lastRoomId = room._id;
     board.buildingId = room.buildingId;
+    if (board.status === 'Awaiting') board.status = 'Active';
     board.pairingCode = '';
     board.pairingCodeExpiresAt = null;
     board.assignmentHistory.push({
@@ -3928,7 +4352,7 @@ router.post('/boards/pair', validate(S['POST /boards/pair']), requireManager, as
     res.json({
       ok: true,
       message: `Board "${board.boardName}" (${board.deviceId}) successfully paired with Room ${room.hallNo}`,
-      board
+      board: stripBoardSecrets(board.toObject())
     });
   } catch (err) {
     if (typeof next === 'function') return next(err);
@@ -3936,6 +4360,328 @@ router.post('/boards/pair', validate(S['POST /boards/pair']), requireManager, as
       error: 'Auto-generation failed.'
     });
   }
+}));
+
+// POST /boards/pair-by-code — Teacher pairing fallback restricted to teacher's current slot room (rate-limited)
+router.post('/boards/pair-by-code', authMiddleware, validate(S['POST /boards/pair-by-code']), boardPairCodeLimiter, asyncHandler(async (req, res) => {
+  const settingsMap = await getSettings(['models']);
+  if (settingsMap?.models?.modelSmartBoards === false) {
+    return res.status(403).json({ error: 'Smart Board feature is currently disabled by administrator.' });
+  }
+
+  if (!req.user || (req.user.role !== 'teacher' && !isAdminUser(req.user) && !isSudoAdmin(req.user))) {
+    return res.status(403).json({ error: 'Only faculty and administrators can pair Smart Boards.' });
+  }
+
+  const { code, roomId: requestedRoomId, reason } = req.body;
+  const cleanCode = String(code || '').trim();
+  if (!cleanCode) {
+    return res.status(400).json({ error: '6-digit pairing code is required.' });
+  }
+
+  const isManagerCaller = isSudoAdmin(req.user) || isAdminUser(req.user) || hasPageRight(req.user, 'rooms');
+  let targetRoom = null;
+
+  if (!isManagerCaller) {
+    const cur = await resolveTeacherCurrentSlotAndRoom(req.user);
+    if (!cur.ok || !cur.room) {
+      return res.status(403).json({
+        error: cur.reason === 'NO_CURRENT_SLOT'
+          ? 'You can only pair a Smart Board during your currently active scheduled slot.'
+          : 'Your current scheduled slot does not have an assigned room.',
+        code: cur.reason || 'NO_CURRENT_SLOT'
+      });
+    }
+    if (requestedRoomId && String(requestedRoomId) !== String(cur.room._id)) {
+      return res.status(403).json({
+        error: 'Access denied: Teachers can only pair a board to the room of their current slot.'
+      });
+    }
+    targetRoom = await M.Room.findById(cur.room._id);
+  } else if (requestedRoomId) {
+    targetRoom = await M.Room.findById(requestedRoomId);
+    if (!targetRoom) return res.status(404).json({ error: 'Target room not found.' });
+    if (targetRoom.deptId && !(await assertDeptScopeForEntity(req, res, targetRoom.deptId, targetRoom, 'room'))) {
+      return;
+    }
+  } else {
+    const cur = await resolveTeacherCurrentSlotAndRoom(req.user);
+    if (!cur.ok || !cur.room) {
+      return res.status(400).json({ error: 'Target room or active scheduled slot is required.' });
+    }
+    targetRoom = await M.Room.findById(cur.room._id);
+    if (targetRoom?.deptId && !(await assertDeptScopeForEntity(req, res, targetRoom.deptId, targetRoom, 'room'))) {
+      return;
+    }
+  }
+
+  if (!targetRoom) {
+    return res.status(404).json({ error: 'Target room not found.' });
+  }
+
+  const board = await M.SmartBoard.findOne({
+    pairingCode: cleanCode,
+    pairingCodeExpiresAt: { $gt: new Date() }
+  });
+  if (!board) {
+    return res.status(400).json({ error: 'Invalid or expired 6-digit pairing code.' });
+  }
+  if (board.status !== 'Active') {
+    return res.status(403).json({ error: `Board is currently ${board.status} and cannot be paired.` });
+  }
+
+  const activeInRoom = await M.SmartBoard.findOne({
+    _id: { $ne: board._id },
+    roomId: targetRoom._id,
+    status: { $nin: ['Inactive', 'Awaiting'] }
+  }).lean();
+  if (activeInRoom) {
+    return res.status(400).json({
+      error: `Room "${targetRoom.hallNo}" already has board "${activeInRoom.boardName}" assigned.`
+    });
+  }
+
+  if (Array.isArray(board.assignmentHistory) && board.assignmentHistory.length > 0) {
+    const last = board.assignmentHistory[board.assignmentHistory.length - 1];
+    if (last && !last.removedAt) last.removedAt = new Date();
+  }
+
+  board.roomId = targetRoom._id;
+  board.lastRoomId = targetRoom._id;
+  board.buildingId = targetRoom.buildingId;
+  board.pairingCode = '';
+  board.pairingCodeExpiresAt = null;
+  board.assignmentHistory.push({
+    roomId: targetRoom._id,
+    roomHallNo: targetRoom.hallNo,
+    assignedBy: req.user.name || req.user.fullName || req.user.username,
+    assignedAt: new Date(),
+    reason: reason || 'Paired via teacher 6-digit code'
+  });
+
+  await board.save();
+  pushContextToRoomBoards(targetRoom._id).catch(() => {});
+
+  await logAction(
+    req.user.trackId || req.user._id,
+    req.user.name || req.user.fullName || req.user.username,
+    req.user.role,
+    'Smart Board Paired (Teacher)',
+    `Board ${board.boardName} (${board.deviceId}) paired with Room ${targetRoom.hallNo}`,
+    'facilities', 'info', req.ip, req.user.sessionId,
+    {
+      module: 'facilities',
+      subType: 'board-pair-teacher',
+      boardId: board._id,
+      deviceId: board.deviceId,
+      roomId: targetRoom._id,
+      roomHallNo: targetRoom.hallNo
+    }
+  );
+
+  return res.json({
+    ok: true,
+    message: `Board "${board.boardName}" (${board.deviceId}) paired with Room ${targetRoom.hallNo}`,
+    board: stripBoardSecrets(board.toObject()),
+    room: { id: targetRoom._id, hallNo: targetRoom.hallNo, name: targetRoom.name }
+  });
+}));
+
+// POST /boards/show-session — Push an active Quick Pass or Scan Live session onto the room's online Smart Board
+router.post('/boards/show-session', authMiddleware, validate(S['POST /boards/show-session']), asyncHandler(async (req, res) => {
+  const settingsMap = await getSettings(['models']);
+  if (settingsMap?.models?.modelSmartBoards === false) {
+    return res.status(403).json({ error: 'Smart Board feature is currently disabled by administrator.' });
+  }
+  if (!req.user || (req.user.role !== 'teacher' && !isAdminUser(req.user) && !isSudoAdmin(req.user))) {
+    return res.status(403).json({ error: 'Only teachers and administrators can push sessions to Smart Boards.' });
+  }
+
+  const { sessionType, sessionId, roomId: overrideRoomId } = req.body;
+  const isQp = sessionType === 'quickpass';
+  const idQueries = mongoose.isValidObjectId(sessionId)
+    ? (isQp ? [{ _id: sessionId }, { sessionTrackId: sessionId }] : [{ _id: sessionId }, { trackId: sessionId }])
+    : (isQp ? [{ sessionTrackId: sessionId }] : [{ trackId: sessionId }]);
+
+  const session = isQp
+    ? await M.QuickPassSession.findOne({ $or: idQueries })
+    : await M.LiveSession.findOne({ $or: idQueries });
+
+  if (!session) {
+    return res.status(404).json({ error: 'Attendance session not found.' });
+  }
+  if (!isSudoAdmin(req.user) && !verifySessionOwner(session, req.user)) {
+    return res.status(403).json({ error: 'You can only display your own attendance sessions on a Smart Board.' });
+  }
+  if (!session.active) {
+    return res.status(400).json({ error: 'This attendance session is no longer active.' });
+  }
+
+  let targetRoomId = overrideRoomId || session.roomId || null;
+  if (overrideRoomId) {
+    const ovRoom = await M.Room.findById(overrideRoomId).lean();
+    if (!ovRoom) return res.status(404).json({ error: 'Selected room not found.' });
+    targetRoomId = ovRoom._id;
+    session.roomId = ovRoom._id;
+  }
+
+  if (!targetRoomId) {
+    return res.status(400).json({ error: 'No room is associated with this session. Please select or assign a room.' });
+  }
+
+  const roomBoards = await M.SmartBoard.find({ roomId: targetRoomId, status: 'Active' }).lean();
+  if (!roomBoards || roomBoards.length === 0) {
+    return res.status(404).json({ error: 'No active Smart Board is linked to this room.' });
+  }
+
+  const onlineBoard = roomBoards.find(b => {
+    const sock = activeBoardSockets.get(String(b.deviceId || '').toUpperCase());
+    return Boolean(sock && sock.ws && sock.ws.readyState === 1);
+  });
+
+  if (!onlineBoard) {
+    return res.status(409).json({
+      error: `Smart Board in this room (${roomBoards[0].deviceId}) is currently offline.`,
+      code: 'BOARD_OFFLINE'
+    });
+  }
+
+  session.showOnBoard = true;
+  session.boardPushedAt = new Date();
+  await session.save();
+
+  if (!isQp && session.trackId) {
+    await M.ScanLiveSession.updateOne(
+      { sessionTrackId: session.trackId },
+      { $set: { roomId: targetRoomId, showOnBoard: true, boardPushedAt: session.boardPushedAt } }
+    ).catch(() => {});
+  }
+
+  await pushContextToRoomBoards(targetRoomId);
+
+  const roomDoc = await M.Room.findById(targetRoomId).select('hallNo name').lean();
+  await logAction(
+    req.user.trackId || req.user._id,
+    req.user.name || req.user.fullName || req.user.username,
+    req.user.role,
+    'Session Displayed on Smart Board',
+    `${isQp ? 'Quick Pass' : 'Scan Live'} pushed to ${onlineBoard.boardName} (${onlineBoard.deviceId}) in ${roomDoc?.hallNo || targetRoomId}`,
+    'attendance', 'info', req.ip, req.user.sessionId,
+    { module: 'attendance', subType: 'board-show-session', sessionType, sessionId: session._id, roomId: targetRoomId, deviceId: onlineBoard.deviceId }
+  );
+
+  return res.json({
+    ok: true,
+    message: `Displayed on Smart Board ${onlineBoard.boardName} (${roomDoc?.hallNo || onlineBoard.deviceId}).`,
+    roomId: targetRoomId,
+    roomHallNo: roomDoc?.hallNo || '',
+    deviceId: onlineBoard.deviceId,
+    boardName: onlineBoard.boardName
+  });
+}));
+
+// POST /boards/wake-up — Wake up (and re-link if in soft pairing mode via lastRoomId) the room board for teacher's current slot
+router.post('/boards/wake-up', authMiddleware, validate(S['POST /boards/wake-up']), boardPairCodeLimiter, asyncHandler(async (req, res) => {
+  const settingsMap = await getSettings(['models']);
+  if (settingsMap?.models?.modelSmartBoards === false) {
+    return res.status(403).json({ error: 'Smart Board feature is currently disabled by administrator.', code: 'BOARDS_DISABLED' });
+  }
+  if (!req.user || (req.user.role !== 'teacher' && !isAdminUser(req.user) && !isSudoAdmin(req.user))) {
+    return res.status(403).json({ error: 'Only faculty and administrators can wake up a Smart Board.' });
+  }
+
+  const cur = await resolveTeacherCurrentSlotAndRoom(req.user);
+  if (!cur.ok) {
+    return res.status(404).json({
+      error: cur.reason === 'NO_CURRENT_SLOT'
+        ? 'No active class slot found in your schedule right now.'
+        : (cur.reason === 'NO_ROOM_FOR_SLOT' ? 'Your current class slot does not have an assigned room.' : 'Teacher schedule profile not found.'),
+      code: cur.reason || 'NO_CURRENT_SLOT',
+      canPairByCode: false
+    });
+  }
+
+  const targetRoom = cur.room;
+  let board = await M.SmartBoard.findOne({ roomId: targetRoom._id, status: 'Active' });
+  let relinkedFromLastRoom = false;
+
+  if (!board) {
+    board = await M.SmartBoard.findOne({
+      roomId: null,
+      lastRoomId: targetRoom._id,
+      status: 'Active'
+    });
+    if (board) relinkedFromLastRoom = true;
+  }
+
+  if (!board) {
+    return res.status(404).json({
+      error: `No Smart Board is linked to Room ${targetRoom.hallNo}. Enter the 6-digit pairing code shown on the screen.`,
+      code: 'NO_BOARD_FOR_ROOM',
+      roomId: targetRoom._id,
+      roomHallNo: targetRoom.hallNo,
+      canPairByCode: true
+    });
+  }
+
+  const sock = activeBoardSockets.get(String(board.deviceId || '').toUpperCase());
+  if (!sock || !sock.ws || sock.ws.readyState !== 1) {
+    return res.status(409).json({
+      error: `Smart Board "${board.boardName}" (${board.deviceId}) in Room ${targetRoom.hallNo} is currently offline.`,
+      code: 'BOARD_OFFLINE',
+      deviceId: board.deviceId,
+      roomId: targetRoom._id,
+      roomHallNo: targetRoom.hallNo,
+      canPairByCode: true
+    });
+  }
+
+  if (relinkedFromLastRoom) {
+    board.roomId = targetRoom._id;
+    board.lastRoomId = targetRoom._id;
+    board.buildingId = targetRoom.buildingId;
+    board.pairingCode = '';
+    board.pairingCodeExpiresAt = null;
+    board.assignmentHistory = Array.isArray(board.assignmentHistory) ? board.assignmentHistory : [];
+    board.assignmentHistory.push({
+      roomId: targetRoom._id,
+      roomHallNo: targetRoom.hallNo,
+      assignedBy: req.user.name || req.user.fullName || req.user.username,
+      assignedAt: new Date(),
+      reason: 'Woken up from pairing mode via lastRoomId'
+    });
+    await board.save();
+    sock.roomId = targetRoom._id;
+  }
+
+  await pushContextToRoomBoards(targetRoom._id);
+  await sendCommandToBoard(board.deviceId, 'wake_up', {
+    classId: cur.slot.classId,
+    className: cur.slot.className,
+    subjectName: cur.slot.subjectName,
+    roomId: targetRoom._id,
+    roomHallNo: targetRoom.hallNo,
+    teacherName: req.user.fullName || req.user.name || ''
+  });
+
+  await logAction(
+    req.user.trackId || req.user._id,
+    req.user.name || req.user.fullName || req.user.username,
+    req.user.role,
+    'Smart Board Woken Up',
+    `Board ${board.boardName} (${board.deviceId}) woken up for ${cur.slot.className} in ${targetRoom.hallNo}${relinkedFromLastRoom ? ' (re-linked via lastRoomId)' : ''}`,
+    'facilities', 'info', req.ip, req.user.sessionId,
+    { module: 'facilities', subType: 'board-wake-up', boardId: board._id, deviceId: board.deviceId, roomId: targetRoom._id, relinkedFromLastRoom }
+  );
+
+  return res.json({
+    ok: true,
+    relinked: relinkedFromLastRoom,
+    message: `Smart Board "${board.boardName}" (${targetRoom.hallNo}) is now showing ${cur.slot.className} · ${cur.slot.subjectName}.`,
+    board: { id: board._id, deviceId: board.deviceId, boardName: board.boardName },
+    room: { id: targetRoom._id, hallNo: targetRoom.hallNo, name: targetRoom.name },
+    slot: cur.slot
+  });
 }));
 
 /**
@@ -3956,6 +4702,7 @@ async function unlinkBoardFromRoom(board, actorUser, reason, req, opts = {}) {
     }
   }
 
+  board.lastRoomId = opts.hard ? null : (oldRoomId || board.lastRoomId || null);
   board.roomId = null;
   board.buildingId = opts.preserveBuildingId || null;
   board.pairingCode = '';
@@ -4047,7 +4794,7 @@ router.put('/boards/:id', validate(S['PUT /boards/:id']), requireManager, asyncH
         const activeInRoom = await M.SmartBoard.findOne({
           _id: { $ne: board._id },
           roomId: newRoom._id,
-          status: { $ne: 'Inactive' }
+          status: { $nin: ['Inactive', 'Awaiting'] }
         }).lean();
         if (activeInRoom) {
           return res.status(400).json({
@@ -4056,6 +4803,7 @@ router.put('/boards/:id', validate(S['PUT /boards/:id']), requireManager, asyncH
         }
 
         board.roomId = newRoom._id;
+        board.lastRoomId = newRoom._id;
         board.buildingId = newRoom.buildingId;
         board.assignmentHistory.push({
           roomId: newRoom._id,
@@ -4141,7 +4889,8 @@ router.post('/boards/:id/unlink', validate(S['POST /boards/:id/unlink']), requir
     }
 
     const cleanReason = sanitizeToString(req.body?.reason, '').trim().slice(0, 300);
-    const { oldRoom } = await unlinkBoardFromRoom(board, req.user, cleanReason, req);
+    const isHard = req.body?.soft === true ? false : (req.body?.hard !== false);
+    const { oldRoom } = await unlinkBoardFromRoom(board, req.user, cleanReason, req, { hard: isHard });
     await board.save();
 
     const respObj = stripBoardSecrets(board.toObject());
@@ -4158,6 +4907,35 @@ router.post('/boards/:id/unlink', validate(S['POST /boards/:id/unlink']), requir
       error: 'Auto-generation failed.'
     });
   }
+}));
+
+// POST /boards/:id/disconnect — Soft disconnect board into pairing mode while preserving lastRoomId for Wake Up
+router.post('/boards/:id/disconnect', validate(S['POST /boards/:id/disconnect']), requireManager, asyncHandler(async (req, res) => {
+  const boardId = sanitizeToObjectId(req.params.id);
+  if (!boardId) {
+    return res.status(400).json({ error: 'Invalid smart board ID.' });
+  }
+
+  const board = await M.SmartBoard.findById(boardId);
+  if (!board) return res.status(404).json({ error: 'Smart board not found' });
+  if (!(await assertBoardRoomDeptScope(req, res, board, 'smart board'))) {
+    return;
+  }
+  if (!board.roomId) {
+    return res.status(400).json({ error: 'Smart board is not currently linked to any room.' });
+  }
+
+  const cleanReason = sanitizeToString(req.body?.reason, '').trim().slice(0, 300) || 'Soft disconnected to pairing mode';
+  const { oldRoom } = await unlinkBoardFromRoom(board, req.user, cleanReason, req, { hard: false });
+  await board.save();
+
+  const respObj = stripBoardSecrets(board.toObject());
+  return res.json({
+    ok: true,
+    message: `Smart board "${board.boardName}" (${board.deviceId}) disconnected from ${oldRoom?.hallNo || 'room'} into pairing mode.`,
+    data: respObj,
+    ...respObj
+  });
 }));
 
 // PATCH /boards/:id/status — Toggle board status
@@ -4838,7 +5616,7 @@ router.post('/overrides', validate(S['POST /overrides']), requireManager, requir
 
 // ── Version history ──
 
-router.get('/versions', validate(S['GET /versions']), asyncHandler(async (req, res, next) => {
+router.get('/versions', validate(S['GET /versions']), ttAccess.requireFullTimetableAccess('versions'), asyncHandler(async (req, res, next) => {
   try {
     const { classId, semesterTemplateId, type } = req.query;
     const filter = {};
@@ -4876,7 +5654,7 @@ router.get('/versions', validate(S['GET /versions']), asyncHandler(async (req, r
   }
 }));
 
-router.get('/versions/:semesterTemplateId', validate(S['GET /versions/:semesterTemplateId']), asyncHandler(async (req, res, next) => {
+router.get('/versions/:semesterTemplateId', validate(S['GET /versions/:semesterTemplateId']), ttAccess.requireFullTimetableAccess('versions'), asyncHandler(async (req, res, next) => {
   try {
     res.json(await M.TimetableVersion.find({
       semesterTemplateId: req.params.semesterTemplateId
@@ -5187,7 +5965,7 @@ router.post('/verification-requests/:id/reopen-edit', authMiddleware, validate(S
   res.status(410).json({ error: RETIRED_VERIFICATION_MSG });
 });
 
-router.get('/faculty-schedule', validate(S['GET /faculty-schedule']), requireDevAccess, asyncHandler(async (req, res, next) => {
+router.get('/faculty-schedule', validate(S['GET /faculty-schedule']), requireDevAccess, ttAccess.requireFullTimetableAccess('faculty'), asyncHandler(async (req, res, next) => {
   try {
     const { teacherName } = req.query;
     if (!teacherName) return res.status(400).json({ error: 'teacherName is required' });
@@ -5383,7 +6161,7 @@ router.get('/my-schedule', authMiddleware, validate(S['GET /my-schedule']), asyn
 
 // (Saturday Planner routes mounted above /:id wildcard route; F3)
 
-router.get('/free-room-slots', validate(S['GET /free-room-slots']), requireDevAccess, asyncHandler(async (req, res, next) => {
+router.get('/free-room-slots', validate(S['GET /free-room-slots']), requireDevAccess, ttAccess.requireFullTimetableAccess('free-rooms', { allowPageRight: 'rooms' }), asyncHandler(async (req, res, next) => {
   try {
     const { roomName, timingSetCode, span } = req.query;
     const env = sanitizeToString(req.query.env || 'production').toLowerCase() === 'development'
@@ -5517,7 +6295,7 @@ router.put('/substitutions/:id/:decision', validate(S['PUT /substitutions/:id/:d
 
 // ── Exports ──
 
-router.get('/exports/:type', validate(S['GET /exports/:type']), requireManager, requireDevAccess, asyncHandler(async (req, res, next) => {
+router.get('/exports/:type', validate(S['GET /exports/:type']), requireManager, requireDevAccess, ttAccess.requireFullTimetableAccess('export'), asyncHandler(async (req, res, next) => {
   try {
     const { type } = req.params;
     const { classId } = req.query;
@@ -6269,7 +7047,7 @@ router.get('/resolve/:classId/:date', validate(S['GET /resolve/:classId/:date'])
 //  CLASS ATTENDANCE ANALYTICS DASHBOARD (Item 3)
 // ══════════════════════════════════════════════════════
 
-router.get('/class-attendance-analytics', validate(S['GET /class-attendance-analytics']), asyncHandler(async (req, res, next) => {
+router.get('/class-attendance-analytics', validate(S['GET /class-attendance-analytics']), ttAccess.requireFullTimetableAccess('analytics'), asyncHandler(async (req, res, next) => {
   try {
     if (!req.user || req.user.role === 'student') {
       return res.status(403).json({ error: 'Access denied: Students cannot view class attendance analytics' });
@@ -6572,7 +7350,7 @@ router.get('/class-attendance-analytics', validate(S['GET /class-attendance-anal
 // =========================================================================
 
 // GET /dashboard-cockpit - Aggregated data for all 8 operational dashboard panels
-router.get('/dashboard-cockpit', authMiddleware, validate(S['GET /dashboard-cockpit']), requireDevAccess, asyncHandler(async (req, res, next) => {
+router.get('/dashboard-cockpit', authMiddleware, requireDevAccess, validate(S['GET /dashboard-cockpit']), ttAccess.requireFullTimetableAccess('dashboard'), asyncHandler(async (req, res, next) => {
   try {
     const targetDateStr = sanitizeToString(req.query.date || await todayInInstitutionTz());
     const targetDeptId = req.query.deptId && req.query.deptId !== 'all' ? sanitizeToObjectId(req.query.deptId) : null;
@@ -6653,13 +7431,19 @@ router.get('/dashboard-cockpit', authMiddleware, validate(S['GET /dashboard-cock
     const classFilter = {};
     if (targetDeptId) classFilter.deptId = targetDeptId;
 
-    const [classes, slotSources, teachers, rooms, smartBoards] = await Promise.all([
+    const [classes, slotSources, userTeachers, teacherDocs, rooms, smartBoards, allTimingSets] = await Promise.all([
       M.Class.find(classFilter).lean(),
       getSlotSource(env, null, targetDeptId, req, targetDateStr),
       M.User.find({ role: { $in: ['teacher', 'faculty'] } }).lean(),
+      M.Teacher.find().select('_id trackId fullName department deptCode deptId designation specials').lean(),
       M.Room.find({ status: { $ne: 'Inactive' } }).lean(),
-      M.SmartBoard.find().lean()
+      M.SmartBoard.find().lean(),
+      M.TimingSet.find().lean()
     ]);
+
+    const teachers = teacherDocs.length
+      ? teacherDocs.map(t => ({ ...t, name: t.fullName || t.name || '', department: t.deptCode || t.department || '' }))
+      : userTeachers;
 
     const teacherMap = new Map();
     teachers.forEach(t => {
@@ -7174,6 +7958,7 @@ router.get('/dashboard-cockpit', authMiddleware, validate(S['GET /dashboard-cock
         targetDate: targetDateStr,
         currentPeriod,
         nextPeriod,
+        timingSets: allTimingSets && allTimingSets.length ? allTimingSets : TIMING_SEED,
         disruptions: {
           cancelledCount,
           substitutedCount,

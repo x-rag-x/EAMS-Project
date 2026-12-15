@@ -70,6 +70,7 @@
         key: String(s.classId) + ':' + it.first, classId: String(s.classId), className: s.className || '', subject: s.subjectName || s.subject || '',
         subjectId: s.subjectId || '', periodNumbers: it.nums.slice(), first: it.first, last: it.last, start: s.start, end: s.end, status: s.status || 'scheduled',
         role: s.role || 'owner', substituteTeacher: s.substituteTeacher || '', originalTeacher: s.originalTeacher || '', note: s.note || '', isLab: !!s.isLab,
+        room: s.room || '', roomId: s.roomId ? String(s.roomId) : '',
         attendance: s.attendance || { marked: false }, sessionId: s.sessionId || null, slots: [s]
       });
     });

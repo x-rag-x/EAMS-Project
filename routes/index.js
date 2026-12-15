@@ -26,6 +26,9 @@ const subjectRoutes = require('./subjects.routes');
 const systemRoutes = require('./system.routes');
 const teacherRoutes = require('./teachers.routes');
 const timetableRoutes = require('./timetable.routes');
+const timetableExportRoutes = require('./timetableExport.routes');
+const timetableRulebookRoutes = require('./timetableRulebook.routes');
+const timetableShareRoutes = require('./timetableShare.routes');
 const timetableWorkspaceRoutes = require('./timetableWorkspace.routes');
 const undoRoutes = require('./undo.routes');
 const userRoutes = require('./users.routes');
@@ -58,11 +61,12 @@ const autoGenRoutes = require('./autoGen.routes');
 const hallShiftRoutes = require('./hallShift.routes');
 const linksRoutes = require('./links.routes');
 const securityRoutes = require('./security.routes');
+const mxmRoutes = require('./mxm.routes');
 
 // Mount routes
 // Nothing is written to a class while its batch is being archived (A-S9).
 const { classArchiveGuard } = require('../middleware/classArchiveGuard');
-router.use(['/attendance', '/attendance-records', '/exam-attendance', '/leave', '/od', '/live-session', '/quick-pass', '/qr-attendance', '/rep-share', '/timetable'], classArchiveGuard);
+router.use(['/attendance', '/attendance-records', '/exam-attendance', '/leave', '/od', '/live-session', '/quick-pass', '/qr-attendance', '/rep-share', '/timetable', '/mxm'], classArchiveGuard);
 
 router.use('/admin',            adminRoutes);
 router.use('/assignments',      assignmentRoutes);
@@ -106,6 +110,9 @@ router.use('/subjects',         subjectRoutes);
 router.use('/system',           systemRoutes);
 router.use('/teachers',         teacherRoutes);
 router.use('/teacher',          teacherRoutes);
+router.use('/timetable/exports',  timetableExportRoutes);
+router.use('/timetable/rulebook', timetableRulebookRoutes);
+router.use('/timetable/share',  timetableShareRoutes);
 router.use('/timetable',        timetableWorkspaceRoutes);
 router.use('/timetable',        timetableRoutes);
 router.use('/recycle-bin',      undoRoutes);
@@ -123,6 +130,7 @@ router.use('/autogen',          autoGenRoutes);
 router.use('/hall-shifts',      hallShiftRoutes);
 router.use('/links',            linksRoutes);
 router.use('/security',         securityRoutes);
+router.use('/mxm',              mxmRoutes);
 
 // Fallback for undefined /api routes (preserves EAMS JSON contract)
 router.use((req, res) => {

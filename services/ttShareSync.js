@@ -20,6 +20,7 @@ const { sendGenericMail } = require('../utils/mailer');
 const { logAction } = require('../utils/logAction');
 const { emitAccessRevoked } = require('./timetable.socket');
 const TTBlocks = require('../utils/spanBlocks');
+const ttRulebook = require('./ttRulebook');
 
 function isModelQueryable(model, method = 'findOne') {
   if (!model || typeof model[method] !== 'function') return false;
@@ -64,6 +65,10 @@ function lookupSubject(map, slot) {
 async function syncSupportingDeptShares(workspaceId, opts = {}) {
   const summary = { added: [], updated: [], revoked: [] };
   if (!workspaceId) return summary;
+  const enabledRules = opts.enabledRules || await ttRulebook.getEnabledRulesMap();
+  if (!ttRulebook.isEnabledInMap(enabledRules, 'SHR-7') || !ttRulebook.isEnabledInMap(enabledRules, 'ROLE-4')) {
+    return summary;
+  }
   if (!isModelQueryable(M.TimetableWorkspace, 'findById') || !isModelQueryable(M.WorkspaceShare, 'find')) {
     return summary;
   }

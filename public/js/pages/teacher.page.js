@@ -531,6 +531,7 @@ var _memStore = {};
           preferences: p.preferences || currentUser.preferences || { defaultAttendanceStatus: 'Present' }
         });
         sessionStorage.setItem('eams_user', JSON.stringify(currentUser));
+        window.dispatchEvent(new CustomEvent('muster:profile-updated', { detail: { name: currentUser.name, preferences: currentUser.preferences } }));
         syncAdvisorClassUI();
 
         // Refresh the bits of chrome that were drawn with stale/blank values
@@ -1044,7 +1045,7 @@ var _memStore = {};
         : (dvBtn && dvBtn.style.display !== 'none');
       if (!hasAccess) return false;
     }
-    if (pageName === 'roster' || pageName === 'registry') {
+    if (pageName === 'roster' || pageName === 'registry' || pageName === 'advisor-tt') {
       return isAdvisorUser();
     }
     return true;
@@ -1139,6 +1140,22 @@ var _memStore = {};
         html += '</div>';
       }
       html += '</div>';
+      return html;
+    },
+
+    skeletonTableRows: function(rows, cols) {
+      rows = rows || 4;
+      cols = cols || 6;
+      var widths = ['55%', '78%', '65%', '48%', '70%', '60%', '52%', '42%', '58%'];
+      var html = '';
+      for (var r = 0; r < rows; r++) {
+        html += '<tr class="ui-skeleton-tr" aria-hidden="true">';
+        for (var c = 0; c < cols; c++) {
+          var w = widths[(r + c) % widths.length];
+          html += '<td><div class="ui-skeleton ui-skeleton-td" style="width:' + w + ';"></div></td>';
+        }
+        html += '</tr>';
+      }
       return html;
     },
 
@@ -1918,7 +1935,7 @@ var _memStore = {};
 
   // NAVIGATION
   function nav(pageName, subtab) {
-    const validTabs = ['dash', 'sched', 'att', 'my-classes', 'rep-att', 'rep-def', 'rep-stu', 'rep-insights', 'approvals', 'leaves', 'my-leaves', 'od', 'griev', 'profile', 'device-verify', 'workload', 'tt-verify', 'roster', 'registry', 'notifications'];
+    const validTabs = ['dash', 'sched', 'att', 'my-classes', 'rep-att', 'rep-def', 'rep-stu', 'rep-insights', 'approvals', 'leaves', 'my-leaves', 'od', 'griev', 'profile', 'device-verify', 'workload', 'tt-verify', 'roster', 'registry', 'advisor-tt', 'notifications'];
     if (validTabs.indexOf(pageName) === -1 || !isTabAllowed(pageName)) pageName = 'dash';
 
     if (window.MusterNotifications) {
@@ -2011,7 +2028,8 @@ var _memStore = {};
       'device-verify': 'sn-approvals',     'workload':      'sn-fac-workload',
       'tt-verify':     'sn-approvals',
       'roster':        'sn-roster',
-      'registry':      'sn-registry'
+      'registry':      'sn-registry',
+      'advisor-tt':    'sn-advisor-tt'
     };
     if (navMap[pageName]) {
       const navEl = document.getElementById(navMap[pageName]);
@@ -2043,12 +2061,20 @@ var _memStore = {};
       'workload':      loadTeacherWorkloadView,
       'tt-verify':     function() { if (window.ApprovalsInbox) window.ApprovalsInbox.init('timetable'); else updateHodTtVerificationBadge(); },
       'roster':        function() { if (typeof rosterInit === 'function') rosterInit(); },
-      'registry':      function() { if (typeof registryInit === 'function') registryInit(); }
+      'registry':      function() { if (typeof registryInit === 'function') registryInit(); },
+      'advisor-tt':    function() {
+        var el = document.getElementById('advisor-tt-root');
+        if (el && window.MxmReadOnly && typeof window.MxmReadOnly.mount === 'function') {
+          window.MxmReadOnly.mount(el, { portal: 'teacher', defaultScreen: 'month' });
+        }
+      }
     };
     if (pageActions[pageName]) pageActions[pageName]();
   }
 
   function loadTeacherWorkloadView() {
+    var wlBox = document.getElementById('teacher-workload-container');
+    if (wlBox) wlBox.innerHTML = UIStates.skeletonTable({ rows: 5, cols: 5 });
     ensureWorkloadAssets().then(function() {
       if (typeof WorkloadShared === 'undefined') {
         console.warn('[WorkloadShared] Module not loaded');
@@ -2386,7 +2412,7 @@ var _memStore = {};
         containerEl.innerHTML = '<div class="est"><span class="ei"><re-icon icon="shield-lock"></re-icon></span><p style="font-size:13px;font-weight:700;color:var(--td);">Password update required</p><p style="font-size:12px;color:var(--tmu);">Please update your temporary password to access your schedule.</p></div>';
         return;
       }
-      containerEl.innerHTML = '<div class="est"><span class="ei"><re-icon icon="pin"></re-icon></span><p style="font-size:12px;">Loading today\'s schedule...</p></div>';
+      containerEl.innerHTML = UIStates.skeletonCards(3);
       return;
     }
 
@@ -3329,7 +3355,7 @@ var _memStore = {};
     if (!tok) return Promise.resolve();
 
     var tbody = document.getElementById('lh-table-body');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--tdi);">Loading leave records…</td></tr>';
+    if (tbody) tbody.innerHTML = UIStates.skeletonTableRows(4, 7);
 
     var btn = _clickedBtn('[onclick*="loadTeacherLeaveHistory"]');
     return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function() {
@@ -7026,8 +7052,106 @@ var _memStore = {};
   let qrIntervalSec = 20;
   let isQrRefreshing = false;
 
-  function startLiveSession(mode) {
+  let pendingQrStartBtn = null;
+  let activeQrOnBoard = false;
+
+  function openQrBoardChoiceModal(triggerBtn) {
+    pendingQrStartBtn = triggerBtn || null;
+    const modal = document.getElementById('modal-qr-board-choice');
+    if (modal) modal.style.display = 'flex';
+    else startLiveSession('qr', { showOnBoard: false, boardChoiceResolved: true });
+  }
+
+  function closeQrBoardChoiceModal() {
+    pendingQrStartBtn = null;
+    const modal = document.getElementById('modal-qr-board-choice');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function confirmQrBoardChoice(pushToBoard) {
+    const btn = pendingQrStartBtn;
+    closeQrBoardChoiceModal();
+    startLiveSession('qr', { showOnBoard: Boolean(pushToBoard), boardChoiceResolved: true, triggerBtn: btn });
+  }
+
+  function updateQrBoardButtonUI(isOnBoard) {
+    activeQrOnBoard = Boolean(isOnBoard);
+    const b = document.getElementById('btn-qr-push-board');
+    if (!b) return;
+    if (activeQrOnBoard) {
+      b.innerHTML = '<re-icon icon="tv" size="14"></re-icon> On Board ✓';
+      b.style.background = '#10b981';
+    } else {
+      b.innerHTML = '<re-icon icon="tv" size="14"></re-icon> Push to Board';
+      b.style.background = '#059669';
+    }
+  }
+
+  function pushActiveQrToBoard() {
+    if (!activeLiveSessionId) return;
+    api('/api/live-session/push-board/' + encodeURIComponent(activeLiveSessionId), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
+      body: JSON.stringify({ showOnBoard: true })
+    })
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        if (d.error) throw new Error(d.error);
+        updateQrBoardButtonUI(true);
+        if (typeof showToast === 'function') showToast('Live QR pushed to classroom Smart Board!', 'success');
+      })
+      .catch(function(err) {
+        if (typeof showToast === 'function') showToast(err.message || 'Could not push QR to board', 'error');
+      });
+  }
+
+  function openFacultyBoardPromptModal() {
+    const m = document.getElementById('modal-faculty-board-prompt');
+    if (m) m.style.display = 'flex';
+  }
+  function closeFacultyBoardPromptModal() {
+    const m = document.getElementById('modal-faculty-board-prompt');
+    if (m) m.style.display = 'none';
+  }
+  function setFacultyBoardPreset(text) {
+    const ta = document.getElementById('fac-board-msg');
+    if (ta) ta.value = text;
+  }
+  function submitFacultyBoardPrompt() {
+    const msg = (document.getElementById('fac-board-msg')?.value || '').trim();
+    const durationMin = Number(document.getElementById('fac-board-dur')?.value || 10);
+    if (!msg) {
+      if (typeof showToast === 'function') showToast('Enter a notice message first', 'warn');
+      return;
+    }
+    api('/api/timetable/boards/faculty-prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
+      body: JSON.stringify({ message: msg, durationMin: durationMin })
+    })
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        if (d.error) throw new Error(d.error);
+        closeFacultyBoardPromptModal();
+        if (typeof showToast === 'function') showToast('Notice pushed to classroom Smart Board!', 'success');
+      })
+      .catch(function(err) {
+        if (typeof showToast === 'function') showToast(err.message || 'Failed to push notice', 'error');
+      });
+  }
+
+  window.openQrBoardChoiceModal = openQrBoardChoiceModal;
+  window.closeQrBoardChoiceModal = closeQrBoardChoiceModal;
+  window.confirmQrBoardChoice = confirmQrBoardChoice;
+  window.pushActiveQrToBoard = pushActiveQrToBoard;
+  window.openFacultyBoardPromptModal = openFacultyBoardPromptModal;
+  window.closeFacultyBoardPromptModal = closeFacultyBoardPromptModal;
+  window.setFacultyBoardPreset = setFacultyBoardPreset;
+  window.submitFacultyBoardPrompt = submitFacultyBoardPrompt;
+
+  function startLiveSession(mode, opts) {
     mode = mode || 'code';
+    opts = opts || {};
     if (mode === 'code') {
       startQuickPassSession();
       return;
@@ -7041,6 +7165,12 @@ var _memStore = {};
     if (!classId || !subjectId || !date) {
       if (typeof showToast === 'function') showToast('Select class, subject and date', 'warn');
       else showToast('Select class, subject and date', 'warn');
+      return;
+    }
+
+    if (!opts.boardChoiceResolved) {
+      var trig = (typeof event !== 'undefined' && event && event.target) ? event.target : document.querySelector('[onclick*="startLiveSession"]');
+      openQrBoardChoiceModal(trig);
       return;
     }
 
@@ -7061,7 +7191,7 @@ var _memStore = {};
       loadAttendanceSheet();
     }
 
-    var btn = event && event.target ? event.target : document.querySelector('[onclick*="startLiveSession"]');
+    var btn = opts.triggerBtn || (typeof event !== 'undefined' && event && event.target ? event.target : document.querySelector('[onclick*="startLiveSession"]'));
     withBtn(btn, {
       busy: 'Starting Live QR…',
       done: 'Live QR Active'
@@ -7069,7 +7199,7 @@ var _memStore = {};
       return api('/api/live-session/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
-        body: JSON.stringify({ classId: classId, subjectId: subjectId, date: date, periodNumber: period, periodNumbers: inputs.periodNumbers || [Number(period) || 1], attendanceMode: 'qr' })
+        body: JSON.stringify({ classId: classId, subjectId: subjectId, date: date, periodNumber: period, periodNumbers: inputs.periodNumbers || [Number(period) || 1], attendanceMode: 'qr', showOnBoard: Boolean(opts.showOnBoard) })
       })
       .then(function(res){ return res.json(); })
       .then(function(data) {
@@ -7086,7 +7216,14 @@ var _memStore = {};
           ctrlEl.innerHTML =
             '<button class="btn-pri" onclick="showQrModal()" style="background:#4f46e5;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="camera"></re-icon> View QR</button>' +
             '<button class="btn-pri" onclick="openQrReviewModal()" style="background:#0f172a;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="clipboard-list"></re-icon> Review</button>' +
+            '<button class="btn-pri" onclick="openFacultyBoardPromptModal()" style="background:#059669;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="tv"></re-icon> Board Notice</button>' +
             '<button class="btn-pri" onclick="endLiveSession()" style="background:#dc2626;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="pause"></re-icon> End</button>';
+        updateQrBoardButtonUI(Boolean(data.showOnBoard));
+        if (opts.showOnBoard && data.showOnBoard && typeof showToast === 'function') {
+          showToast('Live QR pushed to classroom Smart Board & timer started!', 'success');
+        } else if (opts.showOnBoard && !data.showOnBoard && typeof showToast === 'function') {
+          showToast('Timer started on phone (no Smart Board room mapped for this slot).', 'warn');
+        }
         }
 
         showQrModal();
@@ -7305,7 +7442,7 @@ var _memStore = {};
     if (modal) modal.style.display = 'flex';
 
     var tbody = document.getElementById('qr-review-tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:20px;color:#94a3b8;">Loading live participation records...</td></tr>';
+    if (tbody) tbody.innerHTML = UIStates.skeletonTableRows(4, 6);
 
     if (!attendanceStudents || !attendanceStudents.length) {
       loadAttendanceSheet();
@@ -7766,7 +7903,7 @@ var _memStore = {};
     var toDate        = document.getElementById('rft') ? document.getElementById('rft').value : '';
 
     var tbody = document.getElementById('attrec');
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tdi);">Loading…</td></tr>';
+    tbody.innerHTML = UIStates.skeletonTableRows(4, 8);
 
     fetchAttendanceForReport(classFilter, subjectFilter, fromDate, toDate)
       .then(function(attendance) {
@@ -8311,9 +8448,9 @@ var _memStore = {};
     const tbodyPending = document.getElementById('od-pending-tbody');
     const tbodyVerify  = document.getElementById('od-verify-tbody');
     const tbodyHistory = document.getElementById('od-history-tbody');
-    if (tbodyPending) tbodyPending.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--tdi);"><span class="spin"></span> Loading pending OD approvals…</td></tr>';
-    if (tbodyVerify)  tbodyVerify.innerHTML  = '<tr><td colspan="8" style="text-align:center;padding:32px;color:var(--tdi);"><span class="spin"></span> Loading outcome verification queue…</td></tr>';
-    if (tbodyHistory) tbodyHistory.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:32px;color:var(--tdi);"><span class="spin"></span> Loading OD history…</td></tr>';
+    if (tbodyPending) tbodyPending.innerHTML = UIStates.skeletonTableRows(4, 7);
+    if (tbodyVerify)  tbodyVerify.innerHTML  = UIStates.skeletonTableRows(4, 8);
+    if (tbodyHistory) tbodyHistory.innerHTML = UIStates.skeletonTableRows(4, 9);
 
     var btn = _clickedBtn('[onclick*="loadTeacherODData"]');
     var isQueueBtn = btn && btn.textContent && btn.textContent.indexOf('Queue') >= 0;
@@ -8538,7 +8675,7 @@ var _memStore = {};
       if (odEl) odEl.textContent = '—';
     }
     var trackerPanel = document.getElementById('odr-tracker-panel');
-    if (trackerPanel) trackerPanel.innerHTML = '<div style="padding:12px;text-align:center;color:var(--tdi);font-size:12px;"><span class="spin"></span> Loading workflow tracker…</div>';
+    if (trackerPanel) trackerPanel.innerHTML = '<div class="ui-skeleton ui-skeleton-line" style="width:72%;margin:12px auto;"></div>';
     var histSection = document.getElementById('odr-history-section');
     if (histSection) histSection.style.display = 'none';
 
@@ -9894,7 +10031,7 @@ function switchTeacherLeaveSubTab(subTab) {
 async function loadMySubstitutionRequests() {
   var tbody = document.getElementById('tl-sub-inbox-tbody');
   if (!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--tdi);">Loading substitution requests…</td></tr>';
+  tbody.innerHTML = UIStates.skeletonTableRows(4, 7);
   try {
     var res = await api('/api/substitution/mine?_t=' + Date.now(), { headers: authHeaders() });
     var data = await res.json().catch(function () { return {}; });
@@ -9976,7 +10113,7 @@ window.rejectSubRequest = rejectSubRequest;
 function loadHodTeacherLeaves() {
   var tbody = document.getElementById('tl-hod-tbody');
   if (!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--tdi);">Loading department requests…</td></tr>';
+  tbody.innerHTML = UIStates.skeletonTableRows(4, 7);
 
   api('/api/leave/teacher/pending-hod', { headers: authHeaders() })
     .then(function(res) { return res.json(); })
@@ -10081,7 +10218,7 @@ window.rejectTeacherLeaveHod = rejectTeacherLeaveHod;
 
 function loadMyTeacherLeaves() {
   var tbodyApps = document.getElementById('tl-apps-tbody');
-  if (tbodyApps) tbodyApps.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tdi);">Loading your leave requests…</td></tr>';
+  if (tbodyApps) tbodyApps.innerHTML = UIStates.skeletonTableRows(4, 9);
 
   var btn = _clickedBtn('[onclick*="loadMyTeacherLeaves"]');
 
@@ -10277,7 +10414,7 @@ function renderTeacherSubstituteDuties() {
   dTo.setDate(dTo.getDate() + 13);
   var toDate = localISO(dTo);
 
-  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--tdi);">Loading substitution duties…</td></tr>';
+  tbody.innerHTML = UIStates.skeletonTableRows(4, 7);
 
   api('/api/timetable/my-schedule?from=' + encodeURIComponent(fromDate) + '&to=' + encodeURIComponent(toDate), {
     headers: authHeaders()
@@ -10470,17 +10607,44 @@ function fetchTeacherAffectedSlots() {
   var badge = document.getElementById('tl-slots-count-badge');
 
   if (!fromDate) {
+    if (badge) badge.textContent = '0 class slot(s)';
     if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:var(--tdi);font-size:12px;">Select valid dates above.</div>';
     return;
   }
   if (toDate < fromDate) {
+    if (badge) badge.textContent = '0 class slot(s)';
     if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:#dc2626;font-size:12px;">To Date cannot be earlier than From Date.</div>';
     return;
   }
 
-  if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:var(--tdi);font-size:12px;"><re-icon icon="search"></re-icon> Detecting scheduled teaching slots…</div>';
+  var url = '/api/leave/affected-slots?fromDate=' + encodeURIComponent(fromDate) + '&toDate=' + encodeURIComponent(toDate) + '&slot=' + encodeURIComponent(slot);
+  if (slot === 'periods') {
+    var checkedPeriods = Array.from(document.querySelectorAll('input[name="tl-period"]:checked')).map(function (cb) { return cb.value; });
+    if (!checkedPeriods.length) {
+      if (badge) badge.textContent = '0 class slot(s)';
+      if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:var(--tdi);font-size:12px;">Select one or more periods above to detect affected classes.</div>';
+      return;
+    }
+    url += '&periods=' + encodeURIComponent(checkedPeriods.join(','));
+  }
 
-  api('/api/leave/affected-slots?fromDate=' + encodeURIComponent(fromDate) + '&toDate=' + encodeURIComponent(toDate) + '&slot=' + encodeURIComponent(slot), {
+  if (badge) badge.textContent = 'Checking…';
+  if (cont) {
+    cont.innerHTML = Array.from({ length: 3 }, function () {
+      return '<div class="ui-skeleton-card" style="padding:12px 14px;margin-bottom:0;border-radius:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">'
+        + '<div style="flex:1;min-width:200px;">'
+        + '  <div class="ui-skeleton ui-skeleton-title" style="width:62%;height:14px;margin-bottom:8px;"></div>'
+        + '  <div class="ui-skeleton ui-skeleton-line" style="width:46%;height:11px;"></div>'
+        + '</div>'
+        + '<div style="display:flex;align-items:center;gap:8px;">'
+        + '  <div class="ui-skeleton" style="width:110px;height:24px;border-radius:10px;"></div>'
+        + '  <div class="ui-skeleton ui-skeleton-btn" style="width:108px;height:28px;border-radius:8px;"></div>'
+        + '</div>'
+        + '</div>';
+    }).join('');
+  }
+
+  api(url, {
     headers: authHeaders()
   })
   .then(function(res) { return res.json(); })
@@ -10516,10 +10680,25 @@ function renderAffectedSlotsList() {
       ? '<span style="font-size:12px;font-weight:800;color:#16a34a;background:rgba(22,163,74,0.12);padding:4px 10px;border-radius:10px;display:inline-flex;align-items:center;gap:5px;"><re-icon icon="check-circle"></re-icon> Sub: ' + escapeHtml(slot.substituteTeacherName) + '</span>'
       : '<span style="font-size:11.5px;font-weight:700;color:#d97706;background:rgba(217,119,6,0.1);padding:4px 9px;border-radius:10px;"><re-icon icon="alert-triangle"></re-icon> Substitute Required</span>';
 
+    var pStart = Number(slot.periodNumber) || 1;
+    var span = Math.max(1, Number(slot.span) || 1);
+    var periodLabel = span > 1 ? ('Periods ' + pStart + '–' + (pStart + span - 1)) : ('Period ' + pStart);
+    var timeStr = (slot.start && slot.end) ? (slot.start + '–' + slot.end) : '';
+    var subjName = String(slot.subjectName || slot.subject || 'Subject').trim();
+    var subjCode = String(slot.subjectCode || '').trim();
+    var subjText = (subjCode && subjCode.toUpperCase() !== subjName.toUpperCase())
+      ? ('<strong>' + escapeHtml(subjName) + '</strong> (' + escapeHtml(subjCode) + ')')
+      : ('<strong>' + escapeHtml(subjName) + '</strong>');
+    var roomText = slot.hallNo ? (' · Room: ' + escapeHtml(slot.hallNo)) : '';
+    var timeText = timeStr ? (' · ' + escapeHtml(timeStr)) : '';
+    var labBadge = (slot.isLab || span > 1)
+      ? ' <span style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;background:#eef2ff;color:#3730a3;margin-left:4px;">Lab · ' + span + 'p</span>'
+      : '';
+
     return '<div style="display:flex;align-items:center;justify-content:space-between;background:#fff;border:1px solid var(--brl);border-radius:10px;padding:10px 14px;flex-wrap:wrap;gap:8px;">'
       + '<div>'
-      + '  <div style="font-size:13px;font-weight:800;color:var(--td);">' + escapeHtml(slot.className || 'Class') + ' · Period ' + escapeHtml(slot.periodNumber) + ' (' + escapeHtml(slot.day || '') + ', ' + formatDDMMYYYY(slot.date) + ')</div>'
-      + '  <div style="font-size:11.5px;color:var(--tmu);margin-top:2px;">Subject: <strong>' + escapeHtml(slot.subjectName) + '</strong> (' + escapeHtml(slot.subjectCode || '—') + ') · Room: ' + escapeHtml(slot.hallNo || '—') + '</div>'
+      + '  <div style="font-size:13px;font-weight:800;color:var(--td);">' + escapeHtml(slot.className || 'Class') + ' · ' + escapeHtml(periodLabel) + ' (' + escapeHtml(slot.day || '') + ', ' + formatDDMMYYYY(slot.date) + ')' + labBadge + '</div>'
+      + '  <div style="font-size:11.5px;color:var(--tmu);margin-top:2px;">Subject: ' + subjText + roomText + timeText + '</div>'
       + '</div>'
       + '<div style="display:flex;align-items:center;gap:8px;">'
       + subDisplay
@@ -11289,7 +11468,7 @@ window.HardOverduePrompt = HardOverduePrompt;
         + '</button>'
         + '</div>'
         + '</div>';
-    } else if (nextSlot) {
+    } else if (nextSlot && Math.ceil(minDiff / 60000) <= 15) {
       var pNums = Array.isArray(nextSlot.periods) && nextSlot.periods.length ? nextSlot.periods : [nextSlot.periodNumber];
       var minUntil = Math.max(1, Math.ceil((parseSlotTimeToMs(today, nextSlot.start) - nowMs) / 60000));
       heroCont.innerHTML = '<div class="now-next-hero">'
@@ -11309,7 +11488,7 @@ window.HardOverduePrompt = HardOverduePrompt;
         + '</div>'
         + '</div>';
     } else if (allCompleted && validSlots.length > 0) {
-      heroCont.innerHTML = '<div class="now-next-hero" style="background:linear-gradient(135deg, #0f766e 0%, #0d9488 50%, #14b8a6 100%);box-shadow:0 10px 25px -5px rgba(13,148,136,0.3);">'
+      heroCont.innerHTML = '<div class="now-next-hero" style="background:linear-gradient(135deg, var(--gK, #2e7d32) 0%, var(--gM, #388e3c) 55%, var(--gB, #4caf50) 100%);box-shadow:0 10px 25px -5px rgba(46,125,50,0.3);">'
         + '<div class="hero-content">'
         + '<span class="hero-status-tag" style="background:rgba(255,255,255,0.25);"><re-icon icon="check-circle" size="13"></re-icon> ALL CLASSES MARKED</span>'
         + '<div class="hero-title">Great work! All scheduled sessions completed today.</div>'
@@ -11318,7 +11497,7 @@ window.HardOverduePrompt = HardOverduePrompt;
         + '</div>'
         + '</div>'
         + '<div>'
-        + '<button type="button" class="btn-hero-action" style="color:#0f766e;" onclick="nav(&apos;sched&apos;)">'
+        + '<button type="button" class="btn-hero-action" style="color:var(--gD, #1b5e20);" onclick="nav(&apos;sched&apos;)">'
         + '<re-icon icon="calendar-days" size="16"></re-icon> View Full Schedule'
         + '</button>'
         + '</div>'
@@ -11614,7 +11793,7 @@ window.HardOverduePrompt = HardOverduePrompt;
     var toDate = document.getElementById('mc-filter-to') ? document.getElementById('mc-filter-to').value : '';
 
     var tbody = document.getElementById('attrec-mc');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tdi);">Loading attendance records…</td></tr>';
+    if (tbody) tbody.innerHTML = UIStates.skeletonTableRows(4, 8);
 
     fetchAttendanceForReport(classFilter, subjectFilter, fromDate, toDate)
       .then(function(records) {

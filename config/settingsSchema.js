@@ -11,6 +11,9 @@
 const { z } = require('zod');
 const net = require('net');
 const { DEFAULT_SETTINGS_MAP } = require('./defaultSettings');
+const { ALL_RULE_IDS } = require('../public/js/shared/timetableRulebook.shared');
+
+const ruleBookFlagsShape = Object.fromEntries(ALL_RULE_IDS.map((id) => [id, z.boolean()]));
 const { compileIpRules, normalizeIp } = require('../utils/network');
 
 const noCtrl = (max = 500) =>
@@ -19,6 +22,11 @@ const noCtrl = (max = 500) =>
 const triState = z.enum(['enabled', 'disabled', 'readonly', 'hidden', 'maintenance']);
 const optEmail = z.union([z.string().trim().email().max(254), z.literal('')]);
 const optUrl = z.union([z.string().trim().max(2048).refine(u => /^(https?:\/\/|\/)/i.test(u), 'Invalid URL'), z.literal('')]);
+const optLogoUrl = z.union([
+  z.string().trim().max(2048).refine(u => /^(https?:\/\/|\/)/i.test(u), 'Invalid URL'),
+  z.string().trim().max(900000).refine(u => /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(u), 'Invalid image data URL'),
+  z.literal('')
+]);
 const hmTime = z.string().trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:mm time');
 const optNullableDate = z.union([z.string().trim().max(64).refine(v => !isNaN(Date.parse(v)), 'Invalid date'), z.date(), z.null()]);
 const idStr = z.string().trim().regex(/^[A-Za-z0-9._-]{0,128}$/, 'Invalid identifier');
@@ -44,7 +52,11 @@ const SETTINGS_SCHEMAS = {
     institutionName: noCtrl(120),
     institutionShort: noCtrl(32),
     institutionTagline: noCtrl(200),
-    institutionLogoUrl: optUrl,
+    institutionLogoUrl: optLogoUrl,
+    institutionLogoUrl2: optLogoUrl,
+    institutionLogoUrl3: optLogoUrl,
+    collegeHeaderLogo: optLogoUrl,
+    principalName: noCtrl(120),
     institutionAddress: noCtrl(500),
     institutionEmail: optEmail,
     institutionPhone: noCtrl(32),
@@ -407,6 +419,15 @@ const SETTINGS_SCHEMAS = {
     emailReport: z.boolean()
   }).strict().partial(),
 
+  timetableRulebook: z.object({
+    rules: z.object(ruleBookFlagsShape).strict().partial(),
+    updatedNote: noCtrl(400)
+  }).strict().partial(),
+
+  timetableTimingSets: z.object({
+    sets: z.array(z.unknown()).max(8)
+  }).strict().partial(),
+
   college_ips: z.union([
     z.array(z.string().trim().min(1).max(64).refine(validateIpRuleEntry, 'Invalid IP or CIDR rule')).max(100),
     z.object({
@@ -452,13 +473,22 @@ function normalizeSettingInput(key, incomingValue) {
 
   if (key === 'institution' && val && typeof val === 'object') {
     if (val.name !== undefined && val.institutionName === undefined) val.institutionName = val.name;
+    if (val.collegeName !== undefined && val.institutionName === undefined) val.institutionName = val.collegeName;
     if (val.short !== undefined && val.institutionShort === undefined) val.institutionShort = val.short;
     if (val.tagline !== undefined && val.institutionTagline === undefined) val.institutionTagline = val.tagline;
+    if (val.logoUrl !== undefined && val.institutionLogoUrl === undefined) val.institutionLogoUrl = val.logoUrl;
+    if (val.logo1 !== undefined && val.institutionLogoUrl === undefined) val.institutionLogoUrl = val.logo1;
+    if (val.logoUrl1 !== undefined && val.institutionLogoUrl === undefined) val.institutionLogoUrl = val.logoUrl1;
+    if (val.logo2 !== undefined && val.institutionLogoUrl2 === undefined) val.institutionLogoUrl2 = val.logo2;
+    if (val.logoUrl2 !== undefined && val.institutionLogoUrl2 === undefined) val.institutionLogoUrl2 = val.logoUrl2;
+    if (val.logo3 !== undefined && val.institutionLogoUrl3 === undefined) val.institutionLogoUrl3 = val.logo3;
+    if (val.logoUrl3 !== undefined && val.institutionLogoUrl3 === undefined) val.institutionLogoUrl3 = val.logoUrl3;
+    if (val.principal !== undefined && val.principalName === undefined) val.principalName = val.principal;
     if (val.addr !== undefined && val.institutionAddress === undefined) val.institutionAddress = val.addr;
     if (val.email !== undefined && val.institutionEmail === undefined) val.institutionEmail = val.email;
     if (val.phone !== undefined && val.institutionPhone === undefined) val.institutionPhone = val.phone;
     if (val.web !== undefined && val.institutionWebsite === undefined) val.institutionWebsite = val.web;
-    for (const k of ['name', 'short', 'tagline', 'addr', 'email', 'phone', 'web']) delete val[k];
+    for (const k of ['name', 'collegeName', 'short', 'tagline', 'logoUrl', 'logo1', 'logoUrl1', 'logo2', 'logoUrl2', 'logo3', 'logoUrl3', 'principal', 'addr', 'email', 'phone', 'web']) delete val[k];
   } else if (key === 'academic' && val && typeof val === 'object') {
     if (val.year !== undefined && val.academicYear === undefined) val.academicYear = val.year;
     if (val.sem !== undefined && val.currentSemesterType === undefined) val.currentSemesterType = val.sem;

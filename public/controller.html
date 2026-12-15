@@ -16,9 +16,11 @@
   <script src="/js/core/escape.js"></script>
   <script src="/js/core/icons.js"></script>
   <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/controller.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/controller.css?v=4.1.0">
+  <link rel="stylesheet" href="/css/controller.theme.css?v=4.1.0">
   <link rel="stylesheet" href="/css/workload.shared.css">
   <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/notifications.css">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
@@ -42,7 +44,7 @@
   </div>
 
   
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <div id="db-toast"></div>
 
   
@@ -130,6 +132,8 @@
           <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
             <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
             <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="notifications"><re-icon icon="bell" size="16"></re-icon> Notifications <span class="sb-badge" id="ctrl-notif-bell-badge" style="display:none;margin-left:auto;">0</span></button>
+            <a class="msb-mi" role="menuitem" href="/teacher#leaves" data-role-only="hod"><re-icon icon="calendar" size="16"></re-icon> My Leave</a>
             <a class="msb-mi" role="menuitem" href="/home" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
             <span class="msb-sep" aria-hidden="true"></span>
             <button class="msb-mi msb-out" type="button" role="menuitem" data-msb="logout"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>Log out</button>
@@ -184,9 +188,9 @@
       <section class="ctrl-page act" id="pg-dashboard">
         
         <div class="ctrl-tabs" role="tablist" aria-label="Dashboard views" style="margin-bottom:16px;">
-          <button class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-dash-board" onclick="switchDashboardTab('board')"><re-icon icon="grid" size="14"></re-icon> Live Board</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-dash-overview" onclick="switchDashboardTab('overview')"><re-icon icon="trend-up" size="14"></re-icon> Overview</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-dash-alerts" onclick="switchDashboardTab('alerts')"><re-icon icon="alert-triangle" size="14"></re-icon> Alerts</button>
+          <button type="button" class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-dash-board" onclick="switchDashboardTab('board')"><re-icon icon="grid" size="14"></re-icon> Live Board</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-dash-overview" onclick="switchDashboardTab('overview')"><re-icon icon="trend-up" size="14"></re-icon> Overview</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-dash-alerts" onclick="switchDashboardTab('alerts')"><re-icon icon="alert-triangle" size="14"></re-icon> Alerts</button>
         </div>
 
         
@@ -199,14 +203,14 @@
           </div>
           <div class="page-actions">
             <div class="view-toggle-grp">
-              <button class="view-toggle-btn act" id="btn-view-grid" onclick="switchLiveBoardView('grid')">▦ Grid</button>
-              <button class="view-toggle-btn" id="btn-view-matrix" onclick="switchLiveBoardView('matrix')">▤ Day Matrix</button>
-              <button class="view-toggle-btn" id="btn-view-timemachine" onclick="toggleTimeMachine()"><re-icon icon="timer" size="14"></re-icon> Time Machine</button>
+              <button type="button" class="view-toggle-btn act" id="btn-view-grid" onclick="switchLiveBoardView('grid')">▦ Grid</button>
+              <button type="button" class="view-toggle-btn" id="btn-view-matrix" onclick="switchLiveBoardView('matrix')">▤ Day Matrix</button>
+              <button type="button" class="view-toggle-btn" id="btn-view-timemachine" onclick="toggleTimeMachine()"><re-icon icon="timer" size="14"></re-icon> Time Machine</button>
             </div>
-            <button class="btn btn-sec" onclick="reloadLiveBoardData()" title="Reload board data"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
-            <button class="btn btn-pri" onclick="generateTodaySessions()" title="Sync / Regenerate Class Sessions from Timetables"><re-icon icon="bolt" size="14"></re-icon> Sync Timetable</button>
-            <button class="btn btn-sec" onclick="openModal('m-declare-holiday')" title="Declare Holiday / Half-Day"><re-icon icon="calendar" size="14"></re-icon> Declare Holiday</button>
-            <button class="btn btn-warning" onclick="openModal('m-extend-lock')" title="Extend Lock Window"><re-icon icon="timer" size="14"></re-icon> ️ Extend Lock</button>
+            <button type="button" class="btn btn-sec" onclick="reloadLiveBoardData()" title="Reload board data"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+            <button type="button" class="btn btn-pri" onclick="generateTodaySessions()" title="Sync / Regenerate Class Sessions from Timetables"><re-icon icon="bolt" size="14"></re-icon> Sync Timetable</button>
+            <button type="button" class="btn btn-sec" onclick="openModal('m-declare-holiday')" title="Declare Holiday / Half-Day"><re-icon icon="calendar" size="14"></re-icon> Declare Holiday</button>
+            <button type="button" class="btn btn-warning" onclick="openModal('m-extend-lock')" title="Extend Lock Window"><re-icon icon="timer" size="14"></re-icon> Extend Lock</button>
           </div>
         </div>
 
@@ -258,21 +262,21 @@
 
         
         <div class="time-machine-bar" id="time-machine-bar" style="display:none;">
-          <label style="font-size:12px;font-weight:600;color:#475569;">Date:
+          <label style="font-size:12px;font-weight:600;color:var(--tmu);">Date:
             <input type="date" id="tm-date-picker" class="form-input form-input-sm" style="width:140px;margin-left:4px;">
           </label>
-          <label style="font-size:12px;font-weight:600;color:#475569;">Time:
+          <label style="font-size:12px;font-weight:600;color:var(--tmu);">Time:
             <input type="time" id="tm-time-picker" class="form-input form-input-sm" style="width:110px;margin-left:4px;" value="09:15">
           </label>
-          <button class="btn btn-sec btn-sm" onclick="applyTimeMachine()">Apply Snapshot</button>
-          <button class="btn btn-sm" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;" onclick="resetLiveTimeMachine()">↺ Exit to Live</button>
+          <button type="button" class="btn btn-sec btn-sm" onclick="applyTimeMachine()">Apply Snapshot</button>
+          <button type="button" class="btn btn-sm" style="background:var(--gP);color:var(--tmu);border:1px solid var(--gLr);" onclick="resetLiveTimeMachine()">↺ Exit to Live</button>
           <span id="tm-active-label" style="font-size:12px;color:#dc2626;font-weight:600;display:none;"><re-icon icon="alert-triangle"></re-icon> Viewing historical replay</span>
         </div>
 
         
         <div class="live-toolbar">
           <div class="live-toolbar-left">
-            <button class="btn-problems-toggle" id="btn-problems-toggle" onclick="toggleProblemsOnly()">
+            <button type="button" class="btn-problems-toggle" id="btn-problems-toggle" onclick="toggleProblemsOnly()">
               <span><re-icon icon="alert-triangle"></re-icon></span> Problems Only
             </button>
             <select id="board-year-select" class="form-input form-select-sm" onchange="filterBoardTiles()" style="width:110px;">
@@ -312,14 +316,14 @@
                   <thead>
                     <tr>
                       <th style="min-width:140px;">Section / Dept</th>
-                      <th>P1<br><small style="font-weight:normal;color:#94a3b8;">09:00</small></th>
-                      <th>P2<br><small style="font-weight:normal;color:#94a3b8;">10:00</small></th>
-                      <th>P3<br><small style="font-weight:normal;color:#94a3b8;">11:00</small></th>
-                      <th>P4<br><small style="font-weight:normal;color:#94a3b8;">12:00</small></th>
-                      <th>P5<br><small style="font-weight:normal;color:#94a3b8;">13:30</small></th>
-                      <th>P6<br><small style="font-weight:normal;color:#94a3b8;">14:30</small></th>
-                      <th>P7<br><small style="font-weight:normal;color:#94a3b8;">15:30</small></th>
-                      <th>P8<br><small style="font-weight:normal;color:#94a3b8;">16:30</small></th>
+                      <th>P1<br><small style="font-weight:normal;color:var(--tdi);">09:00</small></th>
+                      <th>P2<br><small style="font-weight:normal;color:var(--tdi);">10:00</small></th>
+                      <th>P3<br><small style="font-weight:normal;color:var(--tdi);">11:00</small></th>
+                      <th>P4<br><small style="font-weight:normal;color:var(--tdi);">12:00</small></th>
+                      <th>P5<br><small style="font-weight:normal;color:var(--tdi);">13:30</small></th>
+                      <th>P6<br><small style="font-weight:normal;color:var(--tdi);">14:30</small></th>
+                      <th>P7<br><small style="font-weight:normal;color:var(--tdi);">15:30</small></th>
+                      <th>P8<br><small style="font-weight:normal;color:var(--tdi);">16:30</small></th>
                     </tr>
                   </thead>
                   <tbody id="matrix-tbody">
@@ -337,10 +341,10 @@
                 <span><re-icon icon="siren"></re-icon></span> Live Alerts
                 <span class="tile-room-pill" id="alerts-count-badge" style="background:#fef2f2;color:#dc2626;font-weight:700;">0</span>
               </div>
-              <button class="btn btn-sec btn-sm" onclick="loadLiveAlerts()" title="Refresh alerts" style="padding:2px 8px;font-size:11px;"><re-icon icon="refresh" size="14"></re-icon> </button>
+              <button type="button" class="btn btn-sec btn-sm" onclick="loadLiveAlerts()" title="Refresh alerts" style="padding:2px 8px;font-size:11px;"><re-icon icon="refresh" size="14"></re-icon> </button>
             </div>
             <div class="alerts-list-container" id="board-alerts-list">
-              <div style="text-align:center;padding:24px 10px;color:#94a3b8;font-size:12px;">No active alerts</div>
+              <div style="text-align:center;padding:24px 10px;color:var(--tdi);font-size:12px;">No active alerts</div>
             </div>
           </div>
         </div>
@@ -351,7 +355,7 @@
         <div class="ctrl-tab-panel" id="pg-dash">
 
         <div class="ctrl-attention-strip" id="ctrl-needs-attention-strip" style="display:none;margin-bottom:18px;">
-          <div class="card" style="padding:12px 18px;border-left:4px solid #dc2626;background:var(--bg2,#f8fafc);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+          <div class="card" style="padding:12px 18px;border-left:4px solid #dc2626;background:var(--bg2,var(--gP));display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
               <span style="font-weight:700;font-size:13px;color:var(--td);display:inline-flex;align-items:center;gap:6px;">
                 <re-icon icon="alert-circle" size="16" style="color:#dc2626;"></re-icon> Needs Immediate Attention:
@@ -369,8 +373,8 @@
             <p class="page-sub" id="dash-subtitle">Real-time attendance metrics, departmental indicators, and operational trends.</p>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sec" onclick="loadDashboardData()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
-            <button class="btn btn-pri" onclick="nav('attendance')"><re-icon icon="clipboard-list" size="14"></re-icon> View Today's Attendance</button>
+            <button type="button" class="btn btn-sec" onclick="loadDashboardData()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+            <button type="button" class="btn btn-pri" onclick="nav('attendance')"><re-icon icon="clipboard-list" size="14"></re-icon> View Today's Attendance</button>
           </div>
         </div>
 
@@ -502,7 +506,7 @@
                 <h3 style="font-size:16px;font-weight:700;color:var(--td);margin:0;"><re-icon icon="alert-triangle"></re-icon> Active Operational Alerts</h3>
                 <p style="font-size:12px;color:var(--tmu);margin:3px 0 0;">Real-time notifications and anomaly warnings requiring controller review.</p>
               </div>
-              <button class="btn btn-sm btn-sec" onclick="loadLiveAlertsRail()"><re-icon icon="refresh" size="13"></re-icon> Refresh Alerts</button>
+              <button type="button" class="btn btn-sm btn-sec" onclick="loadLiveAlerts()"><re-icon icon="refresh" size="13"></re-icon> Refresh Alerts</button>
             </div>
             <div id="full-alerts-container">
               <div style="text-align:center;padding:30px;color:var(--tmu);">Loading alerts…</div>
@@ -518,7 +522,7 @@
             <p class="page-sub">Unified chronological queue of pending faculty leaves, student leaves, ODs, overdue evidence, and attendance unlocks.</p>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sec" onclick="loadInboxData()"><re-icon icon="refresh" size="14"></re-icon> Refresh Queue</button>
+            <button type="button" class="btn btn-sec" onclick="loadInboxData()"><re-icon icon="refresh" size="14"></re-icon> Refresh Queue</button>
           </div>
         </div>
 
@@ -526,16 +530,16 @@
         <div class="card" style="margin-bottom:14px;padding:12px 16px;">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
             <div style="display:flex;gap:6px;flex-wrap:wrap;" id="inbox-filter-chips">
-              <button class="filter-chip act" onclick="filterInbox('all', this)">All Items (<span id="inbox-count-all">0</span>)</button>
-              <button class="filter-chip" onclick="filterInbox('faculty_leave', this)">Faculty Leaves (<span id="inbox-count-faculty_leave">0</span>)</button>
-              <button class="filter-chip" onclick="filterInbox('student_leave', this)">Student Leaves (<span id="inbox-count-student_leave">0</span>)</button>
-              <button class="filter-chip" onclick="filterInbox('student_od', this)">Student OD (<span id="inbox-count-student_od">0</span>)</button>
-              <button class="filter-chip" onclick="filterInbox('attendance_unlock', this)">Unlocks (<span id="inbox-count-attendance_unlock">0</span>)</button>
-              <button class="filter-chip" onclick="filterInbox('unresolved_substitution', this)">Substitutions (<span id="inbox-count-unresolved_substitution">0</span>)</button>
-              <button class="filter-chip" onclick="filterInbox('evidence_overdue', this)">Evidence Overdue (<span id="inbox-count-evidence_overdue">0</span>)</button>
-              <button class="filter-chip" onclick="filterInbox('role_access', this)">Sub-Admin (<span id="inbox-count-role_access">0</span>)</button>
-              <button class="filter-chip" onclick="filterInbox('timetable_verification', this)">Timetable (<span id="inbox-count-timetable_verification">0</span>)</button>
-              <button class="filter-chip chip-escalation" id="chip-inbox-escalations" style="display:none;" onclick="filterInbox('escalations', this)">⚠️ Escalations (<span id="inbox-count-escalations">0</span>)</button>
+              <button type="button" class="filter-chip act" onclick="filterInbox('all', this)">All Items (<span id="inbox-count-all">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInbox('faculty_leave', this)">Faculty Leaves (<span id="inbox-count-faculty_leave">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInbox('student_leave', this)">Student Leaves (<span id="inbox-count-student_leave">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInbox('student_od', this)">Student OD (<span id="inbox-count-student_od">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInbox('attendance_unlock', this)">Unlocks (<span id="inbox-count-attendance_unlock">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInbox('unresolved_substitution', this)">Substitutions (<span id="inbox-count-unresolved_substitution">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInbox('evidence_overdue', this)">Evidence Overdue (<span id="inbox-count-evidence_overdue">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInbox('role_access', this)">Sub-Admin (<span id="inbox-count-role_access">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInbox('timetable_verification', this)">Timetable (<span id="inbox-count-timetable_verification">0</span>)</button>
+              <button type="button" class="filter-chip chip-escalation" id="chip-inbox-escalations" style="display:none;" onclick="filterInbox('escalations', this)">⚠️ Escalations (<span id="inbox-count-escalations">0</span>)</button>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <span style="font-size:12px;color:var(--tmu);font-weight:600;">Sort:</span>
@@ -572,9 +576,9 @@
       <section class="ctrl-page" id="pg-timetable">
         
         <div class="ctrl-tabs" role="tablist" aria-label="Timetable views" style="margin-bottom:16px;">
-          <button class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-tt-view" onclick="switchTimetableTab('view')"><re-icon icon="calendar-days" size="14"></re-icon> Class View</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-tt-verify" onclick="switchTimetableTab('verify')"><re-icon icon="clipboard-list" size="14"></re-icon> Verification <span class="badge" id="tt-verify-tab-badge" style="display:none;background:var(--warn);color:#fff;margin-left:4px;">0</span></button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-tt-calendar" onclick="switchTimetableTab('calendar')"><re-icon icon="calendar" size="14"></re-icon> Academic Calendar</button>
+          <button type="button" class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-tt-view" onclick="switchTimetableTab('view')"><re-icon icon="calendar-days" size="14"></re-icon> Class View</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-tt-verify" onclick="switchTimetableTab('verify')"><re-icon icon="clipboard-list" size="14"></re-icon> Verification <span class="badge" id="tt-verify-tab-badge" style="display:none;background:var(--warn);color:#fff;margin-left:4px;">0</span></button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-tt-calendar" onclick="switchTimetableTab('calendar')"><re-icon icon="calendar" size="14"></re-icon> Academic Calendar</button>
         </div>
 
         <div class="ctrl-tab-panel act" id="tab-tt-view">
@@ -637,7 +641,7 @@
             <p class="page-sub">View-only institutional calendar, college working days, exam windows, and declared holidays.</p>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sec" onclick="loadAcademicCalendar()"><re-icon icon="refresh" size="14"></re-icon> Refresh Calendar</button>
+            <button type="button" class="btn btn-sec" onclick="loadAcademicCalendar()"><re-icon icon="refresh" size="14"></re-icon> Refresh Calendar</button>
           </div>
         </div>
 
@@ -667,11 +671,11 @@
       <section class="ctrl-page" id="pg-attendance">
         
         <div class="ctrl-tabs" role="tablist" aria-label="Attendance views" style="margin-bottom:16px;">
-          <button class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-att-overview" onclick="switchAttendanceTab('overview')"><re-icon icon="trend-up" size="14"></re-icon> Overview</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-att-daily" onclick="switchAttendanceTab('daily')"><re-icon icon="clipboard-list" size="14"></re-icon> Daily Rosters</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-att-defaulters" onclick="switchAttendanceTab('defaulters')"><re-icon icon="user-x" size="14"></re-icon> Defaulters</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-att-records" onclick="switchAttendanceTab('records')"><re-icon icon="file-text" size="14"></re-icon> Period Records</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-att-reports" onclick="switchAttendanceTab('reports')"><re-icon icon="bar-chart-2" size="14"></re-icon> Reports</button>
+          <button type="button" class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-att-overview" onclick="switchAttendanceTab('overview')"><re-icon icon="trend-up" size="14"></re-icon> Overview</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-att-daily" onclick="switchAttendanceTab('daily')"><re-icon icon="clipboard-list" size="14"></re-icon> Daily Rosters</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-att-defaulters" onclick="switchAttendanceTab('defaulters')"><re-icon icon="user-x" size="14"></re-icon> Defaulters</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-att-records" onclick="switchAttendanceTab('records')"><re-icon icon="file-text" size="14"></re-icon> Period Records</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-att-reports" onclick="switchAttendanceTab('reports')"><re-icon icon="bar-chart-2" size="14"></re-icon> Reports</button>
         </div>
 
         
@@ -688,7 +692,7 @@
                 <button type="button" class="ctrl-seg-btn" onclick="setAttendanceOverviewScope('monthly', this)">Monthly</button>
                 <button type="button" class="ctrl-seg-btn" onclick="setAttendanceOverviewScope('semester', this)">Semester</button>
               </div>
-              <button class="btn btn-sec" onclick="loadAttendanceOverview()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+              <button type="button" class="btn btn-sec" onclick="loadAttendanceOverview()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
             </div>
           </div>
 
@@ -793,15 +797,15 @@
             <p class="page-sub">Students below institutional attendance policy threshold with condonation bands and official letterhead warnings.</p>
           </div>
           <div class="page-actions" style="display:flex;gap:8px;align-items:center;">
-            <button class="btn btn-sec btn-sm" onclick="exportDefaultersCsv()"><re-icon icon="download" size="14"></re-icon> Export CSV</button>
-            <button class="btn btn-danger btn-sm" onclick="openMeetDefaultersModal()"><re-icon icon="bell" size="14"></re-icon> Bulk "Meet Me" Notice</button>
+            <button type="button" class="btn btn-sec btn-sm" onclick="exportDefaultersCsv()"><re-icon icon="download" size="14"></re-icon> Export CSV</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="openMeetDefaultersModal()"><re-icon icon="bell" size="14"></re-icon> Bulk "Meet Me" Notice</button>
           </div>
         </div>
 
         <div class="ctrl-tabs" style="margin-bottom:14px;">
-          <button class="ctrl-tab act" id="tab-def-all" onclick="filterDefaulterBand('all')">All Defaulters (<span id="count-def-all">0</span>)</button>
-          <button class="ctrl-tab" id="tab-def-condonation" onclick="filterDefaulterBand('condonation')">Condonation: 65%–75% (<span id="count-def-cond">0</span>)</button>
-          <button class="ctrl-tab" id="tab-def-critical" onclick="filterDefaulterBand('critical')">Critical: &lt;65% (<span id="count-def-crit">0</span>)</button>
+          <button type="button" class="ctrl-tab act" id="tab-def-all" onclick="filterDefaulterBand('all')">All Defaulters (<span id="count-def-all">0</span>)</button>
+          <button type="button" class="ctrl-tab" id="tab-def-condonation" onclick="filterDefaulterBand('condonation')">Condonation: 65%–75% (<span id="count-def-cond">0</span>)</button>
+          <button type="button" class="ctrl-tab" id="tab-def-critical" onclick="filterDefaulterBand('critical')">Critical: &lt;65% (<span id="count-def-crit">0</span>)</button>
         </div>
 
         <div class="card">
@@ -846,7 +850,7 @@
           <div class="page-actions">
             <input type="text" id="records-search-input" class="form-input form-input-sm" placeholder="Search topics, notes, faculty…" oninput="filterPeriodRecords(this.value)" style="min-width:200px;">
             <input type="date" id="records-date-picker" class="form-input form-input-sm" onchange="loadPeriodRecords()">
-            <button class="btn btn-sm btn-pri" onclick="loadPeriodRecords()">Inspect Date</button>
+            <button type="button" class="btn btn-sm btn-pri" onclick="loadPeriodRecords()">Inspect Date</button>
           </div>
         </div>
 
@@ -883,16 +887,16 @@
             <p class="page-sub">Exportable monthly attendance registries and semester-wise subject metrics.</p>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sec" onclick="exportReportToCsv()"><re-icon icon="download" size="14"></re-icon> Export to CSV / Excel</button>
+            <button type="button" class="btn btn-sec" onclick="exportReportToCsv()"><re-icon icon="download" size="14"></re-icon> Export to CSV / Excel</button>
           </div>
         </div>
 
         <div class="ctrl-tabs">
-          <button class="ctrl-tab act" id="tab-btn-daily-rpt" onclick="switchReportTab('daily')"><re-icon icon="grid" size="14"></re-icon> Daily 17:30 Roll-up</button>
-          <button class="ctrl-tab" id="tab-btn-punct-rpt" onclick="switchReportTab('punctuality')"><re-icon icon="timer" size="14"></re-icon> ️ Faculty Punctuality &amp; Coverage</button>
-          <button class="ctrl-tab" id="tab-btn-heat-rpt" onclick="switchReportTab('heatmap')"><re-icon icon="sparkles" size="14"></re-icon> Presence Heatmap</button>
-          <button class="ctrl-tab" id="tab-btn-monthly-rpt" onclick="switchReportTab('monthly')"><re-icon icon="calendar" size="14"></re-icon> Monthly Summary Report</button>
-          <button class="ctrl-tab" id="tab-btn-sem-rpt" onclick="switchReportTab('semester')"><re-icon icon="book-open" size="14"></re-icon> Semester Subject Report</button>
+          <button type="button" class="ctrl-tab act" id="tab-btn-daily-rpt" onclick="switchReportTab('daily')"><re-icon icon="grid" size="14"></re-icon> Daily 17:30 Roll-up</button>
+          <button type="button" class="ctrl-tab" id="tab-btn-punct-rpt" onclick="switchReportTab('punctuality')"><re-icon icon="timer" size="14"></re-icon> Faculty Punctuality &amp; Coverage</button>
+          <button type="button" class="ctrl-tab" id="tab-btn-heat-rpt" onclick="switchReportTab('heatmap')"><re-icon icon="sparkles" size="14"></re-icon> Presence Heatmap</button>
+          <button type="button" class="ctrl-tab" id="tab-btn-monthly-rpt" onclick="switchReportTab('monthly')"><re-icon icon="calendar" size="14"></re-icon> Monthly Summary Report</button>
+          <button type="button" class="ctrl-tab" id="tab-btn-sem-rpt" onclick="switchReportTab('semester')"><re-icon icon="book-open" size="14"></re-icon> Semester Subject Report</button>
         </div>
 
         
@@ -903,8 +907,8 @@
               <input type="date" id="rpt-daily-picker" class="form-input form-input-sm" onchange="loadDailyReport()">
             </div>
             <div style="display:flex;gap:8px;">
-              <button class="btn btn-sm btn-pri" onclick="loadDailyReport()">Generate Report</button>
-              <button class="btn btn-sm btn-sec" onclick="exportDailyReportCsv()"><re-icon icon="download" size="14"></re-icon> Export CSV</button>
+              <button type="button" class="btn btn-sm btn-pri" onclick="loadDailyReport()">Generate Report</button>
+              <button type="button" class="btn btn-sm btn-sec" onclick="exportDailyReportCsv()"><re-icon icon="download" size="14"></re-icon> Export CSV</button>
             </div>
           </div>
 
@@ -972,7 +976,7 @@
         <div class="card" id="rpt-punct-sec" style="display:none;margin-top:16px;">
           <div class="toolbar-flex" style="margin-bottom:14px;">
             <div style="font-weight:700;font-size:14px;">Faculty Start-Class &amp; Attendance Punctuality Compliance</div>
-            <button class="btn btn-sm btn-sec" onclick="exportPunctualityCsv()"><re-icon icon="download" size="14"></re-icon> Export CSV</button>
+            <button type="button" class="btn btn-sm btn-sec" onclick="exportPunctualityCsv()"><re-icon icon="download" size="14"></re-icon> Export CSV</button>
           </div>
           <div class="table-responsive">
             <table class="data-table" id="punct-rpt-table">
@@ -1026,7 +1030,7 @@
               <label for="rpt-month-picker">Select Month:</label>
               <input type="month" id="rpt-month-picker" class="form-input form-input-sm" onchange="loadMonthlyReport()">
             </div>
-            <button class="btn btn-sm btn-pri" onclick="loadMonthlyReport()">Generate Monthly Report</button>
+            <button type="button" class="btn btn-sm btn-pri" onclick="loadMonthlyReport()">Generate Monthly Report</button>
           </div>
 
           <div class="table-responsive">
@@ -1065,7 +1069,7 @@
                 <option value="8">Semester 8</option>
               </select>
             </div>
-            <button class="btn btn-sm btn-pri" onclick="loadSemesterReport()">Generate Semester Report</button>
+            <button type="button" class="btn btn-sm btn-pri" onclick="loadSemesterReport()">Generate Semester Report</button>
           </div>
 
           <div class="table-responsive">
@@ -1094,9 +1098,9 @@
       <section class="ctrl-page" id="pg-students">
         
         <div class="ctrl-tabs" role="tablist" aria-label="Student management views" style="margin-bottom:16px;">
-          <button class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-stu-directory" onclick="switchStudentTab('directory')"><re-icon icon="graduation-cap" size="14"></re-icon> Directory</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-stu-participation" onclick="switchStudentTab('participation')"><re-icon icon="award" size="14"></re-icon> Participation &amp; OD</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-stu-leaves" onclick="switchStudentTab('leaves')"><re-icon icon="file-text" size="14"></re-icon> Leave History</button>
+          <button type="button" class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-stu-directory" onclick="switchStudentTab('directory')"><re-icon icon="graduation-cap" size="14"></re-icon> Directory</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-stu-participation" onclick="switchStudentTab('participation')"><re-icon icon="award" size="14"></re-icon> Participation &amp; OD</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-stu-leaves" onclick="switchStudentTab('leaves')"><re-icon icon="file-text" size="14"></re-icon> Leave History</button>
         </div>
 
         <div class="ctrl-tab-panel act" id="tab-stu-directory">
@@ -1107,7 +1111,7 @@
             <p class="page-sub">Departmental and institutional student roster, attendance standing, residency, and academic records.</p>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sec" onclick="loadStudentsData()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+            <button type="button" class="btn btn-sec" onclick="loadStudentsData()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
           </div>
         </div>
 
@@ -1190,8 +1194,8 @@
             <p class="page-sub">Institutional dashboard for tracking student co-curricular activities, OD verification scores, accreditation registries, and approvals.</p>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sec" onclick="exportParticipationCsv()"><re-icon icon="download" size="14"></re-icon> Export CSV (Accreditation)</button>
-            <button class="btn btn-sec" onclick="loadParticipationTracker()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+            <button type="button" class="btn btn-sec" onclick="exportParticipationCsv()"><re-icon icon="download" size="14"></re-icon> Export CSV (Accreditation)</button>
+            <button type="button" class="btn btn-sec" onclick="loadParticipationTracker()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
           </div>
         </div>
 
@@ -1257,21 +1261,21 @@
 
         
         <div class="ctrl-tabs" style="margin-top:16px;">
-          <button class="ctrl-tab act" id="tab-btn-part-roster" onclick="switchParticipationTab('roster')"><re-icon icon="clipboard-list" size="14"></re-icon> Master Roster</button>
-          <button class="ctrl-tab" id="tab-btn-part-events" onclick="switchParticipationTab('events')"><re-icon icon="building2" size="14"></re-icon> ️ Events View</button>
-          <button class="ctrl-tab" id="tab-btn-part-students" onclick="switchParticipationTab('students')"><re-icon icon="graduation-cap" size="14"></re-icon> Student Profiles</button>
-          <button class="ctrl-tab" id="tab-btn-part-charts" onclick="switchParticipationTab('charts')"><re-icon icon="grid" size="14"></re-icon> Distribution &amp; Charts</button>
-          <button class="ctrl-tab" id="tab-btn-part-queue" onclick="switchParticipationTab('queue')"><re-icon icon="scale" size="14"></re-icon> ️ Approvals &amp; Revocation Queue</button>
+          <button type="button" class="ctrl-tab act" id="tab-btn-part-roster" onclick="switchParticipationTab('roster')"><re-icon icon="clipboard-list" size="14"></re-icon> Master Roster</button>
+          <button type="button" class="ctrl-tab" id="tab-btn-part-events" onclick="switchParticipationTab('events')"><re-icon icon="building2" size="14"></re-icon> Events View</button>
+          <button type="button" class="ctrl-tab" id="tab-btn-part-students" onclick="switchParticipationTab('students')"><re-icon icon="graduation-cap" size="14"></re-icon> Student Profiles</button>
+          <button type="button" class="ctrl-tab" id="tab-btn-part-charts" onclick="switchParticipationTab('charts')"><re-icon icon="grid" size="14"></re-icon> Distribution &amp; Charts</button>
+          <button type="button" class="ctrl-tab" id="tab-btn-part-queue" onclick="switchParticipationTab('queue')"><re-icon icon="scale" size="14"></re-icon> Approvals &amp; Revocation Queue</button>
         </div>
 
         
         <div class="card" style="margin-top:16px;">
           <div class="toolbar-flex" style="flex-wrap:wrap;gap:10px;">
             <div style="flex:1;min-width:220px;">
-              <input type="text" id="part-filter-search" class="form-ctrl" placeholder="Search student, reg no, event, or organizer…" oninput="onParticipationFilterChange()" style="width:100%;height:38px;padding:6px 12px;border-radius:8px;border:1px solid #cbd5e1;">
+              <input type="text" id="part-filter-search" class="form-ctrl" placeholder="Search student, reg no, event, or organizer…" oninput="onParticipationFilterChange()" style="width:100%;height:38px;padding:6px 12px;border-radius:8px;border:1px solid var(--gLr);">
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <select id="part-filter-type" class="form-ctrl" onchange="onParticipationFilterChange()" style="height:38px;padding:4px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:12.5px;">
+              <select id="part-filter-type" class="form-ctrl" onchange="onParticipationFilterChange()" style="height:38px;padding:4px 10px;border-radius:8px;border:1px solid var(--gLr);font-size:12.5px;">
                 <option value="">All Types</option>
                 <option value="Technical">Technical</option>
                 <option value="Academic">Academic</option>
@@ -1281,7 +1285,7 @@
                 <option value="Co-Curricular">Co-Curricular</option>
                 <option value="Extra-Curricular">Extra-Curricular</option>
               </select>
-              <select id="part-filter-level" class="form-ctrl" onchange="onParticipationFilterChange()" style="height:38px;padding:4px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:12.5px;">
+              <select id="part-filter-level" class="form-ctrl" onchange="onParticipationFilterChange()" style="height:38px;padding:4px 10px;border-radius:8px;border:1px solid var(--gLr);font-size:12.5px;">
                 <option value="">All Levels</option>
                 <option value="Department">Department</option>
                 <option value="College">College</option>
@@ -1291,7 +1295,7 @@
                 <option value="National">National</option>
                 <option value="International">International</option>
               </select>
-              <select id="part-filter-status" class="form-ctrl" onchange="onParticipationFilterChange()" style="height:38px;padding:4px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:12.5px;">
+              <select id="part-filter-status" class="form-ctrl" onchange="onParticipationFilterChange()" style="height:38px;padding:4px 10px;border-radius:8px;border:1px solid var(--gLr);font-size:12.5px;">
                 <option value="">All Statuses</option>
                 <option value="pending">Pending</option>
                 <option value="approved">Approved</option>
@@ -1410,8 +1414,8 @@
           <div id="part-view-queue" style="margin-top:14px;display:none;">
             <div style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;">
               <div>
-                <strong style="font-size:13.5px;color:#0f172a;"><re-icon icon="scale"></re-icon> Approvals &amp; Policy Revocations</strong>
-                <p style="font-size:12px;color:#64748b;margin:2px 0 0 0;">Review pending OD authorizations or revoke approved OD dates with full attendance rollback.</p>
+                <strong style="font-size:13.5px;color:var(--td);"><re-icon icon="scale"></re-icon> Approvals &amp; Policy Revocations</strong>
+                <p style="font-size:12px;color:var(--tdi);margin:2px 0 0 0;">Review pending OD authorizations or revoke approved OD dates with full attendance rollback.</p>
               </div>
             </div>
             <div class="table-responsive">
@@ -1445,28 +1449,28 @@
             <p class="page-sub">Review, endorse, and bulk-approve student and faculty leave requests.</p>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sec" onclick="loadLeavesData()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+            <button type="button" class="btn btn-sec" onclick="loadLeavesData()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
           </div>
         </div>
 
         
         <div class="ctrl-tabs">
-          <button class="ctrl-tab act" id="tab-btn-student-leaves" onclick="switchLeaveTab('student')"><re-icon icon="graduation-cap" size="14"></re-icon> Student Leave Requests</button>
-          <button class="ctrl-tab" id="tab-btn-teacher-leaves" onclick="switchLeaveTab('teacher')"><re-icon icon="teacher" size="14"></re-icon> Faculty Leave Requests</button>
+          <button type="button" class="ctrl-tab act" id="tab-btn-student-leaves" onclick="switchLeaveTab('student')"><re-icon icon="graduation-cap" size="14"></re-icon> Student Leave Requests</button>
+          <button type="button" class="ctrl-tab" id="tab-btn-teacher-leaves" onclick="switchLeaveTab('teacher')"><re-icon icon="teacher" size="14"></re-icon> Faculty Leave Requests</button>
         </div>
 
         
         <div class="card" style="margin-top:16px;">
           <div class="toolbar-flex">
             <div class="filter-pills">
-              <button class="pill-btn act" onclick="filterLeaves('all', this)">All Requests</button>
-              <button class="pill-btn" onclick="filterLeaves('pending', this)">Pending Approval</button>
-              <button class="pill-btn" onclick="filterLeaves('approved', this)">Approved</button>
-              <button class="pill-btn" onclick="filterLeaves('rejected', this)">Rejected</button>
+              <button type="button" class="pill-btn act" onclick="filterLeaves('all', this)">All Requests</button>
+              <button type="button" class="pill-btn" onclick="filterLeaves('pending', this)">Pending Approval</button>
+              <button type="button" class="pill-btn" onclick="filterLeaves('approved', this)">Approved</button>
+              <button type="button" class="pill-btn" onclick="filterLeaves('rejected', this)">Rejected</button>
             </div>
             <div class="bulk-actions" id="leave-bulk-actions">
-              <button class="btn btn-sm btn-pri" onclick="handleBulkLeaveAction('approve')"><re-icon icon="check-circle" size="14"></re-icon> Bulk Approve Selected</button>
-              <button class="btn btn-sm btn-danger" onclick="handleBulkLeaveAction('reject')"><re-icon icon="x-circle" size="14"></re-icon> Bulk Reject Selected</button>
+              <button type="button" class="btn btn-sm btn-pri" onclick="handleBulkLeaveAction('approve')"><re-icon icon="check-circle" size="14"></re-icon> Bulk Approve Selected</button>
+              <button type="button" class="btn btn-sm btn-danger" onclick="handleBulkLeaveAction('reject')"><re-icon icon="x-circle" size="14"></re-icon> Bulk Reject Selected</button>
             </div>
           </div>
 
@@ -1499,10 +1503,10 @@
       <section class="ctrl-page" id="pg-staff">
         
         <div class="ctrl-tabs" role="tablist" aria-label="Staff management views" style="margin-bottom:16px;">
-          <button class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-staff-directory" onclick="switchStaffTab('directory')"><re-icon icon="teacher" size="14"></re-icon> Directory &amp; Roles</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-staff-workload" onclick="switchStaffTab('workload')"><re-icon icon="users" size="14"></re-icon> Workload</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-staff-leaves" onclick="switchStaffTab('leaves')"><re-icon icon="calendar-x" size="14"></re-icon> Leave &amp; Substitutions</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-staff-compliance" onclick="switchStaffTab('compliance')"><re-icon icon="check-circle" size="14"></re-icon> Compliance &amp; Coverage</button>
+          <button type="button" class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-staff-directory" onclick="switchStaffTab('directory')"><re-icon icon="teacher" size="14"></re-icon> Directory &amp; Roles</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-staff-workload" onclick="switchStaffTab('workload')"><re-icon icon="users" size="14"></re-icon> Workload</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-staff-leaves" onclick="switchStaffTab('leaves')"><re-icon icon="calendar-x" size="14"></re-icon> Leave &amp; Substitutions</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-staff-compliance" onclick="switchStaffTab('compliance')"><re-icon icon="check-circle" size="14"></re-icon> Compliance &amp; Coverage</button>
         </div>
 
         <div class="ctrl-tab-panel act" id="pg-teachers">
@@ -1568,8 +1572,8 @@
             <p class="page-sub">Institutional management for faculty leave requests, timetable substitution coverage, unresolved slot mitigation, and department leave policies.</p>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sec" onclick="openFacultyLeavePolicyModal()"><re-icon icon="settings" size="14"></re-icon> ️ Department Policy</button>
-            <button class="btn btn-sec" onclick="loadFacultyLeaveData()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+            <button type="button" class="btn btn-sec" onclick="openFacultyLeavePolicyModal()"><re-icon icon="settings" size="14"></re-icon> Department Policy</button>
+            <button type="button" class="btn btn-sec" onclick="loadFacultyLeaveData()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
           </div>
         </div>
 
@@ -1607,11 +1611,11 @@
 
         
         <div class="ctrl-tabs" style="margin-top:16px;">
-          <button class="ctrl-tab act" id="tab-fl-pending" onclick="switchFacultyLeaveTab('pending')"><re-icon icon="download" size="14"></re-icon> Pending Approvals (<span id="fl-tab-pending-count">0</span>)</button>
-          <button class="ctrl-tab" id="tab-fl-today" onclick="switchFacultyLeaveTab('today')"><re-icon icon="refresh" size="14"></re-icon> Today's Substitutions (<span id="fl-tab-today-count">0</span>)</button>
-          <button class="ctrl-tab" id="tab-fl-unresolved" onclick="switchFacultyLeaveTab('unresolved')"><re-icon icon="alert-triangle" size="14"></re-icon> ️ Unresolved Slots (<span id="fl-tab-unresolved-count">0</span>)</button>
-          <button class="ctrl-tab" id="tab-fl-calendar" onclick="switchFacultyLeaveTab('calendar')"><re-icon icon="calendar" size="14"></re-icon> Leave Calendar</button>
-          <button class="ctrl-tab" id="tab-fl-policy" onclick="switchFacultyLeaveTab('policy')"><re-icon icon="settings" size="14"></re-icon> ️ Leave Policy</button>
+          <button type="button" class="ctrl-tab act" id="tab-fl-pending" onclick="switchFacultyLeaveTab('pending')"><re-icon icon="download" size="14"></re-icon> Pending Approvals (<span id="fl-tab-pending-count">0</span>)</button>
+          <button type="button" class="ctrl-tab" id="tab-fl-today" onclick="switchFacultyLeaveTab('today')"><re-icon icon="refresh" size="14"></re-icon> Today's Substitutions (<span id="fl-tab-today-count">0</span>)</button>
+          <button type="button" class="ctrl-tab" id="tab-fl-unresolved" onclick="switchFacultyLeaveTab('unresolved')"><re-icon icon="alert-triangle" size="14"></re-icon> Unresolved Slots (<span id="fl-tab-unresolved-count">0</span>)</button>
+          <button type="button" class="ctrl-tab" id="tab-fl-calendar" onclick="switchFacultyLeaveTab('calendar')"><re-icon icon="calendar" size="14"></re-icon> Leave Calendar</button>
+          <button type="button" class="ctrl-tab" id="tab-fl-policy" onclick="switchFacultyLeaveTab('policy')"><re-icon icon="settings" size="14"></re-icon> Leave Policy</button>
         </div>
 
         
@@ -1709,7 +1713,7 @@
               <p class="page-sub">Punctuality metrics over the last 30 days and structural institutional coverage gaps.</p>
             </div>
             <div class="page-actions">
-              <button class="btn btn-sec" onclick="loadStaffCompliance()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+              <button type="button" class="btn btn-sec" onclick="loadStaffCompliance()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
             </div>
           </div>
           <div class="card" id="staff-coverage-gaps-card" style="margin-bottom:16px;padding:16px;border-left:4px solid var(--warn);">
@@ -1732,8 +1736,8 @@
       <section class="ctrl-page" id="pg-broadcast">
         
         <div class="ctrl-tabs" role="tablist" aria-label="Broadcast views" style="margin-bottom:16px;">
-          <button class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-bc-compose" onclick="switchBroadcastTab('compose')"><re-icon icon="edit-3" size="14"></re-icon> Compose Notice</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-bc-history" onclick="switchBroadcastTab('history')"><re-icon icon="clock" size="14"></re-icon> Notice History</button>
+          <button type="button" class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-bc-compose" onclick="switchBroadcastTab('compose')"><re-icon icon="edit-3" size="14"></re-icon> Compose Notice</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-bc-history" onclick="switchBroadcastTab('history')"><re-icon icon="clock" size="14"></re-icon> Notice History</button>
         </div>
 
         <div class="ctrl-tab-panel act" id="tab-bc-compose">
@@ -1814,7 +1818,34 @@
             </form>
           </div>
 
-          
+          <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:14px;">
+            <div>
+              <div class="card-hd">
+                <div class="card-title"><re-icon icon="info"></re-icon> Broadcast Guidelines</div>
+                <span class="card-badge">Muster Policy</span>
+              </div>
+              <p style="font-size:13px;color:var(--tmu);line-height:1.65;margin-top:10px;">
+                Use <b>Announcement</b> for 7-day general notices, <b>Alert</b> for 24-hour high-priority directives, and <b>Circular</b> for permanently archived institutional records.
+              </p>
+            </div>
+            <button type="button" class="btn btn-sec" onclick="switchBroadcastTab('history')">
+              <re-icon icon="clock" size="14"></re-icon> View Dispatch History
+            </button>
+          </div>
+        </div>
+        </div>
+
+        <div class="ctrl-tab-panel" id="tab-bc-history">
+          <div class="page-hd">
+            <div>
+              <h1 class="page-title"><re-icon icon="clock"></re-icon> Notice &amp; Broadcast History</h1>
+              <p class="page-sub">Chronological ledger of sent announcements, alerts, and circulars in your scope.</p>
+            </div>
+            <div class="page-actions">
+              <button type="button" class="btn btn-sec" onclick="loadBroadcastHistory()"><re-icon icon="refresh" size="14"></re-icon> Refresh History</button>
+              <button type="button" class="btn btn-pri" onclick="switchBroadcastTab('compose')"><re-icon icon="edit-3" size="14"></re-icon> Compose Notice</button>
+            </div>
+          </div>
           <div class="card">
             <div class="card-hd">
               <div class="card-title"><re-icon icon="history"></re-icon> Dispatch History</div>
@@ -1825,15 +1856,13 @@
             </div>
           </div>
         </div>
-      
-        </div>
       </section>
 
       <section class="ctrl-page" id="pg-policy-audit">
         
         <div class="ctrl-tabs" role="tablist" aria-label="Policy and audit views" style="margin-bottom:16px;">
-          <button class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-pa-policy" onclick="switchPolicyAuditTab('policy')"><re-icon icon="settings" size="14"></re-icon> Department Policy</button>
-          <button class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-pa-audit" onclick="switchPolicyAuditTab('audit')"><re-icon icon="shield-check" size="14"></re-icon> Executive Audit Log</button>
+          <button type="button" class="ctrl-tab act" role="tab" aria-selected="true" id="tab-btn-pa-policy" onclick="switchPolicyAuditTab('policy')"><re-icon icon="settings" size="14"></re-icon> Department Policy</button>
+          <button type="button" class="ctrl-tab" role="tab" aria-selected="false" id="tab-btn-pa-audit" onclick="switchPolicyAuditTab('audit')"><re-icon icon="shield-check" size="14"></re-icon> Executive Audit Log</button>
         </div>
 
         <div class="ctrl-tab-panel act" id="pg-settings">
@@ -1845,8 +1874,8 @@
           </div>
           <div class="page-actions">
             <span class="status-tag" id="dept-policy-rev-badge" style="background:#e0e7ff;color:#4338ca;font-weight:600;padding:6px 12px;border-radius:20px;">Revision 1</span>
-            <button class="btn btn-sec" onclick="loadDeptSettings()"><re-icon icon="refresh" size="14"></re-icon> Reload</button>
-            <button class="btn btn-pri" onclick="saveDeptPolicySettings()"><re-icon icon="check" size="14"></re-icon> Save Policy</button>
+            <button type="button" class="btn btn-sec" onclick="loadDeptSettings()"><re-icon icon="refresh" size="14"></re-icon> Reload</button>
+            <button type="button" class="btn btn-pri" onclick="saveDeptPolicySettings()"><re-icon icon="check" size="14"></re-icon> Save Policy</button>
           </div>
         </div>
 
@@ -1861,13 +1890,13 @@
               <div style="font-size:12px;color:var(--tmu);">Department rules override global institutional defaults for all faculty members within this department.</div>
             </div>
           </div>
-          <button class="btn btn-sm btn-sec" onclick="resetDeptPolicyToDefaults()"><re-icon icon="undo" size="12"></re-icon> Reset to Institutional Defaults</button>
+          <button type="button" class="btn btn-sm btn-sec" onclick="resetDeptPolicyToDefaults()"><re-icon icon="undo" size="12"></re-icon> Reset to Institutional Defaults</button>
         </div>
 
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(340px, 1fr));gap:16px;margin-bottom:16px;">
           
           <div class="card" style="padding:18px;">
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #f1f5f9;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--gP);">
               <div style="width:28px;height:28px;border-radius:6px;background:var(--gLt);color:var(--gD);display:flex;align-items:center;justify-content:center;">
                 <re-icon icon="calendar" size="16"></re-icon>
               </div>
@@ -1909,7 +1938,7 @@
 
           
           <div class="card" style="padding:18px;">
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #f1f5f9;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--gP);">
               <div style="width:28px;height:28px;border-radius:6px;background:rgba(245,158,11,0.1);color:#d97706;display:flex;align-items:center;justify-content:center;">
                 <re-icon icon="shield" size="16"></re-icon>
               </div>
@@ -1958,14 +1987,14 @@
             <textarea id="dept-pol-reason" class="form-input" rows="2" placeholder="e.g., Updated department policy to mandate teaching substitutions and adjusted casual leave quota as agreed in department meeting."></textarea>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px;">
-            <button class="btn btn-sec" onclick="loadDeptSettings()">Cancel / Discard</button>
-            <button class="btn btn-pri" onclick="saveDeptPolicySettings()"><re-icon icon="check" size="14"></re-icon> Save &amp; Apply Policy</button>
+            <button type="button" class="btn btn-sec" onclick="loadDeptSettings()">Cancel / Discard</button>
+            <button type="button" class="btn btn-pri" onclick="saveDeptPolicySettings()"><re-icon icon="check" size="14"></re-icon> Save &amp; Apply Policy</button>
           </div>
         </div>
 
         
         <div class="card">
-          <div style="padding:14px 18px;border-bottom:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between;">
+          <div style="padding:14px 18px;border-bottom:1px solid var(--gP);display:flex;align-items:center;justify-content:space-between;">
             <div>
               <div style="font-size:14px;font-weight:700;color:var(--td);"><re-icon icon="history" size="15"></re-icon> Policy Revision History</div>
               <div style="font-size:11.5px;color:var(--tmu);">Audited track of all department policy updates and modifications</div>
@@ -2000,7 +2029,7 @@
             <p class="page-sub">Tamper-evident, decrypted audit stream of all controller actions, overrides, and security events.</p>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sec" onclick="loadAuditLogData()"><re-icon icon="refresh" size="14"></re-icon> Refresh Audit Stream</button>
+            <button type="button" class="btn btn-sec" onclick="loadAuditLogData()"><re-icon icon="refresh" size="14"></re-icon> Refresh Audit Stream</button>
           </div>
         </div>
 
@@ -2046,11 +2075,11 @@
               </tbody>
             </table>
           </div>
-          <div id="audit-pagination-bar" style="display:flex;align-items:center;justify-content:space-between;padding:14px 4px 4px;border-top:1px solid #f1f5f9;margin-top:12px;">
+          <div id="audit-pagination-bar" style="display:flex;align-items:center;justify-content:space-between;padding:14px 4px 4px;border-top:1px solid var(--gP);margin-top:12px;">
             <div id="audit-pagination-info" style="font-size:12px;color:var(--tmu);">Showing 0 logs</div>
             <div style="display:flex;gap:6px;">
-              <button class="btn btn-sm btn-sec" id="audit-prev-btn" onclick="changeAuditPage(-1)" disabled>&larr; Prev</button>
-              <button class="btn btn-sm btn-sec" id="audit-next-btn" onclick="changeAuditPage(1)" disabled>Next &rarr;</button>
+              <button type="button" class="btn btn-sm btn-sec" id="audit-prev-btn" onclick="changeAuditPage(-1)" disabled>&larr; Prev</button>
+              <button type="button" class="btn btn-sm btn-sec" id="audit-next-btn" onclick="changeAuditPage(1)" disabled>Next &rarr;</button>
             </div>
           </div>
         </div>
@@ -2068,15 +2097,25 @@
         <div id="profile-content"></div>
       </section>
 
+      <section class="ctrl-page" id="pg-notifications">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">Notifications</h1>
+            <p class="page-sub">Institutional circulars, alerts, and actionable notices.</p>
+          </div>
+        </div>
+        <div id="ctrl-notifications-mount"></div>
+      </section>
+
     </div>
   </div>
 
   
-  <div id="meet-modal" class="modal-backdrop">
+  <div id="meet-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="meet-modal-title">
     <div class="modal-box">
       <div class="modal-hd">
-        <h3 class="modal-title"><re-icon icon="bell"></re-icon> Issue Attendance Meet Notice</h3>
-        <button class="modal-close-btn" onclick="closeMeetDefaultersModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <h3 id="meet-modal-title" class="modal-title"><re-icon icon="bell"></re-icon> Issue Attendance Meet Notice</h3>
+        <button type="button" class="modal-close-btn" onclick="closeMeetDefaultersModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
         <p style="font-size:13px;color:var(--tmu);margin-bottom:12px;">
@@ -2088,18 +2127,18 @@
         </div>
       </div>
       <div class="modal-ft">
-        <button class="btn btn-sec" onclick="closeMeetDefaultersModal()">Cancel</button>
-        <button class="btn btn-danger" onclick="confirmSendMeetNotice()"><re-icon icon="bell" size="14"></re-icon> Dispatch Notice Now</button>
+        <button type="button" class="btn btn-sec" onclick="closeMeetDefaultersModal()">Cancel</button>
+        <button type="button" class="btn btn-danger" onclick="confirmSendMeetNotice()"><re-icon icon="bell" size="14"></re-icon> Dispatch Notice Now</button>
       </div>
     </div>
   </div>
 
   
-  <div id="leave-action-modal" class="modal-backdrop">
+  <div id="leave-action-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="leave-modal-action-title">
     <div class="modal-box">
       <div class="modal-hd">
         <h3 class="modal-title" id="leave-modal-action-title">Leave Review</h3>
-        <button class="modal-close-btn" onclick="closeLeaveActionModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close-btn" onclick="closeLeaveActionModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
         <div class="form-group">
@@ -2108,28 +2147,28 @@
         </div>
       </div>
       <div class="modal-ft">
-        <button class="btn btn-sec" onclick="closeLeaveActionModal()">Cancel</button>
-        <button class="btn btn-pri" id="leave-modal-submit-btn" onclick="confirmLeaveAction()">Confirm</button>
+        <button type="button" class="btn btn-sec" onclick="closeLeaveActionModal()">Cancel</button>
+        <button type="button" class="btn btn-pri" id="leave-modal-submit-btn" onclick="confirmLeaveAction()">Confirm</button>
       </div>
     </div>
   </div>
 
   
-  <div id="substitute-picker-modal" class="modal-backdrop">
+  <div id="substitute-picker-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="substitute-picker-modal-title">
     <div class="modal-box modal-box-lg">
       <div class="modal-hd">
         <div>
-          <h3 class="modal-title"><re-icon icon="refresh"></re-icon> Free-Teacher Finder &amp; Assign Substitute</h3>
+          <h3 id="substitute-picker-modal-title" class="modal-title"><re-icon icon="refresh"></re-icon> Free-Teacher Finder &amp; Assign Substitute</h3>
           <p class="modal-sub" id="sub-modal-session-desc" style="font-size:12px;color:var(--tmu);margin-top:2px;">Period — · Class —</p>
         </div>
-        <button class="modal-close-btn" onclick="closeSubstituteModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close-btn" onclick="closeSubstituteModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
         <div style="margin-bottom:12px;">
           <input type="text" id="sub-search-input" class="form-input form-input-sm" placeholder="Search teacher by name or dept…" oninput="filterSubstituteCandidates(this.value)">
         </div>
         <div id="sub-candidates-list" style="max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
-          <div style="padding:20px;text-align:center;color:#94a3b8;font-size:12px;">Finding free faculty candidates…</div>
+          <div style="padding:20px;text-align:center;color:var(--tdi);font-size:12px;">Finding free faculty candidates…</div>
         </div>
         <div class="form-group" style="margin-top:14px;margin-bottom:0;">
           <label for="sub-assign-reason" style="font-size:12px;font-weight:600;">Substitution Reason / Note (Optional):</label>
@@ -2137,17 +2176,17 @@
         </div>
       </div>
       <div class="modal-ft">
-        <button class="btn btn-sec" onclick="closeSubstituteModal()">Cancel</button>
+        <button type="button" class="btn btn-sec" onclick="closeSubstituteModal()">Cancel</button>
       </div>
     </div>
   </div>
 
   
-  <div id="cancel-session-modal" class="modal-backdrop">
+  <div id="cancel-session-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cancel-session-modal-title">
     <div class="modal-box">
       <div class="modal-hd">
-        <h3 class="modal-title"><re-icon icon="forbidden-circle"></re-icon> Cancel Class Period</h3>
-        <button class="modal-close-btn" onclick="closeCancelSessionModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <h3 id="cancel-session-modal-title" class="modal-title"><re-icon icon="forbidden-circle"></re-icon> Cancel Class Period</h3>
+        <button type="button" class="modal-close-btn" onclick="closeCancelSessionModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
         <div style="background:#fee2e2;color:#b91c1c;padding:10px 14px;border-radius:8px;font-size:12px;font-weight:600;margin-bottom:12px;">
@@ -2159,18 +2198,18 @@
         </div>
       </div>
       <div class="modal-ft">
-        <button class="btn btn-sec" onclick="closeCancelSessionModal()">Close</button>
-        <button class="btn btn-danger" onclick="confirmCancelSession()">Confirm Cancellation</button>
+        <button type="button" class="btn btn-sec" onclick="closeCancelSessionModal()">Close</button>
+        <button type="button" class="btn btn-danger" onclick="confirmCancelSession()">Confirm Cancellation</button>
       </div>
     </div>
   </div>
 
   
-  <div id="move-room-modal" class="modal-backdrop">
+  <div id="move-room-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="move-room-modal-title">
     <div class="modal-box">
       <div class="modal-hd">
-        <h3 class="modal-title"><re-icon icon="pin"></re-icon> Move Session Room</h3>
-        <button class="modal-close-btn" onclick="closeMoveRoomModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <h3 id="move-room-modal-title" class="modal-title"><re-icon icon="pin"></re-icon> Move Session Room</h3>
+        <button type="button" class="modal-close-btn" onclick="closeMoveRoomModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
         <div class="form-group">
@@ -2183,18 +2222,18 @@
         </div>
       </div>
       <div class="modal-ft">
-        <button class="btn btn-sec" onclick="closeMoveRoomModal()">Cancel</button>
-        <button class="btn btn-pri" onclick="confirmMoveRoom()">Relocate Room</button>
+        <button type="button" class="btn btn-sec" onclick="closeMoveRoomModal()">Cancel</button>
+        <button type="button" class="btn btn-pri" onclick="confirmMoveRoom()">Relocate Room</button>
       </div>
     </div>
   </div>
 
   
-  <div id="session-note-modal" class="modal-backdrop">
+  <div id="session-note-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="session-note-modal-title">
     <div class="modal-box">
       <div class="modal-hd">
-        <h3 class="modal-title"><re-icon icon="file-text"></re-icon> Executive Session Note</h3>
-        <button class="modal-close-btn" onclick="closeSessionNoteModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <h3 id="session-note-modal-title" class="modal-title"><re-icon icon="file-text"></re-icon> Executive Session Note</h3>
+        <button type="button" class="modal-close-btn" onclick="closeSessionNoteModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
         <p style="font-size:12.5px;color:var(--tmu);margin-bottom:10px;">
@@ -2206,14 +2245,14 @@
         </div>
       </div>
       <div class="modal-ft">
-        <button class="btn btn-sec" onclick="closeSessionNoteModal()">Cancel</button>
-        <button class="btn btn-pri" onclick="confirmSaveSessionNote()">Save Note</button>
+        <button type="button" class="btn btn-sec" onclick="closeSessionNoteModal()">Cancel</button>
+        <button type="button" class="btn btn-pri" onclick="confirmSaveSessionNote()">Save Note</button>
       </div>
     </div>
   </div>
 
   
-  <div id="student-record-modal" class="modal-backdrop">
+  <div id="student-record-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sr-name">
     <div class="modal-box modal-box-xl" style="max-height:90vh;display:flex;flex-direction:column;">
       <div class="modal-hd">
         <div class="student-rec-hero">
@@ -2223,7 +2262,7 @@
             <div style="font-size:12px;color:var(--tmu);margin-top:2px;" id="sr-sub-info">Roll No: — · Reg No: — · Class: — · Dept: —</div>
           </div>
         </div>
-        <button class="modal-close-btn" onclick="closeStudentRecordModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close-btn" onclick="closeStudentRecordModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body" style="overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:16px;">
         
@@ -2247,7 +2286,7 @@
         </div>
 
         
-        <div class="card" style="margin:0;padding:14px;box-shadow:none;border:1px solid #e2e8f0;">
+        <div class="card" style="margin:0;padding:14px;box-shadow:none;border:1px solid var(--br);">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
             <div style="font-size:12.5px;font-weight:700;color:var(--td);">Daily Attendance Calendar (Current Month)</div>
             <div class="heatmap-legend" style="display:flex;gap:8px;font-size:11px;color:var(--tmu);">
@@ -2263,8 +2302,8 @@
         </div>
 
         
-        <div class="card" style="margin:0;padding:0;box-shadow:none;border:1px solid #e2e8f0;overflow:hidden;">
-          <div style="padding:10px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12.5px;font-weight:700;color:var(--td);">
+        <div class="card" style="margin:0;padding:0;box-shadow:none;border:1px solid var(--br);overflow:hidden;">
+          <div style="padding:10px 14px;background:var(--gP);border-bottom:1px solid var(--br);font-size:12.5px;font-weight:700;color:var(--td);">
             Subject-wise Attendance Performance
           </div>
           <div class="table-responsive" style="max-height:200px;">
@@ -2287,20 +2326,20 @@
         </div>
       </div>
       <div class="modal-ft" style="display:flex;justify-content:space-between;align-items:center;">
-        <button class="btn btn-sec" onclick="closeStudentRecordModal()">Close Profile</button>
-        <button class="btn btn-warning" id="sr-btn-warning-letter" onclick="generateWarningLetterFromCurrent()"><re-icon icon="file-text" size="14"></re-icon> Official Warning Letter</button>
+        <button type="button" class="btn btn-sec" onclick="closeStudentRecordModal()">Close Profile</button>
+        <button type="button" class="btn btn-warning" id="sr-btn-warning-letter" onclick="generateWarningLetterFromCurrent()"><re-icon icon="file-text" size="14"></re-icon> Official Warning Letter</button>
       </div>
     </div>
   </div>
 
   
-  <div id="warning-letter-modal" class="modal-backdrop">
+  <div id="warning-letter-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="warning-letter-modal-title">
     <div class="modal-box modal-box-xl" style="max-height:92vh;display:flex;flex-direction:column;">
       <div class="modal-hd">
-        <h3 class="modal-title"><re-icon icon="file-text"></re-icon> Official Attendance Warning Letterhead</h3>
-        <button class="modal-close-btn" onclick="closeWarningLetterModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <h3 id="warning-letter-modal-title" class="modal-title"><re-icon icon="file-text"></re-icon> Official Attendance Warning Letterhead</h3>
+        <button type="button" class="modal-close-btn" onclick="closeWarningLetterModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
-      <div class="modal-body" style="overflow-y:auto;flex:1;background:#f1f5f9;padding:16px;">
+      <div class="modal-body" style="overflow-y:auto;flex:1;background:var(--gP);padding:16px;">
         
         <div class="letterhead-sheet" id="letterhead-print-area">
           <div class="lh-header">
@@ -2340,8 +2379,8 @@
         </div>
       </div>
       <div class="modal-ft" style="display:flex;justify-content:space-between;align-items:center;">
-        <button class="btn btn-sec" onclick="closeWarningLetterModal()">Close</button>
-        <button class="btn btn-pri" onclick="printWarningLetter()"><re-icon icon="printer" size="14"></re-icon> Print / Save PDF</button>
+        <button type="button" class="btn btn-sec" onclick="closeWarningLetterModal()">Close</button>
+        <button type="button" class="btn btn-pri" onclick="printWarningLetter()"><re-icon icon="printer" size="14"></re-icon> Print / Save PDF</button>
       </div>
     </div>
   </div>
@@ -2354,7 +2393,7 @@
           <h2 id="drawer-class-title">Class Live View</h2>
           <div class="drawer-title-sub" id="drawer-class-sub">Room — · Advisor: — · — Enrolled</div>
         </div>
-        <button class="modal-close-btn" onclick="closeClassDrawer()" style="font-size:20px;cursor:pointer;" aria-label="Close drawer"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" class="modal-close-btn" onclick="closeClassDrawer()" style="font-size:20px;cursor:pointer;" aria-label="Close drawer"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
       <div class="drawer-body">
@@ -2363,11 +2402,11 @@
           <div class="drawer-now-hd">
             <div style="display:flex;align-items:center;gap:8px;">
               <span class="drawer-period-chip" id="drawer-now-period">P1</span>
-              <strong id="drawer-now-subject" style="font-size:14px;color:#0f172a;">—</strong>
+              <strong id="drawer-now-subject" style="font-size:14px;color:var(--td);">—</strong>
             </div>
             <span class="tile-state-pill" id="drawer-now-status-pill"><span class="status-dot gray"></span> Pending</span>
           </div>
-          <div style="font-size:12.5px;color:#475569;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+          <div style="font-size:12.5px;color:var(--tmu);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
             <div>
               <span>Faculty: </span><strong id="drawer-now-faculty">—</strong>
               <span id="drawer-now-sub-flag" style="display:none;color:#9333ea;font-weight:600;margin-left:4px;">(Substitute)</span>
@@ -2396,7 +2435,7 @@
 
         
         <div>
-          <label style="font-size:11.5px;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.5px;display:block;margin-bottom:6px;">Today's Schedule</label>
+          <label style="font-size:11.5px;font-weight:700;text-transform:uppercase;color:var(--tdi);letter-spacing:0.5px;display:block;margin-bottom:6px;">Today's Schedule</label>
           <div class="drawer-strip-wrap" id="drawer-periods-strip">
             
           </div>
@@ -2405,8 +2444,8 @@
         
         <div class="drawer-trend-box" id="drawer-trend-box">
           <div class="drawer-trend-hd">
-            <span style="font-size:11.5px;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.5px;">7-Day Attendance Trend</span>
-            <span id="drawer-trend-avg" style="font-size:12px;font-weight:700;color:#0f172a;">—% avg</span>
+            <span style="font-size:11.5px;font-weight:700;text-transform:uppercase;color:var(--tdi);letter-spacing:0.5px;">7-Day Attendance Trend</span>
+            <span id="drawer-trend-avg" style="font-size:12px;font-weight:700;color:var(--td);">—% avg</span>
           </div>
           <div class="drawer-trend-bars" id="drawer-trend-bars">
             
@@ -2417,68 +2456,68 @@
         <div class="drawer-roster-box">
           <div class="drawer-roster-hd">
             <span>Student Attendance Status</span>
-            <span id="drawer-roster-summary" style="font-size:11px;color:#64748b;font-weight:normal;">Absentees first</span>
+            <span id="drawer-roster-summary" style="font-size:11px;color:var(--tdi);font-weight:normal;">Absentees first</span>
           </div>
           <div class="drawer-roster-list" id="drawer-roster-list">
-            <div style="padding:20px;text-align:center;color:#94a3b8;font-size:12px;">Select a class session to view roster…</div>
+            <div style="padding:20px;text-align:center;color:var(--tdi);font-size:12px;">Select a class session to view roster…</div>
           </div>
         </div>
       </div>
 
       <div class="drawer-actions-ft">
-        <button class="btn btn-sec btn-sm" id="drawer-btn-nudge" onclick="drawerNudgeFaculty()"><re-icon icon="bullhorn" size="14"></re-icon> Nudge Faculty</button>
+        <button type="button" class="btn btn-sec btn-sm" id="drawer-btn-nudge" onclick="drawerNudgeFaculty()"><re-icon icon="bullhorn" size="14"></re-icon> Nudge Faculty</button>
         <a class="btn btn-sec btn-sm" id="drawer-btn-call" href="tel:" style="text-decoration:none;"><re-icon icon="monitor"></re-icon> Call Faculty</a>
-        <button class="btn btn-sec btn-sm" id="drawer-btn-sub" onclick="drawerOpenSubstituteModal()"><re-icon icon="refresh" size="14"></re-icon> Assign Substitute</button>
-        <button class="btn btn-sec btn-sm" id="drawer-btn-room" onclick="drawerOpenMoveRoomModal()"><re-icon icon="grid" size="14"></re-icon> Move Room</button>
-        <button class="btn btn-sec btn-sm" id="drawer-btn-note" onclick="drawerOpenNoteModal()"><re-icon icon="file-text" size="14"></re-icon> Note</button>
-        <button class="btn btn-danger btn-sm" id="drawer-btn-cancel" onclick="drawerOpenCancelModal()"><re-icon icon="forbidden-circle" size="14"></re-icon> Cancel Period</button>
+        <button type="button" class="btn btn-sec btn-sm" id="drawer-btn-sub" onclick="drawerOpenSubstituteModal()"><re-icon icon="refresh" size="14"></re-icon> Assign Substitute</button>
+        <button type="button" class="btn btn-sec btn-sm" id="drawer-btn-room" onclick="drawerOpenMoveRoomModal()"><re-icon icon="grid" size="14"></re-icon> Move Room</button>
+        <button type="button" class="btn btn-sec btn-sm" id="drawer-btn-note" onclick="drawerOpenNoteModal()"><re-icon icon="file-text" size="14"></re-icon> Note</button>
+        <button type="button" class="btn btn-danger btn-sm" id="drawer-btn-cancel" onclick="drawerOpenCancelModal()"><re-icon icon="forbidden-circle" size="14"></re-icon> Cancel Period</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-part-detail" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div class="modal-backdrop" id="m-part-detail" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="part-detail-title">
     <div class="modal-box" style="background:#fff;border-radius:16px;max-width:720px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
         <div>
-          <h2 style="font-size:18px;font-weight:700;color:#0f172a;margin:0;" id="part-detail-title">Activity Details</h2>
-          <div style="font-size:12px;color:#64748b;margin-top:2px;" id="part-detail-sub">—</div>
+          <h2 style="font-size:18px;font-weight:700;color:var(--td);margin:0;" id="part-detail-title">Activity Details</h2>
+          <div style="font-size:12px;color:var(--tdi);margin-top:2px;" id="part-detail-sub">—</div>
         </div>
-        <button onclick="closeModal('m-part-detail')" style="background:none;border:none;font-size:20px;cursor:pointer;color:#64748b;" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-part-detail')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
       <div id="part-detail-body" style="display:flex;flex-direction:column;gap:16px;">
         
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid #e2e8f0;padding-top:14px;" id="part-detail-actions">
-        <button class="btn btn-sec" onclick="closeModal('m-part-detail')">Close</button>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;" id="part-detail-actions">
+        <button type="button" class="btn btn-sec" onclick="closeModal('m-part-detail')">Close</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-part-reject-od" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div class="modal-backdrop" id="m-part-reject-od" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="m-part-reject-od-title">
     <div class="modal-box" style="background:#fff;border-radius:16px;max-width:540px;width:100%;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
         <div>
-          <h2 style="font-size:18px;font-weight:700;color:#dc2626;margin:0;"><re-icon icon="alert-triangle"></re-icon> Revoke Approved OD</h2>
-          <div style="font-size:12px;color:#64748b;margin-top:2px;" id="part-reject-sub">Converts OD-Present records to Absent</div>
+          <h2 id="m-part-reject-od-title" style="font-size:18px;font-weight:700;color:#dc2626;margin:0;"><re-icon icon="alert-triangle"></re-icon> Revoke Approved OD</h2>
+          <div style="font-size:12px;color:var(--tdi);margin-top:2px;" id="part-reject-sub">Converts OD-Present records to Absent</div>
         </div>
-        <button onclick="closeModal('m-part-reject-od')" style="background:none;border:none;font-size:20px;cursor:pointer;color:#64748b;" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-part-reject-od')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div>
-          <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Select Dates to Revoke:</label>
-          <div id="part-reject-dates-wrap" style="display:flex;flex-wrap:wrap;gap:8px;padding:8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Select Dates to Revoke:</label>
+          <div id="part-reject-dates-wrap" style="display:flex;flex-wrap:wrap;gap:8px;padding:8px;background:var(--gP);border:1px solid var(--br);border-radius:8px;">
             
           </div>
         </div>
 
         <div>
-          <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Reason for Revocation *:</label>
-          <textarea id="part-reject-reason" class="form-ctrl" rows="3" placeholder="Enter reason for revoking approved OD (audited)…" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;"></textarea>
+          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Reason for Revocation *:</label>
+          <textarea id="part-reject-reason" class="form-ctrl" rows="3" placeholder="Enter reason for revoking approved OD (audited)…" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;"></textarea>
         </div>
 
         <div id="part-reject-preview-box" style="display:none;background:#fef2f2;border:1px solid #fecaca;padding:10px 14px;border-radius:8px;font-size:12px;color:#991b1b;">
@@ -2486,170 +2525,170 @@
         </div>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid #e2e8f0;padding-top:14px;">
-        <button class="btn btn-sec" onclick="closeModal('m-part-reject-od')">Cancel</button>
-        <button class="btn btn-sec" onclick="previewODRevocation()"><re-icon icon="search" size="14"></re-icon> Preview Impact</button>
-        <button class="btn btn-danger" id="btn-confirm-od-rejection" onclick="confirmODRevocation()">Confirm Revocation</button>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;">
+        <button type="button" class="btn btn-sec" onclick="closeModal('m-part-reject-od')">Cancel</button>
+        <button type="button" class="btn btn-sec" onclick="previewODRevocation()"><re-icon icon="search" size="14"></re-icon> Preview Impact</button>
+        <button type="button" class="btn btn-danger" id="btn-confirm-od-rejection" onclick="confirmODRevocation()">Confirm Revocation</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-fl-review" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div class="modal-backdrop" id="m-fl-review" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="fl-rev-title">
     <div class="modal-box" style="background:#fff;border-radius:16px;max-width:760px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
         <div>
-          <h2 style="font-size:18px;font-weight:700;color:#0f172a;margin:0;" id="fl-rev-title">Faculty Leave Review</h2>
-          <div style="font-size:12px;color:#64748b;margin-top:2px;" id="fl-rev-sub">—</div>
+          <h2 style="font-size:18px;font-weight:700;color:var(--td);margin:0;" id="fl-rev-title">Faculty Leave Review</h2>
+          <div style="font-size:12px;color:var(--tdi);margin-top:2px;" id="fl-rev-sub">—</div>
         </div>
-        <button onclick="closeModal('m-fl-review')" style="background:none;border:none;font-size:20px;cursor:pointer;color:#64748b;" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-fl-review')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
       <div id="fl-rev-body" style="display:flex;flex-direction:column;gap:16px;">
         
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid #e2e8f0;padding-top:14px;" id="fl-rev-actions">
-        <button class="btn btn-sec" onclick="closeModal('m-fl-review')">Close</button>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;" id="fl-rev-actions">
+        <button type="button" class="btn btn-sec" onclick="closeModal('m-fl-review')">Close</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-fl-assign-sub" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:10000;align-items:center;justify-content:center;padding:16px;">
+  <div class="modal-backdrop" id="m-fl-assign-sub" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:10000;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="m-fl-assign-sub-title">
     <div class="modal-box" style="background:#fff;border-radius:16px;max-width:580px;width:100%;max-height:85vh;overflow-y:auto;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
         <div>
-          <h2 style="font-size:18px;font-weight:700;color:#0f172a;margin:0;"><re-icon icon="refresh"></re-icon> Assign Substitute Faculty</h2>
-          <div style="font-size:12px;color:#64748b;margin-top:2px;" id="fl-assign-sub-info">—</div>
+          <h2 style="font-size:18px;font-weight:700;color:var(--td);margin:0;"><re-icon icon="refresh"></re-icon> Assign Substitute Faculty</h2>
+          <div style="font-size:12px;color:var(--tdi);margin-top:2px;" id="fl-assign-sub-info">—</div>
         </div>
-        <button onclick="closeModal('m-fl-assign-sub')" style="background:none;border:none;font-size:20px;cursor:pointer;color:#64748b;" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-fl-assign-sub')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:14px;">
         <div>
-          <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Available Faculty (Ranked by Availability &amp; Subject Match):</label>
-          <div id="fl-sub-candidates-list" style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;padding:8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
-            <div style="text-align:center;color:#64748b;font-size:12px;padding:12px;">Searching free teachers…</div>
+          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Available Faculty (Ranked by Availability &amp; Subject Match):</label>
+          <div id="fl-sub-candidates-list" style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;padding:8px;background:var(--gP);border:1px solid var(--br);border-radius:8px;">
+            <div style="text-align:center;color:var(--tdi);font-size:12px;padding:12px;">Searching free teachers…</div>
           </div>
         </div>
 
         <div>
-          <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Assignment Note / Instructions (Optional):</label>
-          <input type="text" id="fl-assign-reason" class="form-ctrl" placeholder="e.g. Assigned by HOD due to lab duty conflict" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Assignment Note / Instructions (Optional):</label>
+          <input type="text" id="fl-assign-reason" class="form-ctrl" placeholder="e.g. Assigned by HOD due to lab duty conflict" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
         </div>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid #e2e8f0;padding-top:14px;">
-        <button class="btn btn-sec" onclick="closeModal('m-fl-assign-sub')">Cancel</button>
-        <button class="btn btn-pri" id="btn-confirm-assign-sub" onclick="confirmDirectAssignSub()">Confirm Assignment</button>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;">
+        <button type="button" class="btn btn-sec" onclick="closeModal('m-fl-assign-sub')">Cancel</button>
+        <button type="button" class="btn btn-pri" id="btn-confirm-assign-sub" onclick="confirmDirectAssignSub()">Confirm Assignment</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-fl-policy-edit" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div class="modal-backdrop" id="m-fl-policy-edit" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="m-fl-policy-edit-title">
     <div class="modal-box" style="background:#fff;border-radius:16px;max-width:540px;width:100%;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
         <div>
-          <h2 style="font-size:18px;font-weight:700;color:#0f172a;margin:0;"><re-icon icon="settings"></re-icon> Department Leave Policy</h2>
-          <div style="font-size:12px;color:#64748b;margin-top:2px;" id="fl-policy-sub">—</div>
+          <h2 id="m-fl-policy-edit-title" style="font-size:18px;font-weight:700;color:var(--td);margin:0;"><re-icon icon="settings"></re-icon> Department Leave Policy</h2>
+          <div style="font-size:12px;color:var(--tdi);margin-top:2px;" id="fl-policy-sub">—</div>
         </div>
-        <button onclick="closeModal('m-fl-policy-edit')" style="background:none;border:none;font-size:20px;cursor:pointer;color:#64748b;" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-fl-policy-edit')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
           <div>
-            <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Casual Leave (CL) / Year:</label>
-            <input type="number" id="pol-cl" class="form-ctrl" min="0" max="60" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+            <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Casual Leave (CL) / Year:</label>
+            <input type="number" id="pol-cl" class="form-ctrl" min="0" max="60" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
           </div>
           <div>
-            <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Medical Leave (ML) / Year:</label>
-            <input type="number" id="pol-ml" class="form-ctrl" min="0" max="60" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+            <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Medical Leave (ML) / Year:</label>
+            <input type="number" id="pol-ml" class="form-ctrl" min="0" max="60" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
           </div>
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
           <div>
-            <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Earned Leave (EL) / Year:</label>
-            <input type="number" id="pol-el" class="form-ctrl" min="0" max="60" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+            <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Earned Leave (EL) / Year:</label>
+            <input type="number" id="pol-el" class="form-ctrl" min="0" max="60" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
           </div>
           <div>
-            <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Medical Doc Required From (Days):</label>
-            <input type="number" id="pol-threshold" class="form-ctrl" min="1" max="15" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+            <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Medical Doc Required From (Days):</label>
+            <input type="number" id="pol-threshold" class="form-ctrl" min="1" max="15" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
           </div>
         </div>
 
         <div>
-          <label style="font-size:13px;color:#334155;display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <label style="font-size:13px;color:var(--tmu);display:flex;align-items:center;gap:8px;cursor:pointer;">
             <input type="checkbox" id="pol-carry-forward" style="width:16px;height:16px;">
             <span>Allow Carry Forward for Earned Leave</span>
           </label>
         </div>
 
         <div id="pol-reason-wrap">
-          <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Reason for Revision *:</label>
-          <input type="text" id="pol-reason" class="form-ctrl" placeholder="e.g. Academic Council revised leave quota" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Reason for Revision *:</label>
+          <input type="text" id="pol-reason" class="form-ctrl" placeholder="e.g. Academic Council revised leave quota" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
         </div>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid #e2e8f0;padding-top:14px;">
-        <button class="btn btn-sec" onclick="closeModal('m-fl-policy-edit')">Close</button>
-        <button class="btn btn-pri" id="btn-save-fl-policy" onclick="saveDepartmentLeavePolicy()">Save Policy</button>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;">
+        <button type="button" class="btn btn-sec" onclick="closeModal('m-fl-policy-edit')">Close</button>
+        <button type="button" class="btn btn-pri" id="btn-save-fl-policy" onclick="saveDepartmentLeavePolicy()">Save Policy</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-declare-holiday" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div class="modal-backdrop" id="m-declare-holiday" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="m-declare-holiday-title">
     <div class="modal-box" style="background:#fff;border-radius:16px;max-width:500px;width:100%;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
         <div>
-          <h2 style="font-size:18px;font-weight:700;color:#0f172a;margin:0;"><re-icon icon="calendar"></re-icon> Declare Academic Event / Holiday</h2>
-          <div style="font-size:12px;color:#64748b;margin-top:2px;">Immediate calendar reflection and session synchronization</div>
+          <h2 id="m-declare-holiday-title" style="font-size:18px;font-weight:700;color:var(--td);margin:0;"><re-icon icon="calendar"></re-icon> Declare Academic Event / Holiday</h2>
+          <div style="font-size:12px;color:var(--tdi);margin-top:2px;">Immediate calendar reflection and session synchronization</div>
         </div>
-        <button onclick="closeModal('m-declare-holiday')" style="background:none;border:none;font-size:20px;cursor:pointer;color:#64748b;" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-declare-holiday')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
       </div>
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div>
-          <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Date *:</label>
-          <input type="date" id="hol-date" class="form-ctrl" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Date *:</label>
+          <input type="date" id="hol-date" class="form-ctrl" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
         </div>
         <div>
-          <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Classification *:</label>
-          <select id="hol-type" class="form-ctrl" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Classification *:</label>
+          <select id="hol-type" class="form-ctrl" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
             <option value="holiday">Institutional Holiday / Day Off</option>
             <option value="half-day">Half Day (Classes suspended after 1:00 PM)</option>
             <option value="leave">Department Holiday</option>
           </select>
         </div>
         <div>
-          <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Description / Reason *:</label>
-          <input type="text" id="hol-desc" class="form-ctrl" placeholder="e.g. Founder's Day / Heavy Rain Alert" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Description / Reason *:</label>
+          <input type="text" id="hol-desc" class="form-ctrl" placeholder="e.g. Founder's Day / Heavy Rain Alert" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
         </div>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid #e2e8f0;padding-top:14px;">
-        <button class="btn btn-sec" onclick="closeModal('m-declare-holiday')">Cancel</button>
-        <button class="btn btn-pri" id="btn-confirm-holiday" onclick="confirmDeclareHoliday()">Declare Event</button>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;">
+        <button type="button" class="btn btn-sec" onclick="closeModal('m-declare-holiday')">Cancel</button>
+        <button type="button" class="btn btn-pri" id="btn-confirm-holiday" onclick="confirmDeclareHoliday()">Declare Event</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-extend-lock" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div class="modal-backdrop" id="m-extend-lock" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="m-extend-lock-title">
     <div class="modal-box" style="background:#fff;border-radius:16px;max-width:480px;width:100%;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
         <div>
-          <h2 style="font-size:18px;font-weight:700;color:#0f172a;margin:0;"><re-icon icon="timer"></re-icon> Extend Attendance Lock Window</h2>
-          <div style="font-size:12px;color:#64748b;margin-top:2px;">Permit delayed attendance submission due to technical/power outage</div>
+          <h2 id="m-extend-lock-title" style="font-size:18px;font-weight:700;color:var(--td);margin:0;"><re-icon icon="timer"></re-icon> Extend Attendance Lock Window</h2>
+          <div style="font-size:12px;color:var(--tdi);margin-top:2px;">Permit delayed attendance submission due to technical/power outage</div>
         </div>
-        <button onclick="closeModal('m-extend-lock')" style="background:none;border:none;font-size:20px;cursor:pointer;color:#64748b;" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-extend-lock')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
       </div>
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div>
-          <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Extension Duration (Minutes) *:</label>
-          <select id="lock-ext-mins" class="form-ctrl" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Extension Duration (Minutes) *:</label>
+          <select id="lock-ext-mins" class="form-ctrl" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
             <option value="30">+30 Minutes Window</option>
             <option value="60" selected>+60 Minutes Window (1 Hour)</option>
             <option value="120">+120 Minutes Window (2 Hours)</option>
@@ -2657,13 +2696,13 @@
           </select>
         </div>
         <div>
-          <label style="font-size:12px;font-weight:700;color:#334155;display:block;margin-bottom:4px;">Justification / Outage Cause *:</label>
-          <input type="text" id="lock-ext-reason" class="form-ctrl" placeholder="e.g. Campus campus network maintenance, severe power disruption" style="width:100%;border-radius:8px;border:1px solid #cbd5e1;padding:8px;font-size:13px;">
+          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Justification / Outage Cause *:</label>
+          <input type="text" id="lock-ext-reason" class="form-ctrl" placeholder="e.g. Campus campus network maintenance, severe power disruption" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
         </div>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid #e2e8f0;padding-top:14px;">
-        <button class="btn btn-sec" onclick="closeModal('m-extend-lock')">Cancel</button>
-        <button class="btn btn-warning" id="btn-confirm-extend-lock" onclick="confirmExtendAttendanceLock()">Extend Lock Window</button>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;">
+        <button type="button" class="btn btn-sec" onclick="closeModal('m-extend-lock')">Cancel</button>
+        <button type="button" class="btn btn-warning" id="btn-confirm-extend-lock" onclick="confirmExtendAttendanceLock()">Extend Lock Window</button>
       </div>
     </div>
   </div>
@@ -2683,12 +2722,16 @@
   <script src="/js/shared/hod.js"></script>
   <script src="/js/shared/workload.shared.js?v=3.0.0-sb1"></script>
   <script src="/js/shared/broadcast.shared.js"></script>
-  <script src="/js/pages/controller.page.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/notifications.page.js"></script>
+  <script src="/js/pages/controller.access.js"></script>
+  <script src="/js/pages/controller.page.js?v=4.1.0"></script>
+  <script src="/js/pages/controller.enhancements.js?v=4.1.0"></script>
   <script src="/js/pages/controller.routes.js"></script>
 
   
   <div id="m-global-search" class="modal-backdrop allow-backdrop-close" onclick="if(event.target===this)closeGlobalSearch()">
     <div class="modal-box ctrl-search-modal-box" role="dialog" aria-modal="true" aria-labelledby="global-search-title">
+      <h2 id="global-search-title" class="sr-only">Global Search</h2>
       <div class="ctrl-search-header">
         <re-icon icon="search" size="16"></re-icon>
         <input type="text" id="global-search-input" class="ctrl-search-input" placeholder="Search students, faculty, or classes… (Esc to close)" autocomplete="off">

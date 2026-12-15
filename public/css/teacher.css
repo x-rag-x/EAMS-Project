@@ -246,10 +246,10 @@
   color: var(--td);
 }
 .modal-sub{font-size:11px;color:var(--tmu);margin-top:2px;}
-.modal-close{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;cursor:pointer;color:var(--tmu);flex-shrink:0;margin-left:8px;border:none;background:none;}
+.modal-close{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;cursor:pointer;color:var(--gD,#1b5e20);flex-shrink:0;margin-left:8px;border:1px solid rgba(27,94,32,0.22);background:var(--gLt,#e8f5e9);transition:all .2s;}
 .modal-close:hover{background:var(--gP);}
 .mbody{padding:20px 22px;overflow-y:auto;flex:1;}
-.modal-actions{padding:14px 22px;border-top:1px solid var(--brl);display:flex;justify-content:flex-end;gap:8px;}
+.modal-actions,.modal-ft{padding:14px 22px;border-top:1px solid var(--brl);display:flex;justify-content:flex-end;gap:8px;}
 .btn-form-pri{background:var(--gD);color:#fff;border:none;border-radius:10px;padding:9px 20px;font-size:13px;font-weight:600;cursor:pointer;font-family:'Poppins',sans-serif;}
 .btn-form-ghost{background:var(--gP);color:var(--tmu);border:1px solid var(--br);border-radius:10px;padding:9px 18px;font-size:13px;font-weight:600;cursor:pointer;font-family:'Poppins',sans-serif;}
 .fl{font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px;display:block;}
@@ -1720,12 +1720,12 @@ button.att-method-card {
 
 /* Dashboard Now and Next Hero & KPI Strip */
 .now-next-hero {
-  background: linear-gradient(135deg, #064e3b 0%, #047857 50%, #059669 100%);
+  background: linear-gradient(135deg, var(--gD, #1b5e20) 0%, var(--gK, #2e7d32) 55%, var(--gM, #388e3c) 100%);
   color: #ffffff;
   border-radius: 16px;
   padding: 22px 26px;
   margin-bottom: 20px;
-  box-shadow: 0 10px 25px -5px rgba(5, 150, 105, 0.3);
+  box-shadow: 0 10px 25px -5px rgba(27, 94, 32, 0.28);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1780,7 +1780,7 @@ button.att-method-card {
 }
 .btn-hero-action {
   background: #ffffff;
-  color: #065f46;
+  color: var(--gD, #1b5e20);
   border: none;
   border-radius: 10px;
   padding: 10px 20px;
@@ -1795,7 +1795,7 @@ button.att-method-card {
   font-family: inherit;
 }
 .btn-hero-action:hover {
-  background: #f0fdf4;
+  background: var(--gLt, #e8f5e9);
   transform: translateY(-2px);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
 }
@@ -2406,21 +2406,45 @@ button.att-method-card {
 
 /* ══ SKELETONS, EMPTY & ERROR STATES ══ */
 @keyframes uiSkeletonShimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
 }
 .ui-skeleton {
-  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
-  background-size: 200% 100%;
-  animation: uiSkeletonShimmer 1.6s infinite linear;
+  position: relative;
+  overflow: hidden;
+  background: var(--gLt, #e8f5e9);
   border-radius: 6px;
+}
+.ui-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.72) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: uiSkeletonShimmer 1.35s infinite ease-in-out;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-skeleton::after {
+    animation: none;
+    display: none;
+  }
+}
+.ui-skeleton-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ui-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
 }
 .ui-skeleton-card {
   background: #ffffff;
   border: 1px solid var(--br, #e2e8f0);
   border-radius: 14px;
   padding: 18px 20px;
-  margin-bottom: 12px;
 }
 .ui-skeleton-header {
   display: flex;
@@ -2431,6 +2455,7 @@ button.att-method-card {
   width: 40px;
   height: 40px;
   border-radius: 10px;
+  flex-shrink: 0;
 }
 .ui-skeleton-title {
   height: 16px;
@@ -2455,7 +2480,7 @@ button.att-method-card {
 .ui-skeleton-table-header {
   display: flex;
   padding: 12px 16px;
-  background: #f8fafc;
+  background: var(--s2, #f8fafc);
   border-bottom: 1px solid var(--br, #e2e8f0);
   gap: 12px;
 }
@@ -2470,6 +2495,14 @@ button.att-method-card {
 }
 .ui-skeleton-cell {
   height: 12px;
+}
+.ui-skeleton-tr td {
+  padding: 14px 12px;
+  vertical-align: middle;
+}
+.ui-skeleton-td {
+  height: 12px;
+  border-radius: 6px;
 }
 
 /* Empty State */

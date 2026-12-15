@@ -12,7 +12,9 @@ const S = require('../validation/profile.schema');
 const cfg = require('../config');
 const { logAction } = require('../utils/logAction');
 const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const { isSudo, isSudoAdmin, hasSpecial, hasPageRight, getPrecomputedAccess } = require('../utils/access');
+const { isSudo, isSudoAdmin, hasSpecial, hasPageRight, getPrecomputedAccess, resolveAccess } = require('../utils/access');
+const { getSetting } = require('../utils/settingsCache');
+const { getAccessibleStaffPages } = require('../utils/staffPages');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 
 
@@ -25,15 +27,19 @@ router.get('/me', authMiddleware, validate(S['GET /me']), asyncHandler(async (re
     const userDoc = await targetModel.findOne({ username: req.user.username }).select('-password').lean();
     if (!userDoc) return res.status(404).json({ error: 'User not found' });
 
+    const loginHistory = (userDoc.trackId && M.LoginHistory)
+      ? await M.LoginHistory.findOne({ trackId: userDoc.trackId }).select('totalLogins lastLogin firstLogin').lean().catch(() => null)
+      : null;
+
     const base = {
       _id: userDoc._id,
       role: req.user.role,
       name: userDoc.fullName,
       username: userDoc.username,
       email: userDoc.email || '',
-      loginCount: userDoc.loginCount || 0,
-      lastLogin: userDoc.lastLogin || null,
-      firstLogin: userDoc.firstLogin || null,
+      loginCount: (loginHistory && loginHistory.totalLogins) || userDoc.loginCount || 0,
+      lastLogin: (loginHistory && loginHistory.lastLogin) || userDoc.lastLogin || null,
+      firstLogin: (loginHistory && loginHistory.firstLogin) || userDoc.firstLogin || null,
       mustChangePassword: isDev ? false : (userDoc.mustChangePassword || false),
       createdAt: userDoc.createdAt,
       updatedAt: userDoc.updatedAt,
@@ -54,6 +60,15 @@ router.get('/me', authMiddleware, validate(S['GET /me']), asyncHandler(async (re
       const isClassAdvisor = hasAdvisorSpecial || !!advisedClassDoc;
       const advClassName = (specials.find(s => s.option === 'isClassAdvisor') || {}).key || (specials.find(s => s.option === 'isClassAdvisor') || {}).value || (advisedClassDoc ? advisedClassDoc.name : '');
 
+      const resolved = resolveAccess('teacher', userDoc);
+      const rawGrants = Array.isArray(userDoc.pageRights)
+        ? userDoc.pageRights
+        : (userDoc.pageRights && Array.isArray(userDoc.pageRights.grants) ? userDoc.pageRights.grants : []);
+      const enabledPageRights = rawGrants.filter(r => r && r.enabled !== false);
+      const portalPages = await getSetting('pages').catch(() => ({}));
+      const { accessiblePages, hasSpecialPageAccess } = getAccessibleStaffPages(userDoc, resolved, portalPages || {});
+      const savedPrefs = userDoc.preferences || {};
+
       Object.assign(base, {
         fullName: userDoc.fullName,
         firstName: userDoc.firstName || '',
@@ -63,7 +78,7 @@ router.get('/me', authMiddleware, validate(S['GET /me']), asyncHandler(async (re
         deptId: userDoc.deptId || null,
         deptCode: userDoc.deptCode || '',
         designation: userDoc.designation || 'Assistant Professor',
-        isHod: specials.some(s => s.option === 'isHod'),
+        isHod: resolved.isHod || specials.some(s => s.option === 'isHod'),
         HoddeptName: (() => {
           const s = specials.find(x => x.option === 'isHod');
           if (!s) return '';
@@ -74,7 +89,7 @@ router.get('/me', authMiddleware, validate(S['GET /me']), asyncHandler(async (re
         isClassAdvisor: isClassAdvisor,
         className: advClassName,
         advisorClassName: advClassName,
-        isTimeTableCoordinator: specials.some(s => s.option === 'isTimeTableCoordinator'),
+        isTimeTableCoordinator: resolved.isTimeTableCoordinator || specials.some(s => s.option === 'isTimeTableCoordinator'),
         TTdeptName: (() => {
           const s = specials.find(x => x.option === 'isTimeTableCoordinator');
           if (!s) return '';
@@ -85,11 +100,19 @@ router.get('/me', authMiddleware, validate(S['GET /me']), asyncHandler(async (re
         isWarden: specials.some(s => s.option === 'isWarden'),
         isExamCoordinator: specials.some(s => s.option === 'isExamCoordinator'),
         isPlacementCoordinator: specials.some(s => s.option === 'isPlacementCoordinator'),
-        isAdmin: hasSpecial(userDoc, 'isAdmin'),
-        isSudoAdmin: isSudoAdmin(userDoc),
-        pageRights: (userDoc.pageRights || []).filter(r => r && r.enabled !== false),
-        access: getPrecomputedAccess(userDoc),
-        adminFlag: isSudoAdmin(userDoc) ? 'superadmin' : (hasSpecial(userDoc, 'isPrincipal') ? 'principal' : (hasSpecial(userDoc, 'isAdmin') ? 'subadmin' : 'none')),
+        isPrincipal: resolved.isPrincipal || hasSpecial(userDoc, 'isPrincipal'),
+        isAdmin: resolved.isAdmin || hasSpecial(userDoc, 'isAdmin'),
+        isSudoAdmin: resolved.isSudoAdmin || isSudoAdmin(userDoc),
+        isSuperAdmin: resolved.isSuperAdmin,
+        isSubAdmin: resolved.isSubAdmin,
+        accessRole: resolved.accessRole,
+        flags: resolved.flags,
+        pages: resolved.pages,
+        pageRights: enabledPageRights,
+        access: resolved.access || getPrecomputedAccess(userDoc),
+        adminFlag: resolved.adminFlag || (isSudoAdmin(userDoc) ? 'superadmin' : (hasSpecial(userDoc, 'isPrincipal') ? 'principal' : (hasSpecial(userDoc, 'isAdmin') ? 'subadmin' : 'none'))),
+        accessiblePages,
+        hasSpecialPageAccess,
         specials: specials,
         joiningDate: userDoc.joiningDate || null,
         strongSubjects: userDoc.strongSubjects || [],
@@ -99,7 +122,14 @@ router.get('/me', authMiddleware, validate(S['GET /me']), asyncHandler(async (re
           defaultAttendanceStatus: 'Present',
           autoAttendancePrompt: true,
           promptLeadMinutes: 5,
-        }, userDoc.preferences || {}),
+          defaultLandingPage: '',
+          profileShortcut: { label: '', page: '' },
+        }, savedPrefs, {
+          profileShortcut: {
+            label: (savedPrefs.profileShortcut && savedPrefs.profileShortcut.label) || '',
+            page: (savedPrefs.profileShortcut && savedPrefs.profileShortcut.page) || ''
+          }
+        }),
       });
     } else if (req.user.role === 'student') {
       Object.assign(base, {
@@ -161,7 +191,12 @@ router.put('/me', authMiddleware, validate(S['PUT /me']), asyncHandler(async (re
       dept: req.body.dept,
       designation: req.body.designation,
       desig: req.body.desig,
-      defaultAttendanceStatus: req.body.defaultAttendanceStatus
+      defaultAttendanceStatus: req.body.defaultAttendanceStatus,
+      autoAttendancePrompt: req.body.autoAttendancePrompt,
+      promptLeadMinutes: req.body.promptLeadMinutes,
+      defaultLandingPage: req.body.defaultLandingPage,
+      profileShortcut: req.body.profileShortcut,
+      preferences: req.body.preferences
     };
     void ALWAYS_PROTECTED;
 
@@ -183,6 +218,53 @@ router.put('/me', authMiddleware, validate(S['PUT /me']), asyncHandler(async (re
         if (updates.designation !== undefined) user.designation = updates.designation;
         if (updates.desig !== undefined) user.designation = updates.desig;
         if (!user.preferences) user.preferences = {};
+
+        const nextLanding = updates.defaultLandingPage !== undefined
+          ? updates.defaultLandingPage
+          : (updates.preferences && updates.preferences.defaultLandingPage !== undefined ? updates.preferences.defaultLandingPage : undefined);
+        const nextShortcut = updates.profileShortcut !== undefined
+          ? updates.profileShortcut
+          : (updates.preferences && updates.preferences.profileShortcut !== undefined ? updates.preferences.profileShortcut : undefined);
+
+        if (nextLanding !== undefined || nextShortcut !== undefined) {
+          const resolved = resolveAccess('teacher', user.toObject ? user.toObject() : user);
+          const portalPages = await getSetting('pages').catch(() => ({}));
+          const { accessiblePages, hasSpecialPageAccess } = getAccessibleStaffPages(user, resolved, portalPages || {});
+          const allowedKeys = new Set(accessiblePages.map(p => p.key));
+
+          if (nextLanding !== undefined) {
+            const cleanLanding = String(nextLanding || '').trim().toLowerCase();
+            if (cleanLanding) {
+              if (!hasSpecialPageAccess || !allowedKeys.has(cleanLanding)) {
+                return res.status(403).json({ error: 'You do not have access to the selected default login page.' });
+              }
+            }
+            user.preferences.defaultLandingPage = cleanLanding;
+          }
+
+          if (nextShortcut !== undefined) {
+            const scLabel = String((nextShortcut && nextShortcut.label) || '').trim();
+            const scPage = String((nextShortcut && nextShortcut.page) || '').trim().toLowerCase();
+            if (!scLabel && !scPage) {
+              user.preferences.profileShortcut = { label: '', page: '' };
+            } else {
+              if (!hasSpecialPageAccess) {
+                return res.status(403).json({ error: 'Profile badge shortcuts are available only for staff with special page access.' });
+              }
+              if (!scLabel || !scPage) {
+                return res.status(400).json({ error: 'Please provide both a shortcut name and a target page.' });
+              }
+              if (scLabel.length > 20) {
+                return res.status(400).json({ error: 'Shortcut name must be 20 characters or less.' });
+              }
+              if (!allowedKeys.has(scPage)) {
+                return res.status(403).json({ error: 'You do not have access to the selected shortcut page.' });
+              }
+              user.preferences.profileShortcut = { label: scLabel, page: scPage };
+            }
+          }
+        }
+
         if (updates.defaultAttendanceStatus) {
           user.preferences.defaultAttendanceStatus = updates.defaultAttendanceStatus;
         }

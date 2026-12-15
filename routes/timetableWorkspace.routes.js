@@ -33,6 +33,7 @@ const TTBlocks = require('../utils/spanBlocks');
 const ttChecks = require('../services/ttChecks');
 const { validateManualOps } = require('../services/matrixOpsValidator');
 const ttAccess = require('../services/ttAccess');
+const ttRulebook = require('../services/ttRulebook');
 const submitLock = require('../services/submitLock');
 const commitApproval = require('../services/commitApproval');
 const maintenanceWindowService = require('../services/maintenanceWindow.service');
@@ -44,7 +45,8 @@ const {
   validateEffectiveDate,
   normalizeRomanYear,
   buildCalendarDateMap,
-  earliestEffectiveDateKey
+  earliestEffectiveDateKey,
+  skipsDateWait
 } = require('../public/js/shared/ttEffectiveDate.shared');
 
 /**
@@ -73,7 +75,12 @@ const {
   encodeDictionarySnapshot,
   getDraftChanges,
   restoreDraftVersion,
-  undoDraftOp
+  undoDraftOp,
+  recordHistoryEvents,
+  saveDraftVersionPermanently,
+  deleteDraftVersion,
+  isVersionEditableByCaller,
+  VERSION_TTL_MS
 } = require('../services/draftOps');
 const { getHistoryState, undoOrRedo } = require('../services/draftHistory');
 const { getCoordinator } = require('../utils/departmentCoordinator');
@@ -205,7 +212,7 @@ async function resolveDefaultDevWorkspaceId(req) {
 }
 
 async function getDefaultDevWorkspace(req, { force = false } = {}) {
-  const caller = await resolveCallerContext(req);
+  const caller = await resolveCallerContext(req).catch(() => null);
   if (!caller.deptId) return null;
   if (!(await ttAccess.isCoordinatorForDept(caller.deptId, req.user, caller))) {
     return devDrafts.findDefaultWorkspace(caller.deptId);
@@ -299,7 +306,7 @@ async function requireWorkspaceAccess(req, res, next) {
         return res.status(404).json({ error: 'Workspace not found' });
       }
 
-      const caller = await resolveCallerContext(req);
+      const caller = await resolveCallerContext(req).catch(() => null);
       const isCommentWrite = (req.originalUrl || req.path || '').includes('/comments') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
       const requestedClassId = req.params?.classId || req.query?.classId || req.body?.classId || null;
 
@@ -349,7 +356,7 @@ async function requireWorkspaceAccess(req, res, next) {
       return next();
     }
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const isDeptCoord = caller.deptId ? await ttAccess.isCoordinatorForDept(caller.deptId, u, caller) : false;
     const activeShares = await fetchActiveSharesForCaller(req, caller);
     if (!isDeptCoord && !activeShares.length) {
@@ -508,7 +515,7 @@ function sanitizeSlot(s) {
 
 // ── Commits Endpoints ──
 
-router.get('/commits', authMiddleware, validate(S['GET /commits']), asyncHandler(async (req, res, next) => {
+router.get('/commits', authMiddleware, validate(S['GET /commits']), ttAccess.requireFullTimetableAccess('submissions', { denyIfActiveShare: true }), asyncHandler(async (req, res, next) => {
   if (req.user && (req.user.role === 'student' || req.user.kind === 'student')) {
     return res.status(403).json({ error: 'Students do not have timetable access (Rule VIEW-2)', code: 'VIEW-2' });
   }
@@ -557,9 +564,9 @@ router.get('/commits', authMiddleware, validate(S['GET /commits']), asyncHandler
 }));
 
 // GET /commits/pending — list pending commits for approval
-router.get('/commits/pending', authMiddleware, validate(S['GET /commits/pending']), asyncHandler(async (req, res, next) => {
+router.get('/commits/pending', authMiddleware, validate(S['GET /commits/pending']), ttAccess.requireFullTimetableAccess('submissions'), asyncHandler(async (req, res, next) => {
   try {
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const isSudoUser = isSudo(req || req.user) || isSudoAdmin(req.user) || req.user.role === 'sudo' || req.user.role === 'admin' || req.user.isPrincipal;
 
     const query = { status: 'pending_approval' };
@@ -607,9 +614,9 @@ async function isCommitInCallerScope(req, caller, commit) {
 }
 
 // GET /commits/tracker — approvals dashboard payload with per-row HOD chips, reminders, PUB-12 flags & slot comments (FEAT-9)
-router.get('/commits/tracker', authMiddleware, validate(S['GET /commits/tracker']), asyncHandler(async (req, res, next) => {
+router.get('/commits/tracker', authMiddleware, validate(S['GET /commits/tracker']), ttAccess.requireFullTimetableAccess('submissions'), asyncHandler(async (req, res, next) => {
   try {
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const isSudoOrPrincipal = ttAccess.isRealSudoUser(req.user) || ttAccess.isPrincipalUser(req.user);
 
     const query = {};
@@ -655,7 +662,7 @@ router.get('/commits/tracker', authMiddleware, validate(S['GET /commits/tracker'
 }));
 
 // GET /commits/compare — Compare any two production commits across class grids (HIS-4)
-router.get('/commits/compare', authMiddleware, validate(S['GET /commits/compare']), asyncHandler(async (req, res, next) => {
+router.get('/commits/compare', authMiddleware, validate(S['GET /commits/compare']), ttAccess.requireFullTimetableAccess('submissions', { denyIfActiveShare: true }), asyncHandler(async (req, res, next) => {
   try {
     if (!req.user || req.user.role === 'student' || req.user.kind === 'student') {
       return res.status(403).json({ error: 'Students are not authorized to compare timetable commits (Rule VIEW-2)' });
@@ -680,7 +687,7 @@ router.get('/commits/compare', authMiddleware, validate(S['GET /commits/compare'
       return res.status(404).json({ error: `Target commit ${cleanTarget} not found` });
     }
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const [canBase, canTarget] = await Promise.all([
       isCommitInCallerScope(req, caller, commitBase),
       isCommitInCallerScope(req, caller, commitTarget)
@@ -781,7 +788,7 @@ router.get('/commits/compare', authMiddleware, validate(S['GET /commits/compare'
   }
 }));
 
-router.get('/commits/:trackId', authMiddleware, validate(S['GET /commits/:trackId']), asyncHandler(async (req, res, next) => {
+router.get('/commits/:trackId', authMiddleware, validate(S['GET /commits/:trackId']), ttAccess.requireFullTimetableAccess('submissions', { denyIfActiveShare: true }), asyncHandler(async (req, res, next) => {
   if (req.user && (req.user.role === 'student' || req.user.kind === 'student')) {
     return res.status(403).json({ error: 'Students do not have timetable access (Rule VIEW-2)', code: 'VIEW-2' });
   }
@@ -805,7 +812,7 @@ router.get('/commits/:trackId', authMiddleware, validate(S['GET /commits/:trackI
       deployRun = await M.DeployRun.findById(commit.deployRunId).lean();
     }
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const [enrichedCommit] = await commitApproval.enrichCommitsForTracker([commit], req, caller);
 
     res.json({
@@ -843,7 +850,7 @@ router.post('/commits/:trackId/restore-to-draft', authMiddleware, validate(S['PO
       return res.status(400).json({ error: 'Commit has no class snapshots to restore' });
     }
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const targetDeptId = commit.author?.departmentId || commit.deptId || commitClasses[0]?.deptId || caller?.deptId || req.user?.deptId || null;
 
     // Resolve target workspace (F4: match actual TimetableWorkspace schema statuses & classIds)
@@ -1113,6 +1120,14 @@ router.post('/commits/:trackId/withdraw', authMiddleware, validate(S['POST /comm
     const commit = await commitApproval.findCommitByIdOrTrackId(req.params.trackId);
     if (!commit) return res.status(404).json({ error: 'Commit not found' });
 
+    const rbRules = await ttRulebook.getEnabledRulesMap();
+    if (!ttRulebook.isEnabledInMap(rbRules, 'PUB-13') && commit.status === 'committed') {
+      return res.status(403).json({
+        ok: false,
+        error: 'Withdrawing a committed push is disabled while Rule PUB-13 is turned off.',
+        code: 'PUB-13'
+      });
+    }
     const result = await commitApproval.applyAtomicWithdraw({
       commit,
       req,
@@ -1207,7 +1222,7 @@ router.get('/commits/:trackId/window', authMiddleware, validate(S['GET /commits/
     const { trackId } = req.params;
     const commit = await commitApproval.findCommitByIdOrTrackId(trackId);
     if (!commit) return res.status(404).json({ error: 'Commit not found' });
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await isCommitInCallerScope(req, caller, commit))) {
       return res.status(403).json({ error: 'Access denied: Commit is outside your department scope' });
     }
@@ -1281,14 +1296,44 @@ router.post('/maintenance-windows/:id/reschedule', authMiddleware, validate(S['P
   }
 }));
 
+// Helper: check if caller is Sudo Admin, Super Admin, or booking/department Timetable Coordinator for a window
+async function canManageMaintenanceWindow(windowDoc, req) {
+  if (!req?.user) return false;
+  const isSudo = ttAccess.isRealSudoUser(req.user) || Boolean(req.user?.isSudoAdmin || req.access?.flags?.isSudo || req.access?.isSudoAdmin);
+  const isSuper = Boolean(req.user?.isSuperAdmin || req.access?.flags?.isSuper || req.access?.isSuperAdmin);
+  if (isSudo || isSuper) return true;
+  if (!windowDoc) return false;
+  if (maintenanceWindowService.isUserCoordinatorForWindow({ user: req.user, access: req.access, win: windowDoc })) {
+    return true;
+  }
+  const caller = await resolveCallerContext(req).catch(() => null);
+  const deptIds = new Set();
+  if (windowDoc.departmentId) deptIds.add(String(windowDoc.departmentId));
+  if (Array.isArray(windowDoc.classIds) && windowDoc.classIds.length > 0 && M.Class) {
+    try {
+      const classes = await M.Class.find({ _id: { $in: windowDoc.classIds } }).select('deptId').lean();
+      (classes || []).forEach(c => { if (c.deptId) deptIds.add(String(c.deptId)); });
+    } catch (_) {}
+  }
+  for (const dId of deptIds) {
+    if (await ttAccess.isCoordinatorForDept(dId, req.user, caller)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // GET /maintenance-windows/active — Get currently active or upcoming window
 router.get('/maintenance-windows/active', authMiddleware, validate(S['GET /maintenance-windows/active']), asyncHandler(async (req, res, next) => {
   try {
     const window = await maintenanceWindowService.getActiveOrNextWindow();
+    const canManage = window ? await canManageMaintenanceWindow(window, req) : false;
     res.json({
       ok: true,
       data: {
-        window: window || null
+        window: window || null,
+        canStop: Boolean(window && window.status === 'active' && canManage),
+        canCancel: Boolean(window && window.status === 'scheduled' && canManage)
       }
     });
   } catch (err) {
@@ -1296,19 +1341,24 @@ router.get('/maintenance-windows/active', authMiddleware, validate(S['GET /maint
   }
 }));
 
-// POST /maintenance-windows/:id/end-early — Sudo admin ends running window early with a reason (Phase 11 Task 11.2, PUB-21, PUB-23)
+// POST /maintenance-windows/:id/end-early — Sudo/Super Admin or Timetable Coordinator ends running window early (Phase 11 Task 11.2, PUB-21, PUB-23)
 router.post('/maintenance-windows/:id/end-early', authMiddleware, validate(S['POST /maintenance-windows/:id/end-early']), asyncHandler(async (req, res, next) => {
   try {
-    const isSudo = ttAccess.isRealSudoUser(req.user) || Boolean(req.user?.isSudoAdmin || req.access?.flags?.isSudo || req.access?.isSudoAdmin);
-    if (!isSudo) {
+    const { id } = req.params;
+    const filter = maintenanceWindowService.getWindowFilter(id);
+    const existingWin = M.MaintenanceWindow && typeof M.MaintenanceWindow.findOne === 'function'
+      ? await M.MaintenanceWindow.findOne(filter).lean()
+      : null;
+
+    const allowed = await canManageMaintenanceWindow(existingWin, req);
+    if (!allowed) {
       return res.status(403).json({
         ok: false,
-        error: 'Only Sudo Admin can end a running maintenance window early',
+        error: 'Only Sudo Admin, Super Admin, or the Timetable Coordinator can end a running maintenance window early',
         code: 'FORBIDDEN'
       });
     }
 
-    const { id } = req.params;
     const reason = (typeof req.body?.reason === 'string' ? req.body.reason.trim() : '');
     if (!reason) {
       return res.status(400).json({
@@ -1322,7 +1372,7 @@ router.post('/maintenance-windows/:id/end-early', authMiddleware, validate(S['PO
       windowId: id,
       endedBy: {
         id: req.user._id,
-        name: req.user.name,
+        name: req.user.name || req.user.fullName,
         role: req.user.role
       },
       reason,
@@ -1348,6 +1398,58 @@ router.post('/maintenance-windows/:id/end-early', authMiddleware, validate(S['PO
     res.json({
       ok: true,
       message: 'Maintenance window ended early successfully',
+      window: result.window,
+      data: result.window
+    });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+// POST /maintenance-windows/:id/cancel — Sudo/Super Admin or Timetable Coordinator cancels a scheduled window before start
+router.post('/maintenance-windows/:id/cancel', authMiddleware, validate(S['POST /maintenance-windows/:id/cancel']), asyncHandler(async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const filter = maintenanceWindowService.getWindowFilter(id);
+    const existingWin = M.MaintenanceWindow && typeof M.MaintenanceWindow.findOne === 'function'
+      ? await M.MaintenanceWindow.findOne(filter).lean()
+      : null;
+
+    const allowed = await canManageMaintenanceWindow(existingWin, req);
+    if (!allowed) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Only Sudo Admin, Super Admin, or the Timetable Coordinator can cancel this scheduled maintenance window',
+        code: 'FORBIDDEN'
+      });
+    }
+
+    const reason = (typeof req.body?.reason === 'string' && req.body.reason.trim())
+      ? req.body.reason.trim()
+      : 'Cancelled by coordinator or administrator';
+
+    const result = await maintenanceWindowService.cancelScheduledWindow({
+      windowId: id,
+      cancelledBy: {
+        id: req.user._id,
+        name: req.user.name || req.user.fullName,
+        role: req.user.role
+      },
+      reason,
+      req
+    });
+
+    if (!result || !result.ok) {
+      return res.status(result?.status || 400).json({
+        ok: false,
+        error: result?.error || 'Failed to cancel maintenance window',
+        code: result?.code || 'CANCEL_FAILED'
+      });
+    }
+
+    res.json({
+      ok: true,
+      message: 'Scheduled maintenance window cancelled',
       window: result.window,
       data: result.window
     });
@@ -1382,7 +1484,7 @@ async function verifyForceEditAccess(window, req) {
   }
 
   // Programme department coordinator check (Rule PUB-21)
-  const caller = await resolveCallerContext(req);
+  const caller = await resolveCallerContext(req).catch(() => null);
   const classes = await M.Class.find({ _id: { $in: window.classIds || [] } }).select('deptId').lean();
   const deptIds = new Set((classes || []).map(c => String(c.deptId)).filter(Boolean));
   if (window.departmentId) deptIds.add(String(window.departmentId));
@@ -1653,7 +1755,7 @@ router.post('/commits/:trackId/deploy', authMiddleware, validate(S['POST /commit
     });
     if (!commit) return res.status(404).json({ error: 'Commit not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (ttAccess.isPrincipalUser(req.user)) {
       return res.status(403).json({ error: 'Principal cannot deploy commits', code: 'PUB-22' });
     }
@@ -1672,11 +1774,19 @@ router.post('/commits/:trackId/deploy', authMiddleware, validate(S['POST /commit
       }
     }
 
-    if (commit.status !== 'committed') {
+    const rbRules = await ttRulebook.getEnabledRulesMap();
+    const pub22Active = ttRulebook.isEnabledInMap(rbRules, 'PUB-22');
+    if (pub22Active && commit.status !== 'committed') {
       return res.status(400).json({ error: `Commit must be 'committed' to deploy; current status is '${commit.status}' (PUB-22)` });
     }
+    if (!pub22Active && commit.status === 'approved') {
+      commit.status = 'committed';
+      commit.committedAt = commit.committedAt || new Date();
+      commit.committedBy = { name: req.user.name || 'System' };
+      await commit.save().catch(() => {});
+    }
 
-    const deployRes = await executeDeployPipeline(commit, { actor: req.user });
+    const deployRes = await executeDeployPipeline(commit, { actor: req.user, enabledRules: rbRules });
     if (!deployRes.ok && deployRes.stage === 0) {
       return res.status(400).json({ ok: false, error: deployRes.error, deployRun: deployRes.deployRun });
     }
@@ -1699,7 +1809,7 @@ router.get('/deploys/:runId', authMiddleware, validate(S['GET /deploys/:runId'])
       return res.status(404).json({ error: 'DeployRun not found' });
     }
     const commit = await M.TimetableCommit.findOne({ trackId: deployRun.commitTrackId }).lean();
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (commit && !(await isCommitInCallerScope(req, caller, commit))) {
       return res.status(403).json({ error: 'Access denied: Deploy run is outside your department scope' });
     }
@@ -1752,7 +1862,7 @@ router.post('/commits/:trackId/schedule', authMiddleware, validate(S['POST /comm
     });
     if (!commit) return res.status(404).json({ error: 'Commit not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     let wsDeptId = null;
     if (commit.workspaceId) {
       const ws = await M.TimetableWorkspace.findById(commit.workspaceId).select('deptId').lean();
@@ -1910,8 +2020,17 @@ router.get('/workspaces', authMiddleware, validate(S['GET /workspaces']), asyncH
     if (!req.user || req.user.role === 'student' || req.user.kind === 'student') {
       return res.status(403).json({ error: 'Students do not have timetable workspace access (Rule VIEW-2)', code: 'VIEW-2' });
     }
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const { scope = 'dept' } = req.query;
+    if (scope !== 'shared' && !(await ttAccess.hasFullTimetableAccess(req.user, caller))) {
+      const perm = {
+        code: 'SHR-TAB-RESTRICTED',
+        status: 403,
+        reason: "Access denied: 'workspaces' is restricted to Timetable Coordinators, HoDs, or authorized staff. Shared Edit access only permits Timetable Matrix."
+      };
+      await ttAccess.logPermissionRefusal(req, 'tab:workspaces', perm);
+      return res.status(403).json({ error: perm.reason, code: perm.code, tab: 'workspaces' });
+    }
     const isReader = ttAccess.isRealSudoUser(req.user) || ttAccess.isPrincipalUser(req.user);
 
     let query = {};
@@ -2004,7 +2123,7 @@ router.post('/workspaces', authMiddleware, validate(S['POST /workspaces']), deny
         disabledSettings: [{ key: 'models.timetable.workspaceV2', label: 'Timetable Workspace V2' }]
       });
     }
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!caller.deptId) {
       return res.status(400).json({ error: 'User does not belong to a valid department' });
     }
@@ -2135,7 +2254,7 @@ router.get('/workspaces/shared-with-me', authMiddleware, validate(S['GET /worksp
     if (!req.user || req.user.role === 'student' || req.user.kind === 'student') {
       return res.status(403).json({ error: 'Students do not have timetable workspace access (Rule VIEW-2)', code: 'VIEW-2' });
     }
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const shares = await fetchActiveSharesForCaller(req, caller);
     if (!shares.length) {
       return res.json({ ok: true, workspaces: [], shares: [] });
@@ -2148,13 +2267,20 @@ router.get('/workspaces/shared-with-me', authMiddleware, validate(S['GET /worksp
     }).lean();
 
     const wsMap = new Map(workspaces.map(w => [String(w._id), w]));
-    const result = shares.map(s => {
+    const isCoord = await ttAccess.isCoordinatorForAnyDept(req.user, caller);
+    const result = [];
+    for (const s of shares) {
       const ws = wsMap.get(String(s.workspaceId));
-      return {
+      if (!ws) continue;
+      const shareCode = await ttAccess.ensureShareCode(s);
+      const shareUrl = ttAccess.resolveShareLinkTarget({ ...s, shareCode }, { workspace: ws, isCoordinator: isCoord });
+      result.push({
         ...s,
-        workspace: ws || null
-      };
-    }).filter(s => s.workspace != null);
+        shareCode,
+        shareUrl,
+        workspace: ws
+      });
+    }
 
     res.json({ ok: true, shares: result, workspaces });
   } catch (err) {
@@ -2167,8 +2293,14 @@ router.get('/shares/shared-with-me', authMiddleware, validate(S['GET /shares/sha
     if (!req.user || req.user.role === 'student' || req.user.kind === 'student') {
       return res.status(403).json({ error: 'Students do not have timetable workspace access (Rule VIEW-2)', code: 'VIEW-2' });
     }
-    const caller = await resolveCallerContext(req);
-    const shares = await fetchActiveSharesForCaller(req, caller);
+    const caller = await resolveCallerContext(req).catch(() => null);
+    const rawShares = await fetchActiveSharesForCaller(req, caller);
+    const isCoord = await ttAccess.isCoordinatorForAnyDept(req.user, caller);
+    const shares = await Promise.all(rawShares.map(async s => {
+      const shareCode = await ttAccess.ensureShareCode(s);
+      const shareUrl = ttAccess.resolveShareLinkTarget({ ...s, shareCode }, { isCoordinator: isCoord });
+      return { ...s, shareCode, shareUrl };
+    }));
     res.json({ ok: true, shares });
   } catch (err) {
     return next(err);
@@ -2177,7 +2309,7 @@ router.get('/shares/shared-with-me', authMiddleware, validate(S['GET /shares/sha
 
 router.get('/shares/mine', authMiddleware, validate(S['GET /shares/mine']), asyncHandler(async (req, res, next) => {
   try {
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!caller.deptId) return res.json({ ok: true, shares: [] });
 
     const workspaces = await M.TimetableWorkspace.find({ deptId: caller.deptId }).select('_id').lean();
@@ -2245,22 +2377,521 @@ router.get('/workspaces/:id', authMiddleware, validate(S['GET /workspaces/:id'])
   }
 }));
 
+router.get('/workspaces/:id/details', authMiddleware, validate(S['GET /workspaces/:id/details']), requireWorkspaceAccess, asyncHandler(async (req, res, next) => {
+  try {
+    const ws = req.workspace || await M.TimetableWorkspace.findById(req.params.id).lean();
+    if (!ws) {
+      return res.status(404).json({ error: 'Workspace not found' });
+    }
+
+    const perm = req.workspacePerm || null;
+    const caps = perm?.capabilities || {};
+    const caller = req.callerContext || await resolveCallerContext(req);
+    const allowedClassIds = (caps.allowedClassIds || []).map(String);
+    const isUnrestricted = Boolean(caps.isCoordinator || caps.isSudoAdmin || caps.isPrincipal || allowedClassIds.length === 0);
+    const allowedSet = new Set(allowedClassIds);
+    const requestedClassId = req.query.classId ? sanitizeToObjectId(req.query.classId) : null;
+    const historyLimit = Math.min(200, Math.max(10, parseInt(req.query.historyLimit, 10) || 80));
+    const now = new Date();
+
+    // 1. Drafts & class metadata
+    const qDrafts = M.WorkspaceClassDraft.find({ workspaceId: ws._id });
+    let drafts = (typeof qDrafts?.lean === 'function' ? await qDrafts.lean() : await qDrafts) || [];
+    if (!isUnrestricted && allowedClassIds.length > 0) {
+      drafts = drafts.filter(d => allowedSet.has(String(d.classId)));
+    }
+
+    const draftClassIds = drafts.map(d => d.classId).filter(Boolean);
+    const classMap = new Map();
+    if (draftClassIds.length > 0 && ttAccess.isModelQueryable(M.Class, 'find')) {
+      try {
+        const qCls = M.Class.find({ _id: { $in: draftClassIds } }).select('_id name code semester year section deptId department');
+        const clsDocs = (typeof qCls?.lean === 'function' ? await qCls.lean() : await qCls) || [];
+        clsDocs.forEach(c => classMap.set(String(c._id), c));
+      } catch (_) {}
+    }
+
+    const headMap = new Map();
+    if (draftClassIds.length > 0 && ttAccess.isModelQueryable(M.SectionTimetable, 'find')) {
+      try {
+        const qHeads = M.SectionTimetable.find({ classId: { $in: draftClassIds } }).select('classId headTrackId headSeq');
+        const heads = (typeof qHeads?.lean === 'function' ? await qHeads.lean() : await qHeads) || [];
+        heads.forEach(h => headMap.set(String(h.classId), h));
+      } catch (_) {}
+    }
+
+    const classes = drafts.map(d => {
+      const cid = String(d.classId || '');
+      const clsDoc = classMap.get(cid);
+      const head = headMap.get(cid);
+      const isEmpty = devDrafts.isEmptyDraft(d);
+      const isStale = Boolean(head && head.headTrackId && d.baseTrackId && head.headTrackId !== d.baseTrackId);
+      const cname = d.className || clsDoc?.name || 'Class';
+      return {
+        _id: d._id || cid,
+        classId: cid,
+        className: cname,
+        trackId: d.trackId || null,
+        deptId: d.deptId || clsDoc?.deptId || null,
+        slotCount: Array.isArray(d.grid) ? d.grid.length : 0,
+        isEmpty,
+        isStale,
+        updatedAt: d.updatedAt || null,
+        updatedByName: d.updatedByName || ''
+      };
+    });
+
+    const summary = {
+      totalClasses: classes.length,
+      editedClasses: classes.filter(c => !c.isEmpty).length,
+      emptyClasses: classes.filter(c => c.isEmpty).length,
+      staleClasses: classes.filter(c => c.isStale).length,
+      totalSlots: classes.reduce((acc, c) => acc + c.slotCount, 0)
+    };
+
+    // 2. Clashes list (L0 internal, L1 Production, L2 other open workspaces)
+    // Pass only non-empty drafts so Default Workspace empty slots do not hide untouched live classes from L1.
+    let rawClashes = [];
+    const nonEmptyDraftClassIds = classes.filter(c => !c.isEmpty).map(c => String(c.classId));
+    if (nonEmptyDraftClassIds.length > 0) {
+      try {
+        const { detectConflictsV2 } = require('../services/timetableConflicts');
+        rawClashes = await detectConflictsV2({
+          workspaceId: ws._id,
+          classIds: nonEmptyDraftClassIds
+        });
+      } catch (_) {
+        rawClashes = [];
+      }
+    }
+
+    const filteredClashes = (!isUnrestricted && allowedClassIds.length > 0)
+      ? (rawClashes || []).filter(c => allowedSet.has(String(c.classId || '')) || (c.otherClassId && allowedSet.has(String(c.otherClassId))))
+      : (rawClashes || []);
+
+    const severityRank = { hard: 0, soft: 1, warning: 2 };
+    const clashes = filteredClashes
+      .map((c, idx) => {
+        const layer = c.layer || 'L0';
+        const layerLabel = layer === 'L0'
+          ? 'Within workspace'
+          : (layer === 'L1'
+            ? 'Live Production'
+            : (c.otherWorkspaceName ? `Workspace: ${c.otherWorkspaceName}` : 'Other workspace'));
+        return {
+          id: c.dedupeKey || `${c.kind || 'clash'}-${idx}`,
+          kind: c.kind || c.type || 'conflict',
+          type: c.type || c.kind || 'conflict',
+          severity: c.severity || 'hard',
+          layer,
+          layerLabel,
+          classId: c.classId ? String(c.classId) : null,
+          className: c.className || classMap.get(String(c.classId || ''))?.name || '',
+          otherClassId: c.otherClassId ? String(c.otherClassId) : null,
+          otherClassName: c.otherClassName || (c.otherClassId ? classMap.get(String(c.otherClassId))?.name || '' : ''),
+          otherWorkspaceId: c.otherWorkspaceId ? String(c.otherWorkspaceId) : null,
+          otherWorkspaceName: c.otherWorkspaceName || '',
+          teacherId: c.teacherId ? String(c.teacherId) : null,
+          teacherName: c.teacherName || c.teacher || '',
+          roomId: c.roomId ? String(c.roomId) : null,
+          roomName: c.roomName || c.room || '',
+          day: c.day || '',
+          period: Number.isFinite(Number(c.period)) ? Number(c.period) : null,
+          startMin: Number.isFinite(Number(c.startMin)) ? Number(c.startMin) : null,
+          endMin: Number.isFinite(Number(c.endMin)) ? Number(c.endMin) : null,
+          message: c.message || 'Timetable conflict detected'
+        };
+      })
+      .sort((a, b) => {
+        const sr = (severityRank[a.severity] ?? 9) - (severityRank[b.severity] ?? 9);
+        if (sr !== 0) return sr;
+        const dc = String(a.day).localeCompare(String(b.day));
+        if (dc !== 0) return dc;
+        return (a.startMin ?? 0) - (b.startMin ?? 0);
+      });
+
+    const clashSummary = {
+      total: clashes.length,
+      hard: clashes.filter(c => c.severity === 'hard').length,
+      soft: clashes.filter(c => c.severity === 'soft').length,
+      warning: clashes.filter(c => c.severity === 'warning').length,
+      byLayer: {
+        L0: clashes.filter(c => c.layer === 'L0').length,
+        L1: clashes.filter(c => c.layer === 'L1').length,
+        L2: clashes.filter(c => c.layer === 'L2').length
+      }
+    };
+
+    // 3. Shared Users list ("Who has access" — never expose shareCode/shareUrl here)
+    const qShares = M.WorkspaceShare.find({ workspaceId: ws._id, status: 'active' });
+    const rawShares = (typeof qShares?.lean === 'function' ? await qShares.lean() : await qShares) || [];
+    const activeShares = rawShares.filter(s => s && !ttAccess.isShareExpired(s, now));
+
+    const userIdsToLoad = new Set();
+    if (ws.createdBy && mongoose.isValidObjectId(ws.createdBy)) userIdsToLoad.add(String(ws.createdBy));
+    activeShares.forEach(s => { if (s.userId && mongoose.isValidObjectId(s.userId)) userIdsToLoad.add(String(s.userId)); });
+    (ws.collaborators || []).forEach(c => { if (c.teacherId && mongoose.isValidObjectId(c.teacherId)) userIdsToLoad.add(String(c.teacherId)); });
+
+    const deptIdsToLoad = new Set();
+    if (ws.deptId && mongoose.isValidObjectId(ws.deptId)) deptIdsToLoad.add(String(ws.deptId));
+    activeShares.forEach(s => {
+      if (s.toDeptId && mongoose.isValidObjectId(s.toDeptId)) deptIdsToLoad.add(String(s.toDeptId));
+      if (s.userDeptId && mongoose.isValidObjectId(s.userDeptId)) deptIdsToLoad.add(String(s.userDeptId));
+    });
+
+    const teacherMap = new Map();
+    if (userIdsToLoad.size > 0 && ttAccess.isModelQueryable(M.Teacher, 'find')) {
+      try {
+        const idArr = Array.from(userIdsToLoad);
+        const qT = M.Teacher.find({ $or: [{ _id: { $in: idArr } }, { userId: { $in: idArr } }] })
+          .select('_id userId fullName name deptId department deptCode designation');
+        const tDocs = (typeof qT?.lean === 'function' ? await qT.lean() : await qT) || [];
+        tDocs.forEach(t => {
+          if (t._id) teacherMap.set(String(t._id), t);
+          if (t.userId) teacherMap.set(String(t.userId), t);
+        });
+      } catch (_) {}
+    }
+
+    const userMap = new Map();
+    if (userIdsToLoad.size > 0 && ttAccess.isModelQueryable(M.User, 'find')) {
+      try {
+        const qU = M.User.find({ _id: { $in: Array.from(userIdsToLoad) } }).select('_id name role deptId');
+        const uDocs = (typeof qU?.lean === 'function' ? await qU.lean() : await qU) || [];
+        uDocs.forEach(u => userMap.set(String(u._id), u));
+      } catch (_) {}
+    }
+
+    const deptMap = new Map();
+    if (deptIdsToLoad.size > 0 && ttAccess.isModelQueryable(M.Department, 'find')) {
+      try {
+        const qD = M.Department.find({ _id: { $in: Array.from(deptIdsToLoad) } }).select('_id name code');
+        const dDocs = (typeof qD?.lean === 'function' ? await qD.lean() : await qD) || [];
+        dDocs.forEach(d => deptMap.set(String(d._id), d));
+      } catch (_) {}
+    }
+
+    const ownerTeacher = ws.createdBy ? teacherMap.get(String(ws.createdBy)) : null;
+    const ownerUser = ws.createdBy ? userMap.get(String(ws.createdBy)) : null;
+    const wsDept = ws.deptId ? deptMap.get(String(ws.deptId)) : null;
+    const ownerName = ownerTeacher?.fullName || ownerTeacher?.name || ownerUser?.name || ws.createdByName || 'Workspace Owner';
+    const ownerSub = [ownerTeacher?.designation, ownerTeacher?.department || ownerTeacher?.deptCode || wsDept?.name].filter(Boolean).join(' · ') || 'Timetable Owner';
+
+    const sharedUsers = [
+      {
+        id: ws.createdBy ? String(ws.createdBy) : 'owner',
+        shareId: null,
+        targetType: 'owner',
+        userId: ws.createdBy ? String(ws.createdBy) : null,
+        deptId: ws.deptId ? String(ws.deptId) : null,
+        name: ownerName,
+        subtext: ownerSub,
+        level: 'owner',
+        editorMode: 'full',
+        roleLabel: 'Owner',
+        kind: 'owner',
+        isAuto: false,
+        isOwner: true,
+        scope: 'workspace',
+        classIds: [],
+        classNames: [],
+        scopeLabel: 'Full workspace',
+        sharedByName: '',
+        sharedAt: ws.createdAt || null,
+        expiresAt: null,
+        status: 'active'
+      }
+    ];
+
+    const seenUserShareIds = new Set(ws.createdBy ? [String(ws.createdBy)] : []);
+    for (const s of activeShares) {
+      const targetIsUser = Boolean(s.userId);
+      const tDoc = targetIsUser ? teacherMap.get(String(s.userId)) : null;
+      const uDoc = targetIsUser ? userMap.get(String(s.userId)) : null;
+      const dDoc = (s.toDeptId || s.userDeptId) ? deptMap.get(String(s.toDeptId || s.userDeptId)) : null;
+      if (targetIsUser) seenUserShareIds.add(String(s.userId));
+
+      const normLevel = ttAccess.normalizeShareLevel(s.level || 'viewer');
+      const editorMode = s.editorMode || (s.level === 'fill' ? 'fill' : 'full');
+      let roleLabel = 'Viewer';
+      if (normLevel === 'editor') roleLabel = editorMode === 'fill' ? 'Fill-in Editor' : 'Editor';
+      else if (normLevel === 'commenter') roleLabel = 'Commenter';
+
+      const sClassIds = ttAccess.getAllowedShareClassIds(s).map(String);
+      const sClassNames = sClassIds.map(cid => classMap.get(cid)?.name).filter(Boolean);
+      const scopeLabel = sClassNames.length > 0
+        ? (sClassNames.length === 1 ? sClassNames[0] : `${sClassNames.length} classes`)
+        : (sClassIds.length > 0 ? `${sClassIds.length} class${sClassIds.length === 1 ? '' : 'es'}` : 'Whole workspace');
+
+      const name = targetIsUser
+        ? (tDoc?.fullName || tDoc?.name || uDoc?.name || s.userName || 'Collaborator')
+        : (`${dDoc?.name || s.toDeptName || 'Department'} Coordinators`);
+      const subtext = targetIsUser
+        ? ([tDoc?.designation, tDoc?.department || tDoc?.deptCode || dDoc?.name].filter(Boolean).join(' · ') || 'Individual share')
+        : (s.kind === 'auto-supporting' ? 'Supporting dept coordinator' : (s.kind === 'approval-hod' ? 'Approving HoD review' : 'Department-wide share'));
+
+      sharedUsers.push({
+        id: String(s._id),
+        shareId: String(s._id),
+        targetType: targetIsUser ? 'user' : 'dept',
+        userId: s.userId ? String(s.userId) : null,
+        deptId: (s.toDeptId || s.userDeptId) ? String(s.toDeptId || s.userDeptId) : null,
+        name,
+        subtext,
+        level: normLevel,
+        editorMode,
+        roleLabel,
+        kind: s.kind || 'manual',
+        isAuto: s.kind === 'auto-supporting' || s.kind === 'approval-hod',
+        isOwner: false,
+        scope: s.scope || 'workspace',
+        classIds: sClassIds,
+        classNames: sClassNames,
+        scopeLabel,
+        sharedByName: s.sharedBy?.name || '',
+        sharedAt: s.sharedAt || s.createdAt || null,
+        expiresAt: s.expiresAt || s.endsAt || null,
+        status: s.status || 'active'
+      });
+    }
+
+    for (const col of (ws.collaborators || [])) {
+      if (!col || !col.teacherId) continue;
+      const cid = String(col.teacherId);
+      if (seenUserShareIds.has(cid)) continue;
+      seenUserShareIds.add(cid);
+      const tDoc = teacherMap.get(cid);
+      sharedUsers.push({
+        id: `collab-${cid}`,
+        shareId: null,
+        targetType: 'user',
+        userId: cid,
+        deptId: tDoc?.deptId ? String(tDoc.deptId) : null,
+        name: tDoc?.fullName || tDoc?.name || col.name || 'Collaborator',
+        subtext: [tDoc?.designation, tDoc?.department || tDoc?.deptCode].filter(Boolean).join(' · ') || 'Workspace collaborator',
+        level: col.role === 'editor' ? 'editor' : 'viewer',
+        editorMode: 'full',
+        roleLabel: col.role === 'editor' ? 'Editor' : 'Viewer',
+        kind: 'collaborator',
+        isAuto: false,
+        isOwner: false,
+        scope: 'workspace',
+        classIds: [],
+        classNames: [],
+        scopeLabel: 'Whole workspace',
+        sharedByName: '',
+        sharedAt: null,
+        expiresAt: null,
+        status: 'active'
+      });
+    }
+
+    let pendingRequestsCount = 0;
+    if (caps.canShare && ttAccess.isModelQueryable(M.WorkspaceAccessRequest, 'countDocuments')) {
+      try {
+        pendingRequestsCount = await M.WorkspaceAccessRequest.countDocuments({ workspaceId: ws._id, status: 'pending' });
+      } catch (_) {}
+    }
+
+    // 4. Activity / History feed (DraftOp + Checkpoints + Commits)
+    const draftRef = await resolveDraftRef(req);
+    const history = [];
+
+    if (ttAccess.isModelQueryable(M.DraftOp, 'find')) {
+      try {
+        const opOr = [{ workspaceId: ws._id }];
+        if (draftRef?.draftId) opOr.push({ draftId: draftRef.draftId });
+        const opFilter = { $or: opOr };
+        if (!isUnrestricted && allowedClassIds.length > 0) {
+          opFilter.classId = { $in: allowedClassIds };
+        }
+        const ops = await M.DraftOp.find(opFilter)
+          .sort({ seq: -1, receivedAt: -1 })
+          .limit(historyLimit)
+          .select('_id draftId workspaceId classId seq slotKey type actionLabel meta userId userName editedAt receivedAt kind')
+          .lean();
+        for (const op of (ops || [])) {
+          const cid = op.classId ? String(op.classId) : null;
+          history.push({
+            id: String(op._id || `op-${op.seq}`),
+            entryType: 'op',
+            seq: op.seq,
+            type: op.type || 'edit',
+            kind: op.kind || 'edit',
+            actionLabel: op.actionLabel || `${op.type || 'edit'}${op.slotKey ? ` at ${op.slotKey}` : ''}`,
+            classId: cid,
+            className: cid ? (classMap.get(cid)?.name || '') : '',
+            slotKey: op.slotKey || '',
+            actorId: op.userId ? String(op.userId) : null,
+            actorName: op.userName || 'Coordinator',
+            timestamp: op.receivedAt || op.editedAt || op.createdAt || null,
+            meta: op.meta || null
+          });
+        }
+      } catch (_) {}
+    }
+
+    if (isUnrestricted && ttAccess.isModelQueryable(M.WorkspaceCheckpoint, 'find')) {
+      try {
+        const cps = await M.WorkspaceCheckpoint.find({ workspaceId: ws._id })
+          .sort({ seq: -1 })
+          .limit(20)
+          .select('_id seq name note kind author createdAt classes.classId classes.className')
+          .lean();
+        for (const cp of (cps || [])) {
+          history.push({
+            id: String(cp._id || `cp-${cp.seq}`),
+            entryType: 'checkpoint',
+            seq: cp.seq,
+            type: 'checkpoint',
+            kind: cp.kind || 'checkpoint',
+            actionLabel: cp.name ? `Checkpoint #${cp.seq}: ${cp.name}` : `Checkpoint #${cp.seq}`,
+            classId: null,
+            className: (cp.classes || []).map(c => c.className).filter(Boolean).slice(0, 3).join(', '),
+            slotKey: '',
+            actorId: cp.author?.id ? String(cp.author.id) : null,
+            actorName: cp.author?.name || 'Coordinator',
+            timestamp: cp.createdAt || null,
+            meta: cp.note ? { note: cp.note } : null
+          });
+        }
+      } catch (_) {}
+    }
+
+    if (isUnrestricted && ttAccess.isModelQueryable(M.TimetableCommit, 'find')) {
+      try {
+        const commits = await M.TimetableCommit.find({ workspaceId: ws._id })
+          .sort({ createdAt: -1 })
+          .limit(15)
+          .select('_id trackId message status submittedBy createdAt effectiveDate effectiveDateKey')
+          .lean();
+        for (const cm of (commits || [])) {
+          history.push({
+            id: String(cm._id || cm.trackId),
+            entryType: 'commit',
+            seq: null,
+            type: 'commit',
+            kind: cm.status || 'submitted',
+            trackId: cm.trackId || '',
+            status: cm.status || '',
+            actionLabel: cm.message ? `${cm.trackId}: ${cm.message}` : `Commit ${cm.trackId}`,
+            classId: null,
+            className: cm.effectiveDateKey ? `Effective ${cm.effectiveDateKey}` : '',
+            slotKey: '',
+            actorId: cm.submittedBy?.id ? String(cm.submittedBy.id) : null,
+            actorName: cm.submittedBy?.name || 'Coordinator',
+            timestamp: cm.createdAt || null,
+            meta: null
+          });
+        }
+      } catch (_) {}
+    }
+
+    history.sort((a, b) => {
+      const ta = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+      const tb = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+      if (tb !== ta) return tb - ta;
+      return (b.seq || 0) - (a.seq || 0);
+    });
+
+    // 5. Versions list (30-min buckets + pinned permanent versions)
+    const canViewVersions = Boolean(
+      caps.isCoordinator ||
+      caps.isSudoAdmin ||
+      caps.isPrincipal ||
+      await ttAccess.hasFullTimetableAccess(req.user, caller)
+    );
+    let versions = [];
+    if (canViewVersions && ttAccess.isModelQueryable(M.DraftVersion, 'find')) {
+      try {
+        const vOr = [{ workspaceId: ws._id }];
+        if (draftRef?.draftId) vOr.push({ draftId: draftRef.draftId });
+        const vFilter = {
+          $and: [
+            { $or: vOr },
+            {
+              $or: [
+                { pinned: true },
+                { expiresAt: null },
+                { expiresAt: { $exists: false } },
+                { expiresAt: { $gt: now } }
+              ]
+            }
+          ]
+        };
+        if (!isUnrestricted && allowedClassIds.length > 0) {
+          vFilter.classIds = { $in: allowedClassIds };
+        }
+        const rawVersions = await M.DraftVersion.find(vFilter)
+          .sort({ startedAt: -1 })
+          .limit(30)
+          .select('-endSnapshot')
+          .lean();
+        versions = (rawVersions || [])
+          .filter(v => v && (v.pinned || !v.expiresAt || new Date(v.expiresAt) > now))
+          .map(v => {
+            const isPermanent = Boolean(v.pinned);
+            const fallbackExp = v.startedAt ? new Date(new Date(v.startedAt).getTime() + VERSION_TTL_MS) : null;
+            return {
+              ...v,
+              isPermanent,
+              expiresAt: isPermanent ? null : (v.expiresAt || fallbackExp),
+              canDelete: isVersionEditableByCaller(v, req.user || {}),
+              classNames: (v.classIds || []).map(cid => classMap.get(String(cid))?.name || '').filter(Boolean)
+            };
+          });
+      } catch (_) {
+        versions = [];
+      }
+    }
+
+    res.json({
+      ok: true,
+      workspace: {
+        ...ws,
+        deptName: wsDept?.name || ws.deptName || '',
+        deptCode: wsDept?.code || ''
+      },
+      owner: sharedUsers[0],
+      summary,
+      classes,
+      clashes,
+      clashSummary,
+      sharedUsers,
+      pendingRequestsCount,
+      history: history.slice(0, historyLimit),
+      versions,
+      requestedClassId: requestedClassId ? String(requestedClassId) : null,
+      capabilities: {
+        ...caps,
+        canViewVersions,
+        canRestoreVersion: Boolean(caps.isCoordinator && !ws.isAutogenOnly),
+        canSaveVersion: Boolean(caps.isCoordinator || caps.canEditSlots),
+        canManageAccess: Boolean(caps.canShare)
+      }
+    });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
 router.patch('/workspaces/:id', authMiddleware, validate(S['PATCH /workspaces/:id']), denySudoAndPrincipal, requireManager, asyncHandler(async (req, res, next) => {
   try {
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller }))) return;
 
-    if (M.TimetableCommit && typeof M.TimetableCommit.findOne === 'function') {
+    // Renaming / relabelling is harmless while a commit is in flight; only collaborator changes are guarded.
+    if (Array.isArray(req.body.collaborators) && M.TimetableCommit && typeof M.TimetableCommit.findOne === 'function') {
       const pendingCommit = await M.TimetableCommit.findOne({
         workspaceId: ws._id,
         status: { $in: ['pending_approval', 'approved', 'committed', 'scheduled'] }
       }).lean();
       if (pendingCommit) {
         return res.status(400).json({
-          error: `Cannot archive workspace: Commit ${pendingCommit.trackId} is in status "${pendingCommit.status}". Resolve pending commits first.`
+          error: `Cannot change collaborators: Commit ${pendingCommit.trackId} is in status "${pendingCommit.status}". Resolve pending commits first.`
         });
       }
     }
@@ -2298,7 +2929,7 @@ router.post('/workspaces/:id/classes', authMiddleware, validate(S['POST /workspa
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller }))) return;
 
     const rawClasses = req.body.classIds || [req.body.classId];
@@ -2351,7 +2982,7 @@ router.delete('/workspaces/:id/classes/:classId', authMiddleware, validate(S['DE
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller }))) return;
 
     if (ws.isDefault) {
@@ -2414,7 +3045,7 @@ router.post('/workspaces/:id/archive', authMiddleware, validate(S['POST /workspa
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller }))) return;
 
     if (ws.isDefault) {
@@ -2468,7 +3099,7 @@ router.delete('/workspaces/:id', authMiddleware, validate(S['DELETE /workspaces/
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller }))) return;
 
     if (ws.isDefault) {
@@ -2529,7 +3160,7 @@ router.post('/workspaces/:id/unarchive', authMiddleware, validate(S['POST /works
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller }))) return;
 
     ws.status = 'open';
@@ -2561,7 +3192,7 @@ router.post('/workspaces/:id/clear-all', authMiddleware, validate(S['POST /works
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller }))) return;
 
     if (ws.status !== 'open') {
@@ -2611,7 +3242,7 @@ router.post('/workspaces/:id/duplicate', authMiddleware, validate(S['POST /works
     const sourceWs = await M.TimetableWorkspace.findById(req.params.id).lean();
     if (!sourceWs) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, sourceWs, 'structure', { caller }))) return;
 
     const trackId = await getNextTrackId('TR-WKSP');
@@ -2812,12 +3443,16 @@ router.get('/workspaces/:id/calendar-dates', authMiddleware, validate(S['GET /wo
     const expanded = await expandCombinedSubmissionClassIds(ws._id, rawClassIds);
     const { classYears, calendarRows, exams } = await loadCalendarContextForClasses(expanded.classIds);
     const daysAhead = Math.min(90, Math.max(14, parseInt(req.query.days, 10) || 45));
-    const days = buildCalendarDateMap(new Date(), daysAhead, calendarRows, { classYears, exams });
-    const earliestDateKey = earliestEffectiveDateKey(new Date(), calendarRows, { classYears, exams });
+    const isProjectDev = process.env.NODE_ENV === 'development';
+    const minLeadDays = isProjectDev ? 0 : 7;
+    const days = buildCalendarDateMap(new Date(), daysAhead, calendarRows, { classYears, exams, minLeadDays, allowAnyDate: isProjectDev });
+    const earliestDateKey = earliestEffectiveDateKey(new Date(), calendarRows, { classYears, exams, minLeadDays, allowAnyDate: isProjectDev });
 
     res.json({
       ok: true,
-      minLeadDays: 7,
+      minLeadDays,
+      allowAnyDate: isProjectDev,
+      devSkipWait: skipsDateWait(),
       earliestDateKey,
       classIds: expanded.classIds,
       addedCombinedClasses: expanded.addedCombinedClasses,
@@ -2845,16 +3480,108 @@ router.get('/workspaces/:id/submit-preview', authMiddleware, validate(S['GET /wo
       effectiveDate: req.query.effectiveDate || ''
     });
 
+    let clashes = [];
+    try {
+      const { detectConflictsV2 } = require('../services/timetableConflicts');
+      const v2 = await detectConflictsV2({ workspaceId: ws._id, classIds: preview.classIds || rawClassIds });
+      clashes = (v2 || []).filter(c => c && (c.severity === 'hard' || c.layer === 'L1')).map((c, idx) => ({
+        id: c.dedupeKey || `sc-${idx}`,
+        kind: c.kind || c.type || 'conflict',
+        severity: c.severity || 'hard',
+        layer: c.layer || 'L0',
+        layerLabel: c.layer === 'L1' ? 'Live Production' : (c.layer === 'L2' ? (c.otherWorkspaceName || 'Other Workspace') : 'Within workspace'),
+        classId: c.classId ? String(c.classId) : null,
+        className: c.className || '',
+        otherClassName: c.otherClassName || '',
+        teacherName: c.teacherName || c.teacher || '',
+        roomName: c.roomName || c.room || '',
+        day: c.day || '',
+        period: c.period || null,
+        message: c.message || 'Timetable conflict detected'
+      }));
+    } catch (_) {}
+
     res.json({
       ok: preview.ok,
       code: preview.code,
       checks: preview.checks,
+      hardBlocks: preview.hardBlocks || [],
       warnings: preview.warnings,
       classes: preview.classes,
       classIds: preview.classIds,
       addedCombinedClasses: preview.addedCombinedClasses,
-      effectiveDateKey: preview.effectiveDateKey
+      effectiveDateKey: preview.effectiveDateKey,
+      clashes
     });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+router.post('/workspaces/:id/test-fix-clashes', authMiddleware, validate(S['POST /workspaces/:id/test-fix-clashes']), denySudoAndPrincipal, requireManager, requireWorkspaceAccess, asyncHandler(async (req, res, next) => {
+  try {
+    const ws = req.workspace || await M.TimetableWorkspace.findById(req.params.id).lean();
+    if (!ws) return res.status(404).json({ error: 'Workspace not found' });
+    if (!(await requireWorkspacePermission(req, res, ws, 'structure'))) return;
+
+    const { resolveWorkspaceClashes } = require('../services/autogen/clashResolver');
+    const previewOnly = req.body?.previewOnly !== false;
+    const result = await resolveWorkspaceClashes({
+      workspaceId: ws._id,
+      classIds: req.body?.classIds || [],
+      previewOnly,
+      actor: req.user || null
+    });
+    if (!previewOnly && result.resolvedCount > 0) {
+      invalidateEffectiveCache(ws._id);
+    }
+    res.json({
+      ok: true,
+      message: previewOnly
+        ? `Checked ${result.totalInitialClashes} clash(es); ${result.resolvedCount} fix ready.`
+        : `Applied ${result.resolvedCount} clash fix(es).`,
+      data: result
+    });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+router.post('/workspaces/:id/clash-inspect', authMiddleware, validate(S['POST /workspaces/:id/clash-inspect']), requireWorkspaceAccess, asyncHandler(async (req, res, next) => {
+  try {
+    const ws = req.workspace || await M.TimetableWorkspace.findById(req.params.id).lean();
+    if (!ws) return res.status(404).json({ error: 'Workspace not found' });
+    const { inspectWorkspaceClash } = require('../services/workspaceClashUi');
+    const result = await inspectWorkspaceClash({ workspaceId: ws._id, clash: req.body || {} });
+    res.json(result);
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+router.post('/workspaces/:id/clash-apply', authMiddleware, validate(S['POST /workspaces/:id/clash-apply']), denySudoAndPrincipal, requireManager, requireWorkspaceAccess, asyncHandler(async (req, res, next) => {
+  try {
+    const ws = req.workspace || await M.TimetableWorkspace.findById(req.params.id).lean();
+    if (!ws) return res.status(404).json({ error: 'Workspace not found' });
+    const { classId, strategy, payload } = req.body;
+    if (!(await requireWorkspacePermission(req, res, ws, 'editSlot', { classId }))) return;
+    const lockCheck = await submitLock.assertDraftsEditable(ws._id, [classId]);
+    if (!lockCheck.ok) {
+      return res.status(lockCheck.status || 409).json({
+        error: lockCheck.error,
+        code: lockCheck.code || 'SCR-6'
+      });
+    }
+    const { applyWorkspaceClashFix } = require('../services/workspaceClashUi');
+    const result = await applyWorkspaceClashFix({
+      workspaceId: ws._id,
+      classId,
+      strategy,
+      payload,
+      actor: req.user || {}
+    });
+    invalidateEffectiveCache(ws._id);
+    res.json(result);
   } catch (err) {
     return next(err);
   }
@@ -2973,29 +3700,32 @@ router.post('/workspaces/:id/submit', authMiddleware, validate(S['POST /workspac
       });
     }
 
+    const rbRules = await ttRulebook.getEnabledRulesMap();
     const secDocs = await M.SectionTimetable.find({ classId: { $in: targetClassIds } }).lean();
     const secMap = new Map(secDocs.map(s => [String(s.classId), s]));
 
-    const staleClasses = [];
-    for (const draft of drafts) {
-      const sec = secMap.get(String(draft.classId));
-      if (sec && sec.headTrackId && (!draft.baseTrackId || draft.baseTrackId !== sec.headTrackId)) {
-        staleClasses.push({
-          classId: draft.classId,
-          className: draft.className,
-          baseTrackId: draft.baseTrackId,
-          headTrackId: sec.headTrackId
+    if (ttRulebook.isEnabledInMap(rbRules, 'PUB-18')) {
+      const staleClasses = [];
+      for (const draft of drafts) {
+        const sec = secMap.get(String(draft.classId));
+        if (sec && sec.headTrackId && (!draft.baseTrackId || draft.baseTrackId !== sec.headTrackId)) {
+          staleClasses.push({
+            classId: draft.classId,
+            className: draft.className,
+            baseTrackId: draft.baseTrackId,
+            headTrackId: sec.headTrackId
+          });
+        }
+      }
+
+      if (staleClasses.length > 0) {
+        return res.status(409).json({
+          ok: false,
+          error: 'Cannot submit stale classes. Reload base / Merge required first.',
+          code: 'PUB-18',
+          staleClasses
         });
       }
-    }
-
-    if (staleClasses.length > 0) {
-      return res.status(409).json({
-        ok: false,
-        error: 'Cannot submit stale classes. Reload base / Merge required first.',
-        code: 'PUB-18',
-        staleClasses
-      });
     }
 
     // Phase 8.3 (PUB-3): Evaluate all nine submit checks (Rule engine both + effective date + PUB-9 combined membership)
@@ -3014,7 +3744,8 @@ router.post('/workspaces/:id/submit', authMiddleware, validate(S['POST /workspac
       classIds: targetClassIds,
       effectiveDate: rawEffectiveDate,
       expandCombined: false,
-      calendarContext: { classDocs, classYears, calendarRows, exams }
+      calendarContext: { classDocs, classYears, calendarRows, exams },
+      enabledRules: rbRules
     });
 
     if (!submitEval.ok) {
@@ -3040,11 +3771,13 @@ router.post('/workspaces/:id/submit', authMiddleware, validate(S['POST /workspac
       });
     }
     const effCheck = submitEval.effectiveDateResult;
-    const effectiveDateObj = new Date(`${effCheck.dateKey}T00:00:00+05:30`);
+    const effectiveDateObj = effCheck && effCheck.dateKey ? new Date(`${effCheck.dateKey}T00:00:00+05:30`) : new Date();
 
-    // Determine Approver HoD (PUB-4: commit starts pending_approval; coordinator never self-approves)
+    // Determine Approver HoD (PUB-4: commit starts pending_approval unless PUB-4 disabled)
+    const pub4Active = ttRulebook.isEnabledInMap(rbRules, 'PUB-4');
+    const pub22Active = ttRulebook.isEnabledInMap(rbRules, 'PUB-22');
     const hodTeacher = await resolveHodTeacher(ws.deptId);
-    const status = 'pending_approval';
+    const status = pub4Active ? 'pending_approval' : (pub22Active ? 'approved' : 'committed');
 
     // Create TimetableCommit with changed-slots-only summary (Rule PUB-17)
     const trackId = await getNextRequestId('TT');
@@ -3094,6 +3827,7 @@ router.post('/workspaces/:id/submit', authMiddleware, validate(S['POST /workspac
       classIds: targetClassIds,
       classNames,
       classes: perClassPayloads.map(p => p.summary),
+      checks: submitEval.checks || [],
       addedCombinedClassIds: addedCombinedClasses.map(c => c.classId),
       message: sanitizeToString(req.body.message || `Timetable update for ${ws.name}`),
       notes: sanitizeToString(req.body.notes || ''),
@@ -3373,7 +4107,7 @@ router.post('/workspaces/:id/notify-hod-clashes', authMiddleware, validate(S['PO
   try {
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'submit', { caller }))) return;
 
     let drafts = [];
@@ -3462,7 +4196,7 @@ router.post('/workspaces/:id/classes/:classId/merge', authMiddleware, validate(S
     const { id, classId } = req.params;
     const ws = await M.TimetableWorkspace.findById(id).lean();
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller, classId }))) return;
     const lockCheck = await submitLock.assertDraftsEditable(ws._id, [classId]);
     if (!lockCheck.ok) {
@@ -3563,7 +4297,7 @@ router.get('/workspaces/:id/classes/:classId', authMiddleware, validate(S['GET /
 router.patch('/workspaces/:id/classes/:classId/slots', authMiddleware, validate(S['PATCH /workspaces/:id/classes/:classId/slots']), denySudoAndPrincipal, asyncHandler(async (req, res, next) => {
   try {
     const { id, classId } = req.params;
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const ws = M.TimetableWorkspace ? await M.TimetableWorkspace.findById(id).lean() : null;
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
@@ -3697,6 +4431,32 @@ router.patch('/workspaces/:id/classes/:classId/slots', authMiddleware, validate(
     draft.updatedAt = new Date();
     await draft.save();
 
+    const slotHistEvents = ops.map(o => {
+      if (!o) return null;
+      if (o.op === 'move' && o.from && o.to) {
+        const movedSlot = TTBlocks.blockAt(workingGrid, String(o.to.day), Number(o.to.period));
+        return {
+          type: 'slot.move',
+          classId,
+          slotKey: `${o.to.day}_${o.to.period}`,
+          actionLabel: `Moved ${movedSlot?.subject || 'slot'} (${o.from.day} P${o.from.period} → ${o.to.day} P${o.to.period})`,
+          meta: { movement: 'move', fromSlotKey: `${o.from.day}_${o.from.period}`, toSlotKey: `${o.to.day}_${o.to.period}` },
+          after: movedSlot || null
+        };
+      }
+      const s = o.slot || {};
+      return {
+        type: o.op === 'clear' ? 'slot.clear' : 'slot.set',
+        classId,
+        slotKey: s.day && s.period !== undefined ? `${s.day}_${s.period}` : '',
+        actionLabel: o.op === 'clear' ? `Cleared ${s.day || ''} P${s.period || ''}` : `Updated ${s.subject || 'slot'} (${s.day || ''} P${s.period || ''})`,
+        after: o.op === 'clear' ? null : s
+      };
+    }).filter(Boolean);
+    if (slotHistEvents.length) {
+      await recordHistoryEvents({ workspaceId: id, draftId: id }, slotHistEvents, req.user || {}).catch(() => {});
+    }
+
     await M.TimetableWorkspace.findByIdAndUpdate(id, { lastActivityAt: new Date() });
     invalidateEffectiveCache(id);
 
@@ -3720,7 +4480,7 @@ router.patch('/workspaces/:id/classes/:classId/slots', authMiddleware, validate(
 router.put('/workspaces/:id/classes/:classId/grid', authMiddleware, validate(S['PUT /workspaces/:id/classes/:classId/grid']), denySudoAndPrincipal, asyncHandler(async (req, res, next) => {
   try {
     const { id, classId } = req.params;
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const ws = M.TimetableWorkspace ? await M.TimetableWorkspace.findById(id).lean() : null;
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
@@ -3835,6 +4595,20 @@ router.put('/workspaces/:id/classes/:classId/grid', authMiddleware, validate(S['
     draft.updatedAt = new Date();
     await draft.save();
 
+    if (gridDiffOps.length) {
+      const gridHistEvents = gridDiffOps.map(d => ({
+        type: d.type,
+        classId,
+        slotKey: `${d.day}_${d.period}`,
+        actionLabel: d.type === 'slot.clear'
+          ? `Cleared ${d.before?.subject || 'slot'} (${d.day} P${d.period})`
+          : `Updated ${d.after?.subject || 'slot'} (${d.day} P${d.period})`,
+        before: d.before || null,
+        after: d.after || null
+      }));
+      await recordHistoryEvents({ workspaceId: id, draftId: id }, gridHistEvents, req.user || {}).catch(() => {});
+    }
+
     await M.TimetableWorkspace.findByIdAndUpdate(id, { lastActivityAt: new Date() });
     invalidateEffectiveCache(id);
 
@@ -3860,7 +4634,7 @@ router.patch('/workspaces/:id/classes/:classId/fill', authMiddleware, validate(S
     const { id, classId } = req.params;
     const clientRevision = Number(req.body.revision);
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const ws = M.TimetableWorkspace ? await M.TimetableWorkspace.findById(id).lean() : null;
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
@@ -4114,7 +4888,7 @@ router.post('/workspaces/:id/classes/:classId/slots/reserve', authMiddleware, va
     const { id, classId } = req.params;
     const { day, period, span = 1, toDeptId, toDeptName, note, revision } = req.body;
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const ws = M.TimetableWorkspace ? await M.TimetableWorkspace.findById(id).lean() : null;
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
     if (!(await requireWorkspacePermission(req, res, ws, 'structure', { caller, classId }))) return;
@@ -4223,7 +4997,7 @@ router.post('/workspaces/:id/classes/:classId/slots/reserve', authMiddleware, va
 router.get('/workspaces/:id/staff-assignment', authMiddleware, validate(S['GET /workspaces/:id/staff-assignment']), requireWorkspaceAccess, asyncHandler(async (req, res, next) => {
   try {
     const ws = req.workspace;
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const targetDeptId = req.query.deptId ? sanitizeToObjectId(req.query.deptId) : caller.deptId;
 
     if (!targetDeptId) {
@@ -4361,7 +5135,7 @@ router.post('/workspaces/:id/shares', authMiddleware, validate(S['POST /workspac
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'share', { caller }))) return;
 
     const {
@@ -4447,20 +5221,27 @@ router.post('/workspaces/:id/shares', authMiddleware, validate(S['POST /workspac
         targetUser = { _id: new mongoose.Types.ObjectId(userId), name: 'Collaborator' };
       }
 
-      let share = await M.WorkspaceShare.findOne({
+      const shareMatchQuery = {
         workspaceId: ws._id,
         userId: targetUser._id,
         scope: normalizedScope,
         draftId: draftId ? new mongoose.Types.ObjectId(draftId) : null
-      });
+      };
+      if ((normalizedScope === 'class' || normalizedScope === 'classes') && uniqueClassIds.length === 1) {
+        shareMatchQuery.classId = uniqueClassIds[0];
+      }
+      let share = await M.WorkspaceShare.findOne(shareMatchQuery);
 
       const isNewShare = !share;
+      const shareCode = (share && share.shareCode) ? share.shareCode : ttAccess.generateShareCode();
       if (share) {
         share.level = chosenLevel;
         share.editorMode = resolvedEditorMode;
         share.fill = fillObj;
+        share.classId = uniqueClassIds[0] || share.classId || (classId ? new mongoose.Types.ObjectId(classId) : null);
         share.scopeClassIds = uniqueClassIds;
         share.classIds = uniqueClassIds;
+        if (!share.shareCode) share.shareCode = shareCode;
         if (note) share.note = String(note).trim();
         share.expiresAt = expiryDate;
         share.endsAt = expiryDate;
@@ -4486,6 +5267,7 @@ router.post('/workspaces/:id/shares', authMiddleware, validate(S['POST /workspac
           status: 'active',
           expiresAt: expiryDate,
           endsAt: expiryDate,
+          shareCode,
           sharedBy: { id: req.user._id, name: req.user.name || '' },
           sharedAt: new Date(),
           note: note ? String(note).trim() : ''
@@ -4493,6 +5275,15 @@ router.post('/workspaces/:id/shares', authMiddleware, validate(S['POST /workspac
       }
 
       const recipientTeacherId = targetTeacher?._id || targetUser.teacherId || targetUser._id;
+      let isRecipientCoord = Boolean(targetTeacher?.isTimeTableCoordinator || targetUser?.isTimeTableCoordinator);
+      if (!isRecipientCoord) {
+        isRecipientCoord = await ttAccess.isCoordinatorForAnyDept(targetUser, {
+          teacherId: recipientTeacherId,
+          deptId: targetUser.deptId || targetTeacher?.deptId || null
+        }).catch(() => false);
+      }
+      const shareUrl = ttAccess.resolveShareLinkTarget(share, { workspace: ws, isCoordinator: isRecipientCoord });
+
       if (M.Notification && recipientTeacherId) {
         await sendNotice('tt.shared', {
           type: 'timetable-share',
@@ -4501,7 +5292,8 @@ router.post('/workspaces/:id/shares', authMiddleware, validate(S['POST /workspac
           fromRole: 'TTC',
           toTeacherId: recipientTeacherId,
           toTeacherName: targetUser.name || targetTeacher?.fullName || 'Collaborator',
-          message: `You were invited as ${chosenLevel} to workspace "${ws.name}" (expires ${expiryDate.toISOString().slice(0, 10)}).`,
+          link: shareUrl,
+          message: `You were invited as ${chosenLevel} to workspace "${ws.name}" (expires ${expiryDate.toISOString().slice(0, 10)}). Open: ${shareUrl}`,
           status: 'Delivered',
           dedupeKey: `share:${ws._id}:${targetUser._id}:${Date.now()}`
         }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-share', err.name));
@@ -4513,7 +5305,7 @@ router.post('/workspaces/:id/shares', authMiddleware, validate(S['POST /workspac
         await sendGenericMail({
           to: recipientEmail,
           subject: `[Muster] Timetable Workspace Shared — ${ws.name || ws.trackId}`,
-          text: `Hello ${targetUser.name || 'Collaborator'},\n\n${req.user.name || 'Department Coordinator'} shared workspace "${ws.name || ws.trackId}" with you.\nAccess level: ${chosenLevel}\nValid until: ${expiryDate.toISOString().slice(0, 10)}\nOpen in Muster: /timetable/hub`
+          text: `Hello ${targetUser.name || 'Collaborator'},\n\n${req.user.name || 'Department Coordinator'} shared workspace "${ws.name || ws.trackId}" with you.\nAccess level: ${chosenLevel}\nValid until: ${expiryDate.toISOString().slice(0, 10)}\nOpen in Muster: ${shareUrl}`
         }).catch(() => {});
       }
 
@@ -4525,10 +5317,10 @@ router.post('/workspaces/:id/shares', authMiddleware, validate(S['POST /workspac
         subType: isNewShare ? 'share-create-user' : 'share-update-user',
         status: 'success',
         description: `Shared workspace ${ws.trackId} with user ${targetUser.name} (${chosenLevel})`,
-        metadata: { workspaceId: ws._id, userId: targetUser._id, level: chosenLevel, expiresAt: expiryDate }
+        metadata: { workspaceId: ws._id, userId: targetUser._id, level: chosenLevel, expiresAt: expiryDate, shareCode }
       });
 
-      return res.json({ ok: true, share });
+      return res.json({ ok: true, share, shareUrl });
     }
 
     if (String(toDeptId) === String(ws.deptId)) {
@@ -4692,9 +5484,18 @@ router.get('/workspaces/:id/shares', authMiddleware, validate(S['GET /workspaces
   try {
     const perm = req.workspacePerm;
     const allShares = await M.WorkspaceShare.find({ workspaceId: req.params.id }).lean();
-    const shares = (perm?.capabilities?.isCoordinator || perm?.capabilities?.isSudoAdmin || perm?.capabilities?.isPrincipal)
+    const filtered = (perm?.capabilities?.isCoordinator || perm?.capabilities?.isSudoAdmin || perm?.capabilities?.isPrincipal)
       ? allShares
       : allShares.filter(s => req.workspaceShare && String(s._id) === String(req.workspaceShare._id));
+    const shares = await Promise.all(filtered.map(async s => {
+      const shareCode = await ttAccess.ensureShareCode(s);
+      const isCoordRecipient = Boolean(s.kind === 'auto-supporting' || (!s.userId && s.toDeptId));
+      const shareUrl = ttAccess.resolveShareLinkTarget({ ...s, shareCode }, {
+        workspace: req.workspace,
+        isCoordinator: isCoordRecipient
+      });
+      return { ...s, shareCode, shareUrl };
+    }));
     res.json({ ok: true, shares });
   } catch (err) {
     return next(err);
@@ -4712,31 +5513,58 @@ router.get('/workspaces/:id/collaborator-candidates', authMiddleware, validate(S
     if (deptFilter) filter.deptId = deptFilter;
     if (q) {
       const re = new RegExp(escapeRegex(q), 'i');
-      filter.$or = [{ fullName: re }, { name: re }, { employeeNo: re }, { email: re }];
+      filter.$or = [{ fullName: re }, { name: re }, { employeeNo: re }, { trackId: re }, { email: re }];
     }
 
     const teachers = await M.Teacher.find(filter)
-      .select('_id fullName name deptId department deptCode designation email trackId')
-      .limit(25)
+      .select('_id fullName name deptId department deptCode designation email trackId isTimeTableCoordinator role')
+      .limit(30)
       .lean();
     const teacherIds = teachers.map(t => t._id);
-    const users = teacherIds.length
-      ? await M.User.find({ teacherId: { $in: teacherIds } }).select('_id teacherId name email deptId').lean()
-      : [];
-    const userByTeacher = new Map(users.map(u => [String(u.teacherId), u]));
+    const trackIds = teachers.map(t => t.trackId).filter(Boolean);
 
-    const candidates = teachers.map(t => {
-      const u = userByTeacher.get(String(t._id));
-      return {
-        userId: u?._id || t._id,
-        teacherId: t._id,
-        name: t.fullName || t.name || 'Faculty',
-        deptId: t.deptId || u?.deptId || null,
-        deptName: t.department || t.deptCode || '',
-        designation: t.designation || '',
-        email: t.email || u?.email || ''
-      };
-    });
+    const [shadowUsers, ttcAssignments] = await Promise.all([
+      (trackIds.length && ttAccess.isModelQueryable(M.User, 'find'))
+        ? M.User.find({ trackId: { $in: trackIds } }).select('trackId role status').lean().catch(() => [])
+        : Promise.resolve([]),
+      (teacherIds.length && ttAccess.isModelQueryable(M.RoleAssignment, 'find'))
+        ? M.RoleAssignment.find({ teacherId: { $in: teacherIds }, isActive: { $ne: false } }).select('teacherId roleKey').lean().catch(() => [])
+        : Promise.resolve([])
+    ]);
+
+    const userByTrack = new Map((shadowUsers || []).map(u => [String(u.trackId), u]));
+    const ttcTeacherSet = new Set(
+      (ttcAssignments || [])
+        .filter(ra => /timetable|ttc/i.test(String(ra.roleKey || '')))
+        .map(ra => String(ra.teacherId))
+    );
+
+    const candidates = teachers
+      .filter(t => {
+        const u = t.trackId ? userByTrack.get(String(t.trackId)) : null;
+        return !u || (u.status !== 'suspended' && u.status !== 'inactive');
+      })
+      .slice(0, 25)
+      .map(t => {
+        const u = t.trackId ? userByTrack.get(String(t.trackId)) : null;
+        const isTtCoordinator = Boolean(
+          t.isTimeTableCoordinator ||
+          ttcTeacherSet.has(String(t._id)) ||
+          (u && u.role === 'timetable_coordinator')
+        );
+        return {
+          userId: t._id,
+          teacherId: t._id,
+          trackId: t.trackId || '',
+          name: t.fullName || t.name || 'Muster User',
+          deptId: t.deptId || null,
+          deptName: t.department || t.deptCode || '',
+          designation: t.designation || '',
+          role: (u && u.role) || t.role || 'teacher',
+          isTtCoordinator,
+          email: t.email || ''
+        };
+      });
     return res.json({ ok: true, candidates });
   } catch (err) {
     return next(err);
@@ -4748,7 +5576,7 @@ router.patch('/workspaces/:id/shares/:shareId/level', authMiddleware, validate(S
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'changeShareLevel', { caller }))) return;
 
     const share = await M.WorkspaceShare.findOne({ _id: req.params.shareId, workspaceId: ws._id });
@@ -4813,7 +5641,7 @@ router.post('/workspaces/:id/shares/:shareId/revoke', authMiddleware, validate(S
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     if (!(await requireWorkspacePermission(req, res, ws, 'revokeShare', { caller }))) return;
 
     const share = await M.WorkspaceShare.findOne({ _id: req.params.shareId, workspaceId: ws._id });
@@ -4854,7 +5682,7 @@ router.post('/workspaces/:id/shares/:shareId/done', authMiddleware, validate(S['
     const ws = await M.TimetableWorkspace.findById(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const share = await M.WorkspaceShare.findOne({ _id: req.params.shareId, workspaceId: ws._id });
     if (!share) return res.status(404).json({ error: 'Share not found' });
 
@@ -4950,7 +5778,7 @@ const handleDraftOps = asyncHandler(async (req, res, next) => {
       return res.status(400).json({ error: 'Payload ops must be an array' });
     }
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const ws = draftRef.workspace;
     if (!ws) {
       return res.status(404).json({ error: 'Workspace not found' });
@@ -5067,6 +5895,29 @@ const handleDraftOps = asyncHandler(async (req, res, next) => {
     }
 
     if (result.results && result.results.length > 0) {
+      const appliedCount = result.results.filter(r => r.status === 'applied').length;
+      if (appliedCount > 0) {
+        const touchedClasses = [...new Set(ops.map(o => o?.classId).filter(Boolean).map(String))];
+        await logAction({
+          userId: req.user._id,
+          userName: req.user.name || req.user.fullName || 'Muster User',
+          role: req.user.role || 'teacher',
+          action: 'Timetable Draft Slots Edited',
+          details: `Applied ${appliedCount} matrix edit(s) in workspace ${ws.trackId || ws._id}`,
+          module: 'timetable',
+          subType: perm?.shareLevel ? `draft-ops-share-${perm.shareLevel}` : 'draft-ops',
+          status: 'success',
+          ip: req.ip,
+          sessionId: req.user.sessionId,
+          metadata: {
+            workspaceId: ws._id,
+            classIds: touchedClasses,
+            appliedCount,
+            viaShareId: perm?.share?._id || null
+          }
+        }).catch(() => {});
+      }
+
       const broadcastPayload = {
         type: 'OP_BROADCAST',
         draftId: String(draftRef.draftId),
@@ -5139,9 +5990,17 @@ router.get('/workspaces/:id/changes', authMiddleware, validate(S['GET /workspace
 const handleDraftVersions = asyncHandler(async (req, res, next) => {
   try {
     const draftRef = await resolveDraftRef(req);
+    const now = new Date();
     const filter = { draftId: draftRef.draftId };
     if (req.query.pinned === 'true' || req.query.pinned === true) {
       filter.pinned = true;
+    } else {
+      filter.$or = [
+        { pinned: true },
+        { expiresAt: null },
+        { expiresAt: { $exists: false } },
+        { expiresAt: { $gt: now } }
+      ];
     }
     // Only versions that touched this class (task 1.5)
     const onlyClass = req.query.classId ? sanitizeToObjectId(req.query.classId) : null;
@@ -5149,12 +6008,26 @@ const handleDraftVersions = asyncHandler(async (req, res, next) => {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
 
-    const versions = await M.DraftVersion.find(filter)
+    const rawVersions = await M.DraftVersion.find(filter)
       .sort({ startedAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
       .select('-endSnapshot')
       .lean();
+
+    const activeVersions = (rawVersions || []).filter(v =>
+      v && (v.pinned || !v.expiresAt || new Date(v.expiresAt) > now)
+    );
+    const versions = activeVersions.map(v => {
+      const isPermanent = Boolean(v.pinned);
+      const fallbackExp = v.startedAt ? new Date(new Date(v.startedAt).getTime() + VERSION_TTL_MS) : null;
+      return {
+        ...v,
+        isPermanent,
+        expiresAt: isPermanent ? null : (v.expiresAt || fallbackExp),
+        canDelete: isVersionEditableByCaller(v, req.user || {})
+      };
+    });
 
     const total = await M.DraftVersion.countDocuments(filter);
 
@@ -5170,8 +6043,8 @@ const handleDraftVersions = asyncHandler(async (req, res, next) => {
     return next(err);
   }
 });
-router.get('/workspaces/:workspaceId/drafts/:draftId/versions', authMiddleware, validate(S['GET /workspaces/:workspaceId/drafts/:draftId/versions']), requireWorkspaceAccess, handleDraftVersions);
-router.get('/workspaces/:id/versions', authMiddleware, validate(S['GET /workspaces/:id/versions']), requireWorkspaceAccess, handleDraftVersions);
+router.get('/workspaces/:workspaceId/drafts/:draftId/versions', authMiddleware, validate(S['GET /workspaces/:workspaceId/drafts/:draftId/versions']), ttAccess.requireFullTimetableAccess('history'), requireWorkspaceAccess, handleDraftVersions);
+router.get('/workspaces/:id/versions', authMiddleware, validate(S['GET /workspaces/:id/versions']), ttAccess.requireFullTimetableAccess('history'), requireWorkspaceAccess, handleDraftVersions);
 
 // Compare any two versions of one class (task 1.5). Declared before /versions/:versionId so that
 // "compare" is not read as a version id.
@@ -5215,8 +6088,8 @@ const handleCompareVersions = asyncHandler(async (req, res, next) => {
     return next(err);
   }
 });
-router.get('/workspaces/:workspaceId/drafts/:draftId/versions/compare', authMiddleware, validate(S['GET /workspaces/:workspaceId/drafts/:draftId/versions/compare']), requireWorkspaceAccess, handleCompareVersions);
-router.get('/workspaces/:id/versions/compare', authMiddleware, validate(S['GET /workspaces/:id/versions/compare']), requireWorkspaceAccess, handleCompareVersions);
+router.get('/workspaces/:workspaceId/drafts/:draftId/versions/compare', authMiddleware, validate(S['GET /workspaces/:workspaceId/drafts/:draftId/versions/compare']), ttAccess.requireFullTimetableAccess('history'), requireWorkspaceAccess, handleCompareVersions);
+router.get('/workspaces/:id/versions/compare', authMiddleware, validate(S['GET /workspaces/:id/versions/compare']), ttAccess.requireFullTimetableAccess('history'), requireWorkspaceAccess, handleCompareVersions);
 
 const handleGetVersion = asyncHandler(async (req, res, next) => {
   try {
@@ -5228,13 +6101,38 @@ const handleGetVersion = asyncHandler(async (req, res, next) => {
     if (wsMismatch || draftMismatch || (!draftRef.workspace && !draftRef.draftId)) {
       return res.status(404).json({ error: 'Version not found in this workspace' });
     }
-    res.json({ ok: true, version });
+    let actions = [];
+    if (ttAccess.isModelQueryable(M.DraftOp, 'find') && Number.isFinite(Number(version.firstSeq)) && Number.isFinite(Number(version.lastSeq))) {
+      try {
+        actions = await M.DraftOp.find({
+          draftId: version.draftId,
+          seq: { $gte: Number(version.firstSeq), $lte: Number(version.lastSeq) }
+        })
+          .sort({ seq: 1 })
+          .limit(200)
+          .select('seq type actionLabel slotKey classId userId userName editedAt receivedAt kind meta')
+          .lean();
+      } catch (_) {
+        actions = [];
+      }
+    }
+    const isPermanent = Boolean(version.pinned);
+    res.json({
+      ok: true,
+      version: {
+        ...version,
+        isPermanent,
+        expiresAt: isPermanent ? null : (version.expiresAt || (version.startedAt ? new Date(new Date(version.startedAt).getTime() + VERSION_TTL_MS) : null)),
+        canDelete: isVersionEditableByCaller(version, req.user || {})
+      },
+      actions
+    });
   } catch (err) {
     return next(err);
   }
 });
-router.get('/workspaces/:workspaceId/drafts/:draftId/versions/:versionId', authMiddleware, validate(S['GET /workspaces/:workspaceId/drafts/:draftId/versions/:versionId']), requireWorkspaceAccess, handleGetVersion);
-router.get('/workspaces/:id/versions/:versionId', authMiddleware, validate(S['GET /workspaces/:id/versions/:versionId']), requireWorkspaceAccess, handleGetVersion);
+router.get('/workspaces/:workspaceId/drafts/:draftId/versions/:versionId', authMiddleware, validate(S['GET /workspaces/:workspaceId/drafts/:draftId/versions/:versionId']), ttAccess.requireFullTimetableAccess('history'), requireWorkspaceAccess, handleGetVersion);
+router.get('/workspaces/:id/versions/:versionId', authMiddleware, validate(S['GET /workspaces/:id/versions/:versionId']), ttAccess.requireFullTimetableAccess('history'), requireWorkspaceAccess, handleGetVersion);
 
 const handleRestoreVersion = asyncHandler(async (req, res, next) => {
   try {
@@ -5283,16 +6181,36 @@ const handleSaveNamedVersion = asyncHandler(async (req, res, next) => {
     if (openVer) {
       openVer.status = 'closed';
       openVer.pinned = true;
+      openVer.expiresAt = null;
+      openVer.savedAt = new Date();
+      openVer.savedBy = req.user?._id || null;
+      openVer.savedByName = req.user?.name || '';
       openVer.label = name || label;
       await openVer.save();
+      if (ttAccess.isModelQueryable(M.DraftOp, 'updateMany')) {
+        await M.DraftOp.updateMany(
+          { draftId: openVer.draftId, seq: { $gte: openVer.firstSeq, $lte: openVer.lastSeq } },
+          { $set: { expiresAt: null } }
+        ).catch(() => {});
+      }
       return res.json({ ok: true, version: openVer });
     }
 
     const latestVer = await M.DraftVersion.findOne({ draftId: draftRef.draftId }).sort({ startedAt: -1 });
     if (latestVer) {
       latestVer.pinned = true;
+      latestVer.expiresAt = null;
+      latestVer.savedAt = new Date();
+      latestVer.savedBy = req.user?._id || null;
+      latestVer.savedByName = req.user?.name || '';
       latestVer.label = name || label;
       await latestVer.save();
+      if (ttAccess.isModelQueryable(M.DraftOp, 'updateMany')) {
+        await M.DraftOp.updateMany(
+          { draftId: latestVer.draftId, seq: { $gte: latestVer.firstSeq, $lte: latestVer.lastSeq } },
+          { $set: { expiresAt: null } }
+        ).catch(() => {});
+      }
       return res.json({ ok: true, version: latestVer });
     }
 
@@ -5303,6 +6221,72 @@ const handleSaveNamedVersion = asyncHandler(async (req, res, next) => {
 });
 router.post('/workspaces/:workspaceId/drafts/:draftId/versions/save-named', authMiddleware, validate(S['POST /workspaces/:workspaceId/drafts/:draftId/versions/save-named']), denySudoAndPrincipal, handleSaveNamedVersion);
 router.post('/workspaces/:id/versions/save-named', authMiddleware, validate(S['POST /workspaces/:id/versions/save-named']), denySudoAndPrincipal, handleSaveNamedVersion);
+
+const handleSavePermanentVersion = asyncHandler(async (req, res, next) => {
+  try {
+    const draftRef = await resolveDraftRef(req);
+    if (!draftRef.workspace) return res.status(404).json({ error: 'Workspace not found' });
+    if (!(await requireWorkspacePermission(req, res, draftRef.workspace, 'editSlot'))) return;
+    const saved = await saveDraftVersionPermanently(draftRef, req.params.versionId, req.user || {}, req.body || {});
+    await logAction({
+      req,
+      user: req.user,
+      action: 'version-save-permanent',
+      details: `Permanently saved version "${saved.label || saved._id}" in workspace ${draftRef.workspace.trackId || draftRef.workspace._id}`,
+      category: 'data',
+      module: 'timetable',
+      subType: 'version'
+    });
+    res.json({
+      ok: true,
+      message: 'Version saved permanently.',
+      version: {
+        ...(typeof saved.toObject === 'function' ? saved.toObject() : saved),
+        isPermanent: true,
+        expiresAt: null,
+        canDelete: isVersionEditableByCaller(saved, req.user || {})
+      }
+    });
+  } catch (err) {
+    if (err && err.statusCode === 404) {
+      return res.status(404).json({ error: 'Version not found in this workspace.' });
+    }
+    if (err && err.statusCode === 403) {
+      return res.status(403).json({ error: 'Only the editor who created or edited this version can delete it.', code: err.code || 'VERSION_DELETE_FORBIDDEN' });
+    }
+    return next(err);
+  }
+});
+router.post('/workspaces/:workspaceId/drafts/:draftId/versions/:versionId/save', authMiddleware, validate(S['POST /workspaces/:workspaceId/drafts/:draftId/versions/:versionId/save']), denySudoAndPrincipal, requireWorkspaceAccess, handleSavePermanentVersion);
+router.post('/workspaces/:id/versions/:versionId/save', authMiddleware, validate(S['POST /workspaces/:id/versions/:versionId/save']), denySudoAndPrincipal, requireWorkspaceAccess, handleSavePermanentVersion);
+
+const handleDeleteVersion = asyncHandler(async (req, res, next) => {
+  try {
+    const draftRef = await resolveDraftRef(req);
+    if (!draftRef.workspace) return res.status(404).json({ error: 'Workspace not found' });
+    const result = await deleteDraftVersion(draftRef, req.params.versionId, req.user || {});
+    await logAction({
+      req,
+      user: req.user,
+      action: 'version-delete',
+      details: `Deleted version "${result.label || result.deletedVersionId}" in workspace ${draftRef.workspace.trackId || draftRef.workspace._id}`,
+      category: 'data',
+      module: 'timetable',
+      subType: 'version'
+    });
+    res.json(result);
+  } catch (err) {
+    if (err && err.statusCode === 404) {
+      return res.status(404).json({ error: 'Version not found in this workspace.' });
+    }
+    if (err && err.statusCode === 403) {
+      return res.status(403).json({ error: 'Only the editor who created or edited this version can delete it.', code: err.code || 'VERSION_DELETE_FORBIDDEN' });
+    }
+    return next(err);
+  }
+});
+router.delete('/workspaces/:workspaceId/drafts/:draftId/versions/:versionId', authMiddleware, validate(S['DELETE /workspaces/:workspaceId/drafts/:draftId/versions/:versionId']), denySudoAndPrincipal, requireWorkspaceAccess, handleDeleteVersion);
+router.delete('/workspaces/:id/versions/:versionId', authMiddleware, validate(S['DELETE /workspaces/:id/versions/:versionId']), denySudoAndPrincipal, requireWorkspaceAccess, handleDeleteVersion);
 
 const handleUndoDraftOp = asyncHandler(async (req, res, next) => {
   try {
@@ -5398,7 +6382,7 @@ router.post('/workspaces/:id/checkpoints', authMiddleware, validate(S['POST /wor
   }
 }));
 
-router.get('/workspaces/:id/checkpoints', authMiddleware, validate(S['GET /workspaces/:id/checkpoints']), requireWorkspaceAccess, asyncHandler(async (req, res, next) => {
+router.get('/workspaces/:id/checkpoints', authMiddleware, validate(S['GET /workspaces/:id/checkpoints']), ttAccess.requireFullTimetableAccess('history'), requireWorkspaceAccess, asyncHandler(async (req, res, next) => {
   try {
     const checkpoints = await M.WorkspaceCheckpoint.find({ workspaceId: req.params.id })
       .sort({ seq: -1 })
@@ -6399,7 +7383,7 @@ router.get('/workspaces/by-code/:code', authMiddleware, validate(S['GET /workspa
       return res.status(404).json({ error: 'Workspace not found' });
     }
 
-    const caller = await resolveCallerContext(req);
+    const caller = await resolveCallerContext(req).catch(() => null);
     const isCoord = await ttAccess.isCoordinatorForDept(ws.deptId, req.user, caller);
     if (isCoord) {
       return res.json({
@@ -6842,6 +7826,22 @@ router.post('/workspaces/:id/comments', authMiddleware, validate(S['POST /worksp
       status: 'open'
     });
 
+    await recordHistoryEvents(
+      { workspaceId: req.params.id, draftId: draftId || req.params.id },
+      [{
+        type: 'comment.add',
+        classId: anchor?.classId || null,
+        slotKey: anchor?.slotKey || '',
+        actionLabel: `Comment on ${anchor?.slotKey || (anchor?.classId ? 'class' : 'workspace')}: ${rawBody.slice(0, 100)}`,
+        meta: {
+          commentId: String(comment._id),
+          anchorType: anchor?.type || 'workspace',
+          body: rawBody.slice(0, 200)
+        }
+      }],
+      req.user || {}
+    ).catch(() => {});
+
     const commentEvent = {
       type: 'COMMENT_ADDED',
       workspaceId: String(req.params.id),
@@ -6874,6 +7874,21 @@ router.patch('/workspaces/:id/comments/:commentId/resolve', authMiddleware, vali
     comment.resolvedBy = req.user._id;
     comment.resolvedAt = new Date();
     await comment.save();
+
+    await recordHistoryEvents(
+      { workspaceId: req.params.id, draftId: comment.draftId || req.params.id },
+      [{
+        type: 'comment.resolve',
+        classId: comment.anchor?.classId || null,
+        slotKey: comment.anchor?.slotKey || '',
+        actionLabel: `Resolved comment on ${comment.anchor?.slotKey || (comment.anchor?.classId ? 'class' : 'workspace')}`,
+        meta: {
+          commentId: String(comment._id),
+          anchorType: comment.anchor?.type || 'workspace'
+        }
+      }],
+      req.user || {}
+    ).catch(() => {});
 
     const resolveEvent = {
       type: 'COMMENT_RESOLVED',

@@ -25,6 +25,7 @@
   'use strict';
 
   const NAME = /^[a-z0-9][a-z0-9-]{0,79}$/;
+  const TRACK_ID = /^TR-[A-Z0-9-]+$/i;
   const OBJECT_ID = /^[0-9a-f]{24}$/i;
   const OBSOLETE = ['page', 'view'];
   const OWN = ['env', 'ws', 'class'];
@@ -40,8 +41,8 @@
       .replace(/-+$/, '');
   }
 
-  // A usable name: a plain slug, and never a database id.
-  const isName = v => typeof v === 'string' && NAME.test(v) && !OBJECT_ID.test(v);
+  // A usable name: a plain slug or track id, and never a database id.
+  const isName = v => typeof v === 'string' && (NAME.test(v) || TRACK_ID.test(v)) && !OBJECT_ID.test(v);
 
   /**
    * Short readable workspace slug for URLs:
@@ -101,12 +102,16 @@
     } else if (want.runId === '' || want.runId === null || want.runId === false || want.clearRunId) {
       p.delete('runId');
     }
-    const cls = slugify(want.className);
+    const cls = (want.classTrackId && TRACK_ID.test(String(want.classTrackId)))
+      ? String(want.classTrackId).trim()
+      : slugify(want.className);
     if (isName(cls)) {
       const env = envToParam(want.env);
       if (env) p.set('env', env);
       const deptCtx = want.departments || want.dept || (want.deptCode ? { name: want.deptName, code: want.deptCode } : null);
-      const ws = workspaceSlug(want.wsName, deptCtx);
+      const ws = (want.wsTrackId && TRACK_ID.test(String(want.wsTrackId)))
+        ? String(want.wsTrackId).trim()
+        : workspaceSlug(want.wsName, deptCtx);
       if (env === 'dev' && isName(ws)) p.set('ws', ws);
       p.set('class', cls);
     }

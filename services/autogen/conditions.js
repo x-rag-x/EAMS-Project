@@ -330,45 +330,82 @@ const GEN_POLICIES = [
   { id: 'GEN-9', level: 'Hard', when: 'both', section: 'general', locked: true, name: 'Pinned Slots Never Moved', summary: 'Respects every coordinator pin and fixed activity.', details: 'Both Overwrite and Fix strategies freeze pinned cells at their exact day, period, subject, teacher, and hall.', example: 'Pinned Placement/Library hours stay fixed in every candidate.', categoryLabel: 'Pins Preservation' }
 ];
 
-function enrichRuleEntry(baseDef, locked) {
+function enrichRuleEntry(baseDef, locked, rulebookRules = null) {
   const id = baseDef.id;
   const meta = RULE_DETAILS[id] || {};
+  const rbActive = (rulebookRules && Object.prototype.hasOwnProperty.call(rulebookRules, id))
+    ? Boolean(rulebookRules[id])
+    : (id !== 'TIM-9' && id !== 'TIM-10');
+  const effectiveLocked = Boolean(locked) && rbActive && (!rulebookRules || rulebookRules['GEN-5'] !== false);
   return {
     id,
     name: baseDef.name || id,
     level: baseDef.level || 'Hard',
     section: baseDef.section || 'general',
     when: baseDef.when || 'both',
-    locked: Boolean(locked),
+    locked: effectiveLocked,
+    rulebookEnabled: rbActive,
     summary: meta.summary || baseDef.name || id,
     details: meta.details || meta.summary || baseDef.name || id,
     example: meta.example || '',
     categoryLabel: meta.categoryLabel || baseDef.section || 'General',
-    enforcement: locked
+    enforcement: effectiveLocked
       ? (CORE_INVARIANT_SET.has(id) ? 'Core Engine Invariant (Always On)' : 'Mandatory GEN-5 Gate (Always On)')
-      : (baseDef.level === 'Preference' ? 'Optional Preference Rule' : (baseDef.level === 'Warning' ? 'Optional Advisory Check' : 'Optional Hard Rule'))
+      : (!rbActive
+        ? 'Turned OFF in Timetable Rule Book'
+        : (baseDef.level === 'Preference' ? 'Optional Preference Rule' : (baseDef.level === 'Warning' ? 'Optional Advisory Check' : 'Optional Hard Rule')))
   };
 }
 
 /**
  * Returns full structured condition catalog including rulebook hover explanations for Step 3 UI.
  */
-function describeConditions() {
+function describeConditions(rulebookRules = null) {
   const defs = TTRules.RULE_DEFS || {};
-  const mapEntry = (id, locked) => enrichRuleEntry(defs[id] || { id }, locked);
+  const mapEntry = (id, locked) => enrichRuleEntry(defs[id] || { id }, locked, rulebookRules);
   return {
     locked: AutoGenShared.LOCKED_CONDITION_IDS.map(id => mapEntry(id, true)),
     selectable: AutoGenShared.SELECTABLE_CONDITION_IDS.map(id => mapEntry(id, false)),
     invariants: AutoGenShared.CORE_INVARIANT_CONDITION_IDS.map(id => mapEntry(id, true)),
-    policies: GEN_POLICIES.map(p => ({ ...p, enforcement: 'AutoGen Architecture Guarantee' }))
+    policies: GEN_POLICIES.map(p => ({
+      ...p,
+      rulebookEnabled: rulebookRules && Object.prototype.hasOwnProperty.call(rulebookRules, p.id) ? Boolean(rulebookRules[p.id]) : true,
+      enforcement: 'AutoGen Architecture Guarantee'
+    }))
   };
 }
 
 /**
- * Normalizes requested condition IDs into an effective ConditionPolicy object.
+ * Normalizes requested condition IDs into an effective ConditionPolicy object backed by Rule Book toggles.
  */
-function buildConditionPolicy(selectedConditions = []) {
-  const normalizedConditions = AutoGenShared.normalizeConditions(selectedConditions);
+function buildConditionPolicy(selectedConditions = [], rulebookRules = null) {
+  const rb = rulebookRules && typeof rulebookRules === 'object' ? rulebookRules : null;
+  const gen5Disabled = Boolean(rb && rb['GEN-5'] === false);
+  const gen2Disabled = Boolean(rb && rb['GEN-2'] === false);
+  const isOptInRule = (id) => id === 'TIM-9' || id === 'TIM-10';
+
+  const rawSelected = Array.isArray(selectedConditions) ? selectedConditions.map(x => String(x || '').trim().toUpperCase()) : [];
+  const rawSet = new Set(rawSelected);
+
+  let normalizedConditions = AutoGenShared.normalizeConditions(rawSelected);
+  if (gen5Disabled) {
+    normalizedConditions = normalizedConditions.filter(id => !LOCKED_SET.has(id) || rawSet.has(id));
+  }
+  if (rb) {
+    // Enable TIM-9 / TIM-10 automatically if turned ON in the Rule Book
+    for (const optId of ['TIM-9', 'TIM-10']) {
+      if (rb[optId] === true && !normalizedConditions.includes(optId)) {
+        normalizedConditions.push(optId);
+      }
+    }
+    // Any rule whose Rule Book flag is false disables it unless it is an opt-in rule explicitly chosen in this run's conditions
+    normalizedConditions = normalizedConditions.filter(id => {
+      if (!Object.prototype.hasOwnProperty.call(rb, id)) return true;
+      if (rb[id] !== false) return true;
+      return isOptInRule(id) && rawSet.has(id);
+    });
+  }
+
   const disabledSelectable = AutoGenShared.SELECTABLE_CONDITION_IDS.filter(
     id => !normalizedConditions.includes(id)
   );
@@ -379,11 +416,22 @@ function buildConditionPolicy(selectedConditions = []) {
 
   return {
     normalizedConditions,
+    rulebookRules: rb,
     disabledSelectable,
-    isRelaxed: disabledSelectable.length > 0,
+    isRelaxed: disabledSelectable.length > 0 || gen2Disabled || gen5Disabled,
     isEnabled(ruleId) {
       const id = String(ruleId || '').trim().toUpperCase();
-      if (LOCKED_SET.has(id) || CORE_INVARIANT_SET.has(id)) return true;
+      if (rb && Object.prototype.hasOwnProperty.call(rb, id) && rb[id] === false) {
+        if (isOptInRule(id) && rawSet.has(id)) return true;
+        return false;
+      }
+      if (rb && isOptInRule(id) && rb[id] === true) {
+        return true;
+      }
+      if (LOCKED_SET.has(id)) {
+        return !gen5Disabled || enabledSet.has(id);
+      }
+      if (CORE_INVARIANT_SET.has(id)) return true;
       if (SELECTABLE_SET.has(id)) return enabledSet.has(id);
       return true;
     },

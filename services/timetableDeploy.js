@@ -26,6 +26,8 @@ const { resolveHodTeacher } = require('../utils/timetableResolver');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { detectConflictsV2 } = require('./timetableConflicts');
 const { productionIdFor } = require('./devDrafts');
+const ttRulebook = require('./ttRulebook');
+const { syncClassSubjectSet } = require('./subjectSetService');
 
 const isModelQueryable = (model, method = 'find') => {
   if (!model || typeof model[method] !== 'function') return false;
@@ -55,6 +57,7 @@ function gridToSlotsObj(grid = [], className = '') {
  */
 async function executeDeployPipeline(commitIdOrDoc, options = {}) {
   const { actor = {}, classGrids = {}, injectedFailure = null, autoApprove = false } = options;
+  const enabledRules = options.enabledRules || await ttRulebook.getEnabledRulesMap();
 
   // Resolve commit document
   let commit = null;
@@ -136,7 +139,7 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
 
     if (classGrids[sId]) {
       resolvedClassGrids.set(sId, TTBlocks.blocksOf(classGrids[sId]));
-    } else if (Array.isArray(changedSlots) && changedSlots.length > 0) {
+    } else if (ttRulebook.isEnabledInMap(enabledRules, 'PUB-17') && Array.isArray(changedSlots) && changedSlots.length > 0) {
       const secQ = M.SectionTimetable.findOne({ classId: cId });
       const sec = await (typeof secQ?.lean === 'function' ? secQ.lean() : secQ);
       resolvedClassGrids.set(sId, applyChangedSlotsToGrid(sec?.slots || {}, changedSlots));
@@ -188,15 +191,14 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       };
     }
 
-    // F4 / PUB-22: Require status 'committed' (no uncommitted pushes)
-    if (commit.status !== 'committed') {
+    // F4 / PUB-22: Require status 'committed' when PUB-22 is active
+    if (ttRulebook.isEnabledInMap(enabledRules, 'PUB-22') && commit.status !== 'committed') {
       throw new Error(`Gate failed (PUB-22): Commit ${commit.trackId} has status '${commit.status}', must be 'committed' before deployment`);
     }
 
-    // F4 / PUB-23: Maintenance window enforcement
-    // Deployment must run inside an active, booked maintenance window for this commit
+    // F4 / PUB-23: Maintenance window enforcement when PUB-23 is active
     const now = options?.now ? new Date(options.now) : new Date();
-    if (!options?.skipWindowCheck) {
+    if (!options?.skipWindowCheck && ttRulebook.isEnabledInMap(enabledRules, 'PUB-23')) {
       let activeWindow = options?.window || null;
       if (!activeWindow && M.MaintenanceWindow && typeof M.MaintenanceWindow.find === 'function') {
         try {
@@ -226,15 +228,16 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       }
     }
 
-    // F3 / PUB-10: Re-run readiness checks at go-live with the shared submitChecks engine
-    if (commit.workspaceId) {
+    // F3 / PUB-10: Re-run readiness checks at go-live with the shared submitChecks engine when PUB-10 & PUB-3 are enabled
+    if (commit.workspaceId && ttRulebook.isEnabledInMap(enabledRules, 'PUB-10') && ttRulebook.isEnabledInMap(enabledRules, 'PUB-3')) {
       try {
         const { evaluateSubmitChecks } = require('./submitChecks');
         const checksResult = await evaluateSubmitChecks({
           workspaceId: commit.workspaceId,
           classIds: commit.classIds,
           effectiveDate: commit.effectiveDateKey || commit.effectiveDate,
-          expandCombined: true
+          expandCombined: true,
+          enabledRules
         });
         if (!checksResult.ok && checksResult.hardBlocks && checksResult.hardBlocks.length > 0) {
           throw new Error(`Gate failed (PUB-10): ${checksResult.hardBlocks[0].message || 'Readiness checks failed'}`);
@@ -498,10 +501,10 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
   // ─
   // STAGES 2–6: Post-write idempotent steps (warnings if failed)
   // ─
-  await runStage2_Assignments(commit, resolvedClassGrids, deployRun, injectedFailure);
+  await runStage2_Assignments(commit, resolvedClassGrids, deployRun, injectedFailure, enabledRules);
   await runStage3_Combined(commit, resolvedClassGrids, deployRun, actor, injectedFailure);
   await runStage4_Boards(commit, resolvedClassGrids, deployRun, injectedFailure);
-  await runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, injectedFailure);
+  await runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, injectedFailure, enabledRules);
   await runStage6_RefreshCache(commit, resolvedClassGrids, deployRun, injectedFailure);
   await runStage6b_SessionsSync(commit, resolvedClassGrids, deployRun, injectedFailure);
 
@@ -517,8 +520,19 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
   };
 }
 
+async function safeLeanFind(model, query = {}) {
+  if (!model || typeof model.find !== 'function') return [];
+  try {
+    const q = model.find(query);
+    const res = await (q && typeof q.lean === 'function' ? q.lean() : q);
+    return Array.isArray(res) ? res : [];
+  } catch (_) {
+    return [];
+  }
+}
+
 // ── Stage 2: Staff & Subject Linking and Assignments ──
-async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, injectedFailure) {
+async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, injectedFailure, enabledRules = null) {
   const stage = deployRun.stages.find(s => s.key === 2);
   if (!stage) return;
   stage.status = 'running';
@@ -528,10 +542,53 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
     if (injectedFailure && injectedFailure.stage === 2) {
       throw new Error(injectedFailure.error || 'Simulated failure at Stage 2 (Assignments)');
     }
+    if (!ttRulebook.isEnabledInMap(enabledRules, 'PUB-7') || !ttRulebook.isEnabledInMap(enabledRules, 'ENV-3')) {
+      stage.status = 'success';
+      stage.finishedAt = new Date();
+      return;
+    }
 
     let created = 0;
+    let updated = 0;
     let repointed = 0;
     let removed = 0;
+
+    // Preload lookup maps so slots missing subjectId/teacherId or carrying trackId/code still resolve cleanly
+    const [allSubjects, allTeachers, allRooms] = await Promise.all([
+      safeLeanFind(M.Subject, {}),
+      safeLeanFind(M.Teacher, {}),
+      safeLeanFind(M.Room, {})
+    ]);
+
+    const subjectById = new Map();
+    const subjectByKey = new Map();
+    for (const s of allSubjects) {
+      if (!s) continue;
+      if (s._id) subjectById.set(String(s._id), s);
+      for (const k of [s.trackId, s.code, s.courseCode, s.shortForm, s.name, s.subjectName]) {
+        if (k && String(k).trim()) subjectByKey.set(String(k).trim().toLowerCase(), s);
+      }
+    }
+
+    const teacherById = new Map();
+    const teacherByKey = new Map();
+    for (const t of allTeachers) {
+      if (!t) continue;
+      if (t._id) teacherById.set(String(t._id), t);
+      for (const k of [t.trackId, t.staffId, t.name]) {
+        if (k && String(k).trim()) teacherByKey.set(String(k).trim().toLowerCase(), t);
+      }
+    }
+
+    const roomByKey = new Map();
+    for (const r of allRooms) {
+      if (!r) continue;
+      for (const k of [r.hallNo, r.name, r.code]) {
+        if (k && String(k).trim()) roomByKey.set(String(k).trim().toLowerCase(), r);
+      }
+    }
+
+    const isObjectIdStr = (val) => /^[0-9a-fA-F]{24}$/.test(String(val || '').trim());
 
     for (const cId of commit.classIds) {
       const sId = String(cId);
@@ -539,28 +596,91 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
       const cls = await M.Class.findById(cId).lean();
       if (!cls) continue;
 
-      // Extract distinct valid (classId, subjectId, teacherId) by ID only
+      const fallbackHall = String((cls.roomId && cls.roomId.hallNo) || cls.hallNo || '').trim();
+
+      // Extract distinct valid (classId, subjectId, teacherId) tuples, resolving IDs/names/halls/periods
       const targetMap = new Map();
       for (const slot of grid) {
         if (!slot) continue;
-        const sIdVal = slot.subjectId ? String(slot.subjectId) : null;
-        const tIdVal = slot.teacherId ? String(slot.teacherId) : null;
-        if (!sIdVal || !tIdVal) continue; // By ID only (D23)
+        if (slot.kind === 'activity' || slot.activityId) continue;
+
+        const rawSubjId = slot.subjectId ? String(slot.subjectId).trim() : '';
+        const subjDoc = (rawSubjId && subjectById.get(rawSubjId))
+          || (rawSubjId && subjectByKey.get(rawSubjId.toLowerCase()))
+          || (slot.subjectCode && subjectByKey.get(String(slot.subjectCode).trim().toLowerCase()))
+          || (slot.code && subjectByKey.get(String(slot.code).trim().toLowerCase()))
+          || (slot.subject && subjectById.get(String(slot.subject).trim()))
+          || (slot.subject && subjectByKey.get(String(slot.subject).trim().toLowerCase()))
+          || null;
+
+        const rawTchId = slot.teacherId
+          ? String(slot.teacherId).trim()
+          : (slot.staffId ? String(slot.staffId).trim() : '');
+        const tchDoc = (rawTchId && teacherById.get(rawTchId))
+          || (rawTchId && teacherByKey.get(rawTchId.toLowerCase()))
+          || (slot.teacherTrackId && teacherByKey.get(String(slot.teacherTrackId).trim().toLowerCase()))
+          || (slot.staffId && teacherByKey.get(String(slot.staffId).trim().toLowerCase()))
+          || (slot.teacher && teacherById.get(String(slot.teacher).trim()))
+          || (slot.teacher && teacherByKey.get(String(slot.teacher).trim().toLowerCase()))
+          || (slot.teacherName && teacherByKey.get(String(slot.teacherName).trim().toLowerCase()))
+          || null;
+
+        const sIdVal = subjDoc?._id ? String(subjDoc._id) : rawSubjId;
+        const tIdVal = tchDoc?._id ? String(tchDoc._id) : rawTchId;
+        if (!sIdVal || !tIdVal) continue;
+
+        const resolvedSubjName = (subjDoc && (subjDoc.name || subjDoc.subjectName))
+          || (slot.subject && !isObjectIdStr(slot.subject) ? String(slot.subject).trim() : '')
+          || (slot.subjectName ? String(slot.subjectName).trim() : '')
+          || '';
+        const resolvedTchName = (tchDoc && tchDoc.name)
+          || (slot.teacher && !isObjectIdStr(slot.teacher) ? String(slot.teacher).trim() : '')
+          || (slot.teacherName ? String(slot.teacherName).trim() : '')
+          || '';
+
+        const slotHall = String(slot.room || slot.hallNo || slot.roomName || '').trim();
+        const spanCount = slot.isContinuation ? 0 : Math.max(1, Number(slot.span || slot.duration || 1) || 1);
+        const slotIsLab = Boolean(
+          slot.isLab
+          || String(slot.type || '').toLowerCase() === 'lab'
+          || Number(slot.span || slot.duration || 1) >= 2
+          || (subjDoc && String(subjDoc.type || '').toLowerCase() === 'lab')
+        );
+        const slotRoomId = (slot.roomId && mongoose.isValidObjectId(slot.roomId))
+          ? slot.roomId
+          : (slotHall && roomByKey.get(slotHall.toLowerCase())?._id) || null;
 
         const key = `${sIdVal}_${tIdVal}`;
         if (!targetMap.has(key)) {
           targetMap.set(key, {
             subjectId: sIdVal,
             teacherId: tIdVal,
-            subjectName: slot.subject || '',
-            teacherName: slot.teacher || '',
-            hallNo: slot.room || cls.hallNo || ''
+            subjectName: resolvedSubjName,
+            teacherName: resolvedTchName,
+            halls: slotHall ? [slotHall] : [],
+            roomId: slotRoomId,
+            periodsPerWeek: spanCount,
+            isLab: slotIsLab
           });
+        } else {
+          const entry = targetMap.get(key);
+          if (slotHall && !entry.halls.includes(slotHall)) entry.halls.push(slotHall);
+          if (!entry.roomId && slotRoomId) entry.roomId = slotRoomId;
+          if (!entry.subjectName && resolvedSubjName) entry.subjectName = resolvedSubjName;
+          if (!entry.teacherName && resolvedTchName) entry.teacherName = resolvedTchName;
+          entry.periodsPerWeek += spanCount;
+          if (slotIsLab) entry.isLab = true;
         }
       }
 
       // Upsert/repoint assignments for each distinct tuple
       for (const item of targetMap.values()) {
+        const hallNo = (item.halls.length > 0 ? item.halls.join(', ') : fallbackHall).slice(0, 64);
+        const resolvedRoomId = item.roomId || (hallNo && roomByKey.get(hallNo.toLowerCase())?._id) || cls.roomId?._id || cls.roomId || null;
+        const safeDeptCode = (cls.deptCode && /^(?:$|[A-Za-z0-9._:/ -]+)$/.test(String(cls.deptCode)))
+          ? String(cls.deptCode)
+          : '';
+
         const existing = await M.Assignment.findOne({
           classId: sId,
           subjectId: item.subjectId,
@@ -568,13 +688,39 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
         });
 
         if (existing) {
-          // If existing is manual, NEVER overwrite source
           if (existing.source !== 'manual') {
             existing.source = 'timetable';
             existing.timetableTrackId = commit.trackId;
-            existing.hallNo = item.hallNo || existing.hallNo;
+            if (cls.name) existing.className = cls.name;
+            if (item.subjectName) existing.subjectName = item.subjectName;
+            if (item.teacherName) existing.teacherName = item.teacherName;
+            if (hallNo) existing.hallNo = hallNo;
+            if (resolvedRoomId) existing.roomId = resolvedRoomId;
+            if (item.periodsPerWeek > 0) existing.periodsPerWeek = item.periodsPerWeek;
+            existing.isLab = Boolean(item.isLab);
+            if (cls.deptName) existing.deptName = cls.deptName;
+            if (safeDeptCode !== undefined) existing.deptCode = safeDeptCode;
             await existing.save();
             repointed++;
+          } else {
+            // Preserve manual source, but sync hall / room / periods if updated in timetable
+            let manualChanged = false;
+            if (hallNo && hallNo !== existing.hallNo) {
+              existing.hallNo = hallNo;
+              manualChanged = true;
+            }
+            if (resolvedRoomId && String(existing.roomId || '') !== String(resolvedRoomId)) {
+              existing.roomId = resolvedRoomId;
+              manualChanged = true;
+            }
+            if (item.periodsPerWeek > 0 && existing.periodsPerWeek !== item.periodsPerWeek) {
+              existing.periodsPerWeek = item.periodsPerWeek;
+              manualChanged = true;
+            }
+            if (manualChanged) {
+              await existing.save();
+              updated++;
+            }
           }
         } else {
           await M.Assignment.create({
@@ -584,9 +730,12 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
             subjectName: item.subjectName,
             teacherId: item.teacherId,
             teacherName: item.teacherName,
-            hallNo: item.hallNo,
+            hallNo,
+            roomId: resolvedRoomId,
+            periodsPerWeek: item.periodsPerWeek > 0 ? item.periodsPerWeek : 4,
+            isLab: Boolean(item.isLab),
             deptName: cls.deptName || '',
-            deptCode: cls.deptCode || '',
+            deptCode: safeDeptCode,
             source: 'timetable',
             timetableTrackId: commit.trackId,
             remarks: 'Auto-synchronized from approved production timetable'
@@ -599,8 +748,7 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
       const currentKeys = new Set(Array.from(targetMap.keys()));
       const oldTimetableAssignments = await M.Assignment.find({
         classId: sId,
-        source: 'timetable',
-        timetableTrackId: { $ne: commit.trackId }
+        source: 'timetable'
       });
 
       for (const oldRow of oldTimetableAssignments) {
@@ -610,13 +758,19 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
           removed++;
         }
       }
+
+      if (isModelQueryable(M.ClassSubjectSet, 'findOne')) {
+        const allForClass = await safeLeanFind(M.Assignment, { classId: sId });
+        await syncClassSubjectSet(sId, allForClass, deployRun.startedBy || {}).catch(() => {});
+      }
     }
 
-    deployRun.report.assignments = { created, updated: 0, repointed, removed, orphans: [] };
+    deployRun.report.assignments = { created, updated, repointed, removed, orphans: [] };
     stage.status = 'success';
     stage.finishedAt = new Date();
-    stage.counts = { created, repointed, removed };
+    stage.counts = { created, updated, repointed, removed };
   } catch (err) {
+    console.warn('[Timetable Deploy Stage 2] Assignment sync warning:', err.message || err);
     stage.status = 'warning';
     stage.finishedAt = new Date();
     stage.error = err.message;
@@ -707,7 +861,7 @@ async function runStage4_Boards(commit, resolvedClassGrids, deployRun, injectedF
 }
 
 // ── Stage 5: Notify ──
-async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, injectedFailure) {
+async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, injectedFailure, enabledRules = null) {
   const stage = deployRun.stages.find(s => s.key === 5);
   if (!stage) return;
   stage.status = 'running';
@@ -716,6 +870,11 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
   try {
     if (injectedFailure && injectedFailure.stage === 5) {
       throw new Error(injectedFailure.error || 'Simulated failure at Stage 5 (Notifications)');
+    }
+    if (!ttRulebook.isEnabledInMap(enabledRules, 'PUB-20')) {
+      stage.status = 'success';
+      stage.finishedAt = new Date();
+      return;
     }
 
     let teachersNotified = 0;
@@ -1271,12 +1430,19 @@ async function runStage7_Finalize(commit, deployRun, actor) {
     } catch (_) {}
   }
 
-  // Unlock deployed drafts back to editing with the new baseTrackId (Open Item 5)
+  // Unlock deployed drafts back to editing with the new Production head without resetting their grid (Open Item 5)
   if (commit.workspaceId && M.WorkspaceClassDraft) {
     try {
       await M.WorkspaceClassDraft.updateMany(
         { workspaceId: commit.workspaceId, classId: { $in: commit.classIds } },
-        { $set: { state: 'editing', baseTrackId: commit.trackId } }
+        {
+          $set: {
+            state: 'editing',
+            baseTrackId: commit.trackId,
+            baseSeq: commit.seq || 0,
+            submittedTrackId: null
+          }
+        }
       );
     } catch (_) {}
   }

@@ -9,6 +9,7 @@ const mongoose = require('mongoose');
 const M = require('../models');
 const { resolveAccess } = require('../utils/resolveAccess');
 const { isRealSudoUser } = require('./ttAccess');
+const ttRulebook = require('./ttRulebook');
 const {
   ScratchpadCryptoError,
   getDerivedKey,
@@ -230,17 +231,20 @@ function validateAndSanitizeMarkers(rawMarkers) {
   });
 }
 
-function validateAndSanitizeScratchpadPayload(body) {
+function validateAndSanitizeScratchpadPayload(body, enabledRules = null) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new ScratchpadHttpError(400, 'Scratchpad payload must be a JSON object.', 'INVALID_INPUT');
   }
+  const scr2 = ttRulebook.isEnabledInMap(enabledRules, 'SCR-2');
+  const scr3 = ttRulebook.isEnabledInMap(enabledRules, 'SCR-3');
+  const scr4 = ttRulebook.isEnabledInMap(enabledRules, 'SCR-4');
 
   const out = {};
   if (body.notes !== undefined) {
     if (!Array.isArray(body.notes)) {
       throw new ScratchpadHttpError(400, 'notes must be an array.', 'INVALID_INPUT');
     }
-    if (body.notes.length > CAPS.notes) {
+    if (scr2 && body.notes.length > CAPS.notes) {
       throw new ScratchpadHttpError(400, `Maximum ${CAPS.notes} notes allowed (Rule SCR-2). Received ${body.notes.length}.`, 'SCR-2');
     }
     out.notes = body.notes.map(validateAndSanitizeNote);
@@ -250,7 +254,7 @@ function validateAndSanitizeScratchpadPayload(body) {
     if (!Array.isArray(body.savedSlots)) {
       throw new ScratchpadHttpError(400, 'savedSlots must be an array.', 'INVALID_INPUT');
     }
-    if (body.savedSlots.length > CAPS.savedSlots) {
+    if (scr3 && body.savedSlots.length > CAPS.savedSlots) {
       throw new ScratchpadHttpError(400, `Maximum ${CAPS.savedSlots} saved slots allowed (Rule SCR-3). Received ${body.savedSlots.length}.`, 'SCR-3');
     }
     out.savedSlots = body.savedSlots.map(s => validateAndSanitizeSlot(s, 'savedAt'));
@@ -260,7 +264,7 @@ function validateAndSanitizeScratchpadPayload(body) {
     if (!Array.isArray(body.clipboardHistory)) {
       throw new ScratchpadHttpError(400, 'clipboardHistory must be an array.', 'INVALID_INPUT');
     }
-    if (body.clipboardHistory.length > CAPS.clipboardHistory) {
+    if (scr4 && body.clipboardHistory.length > CAPS.clipboardHistory) {
       throw new ScratchpadHttpError(400, `Maximum ${CAPS.clipboardHistory} clipboard slots allowed (Rule SCR-4). Received ${body.clipboardHistory.length}.`, 'SCR-4');
     }
     out.clipboardHistory = body.clipboardHistory.map(s => validateAndSanitizeSlot(s, 'copiedAt'));
@@ -449,12 +453,13 @@ async function getPersonalScratchpad(user) {
   return decryptScratchpadDoc(doc, { allowPlainLegacy: true });
 }
 
-async function syncPersonalScratchpad(user, rawBody) {
+async function syncPersonalScratchpad(user, rawBody, opts = {}) {
   getDerivedKey();
   await assertDbReady(M.UserTimetableScratchpad, 'findOne');
   await assertDbReady(M.UserTimetableScratchpad, 'findOneAndUpdate');
 
-  const sanitized = validateAndSanitizeScratchpadPayload(rawBody);
+  const enabledRules = opts.enabledRules || await ttRulebook.getEnabledRulesMap();
+  const sanitized = validateAndSanitizeScratchpadPayload(rawBody, enabledRules);
   const userId = resolveScratchpadUserId(user);
   if (!userId) {
     throw new ScratchpadHttpError(401, 'Invalid user identity for scratchpad sync.', 'INVALID_USER');
@@ -482,20 +487,30 @@ async function syncPersonalScratchpad(user, rawBody) {
     activeNoteId: sanitized.activeNoteId !== undefined ? sanitized.activeNoteId : existingPlain.activeNoteId
   };
 
-  const merged = mergeScratchpadStates(existingPlain, incomingForMerge);
+  const scr2Enabled = ttRulebook.isEnabledInMap(enabledRules, 'SCR-2');
+  const scr3Enabled = ttRulebook.isEnabledInMap(enabledRules, 'SCR-3');
+  const scr4Enabled = ttRulebook.isEnabledInMap(enabledRules, 'SCR-4');
+  const merged = mergeScratchpadStates(existingPlain, incomingForMerge, {
+    ignoreNotesCap: !scr2Enabled,
+    ignoreSavedSlotsCap: !scr3Enabled,
+    ignoreClipboardCap: !scr4Enabled
+  });
   if (!merged.ok) {
     const first = merged.overLimit[0];
     const codeMap = { notes: 'SCR-2', savedSlots: 'SCR-3', clipboardHistory: 'SCR-4' };
-    throw new ScratchpadHttpError(
-      400,
-      `Merged scratchpad exceeds ${first.scope} limit (${first.count} of max ${first.limit}). Remove items before syncing.`,
-      codeMap[first.scope] || 'LIMIT_EXCEEDED',
-      { overLimit: merged.overLimit }
-    );
+    const code = codeMap[first.scope] || 'LIMIT_EXCEEDED';
+    if (!code || ttRulebook.isEnabledInMap(enabledRules, code)) {
+      throw new ScratchpadHttpError(
+        400,
+        `Merged scratchpad exceeds ${first.scope} limit (${first.count} of max ${first.limit}). Remove items before syncing.`,
+        code,
+        { overLimit: merged.overLimit }
+      );
+    }
   }
 
-  // Enforce SCR-2: if notes exist after merge, at least one note must remain open
-  if (merged.state.notes.length > 0 && !merged.state.notes.some(n => n.isOpen !== false)) {
+  // Enforce SCR-2 when enabled: if notes exist after merge, at least one note must remain open
+  if (scr2Enabled && merged.state.notes.length > 0 && !merged.state.notes.some(n => n.isOpen !== false)) {
     throw new ScratchpadHttpError(400, 'Cannot close the last open note (Rule SCR-2).', 'SCR-2');
   }
 
@@ -649,7 +664,11 @@ async function listUserShares(user) {
   return { outgoing, incoming };
 }
 
-async function createOrUpdateShare(user, body) {
+async function createOrUpdateShare(user, body, opts = {}) {
+  const enabledRules = opts.enabledRules || await ttRulebook.getEnabledRulesMap();
+  if (!ttRulebook.isEnabledInMap(enabledRules, 'SCR-9')) {
+    throw new ScratchpadHttpError(403, 'Scratchpad sharing is currently turned off in the Timetable Rule Book (Rule SCR-9).', 'SCR-9');
+  }
   getDerivedKey();
   await assertDbReady(M.ScratchpadShare, 'findOne');
   await assertDbReady(M.ScratchpadShare, 'create');
@@ -745,7 +764,11 @@ async function createOrUpdateShare(user, body) {
   return { share: created.toObject ? created.toObject() : created, created: true };
 }
 
-async function updateShare(user, shareIdRaw, body) {
+async function updateShare(user, shareIdRaw, body, opts = {}) {
+  const enabledRules = opts.enabledRules || await ttRulebook.getEnabledRulesMap();
+  if (!ttRulebook.isEnabledInMap(enabledRules, 'SCR-9')) {
+    throw new ScratchpadHttpError(403, 'Scratchpad sharing is currently turned off in the Timetable Rule Book (Rule SCR-9).', 'SCR-9');
+  }
   await assertDbReady(M.ScratchpadShare, 'findById');
   if (!mongoose.isValidObjectId(String(shareIdRaw || ''))) {
     throw new ScratchpadHttpError(400, 'Invalid shareId.', 'INVALID_ID');

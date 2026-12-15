@@ -221,7 +221,7 @@
 .yr-modal-hd{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px 22px; border-bottom:1px solid var(--brl); background:#fff; }
 .yr-modal-title{ font-size:16.5px; font-weight:700; color:var(--td); line-height:1.25; }
 .yr-modal-sub{ font-size:12px; color:var(--tmu); margin-top:2px; }
-.yr-modal-close{ width:32px; height:32px; border-radius:9px; border:0; background:transparent; color:var(--tmu); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+.yr-modal-close{ width:32px; height:32px; border-radius:9px; border:1px solid rgba(27,94,32,0.22); background:var(--gLt,#e8f5e9); color:var(--gD,#1b5e20); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:all .2s; }
 .yr-modal-close:hover{ background:var(--gP); color:var(--td); }
 .yr-modal-body{ padding:20px 22px; max-height:72vh; overflow-y:auto; }
 .yr-modal-ft{ display:flex; align-items:center; justify-content:flex-end; gap:10px; padding:14px 22px; border-top:1px solid var(--brl); background:#fafcfa; }

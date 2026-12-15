@@ -13,6 +13,7 @@
 const mongoose = require('mongoose');
 const M = require('../models');
 const ttChecks = require('./ttChecks');
+const ttRulebook = require('./ttRulebook');
 const TTTime = require('../public/js/shared/ttTime.shared');
 const TTBlocks = require('../public/js/shared/ttBlocks.shared');
 const { timingSetCodeForYear } = require('../utils/timingSet');
@@ -327,12 +328,14 @@ async function validateManualOps(draftRef = {}, ops = [], opts = {}) {
 
   let denied;
   try {
+    const enabledRules = opts.enabledRules || await ttRulebook.getEnabledRulesMap();
     denied = await ttChecks.permissionFindings({
       ops: permOps,
       baseSlots,
       subjects,
       caller: opts.caller,
-      workspaceDeptId
+      workspaceDeptId,
+      enabledRules
     });
   } catch (permErr) {
     console.error('[matrixOpsValidator] permission check failed:', permErr && permErr.stack || permErr);
