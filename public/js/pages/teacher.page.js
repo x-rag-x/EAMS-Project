@@ -4645,6 +4645,23 @@ var _memStore = {};
       timingSets = (typeof TeacherTimetable !== 'undefined' && TeacherTimetable.CANONICAL_TIMING_SETS) || [];
     }
     var slots      = getMyTimetable();
+    var icsEnabled = Boolean(
+      (window._portalPolicy && window._portalPolicy.models && window._portalPolicy.models.modelPersonalIcsExport === true) ||
+      (window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelPersonalIcsExport === true)
+    );
+    var existingIcsBar = document.getElementById('tch-personal-ics-bar');
+    if (icsEnabled) {
+      if (!existingIcsBar && container.parentNode) {
+        var bar = document.createElement('div');
+        bar.id = 'tch-personal-ics-bar';
+        bar.style.cssText = 'display:flex;justify-content:flex-end;margin-bottom:10px;';
+        bar.innerHTML = '<button type="button" class="btn-out btn-sm" onclick="downloadPersonalTimetableIcs()" style="border-color:var(--gK,#15803d);color:var(--gD,#14532d);font-weight:600;"><re-icon icon="calendar" size="13"></re-icon> Export Calendar (.ics)</button>';
+        container.parentNode.insertBefore(bar, container);
+      }
+    } else if (existingIcsBar) {
+      existingIcsBar.remove();
+    }
+
     var blendEnabled = Boolean(
       (window._portalPolicy && window._portalPolicy.models && window._portalPolicy.models.modelBlendSubjects) ||
       (window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelBlendSubjects)
@@ -12288,3 +12305,30 @@ document.addEventListener('DOMContentLoaded', function () {
   if (window.MusterNotifications) window.MusterNotifications.watchBell({ badgeId: 'nbadge' });
 });
 if (window.MusterSidebar) window.MusterSidebar.configure({ profile: function () { window.nav('profile'); }, notifications: function () { window.toggleNotificationDropdown(); } });
+
+
+async function downloadPersonalTimetableIcs() {
+  try {
+    var tok = (typeof getToken === 'function' ? getToken() : null) || sessionStorage.getItem('eams_token') || '';
+    var resp = await fetch('/api/timetable/personal-ics', {
+      headers: tok ? { Authorization: 'Bearer ' + tok } : {}
+    });
+    if (!resp.ok) {
+      var j = await resp.json().catch(function () { return {}; });
+      throw new Error(j.error || ('HTTP ' + resp.status));
+    }
+    var blob = await resp.blob();
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'Muster_Timetable.ics';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    if (typeof showToast === 'function') showToast('Personal timetable (.ics) downloaded.', 'success');
+  } catch (err) {
+    if (typeof showToast === 'function') showToast((err && err.message) || 'Calendar export unavailable.', 'error');
+  }
+}
+window.downloadPersonalTimetableIcs = downloadPersonalTimetableIcs;

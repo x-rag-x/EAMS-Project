@@ -343,7 +343,7 @@ router.get('/data-safety/overview', authMiddleware, validate(S['GET /data-safety
 }));
 
 // GET /api/system/backup/download/:backupId - Redirect to Google Drive cloud backup
-router.get('/backup/download/:backupId', authMiddleware, validate(S['GET /backup/download/:backupId']), requirePage('control', 'view', { tab: 'backup' }), checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), asyncHandler(async (req, res, next) => {
+router.get('/backup/download/:backupId', authMiddleware, requireSudoAdmin, validate(S['GET /backup/download/:backupId']), requirePage('control', 'view', { tab: 'backup' }), checkControlPortalGuard, checkModuleGuard('modelBackup', 'Database Backup'), asyncHandler(async (req, res, next) => {
   try {
     const backupId = sanitizeToString(req.params.backupId);
     if (!backupId || !backupId.startsWith('EAMS_BK_')) {
@@ -352,7 +352,16 @@ router.get('/backup/download/:backupId', authMiddleware, validate(S['GET /backup
 
     const log = await M.Log.findOne({ 'metadata.backupId': backupId }).lean();
     if (log && log.metadata && log.metadata.driveUrl) {
-      return res.redirect(log.metadata.driveUrl);
+      try {
+        const parsedDriveUrl = new URL(String(log.metadata.driveUrl));
+        const allowedHosts = ['drive.google.com', 'docs.google.com'];
+        if (parsedDriveUrl.protocol !== 'https:' || !allowedHosts.includes(parsedDriveUrl.hostname.toLowerCase())) {
+          return res.status(400).json({ error: 'Invalid backup archive URL host' });
+        }
+        return res.redirect(parsedDriveUrl.toString());
+      } catch (_) {
+        return res.status(400).json({ error: 'Invalid backup archive URL' });
+      }
     }
     return res.status(404).json({ error: 'Backup archive stored in Google Drive. Check notification email or Google Drive backup folder.' });
   } catch (err) {
@@ -696,7 +705,7 @@ router.get('/dbstats', authMiddleware, validate(S['GET /dbstats']), requirePage(
   } catch (err) { return next(err); }
 }));
 
-router.get('/serverlogs', authMiddleware, validate(S['GET /serverlogs']), requirePage('control', 'view'), (req, res) => {
+router.get('/serverlogs', authMiddleware, requireSudoAdmin, validate(S['GET /serverlogs']), requirePage('control', 'view'), (req, res) => {
   const sinceStr = sanitizeToString(req.query.since);
   const since = sinceStr ? new Date(sinceStr) : null;
   const logs = since ? _serverLogs.filter(l => new Date(l.time) > since) : _serverLogs.slice(-100);

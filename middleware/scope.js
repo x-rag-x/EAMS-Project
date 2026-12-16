@@ -35,10 +35,10 @@ async function scopeMiddleware(req, res, next) {
     // Check Principal privilege
     const isPrincipalUser = isSudoAdmin(req.user) ||
       req.user.isPrincipal === true ||
-      specials.some(s => s.option === 'isPrincipal');
+      specials.some(s => s && s.option === 'isPrincipal' && s.value !== false && s.value !== 'false');
 
     // Check HOD privilege
-    const isHodUser = req.user.role === 'hod' || req.user.isHod === true || specials.some(s => s && s.option === 'isHod');
+    const isHodUser = req.user.role === 'hod' || req.user.isHod === true || specials.some(s => s && s.option === 'isHod' && s.value !== false && s.value !== 'false');
     let userHodDeptCode = null;
 
     if (isHodUser) {

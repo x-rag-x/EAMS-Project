@@ -716,14 +716,33 @@
    */
   function resolveTeacherPolicyFromMap(teacherDoc, policyMap) {
     const empty = { hasPolicy: false, desig: (teacherDoc && teacherDoc.designation) || 'Default', weeklyMin: null, weeklyMax: null, floorLoad: null, allowedMax: null };
+    const ov = teacherDoc && teacherDoc.workloadOverride && typeof teacherDoc.workloadOverride === 'object' ? teacherDoc.workloadOverride : null;
+    const hasCustomMax = Boolean(ov && ov.maxPerWeek !== null && ov.maxPerWeek !== undefined && Number(ov.maxPerWeek) > 0);
+    const desig = String((teacherDoc && teacherDoc.designation) || '').trim();
+    const pol = (policyMap && typeof policyMap === 'object')
+      ? ((desig && (policyMap[desig] || policyMap[desig.toLowerCase()])) || policyMap['Default'] || policyMap['default'] || null)
+      : null;
+
+    if (hasCustomMax) {
+      const ovMax = Number(ov.maxPerWeek);
+      const polMin = pol ? (pol.weeklyMin !== undefined && pol.weeklyMin !== null ? Number(pol.weeklyMin) : Number(pol.minPerWeek)) : null;
+      const polFloor = pol ? (pol.floor !== undefined && pol.floor !== null ? Number(pol.floor) : Number(pol.floorLoad)) : 0;
+      const ovMin = (ov.minPerWeek !== null && ov.minPerWeek !== undefined && Number(ov.minPerWeek) > 0) ? Number(ov.minPerWeek) : (Number.isFinite(polMin) && polMin > 0 ? polMin : null);
+      const ovFloor = (ov.floorLoad !== null && ov.floorLoad !== undefined && Number.isFinite(Number(ov.floorLoad))) ? Number(ov.floorLoad) : (Number.isFinite(polFloor) && polFloor >= 0 ? polFloor : 0);
+      return {
+        hasPolicy: true,
+        desig: (desig || 'Custom') + ' · Custom',
+        weeklyMin: ovMin,
+        weeklyMax: ovMax,
+        floorLoad: ovFloor,
+        allowedMax: ovMax,
+        isCustomOverride: true
+      };
+    }
+
     if (!policyMap || typeof policyMap !== 'object' || Object.keys(policyMap).length === 0) {
       return empty;
     }
-    const desig = String((teacherDoc && teacherDoc.designation) || '').trim();
-    const pol = (desig && (policyMap[desig] || policyMap[desig.toLowerCase()]))
-      || policyMap['Default']
-      || policyMap['default']
-      || null;
     if (!pol || typeof pol !== 'object') return empty;
     const rawMax = pol.weeklyMax !== undefined && pol.weeklyMax !== null ? Number(pol.weeklyMax) : Number(pol.maxPerWeek);
     if (!Number.isFinite(rawMax) || rawMax <= 0) return empty;

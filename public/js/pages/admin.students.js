@@ -317,7 +317,10 @@
 
   function options() {
     var f = state.filters;
-    var depts = cached('depts');
+    var depts = cached('depts').filter(function (d) {
+      var cat = String((d && d.category) || 'programme').toLowerCase();
+      return cat !== 'supporting' && cat !== 'service';
+    });
     var batchKey = f.batch ? normBatch(f.batch) : '';
     var classes = cached('classes').filter(function (c) {
       var dept = String((c.deptId && c.deptId._id) || c.deptId || '');

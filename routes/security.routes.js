@@ -23,7 +23,7 @@ function resolveActorFromRequest(req) {
     if (!authHeader.startsWith('Bearer ')) return null;
     const token = authHeader.slice(7).trim();
     if (!token) return null;
-    const decoded = jwt.verify(token, cfg.JWT_SECRET);
+    const decoded = jwt.verify(token, cfg.JWT_SECRET, { algorithms: ['HS256'] });
     if (!decoded || typeof decoded !== 'object') return null;
     return {
       trackId: decoded.trackId || '',

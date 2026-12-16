@@ -213,6 +213,7 @@ function getCardValues(cardKey) {
       modelUndo: document.getElementById('mod-undo') ? document.getElementById('mod-undo').checked : true,
       modelAddStudent: document.getElementById('mod-addstud') ? document.getElementById('mod-addstud').checked : true,
       modelExportSheet: document.getElementById('mod-export') ? document.getElementById('mod-export').checked : true,
+      modelPersonalIcsExport: document.getElementById('mod-personal-ics') ? document.getElementById('mod-personal-ics').checked : false,
       moduleDelUseAdminPass: document.getElementById('mod-delpass') ? document.getElementById('mod-delpass').checked : true,
       requireHodApproval: document.getElementById('mod-hodapproval') ? document.getElementById('mod-hodapproval').checked : true,
       modelSmartBoards: document.getElementById('mod-smartboards') ? document.getElementById('mod-smartboards').checked : true,
@@ -582,6 +583,7 @@ function loadAllSettings() {
       setChk('mod-undo', mod.modelUndo !== false);
       setChk('mod-addstud', mod.modelAddStudent !== false);
       setChk('mod-export', mod.modelExportSheet !== false);
+  setChk('mod-personal-ics', mod.modelPersonalIcsExport === true);
       setChk('mod-delpass', mod.moduleDelUseAdminPass !== false);
       setChk('mod-hodapproval', mod.requireHodApproval !== false);
       setChk('mod-smartboards', mod.modelSmartBoards !== false);
@@ -911,6 +913,7 @@ function restoreCardValues(cardKey, snapshot) {
     setChk('mod-undo', d.modelUndo !== false);
     setChk('mod-addstud', d.modelAddStudent !== false);
     setChk('mod-export', d.modelExportSheet !== false);
+  setChk('mod-personal-ics', d.modelPersonalIcsExport === true);
     setChk('mod-delpass', d.moduleDelUseAdminPass !== false);
     setChk('mod-hodapproval', d.requireHodApproval !== false);
     setChk('mod-smartboards', d.modelSmartBoards !== false);

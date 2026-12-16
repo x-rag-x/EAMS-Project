@@ -724,28 +724,29 @@ function executeAction() {
     return;
   }
   if (currentAction === "resetSettings") {
-    var pw = window.prompt("Enter your admin password to reset all settings to factory defaults:");
-    if (!pw || !pw.trim()) {
-      if (btn) btn.disabled = false;
-      closeConfirm();
-      return;
-    }
-    showProgress("Restoring factory defaults…", 50);
-    withBtn(btn, {
-      busy: 'Resetting…',
-      done: 'Reset',
-      doneMs: 600,
-      onDone: function () { closeConfirm(); }
-    }, function () {
-      return apiCall("POST", "/settings/reset", { password: pw.trim() })
-        .then(function (r) {
-          if (r && r.error) throw new Error(r.error);
-          notifyControlSettingsChanged("all");
-          if (typeof loadControlPages === "function") loadControlPages();
-          if (typeof loadOverview === "function") loadOverview();
-          logLine("All settings reset to factory defaults in MongoDB", "warn");
-          return r;
-        });
+    requestDestructivePassword().then(function (pw) {
+      if (!pw || !String(pw).trim()) {
+        if (btn) btn.disabled = false;
+        closeConfirm();
+        return;
+      }
+      showProgress("Restoring factory defaults…", 50);
+      return withBtn(btn, {
+        busy: 'Resetting…',
+        done: 'Reset',
+        doneMs: 600,
+        onDone: function () { closeConfirm(); }
+      }, function () {
+        return apiCall("POST", "/settings/reset", { password: String(pw).trim() })
+          .then(function (r) {
+            if (r && r.error) throw new Error(r.error);
+            notifyControlSettingsChanged("all");
+            if (typeof loadControlPages === "function") loadControlPages();
+            if (typeof loadOverview === "function") loadOverview();
+            logLine("All settings reset to factory defaults in MongoDB", "warn");
+            return r;
+          });
+      });
     }).catch(function () {
       closeConfirm();
       if (typeof dbToast === "function") dbToast("We couldn’t complete that action just now. Try again, or reload the page if it keeps happening.", "error");
@@ -2133,7 +2134,7 @@ function renderUGTable() {
       var subInfo = "";
       if (role === "student") {
         idDisplay = '<div style="font-weight:700;font-family:\'JetBrains Mono\',monospace;color:var(--gD);">' + escapeHtml(u.registerNo || '—') + '</div>';
-        subInfo = '<div style="font-weight:600;">' + escapeHtml(u.class || '—') + (u.section ? ' (' + u.section + ')' : '') + (u.isRep ? ' <re-icon icon="sparkles"></re-icon> Rep' : '') + '</div>' +
+        subInfo = '<div style="font-weight:600;">' + escapeHtml(u.class || '—') + (u.section ? ' (' + escapeHtml(u.section) + ')' : '') + (u.isRep ? ' <re-icon icon="sparkles"></re-icon> Rep' : '') + '</div>' +
           '<div style="font-size:11px;color:var(--tmu);">' + escapeHtml(u.department || '') + '</div>';
       } else if (role === "teacher") {
         idDisplay = '<div style="font-weight:700;font-family:\'JetBrains Mono\',monospace;color:var(--gD);">' + escapeHtml(u.employeeNo || '—') + '</div>';

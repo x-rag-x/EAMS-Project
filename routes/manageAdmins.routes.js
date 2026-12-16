@@ -216,7 +216,7 @@ router.post('/', authMiddleware, requirePortalAdminsAccess('edit'), validate(S['
       }
       const callerActions = Array.isArray(callerManage.actions) ? callerManage.actions : [];
       const callerTabs = Array.isArray(callerManage.allowedTabs) ? callerManage.allowedTabs : [];
-      const callerHasAllTabs = callerTabs.includes('*') || allManageTabs.every(t => callerTabs.includes(t));
+      const callerHasAllTabs = callerTabs.includes('*') || allowedManageTabs.every(t => callerTabs.includes(t));
 
       if (!callerHasAllTabs) {
         const unauthorizedTab = requestedPerms.find(p => !callerTabs.includes(p));
@@ -332,22 +332,26 @@ router.delete('/:id', authMiddleware, requirePortalAdminsAccess('edit'), validat
       return res.status(403).json({ error: 'Access denied: faculty member is outside your department scope' });
     }
 
-    const isTargetSudo = teacher.pageRights?.accessRole === 'sudoAdmin' || (Array.isArray(teacher.specials) && teacher.specials.some(s => s && s.option === 'isAdmin'));
+    const isCallerSudo = isSudo(req) || isSudoAdmin(req.user);
+    const isTargetSudo = teacher.pageRights?.accessRole === 'sudoAdmin' || isSudoAdmin(teacher);
     if (isTargetSudo) {
       const lastCheck = await assertNotLastSudoAdmin(teacher._id);
       if (!lastCheck.allowed) {
         return res.status(400).json({ error: `Cannot revoke: ${lastCheck.error || lastCheck.reason || 'Cannot remove last sudo admin'}` });
       }
-      if (!isSudo(req)) {
+      if (!isCallerSudo) {
         return res.status(403).json({ error: 'Only Sudo Admin can revoke full administrator privileges' });
       }
+    }
+    if (!isCallerSudo && (isSuperAdmin(teacher) || isPrincipalUser(teacher))) {
+      return res.status(403).json({ error: 'Access denied: cannot modify protected administrator privileges' });
     }
 
     let pr = teacher.pageRights || { accessRole: 'none', version: 0, grants: [] };
     if (!Array.isArray(pr.grants)) pr.grants = [];
 
-    // Remove any grant matching either the grant ID or page 'manage'
-    pr.grants = pr.grants.filter(g => String(g._id) !== idStr && g.page !== 'manage');
+    // Only remove 'manage' portal grants (never arbitrary grants for other portals)
+    pr.grants = pr.grants.filter(g => !(g.page === 'manage' || (String(g._id) === idStr && g.page === 'manage')));
 
     const liveGrants = pr.grants.filter(g => g.enabled);
     if (liveGrants.length === 0 && pr.accessRole === 'subAdmin') {

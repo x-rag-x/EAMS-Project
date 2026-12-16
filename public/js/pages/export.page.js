@@ -182,16 +182,28 @@ async function runExportAuthorizeFlow() {
   var trackId = (params.get('trackId') || '').trim();
   var code = (params.get('code') || '').trim().toUpperCase();
 
+  var cardEl = document.getElementById('authz-card');
   var badgeEl = document.getElementById('authz-status-badge');
+  var statusTextEl = document.getElementById('authz-status-text');
   var trackEl = document.getElementById('authz-track-id');
   var titleEl = document.getElementById('authz-title');
   var subEl = document.getElementById('authz-subtitle');
   var detailsEl = document.getElementById('authz-details');
   var dlBtn = document.getElementById('authz-download-btn');
   var orbEl = document.getElementById('authz-orb');
+  var orbGlyphEl = document.getElementById('authz-orb-glyph');
   var barEl = document.getElementById('authz-progress-bar');
   var pctEl = document.getElementById('authz-progress-pct');
   var progLabelEl = document.getElementById('authz-progress-label');
+
+  function setAuthzBadge(state, label) {
+    if (badgeEl) {
+      badgeEl.classList.remove('is-verifying', 'is-done', 'is-err');
+      badgeEl.classList.add('is-' + state);
+    }
+    if (statusTextEl) statusTextEl.textContent = label;
+    else if (badgeEl) badgeEl.textContent = label;
+  }
 
   function setAuthzStep(stepNum, state) {
     var el = document.querySelector('#authz-steps [data-authz-step="' + stepNum + '"]');
@@ -211,14 +223,12 @@ async function runExportAuthorizeFlow() {
   if (trackEl) trackEl.textContent = trackId || 'MISSING-TRACK-ID';
 
   if (!trackId || !code || code.length !== 8) {
+    if (cardEl) cardEl.classList.add('is-err');
     if (orbEl) orbEl.classList.add('is-err');
+    if (orbGlyphEl) orbGlyphEl.textContent = '✕';
     setAuthzStep(1, 'err');
     setAuthzProgress(100, 'Invalid Token');
-    if (badgeEl) {
-      badgeEl.style.background = 'rgba(220,38,38,0.12)';
-      badgeEl.style.color = '#b91c1c';
-      badgeEl.textContent = 'Invalid Token';
-    }
+    setAuthzBadge('err', 'Invalid Token');
     if (titleEl) titleEl.textContent = 'Authorization Failed';
     if (subEl) subEl.textContent = 'Missing or malformed Track ID / 8-character access code.';
     if (detailsEl) detailsEl.textContent = 'No export was generated. Please initiate exports from an authorized button.';
@@ -241,13 +251,12 @@ async function runExportAuthorizeFlow() {
       return { ok: rawRes.ok, json: json };
     });
 
-    // Minimum 5-second rich staged verification loader
+    // Smooth staged verification animation
     var stageTimers = [
-      setTimeout(function () { setAuthzStep(1, 'done'); setAuthzStep(2, 'active'); setAuthzProgress(35, 'Checking Role & Scope…'); }, 1100),
-      setTimeout(function () { setAuthzStep(2, 'done'); setAuthzStep(3, 'active'); setAuthzProgress(68, 'Preparing Document…'); }, 2500),
-      setTimeout(function () { setAuthzStep(3, 'done'); setAuthzStep(4, 'active'); setAuthzProgress(90, 'Finalizing Delivery…'); }, 3900)
+      setTimeout(function () { setAuthzStep(1, 'done'); setAuthzStep(2, 'active'); setAuthzProgress(34, 'Checking Role & Scope…'); }, 750),
+      setTimeout(function () { setAuthzStep(2, 'done'); setAuthzStep(3, 'active'); setAuthzProgress(62, 'Stamping Track ID & Building File…'); }, 1700)
     ];
-    var minDelayPromise = new Promise(function (resolve) { setTimeout(resolve, 5000); });
+    var minDelayPromise = new Promise(function (resolve) { setTimeout(resolve, 2100); });
     var settled = await Promise.all([fetchPromise, minDelayPromise]);
     stageTimers.forEach(clearTimeout);
 
@@ -255,27 +264,110 @@ async function runExportAuthorizeFlow() {
     var res = rawResult.json;
 
     if (rawResult.ok && res && res.ok && res.data && res.data.allowed) {
+      var info = res.data;
+      var resolvedTrackId = info.trackId || trackId;
+      if (trackEl) trackEl.textContent = resolvedTrackId;
+      setAuthzStep(1, 'done');
+      setAuthzStep(2, 'done');
+
+      var clientBlob = null;
+      var finalFileName = info.fileName || (resolvedTrackId + '.' + (info.format || 'pdf'));
+      var emailedFlag = Boolean(info.emailed);
+
+      if (info.clientRender && info.renderPayload && window.TimetableExport) {
+        setAuthzStep(3, 'active');
+        setAuthzProgress(74, 'Building Document (' + resolvedTrackId + ')…');
+        if (detailsEl) detailsEl.textContent = 'Generating ' + String(info.format || 'xlsx').toUpperCase() + ' stamped with Track ID ' + resolvedTrackId + '…';
+
+        var rp = info.renderPayload;
+        var rendered = null;
+        if (info.clientRender === 'timetable') {
+          rendered = await window.TimetableExport.exportTimetable({
+            skipAuthPipeline: true,
+            renderOnly: true,
+            trackId: resolvedTrackId,
+            copy: rp.copy,
+            format: rp.format,
+            filename: rp.filename || '',
+            showCombined: rp.showCombined !== false,
+            data: rp.data || {},
+            settings: rp.settings || {}
+          });
+        } else if (info.clientRender === 'timetable-bulk') {
+          rendered = await window.TimetableExport.exportBulkTimetable({
+            skipAuthPipeline: true,
+            renderOnly: true,
+            trackId: resolvedTrackId,
+            bulkType: rp.bulkType,
+            copy: rp.copy,
+            format: rp.format,
+            title: rp.title || '',
+            department: rp.department || '',
+            sheetName: rp.sheetName || '',
+            filename: rp.filename || '',
+            items: rp.items || [],
+            classItems: rp.classItems || [],
+            facultyItems: rp.facultyItems || [],
+            sharedMeta: rp.sharedMeta || null,
+            settings: rp.settings || {}
+          });
+        }
+
+        if (!rendered || !rendered.blob) {
+          throw new Error('Could not build timetable document on the export page.');
+        }
+        clientBlob = rendered.blob;
+        finalFileName = rendered.fileName || finalFileName;
+        setAuthzStep(3, 'done');
+        setAuthzStep(4, 'active');
+        setAuthzProgress(90, 'Archiving & Emailing Tracked Copy…');
+
+        // Cache and email the final stamped artifact so History & Email have the real Track ID
+        try {
+          if (window.MusterExport && typeof window.MusterExport.blobToBase64 === 'function') {
+            var b64 = await window.MusterExport.blobToBase64(clientBlob);
+            var cacheRes = await fetch('/api/export/cache/' + encodeURIComponent(resolvedTrackId), {
+              method: 'POST',
+              credentials: 'include',
+              headers: Object.assign(
+                { 'Content-Type': 'application/json' },
+                authToken ? { 'Authorization': 'Bearer ' + authToken } : {}
+              ),
+              body: JSON.stringify({
+                base64: b64,
+                fileName: finalFileName,
+                mimeType: rendered.mimeType || '',
+                recordCount: rp.recordCount || 0
+              })
+            });
+            var cacheJson = await cacheRes.json().catch(function () { return {}; });
+            if (cacheRes.ok && cacheJson && cacheJson.data) {
+              emailedFlag = Boolean(cacheJson.data.emailed);
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (cardEl) cardEl.classList.add('is-done');
       if (orbEl) orbEl.classList.add('is-done');
+      if (orbGlyphEl) orbGlyphEl.textContent = '✓';
       setAuthzStep(1, 'done'); setAuthzStep(2, 'done'); setAuthzStep(3, 'done'); setAuthzStep(4, 'done');
       setAuthzProgress(100, 'Completed');
-      var info = res.data;
-      if (badgeEl) {
-        badgeEl.style.background = 'rgba(22,163,74,0.12)';
-        badgeEl.style.color = '#15803d';
-        badgeEl.textContent = 'Authorized & Prepared';
-      }
-      if (titleEl) titleEl.textContent = 'Export Ready: ' + (info.fileName || trackId);
+      setAuthzBadge('done', 'Authorized & Prepared');
+
+      if (titleEl) titleEl.textContent = 'Export Ready: ' + finalFileName;
       if (subEl) {
-        subEl.textContent = info.emailed
-          ? 'Your document has been prepared, downloaded, and emailed to your verified address.'
-          : 'Your document has been prepared and downloaded. (Email delivery skipped or unavailable.)';
+        subEl.textContent = emailedFlag
+          ? 'Your document has been stamped with ' + resolvedTrackId + ', downloaded, and emailed to your verified address.'
+          : 'Your document has been stamped with ' + resolvedTrackId + ' and downloaded.';
       }
       if (detailsEl) {
         detailsEl.textContent = '';
         var rows = [
-          ['Track ID: ', info.trackId || trackId],
+          ['Track ID: ', resolvedTrackId],
+          ['File Name: ', finalFileName],
           ['Format: ', String(info.format || '').toUpperCase()],
-          ['Email Status: ', info.emailed ? 'Sent with attachment' : 'Not emailed']
+          ['Email Status: ', emailedFlag ? 'Sent with attachment' : 'Not emailed']
         ];
         rows.forEach(function (pair) {
           var rowDiv = document.createElement('div');
@@ -287,36 +379,36 @@ async function runExportAuthorizeFlow() {
         });
       }
 
-      var downloadUrl = info.downloadUrl || ('/api/export/download/' + encodeURIComponent(trackId));
-      if (dlBtn) {
-        dlBtn.href = downloadUrl;
-        dlBtn.download = info.fileName || '';
-        dlBtn.style.display = 'inline-flex';
-      }
-
-      // Trigger authenticated download automatically
+      var downloadUrl = info.downloadUrl || ('/api/export/download/' + encodeURIComponent(resolvedTrackId));
       var downloadedOk = false;
       try {
-        var fileRes = await fetch(downloadUrl, {
-          credentials: 'include',
-          headers: authToken ? { 'Authorization': 'Bearer ' + authToken } : {}
-        });
-        if (fileRes.ok) {
-          var blob = await fileRes.blob();
+        var blob = clientBlob;
+        if (!blob) {
+          var fileRes = await fetch(downloadUrl, {
+            credentials: 'include',
+            headers: authToken ? { 'Authorization': 'Bearer ' + authToken } : {}
+          });
+          if (fileRes.ok) blob = await fileRes.blob();
+        }
+        if (blob) {
           var blobUrl = URL.createObjectURL(blob);
+          if (dlBtn) {
+            dlBtn.href = blobUrl;
+            dlBtn.download = finalFileName;
+            dlBtn.style.display = 'inline-flex';
+          }
           var a = document.createElement('a');
           a.href = blobUrl;
-          a.download = info.fileName || (trackId + '.' + (info.format || 'pdf'));
+          a.download = finalFileName;
           document.body.appendChild(a);
           a.click();
           a.remove();
-          setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 5000);
           downloadedOk = true;
         }
       } catch (_dlErr) { /* fallback link remains visible */ }
 
       if (downloadedOk) {
-        var okMsg = 'Downloaded ' + (info.fileName || trackId) + (info.emailed ? ' & emailed!' : '');
+        var okMsg = 'Downloaded ' + finalFileName + (emailedFlag ? ' & emailed!' : '');
         if (typeof window.dbToast === 'function') {
           window.dbToast(okMsg, 'success');
         } else if (typeof showToast === 'function') {
@@ -333,14 +425,12 @@ async function runExportAuthorizeFlow() {
   } catch (err) {
     var details = (err && err.details) || (err && err.data && err.data.details) || {};
     var forceLogout = !!(details && details.forceLogout);
+    if (cardEl) cardEl.classList.add('is-err');
     if (orbEl) orbEl.classList.add('is-err');
+    if (orbGlyphEl) orbGlyphEl.textContent = '✕';
     setAuthzStep(2, 'err');
     setAuthzProgress(100, forceLogout ? 'Account Restricted' : 'Access Denied');
-    if (badgeEl) {
-      badgeEl.style.background = 'rgba(220,38,38,0.12)';
-      badgeEl.style.color = '#b91c1c';
-      badgeEl.textContent = forceLogout ? 'Account Restricted' : 'Access Denied';
-    }
+    setAuthzBadge('err', forceLogout ? 'Account Restricted' : 'Access Denied');
     if (titleEl) titleEl.textContent = forceLogout ? 'Unauthorized Export — Account Restricted' : 'Export Authorization Denied';
     if (subEl) subEl.textContent = (err && err.message) || 'You do not have permission to export or download this document.';
     if (detailsEl) {
@@ -965,7 +1055,7 @@ async function executeGenerate(config) {
     var data = res.data || res;
 
     var downloadUrl = data.downloadUrl || ('/api/export/download/' + data.exportTrackId);
-    var ext = config.format === 'excel' ? 'csv' : (config.format === 'csv' ? 'csv' : 'html');
+    var ext = config.format === 'excel' ? 'xlsx' : (config.format === 'csv' ? 'csv' : 'pdf');
     var filename = 'Muster_' + config.reportType + '_' + (data.exportTrackId || 'doc') + '.' + ext;
 
     await triggerAuthenticatedDownload(downloadUrl, filename);
@@ -1624,16 +1714,17 @@ function renderTTPageDropdowns() {
     if (prevBatch && batches.indexOf(prevBatch) !== -1) batchSel.value = prevBatch;
   }
 
-  var deptSel = document.getElementById('tt-export-dept-select');
-  if (deptSel) {
-    var prevDept = deptSel.value;
-    var depts = (md.departments || []).map(function (d) {
-      return { id: String(d._id || d.id || ''), name: d.name || d.code || '' };
-    }).filter(function (d) { return d.name; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
-    deptSel.innerHTML = '<option value="__all__">All Departments</option>' +
+  var depts = (md.departments || []).map(function (d) {
+    return { id: String(d._id || d.id || ''), name: d.name || d.code || '' };
+  }).filter(function (d) { return d.name; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+  ['tt-export-dept-select', 'tt-export-all-faculty-dept-select'].forEach(function (selId) {
+    var dSel = document.getElementById(selId);
+    if (!dSel) return;
+    var prevD = dSel.value;
+    dSel.innerHTML = '<option value="__all__">All Departments</option>' +
       depts.map(function (d) { return '<option value="' + escapeHtml(d.id || d.name) + '">' + escapeHtml(d.name) + '</option>'; }).join('');
-    if (prevDept && deptSel.querySelector('option[value="' + CSS.escape(prevDept) + '"]')) deptSel.value = prevDept;
-  }
+    if (prevD && dSel.querySelector('option[value="' + CSS.escape(prevD) + '"]')) dSel.value = prevD;
+  });
 
   attachTTPageSearchableDropdowns();
 }
@@ -1647,6 +1738,7 @@ function attachTTPageSearchableDropdowns() {
     { id: 'tt-export-room-block-select', kind: 'room', search: true, placeholder: 'Select Block / Room Mode', searchPlaceholder: 'Search block or room option…' },
     { id: 'tt-export-batch-select', kind: 'batch', search: true, placeholder: 'Select Batch', searchPlaceholder: 'Search batch…' },
     { id: 'tt-export-dept-select', kind: 'dept', search: true, placeholder: 'Select Department', searchPlaceholder: 'Search department…' },
+    { id: 'tt-export-all-faculty-dept-select', kind: 'dept', search: true, placeholder: 'Select Department', searchPlaceholder: 'Search department…' },
   ].forEach(function (cfg) {
     var el = document.getElementById(cfg.id);
     if (!el) return;
@@ -2107,6 +2199,33 @@ async function runTTPageBulkExport(opts) {
     if (!classItems.length && !facultyItems.length) return showToast('No classes or faculty found for the selected department.', 'warn');
     var deptSlug = (deptDoc && (deptDoc.code || deptDoc.shortName || deptDoc.name)) || (deptSel === '__all__' ? 'All_Dept' : deptSel);
     title = deptSlug + '_Department_Matrix';
+  } else if (bulkType === 'all-faculty') {
+    var facDeptSel = document.getElementById('tt-export-all-faculty-dept-select')?.value || '__all__';
+    var facDeptDoc = facDeptSel !== '__all__'
+      ? allDepts.find(function (d) { return String(d._id || d.id || '') === facDeptSel || String(d.name || '') === facDeptSel; })
+      : null;
+    department = (facDeptDoc && facDeptDoc.name) || (facDeptSel !== '__all__' ? facDeptSel : 'All Departments');
+    var allFacByKey = new Map();
+    var addAllFac = function (rawName) {
+      var nm = String(rawName || '').trim();
+      if (!nm) return;
+      var tDoc = (md.teachers || []).find(function (t) {
+        var needle = nm.toLowerCase();
+        return String(t.fullName || '').toLowerCase() === needle || String(t.name || '').toLowerCase() === needle;
+      });
+      if (facDeptSel !== '__all__' && !matchDept(tDoc, facDeptSel, facDeptDoc)) return;
+      var key = tDoc ? String(tDoc._id || tDoc.id) : ('name:' + nm.toLowerCase());
+      if (!allFacByKey.has(key)) allFacByKey.set(key, (tDoc && (tDoc.fullName || tDoc.name)) || nm);
+    };
+    (md.teachers || []).forEach(function (t) { addAllFac(t.fullName || t.name || ''); });
+    allEntries.forEach(function (e) { addAllFac(e.teacher); });
+    items = Array.from(allFacByKey.values()).sort(function (a, b) { return a.localeCompare(b); })
+      .map(function (name) { return buildTTPageExportData('faculty', name); });
+    if (!items.length) return showToast('No faculty found for the selected department.', 'warn');
+    resolvedBulkType = 'all-faculty';
+    var facDeptSlug = (facDeptDoc && (facDeptDoc.code || facDeptDoc.shortName || facDeptDoc.name)) || (facDeptSel === '__all__' ? 'All_Dept' : facDeptSel);
+    title = facDeptSlug + '_All_Faculty_Matrix';
+    sheetName = 'All_Faculty_Matrix';
   }
 
   var allCheck = resolvedBulkType === 'department-matrix' ? classItems.concat(facultyItems) : items;

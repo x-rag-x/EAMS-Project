@@ -70,6 +70,38 @@ module.exports = {
       message: 'Rejection reason is mandatory'
     })
   },
+  'GET /leave-plan/:leaveId': {
+    params: z.object({ leaveId: f.ref }).strict(),
+    query: z.object({ _t: optCacheBuster }).strict()
+  },
+  'POST /leave-request-batch': {
+    body: z.object({
+      leaveId: f.ref,
+      assignments: z.array(z.object({
+        slotId: f.ref.optional().nullable(),
+        date: f.dateYmd,
+        day: z.string().trim().max(32).optional(),
+        periodNumber: f.period,
+        classId: classOrNameRef.optional().nullable(),
+        className: z.string().trim().max(120).optional(),
+        subjectName: z.string().trim().max(120).optional(),
+        subjectCode: z.string().trim().max(64).optional(),
+        hallNo: z.string().trim().max(64).optional(),
+        substituteTrackId: f.ref,
+        reason: f.reason.optional()
+      }).strict()).min(1).max(60)
+    }).strict()
+  },
+  'GET /auto-suggest': {
+    query: z.object({
+      date: f.dateYmd,
+      period: f.period,
+      classId: classOrNameRef.optional(),
+      deptCode: z.union([f.deptCode, f.ref]).optional(),
+      exclude: z.string().trim().max(500).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
   'GET /mine': {
     query: z.object({ _t: optCacheBuster }).strict()
   }

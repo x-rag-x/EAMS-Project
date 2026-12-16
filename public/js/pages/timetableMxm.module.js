@@ -2862,7 +2862,11 @@
                 ` : ''}
                 ${mod.type === 'sub' ? `
                   <div>
-                    <label class="fl" for="mxm-f-teacher">Substitute teacher</label>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                      <label class="fl" for="mxm-f-teacher" style="margin:0;">Substitute teacher</label>
+                      <button type="button" class="btn sm" id="mxm-btn-auto-suggest" data-mxm-auto-suggest="1" data-date="${esc(mod.date || '')}" data-period="${esc(mod.period || '')}" data-class-id="${esc(mod.classId || S.selectedClassId || '')}" style="background:var(--gLt,#dcfce7);color:var(--gD,#14532d);border:1px solid var(--gK,#15803d);font-weight:600;padding:4px 10px;border-radius:8px;cursor:pointer;font-size:11.5px;">Auto-Suggest Best</button>
+                    </div>
+                    <div id="mxm-auto-suggest-box" style="display:none;margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--gP,#f3f8f4);border:1px solid var(--br,#cfe0d1);font-size:12px;"></div>
                     <select id="mxm-f-teacher" class="fv" required>
                       <option value="">Choose substitute faculty</option>
                       ${teachers.map(t => `<option value="${esc(t.name)}" data-id="${esc(t._id)}" data-track-id="${esc(t.trackId || '')}" data-badge="${esc(t.deptCode || '')}" ${mod.teacher === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
@@ -4200,3 +4204,73 @@
     navigateFromUrl: (parsed) => applyParsedRoute(parsed)
   };
 })(window);
+
+
+// ── TTC Auto-Suggest Substitute delegated handler (no HOD, junior role, low load, +30% class faculty) ──
+if (typeof document !== 'undefined' && !window.__mxmAutoSuggestBound) {
+  window.__mxmAutoSuggestBound = true;
+  document.addEventListener('click', async function (ev) {
+    const pickBtn = ev.target && ev.target.closest ? ev.target.closest('[data-mxm-pick-sub]') : null;
+    if (pickBtn) {
+      const sel = document.getElementById('mxm-f-teacher');
+      if (sel) {
+        const name = pickBtn.getAttribute('data-name') || '';
+        const id = pickBtn.getAttribute('data-id') || '';
+        const tr = pickBtn.getAttribute('data-track') || '';
+        let opt = Array.from(sel.options).find(o => (tr && o.getAttribute('data-track-id') === tr) || (id && o.getAttribute('data-id') === id) || o.value === name);
+        if (!opt && name) {
+          opt = document.createElement('option');
+          opt.value = name;
+          opt.textContent = name;
+          opt.setAttribute('data-id', id);
+          opt.setAttribute('data-track-id', tr);
+          sel.appendChild(opt);
+        }
+        if (opt) {
+          sel.value = opt.value;
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      return;
+    }
+
+    const btn = ev.target && ev.target.closest ? ev.target.closest('[data-mxm-auto-suggest]') : null;
+    if (!btn) return;
+    const box = document.getElementById('mxm-auto-suggest-box');
+    const dt = btn.getAttribute('data-date') || new Date().toISOString().slice(0, 10);
+    const pr = btn.getAttribute('data-period') || '1';
+    const cid = btn.getAttribute('data-class-id') || '';
+    if (box) {
+      box.style.display = 'block';
+      box.textContent = 'Ranking free non-HOD faculty (junior role, low load, +30% class match)…';
+    }
+    try {
+      const tok = (typeof getToken === 'function' ? getToken() : null) || sessionStorage.getItem('eams_token') || '';
+      const qs = '?date=' + encodeURIComponent(dt) + '&period=' + encodeURIComponent(pr) + (cid ? '&classId=' + encodeURIComponent(cid) : '');
+      const res = await fetch('/api/substitution/auto-suggest' + qs, {
+        headers: tok ? { Authorization: 'Bearer ' + tok } : {}
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || ('HTTP ' + res.status));
+      const cands = Array.isArray(json.candidates) ? json.candidates.slice(0, 5) : [];
+      if (!box) return;
+      if (!cands.length) {
+        box.textContent = 'No free non-HOD substitute candidates found for this period.';
+        return;
+      }
+      const escLocal = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      box.innerHTML = '<div style="font-weight:700;color:var(--gD,#14532d);margin-bottom:6px;font-size:11.5px;">Top Suggested Substitutes (Non-HOD · Click to select)</div>' +
+        '<div style="display:flex;flex-direction:column;gap:5px;">' +
+        cands.map((c, idx) =>
+          '<button type="button" data-mxm-pick-sub="1" data-name="' + escLocal(c.name) + '" data-id="' + escLocal(c._id || '') + '" data-track="' + escLocal(c.trackId || '') + '" ' +
+          'style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 9px;border-radius:8px;border:1px solid var(--br,#cfe0d1);background:#fff;cursor:pointer;font-size:12px;">' +
+            '<span><strong>' + (idx === 0 ? '★ ' : '') + escLocal(c.name) + '</strong> <span style="color:var(--tmu,#526656);">(' + escLocal(c.designation || 'Faculty') + ' · ' + escLocal(c.todayPeriods) + 'p today)</span></span>' +
+            '<span style="font-size:10.5px;color:var(--gD,#14532d);font-weight:600;">' + escLocal((c.tags || []).slice(0, 2).join(' · ')) + '</span>' +
+          '</button>'
+        ).join('') +
+        '</div>';
+    } catch (err) {
+      if (box) box.textContent = (err && err.message) || 'Auto-suggest failed.';
+    }
+  });
+}

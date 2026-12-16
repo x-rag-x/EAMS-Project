@@ -116,6 +116,22 @@ module.exports = {
       scope: z.enum(['timetable', 'all', 'department', 'class', 'own', '']).optional()
     }).strict()
   },
+  'POST /cache/:trackId': {
+    params: z.object({ trackId: f.ref }).strict(),
+    body: z.object({
+      base64: z.string().min(1),
+      fileName: optText(220, 'fileName').optional(),
+      mimeType: optText(120, 'mimeType').optional(),
+      recordCount: z.coerce.number().int().min(0).optional()
+    }).strict()
+  },
+  'GET /all-faculty-matrix': {
+    query: z.object({
+      deptId: z.union([f.ref, optText(120, 'deptId'), z.literal(''), z.literal('all'), z.literal('__all__')]).optional(),
+      env: z.enum(['production', 'development', '']).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
   'GET /download/:trackId': {
     params: z.object({ trackId: f.ref }).strict()
   },

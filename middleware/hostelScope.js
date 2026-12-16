@@ -15,9 +15,9 @@ async function hostelScopeMiddleware(req, res, next) {
     const isAdmin = isSudoAdmin(req.user);
     const isPrincipal = isAdmin ||
       req.user.isPrincipal === true ||
-      specials.some(s => s && s.option === 'isPrincipal');
+      specials.some(s => s && s.option === 'isPrincipal' && s.value !== false && s.value !== 'false');
 
-    const wardenSpecials = specials.filter(s => s && s.option === 'isWarden');
+    const wardenSpecials = specials.filter(s => s && s.option === 'isWarden' && s.value !== false && s.value !== 'false');
     const isWarden = wardenSpecials.length > 0;
 
     let assignedBlockIds = [];
@@ -39,8 +39,8 @@ async function hostelScopeMiddleware(req, res, next) {
       isWomenWarden = blocks.some(b => b.hostelId && b.hostelId.gender === 'girls');
     }
 
-    const isHod = req.user.isHod === true || specials.some(s => s && s.option === 'isHod');
-    const isAdvisor = specials.some(s => s && s.option === 'isClassAdvisor');
+    const isHod = req.user.isHod === true || specials.some(s => s && s.option === 'isHod' && s.value !== false && s.value !== 'false');
+    const isAdvisor = specials.some(s => s && s.option === 'isClassAdvisor' && s.value !== false && s.value !== 'false');
     const isStudent = req.user.role === 'student';
 
     req.hostelScope = {

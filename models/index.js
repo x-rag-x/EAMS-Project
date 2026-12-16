@@ -29,6 +29,7 @@ const classSessionModels = require('./classSession.model');
 const alertModels = require('./alert.model');
 const academicEventModels = require('./academicEvent.model');
 const odRequestModels = require('./odRequest.model');
+const odRetroClaimModels = require('./odRetroClaim.model');
 const facultyLeavePolicyModels = require('./facultyLeavePolicy.model');
 const hostelModels = require('./hostel.model');
 const hostelAttendanceModels = require('./hostelAttendance.model');
@@ -101,6 +102,7 @@ module.exports = {
   ...alertModels,
   ...academicEventModels,
   ...odRequestModels,
+  ...odRetroClaimModels,
   ...facultyLeavePolicyModels,
   ...hostelModels,
   ...hostelAttendanceModels,

@@ -15,6 +15,7 @@ const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { getFreeTeachers } = require('../utils/freeTeachers');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
+const { autoSuggestSubstitutes, getLeaveAffectedSlotsWithCandidates, syncAcceptedSubstitutionToMatrices, weekdayOfYmd } = require('../services/substitutionSyncService');
 
 /**
  * GET /api/substitution/free-teachers
@@ -52,6 +53,318 @@ router.get('/free-teachers', authMiddleware, validate(S['GET /free-teachers']), 
     res.json({ ok: true, candidates });
   } catch (err) {
     console.error('Free teachers search error:', err);
+    return next(err);
+  }
+}));
+
+/**
+ * Strict role helper: Only HOD, Acting HOD, Timetable Coordinator (TTC),
+ * Controller, Principal, or Sudo Admin may open the Leave Auto-Substitution Drawer
+ * or dispatch substitution requests on behalf of a faculty leave.
+ */
+async function resolveTtcOrHodAuthority(req) {
+  const u = req.user || {};
+  const specials = Array.isArray(u.specials) ? u.specials : [];
+  const hasSpecialRole = (opt) => specials.some(s => (typeof s === 'string' ? s : s && s.option) === opt);
+
+  const isInstPriv = isSudoAdmin(u) ||
+    u.isPrincipal === true || u.role === 'principal' || u.role === 'sudo' ||
+    u.isController === true || u.role === 'controller' ||
+    hasSpecialRole('isPrincipal') || hasSpecialRole('isController');
+
+  const isHodOrTtc = isInstPriv ||
+    u.isHod === true || u.role === 'hod' || hasSpecialRole('isHod') ||
+    u.isTimeTableCoordinator === true || hasSpecialRole('isTimeTableCoordinator');
+
+  let isActingHod = false;
+  let actingDeptCodes = [];
+  if (!isHodOrTtc && u.trackId) {
+    const today = await todayInInstitutionTz();
+    const actingRoles = await M.ActingRole.find({
+      holderTrackId: u.trackId,
+      role: 'hod',
+      status: { $in: ['active', 'pending'] },
+      from: { $lte: today },
+      to: { $gte: today }
+    }).lean();
+    if (actingRoles && actingRoles.length > 0) {
+      isActingHod = true;
+      actingDeptCodes = actingRoles.map(a => String(a.deptCode || '').trim().toUpperCase()).filter(Boolean);
+    }
+  }
+
+  return {
+    allowed: isHodOrTtc || isActingHod,
+    isInstPriv,
+    isActingHod,
+    actingDeptCodes,
+    actorTag: isActingHod || u.isHod || hasSpecialRole('isHod')
+      ? 'hod'
+      : ((u.isTimeTableCoordinator || hasSpecialRole('isTimeTableCoordinator')) ? 'ttc' : (u.isPrincipal ? 'principal' : 'admin'))
+  };
+}
+
+/**
+ * GET /api/substitution/auto-suggest
+ * TTC / HOD auto-suggest substitute finder for Timetable & Manage X Matrix:
+ * Excludes HODs, prioritizes junior role & lower workload, rewards recent leave faculty,
+ * and gives +30% preference boost to faculty teaching the affected class.
+ */
+router.get('/auto-suggest', authMiddleware, validate(S['GET /auto-suggest']), asyncHandler(async (req, res, next) => {
+  try {
+    const auth = await resolveTtcOrHodAuthority(req);
+    if (!auth.allowed) {
+      return res.status(403).json({ error: 'Access denied: Timetable Coordinator (TTC) or HOD privilege required' });
+    }
+    const dateStr = sanitizeToString(req.query.date);
+    const periodNumber = Number(req.query.period);
+    const classId = req.query.classId || null;
+    const deptCode = sanitizeToString(req.query.deptCode || req.user.deptCode || '');
+    const exclude = req.query.exclude ? String(req.query.exclude).split(',').map(s => s.trim()).filter(Boolean) : [];
+    const candidates = await autoSuggestSubstitutes({
+      dateStr,
+      periodNumber,
+      classId,
+      deptCode,
+      excludeTeacherTrackIds: exclude
+    });
+    return res.json({ ok: true, candidates });
+  } catch (err) {
+    console.error('Auto-suggest substitute error:', err);
+    return next(err);
+  }
+}));
+
+/**
+ * GET /api/substitution/leave-plan/:leaveId
+ * TTC / HOD Controller endpoint: returns affected production timetable slots for a faculty leave
+ * with pre-ranked free, same-department substitute teacher candidates.
+ */
+router.get('/leave-plan/:leaveId', authMiddleware, validate(S['GET /leave-plan/:leaveId']), asyncHandler(async (req, res, next) => {
+  try {
+    const auth = await resolveTtcOrHodAuthority(req);
+    if (!auth.allowed) {
+      return res.status(403).json({ error: 'Access denied: Only HOD or Timetable Coordinator (TTC) can access the Auto-Substitution Planner' });
+    }
+
+    const leaveId = req.params.leaveId;
+    const leaveReq = await M.TeacherLeaveRequest.findOne({
+      $or: [
+        { _id: mongoose.isValidObjectId(leaveId) ? leaveId : undefined },
+        { requestId: leaveId }
+      ].filter(Boolean)
+    }).lean();
+
+    if (!leaveReq) {
+      return res.status(404).json({ error: 'Faculty leave request not found' });
+    }
+
+    if (!auth.isInstPriv) {
+      const leaveDeptCode = String(leaveReq.deptCode || '').trim().toUpperCase();
+      const deptMatch = matchesUserDept(req.user, leaveReq) || (leaveDeptCode && auth.actingDeptCodes.includes(leaveDeptCode));
+      if (!deptMatch) {
+        return res.status(403).json({ error: 'Access denied: Leave request belongs to another department' });
+      }
+    }
+
+    const slots = await getLeaveAffectedSlotsWithCandidates({ leaveReq });
+
+    return res.json({
+      ok: true,
+      leave: {
+        _id: leaveReq._id,
+        requestId: leaveReq.requestId || String(leaveReq._id),
+        teacherName: leaveReq.teacherName,
+        teacherTrackId: leaveReq.teacherTrackId,
+        deptCode: leaveReq.deptCode || '',
+        deptName: leaveReq.deptName || '',
+        leaveType: leaveReq.leaveType || leaveReq.category || 'Leave',
+        fromDate: leaveReq.fromDate,
+        toDate: leaveReq.toDate,
+        coverage: leaveReq.coverage || 'full_day',
+        status: leaveReq.status
+      },
+      slots
+    });
+  } catch (err) {
+    console.error('Leave substitution plan error:', err);
+    return next(err);
+  }
+}));
+
+/**
+ * POST /api/substitution/leave-request-batch
+ * TTC / HOD Controller endpoint: dispatches substitution REQUESTS (status: 'pending')
+ * to the selected substitute teachers. Once the substitute teacher approves/accepts,
+ * handleAcceptSubstitution validates the substitution and auto-updates Timetable,
+ * Manage X Matrix, each Class Matrix, and both Teachers' Manage Matrices.
+ */
+router.post('/leave-request-batch', authMiddleware, validate(S['POST /leave-request-batch']), asyncHandler(async (req, res, next) => {
+  try {
+    const auth = await resolveTtcOrHodAuthority(req);
+    if (!auth.allowed) {
+      return res.status(403).json({ error: 'Access denied: Only HOD or Timetable Coordinator (TTC) can send substitution requests' });
+    }
+
+    const { leaveId, assignments } = req.body;
+    const leaveReq = await M.TeacherLeaveRequest.findOne({
+      $or: [
+        { _id: mongoose.isValidObjectId(leaveId) ? leaveId : undefined },
+        { requestId: leaveId }
+      ].filter(Boolean)
+    });
+
+    if (!leaveReq) {
+      return res.status(404).json({ error: 'Faculty leave request not found' });
+    }
+
+    const leaveStatusLower = String(leaveReq.status || '').trim().toLowerCase();
+    if (['rejected', 'cancelled', 'withdrawn', 'draft'].includes(leaveStatusLower)) {
+      return res.status(400).json({ error: `Cannot send substitution requests for a ${leaveReq.status} leave request` });
+    }
+
+    if (isFacultyLeaveOwner(leaveReq, req.user)) {
+      return res.status(403).json({ error: 'Cannot dispatch controller auto-substitution requests for your own leave' });
+    }
+
+    if (!auth.isInstPriv) {
+      const leaveDeptCode = String(leaveReq.deptCode || '').trim().toUpperCase();
+      const deptMatch = matchesUserDept(req.user, leaveReq) || (leaveDeptCode && auth.actingDeptCodes.includes(leaveDeptCode));
+      if (!deptMatch) {
+        return res.status(403).json({ error: 'Access denied: Cannot assign substitutes for another department leave request' });
+      }
+    }
+
+    const actorName = req.user.fullName || req.user.name || 'Coordinator';
+    const actorId = req.user.trackId || String(req.user._id);
+    const updatedSlots = [];
+    const notifyQueue = [];
+
+    for (const item of assignments) {
+      const subTeacher = await M.Teacher.findOne({
+        $or: [
+          { trackId: item.substituteTrackId },
+          { _id: mongoose.isValidObjectId(item.substituteTrackId) ? item.substituteTrackId : undefined }
+        ].filter(Boolean)
+      }).lean();
+
+      if (!subTeacher) {
+        return res.status(404).json({ error: `Substitute teacher not found: ${item.substituteTrackId}` });
+      }
+      if (isFacultyLeaveOwner(leaveReq, subTeacher)) {
+        return res.status(400).json({ error: 'Cannot select the teacher on leave as their own substitute' });
+      }
+
+      const dateStr = String(item.date).slice(0, 10);
+      const pNum = Number(item.periodNumber);
+      const dayName = item.day || weekdayOfYmd(dateStr) || 'Monday';
+
+      let slot = null;
+      if (item.slotId && leaveReq.substitutions.id) {
+        slot = leaveReq.substitutions.id(item.slotId);
+      }
+      if (!slot) {
+        slot = leaveReq.substitutions.find(s =>
+          s.date === dateStr && Number(s.periodNumber) === pNum &&
+          (!item.classId || !s.classId || String(s.classId) === String(item.classId))
+        );
+      }
+
+      if (slot) {
+        slot.substituteTeacherId = subTeacher._id;
+        slot.substituteTeacherTrackId = subTeacher.trackId;
+        slot.substituteTeacherName = subTeacher.fullName || subTeacher.name;
+        slot.status = 'pending'; // Awaits substitute teacher approval
+        slot.assignedBy = auth.actorTag;
+        slot.isUnresolved = false;
+        slot.rejectionReason = '';
+        if (item.classId && mongoose.isValidObjectId(item.classId)) slot.classId = item.classId;
+        if (item.className) slot.className = item.className;
+        if (item.subjectName) slot.subjectName = item.subjectName;
+        if (item.subjectCode) slot.subjectCode = item.subjectCode;
+        if (item.hallNo) slot.hallNo = item.hallNo;
+        if (item.reason) slot.notes = item.reason.trim();
+      } else {
+        leaveReq.substitutions.push({
+          date: dateStr,
+          day: dayName,
+          periodNumber: pNum,
+          classId: (item.classId && mongoose.isValidObjectId(item.classId)) ? item.classId : undefined,
+          className: item.className || '',
+          subjectName: item.subjectName || '',
+          subjectCode: item.subjectCode || '',
+          hallNo: item.hallNo || '',
+          substituteTeacherId: subTeacher._id,
+          substituteTeacherTrackId: subTeacher.trackId,
+          substituteTeacherName: subTeacher.fullName || subTeacher.name,
+          status: 'pending', // Awaits substitute teacher approval
+          assignedBy: auth.actorTag,
+          isUnresolved: false,
+          notes: item.reason ? item.reason.trim() : ''
+        });
+        slot = leaveReq.substitutions[leaveReq.substitutions.length - 1];
+      }
+
+      leaveReq.history.push({
+        action: 'substitution_requested',
+        actorId,
+        actorName,
+        actorRole: auth.actorTag,
+        at: new Date(),
+        comment: `Requested ${subTeacher.fullName || subTeacher.name} to cover ${slot.className || 'class'} P${pNum} on ${dateStr} (awaiting teacher approval).`
+      });
+
+      updatedSlots.push(slot);
+      notifyQueue.push({
+        toTrackId: subTeacher.trackId,
+        toName: subTeacher.fullName || subTeacher.name,
+        dateStr,
+        pNum,
+        className: slot.className || 'Class',
+        subjectName: slot.subjectName || ''
+      });
+    }
+
+    await leaveReq.save();
+
+    // Send notifications to each requested substitute teacher
+    for (const n of notifyQueue) {
+      await sendNotice('sub.requested', {
+        type: 'substitution-requested',
+        from: actorName,
+        fromRole: auth.actorTag,
+        toTeacherTrackId: n.toTrackId,
+        message: `${actorName} (${auth.actorTag.toUpperCase()}) requested you to cover ${leaveReq.teacherName}'s ${n.className}${n.subjectName ? ' · ' + n.subjectName : ''} (Period ${n.pNum}, ${n.dateStr}). Open Substitutions to approve or decline.`,
+        priority: 'High',
+        time: new Date()
+      }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'substitution-requested', err.name));
+    }
+
+    await logAction(
+      actorId,
+      actorName,
+      'controller',
+      'Auto-Substitution Requests Dispatched',
+      `Sent ${updatedSlots.length} substitution request(s) for ${leaveReq.teacherName} (${leaveReq.fromDate} – ${leaveReq.toDate})`,
+      'attendance',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      {
+        leaveRequestId: leaveReq.requestId || leaveReq._id,
+        requestedCount: updatedSlots.length
+      }
+    );
+
+    return res.json({
+      ok: true,
+      message: `${updatedSlots.length} substitution request(s) sent. Timetable & Manage X Matrix will auto-update once the teacher approves.`,
+      requestedCount: updatedSlots.length,
+      slots: updatedSlots,
+      leaveRequest: leaveReq
+    });
+  } catch (err) {
+    console.error('Batch leave substitution request error:', err);
     return next(err);
   }
 }));
@@ -299,17 +612,25 @@ const handleAcceptSubstitution = asyncHandler(async (req, res, next) => {
 
     await leaveReq.save();
 
+    // Auto-sync approved substitution to Timetable, Manage X Matrix, Class Matrix & Teacher Manage Matrices
+    let matrixSync = { mxmUpdated: false, sessionUpdated: false, cacheInvalidated: false };
+    try {
+      matrixSync = await syncAcceptedSubstitutionToMatrices({ leaveReq, slot, actor: req.user });
+    } catch (syncErr) {
+      console.warn('[Substitution] Matrix auto-sync warning:', syncErr && syncErr.message ? syncErr.message : syncErr);
+    }
+
     await logAction(
       req.user.trackId || req.user._id,
       req.user.fullName || req.user.name || 'Teacher',
       req.user.role || 'teacher',
       'Substitution Accepted',
-      `Accepted substitution for ${leaveReq.teacherName} on ${slot.date} P${slot.periodNumber}`,
+      `Accepted substitution for ${leaveReq.teacherName} on ${slot.date} P${slot.periodNumber} (MxM synced: ${matrixSync.mxmUpdated ? 'yes' : 'no'})`,
       'attendance',
       'info',
       req.ip,
       req.user.sessionId,
-      { leaveId: leaveReq._id, slotId: slot._id, date: slot.date, periodNumber: slot.periodNumber }
+      { leaveId: leaveReq._id, slotId: slot._id, date: slot.date, periodNumber: slot.periodNumber, matrixSync }
     );
 
     // Notify requesting teacher
@@ -318,12 +639,17 @@ const handleAcceptSubstitution = asyncHandler(async (req, res, next) => {
       from: req.user.fullName || req.user.name,
       fromRole: 'teacher',
       toTeacherTrackId: leaveReq.teacherTrackId,
-      message: `${req.user.fullName || req.user.name} ACCEPTED your substitution request for ${slot.date} (Period ${slot.periodNumber}).`,
+      message: `${req.user.fullName || req.user.name} ACCEPTED your substitution request for ${slot.date} (Period ${slot.periodNumber}). Timetable and Manage X Matrix have been updated.`,
       priority: 'Normal',
       time: new Date()
     }, { reason: 'own_request' }).catch(err => console.warn('[notify] failed', 'substitution-accepted', err.name));
 
-    res.json({ ok: true, message: 'Substitution accepted', slot });
+    res.json({
+      ok: true,
+      message: 'Substitution accepted and synced to Timetable & Manage X Matrix',
+      slot,
+      matrixSync
+    });
   } catch (err) {
     console.error('Accept substitution error:', err);
     return next(err);

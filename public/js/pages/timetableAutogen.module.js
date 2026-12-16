@@ -131,7 +131,20 @@
     applying: false,
     applyResult: null,
     applyError: '',
-    copiedTrackId: ''
+    copiedTrackId: '',
+    verifiedTargetClassIds: null,
+    verifiedReferenceClassIds: null,
+    refVerifyModal: {
+      open: false,
+      loading: false,
+      error: '',
+      action: 'run',
+      triggerBtn: null,
+      classes: [],
+      modes: {},
+      search: '',
+      deptFilter: 'same'
+    }
   };
 
   function esc(val) {
@@ -490,8 +503,13 @@
   function normalizedPayload() {
     ensureScopeDefaults();
     var picked = selectedScopeClasses();
-    var singleOnly = _st.scope === 'single_class' || picked.length === 1;
-    var targetId = singleOnly && picked[0] ? String(picked[0]._id || picked[0].id) : (_st.targetClassId || null);
+    var explicitTargets = Array.isArray(_st.verifiedTargetClassIds) && _st.verifiedTargetClassIds.length
+      ? _st.verifiedTargetClassIds.slice()
+      : null;
+    var singleOnly = explicitTargets ? (explicitTargets.length === 1) : (_st.scope === 'single_class' || picked.length === 1);
+    var targetId = explicitTargets
+      ? (explicitTargets.length === 1 ? explicitTargets[0] : null)
+      : (singleOnly && picked[0] ? String(picked[0]._id || picked[0].id) : (_st.targetClassId || null));
     var payload = {
       workspaceId: _st.workspaceId,
       scope: singleOnly ? 'single_class' : 'batch',
@@ -501,6 +519,8 @@
       conditions: _st.selectedConditions.slice()
     };
     if (singleOnly && targetId) payload.targetClassId = targetId;
+    if (explicitTargets) payload.targetClassIds = explicitTargets;
+    if (Array.isArray(_st.verifiedReferenceClassIds)) payload.referenceClassIds = _st.verifiedReferenceClassIds.slice();
     return payload;
   }
 
@@ -977,7 +997,102 @@
     }
   }
 
-  async function runPreflightTest(btn) {
+  async function openReferenceVerifyModal(action, btn) {
+    var m = _st.refVerifyModal;
+    m.open = true;
+    m.loading = true;
+    m.error = '';
+    m.action = action || 'run';
+    m.triggerBtn = btn || null;
+    m.search = '';
+    renderAndBind();
+
+    try {
+      var wsId = await ensureWorkspaceProvisioned();
+      if (!wsId) {
+        m.loading = false;
+        m.error = _st.createError || 'Please select at least one class in the workspace first.';
+        renderAndBind();
+        return;
+      }
+      var res = await apiReq('GET', '/autogen/reference-classes?workspaceId=' + encodeURIComponent(wsId));
+      var data = (res && res.data) ? res.data : {};
+      var list = Array.isArray(data.classes) ? data.classes : [];
+      m.classes = list;
+
+      var pickedSet = new Set(
+        (Array.isArray(_st.verifiedTargetClassIds) && _st.verifiedTargetClassIds.length
+          ? _st.verifiedTargetClassIds
+          : selectedScopeClasses().map(function (c) { return String(c._id || c.id); }))
+      );
+      var prevRefSet = Array.isArray(_st.verifiedReferenceClassIds)
+        ? new Set(_st.verifiedReferenceClassIds.map(String))
+        : null;
+
+      var modes = {};
+      list.forEach(function (c) {
+        var cid = String(c.classId);
+        if (c.inWorkspace && pickedSet.has(cid)) {
+          modes[cid] = 'generate';
+        } else if (prevRefSet) {
+          modes[cid] = prevRefSet.has(cid) ? 'reference' : 'ignore';
+        } else if (c.slotCount > 0) {
+          modes[cid] = 'reference';
+        } else {
+          modes[cid] = 'ignore';
+        }
+      });
+      m.modes = modes;
+      m.loading = false;
+      renderAndBind();
+    } catch (err) {
+      m.loading = false;
+      m.error = (err && err.message) || 'Could not load class matrices for verification.';
+      renderAndBind();
+    }
+  }
+
+  function closeReferenceVerifyModal() {
+    _st.refVerifyModal.open = false;
+    _st.refVerifyModal.loading = false;
+    _st.refVerifyModal.error = '';
+    renderAndBind();
+  }
+
+  function confirmReferenceVerifyModal() {
+    var m = _st.refVerifyModal;
+    var targets = [];
+    var refs = [];
+    (m.classes || []).forEach(function (c) {
+      var cid = String(c.classId);
+      var mode = m.modes[cid] || 'ignore';
+      if (mode === 'generate' && c.inWorkspace) targets.push(cid);
+      else if (mode === 'reference') refs.push(cid);
+    });
+    if (!targets.length) {
+      m.error = 'Select at least one workspace class to Generate.';
+      renderAndBind();
+      return;
+    }
+    _st.verifiedTargetClassIds = targets;
+    _st.verifiedReferenceClassIds = refs;
+    _st.testResult = null;
+    var action = m.action;
+    var triggerBtn = m.triggerBtn;
+    m.open = false;
+    renderAndBind();
+
+    if (action === 'test') {
+      runPreflightTest(triggerBtn, { skipVerify: true });
+    } else {
+      startAutoGenRun({ skipVerify: true });
+    }
+  }
+
+  async function runPreflightTest(btn, opts) {
+    if (!(opts && opts.skipVerify)) {
+      return openReferenceVerifyModal('test', btn);
+    }
     var targetBtn = btn || (typeof document !== 'undefined' ? document.getElementById('ags-run-test-btn') : null);
     _st.maintenanceBlocked = false;
     _st.testLoading = true;
@@ -1021,8 +1136,11 @@
     }
   }
 
-  async function startAutoGenRun() {
+  async function startAutoGenRun(opts) {
     if (_st.runStarting) return;
+    if (!(opts && opts.skipVerify)) {
+      return openReferenceVerifyModal('run', null);
+    }
     _st.runStarting = true;
     _st.applyResult = null;
     _st.applyError = '';
@@ -3647,6 +3765,101 @@
       headerHtml +
       renderSubbar() +
       body +
+      renderReferenceVerifyModal() +
+    '</div>';
+  }
+
+  function renderReferenceVerifyModal() {
+    var m = _st.refVerifyModal;
+    if (!m || !m.open) return '';
+
+    var all = Array.isArray(m.classes) ? m.classes : [];
+    var q = String(m.search || '').trim().toLowerCase();
+    var visible = all.filter(function (c) {
+      if (m.deptFilter === 'same' && !c.sameDept && !c.inWorkspace) return false;
+      if (q) {
+        var hay = (String(c.className || '') + ' ' + String(c.deptName || '') + ' ' + String(c.batch || '')).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    var genCount = 0, refCount = 0, lockedSlots = 0;
+    all.forEach(function (c) {
+      var mode = m.modes[String(c.classId)] || 'ignore';
+      if (mode === 'generate' && c.inWorkspace) genCount++;
+      else if (mode === 'reference') {
+        refCount++;
+        lockedSlots += Number(c.slotCount || 0);
+      }
+    });
+
+    var rowsHtml = '';
+    if (m.loading) {
+      rowsHtml = '<div class="ags-ref-empty"><div class="ags-ref-spinner"></div><div>Loading live class matrices, room occupancy &amp; faculty workloads…</div></div>';
+    } else if (!visible.length) {
+      rowsHtml = '<div class="ags-ref-empty">No matching classes found. Try switching to All Departments or clearing your search.</div>';
+    } else {
+      rowsHtml = visible.map(function (c) {
+        var cid = String(c.classId);
+        var mode = m.modes[cid] || 'ignore';
+        var srcCls = c.source === 'Draft' ? 'is-draft' : (c.source === 'Production' ? 'is-prod' : 'is-empty');
+        var metaText = c.slotCount > 0
+          ? (c.slotCount + ' hrs · ' + c.facultyCount + ' faculty · ' + c.roomCount + ' rooms')
+          : 'No scheduled slots yet';
+        return '<div class="ags-ref-row is-mode-' + esc(mode) + '">' +
+          '<div class="ags-ref-row-info">' +
+            '<div class="ags-ref-row-top">' +
+              '<span class="ags-ref-cls-name">' + esc(c.className) + '</span>' +
+              (c.deptName ? '<span class="ags-ref-dept-chip">' + esc(c.deptName) + '</span>' : '') +
+              '<span class="ags-ref-src-chip ' + srcCls + '">' + esc(c.source) + '</span>' +
+              (!c.inWorkspace ? '<span class="ags-ref-ext-chip">External</span>' : '') +
+            '</div>' +
+            '<div class="ags-ref-row-meta">' + esc(metaText) + '</div>' +
+          '</div>' +
+          '<div class="ags-ref-seg" role="group" aria-label="Matrix role for ' + esc(c.className) + '">' +
+            (c.inWorkspace
+              ? '<button type="button" class="ags-ref-seg-btn' + (mode === 'generate' ? ' is-act is-gen' : '') + '" data-ags-ref-mode="generate" data-ags-ref-cid="' + esc(cid) + '">Generate</button>'
+              : '') +
+            '<button type="button" class="ags-ref-seg-btn' + (mode === 'reference' ? ' is-act is-ref' : '') + '" data-ags-ref-mode="reference" data-ags-ref-cid="' + esc(cid) + '">Fixed / Reference</button>' +
+            '<button type="button" class="ags-ref-seg-btn' + (mode === 'ignore' ? ' is-act is-ign' : '') + '" data-ags-ref-mode="ignore" data-ags-ref-cid="' + esc(cid) + '">Ignore</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+    }
+
+    var ctaLabel = m.action === 'test' ? 'Confirm &amp; Run Pre-Flight' : 'Confirm &amp; Start AutoGen';
+    return '<div class="ags-ref-backdrop" id="ags-ref-verify-modal" role="dialog" aria-modal="true" aria-labelledby="ags-ref-modal-title">' +
+      '<div class="ags-ref-modal">' +
+        '<div class="ags-ref-modal-hd">' +
+          '<div>' +
+            '<h3 id="ags-ref-modal-title" class="ags-ref-modal-title">Verify Class Matrices Before AutoGen</h3>' +
+            '<p class="ags-ref-modal-sub">Classes marked <strong>Fixed / Reference</strong> stay untouched — their rooms, faculty load, and occupied/free slots are honored as hard constraints while only <strong>Generate</strong> classes are built.</p>' +
+          '</div>' +
+          '<button type="button" class="ags-ref-close" id="ags-ref-close-btn" aria-label="Close">✕</button>' +
+        '</div>' +
+        (m.error ? '<div class="ags-ref-err">' + esc(m.error) + '</div>' : '') +
+        '<div class="ags-ref-toolbar">' +
+          '<input type="search" id="ags-ref-search" class="ags-ref-search" placeholder="Search class or department…" value="' + esc(m.search || '') + '">' +
+          '<div class="ags-ref-filter-pills">' +
+            '<button type="button" class="ags-ref-fpill' + (m.deptFilter === 'same' ? ' is-act' : '') + '" data-ags-ref-dept="same">Same Dept</button>' +
+            '<button type="button" class="ags-ref-fpill' + (m.deptFilter === 'all' ? ' is-act' : '') + '" data-ags-ref-dept="all">All Depts</button>' +
+          '</div>' +
+          '<button type="button" class="ags-ref-quick-btn" id="ags-ref-mark-fixed-btn">Lock Non-Targets</button>' +
+        '</div>' +
+        '<div class="ags-ref-list" id="ags-ref-list">' + rowsHtml + '</div>' +
+        '<div class="ags-ref-footer">' +
+          '<div class="ags-ref-summary">' +
+            '<span class="ags-ref-sum-chip is-gen"><strong>' + genCount + '</strong> To Generate</span>' +
+            '<span class="ags-ref-sum-chip is-ref"><strong>' + refCount + '</strong> Fixed Reference</span>' +
+            '<span class="ags-ref-sum-chip"><strong>' + lockedSlots + '</strong> Locked Hrs Accounted</span>' +
+          '</div>' +
+          '<div class="ags-ref-actions">' +
+            '<button type="button" class="ags-pill ags-pill-ghost ags-pill-sm" id="ags-ref-cancel-btn">Cancel</button>' +
+            '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-ref-confirm-btn"' + (m.loading || genCount === 0 ? ' disabled' : '') + '>' + ctaLabel + '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
     '</div>';
   }
 
@@ -3654,6 +3867,42 @@
   function onRootClick(e) {
     var target = e.target;
     if (!target || typeof target.closest !== 'function') return;
+
+    if (target.id === 'ags-ref-verify-modal' || target.closest('#ags-ref-close-btn') || target.closest('#ags-ref-cancel-btn')) {
+      closeReferenceVerifyModal();
+      return;
+    }
+    if (target.closest('#ags-ref-confirm-btn')) {
+      confirmReferenceVerifyModal();
+      return;
+    }
+    var refModeBtn = target.closest('[data-ags-ref-mode]');
+    if (refModeBtn) {
+      var rCid = refModeBtn.getAttribute('data-ags-ref-cid');
+      var rMode = refModeBtn.getAttribute('data-ags-ref-mode');
+      if (rCid && rMode) {
+        _st.refVerifyModal.modes[rCid] = rMode;
+        _st.refVerifyModal.error = '';
+        renderAndBind();
+      }
+      return;
+    }
+    var refDeptBtn = target.closest('[data-ags-ref-dept]');
+    if (refDeptBtn) {
+      _st.refVerifyModal.deptFilter = refDeptBtn.getAttribute('data-ags-ref-dept') || 'same';
+      renderAndBind();
+      return;
+    }
+    if (target.closest('#ags-ref-mark-fixed-btn')) {
+      (_st.refVerifyModal.classes || []).forEach(function (c) {
+        var cid = String(c.classId);
+        if (_st.refVerifyModal.modes[cid] !== 'generate' && c.slotCount > 0) {
+          _st.refVerifyModal.modes[cid] = 'reference';
+        }
+      });
+      renderAndBind();
+      return;
+    }
 
     var viewBtn = target.closest('[data-ags-view]');
     if (viewBtn) {
@@ -4175,6 +4424,13 @@
       renderAndBind();
       var inp = _mountEl && _mountEl.querySelector('#ags-rb-search');
       if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+      return;
+    }
+    if (target.id === 'ags-ref-search') {
+      _st.refVerifyModal.search = target.value || '';
+      renderAndBind();
+      var rInp = _mountEl && _mountEl.querySelector('#ags-ref-search');
+      if (rInp) { rInp.focus(); rInp.setSelectionRange(rInp.value.length, rInp.value.length); }
       return;
     }
     if (target.id === 'ags-history-search') {

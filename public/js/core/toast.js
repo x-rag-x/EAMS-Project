@@ -54,9 +54,12 @@ function _dbToastTextNode(msg) {
   var span = document.createElement('span');
   span.className = 'db-toast-text';
   var text = msg == null ? '' : String(msg);
-  // One legacy message ships its own icon markup; everything else is plain text.
-  if (/^\s*<re-icon[\s>]/.test(text)) {
-    span.innerHTML = text;
+  // Safely parse a leading <re-icon icon="...">...</re-icon> without innerHTML; all remaining text is plain text.
+  var iconPrefix = text.match(/^\s*<re-icon\s+icon=["']([a-z0-9_-]+)["'][^>]*><\/re-icon>\s*/i);
+  if (iconPrefix) {
+    span.appendChild(_dbToastIcon(iconPrefix[1]));
+    var rest = text.slice(iconPrefix[0].length);
+    if (rest) span.appendChild(document.createTextNode(' ' + rest));
   } else {
     span.textContent = text;
   }
@@ -367,14 +370,18 @@ function actionToast(opts) {
     '<div class="at-bar-track"><div class="at-bar-fill" id="at-bar-fill"></div></div>' +
     '<div class="at-body">' +
     '<div class="at-left">' +
-    '<div class="at-title">' + (opts.title || '') + '</div>' +
-    '<div class="at-sub">' + (opts.message || '') + '</div>' +
+    '<div class="at-title"></div>' +
+    '<div class="at-sub"></div>' +
     '</div>' +
     '<div class="at-right">' +
-    '<span class="at-timer" id="at-timer">' + remaining + '</span>' +
-    '<button class="at-cancel">' + (opts.confirmText || 'Cancel') + '</button>' +
+    '<span class="at-timer" id="at-timer"></span>' +
+    '<button class="at-cancel" type="button"></button>' +
     '</div>' +
     '</div>';
+  toast.querySelector('.at-title').textContent = opts.title || '';
+  toast.querySelector('.at-sub').textContent = opts.message || '';
+  toast.querySelector('.at-timer').textContent = String(remaining);
+  toast.querySelector('.at-cancel').textContent = opts.confirmText || 'Cancel';
   document.body.appendChild(toast);
   requestAnimationFrame(function () {
     requestAnimationFrame(function () { toast.classList.add('at-show'); });

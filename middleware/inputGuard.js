@@ -42,8 +42,9 @@ function checkStructure(val, depth, path, state, routePath) {
   // Plain object
   const keys = Object.keys(val);
   state.keyCount += keys.length;
-  if (state.keyCount > MAX_KEYS) {
-    return { error: `Total key count exceeds limit of ${MAX_KEYS}`, path };
+  const maxKeys = (state && state.maxKeys) || MAX_KEYS;
+  if (state.keyCount > maxKeys) {
+    return { error: `Total key count exceeds limit of ${maxKeys}`, path };
   }
 
   for (const key of keys) {
@@ -66,7 +67,9 @@ function checkStructure(val, depth, path, state, routePath) {
 
 function inputGuard(req, res, next) {
   const routePath = (req.baseUrl || '') + (req.path || req.url || 'unknown');
-  const state = { keyCount: 0 };
+  const fullPath = String(req.originalUrl || routePath || '').split('?')[0];
+  const isExportSnapshot = fullPath === '/api/export/request' || fullPath.startsWith('/api/export/cache/');
+  const state = { keyCount: 0, maxKeys: isExportSnapshot ? 50000 : MAX_KEYS };
 
   if (req.query && typeof req.query === 'object') {
     const err = checkStructure(req.query, 1, 'query', state, routePath);

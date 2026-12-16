@@ -89,7 +89,8 @@ function decryptBackupPayload({ salt, iv, authTag, ciphertext }, backupPassword 
       32,
       'sha256'
     );
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, ivBuf);
+    if (ivBuf.length !== 12 || authTagBuf.length !== 16) throw new Error('Invalid GCM IV or authentication tag length');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, ivBuf, { authTagLength: 16 });
     decipher.setAuthTag(authTagBuf);
     const decrypted = Buffer.concat([decipher.update(cipherBuf), decipher.final()]);
     return JSON.parse(decrypted.toString('utf8'));

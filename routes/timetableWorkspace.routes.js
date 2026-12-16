@@ -6928,7 +6928,12 @@ router.get('/section/:classId', authMiddleware, validate(S['GET /section/:classI
 }));
 
 // ── GET /faculty-schedule (Canonical getEffective-powered, F17) ──
-router.get('/faculty-schedule', authMiddleware, validate(S['GET /faculty-schedule']), useDefaultDevWorkspace, requireWorkspaceAccess, asyncHandler(async (req, res, next) => {
+router.get('/faculty-schedule', (req, res, next) => {
+  const wsId = req.query.workspaceId;
+  const env = String(req.query.env || (wsId ? 'development' : 'production')).toLowerCase();
+  if (!wsId && env !== 'development') return next('route');
+  return next();
+}, authMiddleware, validate(S['GET /faculty-schedule']), useDefaultDevWorkspace, requireWorkspaceAccess, asyncHandler(async (req, res, next) => {
   const wsId = req.query.workspaceId;
   const env = sanitizeToString(req.query.env || (wsId ? 'development' : 'production')).toLowerCase();
 

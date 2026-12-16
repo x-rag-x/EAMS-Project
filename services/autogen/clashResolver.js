@@ -546,7 +546,8 @@ function tryRestaffSubjectAsLastResort(clash, side, gridsByClass, classTimingMap
 
     // STF-5: weekly load check
     if (policy.isEnabled('STF-5')) {
-      const maxWk = Number(candT.weeklyMax || candT.maxPerWeek || 24) || 24;
+      const ovMax = candT.workloadOverride && Number(candT.workloadOverride.maxPerWeek) > 0 ? Number(candT.workloadOverride.maxPerWeek) : null;
+      const maxWk = ovMax || Number(candT.weeklyMax || candT.maxPerWeek || 24) || 24;
       let used = 0;
       for (const oGrid of Object.values(gridsByClass)) {
         for (const s of oGrid || []) {

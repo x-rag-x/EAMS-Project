@@ -121,9 +121,11 @@
         '<div style="font-size:48px;margin-bottom:10px;"><re-icon icon="alert-triangle"></re-icon></div>' +
         '<div style="font-size:14px;font-weight:600;color:var(--td, #1a2e1a);margin-bottom:8px;">QR Generation Failed</div>' +
         '<div style="font-size:11px;color:var(--tmu, #5a7a5a);margin-bottom:12px;">Unable to generate QR code. Students can use the link below:</div>' +
-        '<input type="text" value="' + text + '" readonly onclick="this.select()" style="width:100%;padding:8px;font-size:10px;border:1px solid var(--br, #ddd);border-radius:6px;text-align:center;cursor:pointer;" />' +
+        '<input type="text" class="qr-fallback-link-input" readonly onclick="this.select()" style="width:100%;padding:8px;font-size:10px;border:1px solid var(--br, #ddd);border-radius:6px;text-align:center;cursor:pointer;" />' +
         '<div style="font-size:10px;color:var(--tdi, #8aab8a);margin-top:8px;">Click to copy link</div>' +
       '</div>';
+    var inp = el.querySelector('.qr-fallback-link-input');
+    if (inp) inp.value = String(text || '');
   }
 
   // Add spin animation to document if not exists

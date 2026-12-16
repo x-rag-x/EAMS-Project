@@ -128,7 +128,7 @@ function switchMainTab(tab) {
   }
 
   // Update sidebar buttons
-  ['explorer', 'maintenance', 'boards', 'audit'].forEach(t => {
+  ['explorer', 'maintenance', 'boards', 'hall-shifts', 'audit'].forEach(t => {
     const btn = document.getElementById(`tab-btn-${t}`);
     const view = document.getElementById(`tab-view-${t}`);
     if (btn) btn.classList.toggle('act', t === tab);
@@ -149,6 +149,8 @@ function switchMainTab(tab) {
         if (CURRENT_MAIN_TAB === 'boards') renderBoardsTable();
       }
     }).catch(() => {});
+  } else if (tab === 'hall-shifts') {
+    loadHallShifts();
   } else if (tab === 'audit') {
     renderAuditLogsTable();
   } else {
@@ -3230,7 +3232,8 @@ async function issueTempBoardLoginCode(boardId, label) {
     }
     const msg = `Temporary 6-Digit Login Code for ${label || res.deviceId}:\n\n${res.tempCode}\n\nValid for 10 minutes (until ${expStr}). Permanent code unchanged. Copied to clipboard.`;
     if (typeof customAlert === 'function') customAlert(msg, 'Temporary 10-Min Board Code');
-    else alert(msg);
+    else if (window.MusterPopup && typeof window.MusterPopup.alert === 'function') window.MusterPopup.alert(msg, 'Temporary 10-Min Board Code');
+    else if (typeof dbToast === 'function') dbToast(msg, 'info');
   } catch (err) {
     if (typeof dbToast === 'function') dbToast('Failed to generate temp code: ' + err.message, 'error');
   }
@@ -3313,3 +3316,108 @@ async function submitBoardBroadcast(active) {
     renderBoardsTable._wallHooked = true;
   }
 })();
+
+
+// ─── EXAM HALL SHIFTS (/api/hall-shifts) ────────────────────────────────────
+let ALL_HALL_SHIFTS = [];
+
+function _hsEsc(v) {
+  if (typeof escapeHtml === 'function') return escapeHtml(v == null ? '' : String(v));
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function loadHallShifts() {
+  const tbody = document.getElementById('tbody-hall-shifts');
+  if (!tbody) return;
+  const statusSel = document.getElementById('hs-status-filter');
+  const statusVal = statusSel ? statusSel.value : '';
+  tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:22px;color:var(--tmu);">Loading exam hall shifts…</td></tr>';
+  try {
+    const qs = statusVal ? ('?status=' + encodeURIComponent(statusVal)) : '';
+    const res = await roomsApi('/api/hall-shifts' + qs);
+    ALL_HALL_SHIFTS = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+    renderHallShiftsTable();
+  } catch (err) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:22px;color:var(--red,#dc2626);">' + _hsEsc(err && err.message ? err.message : 'Unable to load hall shifts.') + '</td></tr>';
+  }
+}
+
+function renderHallShiftsTable() {
+  const tbody = document.getElementById('tbody-hall-shifts');
+  if (!tbody) return;
+  if (!ALL_HALL_SHIFTS.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--tmu);">No exam hall shift requests match this filter.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = ALL_HALL_SHIFTS.map(s => {
+    const sid = _hsEsc(s._id || '');
+    const dateStr = _hsEsc(s.date || '—');
+    const examTitle = _hsEsc((s.examId && (s.examId.title || s.examId.examType)) || s.examTitle || 'Exam');
+    const clsName = _hsEsc(s.className || s.classCode || 'Class');
+    const curHall = _hsEsc((s.currentHallId && (s.currentHallId.hallNo || s.currentHallId.name)) || s.currentHallNo || '—');
+    const st = String(s.status || 'pending').toLowerCase();
+    const badgeColor = st === 'accepted' ? 'var(--gK,#15803d)' : st === 'released' ? 'var(--tmu,#64748b)' : '#b45309';
+    const badgeBg = st === 'accepted' ? 'var(--gLt,#dcfce7)' : st === 'released' ? 'var(--gP,#f1f5f9)' : '#fef3c7';
+    const suggestions = Array.isArray(s.suggestedHalls) ? s.suggestedHalls : [];
+    const selHtml = st === 'pending' && suggestions.length
+      ? '<select class="fc2" id="hs-hall-' + sid + '" style="font-size:12px;padding:4px 8px;min-width:140px;">'
+        + suggestions.map(h => {
+            const hid = (h.hallId && h.hallId._id) || h.hallId || '';
+            const hlbl = (h.hallId && (h.hallId.hallNo || h.hallId.name)) || h.hallNo || 'Free Hall';
+            const cap = (h.hallId && h.hallId.capacity) || h.capacity;
+            return '<option value="' + _hsEsc(hid) + '">' + _hsEsc(hlbl) + (cap ? ' (Cap ' + _hsEsc(cap) + ')' : '') + '</option>';
+          }).join('')
+        + '</select>'
+      : '<span style="color:var(--tmu);font-size:12px;">' + _hsEsc(s.assignedHallNo || (suggestions[0] && ((suggestions[0].hallId && suggestions[0].hallId.hallNo) || suggestions[0].hallNo)) || '—') + '</span>';
+
+    const actionsHtml = st === 'pending'
+      ? '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+        + '<button type="button" class="btn-pri btn-sm" onclick="acceptHallShiftRow(\'' + sid + '\')">Accept</button>'
+        + '<button type="button" class="btn-out btn-sm" onclick="releaseHallShiftRow(\'' + sid + '\')">Release</button>'
+        + '</div>'
+      : '<span style="color:var(--tmu);font-size:12px;">—</span>';
+
+    return '<tr>'
+      + '<td><strong>' + dateStr + '</strong></td>'
+      + '<td>' + examTitle + '</td>'
+      + '<td>' + clsName + '<div style="font-size:11.5px;color:var(--tmu);">Current: ' + curHall + '</div></td>'
+      + '<td>' + selHtml + '</td>'
+      + '<td><span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;text-transform:capitalize;background:' + badgeBg + ';color:' + badgeColor + ';">' + _hsEsc(st) + '</span></td>'
+      + '<td>' + actionsHtml + '</td>'
+      + '</tr>';
+  }).join('');
+}
+
+async function acceptHallShiftRow(shiftId) {
+  if (!shiftId) return;
+  const sel = document.getElementById('hs-hall-' + shiftId);
+  const chosenHallId = sel ? sel.value : null;
+  try {
+    await roomsApi('/api/hall-shifts/' + encodeURIComponent(shiftId) + '/accept', {
+      method: 'POST',
+      body: JSON.stringify(chosenHallId ? { chosenHallId } : {})
+    });
+    if (typeof dbToast === 'function') dbToast('Hall shift accepted.', 'success');
+    await loadHallShifts();
+  } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Accept failed: ' + (err && err.message ? err.message : 'Error'), 'error');
+  }
+}
+
+async function releaseHallShiftRow(shiftId) {
+  if (!shiftId) return;
+  try {
+    await roomsApi('/api/hall-shifts/' + encodeURIComponent(shiftId) + '/release', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+    if (typeof dbToast === 'function') dbToast('Hall shift released.', 'info');
+    await loadHallShifts();
+  } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Release failed: ' + (err && err.message ? err.message : 'Error'), 'error');
+  }
+}
+
+window.loadHallShifts = loadHallShifts;
+window.acceptHallShiftRow = acceptHallShiftRow;
+window.releaseHallShiftRow = releaseHallShiftRow;

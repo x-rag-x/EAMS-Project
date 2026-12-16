@@ -197,6 +197,16 @@ router.get('/conditions', authMiddleware, noInput(), denySudoAndPrincipal, async
   });
 }));
 
+// GET /api/autogen/reference-classes — Pre-run popup preview of target & fixed reference class matrices
+router.get('/reference-classes', authMiddleware, validate(S['GET /reference-classes']), denySudoAndPrincipal, requireAutogenCoordinator, asyncHandler(async (req, res, next) => {
+  try {
+    const preview = await snapshotSvc.getReferenceClassesPreview(req.query.workspaceId);
+    return res.json({ ok: true, data: preview });
+  } catch (err) {
+    return sendKnownError(res, err, next);
+  }
+}));
+
 // POST /api/autogen/test — Step 3 read-only pre-flight test (zero DB writes)
 router.post('/test', authMiddleware, validate(S['POST /test']), denySudoAndPrincipal, autoGenTestLimiter, checkAutoGenMaintenance, requireAutogenCoordinator, asyncHandler(async (req, res, next) => {
   try {
@@ -204,6 +214,8 @@ router.post('/test', authMiddleware, validate(S['POST /test']), denySudoAndPrinc
       workspaceId: req.body.workspaceId,
       scope: req.body.scope,
       targetClassId: req.body.targetClassId || null,
+      targetClassIds: Array.isArray(req.body.targetClassIds) ? req.body.targetClassIds : null,
+      referenceClassIds: Array.isArray(req.body.referenceClassIds) ? req.body.referenceClassIds : null,
       strategy: req.body.strategy,
       staffingMode: req.body.staffingMode || 'keep',
       saturdayMode: req.body.saturdayMode || 'Mode 1',
@@ -319,6 +331,8 @@ router.post('/runs', authMiddleware, validate(S['POST /runs']), denySudoAndPrinc
       workspaceId,
       scope,
       targetClassId = null,
+      targetClassIds = null,
+      referenceClassIds = null,
       strategy,
       staffingMode = 'keep',
       saturdayMode = 'Mode 1',
@@ -328,8 +342,10 @@ router.post('/runs', authMiddleware, validate(S['POST /runs']), denySudoAndPrinc
       seed
     } = req.body;
 
-    // SCR-6 guard: prevent launching AutoGen on submitted/locked drafts
-    const scopedClassIds = scope === 'single_class' && targetClassId ? [targetClassId] : [];
+    // SCR-6 guard: prevent launching AutoGen on submitted/locked drafts (only check target classes being generated)
+    const scopedClassIds = (Array.isArray(targetClassIds) && targetClassIds.length)
+      ? targetClassIds
+      : (scope === 'single_class' && targetClassId ? [targetClassId] : []);
     if (typeof assertDraftsEditable === 'function' && ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'find')) {
       const lockCheck = await assertDraftsEditable(workspaceId, scopedClassIds);
       if (lockCheck && !lockCheck.ok) {
@@ -344,6 +360,8 @@ router.post('/runs', authMiddleware, validate(S['POST /runs']), denySudoAndPrinc
       workspaceId,
       scope,
       targetClassId,
+      targetClassIds: Array.isArray(targetClassIds) ? targetClassIds : null,
+      referenceClassIds: Array.isArray(referenceClassIds) ? referenceClassIds : null,
       saturdayMode
     });
 

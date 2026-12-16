@@ -132,6 +132,21 @@ router.post('/report-problem', requireRole('teacher', 'admin'), validate(S['POST
       return res.status(404).json({ error: 'No active or overdue class session found' });
     }
 
+    // Ownership & scope check: only the assigned teacher, Sudo/Principal, or same-department HOD/Admin may report on this session
+    const isSessionOwner =
+      (session.actualTeacher?.trackId && String(session.actualTeacher.trackId) === String(teacherTrackId)) ||
+      (session.scheduledTeacher?.trackId && String(session.scheduledTeacher.trackId) === String(teacherTrackId)) ||
+      (session.actualTeacher?.teacherId && String(session.actualTeacher.teacherId) === String(req.user._id)) ||
+      (session.scheduledTeacher?.teacherId && String(session.scheduledTeacher.teacherId) === String(req.user._id));
+    const isInstitutionAdmin = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.accessRole === 'sudoAdmin');
+    const isSameDeptManager = Boolean(
+      (req.user.isHod || req.user.isSuperAdmin || req.user.role === 'admin' || req.user.role === 'hod') &&
+      req.user.deptId && session.deptId && String(req.user.deptId) === String(session.deptId)
+    );
+    if (!isSessionOwner && !isInstitutionAdmin && !isSameDeptManager) {
+      return res.status(403).json({ error: 'Access denied: you are not assigned to this class session' });
+    }
+
     session.problemReport = {
       reportedAt: new Date(),
       reportedBy: teacherTrackId,

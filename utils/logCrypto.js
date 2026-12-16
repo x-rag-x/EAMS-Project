@@ -35,8 +35,11 @@ function decryptLog(cipherText) {
     const parts = cipherText.split(':');
     if (parts.length !== 3) return cipherText;
     const [ivHex, tagHex, encryptedHex] = parts;
-    const decipher = crypto.createDecipheriv(ALGORITHM, KEY, Buffer.from(ivHex, 'hex'));
-    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const ivBuf = Buffer.from(ivHex, 'hex');
+    const tagBuf = Buffer.from(tagHex, 'hex');
+    if (ivBuf.length !== 12 || tagBuf.length !== 16) return cipherText;
+    const decipher = crypto.createDecipheriv(ALGORITHM, KEY, ivBuf, { authTagLength: 16 });
+    decipher.setAuthTag(tagBuf);
     let decrypted = decipher.update(encryptedHex, 'hex', 'utf8');
     decrypted += decipher.final('utf8');
     try {

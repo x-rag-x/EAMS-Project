@@ -80,7 +80,13 @@ function showNetworkWarning(msg, type) {
     if (document.body) document.body.appendChild(pill);
   }
   var color = type === 'warn' ? '#f59e0b' : (type === 'danger' ? '#ef4444' : (type === 'success' ? '#10b981' : '#3b82f6'));
-  pill.innerHTML = '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:' + color + ';"></span> <span>' + (msg || 'Slow network connection') + '</span>';
+  pill.textContent = '';
+  var dot = document.createElement('span');
+  dot.style.cssText = 'display:inline-block;width:7px;height:7px;border-radius:50%;background:' + color + ';';
+  var txt = document.createElement('span');
+  txt.textContent = msg || 'Slow network connection';
+  pill.appendChild(dot);
+  pill.appendChild(txt);
   pill.style.display = 'flex';
   pill.style.opacity = '1';
 

@@ -1,3 +1,32 @@
+## 🔹 `v3.7` — 16 December 2026 *(Bugs & Fixes)*
+
+This release adds AutoGen pre-run class verification locks and per-staff workload overrides, upgrades exports with portrait PDFs and *All Faculty Matrix*, introduces one-click Auto-Substitution syncing, TTC Auto-Suggest, Campus Pulse, Defaulter Warnings, and Retroactive OD/Medical credit (`TR-RETRO-xxxxxx`), redesigns Teacher Approvals and Subject Coverage modals, and wires Exam Hall Shifts, `.ics` exports, and real Google Drive log archival following `v3.6`.
+
+### **Timetable AutoGen, Rule Book & Matrix**
+- **AutoGen Pre-Run Verification & Reference Locks**: Added a pre-run verification popup (`GET /api/autogen/reference-classes`) to mark classes as *Generate*, *Fixed / Reference* (hard-locking rooms, faculty, and weekly loads regardless of `GEN-6`), or *Ignore*.
+- **Per-Staff Workload Overrides**: Added a *Staff Workloads* sub-tab under *Department Designation Workload Policy* (`GET/PUT /api/workload-policy/:deptId/staff`) overriding designation defaults across AutoGen, Workload, and slot checks.
+- **Subject Coverage Modal & Matrix Polish**: Redesigned `#subject-coverage-slot-modal` with Weft coverage cards and `spanTimeFor` ranges, added green `SearchableDropdown`s to `#slot-modal`, fixed `#room-picker-modal-backdrop` `z-index`, removed `tt-overlay-bar` and green tab fallbacks, and moved Production *Subjects* above *HIS-4* commits.
+- **Personal `.ics` Export & `MxmReadOnly` Spacing**: Added Settings-gated `GET /api/timetable/personal-ics` (`modelPersonalIcsExport: false` default) with *Export Calendar (.ics)* buttons in Student/Teacher, and added `mxmReadOnly.shared.js` toolbar spacing.
+
+### **Export Pipeline, Portrait PDFs & `All Faculty Matrix`**
+- **Export Spacing, Portrait PDFs & Track-ID Fix**: Fixed `TR-EXP-AUTHZ` collisions (`POST /api/export/cache/:trackId`), forced A4 portrait PDFs with clean row spacing, unbolded 12 pt hall labels (`· LH-36`), hoisted `sharedMeta` (`50,000`-key `inputGuard` limit) to fix `INPUT_REJECTED`, and fixed `.page-hd` dropdown clipping.
+- **`All Faculty Matrix` & Real Legacy Downloads**: Added Card 6 (**All Faculty Matrix**) across Export and Timetable Export Centers (`GET /api/export/all-faculty-matrix`), and upgraded `GET /api/export/download/:trackId` to real ExcelJS `.xlsx` and PDFKit portrait `.pdf` files using `SystemSettings` institution names.
+
+### **Controller, Substitutions & Retroactive OD Credit**
+- **Auto-Substitution Drawer & Matrix Sync**: Added `#m-auto-sub-drawer` on Controller (`GET /api/substitution/leave-plan/:leaveId`, `POST /api/substitution/leave-request-batch`), auto-syncing accepted substitutions across `MxmDay`, `ClassSession`, and effective caches.
+- **TTC Auto-Suggest & Smart-Board Banners**: Added `GET /api/substitution/auto-suggest` and *Auto-Suggest Best* in MxM (excluding HODs/Principal/Sudo/busy staff and ranking by junior role and lower load), plus live `board_live_banner` Smart-Board pushes on substitutions and hall shifts.
+- **Campus Pulse, Defaulter Warnings & `stx-drawer`**: Added `#campus-pulse-card` (`GET /api/controller/campus-pulse`), *Send Warning Batch* (`POST /api/controller/defaulters/warn-batch`), and replaced Controller's student record modal with Admin's `stx-drawer` profile drawer.
+- **Retroactive OD / Medical Claims (`TR-RETRO-xxxxxx`)**: Added `OdRetroClaim`, `odRetroCreditService.js`, and `/api/od/retro-claims` for Student self-service and Controller bulk/queue claims with dry-run previews, atomic `AB` → `P` conversion, and `computeStudentAttendance()` sync on standard ODs.
+
+### **Teacher, Rooms, Student & Reliability Fixes**
+- **Teacher Approvals Redesign & Take Attendance Fix**: Redesigned `#pg-approvals` into a Muster-green master-detail workspace with `J/K/A/R/X` keyboard triage and sticky inspector, and reset `#pg-att .mt` in `teacher.attendance.css` to fix the `mxm.css` layout collision.
+- **Exam Hall Shifts, Attendance Buffers & Dept Filters**: Wired Facilities Hub *Exam Hall Shifts* (`/api/hall-shifts`), surfaced `canMiss` / `need` buffers in Student Dashboard/Attendance, and filtered supportive departments out of Admin Students dropdowns.
+- **Drive Archival, Backup, Router & Quiet-Hours Fixes**: Replaced `driveSync.js` with real Google Drive API v3 uploads (aborting `actionLogArchive.js` on failure), fixed `backupRestoreService.js` local download fallbacks, fixed async `window.confirm` in `router.shared.js`, wired institution timezone quiet hours, and removed raw `alert()` fallbacks.
+
+### `Total 81 Files changed and updated in v3.7`
+
+---
+
 ## 🔹 `v3.6` — 16 December 2026 *(MxM & Export Portal)*
 
 This release expands Manage × Matrix (`MxM`) with Faculty and Room calendars and Production-only locking, introduces an 8-character one-time code Export Authorization pipeline with email attachment delivery and Export Center botanical redesign, rolls out universal `MusterSkeleton` shimmer loaders across all portals, and connects Teacher *My Schedule* directly to published `MxM` faculty feeds following `v3.5`.

@@ -5163,14 +5163,20 @@ function openSubjectCoverageSlotModal(entry) {
   const displayTeacher = allTeachers.length ? allTeachers.join(', ') : (teacherName || 'Unassigned');
 
   const weeklyLoad = subjectSlots.reduce((sum, s) => sum + Number(s.span || s.duration || 1), 0);
+  const targetPeriods = hasSplitParts
+    ? Number(isLab ? (masterSubj?.blendLabSlots || masterSubj?.slotsMin || weeklyLoad) : (masterSubj?.blendTheorySlots || masterSubj?.slotsMin || weeklyLoad))
+    : Number(masterSubj?.slotsMin || masterSubj?.periodsPerWeek || weeklyLoad);
   const cal = state.academicCalendar;
   const workingDays = cal?.workingDaysCount || 0;
   const weeks = cal?.teachingWeeksRemaining || (workingDays ? Math.max(1, Math.round(workingDays / 5)) : 16);
   const displayWorkingDays = workingDays || (weeks * 5);
   const totalSyllabusHours = Math.round(weeklyLoad * weeks * 0.75 * 10) / 10;
   const weeklyHours = Math.round(weeklyLoad * 0.75 * 10) / 10;
+  const sessionLabel = `${subjectSlots.length} ${subjectSlots.length === 1 ? 'session' : 'sessions'}`;
+  const coveragePct = targetPeriods > 0 ? Math.min(100, Math.round((weeklyLoad / targetPeriods) * 100)) : 100;
 
   const isDev = state.env === 'development' && state.draftTemplateStatus !== 'pending_approval';
+  const canSwitchDev = !isDev && typeof canAccessDev === 'function' && canAccessDev();
   let currentSelectedSlot = entry;
 
   const backdrop = document.createElement('div');
@@ -5178,68 +5184,100 @@ function openSubjectCoverageSlotModal(entry) {
   backdrop.id = 'subject-coverage-slot-modal';
 
   backdrop.innerHTML = `
-    <div class="mod" style="max-width:720px;">
-      <div class="mh">
-        <div class="mh-ico">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
-            <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
-          </svg>
+    <div class="mod" style="max-width:740px;padding:0;overflow:hidden;">
+      <div class="tt-cov-hero">
+        <div class="tt-cov-hero-left">
+          <div class="tt-cov-hero-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
+              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+            </svg>
+          </div>
+          <div style="min-width:0;flex:1;">
+            <h2 class="tt-cov-hero-title">
+              <span>${esc(formattedSubject)}</span>
+              <span class="tt-cov-kind-pill ${isLab ? 'lab' : 'theory'}">${esc(partBadgeText)}</span>
+            </h2>
+            <div class="tt-cov-meta-row">
+              <span class="tt-cov-meta-chip">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/></svg>
+                Class ${esc(currentSection || 'Current Class')}
+              </span>
+              <span class="tt-cov-meta-chip">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                ${esc(displayTeacher)}
+              </span>
+            </div>
+          </div>
         </div>
-        <div style="flex:1;min-width:0;">
-          <h2>
-            <span>${esc(formattedSubject)}</span>
-            <span class="tag s" style="${isLab ? 'background:#fef3c7;color:#b45309;' : 'background:var(--gLt);color:var(--gK);'}">${esc(partBadgeText)}</span>
-          </h2>
-          <p>Class ${esc(currentSection || 'Current Class')} · Faculty ${esc(displayTeacher)}</p>
+        <div class="tt-cov-hero-right">
+          <span class="tt-cov-env-pill ${isDev ? 'dev' : 'prod'}">
+            <span class="tt-cov-env-dot" aria-hidden="true"></span>
+            ${isDev ? 'Development Draft' : 'Live Production'}
+          </span>
+          <button type="button" class="tt-cov-close" id="close-subj-coverage-slot-modal" aria-label="Close">×</button>
         </div>
-        <span class="bt" style="margin-left:auto;">${isDev ? 'Development mode' : 'Live production'}</span>
-        <button type="button" class="ib" id="close-subj-coverage-slot-modal" aria-label="Close">×</button>
       </div>
 
-      <div class="mb">
-        <div class="tt-wm-kpi-strip">
-          <div class="tt-wm-kpi-cell">
-            <div class="tt-wm-kpi-val">${weeklyLoad} a week</div>
-            <div class="tt-wm-kpi-lbl">Weekly load</div>
+      <div class="tt-cov-body">
+        <div class="tt-cov-kpis">
+          <div class="tt-cov-kpi primary">
+            <span class="tt-cov-kpi-lbl">Weekly Schedule</span>
+            <span class="tt-cov-kpi-val">${weeklyLoad} ${weeklyLoad === 1 ? 'period' : 'periods'}</span>
+            <span class="tt-cov-kpi-sub">${weeklyHours} hrs/wk · ${esc(sessionLabel)}</span>
           </div>
-          <div class="tt-wm-kpi-cell">
-            <div class="tt-wm-kpi-val">${totalSyllabusHours} h</div>
-            <div class="tt-wm-kpi-lbl">Syllabus hours, estimated</div>
+          <div class="tt-cov-kpi">
+            <span class="tt-cov-kpi-lbl">Target Coverage</span>
+            <span class="tt-cov-kpi-val">${weeklyLoad} / ${targetPeriods || weeklyLoad}</span>
+            <span class="tt-cov-kpi-sub">${coveragePct}% of weekly target</span>
           </div>
-          <div class="tt-wm-kpi-cell">
-            <div class="tt-wm-kpi-val">about ${weeks}</div>
-            <div class="tt-wm-kpi-lbl">Teaching weeks left</div>
+          <div class="tt-cov-kpi">
+            <span class="tt-cov-kpi-lbl">Est. Syllabus Time</span>
+            <span class="tt-cov-kpi-val">${totalSyllabusHours} hrs</span>
+            <span class="tt-cov-kpi-sub">across ~${weeks} teaching wks</span>
           </div>
-          <div class="tt-wm-kpi-cell">
-            <div class="tt-wm-kpi-val">${displayWorkingDays}</div>
-            <div class="tt-wm-kpi-lbl">Working days left</div>
+          <div class="tt-cov-kpi">
+            <span class="tt-cov-kpi-lbl">Term Remaining</span>
+            <span class="tt-cov-kpi-val">${displayWorkingDays} days</span>
+            <span class="tt-cov-kpi-sub">~${weeks} weeks remaining</span>
           </div>
         </div>
 
-        <div class="tt-wm-box-card">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
-            <span style="font-size:13.5px;font-weight:700;color:var(--ink);">
-              Scheduled class slots for ${esc(formattedSubject)}${esc(partHeadingSuffix)} (${subjectSlots.length})
+        <div class="tt-cov-section">
+          <div class="tt-cov-sec-hd">
+            <span class="tt-cov-sec-title">
+              Scheduled Weekly Slots · ${esc(formattedSubject)}${esc(partHeadingSuffix)} (${subjectSlots.length})
             </span>
-            <span style="font-size:12px;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums;">
-              ${weeklyLoad} periods · ${weeklyHours} hours a week
-            </span>
+            <span class="tt-cov-sec-summary">${weeklyLoad} periods · ${weeklyHours} hrs / wk</span>
           </div>
-          <div style="display:flex;flex-direction:column;gap:8px;max-height:220px;overflow-y:auto;" id="scheduled-slots-list-grid">
+          <div class="tt-cov-slots" id="scheduled-slots-list-grid">
             ${subjectSlots.map((s, idx) => {
               const isSelected = String(s.id || s._id) === String(entry.id || entry._id) || (s.day === entry.day && s.period === entry.period);
+              const spanCount = Number(s.span || s.duration || 1);
               const spanLabel = formatWmPeriodSpan(s);
+              const fullTimeRange = spanTimeFor(s.period, spanCount);
               return `
-                <div class="tt-wm-slot-row subj-coverage-slot-card ${isSelected ? 'selected' : ''}" data-slot-idx="${idx}">
+                <div class="tt-cov-slot subj-coverage-slot-card ${isSelected ? 'selected' : ''}" data-slot-idx="${idx}">
                   <div style="flex:1;min-width:0;">
-                    <div style="font-weight:700;font-size:13.5px;color:var(--ink);display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
-                      <span>${esc(s.day)}</span>
-                      <span class="bt lav" style="height:22px;padding:0 9px;font-size:11px;">${esc(spanLabel)}</span>
-                      <span class="tag s selected-slot-tag" style="height:22px;background:#16182e;color:#fff;font-size:10.5px;${isSelected ? '' : 'display:none;'}">Selected slot</span>
+                    <div class="tt-cov-slot-top">
+                      <span class="tt-cov-slot-day">${esc(s.day)}</span>
+                      <span class="tt-cov-period-pill">${esc(spanLabel)}${spanCount > 1 ? ` · ${spanCount}p` : ''}</span>
+                      <span class="tt-cov-selected-pill selected-slot-tag" style="${isSelected ? '' : 'display:none;'}">Selected</span>
                     </div>
-                    <div style="font-size:12px;color:var(--mut);margin-top:3px;">
-                      ${esc(timeFor(s.period))} · Room ${esc(s.room || 'TBD')}
+                    <div class="tt-cov-slot-meta">
+                      <span>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                        ${esc(fullTimeRange)}
+                      </span>
+                      <span>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                        Room ${esc(s.room || 'TBD')}
+                      </span>
+                      ${s.teacher ? `
+                        <span>
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                          ${esc(s.teacher)}
+                        </span>` : ''}
                     </div>
                   </div>
                   ${isDev ? `
@@ -5257,8 +5295,8 @@ function openSubjectCoverageSlotModal(entry) {
         </div>
 
         ${isDev ? `
-          <div class="tt-wm-box-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-            <div style="font-size:13px;font-weight:700;color:var(--ink);">Swap options</div>
+          <div class="tt-cov-actions-bar">
+            <span style="font-size:12.5px;font-weight:700;color:var(--ink);">Quick slot actions</span>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn sm lt btn-swap-subject" id="slot-modal-swap-subj-btn"
                 data-subject="${esc(entry.subject)}" data-teacher="${esc(entry.teacher || '')}"
@@ -5277,7 +5315,7 @@ function openSubjectCoverageSlotModal(entry) {
                 </svg>
                 Swap teacher
               </button>
-              <button type="button" class="btn sm pri" id="slot-modal-edit-entry-btn" style="margin-left:auto;" title="Open detailed slot edit form">
+              <button type="button" class="btn sm pri" id="slot-modal-edit-entry-btn" title="Open detailed slot edit form">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
                 </svg>
@@ -5286,16 +5324,19 @@ function openSubjectCoverageSlotModal(entry) {
             </div>
           </div>
         ` : `
-          <div class="nt">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
-            </svg>
-            <span><strong>Production schedule (read-only):</strong> Estimated <strong>${totalSyllabusHours} total syllabus hours</strong> (${weeklyHours} hrs/week) allocated for <strong>${esc(formattedSubject)}</strong>. Switch to Development draft to edit slots.</span>
+          <div class="tt-cov-notice">
+            <div class="tt-cov-notice-txt">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--ink);flex-shrink:0;" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+              </svg>
+              <span><strong>Read-only production view:</strong> ${totalSyllabusHours} estimated syllabus hours (${weeklyHours} hrs/week) for <strong>${esc(formattedSubject)}</strong>.</span>
+            </div>
+            ${canSwitchDev ? `<button type="button" class="btn sm pri" id="tt-cov-switch-dev-btn">Edit in Development</button>` : ''}
           </div>
         `}
       </div>
 
-      <div class="mf">
+      <div class="mf" style="background:#ffffff;border-top:1px solid #e6e4f2;padding:12px 22px;">
         <button type="button" class="btn lt" id="dismiss-subj-coverage-slot-modal">Close</button>
       </div>
     </div>
@@ -5318,6 +5359,10 @@ function openSubjectCoverageSlotModal(entry) {
   backdrop.querySelector('#close-subj-coverage-slot-modal')?.addEventListener('click', closeModal);
   backdrop.querySelector('#dismiss-subj-coverage-slot-modal')?.addEventListener('click', closeModal);
   backdrop.addEventListener('click', e => { if (e.target === backdrop) closeModal(); });
+  backdrop.querySelector('#tt-cov-switch-dev-btn')?.addEventListener('click', () => {
+    closeModal();
+    if (typeof switchEnv === 'function') switchEnv('development');
+  });
 
   if (isDev) {
     backdrop.querySelectorAll('.subj-coverage-slot-card').forEach(card => {
@@ -7137,7 +7182,6 @@ function productionView() {
         Switch to Draft Editor
       </button>` : ''}
     </section>
-    ${renderOverlaySelectorBar()}
     <section class="card tt-wm-matrix-card is-production">
       <div class="tt-wm-matrix-hd">
         <div style="flex:1;min-width:0;">
@@ -7150,9 +7194,9 @@ function productionView() {
       </div>
       ${entries.length ? grid(entries, false) : emptyState('No published slots for this section', 'Switch to Development mode to build and publish a timetable for this class.')}
     </section>
-    <div id="tt-history-module-container" style="display: none;"></div>
     ${renderTeachingPeriodsCoverage(entries, true)}
     ${renderMatrixFooterStrip(entries, true)}
+    <div id="tt-history-module-container" style="display: none;"></div>
   </div>`;
 }
 
@@ -7664,6 +7708,12 @@ function getTeacherPolicyLimits(teacherName, ctxObj = null) {
       totalLoad = wl.totalLoad;
     }
     return { tDoc, ...resolved, totalLoad };
+  }
+  const ov = tDoc && tDoc.workloadOverride && typeof tDoc.workloadOverride === 'object' ? tDoc.workloadOverride : null;
+  if (ov && ov.maxPerWeek !== null && ov.maxPerWeek !== undefined && Number(ov.maxPerWeek) > 0) {
+    const ovMax = Number(ov.maxPerWeek);
+    const ovMin = (ov.minPerWeek !== null && ov.minPerWeek !== undefined && Number(ov.minPerWeek) > 0) ? Number(ov.minPerWeek) : null;
+    return { tDoc, desig: (desig || 'Custom') + ' · Custom', hasPolicy: true, weeklyMin: ovMin, weeklyMax: ovMax, allowedMax: ovMax, totalLoad: null };
   }
   const pol = (desig && (polMap[desig] || polMap[desig.toLowerCase()])) || polMap['Default'] || polMap['default'] || null;
   if (!pol || !(Number(pol.weeklyMax || pol.maxPerWeek) > 0)) {
@@ -8612,6 +8662,32 @@ function otherView() {
           <div class="tt-export-card-actions">
             <button type="button" class="btn-pri" data-tt-bulk-export="department-matrix" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Shareable (.xlsx)</button>
             <button type="button" class="btn-pri" data-tt-bulk-export="department-matrix" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Shareable (PDF)</button>
+          </div>
+        </div>
+
+        <!-- CARD 6: All Faculty Matrix (Single Sheet Tab + Portrait PDF) -->
+        <div class="tt-export-card">
+          <div class="tt-export-card-head">
+            <div class="tt-export-card-icon" style="background:#e8f5e9;color:#1b5e20;"><re-icon icon="users"></re-icon></div>
+            <div>
+              <h3>All Faculty Matrix</h3>
+              <p>All faculty stacked one-by-one in 1 single tab sheet &amp; Portrait PDF · <span class="pill ${state.env === 'development' ? 'warn' : 'pri'}" style="font-size:10px;padding:2px 6px;">${state.env === 'development' ? 'Draft' : 'Live'}</span></p>
+            </div>
+          </div>
+          <div class="tt-export-card-desc">
+            Exports every faculty weekly matrix stacked cleanly one after another in a single Excel tab (with spacing between matrices &amp; course lists), or as a portrait fit-to-page PDF pack.
+          </div>
+          <div style="margin-bottom:10px;">
+            <select id="tt-export-all-faculty-dept-select" class="in" style="width:100%;height:34px;font-size:12.5px;">
+              <option value="__all__">All Departments</option>
+              ${deptOptions.map(d => `<option value="${esc(d.id || d.name)}">${esc(d.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="tt-export-card-actions">
+            <button type="button" class="btn-pri" data-tt-bulk-export="all-faculty" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid"></re-icon> Shareable (.xlsx)</button>
+            <button type="button" class="btn-pri" data-tt-bulk-export="all-faculty" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Shareable (PDF)</button>
+            <button type="button" class="btn-out" data-tt-bulk-export="all-faculty" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="award"></re-icon> Executive (.xlsx)</button>
+            <button type="button" class="btn-out" data-tt-bulk-export="all-faculty" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text"></re-icon> Executive (PDF)</button>
           </div>
         </div>
       </div>
@@ -15052,9 +15128,9 @@ function field(name, label, value, options = []) {
     const roomBrowseBtn = isRoom
       ? `<button type="button" id="browse-rooms-btn" class="fl-link" style="background:none;border:none;padding:0;">Browse facility rooms</button>`
       : '';
-    return `<label style="display:block;">
+    return `<div class="tt-wm-field" style="display:block;">
       <div class="fl">
-        <span>${esc(label)}</span>
+        <label for="entry-${name}" style="margin:0;cursor:pointer;">${esc(label)}</label>
         ${roomBrowseBtn}
       </div>
       <select class="fv" id="entry-${name}" name="${name}">
@@ -15066,7 +15142,7 @@ function field(name, label, value, options = []) {
         }).join('')}
       </select>
       <span class="field-error" data-error="${name}"></span>
-    </label>`;
+    </div>`;
   }
   const isNum = name === 'duration';
   return `<label style="display:block;">
@@ -15397,6 +15473,24 @@ function openEntryModal(entry = null, preset = {}) {
   const teacherHidden = modal.querySelector('#entry-teacher');
   const teacherDropdownEl = modal.querySelector('#entry-teacher-dropdown');
 
+  if (typeof window.SearchableDropdown !== 'undefined') {
+    [
+      { id: 'entry-section', kind: 'class', search: true, placeholder: 'Select class or section', searchPlaceholder: 'Search class or section…' },
+      { id: 'entry-kind', search: false, placeholder: 'Select kind' },
+      { id: 'entry-room', kind: 'room', search: true, placeholder: 'Select classroom or lab', searchPlaceholder: 'Search classroom or lab…' },
+      { id: 'entry-day', search: false, placeholder: 'Select day' },
+      { id: 'entry-period', search: true, placeholder: 'Select start period', searchPlaceholder: 'Search period…' },
+      { id: 'entry-activity', search: true, placeholder: 'Select department activity…', searchPlaceholder: 'Search activity…' },
+      { id: 'entry-blend-part', search: false },
+      { id: 'entry-combined-duration', search: false },
+    ].forEach((cfg) => {
+      const el = modal.querySelector('#' + cfg.id);
+      if (!el) return;
+      if (window.SearchableDropdown.get(el)) window.SearchableDropdown.sync(el);
+      else window.SearchableDropdown.attach(el, cfg);
+    });
+  }
+
   // Pre-load class assignments for auto-filling faculty, blend info & hall
   let classAssignments = Array.isArray(_masterData.assignmentsByClass?.[String(currentClass?._id || '')])
     ? _masterData.assignmentsByClass[String(currentClass._id)]
@@ -15469,12 +15563,16 @@ function openEntryModal(entry = null, preset = {}) {
     const desig = t.designation || 'Faculty';
     const polMap = getWorkloadPolicyForDept(t.deptId || currentClass?.deptId);
     const pol = polMap[desig] || polMap[desig.toLowerCase()] || {};
-    const weeklyMax = pol.weeklyMax || pol.maxPerWeek || 24;
-    const floorLoad = pol.floor || pol.floorLoad || 8;
-    const deduction = Array.isArray(t.responsibilities)
+    const ov = t.workloadOverride && typeof t.workloadOverride === 'object' ? t.workloadOverride : null;
+    const hasCustomMax = Boolean(ov && ov.maxPerWeek !== null && ov.maxPerWeek !== undefined && Number(ov.maxPerWeek) > 0);
+    const weeklyMax = hasCustomMax ? Number(ov.maxPerWeek) : (pol.weeklyMax || pol.maxPerWeek || 24);
+    const floorLoad = (ov && ov.floorLoad !== null && ov.floorLoad !== undefined && Number.isFinite(Number(ov.floorLoad)))
+      ? Number(ov.floorLoad)
+      : (pol.floor || pol.floorLoad || 8);
+    const deduction = (!hasCustomMax && Array.isArray(t.responsibilities))
       ? t.responsibilities.reduce((acc, r) => acc + (Number(r?.workloadPeriodsPerWeek) || 0), 0)
       : 0;
-    const allowedMax = Math.max(floorLoad, weeklyMax - deduction);
+    const allowedMax = hasCustomMax ? weeklyMax : Math.max(floorLoad, weeklyMax - deduction);
 
     let totalLoad = 0;
     if (window.TTRules && typeof window.TTRules.computeWorkloadForTeacher === 'function') {
@@ -15585,6 +15683,9 @@ function openEntryModal(entry = null, preset = {}) {
       extraOpt.textContent = currentVal;
       extraOpt.selected = true;
       roomSelect.appendChild(extraOpt);
+    }
+    if (typeof window.SearchableDropdown !== 'undefined') {
+      window.SearchableDropdown.sync(roomSelect);
     }
   };
 
@@ -17702,7 +17803,7 @@ function buildTimetableExportData(kind, targetName) {
       const m = s.match(/^(\d{1,2}):(\d{2})$/);
       if (!m) return s;
       let h = parseInt(m[1], 10);
-      const ap = h >= 12 ? 'PM' : 'AM';
+      const ap = (h >= 12 || (h >= 1 && h <= 6)) ? 'PM' : 'AM';
       if (h === 0) h = 12;
       else if (h > 12) h -= 12;
       return `${h}:${m[2]} ${ap}`;
@@ -17801,7 +17902,7 @@ function buildTimetableExportData(kind, targetName) {
       const m = s.match(/^(\d{1,2}):(\d{2})$/);
       if (!m) return s;
       let h = parseInt(m[1], 10);
-      const ap = h >= 12 ? 'PM' : 'AM';
+      const ap = (h >= 12 || (h >= 1 && h <= 6)) ? 'PM' : 'AM';
       if (h === 0) h = 12;
       else if (h > 12) h -= 12;
       return `${h}:${m[2]} ${ap}`;
@@ -18256,6 +18357,38 @@ async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharab
     }
     const deptSlug = (deptDoc && (deptDoc.code || deptDoc.shortName || deptDoc.name)) || (deptSel === '__all__' ? 'All_Dept' : deptSel);
     title = `${deptSlug}_Department_Matrix`;
+  } else if (bulkType === 'all-faculty') {
+    const facDeptSel = document.getElementById('tt-export-all-faculty-dept-select')?.value || '__all__';
+    const facDeptDoc = facDeptSel !== '__all__'
+      ? allDepts.find(d => String(d._id || d.id || '') === facDeptSel || String(d.name || '') === facDeptSel)
+      : null;
+    department = (facDeptDoc && facDeptDoc.name) || (facDeptSel !== '__all__' ? facDeptSel : 'All Departments');
+
+    const masterTeachers = (_masterData && _masterData.teachers) || [];
+    const allFacByKey = new Map();
+    const addAllFac = (rawName) => {
+      const nm = String(rawName || '').trim();
+      if (!nm) return;
+      const tDoc = resolveMasterTeacher(nm);
+      if (facDeptSel !== '__all__' && !matchDept(tDoc, facDeptSel, facDeptDoc)) return;
+      const key = tDoc ? String(tDoc._id || tDoc.id) : `name:${nm.toLowerCase()}`;
+      const display = (tDoc && (tDoc.fullName || tDoc.name)) || nm;
+      if (!allFacByKey.has(key)) allFacByKey.set(key, display);
+    };
+    masterTeachers.forEach(t => addAllFac(t.fullName || t.name || ''));
+    allEntries.forEach(e => addAllFac(e.teacher));
+
+    items = [...allFacByKey.values()].sort((a, b) => a.localeCompare(b))
+      .map(name => buildTimetableExportData('faculty', name));
+
+    if (!items.length) {
+      notify('No faculty found for the selected department.', 'warn');
+      return null;
+    }
+    resolvedBulkType = 'all-faculty';
+    const facDeptSlug = (facDeptDoc && (facDeptDoc.code || facDeptDoc.shortName || facDeptDoc.name)) || (facDeptSel === '__all__' ? 'All_Dept' : facDeptSel);
+    title = `${facDeptSlug}_All_Faculty_Matrix`;
+    sheetName = 'All_Faculty_Matrix';
   }
 
   const allExportItems = resolvedBulkType === 'department-matrix' ? classItems.concat(facultyItems) : items;
@@ -20502,6 +20635,7 @@ function bindView() {
       { id: 'tt-export-room-block-select', kind: 'room', search: true, placeholder: 'Select Block / Room Mode', searchPlaceholder: 'Search block or room option…' },
       { id: 'tt-export-batch-select', kind: 'batch', search: true, placeholder: 'Select Batch', searchPlaceholder: 'Search batch…' },
       { id: 'tt-export-dept-select', kind: 'dept', search: true, placeholder: 'Select Department', searchPlaceholder: 'Search department…' },
+      { id: 'tt-export-all-faculty-dept-select', kind: 'dept', search: true, placeholder: 'Select Department', searchPlaceholder: 'Search department…' },
     ].forEach((cfg) => {
       const el = document.getElementById(cfg.id);
       if (!el) return;

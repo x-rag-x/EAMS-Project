@@ -965,20 +965,30 @@
       // A teacher's load counts every class they teach: callers that hold more than the edited class pass `workloadSlots`
       const load = computeWorkloadForTeacher(tId, ctx.workloadSlots || slots, classMap, policyMap, { ...(ctx.options || {}), enabledRules: ctx.enabledRules });
 
-      const weeklyMax = policy.weeklyMax || policy.maxPerWeek || 24;
-      const weeklyMin = policy.weeklyMin || policy.minPerWeek || 12;
-      const maxPerDay = policy.perDay || policy.maxPerDay || 6;
-      const maxInRow = policy.inARow || policy.maxInRow || 3;
-      const floorLoad = policy.floor || policy.floorLoad || 8;
+      const ov = tDoc.workloadOverride && typeof tDoc.workloadOverride === 'object' ? tDoc.workloadOverride : null;
+      const hasCustomMax = Boolean(ov && ov.maxPerWeek !== null && ov.maxPerWeek !== undefined && Number(ov.maxPerWeek) > 0);
+      const weeklyMax = hasCustomMax ? Number(ov.maxPerWeek) : (policy.weeklyMax || policy.maxPerWeek || 24);
+      const weeklyMin = (ov && ov.minPerWeek !== null && ov.minPerWeek !== undefined && Number.isFinite(Number(ov.minPerWeek)))
+        ? Number(ov.minPerWeek)
+        : (policy.weeklyMin || policy.minPerWeek || 12);
+      const maxPerDay = (ov && ov.maxPerDay !== null && ov.maxPerDay !== undefined && Number.isFinite(Number(ov.maxPerDay)))
+        ? Number(ov.maxPerDay)
+        : (policy.perDay || policy.maxPerDay || 6);
+      const maxInRow = (ov && ov.maxInRow !== null && ov.maxInRow !== undefined && Number.isFinite(Number(ov.maxInRow)))
+        ? Number(ov.maxInRow)
+        : (policy.inARow || policy.maxInRow || 3);
+      const floorLoad = (ov && ov.floorLoad !== null && ov.floorLoad !== undefined && Number.isFinite(Number(ov.floorLoad)))
+        ? Number(ov.floorLoad)
+        : (policy.floor || policy.floorLoad || 8);
 
-      // STF-9: Responsibilities deduction (when STF-9 active)
+      // STF-9: Responsibilities deduction (skipped when explicit staff workload override is set)
       let totalDeduction = 0;
-      if (isRuleActive('STF-9', ctx.enabledRules) && Array.isArray(tDoc.responsibilities)) {
+      if (!hasCustomMax && isRuleActive('STF-9', ctx.enabledRules) && Array.isArray(tDoc.responsibilities)) {
         for (const r of tDoc.responsibilities) {
           if (r && typeof r === 'object') totalDeduction += (Number(r.workloadPeriodsPerWeek) || 0);
         }
       }
-      const allowedMax = Math.max(floorLoad, weeklyMax - totalDeduction);
+      const allowedMax = hasCustomMax ? weeklyMax : Math.max(floorLoad, weeklyMax - totalDeduction);
 
       // STF-5 & STF-16: Total load (workload + prep load) must not exceed weekly limit
       if (isEdit && load.totalLoad > allowedMax) {

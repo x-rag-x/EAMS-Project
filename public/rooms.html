@@ -81,6 +81,10 @@
             <span class="msb-ico"><re-icon icon="tv"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Smart Board Center</span></span>
           </button>
+          <button class="sb-item msb-item" id="tab-btn-hall-shifts" onclick="switchMainTab('hall-shifts')" type="button">
+            <span class="msb-ico"><re-icon icon="repeat"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Exam Hall Shifts</span></span>
+          </button>
           <button class="sb-item msb-item" id="tab-btn-audit" onclick="switchMainTab('audit')" type="button">
             <span class="msb-ico"><re-icon icon="clipboard-list"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Facility Audit Trail</span></span>
@@ -433,6 +437,42 @@
             </div>
           </div>
 
+          <div id="tab-view-hall-shifts" class="facilities-main-tab" style="display:none;">
+            <div class="exp-header-card" style="margin-bottom:18px;">
+              <div class="ehc-left">
+                <div class="ehc-title"><re-icon icon="repeat"></re-icon> Exam Hall Shift Requests</div>
+                <div class="ehc-sub">Resolve classroom clashes during exams by reviewing suggested free halls and accepting or releasing shift requests.</div>
+              </div>
+              <div class="ehc-actions" style="display:flex;gap:8px;align-items:center;">
+                <select class="fc2" id="hs-status-filter" onchange="loadHallShifts()" style="width:auto;min-width:130px;padding:6px 10px;font-size:12px;">
+                  <option value="">All Statuses</option>
+                  <option value="pending" selected>Pending</option>
+                  <option value="accepted">Accepted</option>
+                  <option value="released">Released</option>
+                </select>
+                <button class="btn-out btn-sm" type="button" onclick="loadHallShifts()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+              </div>
+            </div>
+
+            <div class="tbl-wrap">
+              <table class="tbl" id="tbl-hall-shifts">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Exam</th>
+                    <th>Class / Current Hall</th>
+                    <th>Suggested Free Hall</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-hall-shifts">
+                  <tr><td colspan="6" style="text-align:center;padding:24px;color:var(--tmu);">Select this tab to load hall shift requests.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <div id="tab-view-audit" class="facilities-main-tab" style="display:none;">
             <div class="exp-header-card" style="margin-bottom:18px;">
               <div class="ehc-left">
@@ -547,7 +587,7 @@
           </div>
           <div class="fg">
             <label class="fl">Map Preview</label>
-            <a href="#" class="btn-out btn-sm" id="block-map-preview-link" target="_blank" style="display:none;">🗺️ Open in Maps</a>
+            <a href="#" class="btn-out btn-sm" id="block-map-preview-link" target="_blank" rel="noopener noreferrer" style="display:none;">🗺️ Open in Maps</a>
           </div>
         </div>
       </div>
@@ -692,7 +732,7 @@
           </div>
           <div class="fg">
             <label class="fl">Map Preview</label>
-            <a href="#" class="btn-out btn-sm" id="unit-map-preview-link" target="_blank" style="display:none;">🗺️ Open in Maps</a>
+            <a href="#" class="btn-out btn-sm" id="unit-map-preview-link" target="_blank" rel="noopener noreferrer" style="display:none;">🗺️ Open in Maps</a>
           </div>
         </div>
 

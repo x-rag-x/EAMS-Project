@@ -236,13 +236,12 @@
         }
       }
 
-      // Message (supports HTML if marked or plain text)
+      // Message (explicit opts.html only; opts.message is always plain text)
       if (cardMsg) {
-        var msg = opts.html || opts.message || '';
-        if (opts.html || (typeof msg === 'string' && msg.includes('<'))) {
-          cardMsg.innerHTML = msg;
+        if (opts.html) {
+          cardMsg.innerHTML = opts.html;
         } else {
-          cardMsg.textContent = msg;
+          cardMsg.textContent = opts.message || '';
         }
       }
 

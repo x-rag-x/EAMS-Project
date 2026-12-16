@@ -466,6 +466,7 @@ function createRunner(options = {}) {
       scope: runInput.scope || snapshot?.scope || 'batch',
       targetClassId: runInput.targetClassId || null,
       targetClassIds: (snapshot?.targetClassIds || []).filter(id => mongoose.Types.ObjectId.isValid(String(id))),
+      referenceClassIds: (snapshot?.referenceClassIds || []).filter(id => mongoose.Types.ObjectId.isValid(String(id))),
       strategy: runInput.strategy || 'overwrite',
       staffingMode: runInput.staffingMode || 'keep',
       saturdayMode: runInput.saturdayMode || 'Mode 1',

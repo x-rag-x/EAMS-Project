@@ -12,6 +12,7 @@ const S = require('../validation/controller.schema');
 const { controllerAuth } = require('../middleware/hodAuth');
 const { scopeMiddleware } = require('../middleware/scope');
 const { buildControllerCapabilities, requireCan } = require('../middleware/controllerCapabilities');
+const { hasInstitutionReach } = require('../utils/access');
 const { controllerNoticeLimiter } = require('../utils/rateLimiters');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
@@ -21,6 +22,7 @@ const { generateDailyClassSessions } = require('../jobs/dayStart');
 const { getSettings, invalidateSettingsCache } = require('../utils/settingsCache');
 const { resolveBroadcastCategory, getBroadcastCategoryLabel, resolveBroadcastMeta } = require('../utils/broadcastCategory');
 const { broadcastBoardBroadcast } = require('../services/board.socket');
+const { overview: buildStudentOverview } = require('../services/students/overview');
 
 async function getControllerAttendancePolicy() {
   const s = await getSettings(['controller', 'academic']);
@@ -2163,8 +2165,20 @@ router.get('/students/:trackId/record', validate(S['GET /students/:trackId/recor
       details: { studentTrackId: student.trackId, overallPct }
     });
 
+    const studentOverview = await buildStudentOverview(student).catch(() => null);
+
     return res.json({
       ok: true,
+      student: {
+        trackId: student.trackId,
+        name: student.fullName || student.name,
+        fullName: student.fullName || student.name,
+        rollNo: student.rollNo || '—',
+        registerNo: student.registerNo || '—',
+        className: cls?.name || student.class || '—',
+        deptCode: cls?.deptCode || deptCode || '—'
+      },
+      overview: studentOverview,
       profile: {
         trackId: student.trackId,
         fullName: student.fullName || student.name,
@@ -4829,6 +4843,218 @@ router.get('/audit', validate(S['GET /audit']), scopeMiddleware, controllerAuth,
     });
   } catch (err) {
     console.error('[Controller Audit Error]:', err);
+    return next(err);
+  }
+}));
+
+// ─── LIVE CAMPUS PULSE WIDGET (FREE ROOMS, FREE FACULTY, UNMARKED CLASSES NOW) ──
+router.get('/campus-pulse', authMiddleware, controllerAuth, validate(S['GET /campus-pulse']), asyncHandler(async (req, res, next) => {
+  try {
+    const { nowParts } = require('../utils/institutionTime');
+    const parts = await nowParts();
+    const dateStr = parts.dateStr;
+    const weekday = parts.day;
+    const hhmm = parts.hhmm;
+
+    // Determine active period from TimingSet or default 8-period college schedule
+    const timingSet = await M.TimingSet.findOne({ isDefault: true }).lean().catch(() => null);
+    let currentPeriod = Number(req.query.period) || 0;
+    if (!currentPeriod && timingSet && Array.isArray(timingSet.periods)) {
+      const hit = timingSet.periods.find(p => p.startTime && p.endTime && hhmm >= p.startTime && hhmm <= p.endTime);
+      if (hit) currentPeriod = Number(hit.periodNumber || hit.period || hit.index) || 0;
+    }
+    if (!currentPeriod) {
+      const defaultSlots = [
+        [1, '08:30', '09:30'], [2, '09:30', '10:30'], [3, '10:45', '11:45'], [4, '11:45', '12:45'],
+        [5, '13:30', '14:25'], [6, '14:25', '15:20'], [7, '15:20', '16:15'], [8, '16:15', '17:10']
+      ];
+      const found = defaultSlots.find(s => hhmm >= s[1] && hhmm <= s[2]);
+      currentPeriod = found ? found[0] : 1;
+    }
+
+    const deptFilter = {};
+    const effDept = req.query.deptId || (!hasInstitutionReach(req.user) && req.user.deptId ? String(req.user.deptId) : '');
+    if (effDept && mongoose.isValidObjectId(effDept)) deptFilter.deptId = effDept;
+
+    const [rooms, teachers, classes, timetables, sessionsToday] = await Promise.all([
+      M.Room.find({ status: { $ne: 'Inactive' } }).select('_id hallNo name type capacity deptId').lean(),
+      M.Teacher.find({ status: { $ne: 'archived' }, ...deptFilter }).select('_id trackId name fullName deptCode designation isHod').lean(),
+      M.Class.find({ status: { $ne: 'archived' }, ...deptFilter }).select('_id name section deptId deptCode').lean(),
+      M.SectionTimetable.find({}).lean(),
+      M.ClassSession.find({ date: dateStr, periodNumber: currentPeriod }).select('classId status isMarked').lean().catch(() => [])
+    ]);
+
+    const classIdsSet = new Set(classes.map(c => String(c._id)));
+    const busyRooms = new Set();
+    const busyTeachers = new Set();
+    const scheduledNow = [];
+
+    for (const tt of (timetables || [])) {
+      const slotsObj = tt.slots instanceof Map ? Object.fromEntries(tt.slots) : (tt.slots || {});
+      const dayVal = slotsObj[weekday] || slotsObj[weekday.toLowerCase()] || slotsObj[weekday.slice(0, 3)];
+      let entry = null;
+      if (Array.isArray(dayVal)) {
+        entry = dayVal.find(e => e && Number(e.period || e.periodNumber) === currentPeriod) || dayVal[currentPeriod - 1];
+      } else if (dayVal && typeof dayVal === 'object') {
+        entry = dayVal[String(currentPeriod)] || dayVal['P' + currentPeriod] || null;
+      } else {
+        entry = slotsObj[`${weekday}-${currentPeriod}`] || slotsObj[`${weekday}_P${currentPeriod}`] || null;
+      }
+      if (!entry || (!entry.subject && !entry.subjectName && !entry.teacher && !entry.teacherName)) continue;
+
+      const hallKey = String(entry.hall || entry.hallNo || entry.room || '').trim().toLowerCase();
+      if (hallKey) busyRooms.add(hallKey);
+      if (entry.teacherId) busyTeachers.add(String(entry.teacherId));
+      if (entry.teacherTrackId) busyTeachers.add(String(entry.teacherTrackId).trim().toLowerCase());
+      const tn = String(entry.teacher || entry.teacherName || '').trim().toLowerCase();
+      if (tn) busyTeachers.add('nm:' + tn);
+
+      if (!effDept || classIdsSet.has(String(tt.classId))) {
+        scheduledNow.push({
+          classId: String(tt.classId || ''),
+          className: tt.className || 'Class',
+          subject: entry.subject || entry.subjectName || 'Class',
+          teacher: entry.teacher || entry.teacherName || 'TBA',
+          hallNo: entry.hall || entry.hallNo || entry.room || ''
+        });
+      }
+    }
+
+    const markedClasses = new Set();
+    (sessionsToday || []).forEach(s => {
+      if (s.classId && (s.isMarked || ['completed', 'closed', 'marked'].includes(String(s.status || '').toLowerCase()))) {
+        markedClasses.add(String(s.classId));
+      }
+    });
+
+    const freeRooms = (rooms || [])
+      .filter(r => !busyRooms.has(String(r.hallNo || '').trim().toLowerCase()))
+      .map(r => ({ hallNo: r.hallNo, name: r.name || r.hallNo, type: r.type || 'Classroom', capacity: r.capacity || 0 }))
+      .slice(0, 30);
+
+    const freeTeachers = (teachers || [])
+      .filter(t => {
+        if (t.isHod) return false;
+        const idS = String(t._id);
+        const trS = String(t.trackId || '').trim().toLowerCase();
+        const nmS = 'nm:' + String(t.fullName || t.name || '').trim().toLowerCase();
+        return !busyTeachers.has(idS) && (!trS || !busyTeachers.has(trS)) && !busyTeachers.has(nmS);
+      })
+      .map(t => ({ trackId: t.trackId, name: t.fullName || t.name, deptCode: t.deptCode || '', designation: t.designation || '' }))
+      .slice(0, 30);
+
+    const unmarkedClasses = scheduledNow
+      .filter(sc => !markedClasses.has(sc.classId))
+      .slice(0, 30);
+
+    return res.json({
+      ok: true,
+      date: dateStr,
+      weekday,
+      hhmm,
+      currentPeriod,
+      freeRoomsCount: freeRooms.length,
+      freeRooms,
+      freeTeachersCount: freeTeachers.length,
+      freeTeachers,
+      unmarkedCount: unmarkedClasses.length,
+      unmarkedClasses
+    });
+  } catch (err) {
+    console.error('[Campus Pulse Error]:', err);
+    return next(err);
+  }
+}));
+
+// ─── ONE-CLICK DEFAULTER WARNING BATCH (HOD / CLASS ADVISOR IN CONTROLLER) ───
+router.post('/defaulters/warn-batch', authMiddleware, controllerAuth, validate(S['POST /defaulters/warn-batch']), asyncHandler(async (req, res, next) => {
+  try {
+    const { studentTrackIds, threshold = 75, customNote = '', sendEmail = true } = req.body;
+    const minReq = Number(threshold) || 75;
+    const actorName = req.user.fullName || req.user.name || 'HOD / Advisor';
+
+    const query = { trackId: { $in: studentTrackIds } };
+    if (!hasInstitutionReach(req.user) && req.user.deptId) {
+      query.deptId = req.user.deptId;
+    }
+
+    const students = await M.Student.find(query).select('_id trackId registerNo fullName email deptId deptName className section').lean();
+    if (!students.length) {
+      return res.status(404).json({ error: 'No eligible defaulter students found within your scope.' });
+    }
+
+    const trackIds = students.map(s => s.trackId).filter(Boolean);
+    const attDocs = await M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean();
+    const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
+
+    const { sendNotice } = require('../services/notify/legacy');
+    const mailer = require('../utils/mailer');
+    let sentCount = 0;
+    let emailCount = 0;
+
+    for (const s of students) {
+      const att = attMap.get(s.trackId);
+      let held = 0, attended = 0;
+      if (att && Array.isArray(att.records)) {
+        held = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
+        attended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
+      }
+      const pct = held > 0 ? Math.round((attended / held) * 1000) / 10 : 0;
+      const need = (pct < minReq && minReq < 100) ? Math.max(0, Math.ceil((minReq * held - 100 * attended) / (100 - minReq))) : 0;
+
+      const msg = `Attendance Warning: Your current attendance is ${pct}% (${attended}/${held}), below the ${minReq}% requirement.` +
+        (need > 0 ? ` You must attend the next ${need} consecutive class${need === 1 ? '' : 'es'} to recover eligibility.` : '') +
+        (customNote ? ` Note from ${actorName}: ${customNote}` : '');
+
+      await sendNotice('att.warning', {
+        type: 'attendance-warning',
+        from: actorName,
+        fromRole: req.user.role || 'hod',
+        toStudentTrackId: s.trackId,
+        message: msg,
+        priority: 'High',
+        time: new Date()
+      }, { reason: 'defaulter_warning' }).catch(() => {});
+      sentCount++;
+
+      if (sendEmail && s.email && typeof mailer.sendGenericMail === 'function') {
+        try {
+          await mailer.sendGenericMail({
+            to: s.email,
+            subject: `Muster Attendance Shortage Warning (${pct}%)`,
+            text: `Dear ${s.fullName || 'Student'},
+
+${msg}
+
+Regards,
+${actorName}`
+          });
+          emailCount++;
+        } catch (_) {}
+      }
+    }
+
+    await logAction(
+      req.user.trackId || req.user._id,
+      actorName,
+      req.user.role || 'hod',
+      'Defaulter Warning Batch Sent',
+      `Dispatched attendance shortage warnings to ${sentCount} student(s) (${emailCount} emailed) at <${minReq}% threshold`,
+      'attendance',
+      'warning',
+      req.ip,
+      req.user.sessionId,
+      { module: 'controller', sentCount, emailCount, threshold: minReq }
+    );
+
+    return res.json({
+      ok: true,
+      message: `Sent attendance warnings to ${sentCount} student(s)${emailCount ? ` (${emailCount} emailed)` : ''}.`,
+      sentCount,
+      emailCount
+    });
+  } catch (err) {
+    console.error('[Defaulter Warn Batch Error]:', err);
     return next(err);
   }
 }));

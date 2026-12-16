@@ -204,9 +204,12 @@ function createTimetableExportRouter(opts = {}) {
 
   // GET /api/timetable/exports/:trackId — fetch one TR-EPTT-* record
   // Non-TR-EPTT params (e.g. workload, rooms, all) fall through to routes/timetable.routes.js GET /exports/:type
-  router.get('/:trackId', validate(S['GET /:trackId']), asyncHandler(async (req, res, next) => {
+  router.get('/:trackId', (req, res, next) => {
     const rawId = String(req.params.trackId || '').trim();
-    if (!TRACK_ID_RE.test(rawId)) return next();
+    if (!TRACK_ID_RE.test(rawId)) return next('route');
+    return next();
+  }, validate(S['GET /:trackId']), asyncHandler(async (req, res, next) => {
+    const rawId = String(req.params.trackId || '').trim();
 
     const doc = await ExportModel.findOne({ trackId: rawId.toUpperCase() }).lean();
     if (!doc) return res.status(404).json({ error: 'Unknown track id' });

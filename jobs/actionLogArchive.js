@@ -3,7 +3,7 @@
  * Yearly Action-Log Archival Pipeline (Rule HIS-7 / Task 7.6):
  * - Archives audit logs (M.Log) older than retention cutoff (default: 1 year) per department.
  * - Formats logs as JSONLines, compresses via gzip/zip, encrypts using AES-256-GCM.
- * - Uploads the encrypted archive package via Google Drive sync (driveSync stub).
+ * - Uploads the encrypted archive package via Google Drive sync (driveSync).
  * - Verifies upload integrity before deleting archived rows from MongoDB.
  * - Critical Invariant: TimetableVersion, SectionTimetable, and Production history are NEVER deleted.
  */
@@ -109,7 +109,7 @@ async function archiveDepartmentActionLogs(options = {}) {
   const derivedKey = deriveArchiveKey(encryptionKey);
   const encrypted = encryptArchiveBuffer(compressed, derivedKey);
 
-  // 5. Upload via driveSync stub
+  // 5. Upload via Google Drive sync service (never prune logs unless upload & verification succeed)
   const year = cutoff.getFullYear();
   const filename = `action_logs_${deptStr}_${year}_${Date.now()}.enc.gz`;
   const uploadResult = await driveSync.upload({
@@ -124,14 +124,24 @@ async function archiveDepartmentActionLogs(options = {}) {
     }
   });
 
-  if (!uploadResult || !uploadResult.ok) {
-    throw new Error(`Archival failed (HIS-7): driveSync upload returned failure for ${deptStr}`);
+  if (uploadResult && uploadResult.skipped) {
+    return {
+      ok: false,
+      skipped: true,
+      deptId: deptStr,
+      count: 0,
+      message: uploadResult.error || 'Drive sync disabled; logs retained in database.'
+    };
   }
 
-  // 6. Verify upload
+  if (!uploadResult || !uploadResult.ok || !uploadResult.fileId) {
+    throw new Error(`Archival failed (HIS-7): ${(uploadResult && uploadResult.error) || 'driveSync upload returned failure'} for ${deptStr}`);
+  }
+
+  // 6. Verify upload integrity before deleting archived rows
   const verification = await driveSync.verifyUpload(uploadResult.fileId, uploadResult.sha256);
   if (!verification || !verification.verified) {
-    throw new Error(`Archival failed (HIS-7): driveSync upload verification failed for ${uploadResult.fileId}`);
+    throw new Error(`Archival failed (HIS-7): ${(verification && verification.error) || 'driveSync upload verification failed'} for ${uploadResult.fileId}`);
   }
 
   // 7. Delete archived rows only after verified upload

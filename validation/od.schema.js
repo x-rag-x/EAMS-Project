@@ -208,6 +208,40 @@ module.exports = {
       comment: f.note.optional()
     }).strict()
   },
+  'GET /retro-claims': {
+    query: z.object({
+      status: z.enum(['all', 'pending', 'approved', 'rejected', 'cancelled']).optional(),
+      claimType: z.enum(['all', 'OD', 'MEDICAL']).optional(),
+      deptCode: f.deptCode.optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'POST /retro-claims': {
+    body: z.object({
+      claimType: z.enum(['OD', 'MEDICAL']).default('OD'),
+      title: noControl(160, 'title'),
+      organizerOrDoctor: optText(160, 'organizerOrDoctor').optional(),
+      remarks: optText(1000, 'remarks').optional(),
+      evidenceUrl: urlOpt.optional(),
+      startDate: f.dateYmd,
+      endDate: f.dateYmd,
+      periodNumbers: z.array(f.period).max(12).optional(),
+      classId: f.ref.optional(),
+      studentIdentifiers: z.array(noControl(64, 'studentIdentifier')).max(150).optional()
+    }).strict()
+  },
+  'GET /retro-claims/:id/preview': {
+    params: z.object({ id: f.ref }).strict(),
+    query: z.object({ _t: optCacheBuster }).strict()
+  },
+  'POST /retro-claims/:id/approve': {
+    params: z.object({ id: f.ref }).strict(),
+    body: z.object({ remarks: f.note.optional() }).strict()
+  },
+  'POST /retro-claims/:id/reject': {
+    params: z.object({ id: f.ref }).strict(),
+    body: z.object({ remarks: f.note.optional(), reason: f.reason.optional() }).strict()
+  },
   'POST /:id/reject-approved': {
     params: z.object({ id: f.ref }).strict(),
     query: z.object({ dryRun: f.boolFromQuery.optional() }).strict(),

@@ -126,6 +126,35 @@ async function getTeacherAllowedLoad(teacher, policy, options = {}) {
     : (policy?.designationRules || []);
 
   const rule = rules.find(r => r.designation && r.designation.trim().toLowerCase() === designation);
+  const ov = teacher.workloadOverride && typeof teacher.workloadOverride === 'object' ? teacher.workloadOverride : null;
+  const hasCustomMax = Boolean(ov && ov.maxPerWeek !== null && ov.maxPerWeek !== undefined && Number(ov.maxPerWeek) > 0);
+
+  if (hasCustomMax) {
+    const baseMax = Number(ov.maxPerWeek);
+    const floorLoad = (ov.floorLoad !== null && ov.floorLoad !== undefined && Number.isFinite(Number(ov.floorLoad)))
+      ? Number(ov.floorLoad)
+      : (rule ? Number(rule.floorLoad) : 0);
+    const minPerWeek = (ov.minPerWeek !== null && ov.minPerWeek !== undefined && Number.isFinite(Number(ov.minPerWeek)))
+      ? Number(ov.minPerWeek)
+      : (rule ? Number(rule.minPerWeek) : Math.min(baseMax, 12));
+    const maxPerDay = (ov.maxPerDay !== null && ov.maxPerDay !== undefined && Number.isFinite(Number(ov.maxPerDay)))
+      ? Number(ov.maxPerDay)
+      : (rule ? Number(rule.maxPerDay) : 6);
+    const maxInRow = (ov.maxInRow !== null && ov.maxInRow !== undefined && Number.isFinite(Number(ov.maxInRow)))
+      ? Number(ov.maxInRow)
+      : (rule ? Number(rule.maxInRow) : 3);
+    return {
+      baseMax,
+      floorLoad,
+      minPerWeek,
+      maxPerDay,
+      maxInRow,
+      totalDeduction: 0,
+      allowed: baseMax,
+      isCustomOverride: true
+    };
+  }
+
   if (!rule) {
     throw new Error(`No WorkloadPolicy designation rule found for teacher designation "${teacher.designation || 'Unspecified'}"`);
   }

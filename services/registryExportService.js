@@ -313,9 +313,9 @@ function generatePdf(reg) {
   return new Promise((resolve, reject) => {
     try {
       const doc = new PDFDocument({
-        layout: 'landscape',
+        layout: 'portrait',
         size: 'A4',
-        margin: 28
+        margin: 20
       });
 
       const chunks = [];
@@ -324,8 +324,8 @@ function generatePdf(reg) {
 
       const { days, students, periodsPerDay } = reg;
 
-      // Group days into 6-day week blocks
-      const DAYS_PER_BLOCK = 6;
+      // Group days into 4-day blocks so columns fit cleanly on A4 Portrait
+      const DAYS_PER_BLOCK = 4;
       const blocks = [];
       for (let i = 0; i < days.length; i += DAYS_PER_BLOCK) {
         blocks.push(days.slice(i, i + DAYS_PER_BLOCK));
@@ -342,17 +342,17 @@ function generatePdf(reg) {
         );
         doc.moveDown(0.6);
 
-        // Dimensions
-        const startX = 28;
+        // Dimensions (A4 Portrait: 595.28pt width, 20pt margins)
+        const startX = 20;
         let startY = doc.y;
-        const sNoWidth = 20;
-        const regNoWidth = 65;
-        const nameWidth = 100;
-        const idWidth = sNoWidth + regNoWidth + nameWidth; // pt
+        const sNoWidth = 16;
+        const regNoWidth = 54;
+        const nameWidth = 76;
+        const idWidth = sNoWidth + regNoWidth + nameWidth; // 146pt
 
-        const availWidth = 842 - 56 - idWidth - (bIdx === blocks.length - 1 ? 70 : 0);
+        const availWidth = 595 - 40 - idWidth - (bIdx === blocks.length - 1 ? 56 : 0);
         const totalPeriodsInBlock = blockDays.length * periodsPerDay;
-        const colWidth = Math.max(10, Math.floor(availWidth / totalPeriodsInBlock));
+        const colWidth = Math.max(8, Math.floor(availWidth / Math.max(1, totalPeriodsInBlock)));
         const rowHeight = 11;
 
         // Header Row 1: Merged Date Bands
@@ -372,8 +372,8 @@ function generatePdf(reg) {
         });
 
         if (bIdx === blocks.length - 1) {
-          doc.rect(curX, startY, 70, rowHeight * 2).fillAndStroke('#E2E8F0', '#94A3B8');
-          doc.fillColor('#0F172A').fontSize(7.5).font('Helvetica-Bold').text('Totals', curX, startY + 7, { width: 70, align: 'center' });
+          doc.rect(curX, startY, 56, rowHeight * 2).fillAndStroke('#E2E8F0', '#94A3B8');
+          doc.fillColor('#0F172A').fontSize(7).font('Helvetica-Bold').text('Totals', curX, startY + 7, { width: 56, align: 'center' });
         }
 
         // Header Row 2: Period Numbers
@@ -392,10 +392,10 @@ function generatePdf(reg) {
         const dayOffset = bIdx * DAYS_PER_BLOCK;
 
         students.forEach((st, sIdx) => {
-          // Page overflow check
-          if (startY > 520) {
+          // Page overflow check (A4 Portrait height 842pt)
+          if (startY > 790) {
             doc.addPage();
-            startY = 35;
+            startY = 28;
           }
 
           // Student Identity

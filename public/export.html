@@ -23,7 +23,8 @@
   <div id="app-shell" class="vis">
     <div class="sb-overlay" id="sb-overlay" onclick="toggleExportSidebar()"></div>
 
-    
+    
+
 
     
     <nav class="sb msb" id="sidebar" aria-label="Sidebar" data-msb-count-dots="off">
@@ -746,6 +747,31 @@
                 <button type="button" class="btn-pri" data-tt-bulk-export="department-matrix" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Shareable (PDF)</button>
               </div>
             </div>
+
+            <!-- CARD 6: All Faculty Matrix (Single Sheet Tab + Portrait PDF) -->
+            <div class="tt-export-card">
+              <div class="tt-export-card-head">
+                <div class="tt-export-card-icon" style="background:var(--mu-100);color:var(--mu-800);"><re-icon icon="users"></re-icon></div>
+                <div>
+                  <h3>All Faculty Matrix</h3>
+                  <p>All faculty stacked one-by-one in 1 single tab sheet &amp; Portrait PDF · <span class="tt-env-pill" style="font-weight:700;">Live</span></p>
+                </div>
+              </div>
+              <div class="tt-export-card-desc">
+                Exports every faculty weekly matrix stacked cleanly one after another in a single Excel tab (with spacing between matrices &amp; course lists), or as a portrait fit-to-page PDF pack.
+              </div>
+              <div class="tt-export-card-controls">
+                <select id="tt-export-all-faculty-dept-select" class="select" style="width:100%;height:36px;padding:0 12px;border-radius:9px;border:1.5px solid var(--br);font-size:13px;background:#fff;">
+                  <option value="__all__">All Departments</option>
+                </select>
+              </div>
+              <div class="tt-export-card-actions">
+                <button type="button" class="btn-pri" data-tt-bulk-export="all-faculty" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Shareable (.xlsx)</button>
+                <button type="button" class="btn-pri" data-tt-bulk-export="all-faculty" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Shareable (PDF)</button>
+                <button type="button" class="btn-secondary" data-tt-bulk-export="all-faculty" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="award" size="14"></re-icon> Executive (.xlsx)</button>
+                <button type="button" class="btn-secondary" data-tt-bulk-export="all-faculty" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Executive (PDF)</button>
+              </div>
+            </div>
           </div>
 
           <div class="tt-history-panel">
@@ -865,54 +891,39 @@
         </div>
 
         <div class="pg" id="pg-authorize">
-          <style>
-            @keyframes authzSpin { to { transform: rotate(360deg); } }
-            @keyframes authzPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(37,99,235,0.28); } 50% { box-shadow: 0 0 0 10px rgba(37,99,235,0); } }
-            .authz-hero { display:flex; align-items:center; gap:16px; margin-bottom:18px; }
-            .authz-orb { width:52px; height:52px; border-radius:16px; background:linear-gradient(135deg,#eff6ff,#dbeafe); display:flex; align-items:center; justify-content:center; position:relative; flex-shrink:0; animation:authzPulse 1.8s ease-in-out infinite; }
-            .authz-orb-ring { width:34px; height:34px; border-radius:50%; border:3px solid rgba(37,99,235,0.2); border-top-color:#2563eb; animation:authzSpin 0.85s linear infinite; }
-            .authz-orb.is-done { background:linear-gradient(135deg,#ecfdf5,#d1fae5); animation:none; }
-            .authz-orb.is-done .authz-orb-ring { border-color:#16a34a; animation:none; }
-            .authz-orb.is-err { background:linear-gradient(135deg,#fef2f2,#fee2e2); animation:none; }
-            .authz-orb.is-err .authz-orb-ring { border-color:#dc2626; animation:none; }
-            .authz-progress-wrap { margin:14px 0 18px; }
-            .authz-progress-hd { display:flex; justify-content:space-between; font-size:12px; font-weight:700; color:var(--tmu,#64748b); margin-bottom:6px; }
-            .authz-progress-track { height:8px; border-radius:999px; background:var(--bg,#f1f5f9); overflow:hidden; border:1px solid var(--br,#e2e8f0); }
-            .authz-progress-fill { height:100%; width:8%; border-radius:999px; background:linear-gradient(90deg,#2563eb,#16a34a); transition:width 0.55s cubic-bezier(.22,1,.36,1); }
-            .authz-steps { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-bottom:18px; }
-            @media (max-width:600px) { .authz-steps { grid-template-columns:1fr; } }
-            .authz-step { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:11px; border:1px solid var(--br,#e2e8f0); background:var(--bg,#f8fafc); font-size:12.5px; font-weight:600; color:var(--tmu,#64748b); transition:all 0.25s ease; }
-            .authz-step-dot { width:16px; height:16px; border-radius:50%; border:2px solid #cbd5e1; flex-shrink:0; display:inline-flex; align-items:center; justify-content:center; font-size:10px; }
-            .authz-step.is-active { border-color:rgba(37,99,235,0.45); background:rgba(37,99,235,0.06); color:#1e40af; }
-            .authz-step.is-active .authz-step-dot { border-color:rgba(37,99,235,0.25); border-top-color:#2563eb; animation:authzSpin 0.75s linear infinite; }
-            .authz-step.is-done { border-color:rgba(22,163,74,0.35); background:rgba(22,163,74,0.07); color:#15803d; }
-            .authz-step.is-done .authz-step-dot { border-color:#16a34a; background:#16a34a; color:#fff; animation:none; }
-            .authz-step.is-err { border-color:rgba(220,38,38,0.35); background:rgba(220,38,38,0.07); color:#b91c1c; }
-            .authz-step.is-err .authz-step-dot { border-color:#dc2626; background:#dc2626; color:#fff; animation:none; }
-          </style>
           <div class="page-hd">
             <div>
               <div class="page-title"><re-icon icon="shield-check"></re-icon> Secure Export Authorization</div>
-              <div class="page-sub">One-time 8-character token verification, document preparation, and audited email delivery.</div>
+              <div class="page-sub">One-time 8-character token verification, Track ID stamping, and audited delivery.</div>
             </div>
           </div>
 
-          <div id="authz-card" style="max-width:660px;margin:24px auto;background:var(--card,#fff);border:1.5px solid var(--br,#e2e8f0);border-radius:16px;padding:28px 26px;box-shadow:0 10px 30px rgba(15,23,42,0.07);">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px;flex-wrap:wrap;">
-              <span id="authz-status-badge" style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;font-size:12px;font-weight:700;background:rgba(37,99,235,0.1);color:#1d4ed8;">
-                <re-icon icon="lock" size="14"></re-icon> Verifying Access
+          <div id="authz-card" class="authz-card">
+            <div class="authz-ambient" aria-hidden="true">
+              <span class="authz-blob authz-blob-1"></span>
+              <span class="authz-blob authz-blob-2"></span>
+            </div>
+
+            <div class="authz-top-bar">
+              <span id="authz-status-badge" class="authz-badge is-verifying">
+                <span class="authz-badge-pulse"></span>
+                <span id="authz-status-text">Verifying Access</span>
               </span>
-              <code id="authz-track-id" style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:8px;background:var(--bg,#f8fafc);border:1px solid var(--br,#e2e8f0);color:var(--td,#334155);">TR-EXP-PENDING</code>
+              <code id="authz-track-id" class="authz-track-pill">TR-EXP-PENDING</code>
             </div>
 
             <div class="authz-hero">
               <div id="authz-orb" class="authz-orb">
                 <div class="authz-orb-ring"></div>
+                <div class="authz-orb-ring-inner"></div>
+                <div class="authz-orb-glyph" id="authz-orb-glyph">
+                  <re-icon icon="shield-check" size="22"></re-icon>
+                </div>
               </div>
-              <div>
-                <h2 id="authz-title" style="margin:0 0 6px 0;font-size:20px;font-weight:800;color:var(--th,#0f172a);">Verifying Export Authorization…</h2>
-                <p id="authz-subtitle" style="margin:0;font-size:13.5px;color:var(--tmu,#64748b);line-height:1.5;">
-                  Validating your one-time 8-character access code and checking export/download permissions.
+              <div class="authz-hero-copy">
+                <h2 id="authz-title" class="authz-title">Verifying Export Authorization…</h2>
+                <p id="authz-subtitle" class="authz-subtitle">
+                  Validating your one-time 8-character access code and preparing your tracked document.
                 </p>
               </div>
             </div>
@@ -920,7 +931,7 @@
             <div class="authz-progress-wrap">
               <div class="authz-progress-hd">
                 <span id="authz-progress-label">Security Pipeline</span>
-                <span id="authz-progress-pct">10%</span>
+                <span id="authz-progress-pct" class="authz-progress-pct">10%</span>
               </div>
               <div class="authz-progress-track">
                 <div id="authz-progress-bar" class="authz-progress-fill"></div>
@@ -930,21 +941,22 @@
             <div id="authz-steps" class="authz-steps">
               <div class="authz-step is-active" data-authz-step="1"><span class="authz-step-dot"></span><span>1. Verifying 8-Char Token</span></div>
               <div class="authz-step" data-authz-step="2"><span class="authz-step-dot"></span><span>2. Checking Role &amp; Scope</span></div>
-              <div class="authz-step" data-authz-step="3"><span class="authz-step-dot"></span><span>3. Preparing Document</span></div>
+              <div class="authz-step" data-authz-step="3"><span class="authz-step-dot"></span><span>3. Stamping &amp; Building File</span></div>
               <div class="authz-step" data-authz-step="4"><span class="authz-step-dot"></span><span>4. Download &amp; Email Dispatch</span></div>
             </div>
 
-            <div id="authz-details" style="padding:14px 16px;border-radius:12px;background:var(--bg,#f8fafc);border:1px solid var(--br,#e2e8f0);font-size:13px;color:var(--t,#334155);line-height:1.6;margin-bottom:18px;">
-              Checking security grant and preparing document…
+            <div id="authz-details" class="authz-details">
+              Checking security grant and preparing your uniquely tracked document…
             </div>
-            <div id="authz-actions" style="display:flex;gap:10px;flex-wrap:wrap;">
-              <a id="authz-download-btn" href="#" class="btn-pri" style="display:none;text-decoration:none;align-items:center;gap:6px;">
+
+            <div id="authz-actions" class="authz-actions">
+              <a id="authz-download-btn" href="#" class="btn-pri authz-dl-btn" style="display:none;">
                 <re-icon icon="download" size="14"></re-icon> Download Again
               </a>
-              <button type="button" class="btn-secondary" onclick="nav('history')" style="display:inline-flex;align-items:center;gap:6px;">
+              <button type="button" class="btn-secondary" onclick="nav('history')">
                 <re-icon icon="history" size="14"></re-icon> View Export History
               </button>
-              <button type="button" class="btn-secondary" onclick="window.history.back()" style="display:inline-flex;align-items:center;gap:6px;">
+              <button type="button" class="btn-secondary" onclick="window.history.back()">
                 <re-icon icon="arrow-left" size="14"></re-icon> Back
               </button>
             </div>

@@ -757,7 +757,9 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
             });
           }
 
-          if (activeTicket.credentialHash === candidateHash) {
+          const _tHashA = Buffer.from(String(activeTicket.credentialHash || ''), 'utf8');
+          const _tHashB = Buffer.from(String(candidateHash || ''), 'utf8');
+          if (_tHashA.length === _tHashB.length && crypto.timingSafeEqual(_tHashA, _tHashB)) {
             // Valid registration credential! Claim ticket
             activeTicket.stage = 'CLAIMED';
             activeTicket.claimedFrom = {
@@ -2246,7 +2248,9 @@ router.post('/refresh', validate(S['POST /refresh']), async (req, res) => {
       return res.status(401).json({ error: 'Challenge nonce expired. Please try again.', code: 'NONCE_EXPIRED' });
     }
     const expectedHmac = crypto.createHmac('sha256', cfg.JWT_SECRET).update(`${random}:${ts}`).digest('hex');
-    if (sig !== expectedHmac) {
+    const _sigA = Buffer.from(String(sig || ''), 'utf8');
+    const _sigB = Buffer.from(String(expectedHmac || ''), 'utf8');
+    if (_sigA.length !== _sigB.length || !crypto.timingSafeEqual(_sigA, _sigB)) {
       return res.status(401).json({ error: 'Invalid challenge signature', code: 'NONCE_INVALID' });
     }
 

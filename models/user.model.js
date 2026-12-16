@@ -16,6 +16,13 @@ const TeacherSchema = new mongoose.Schema({
   deptId:       { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
   deptCode:     { type: String, default: '', trim: true, uppercase: true, maxlength: 64, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
   designation:  { type: String, default: '', trim: true, maxlength: 120 },
+  workloadOverride: {
+    minPerWeek: { type: Number, default: null, min: 0, max: 60 },
+    maxPerWeek: { type: Number, default: null, min: 0, max: 60 },
+    maxPerDay:  { type: Number, default: null, min: 0, max: 12 },
+    maxInRow:   { type: Number, default: null, min: 0, max: 12 },
+    floorLoad:  { type: Number, default: null, min: 0, max: 60 },
+  },
   displayName:  { type: String, default: '', trim: true, maxlength: 160 },
   email:        { type: String, default: '', lowercase: true, trim: true, set: v => (v ? String(v).replace(/\s+/g, '').toLowerCase() : ''), maxlength: 254, match: /^(?:$|[^\s@]+@[^\s@]+\.[^\s@]+)$/ },
   username:     { type: String, required: true, unique: true, trim: true, lowercase: true, set: v => (v ? String(v).replace(/\s+/g, '').toLowerCase() : ''), maxlength: 120 },

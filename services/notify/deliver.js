@@ -7,19 +7,26 @@
  */
 const M = require('../../models');
 const mailer = require('../../utils/mailer');
+const { getInstitutionTimezone } = require('../../utils/institutionTime');
 
-function inQuietHours(quiet, now = new Date()) {
+function inQuietHours(quiet, now = new Date(), timeZone = 'Asia/Kolkata') {
   if (!quiet || !quiet.on) return false;
-  const hhmm = now.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+  let tz = timeZone || 'Asia/Kolkata';
+  let hhmm;
+  try {
+    hhmm = now.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit', timeZone: tz });
+  } catch (_) {
+    hhmm = now.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+  }
   const { from = '22:00', to = '07:00' } = quiet;
   return from <= to ? (hhmm >= from && hhmm < to) : (hhmm >= from || hhmm < to);
 }
 
-function wantsEmail(def, pref, now) {
+function wantsEmail(def, pref, now, timeZone) {
   if (def.locked) return true;
   const channel = pref && pref.channels && pref.channels[def.category];
   if (!channel || channel.email !== true) return false;
-  return !inQuietHours(pref.quietHours, now);
+  return !inQuietHours(pref.quietHours, now, timeZone);
 }
 
 async function deliver(def, title, recipients) {
@@ -33,10 +40,12 @@ async function deliver(def, title, recipients) {
     if (def.category === 'leave' && !mailCfg.notifyOnLeaveStatus) return 0;
     if (def.category === 'att' && !mailCfg.notifyOnAbsence) return 0;
   }
+  let instTz = 'Asia/Kolkata';
+  try { instTz = await getInstitutionTimezone(); } catch (_) {}
   for (const person of recipients) {
     try {
       const pref = await M.NotificationPref.findOne({ userId: person.id, userModel: person.model }).lean();
-      if (!wantsEmail(def, pref)) continue;
+      if (!wantsEmail(def, pref, new Date(), instTz)) continue;
       const doc = await M[person.model].findById(person.id).select('email').lean();
       if (!doc || !doc.email) continue;
       await mailer.sendGenericMail({

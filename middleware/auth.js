@@ -470,10 +470,11 @@ async function authMiddleware(req, res, next) {
     // Check timetable push maintenance window (Phase 11: Task 11.2, Rules PUB-23 & PUB-24)
     // Runs after JWT verification, session lookup, idle and lifetime timeouts, device revocation,
     // and the bootstrap and forced password-change gates.
+    const cleanLogoutPath = String(req.originalUrl || req.url || '').split('?')[0];
     const isLogout = req.path === '/logout' ||
                      req.path === '/logout-all' ||
-                     req.originalUrl?.includes('/auth/logout') ||
-                     req.url?.includes('/auth/logout');
+                     cleanLogoutPath === '/api/auth/logout' ||
+                     cleanLogoutPath === '/api/auth/logout-all';
 
     if (!isLogout) {
       try {

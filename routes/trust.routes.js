@@ -1074,7 +1074,7 @@ router.get('/disputes', validate(S['GET /disputes']), async (req, res) => {
     if (req.user.role !== 'student' && req.query.classId && mongoose.isValidObjectId(req.query.classId)) {
       filter.classId = req.query.classId;
     }
-    if (req.user.role !== 'student' && req.query.deptId && mongoose.isValidObjectId(req.query.deptId)) {
+    if (isSudoUser && req.query.deptId && mongoose.isValidObjectId(req.query.deptId)) {
       filter.deptId = req.query.deptId;
     }
 
@@ -1115,11 +1115,26 @@ router.get('/disputes/:id', validate(S['GET /disputes/:id']), async (req, res) =
 
     // Permission checks
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
-    if (req.user.role === 'student' && String(dispute.studentId?._id || dispute.studentId) !== String(req.user._id)) {
-      return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' });
-    }
-    if (!isSudoUser && req.user.deptId && dispute.deptId && String(dispute.deptId._id || dispute.deptId) !== String(req.user.deptId) && req.user.role !== 'student') {
-      return res.status(403).json({ error: 'Cross-department dispute access is forbidden', code: 'DEPT_FORBIDDEN' });
+    const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
+    if (req.user.role === 'student') {
+      if (String(dispute.studentId?._id || dispute.studentId) !== String(req.user._id)) {
+        return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' });
+      }
+    } else if (!isSudoUser) {
+      if (!req.user.deptId || (dispute.deptId && String(dispute.deptId._id || dispute.deptId) !== String(req.user.deptId))) {
+        return res.status(403).json({ error: 'Cross-department dispute access is forbidden', code: 'DEPT_FORBIDDEN' });
+      }
+      if (!isSuper) {
+        const advClasses = await advisorClassIds(req.user);
+        const disputeClassId = String(dispute.classId?._id || dispute.classId || '');
+        const isAdvisorForClass = disputeClassId && advClasses.some(cid => String(cid) === disputeClassId);
+        const isInvolvedTeacher =
+          (dispute.teacherInvolved?.teacherId && String(dispute.teacherInvolved.teacherId) === String(req.user._id)) ||
+          (req.user.trackId && dispute.teacherInvolved?.teacherTrackId && String(dispute.teacherInvolved.teacherTrackId) === String(req.user.trackId));
+        if (!isAdvisorForClass && !isInvolvedTeacher) {
+          return res.status(403).json({ error: 'Access denied: dispute is outside your advisory classes', code: 'FORBIDDEN' });
+        }
+      }
     }
 
     return res.json({ ok: true, data: dispute });

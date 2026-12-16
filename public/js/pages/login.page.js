@@ -1177,7 +1177,7 @@ async function startDeviceRegistrationFlow(regData) {
       <div style="text-align:center;padding:16px 0;">
         <div style="font-size:36px;margin-bottom:8px;">❌</div>
         <h3 style="font-size:16px;font-weight:700;margin:0 0 6px;color:#dc2626;">Registration Error</h3>
-        <p style="font-size:13px;color:var(--td,#475569);margin:0 0 18px;line-height:1.5;">${err.message || 'Could not complete device registration.'}</p>
+        <p style="font-size:13px;color:var(--td,#475569);margin:0 0 18px;line-height:1.5;">${typeof escapeHtml === 'function' ? escapeHtml(err.message || 'Could not complete device registration.') : String(err.message || 'Could not complete device registration.').replace(/[<>&"']/g, '')}</p>
         <button type="button" class="lbn" id="reg-retry-btn">Back to Sign In</button>
       </div>
     `;
@@ -1218,7 +1218,10 @@ function handleLoginResponse(data) {
   }
   var isDevMode = !!(window._eamsIsDev || (window._pubSettings && (window._pubSettings.isDev || (window._pubSettings.security && window._pubSettings.security.isDev))));
   sessionStorage.setItem('eams_mustChangePw', data.mustChangePassword ? '1' : '0');
-  sessionStorage.setItem('eams_login_time', Date.now().toString());
+  var loginNow = Date.now().toString();
+  sessionStorage.setItem('eams_login_time', loginNow);
+  sessionStorage.setItem('eams_last_activity', loginNow);
+  try { localStorage.setItem('eams_last_activity', loginNow); } catch (_) {}
 
   if (!isDevMode && data.bootstrapPending) {
     sessionStorage.setItem('eams_bootstrapPending', '1');
@@ -1245,7 +1248,7 @@ function handleLoginResponse(data) {
 
   sessionStorage.setItem('eams_user', JSON.stringify(data.user));
 
-  var returnUrl = sessionStorage.getItem('eams_return_url');
+  var returnUrl = typeof sanitizeReturnUrl === 'function' ? sanitizeReturnUrl(sessionStorage.getItem('eams_return_url')) : sessionStorage.getItem('eams_return_url');
   var verifyReturn = sessionStorage.getItem('eams_verify_return') === 'true';
 
   if (returnUrl) {

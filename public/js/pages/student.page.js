@@ -679,6 +679,24 @@ function calcShortage(present, total, minReq) {
 
 }
 
+function calcSafeToMiss(present, total, minReq) {
+
+  if (total === 0) return 0;
+
+  var minA = (typeof minReq === 'number')
+
+    ? minReq
+
+    : (_GLOBAL_ACAD.minAttendance !== null && _GLOBAL_ACAD.minAttendance !== undefined ? _GLOBAL_ACAD.minAttendance : 75);
+
+  if (!minA || minA <= 0) return 0;
+
+  if (present * 100 < minA * total) return 0;
+
+  return Math.max(0, Math.floor((present * 100) / minA - total + 1e-9));
+
+}
+
 function buildGaugeSVG(pct, cls) {
 
   var r = 52, cx = 65, cy = 65;
@@ -812,7 +830,19 @@ function renderPortal(d) {
 
   // Stats
 
-  var shortage = calcShortage(att.totalPresent, att.totalClasses, minR);
+  var shortage = (typeof att.need === 'number' && att.need >= 0) ? att.need : calcShortage(att.totalPresent, att.totalClasses, minR);
+
+  var canMiss = (typeof att.canMiss === 'number' && att.canMiss >= 0) ? att.canMiss : calcSafeToMiss(att.totalPresent, att.totalClasses, minR);
+
+  var canMissDays = (typeof att.canMissDays === 'number' && att.canMissDays > 0) ? att.canMissDays : 0;
+
+  var needDays = (typeof att.needDays === 'number' && att.needDays > 0) ? att.needDays : 0;
+
+  var marginSub = shortage > 0
+
+    ? ('To reach ' + minR + '%' + (needDays ? ' (~' + needDays + 'd)' : ''))
+
+    : (att.totalClasses > 0 ? ('Safe buffer above ' + minR + '%' + (canMissDays ? ' (~' + canMissDays + 'd)' : '')) : ('Minimum ' + minR + '% required'));
 
   html += '<div class="stats-row">'
 
@@ -822,7 +852,7 @@ function renderPortal(d) {
 
     + '<div class="stat-card"><div class="sc-icon"><re-icon icon="x-circle"></re-icon></div><div class="sc-val" style="color:#ef4444;">'+att.totalAbsent+'</div><div class="sc-label">Absent</div><div class="sc-sub">Classes missed</div></div>'
 
-    + '<div class="stat-card"><div class="sc-icon">'+(shortage>0?'<re-icon icon="alert-triangle"></re-icon>':'<re-icon icon="flag"></re-icon>')+'</div><div class="sc-val" style="color:'+(shortage>0?'#f59e0b':'var(--gK)')+';">'+(shortage>0?shortage:'—')+'</div><div class="sc-label">'+(shortage>0?'Classes Needed':'Requirement Met')+'</div><div class="sc-sub">To reach '+minR+'% threshold</div></div>'
+    + '<div class="stat-card"><div class="sc-icon">'+(shortage>0?'<re-icon icon="alert-triangle"></re-icon>':'<re-icon icon="flag"></re-icon>')+'</div><div class="sc-val" style="color:'+(shortage>0?'#f59e0b':'var(--gK)')+';">'+(shortage>0?shortage:(att.totalClasses>0?canMiss:'—'))+'</div><div class="sc-label">'+(shortage>0?'Classes Needed':(att.totalClasses>0?'Safe to Miss':'Requirement Met'))+'</div><div class="sc-sub">'+marginSub+'</div></div>'
 
     + '</div>';
 
@@ -850,7 +880,7 @@ function renderPortal(d) {
 
     + '<div style="padding:10px 0 0;border-top:1px solid var(--brl);text-align:center;font-size:11.5px;color:var(--tmu);">Minimum required: <b style="color:'+gaugeColor+';">'+minR+'%</b>'
 
-    + (shortage>0?' &nbsp;·&nbsp; Need <b style="color:#dc2626;">'+shortage+'</b> more classes':' &nbsp;·&nbsp; <b style="color:var(--gK);">You are on track <re-icon icon="confetti"></re-icon></b>')
+    + (shortage>0?' &nbsp;·&nbsp; Need <b style="color:#dc2626;">'+shortage+'</b> more classes':(att.totalClasses>0?' &nbsp;·&nbsp; Safe to miss <b style="color:var(--gK);">'+canMiss+'</b> '+(canMiss===1?'class':'classes'):' &nbsp;·&nbsp; <b style="color:var(--gK);">You are on track <re-icon icon="confetti"></re-icon></b>'))
 
     + '</div></div></div></div>';
 
@@ -976,11 +1006,17 @@ function renderSubjectTableInto(tbodyId, detailPrefix, subjects, minR) {
 
     var shortage = calcShortage(s.present, s.total, minR);
 
+    var subCanMiss = calcSafeToMiss(s.present, s.total, minR);
+
     var statusHtml = shortage > 0
 
       ? '<span class="shortage-badge">Need '+shortage+' more</span>'
 
-      : '<span class="ok-badge"><re-icon icon="check-circle"></re-icon> On Track</span>';
+      : (s.total > 0 && subCanMiss > 0
+
+          ? '<span class="ok-badge" title="Can safely miss up to '+subCanMiss+' '+(subCanMiss===1?'class':'classes')+' and stay at or above '+minR+'%"><re-icon icon="check-circle"></re-icon> On Track · Safe '+subCanMiss+'</span>'
+
+          : '<span class="ok-badge"><re-icon icon="check-circle"></re-icon> On Track</span>');
 
     var detailId = detailPrefix + idx;
 
@@ -5895,6 +5931,9 @@ function renderTimetablePage(data) {
     + '    <button class="btn-pri" data-action="open-self-absent" style="background:#dc2626;border-color:#dc2626;font-size:12.5px;padding:8px 16px;">'
     + '      <re-icon icon="user-x" size="14"></re-icon> Mark Self Period Absent'
     + '    </button>'
+    + (((window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelPersonalIcsExport === true) || (window._portalPolicy && window._portalPolicy.models && window._portalPolicy.models.modelPersonalIcsExport === true))
+        ? '    <button class="btn-out" onclick="downloadPersonalTimetableIcs()" style="background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.5);color:#fff;font-size:12px;padding:8px 14px;"><re-icon icon="calendar" size="13"></re-icon> Export Calendar (.ics)</button>'
+        : '')
     + '    <button class="btn-out" data-action="refresh-student-timetable" style="background:transparent;border-color:rgba(255,255,255,0.4);color:#fff;font-size:12px;padding:8px 14px;">'
     + '      <re-icon icon="refresh" size="13"></re-icon> Refresh'
     + '    </button>'
@@ -6727,3 +6766,131 @@ if (window.MusterSidebar) {
 document.addEventListener('DOMContentLoaded', function () {
   if (window.MusterNotifications) window.MusterNotifications.watchBell({ badgeId: 'st-nbadge' });
 });
+
+
+async function downloadPersonalTimetableIcs() {
+  try {
+    var tok = (typeof getToken === 'function' ? getToken() : null) || sessionStorage.getItem('eams_token') || '';
+    var resp = await fetch('/api/timetable/personal-ics', {
+      headers: tok ? { Authorization: 'Bearer ' + tok } : {}
+    });
+    if (!resp.ok) {
+      var j = await resp.json().catch(function () { return {}; });
+      throw new Error(j.error || ('HTTP ' + resp.status));
+    }
+    var blob = await resp.blob();
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'Muster_Timetable.ics';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    if (typeof showToast === 'function') showToast('Personal timetable (.ics) downloaded.', 'success');
+  } catch (err) {
+    if (typeof showToast === 'function') showToast((err && err.message) || 'Calendar export unavailable.', 'error');
+  }
+}
+window.downloadPersonalTimetableIcs = downloadPersonalTimetableIcs;
+
+
+/* ═══ Student Self-Service Retroactive OD / Medical Leave Claim (Batch 7) ═══ */
+function _escStuRetro(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function mountStudentRetroClaimCard() {
+  var host = document.getElementById('leave-content') || document.getElementById('view-leave');
+  if (!host || document.getElementById('stu-retro-claim-card')) return;
+  var card = document.createElement('div');
+  card.id = 'stu-retro-claim-card';
+  card.style.cssText = 'margin-top:20px;background:#fff;border:1px solid var(--br,#d4e5d9);border-radius:14px;padding:18px 20px;';
+  card.innerHTML =
+    '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">' +
+      '<div>' +
+        '<div style="font-family:\'Playfair Display\',Georgia,serif;font-size:17px;font-weight:700;color:var(--gD,#14532d);">Retroactive OD / Medical Attendance Credit Claim</div>' +
+        '<div style="font-size:12px;color:var(--tmu,#526656);margin-top:2px;">Submit a date-range symposium, sports, or certified medical claim to credit missed periods once HOD-approved.</div>' +
+      '</div>' +
+      '<button type="button" class="btn btn-sm btn-sec" onclick="loadStudentRetroClaims()">Refresh Status</button>' +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:10px;">' +
+      '<select id="stu-retro-type" class="fc2"><option value="OD">On-Duty (Event / Sports)</option><option value="MEDICAL">Medical Leave</option></select>' +
+      '<input type="text" id="stu-retro-title" class="fc2" placeholder="Event or Medical Reason *" maxlength="160">' +
+      '<input type="date" id="stu-retro-start" class="fc2" title="Start Date">' +
+      '<input type="date" id="stu-retro-end" class="fc2" title="End Date">' +
+      '<input type="url" id="stu-retro-evidence" class="fc2" placeholder="Proof URL (optional)">' +
+      '<button type="button" class="btn btn-pri" onclick="submitStudentRetroClaim(this)" style="height:38px;">Submit Credit Claim</button>' +
+    '</div>' +
+    '<div id="stu-retro-claims-list" style="margin-top:10px;font-size:12.5px;color:var(--tmu);"></div>';
+  host.appendChild(card);
+  loadStudentRetroClaims();
+}
+
+async function loadStudentRetroClaims() {
+  var listEl = document.getElementById('stu-retro-claims-list');
+  if (!listEl) return;
+  try {
+    var tok = (typeof getToken === 'function' ? getToken() : null) || sessionStorage.getItem('eams_token') || '';
+    var resp = await fetch('/api/od/retro-claims?_t=' + Date.now(), { headers: tok ? { Authorization: 'Bearer ' + tok } : {} });
+    var data = await resp.json();
+    var claims = (data && data.claims) || [];
+    if (!claims.length) {
+      listEl.innerHTML = '<div style="color:var(--tmu);">No retroactive credit claims submitted yet.</div>';
+      return;
+    }
+    listEl.innerHTML = claims.map(function (c) {
+      var bg = c.status === 'approved' ? '#dcfce7;color:#14532d' : c.status === 'rejected' ? '#fee2e2;color:#991b1b' : '#fef3c7;color:#92400e';
+      var credited = c.status === 'approved' && c.creditSummary ? (' · Credited ' + Number(c.creditSummary.periodsConverted || 0) + ' period(s)') : '';
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--br,#d4e5d9);border-radius:8px;margin-bottom:6px;">' +
+        '<div><strong>' + _escStuRetro(c.title) + '</strong> (' + _escStuRetro(c.claimType) + ') · ' + _escStuRetro(c.startDate) + ' to ' + _escStuRetro(c.endDate) + credited + '</div>' +
+        '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;text-transform:uppercase;background:' + bg + ';">' + _escStuRetro(c.status) + '</span>' +
+      '</div>';
+    }).join('');
+  } catch (e) {
+    listEl.innerHTML = '';
+  }
+}
+
+async function submitStudentRetroClaim(btn) {
+  var claimType = (document.getElementById('stu-retro-type') || {}).value || 'OD';
+  var title = ((document.getElementById('stu-retro-title') || {}).value || '').trim();
+  var startDate = ((document.getElementById('stu-retro-start') || {}).value || '').trim();
+  var endDate = ((document.getElementById('stu-retro-end') || {}).value || '').trim();
+  var evidenceUrl = ((document.getElementById('stu-retro-evidence') || {}).value || '').trim();
+  if (!title || !startDate || !endDate) {
+    if (typeof showToast === 'function') showToast('Please enter title, start date, and end date.', 'warning');
+    return;
+  }
+  try {
+    if (btn) btn.disabled = true;
+    var tok = (typeof getToken === 'function' ? getToken() : null) || sessionStorage.getItem('eams_token') || '';
+    var payload = { claimType: claimType, title: title, startDate: startDate, endDate: endDate };
+    if (evidenceUrl) payload.evidenceUrl = evidenceUrl;
+    var resp = await fetch('/api/od/retro-claims', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    var j = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) throw new Error(j.error || ('HTTP ' + resp.status));
+    if (typeof showToast === 'function') showToast(j.message || 'Claim submitted for HOD approval.', 'success');
+    if (document.getElementById('stu-retro-title')) document.getElementById('stu-retro-title').value = '';
+    loadStudentRetroClaims();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast((err && err.message) || 'Could not submit claim.', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+window.mountStudentRetroClaimCard = mountStudentRetroClaimCard;
+window.loadStudentRetroClaims = loadStudentRetroClaims;
+window.submitStudentRetroClaim = submitStudentRetroClaim;
+if (typeof document !== 'undefined') {
+  document.addEventListener('DOMContentLoaded', function () {
+    setTimeout(mountStudentRetroClaimCard, 700);
+  });
+}

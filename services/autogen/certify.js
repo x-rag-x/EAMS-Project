@@ -372,6 +372,8 @@ async function runTest(input = {}) {
     workspaceId,
     scope = 'batch',
     targetClassId = null,
+    targetClassIds = null,
+    referenceClassIds = null,
     strategy = 'overwrite',
     staffingMode = 'keep',
     saturdayMode = 'Mode 1',
@@ -382,6 +384,8 @@ async function runTest(input = {}) {
     workspaceId,
     scope,
     targetClassId,
+    targetClassIds,
+    referenceClassIds,
     strategy,
     staffingMode,
     saturdayMode
@@ -419,6 +423,8 @@ async function runTest(input = {}) {
       className: snapshot.classConfigs[cid]?.className || cid,
       subjectSetConfirmed: Boolean(snapshot.classConfigs[cid]?.subjectSetConfirmed)
     })),
+    referenceClassIds: snapshot.referenceClassIds || [],
+    referenceSummary: snapshot.referenceSummary || null,
     conditions: {
       locked: policy.lockedIds,
       enabled: policy.normalizedConditions,

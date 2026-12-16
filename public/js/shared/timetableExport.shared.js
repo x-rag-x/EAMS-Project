@@ -804,16 +804,17 @@
 
     if (M.kind === 'faculty') {
       const line1 = subjLabel + (s.section ? ' · ' + String(s.section).toUpperCase() : '');
-      return { line1, line2: roomStr || '' };
+      return { line1, line1Bold: line1, line1Meta: '', line2: roomStr || '' };
     }
     if (M.kind === 'room') {
       const line1 = subjLabel + (s.section ? ' · ' + String(s.section).toUpperCase() : '');
       const fac = shortFacultyForGrid(s.faculty, s.facultyShort);
-      return { line1, line2: fac || '' };
+      return { line1, line1Bold: line1, line1Meta: '', line2: fac || '' };
     }
-    const line1 = showRoom ? `${subjLabel} · ${roomStr}` : subjLabel;
+    const line1Meta = showRoom ? ` · ${roomStr}` : '';
+    const line1 = showRoom ? `${subjLabel}${line1Meta}` : subjLabel;
     const fac = shortFacultyForGrid(s.faculty, s.facultyShort);
-    return { line1, line2: fac || '' };
+    return { line1, line1Bold: subjLabel, line1Meta, line2: fac || '' };
   }
 
   function gridSlotText(s, M) {
@@ -821,15 +822,21 @@
     return line2 ? `${line1}\n${line2}` : line1;
   }
 
-  // ExcelJS richText value: Subject short name = Cambria 13.5pt Bold, Faculty = Cambria 12pt Regular
+  // ExcelJS richText value: Subject short name = Cambria 13.5pt Bold, Hall (· LH-36) & Faculty = Cambria 12pt Regular
   function gridSlotRichText(s, M) {
-    const { line1, line2 } = gridSlotLines(s, M);
+    const { line1Bold, line1Meta, line2 } = gridSlotLines(s, M);
     const runs = [
       {
         font: { name: FONT_CAMBRIA, size: 13.5, bold: true, color: argb('000000') },
-        text: line2 ? `${line1}\n` : line1,
+        text: line1Meta ? line1Bold : (line2 ? `${line1Bold}\n` : line1Bold),
       },
     ];
+    if (line1Meta) {
+      runs.push({
+        font: { name: FONT_CAMBRIA, size: 12, bold: false, color: argb('000000') },
+        text: line2 ? `${line1Meta}\n` : line1Meta,
+      });
+    }
     if (line2) {
       runs.push({
         font: { name: FONT_CAMBRIA, size: 12, bold: false, color: argb('000000') },
@@ -1241,7 +1248,8 @@
     //    Executive -> 4 Spacer Rows (R35–R38) + Signature Labels (R39) + Signature Names (R40)
     // -------------------------------------------------------------------------
     if (exec) {
-      for (let i = 0; i < 4; i++) {
+      // 4 baseline spacer rows + 2 extra empty rows above Signing Executives
+      for (let i = 0; i < 6; i++) {
         ws.getRow(r).height = ROW_H.spacerStd;
         r++;
       }
@@ -1310,7 +1318,18 @@
     }
 
     ws.pageSetup.printArea = `A1:${ws.getColumn(LAST_COL).letter}${r}`;
+    ensureVisibleSheet(ws);
     return ws;
+  }
+
+  function ensureVisibleSheet(ws) {
+    if (!ws) return;
+    if (Array.isArray(ws.columns)) {
+      ws.columns.forEach((col) => { if (col && col.hidden) col.hidden = false; });
+    }
+    ws.eachRow({ includeEmpty: true }, (row) => {
+      if (row && row.hidden) row.hidden = false;
+    });
   }
 
   // ===========================================================================
@@ -1596,8 +1615,9 @@
     });
 
     r = firstDayRow + days.length;
-    ws.getRow(r).height = 14;
-    r++;
+    // 2 empty rows between Faculty Matrix and listed courses & classes
+    ws.getRow(r).height = 16; r++;
+    ws.getRow(r).height = 16; r++;
 
     // -------------------------------------------------------------------------
     // 7. SUBJECT & SECTION ALLOCATION DETAILS TABLE + WORKLOAD SUMMARY BAR
@@ -1746,7 +1766,10 @@
     // 8. EXECUTIVE SIGNATURES & FOOTER
     // -------------------------------------------------------------------------
     if (exec) {
-      ws.getRow(r).height = 24; r++;
+      // 1 baseline spacer + 2 extra empty rows above Signing Executives
+      ws.getRow(r).height = 20; r++;
+      ws.getRow(r).height = 20; r++;
+      ws.getRow(r).height = 20; r++;
       ws.getRow(r).height = 20;
       const sigSpecs = [
         { label: 'Faculty Signature',           name: M.className || '',                                c1: 2, c2: 4 },
@@ -1789,6 +1812,7 @@
     fr.alignment = { horizontal: 'right', vertical: 'middle' };
 
     ws.pageSetup.printArea = `A1:${ws.getColumn(LAST_COL).letter}${r}`;
+    ensureVisibleSheet(ws);
     return ws;
   }
 
@@ -2070,8 +2094,8 @@
     });
 
     r = firstDayRow + days.length;
-    ws.getRow(r).height = 14;
-    r++;
+    ws.getRow(r).height = 16; r++;
+    ws.getRow(r).height = 16; r++;
 
     // -------------------------------------------------------------------------
     // 7. SUBJECT & SECTION UTILIZATION DETAILS TABLE + ROOM LOAD SUMMARY BAR
@@ -2222,7 +2246,10 @@
     // 8. EXECUTIVE SIGNATURES & FOOTER
     // -------------------------------------------------------------------------
     if (exec) {
-      ws.getRow(r).height = 24; r++;
+      // 1 baseline spacer + 2 extra empty rows above Signing Executives
+      ws.getRow(r).height = 20; r++;
+      ws.getRow(r).height = 20; r++;
+      ws.getRow(r).height = 20; r++;
       ws.getRow(r).height = 20;
       const sigSpecs = [
         { label: 'Room / Lab In-Charge',        name: M.roomInCharge || '',                                 c1: 2, c2: 4 },
@@ -2265,6 +2292,7 @@
     fr.alignment = { horizontal: 'right', vertical: 'middle' };
 
     ws.pageSetup.printArea = `A1:${ws.getColumn(LAST_COL).letter}${r}`;
+    ensureVisibleSheet(ws);
     return ws;
   }
 
@@ -2297,13 +2325,15 @@
     const isFac = M.kind === 'faculty';
     const isRm = M.kind === 'room';
     const isMultiSet = isFac || isRm;
-    const isLandscape = pageWidth > 700;
+    const isPortrait = pageWidth <= 650;
+    const isLandscape = !isPortrait;
     const H = (h) => '#' + h;
     const { nP, days, periods } = M;
     const W = pageWidth;
     const b = M.branding || {};
     const dualSetNos = new Set((M.facultyPeriodHeaders || []).filter((h) => h.isDual).map((h) => h.no));
-    const compactRows = isLandscape && (isMultiSet ? ((isRm ? (M.roomAllocations || []) : (M.facultyAllocations || [])).length >= 5 || exec) : ((M.subjects || []).length >= 7 || exec));
+    const itemRowsCount = isMultiSet ? (isRm ? (M.roomAllocations || []) : (M.facultyAllocations || [])).length : (M.subjects || []).length;
+    const compactRows = isPortrait ? (itemRowsCount >= 6 || exec) : (isMultiSet ? (itemRowsCount >= 5 || exec) : (itemRowsCount >= 7 || exec));
 
     const content = [];
     const pushFirst = (node) => {
@@ -2346,14 +2376,14 @@
     }
 
     const thinLayout = {
-      hLineWidth: () => 0.6,
-      vLineWidth: () => 0.6,
+      hLineWidth: () => 0.55,
+      vLineWidth: () => 0.55,
       hLineColor: () => '#000000',
       vLineColor: () => '#000000',
-      paddingTop: () => (compactRows ? 1.8 : 2.5),
-      paddingBottom: () => (compactRows ? 1.8 : 2.5),
-      paddingLeft: () => 3.5,
-      paddingRight: () => 3.5,
+      paddingTop: () => (isPortrait ? (compactRows ? 1.5 : 2.0) : (compactRows ? 1.8 : 2.5)),
+      paddingBottom: () => (isPortrait ? (compactRows ? 1.5 : 2.0) : (compactRows ? 1.8 : 2.5)),
+      paddingLeft: () => (isPortrait ? 2.0 : 3.5),
+      paddingRight: () => (isPortrait ? 2.0 : 3.5),
     };
 
     pushFirst({
@@ -2388,31 +2418,31 @@
         margin: [0, 0, 0, 4],
       });
 
-      // 9-period dual-set grid with Hrs / Day
-      const dayW = 50;
-      const hrsW = 34;
-      const perW = (W - dayW - hrsW - (nP + 3) * 0.6) / nP;
+      // 9-period dual-set grid with Hrs / Day (Portrait Fit-to-Page)
+      const dayW = isPortrait ? 34 : 50;
+      const hrsW = isPortrait ? 24 : 34;
+      const perW = Math.max(36, (W - dayW - hrsW - (nP + 3) * 0.6) / nP);
       const widths = [dayW, ...periods.map(() => perW), hrsW];
       const headRow = [
-        { text: 'DAY /\nPERIOD', bold: true, fontSize: 7, alignment: 'center', color: '#1E1B4B', fillColor: exec ? undefined : '#E0E7FF', margin: [0, 2, 0, 2] },
+        { text: 'DAY /\nPERIOD', bold: true, fontSize: isPortrait ? 5.8 : 7, alignment: 'center', color: '#1E1B4B', fillColor: exec ? undefined : '#E0E7FF', margin: [0, 1.5, 0, 1.5] },
         ...(M.facultyPeriodHeaders || []).map((ph) => ({
           text: ph.headerText,
           bold: true,
-          fontSize: ph.isDual ? 6.2 : 6.8,
+          fontSize: isPortrait ? (ph.isDual ? 5.0 : 5.6) : (ph.isDual ? 6.2 : 6.8),
           alignment: 'center',
           color: '#1E1B4B',
           fillColor: exec ? undefined : (ph.isDual ? '#EEF2FF' : '#E0E7FF'),
-          margin: [0, 2, 0, 2],
+          margin: [0, 1.5, 0, 1.5],
         })),
-        { text: 'Hrs /\nDay', bold: true, fontSize: 7, alignment: 'center', color: '#1E1B4B', fillColor: exec ? undefined : '#E0E7FF', margin: [0, 2, 0, 2] },
+        { text: 'Hrs /\nDay', bold: true, fontSize: isPortrait ? 5.8 : 7, alignment: 'center', color: '#1E1B4B', fillColor: exec ? undefined : '#E0E7FF', margin: [0, 1.5, 0, 1.5] },
       ];
       const gridBody = [headRow];
       days.forEach((dayName, di) => {
         const daySegs = M.segments.filter((s) => s.di === di);
         const dayHrs = daySegs.reduce((acc, s) => acc + (s.p2 - s.p1 + 1), 0);
         const row = Array.from({ length: nP + 2 }, (_, i) => {
-          if (i === 0) return { text: dayName, bold: true, fontSize: 7.5, alignment: 'center', margin: [0, compactRows ? 3.5 : 6, 0, compactRows ? 3.5 : 6] };
-          if (i === nP + 1) return { text: String(dayHrs), bold: dayHrs > 0, fontSize: 7.5, alignment: 'center', color: dayHrs > 0 ? '#1F2937' : '#9CA3AF', fillColor: exec ? undefined : '#F8FAFC', margin: [0, compactRows ? 3.5 : 6, 0, compactRows ? 3.5 : 6] };
+          if (i === 0) return { text: dayName, bold: true, fontSize: isPortrait ? 6.4 : 7.5, alignment: 'center', margin: [0, compactRows ? 3 : 5, 0, compactRows ? 3 : 5] };
+          if (i === nP + 1) return { text: String(dayHrs), bold: dayHrs > 0, fontSize: isPortrait ? 6.4 : 7.5, alignment: 'center', color: dayHrs > 0 ? '#1F2937' : '#9CA3AF', fillColor: exec ? undefined : '#F8FAFC', margin: [0, compactRows ? 3 : 5, 0, compactRows ? 3 : 5] };
           return { text: '' };
         });
         daySegs.forEach(({ slot: s, p1, p2 }) => {
@@ -2426,14 +2456,14 @@
           if (thirdBase) parts3.push(thirdBase);
           if (s.timeRange && (span > 1 || touchesDual)) parts3.push(s.timeRange);
           const line3 = parts3.join(' · ');
-          const runs = [{ text: subjLabel, bold: true, fontSize: 8 }];
-          if (secLabel) runs.push({ text: `\n${secLabel}`, fontSize: 6.8, color: '#1F2937' });
-          if (line3) runs.push({ text: `\n${line3}`, fontSize: 6, color: '#334155' });
+          const runs = [{ text: subjLabel, bold: true, fontSize: isPortrait ? 6.5 : 8 }];
+          if (secLabel) runs.push({ text: `\n${secLabel}`, fontSize: isPortrait ? 5.6 : 6.8, color: '#1F2937' });
+          if (line3) runs.push({ text: `\n${line3}`, fontSize: isPortrait ? 5.0 : 6, color: '#334155' });
           const cell = {
             text: runs,
             alignment: 'center',
             fillColor: exec ? undefined : (s.combined ? '#EDE9FE' : (s.lab ? '#E8E8FB' : '#E6F4EA')),
-            margin: [1, compactRows ? 2 : 3, 1, compactRows ? 2 : 3],
+            margin: [0.5, compactRows ? 1.5 : 2.5, 0.5, compactRows ? 1.5 : 2.5],
           };
           if (p2 > p1) cell.colSpan = p2 - p1 + 1;
           row[p1] = cell;
@@ -2444,7 +2474,7 @@
       content.push({
         table: { widths, body: gridBody, dontBreakRows: true },
         layout: thinLayout,
-        margin: [0, 0, 0, 5],
+        margin: [0, 0, 0, 18],
       });
 
       // Allocation / Utilization Table + Summary Bar
@@ -2493,7 +2523,7 @@
       ];
       content.push({
         table: {
-          widths: [22, 56, '*', 38, 72, isRm ? 115 : 64, 38],
+          widths: isPortrait ? [20, 48, '*', 34, 62, isRm ? 92 : 52, 34] : [22, 56, '*', 38, 72, isRm ? 115 : 64, 38],
           body: [dh, ...dRows, sumRow],
           dontBreakRows: true,
         },
@@ -2516,7 +2546,7 @@
           columns: sigs.map((sg) => ({
             width: '*',
             stack: [
-              { text: sg.label, bold: true, fontSize: 8.5, alignment: 'center', margin: [0, compactRows ? 12 : 22, 0, 2] },
+              { text: sg.label, bold: true, fontSize: 8.5, alignment: 'center', margin: [0, 38, 0, 2] },
               { text: sg.name || '', fontSize: 7.8, alignment: 'center' },
             ],
           })),
@@ -2541,12 +2571,12 @@
       margin: [0, 0, 0, 5],
     });
 
-    const dayW = exec ? 46 : 58;
-    const perW = (W - dayW - (nP + 2) * 0.6) / nP;
+    const dayW = isPortrait ? 38 : (exec ? 46 : 58);
+    const perW = Math.max(40, (W - dayW - (nP + 2) * 0.6) / nP);
     const widths = [dayW, ...periods.map(() => perW)];
     const headRow = [
-      { text: 'DAY / TIME', bold: true, fontSize: 7.5, alignment: 'center', margin: [0, 3, 0, 3] },
-      ...periods.map((p) => ({ text: `${p.start} – ${p.end}`, bold: true, fontSize: 7.5, alignment: 'center', margin: [0, 3, 0, 3] })),
+      { text: 'DAY / TIME', bold: true, fontSize: isPortrait ? 6.5 : 7.5, alignment: 'center', margin: [0, 2.5, 0, 2.5] },
+      ...periods.map((p) => ({ text: `${p.start} – ${p.end}`, bold: true, fontSize: isPortrait ? 6.2 : 7.5, alignment: 'center', margin: [0, 2.5, 0, 2.5] })),
     ];
     const gridBody = [headRow];
     days.forEach((dayName, di) => {
@@ -2554,13 +2584,16 @@
         ? { text: dayName, bold: true, fontSize: 8, alignment: 'center', margin: [0, compactRows ? 3.5 : 7, 0, compactRows ? 3.5 : 7] }
         : { text: '' });
       M.segments.filter((s) => s.di === di).forEach(({ slot: s, p1, p2 }) => {
-        const { line1, line2 } = gridSlotLines(s, M);
-        const cellText = line2
-          ? [
-              { text: `${line1}\n`, bold: true, fontSize: exec ? 7.6 : 8.4 },
-              { text: line2, bold: false, fontSize: exec ? 6.6 : 7.4 },
-            ]
-          : [{ text: line1, bold: true, fontSize: exec ? 7.6 : 8.4 }];
+        const { line1Bold, line1Meta, line2 } = gridSlotLines(s, M);
+        const cellText = [
+          { text: line1Meta ? line1Bold : (line2 ? `${line1Bold}\n` : line1Bold), bold: true, fontSize: exec ? 7.6 : 8.4 },
+        ];
+        if (line1Meta) {
+          cellText.push({ text: line2 ? `${line1Meta}\n` : line1Meta, bold: false, fontSize: exec ? 6.6 : 7.4 });
+        }
+        if (line2) {
+          cellText.push({ text: line2, bold: false, fontSize: exec ? 6.6 : 7.4 });
+        }
         const cell = {
           text: cellText,
           alignment: 'center',
@@ -2604,7 +2637,7 @@
       });
       content.push({
         table: {
-          widths: [22, 56, '*', 44, 36, 118, 46],
+          widths: isPortrait ? [20, 48, '*', 38, 32, 94, 38] : [22, 56, '*', 44, 36, 118, 46],
           body: [dh, ...dRows],
           dontBreakRows: true,
         },
@@ -2617,7 +2650,7 @@
         columns: M.signatures.map((sg) => ({
           width: '*',
           stack: [
-            { text: sg.label, bold: true, fontSize: 9, alignment: 'center', margin: [0, compactRows ? 12 : 26, 0, 2] },
+            { text: sg.label, bold: true, fontSize: 9, alignment: 'center', margin: [0, 42, 0, 2] },
             { text: sg.name || '', fontSize: 8, alignment: 'center' },
           ],
         })),
@@ -2638,11 +2671,9 @@
   }
 
   function renderPdf(M) {
-    const exec = M.copy === 'executive';
-    const isMultiSet = M.kind === 'faculty' || M.kind === 'room';
-    const orientation = (exec && !isMultiSet) ? 'portrait' : 'landscape';
-    const PW = orientation === 'portrait' ? 595 : 842;
-    const MX = 22, MT = 18, MB = 24, W = PW - 2 * MX;
+    const orientation = 'portrait';
+    const PW = 595;
+    const MX = 16, MT = 14, MB = 20, W = PW - 2 * MX;
     const content = renderPdfPageContent(M, W, true);
 
     return {
@@ -2737,13 +2768,33 @@
     const copy = o.copy === 'executive' ? 'executive' : (o.copy === 'both' ? 'both' : 'sharable');
     const format = o.format === 'pdf' ? 'pdf' : 'xlsx';
     const data = o.data || {};
-    const useAuthPipeline = !!(root.MusterExport && typeof root.MusterExport.trigger === 'function');
-    if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
-      root.MusterExport.setButtonPhase(o.button, 'preparing');
+    const useAuthPipeline = !o.skipAuthPipeline && !!(root.MusterExport && typeof root.MusterExport.trigger === 'function');
+    if (useAuthPipeline) {
+      return root.MusterExport.trigger({
+        button: o.button,
+        initialPhase: 'preparing',
+        reportType: 'timetable-' + (data.kind || 'class'),
+        format,
+        sourcePortal: window.location.pathname.indexOf('/export') === 0 ? 'export' : 'timetable',
+        sourcePage: window.location.pathname,
+        copy: copy === 'both' ? 'executive' : copy,
+        kind: data.kind || 'class',
+        title: data.title || data.section || '',
+        filters: { classId: data.classId || '', section: data.section || '', status: /pub/i.test(data.status || '') ? 'published' : 'draft', draftRef: data.ref || '', effectiveDate: data.effectiveDate || '' },
+        payloadSnapshot: {
+          clientRender: 'timetable',
+          copy,
+          format,
+          filename: o.filename || '',
+          showCombined: o.showCombined !== false,
+          data,
+          settings: o.settings || {},
+          recordCount: (data.slots || []).length
+        }
+      });
     }
-    try {
     const branding = await prepareBranding(o.branding || brandingFromSettings(o.settings), false);
-    const trackId = useAuthPipeline ? 'TR-EXP-AUTHZ' : await reserveTrackId({
+    const trackId = o.trackId || await reserveTrackId({
       kind: data.kind || 'class',
       classId: data.classId || '',
       section: data.section || '',
@@ -2759,54 +2810,32 @@
     const copyTag = copy === 'executive' ? 'Executive' : (copy === 'both' ? 'Complete' : 'Sharable');
     const base = o.filename || `Timetable_${slug(data.title || data.section)}_${copyTag}_${trackId}`;
     const opt = Object.assign({}, o, { copy, trackId, branding });
-    const save = async (blob, name) => {
-      if (useAuthPipeline) {
-        const base64 = await root.MusterExport.blobToBase64(blob);
-        return root.MusterExport.trigger({
-          button: o.button,
-          initialPhase: 'creating',
-          reportType: 'timetable-' + (data.kind || 'class'),
-          format,
-          sourcePortal: window.location.pathname.indexOf('/export') === 0 ? 'export' : 'timetable',
-          sourcePage: window.location.pathname,
-          copy: copy === 'both' ? 'executive' : copy,
-          kind: data.kind || 'class',
-          title: data.title || data.section || '',
-          filters: { classId: data.classId || '', section: data.section || '', status: /pub/i.test(data.status || '') ? 'published' : 'draft', draftRef: data.ref || '', effectiveDate: data.effectiveDate || '' },
-          payloadSnapshot: { base64, fileName: name, recordCount: (data.slots || []).length }
-        });
-      }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 3000);
-    };
-
-    if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
-      root.MusterExport.setButtonPhase(o.button, 'creating');
-    }
+    let blob, mimeType, fileName;
     if (format === 'pdf') {
       const pm = o.pdfMake || root.pdfMake || null;
       if (!pm) throw new Error('pdfmake is not loaded – add the pdfmake + vfs_fonts script tags.');
-      const blob = await pdfBlobFromDoc(pm, buildTimetablePdf(data, opt));
-      await save(blob, base + '.pdf');
+      blob = await pdfBlobFromDoc(pm, buildTimetablePdf(data, opt));
+      mimeType = 'application/pdf';
+      fileName = base + '.pdf';
     } else {
       const lib = o.ExcelJS || root.ExcelJS || null;
       if (!lib) throw new Error('ExcelJS is not loaded – add the exceljs script tag.');
       const buf = await buildTimetableWorkbook(lib, data, opt).xlsx.writeBuffer();
-      await save(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), base + '.xlsx');
+      mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      blob = new Blob([buf], { type: mimeType });
+      fileName = base + '.xlsx';
     }
-    return { trackId, fileName: base + '.' + format };
-    } catch (err) {
-      if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
-        root.MusterExport.setButtonPhase(o.button, 'reset');
-      }
-      throw err;
+    if (!o.renderOnly) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
     }
+    return { trackId, fileName, blob, mimeType };
   }
 
   // ===========================================================================
@@ -2971,6 +3000,9 @@
     });
 
     r = firstDayRow + days.length;
+    // 2 empty rows between Faculty/Room Matrix and listed courses & classes below it
+    ws.getRow(r).height = 16; r++;
+    ws.getRow(r).height = 16; r++;
 
     // 4) Allocation / Utilization Details Table
     const allocs = isRoom ? (M.roomAllocations || []) : (M.facultyAllocations || []);
@@ -3279,12 +3311,40 @@
       const res = appendStackedMatrixBlock(ws, M, r, idx + 1, exec, isRoom);
       r = res.nextRow;
       if (idx < models.length - 1) {
-        ws.getRow(r).height = 14; r++;
-        ws.getRow(r).height = 14;
-        if (typeof ws.getRow(r).addPageBreak === 'function') ws.getRow(r).addPageBreak();
-        r++;
+        // 4 empty rows (within 3-5 requirement) between consecutive stacked matrices
+        for (let gap = 0; gap < 4; gap++) {
+          ws.getRow(r).height = 16;
+          if (gap === 3 && typeof ws.getRow(r).addPageBreak === 'function') ws.getRow(r).addPageBreak();
+          r++;
+        }
       }
     });
+
+    if (exec) {
+      // 3 empty rows (including 2 extra empty rows) above Signing Executives
+      for (let sgGap = 0; sgGap < 3; sgGap++) { ws.getRow(r).height = 20; r++; }
+      ws.getRow(r).height = 20;
+      const stackedSigs = [
+        { label: isRoom ? 'Room / Lab Coordinator' : 'Timetable Coordinator', name: refM.signatures[0]?.name || '', c1: 2, c2: 4 },
+        { label: 'Head of Department', name: refM.signatures[1]?.name || '', c1: 5, c2: 8 },
+        { label: 'Principal', name: refM.signatures[2]?.name || '', c1: 9, c2: LAST_COL },
+      ];
+      stackedSigs.forEach((sg) => {
+        const c = mergeRow(r, sg.c1, sg.c2);
+        c.value = sg.label;
+        c.font = { name: FONT_CALIBRI, size: 12, bold: true, color: argb('000000') };
+        c.alignment = { horizontal: 'center', vertical: 'middle' };
+      });
+      r++;
+      ws.getRow(r).height = 18;
+      stackedSigs.forEach((sg) => {
+        const c = mergeRow(r, sg.c1, sg.c2);
+        c.value = sg.name;
+        c.font = { name: FONT_CALIBRI, size: 11, color: argb('374151') };
+        c.alignment = { horizontal: 'center', vertical: 'middle' };
+      });
+      r++;
+    }
 
     ws.getRow(r).height = 12; r++;
     ws.getRow(r).height = 18;
@@ -3302,6 +3362,7 @@
     fr.alignment = { horizontal: 'right', vertical: 'middle' };
 
     ws.pageSetup.printArea = `A1:${ws.getColumn(LAST_COL).letter}${r}`;
+    ensureVisibleSheet(ws);
     return ws;
   }
 
@@ -3458,6 +3519,7 @@
     });
 
     ws.pageSetup.printArea = `A1:L${totRow}`;
+    ensureVisibleSheet(ws);
     return ws;
   }
 
@@ -3502,8 +3564,8 @@
     const exec = opt.copy === 'executive';
     const refM = facultyModels[0] || buildModel({ kind: 'faculty', title: 'Faculty' }, opt);
     const thinLayout = {
-      hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => '#000000', vLineColor: () => '#000000',
-      paddingTop: () => 2.5, paddingBottom: () => 2.5, paddingLeft: () => 3.5, paddingRight: () => 3.5,
+      hLineWidth: () => 0.55, vLineWidth: () => 0.55, hLineColor: () => '#000000', vLineColor: () => '#000000',
+      paddingTop: () => 2.0, paddingBottom: () => 2.0, paddingLeft: () => 2.0, paddingRight: () => 2.0,
     };
     const content = [];
     const b = refM.branding || {};
@@ -3575,7 +3637,7 @@
       { text: '', fillColor: exec ? undefined : '#E0E7FF' },
     ]);
     content.push({
-      table: { headerRows: 1, widths: [20, 96, 72, '*', 80, 30, 26, 30, 28, 32, 54], body: [dh, ...rows], dontBreakRows: true },
+      table: { headerRows: 1, widths: [18, 76, 56, '*', 64, 24, 22, 24, 22, 26, 48], body: [dh, ...rows], dontBreakRows: true },
       layout: thinLayout,
     });
     return content;
@@ -3585,9 +3647,9 @@
   function buildBulkTimetablePdf(bulkType, payload, opt) {
     opt = opt || {};
     const copy = opt.copy === 'executive' ? 'executive' : 'sharable';
-    const orientation = 'landscape';
-    const PW = 842;
-    const MX = 22, MT = 18, MB = 24, W = PW - 2 * MX;
+    const orientation = 'portrait';
+    const PW = 595;
+    const MX = 16, MT = 14, MB = 20, W = PW - 2 * MX;
     const content = [];
     let pageIdx = 0;
 
@@ -3644,6 +3706,44 @@
     };
   }
 
+  function _cleanSnapshotVal(val, depth) {
+    if (depth > 8 || val === null || val === undefined) return undefined;
+    if (typeof val !== 'object') return val;
+    if (Array.isArray(val)) return val.map((x) => _cleanSnapshotVal(x, depth + 1)).filter((x) => x !== undefined);
+    const out = {};
+    for (const k of Object.keys(val)) {
+      if (!k || k.startsWith('$') || k.includes('.') || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      const cv = _cleanSnapshotVal(val[k], depth + 1);
+      if (cv !== undefined) out[k] = cv;
+    }
+    return out;
+  }
+
+  function _packBulkItems(list, sharedMeta) {
+    const sharedKeys = ['periods', 'dualTimingSets', 'days', 'breaksAfter', 'semester', 'academicYear', 'hodName', 'coordinatorName', 'principalName'];
+    return (list || []).map((it) => {
+      if (!it || typeof it !== 'object') return it;
+      const copy = Object.assign({}, it);
+      for (const sk of sharedKeys) {
+        if (copy[sk] !== undefined && sharedMeta[sk] === undefined) {
+          sharedMeta[sk] = copy[sk];
+        }
+        if (copy[sk] !== undefined && JSON.stringify(copy[sk]) === JSON.stringify(sharedMeta[sk])) {
+          delete copy[sk];
+        }
+      }
+      return copy;
+    });
+  }
+
+  function _unpackBulkItems(list, sharedMeta) {
+    if (!sharedMeta || typeof sharedMeta !== 'object') return list || [];
+    return (list || []).map((it) => {
+      if (!it || typeof it !== 'object') return it;
+      return Object.assign({}, sharedMeta, it);
+    });
+  }
+
   // Unified browser bulk exporter (XLSX + PDF):
   //   bulkType = 'batch' | 'rooms-by-block' | 'all-rooms' | 'all-faculty' | 'department-matrix'
   async function exportBulkTimetable(o) {
@@ -3651,23 +3751,59 @@
     const bulkType = o.bulkType || 'batch';
     const copy = o.copy === 'executive' ? 'executive' : 'sharable';
     const format = o.format === 'pdf' ? 'pdf' : 'xlsx';
-    const items = Array.isArray(o.items) ? o.items : [];
-    const classItems = Array.isArray(o.classItems) ? o.classItems : [];
-    const facultyItems = Array.isArray(o.facultyItems) ? o.facultyItems : [];
+    const sharedMetaIn = o.sharedMeta || null;
+    const items = _unpackBulkItems(Array.isArray(o.items) ? o.items : [], sharedMetaIn);
+    const classItems = _unpackBulkItems(Array.isArray(o.classItems) ? o.classItems : [], sharedMetaIn);
+    const facultyItems = _unpackBulkItems(Array.isArray(o.facultyItems) ? o.facultyItems : [], sharedMetaIn);
     const totalCount = bulkType === 'department-matrix' ? (classItems.length + facultyItems.length) : items.length;
     if (!totalCount) throw new Error('No records available to export.');
 
-    const useAuthPipeline = !!(root.MusterExport && typeof root.MusterExport.trigger === 'function');
-    if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
-      root.MusterExport.setButtonPhase(o.button, 'preparing');
-    }
-    try {
-    const branding = await prepareBranding(o.branding || brandingFromSettings(o.settings), false);
     const first = (bulkType === 'department-matrix' ? (classItems[0] || facultyItems[0]) : items[0]) || {};
     const kindTag = bulkType === 'all-faculty' ? 'faculty' : ((bulkType === 'all-rooms' || bulkType === 'rooms-by-block') ? 'room' : 'class');
     const allForSlotCount = bulkType === 'department-matrix' ? classItems.concat(facultyItems) : items;
+    const totalSlots = allForSlotCount.reduce((s, it) => s + ((it.slots || []).length), 0);
 
-    const trackId = useAuthPipeline ? 'TR-EXP-AUTHZ' : await reserveTrackId({
+    const useAuthPipeline = !o.skipAuthPipeline && !!(root.MusterExport && typeof root.MusterExport.trigger === 'function');
+    if (useAuthPipeline) {
+      const sharedMeta = {};
+      const packedItems = _packBulkItems(items, sharedMeta);
+      const packedClassItems = _packBulkItems(classItems, sharedMeta);
+      const packedFacultyItems = _packBulkItems(facultyItems, sharedMeta);
+      const safeSettings = {
+        institution: _cleanSnapshotVal((o.settings && o.settings.institution) || {}, 3) || {}
+      };
+      return root.MusterExport.trigger({
+        button: o.button,
+        initialPhase: 'preparing',
+        reportType: 'timetable-bulk-' + bulkType,
+        format,
+        sourcePortal: window.location.pathname.indexOf('/export') === 0 ? 'export' : 'timetable',
+        sourcePage: window.location.pathname,
+        copy,
+        kind: kindTag,
+        title: o.title || bulkType,
+        filters: { section: o.title || '', status: /pub/i.test(first.status || '') ? 'published' : 'draft', draftRef: first.ref || '', effectiveDate: first.effectiveDate || '' },
+        payloadSnapshot: _cleanSnapshotVal({
+          clientRender: 'timetable-bulk',
+          bulkType,
+          copy,
+          format,
+          title: o.title || bulkType,
+          department: o.department || '',
+          sheetName: o.sheetName || '',
+          filename: o.filename || '',
+          sharedMeta,
+          items: packedItems,
+          classItems: packedClassItems,
+          facultyItems: packedFacultyItems,
+          settings: safeSettings,
+          recordCount: totalSlots
+        }, 2)
+      });
+    }
+
+    const branding = await prepareBranding(o.branding || brandingFromSettings(o.settings), false);
+    const trackId = o.trackId || await reserveTrackId({
       kind: kindTag,
       section: o.title || '',
       title: o.title || bulkType,
@@ -3676,48 +3812,20 @@
       status: /pub/i.test(first.status || '') ? 'published' : 'draft',
       draftRef: first.ref || '',
       effectiveDate: first.effectiveDate || '',
-      slotCount: allForSlotCount.reduce((s, it) => s + ((it.slots || []).length), 0),
+      slotCount: totalSlots,
     }, o);
 
     const opt = Object.assign({}, o, { copy, trackId, branding });
     const copyTag = copy === 'executive' ? 'Executive' : 'Sharable';
     const base = o.filename || `${slug(o.title || bulkType)}_${copyTag}_${trackId}`;
-    const save = async (blob, name) => {
-      if (useAuthPipeline) {
-        const base64 = await root.MusterExport.blobToBase64(blob);
-        return root.MusterExport.trigger({
-          button: o.button,
-          initialPhase: 'creating',
-          reportType: 'timetable-bulk-' + bulkType,
-          format,
-          sourcePortal: window.location.pathname.indexOf('/export') === 0 ? 'export' : 'timetable',
-          sourcePage: window.location.pathname,
-          copy,
-          kind: kindTag,
-          title: o.title || bulkType,
-          filters: { section: o.title || '', status: /pub/i.test(first.status || '') ? 'published' : 'draft', draftRef: first.ref || '', effectiveDate: first.effectiveDate || '' },
-          payloadSnapshot: { base64, fileName: name, recordCount: allForSlotCount.reduce((s, it) => s + ((it.slots || []).length), 0) }
-        });
-      }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 3000);
-    };
-
-    if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
-      root.MusterExport.setButtonPhase(o.button, 'creating');
-    }
+    let blob, mimeType, fileName;
     if (format === 'pdf') {
       const pm = o.pdfMake || root.pdfMake || null;
       if (!pm) throw new Error('pdfmake is not loaded – add the pdfmake + vfs_fonts script tags.');
       const payload = bulkType === 'department-matrix' ? { classItems, facultyItems } : items;
-      const blob = await pdfBlobFromDoc(pm, buildBulkTimetablePdf(bulkType, payload, opt));
-      await save(blob, base + '.pdf');
+      blob = await pdfBlobFromDoc(pm, buildBulkTimetablePdf(bulkType, payload, opt));
+      mimeType = 'application/pdf';
+      fileName = base + '.pdf';
     } else {
       const lib = o.ExcelJS || root.ExcelJS || null;
       if (!lib) throw new Error('ExcelJS is not loaded – add the exceljs script tag.');
@@ -3734,15 +3842,21 @@
         wb = buildBatchTimetableWorkbook(lib, items, opt);
       }
       const buf = await wb.xlsx.writeBuffer();
-      await save(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), base + '.xlsx');
+      mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      blob = new Blob([buf], { type: mimeType });
+      fileName = base + '.xlsx';
     }
-    return { trackId, fileName: base + '.' + format, count: totalCount };
-    } catch (err) {
-      if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
-        root.MusterExport.setButtonPhase(o.button, 'reset');
-      }
-      throw err;
+    if (!o.renderOnly) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
     }
+    return { trackId, fileName, blob, mimeType, count: totalCount };
   }
 
   const api = {

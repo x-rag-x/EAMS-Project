@@ -34,8 +34,11 @@ function decryptQrPayload(cipherText) {
     const parts = cipherText.split('.');
     if (parts.length === 3) {
       const [ivHex, tagHex, encryptedHex] = parts;
-      const decipher = crypto.createDecipheriv(ALGORITHM, KEY, Buffer.from(ivHex, 'hex'));
-      decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+      const ivBuf = Buffer.from(ivHex, 'hex');
+      const tagBuf = Buffer.from(tagHex, 'hex');
+      if (ivBuf.length !== 12 || tagBuf.length !== 16) return '';
+      const decipher = crypto.createDecipheriv(ALGORITHM, KEY, ivBuf, { authTagLength: 16 });
+      decipher.setAuthTag(tagBuf);
       let decrypted = decipher.update(encryptedHex, 'hex', 'utf8');
       decrypted += decipher.final('utf8');
       return decrypted;
@@ -119,8 +122,14 @@ function verifyQrToken(submittedQrTrackId, qrSecret, intervalSec = DEFAULT_QR_IN
     };
   }
 
+  const safeEq = (a, b) => {
+    const ba = Buffer.from(String(a || ''), 'utf8');
+    const bb = Buffer.from(String(b || ''), 'utf8');
+    return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+  };
+
   // Check against active current window
-  if (submittedQrTrackId === info.currentQrTrackId) {
+  if (safeEq(submittedQrTrackId, info.currentQrTrackId)) {
     return {
       valid: true,
       type: 'current',
@@ -132,7 +141,7 @@ function verifyQrToken(submittedQrTrackId, qrSecret, intervalSec = DEFAULT_QR_IN
   }
 
   // Check against last old window within grace period
-  if (submittedQrTrackId === info.previousQrTrackId) {
+  if (safeEq(submittedQrTrackId, info.previousQrTrackId)) {
     if (info.windowElapsedSec <= graceSec) {
       return {
         valid: true,
@@ -191,8 +200,11 @@ function decryptWithAes(cipherText, keyBuffer) {
     const parts = cipherText.split('.');
     if (parts.length === 4 && parts[0] === 'gcm') {
       const [, ivHex, tagHex, encHex] = parts;
-      const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuffer, Buffer.from(ivHex, 'hex'));
-      decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+      const ivBuf = Buffer.from(ivHex, 'hex');
+      const tagBuf = Buffer.from(tagHex, 'hex');
+      if (ivBuf.length !== 12 || tagBuf.length !== 16) return '';
+      const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuffer, ivBuf, { authTagLength: 16 });
+      decipher.setAuthTag(tagBuf);
       let decrypted = decipher.update(encHex, 'hex', 'utf8');
       decrypted += decipher.final('utf8');
       return decrypted;

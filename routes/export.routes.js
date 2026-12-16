@@ -23,6 +23,7 @@ const { checkModuleGuard, checkExportPortalGuard } = require('../middleware/port
 const {
   createExportDraft,
   authorizeAndPrepareExport,
+  cacheClientRenderedExport,
   getCachedArtifactPath,
   hasExportDownloadAccess
 } = require('../services/exportAuthorizationService');
@@ -437,11 +438,9 @@ router.post('/student/complete', authMiddleware, validate(S['POST /student/compl
       'export',
       'info',
       req.ip,
+      req.user.sessionId,
       { module: 'export', subType: 'export', reportType: 'Student Report', filters: { studentId }, rowCount: 1 }
     );
-
-    // TODO: Actual PDF/Excel generation would go here
-    // For now, return success with placeholder
 
     await M.ExportHistory.findByIdAndUpdate(historyRecord._id, {
       status: 'completed',
@@ -708,6 +707,115 @@ router.post('/authorize-download', validate(S['POST /authorize-download']), asyn
   });
 }));
 
+// POST /api/export/cache/:trackId - Finalize & email client-rendered export stamped with real TR-EXP-xxxxxx
+router.post('/cache/:trackId', authMiddleware, validate(S['POST /cache/:trackId']), asyncHandler(async (req, res) => {
+  const result = await cacheClientRenderedExport(req, {
+    trackId: req.params.trackId,
+    base64: req.body.base64,
+    fileName: req.body.fileName,
+    mimeType: req.body.mimeType,
+    recordCount: req.body.recordCount
+  });
+  if (!result.ok) {
+    return res.status(result.status || 400).json({ error: result.error || 'Could not cache export.' });
+  }
+  return res.json({ ok: true, message: 'Export finalized and cached', data: result });
+}));
+
+// GET /api/export/all-faculty-matrix - Returns all faculty timetable matrices (single-tab sheet & PDF API)
+router.get('/all-faculty-matrix', authMiddleware, validate(S['GET /all-faculty-matrix']), asyncHandler(async (req, res) => {
+  const rawDept = String(req.query.deptId || '').trim();
+  const env = req.query.env === 'development' ? 'development' : 'production';
+  const isAllDepts = !rawDept || rawDept === 'all' || rawDept === '__all__';
+
+  const deptFilter = {};
+  if (!isAllDepts) {
+    if (mongoose.isValidObjectId(rawDept)) {
+      deptFilter._id = sanitizeToObjectId(rawDept);
+    } else {
+      deptFilter.$or = [{ name: rawDept }, { code: rawDept }, { shortName: rawDept }];
+    }
+  }
+  const departments = await M.Department.find(deptFilter).select('_id name code shortName hodName').lean();
+  const deptById = new Map(departments.map(d => [String(d._id), d]));
+
+  const teacherFilter = { isActive: { $ne: false } };
+  if (!isAllDepts && departments.length) {
+    teacherFilter.deptId = { $in: departments.map(d => d._id) };
+  } else if (req.user && req.user.deptId && !isSudo(req.user) && !isSudoAdmin(req.user) && req.user.role !== 'principal' && req.user.role !== 'admin') {
+    teacherFilter.deptId = req.user.deptId;
+  }
+
+  const [teachers, sectionDocs, classes] = await Promise.all([
+    M.Teacher.find(teacherFilter).select('_id fullName name email designation deptId department maxHoursPerWeek').sort({ fullName: 1, name: 1 }).lean(),
+    M.SectionTimetable.find({}).select('classId className slots draftSlots').lean(),
+    M.Class.find({}).select('_id name deptId year section').lean()
+  ]);
+
+  const classById = new Map(classes.map(c => [String(c._id), c]));
+  const flatSlots = [];
+  sectionDocs.forEach(doc => {
+    const slotMap = (env === 'development' && doc.draftSlots && Object.keys(doc.draftSlots).length)
+      ? doc.draftSlots
+      : (doc.slots || {});
+    const cls = classById.get(String(doc.classId || ''));
+    const secName = doc.className || (cls && cls.name) || '';
+    Object.keys(slotMap).forEach(key => {
+      const s = slotMap[key];
+      if (!s || s.isSpanContinuation || Number(s.spanIndex) > 0) return;
+      flatSlots.push({
+        day: s.day || key.split('_')[0],
+        period: s.period ? `P${s.period}` : (key.split('_')[1] || 'P1'),
+        duration: s.span || s.duration || 1,
+        subject: s.subject || s.subjectName || '',
+        subjectCode: s.subjectCode || s.code || '',
+        teacher: s.teacher || s.teacherName || '',
+        teacherId: s.teacherId ? String(s.teacherId) : '',
+        room: s.room || '',
+        section: secName,
+        type: (s.isLab || s.kind === 'lab' || s.type === 'Lab') ? 'Lab' : 'Theory'
+      });
+    });
+  });
+
+  const facultyMatrices = teachers.map(t => {
+    const tId = String(t._id);
+    const fullName = String(t.fullName || t.name || '').trim();
+    const lowerName = fullName.toLowerCase();
+    const dDoc = deptById.get(String(t.deptId || ''));
+    const matched = flatSlots.filter(sl =>
+      (sl.teacherId && sl.teacherId === tId) ||
+      (sl.teacher && sl.teacher.trim().toLowerCase() === lowerName)
+    );
+    const totalHours = matched.reduce((acc, sl) => acc + Number(sl.duration || 1), 0);
+    const theoryHours = matched.filter(sl => sl.type !== 'Lab').reduce((acc, sl) => acc + Number(sl.duration || 1), 0);
+    const labHours = matched.filter(sl => sl.type === 'Lab').reduce((acc, sl) => acc + Number(sl.duration || 1), 0);
+    return {
+      teacherId: tId,
+      name: fullName,
+      designation: t.designation || 'Faculty',
+      department: (dDoc && dDoc.name) || t.department || '',
+      deptCode: (dDoc && (dDoc.code || dDoc.shortName)) || '',
+      maxHours: Number(t.maxHoursPerWeek) || 24,
+      totalHours,
+      theoryHours,
+      labHours,
+      slots: matched
+    };
+  });
+
+  return res.json({
+    ok: true,
+    data: {
+      env,
+      department: !isAllDepts && departments[0] ? departments[0].name : 'All Departments',
+      totalFaculty: facultyMatrices.length,
+      generatedAt: new Date().toISOString(),
+      facultyMatrices
+    }
+  });
+}));
+
 // GET /api/export/download/:trackId - Download generated export document
 router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trackId']), asyncHandler(async (req, res, next) => {
   try {
@@ -764,192 +872,255 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
     if (filters.year) studentFilter.year = filters.year;
     if (filters.section) studentFilter.section = filters.section;
 
-    if (format === 'csv' || format === 'excel') {
-      let csvContent = '';
-      if (reportType.includes('defaulter') || reportType.includes('shortage')) {
-        csvContent = 'Register No,Student Name,Department,Year,Section,Total Classes,Classes Attended,Attendance %,Eligibility\n';
+    // Resolve institution name dynamically from SystemSettings (never hardcoded)
+    let instName = 'Muster Academic Management Portal';
+    try {
+      const instCfg = await getSetting('institution');
+      if (instCfg && instCfg.name) instName = String(instCfg.name).trim();
+      else if (instCfg && instCfg.institutionName) instName = String(instCfg.institutionName).trim();
+    } catch (_) {}
 
-        const students = await M.Student.find(studentFilter).limit(500).lean();
-        const studentTrackIds = students.map(s => s.trackId || String(s._id));
-        const attDocs = await M.StudentAttendance.find({ studentTrackId: { $in: studentTrackIds } }).lean();
-        const attMap = new Map();
-        attDocs.forEach(a => attMap.set(a.studentTrackId, a));
+    // Build unified tabular dataset without the legacy 50-row cap
+    let columns = [];
+    let rows = [];
+    const ROW_LIMIT = 5000;
 
-        students.forEach(s => {
-          const track = s.trackId || String(s._id);
-          const att = attMap.get(track);
-          let totalHeld = 0;
-          let totalAttended = 0;
-          if (att && Array.isArray(att.records)) {
-            totalHeld = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
-            totalAttended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
-          }
-          const pct = att && att.overallPercentage !== undefined
-            ? att.overallPercentage
-            : (s.attendancePercentage !== undefined ? s.attendancePercentage : (totalHeld > 0 ? Math.round((totalAttended / totalHeld) * 100) : 100));
+    if (reportType.includes('defaulter') || reportType.includes('shortage')) {
+      columns = ['Register No', 'Student Name', 'Department', 'Year', 'Section', 'Classes Held', 'Attended', 'Attendance %', 'Eligibility'];
+      const students = await M.Student.find(studentFilter).limit(ROW_LIMIT).lean();
+      const studentTrackIds = students.map(s => s.trackId || String(s._id));
+      const attDocs = await M.StudentAttendance.find({ studentTrackId: { $in: studentTrackIds } }).lean();
+      const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
 
-          if (pct < threshold) {
-            csvContent += `${escapeCsv(s.registerNo || '')},${escapeCsv(s.fullName || '')},${escapeCsv(s.deptName || s.department || '')},${escapeCsv(s.year || '')},${escapeCsv(s.section || '')},${totalHeld},${totalAttended},${pct}%,${escapeCsv('Shortage (Not Eligible)')}\n`;
-          }
-        });
-      } else if (reportType.includes('student')) {
-        csvContent = 'Register No,Student Name,Department,Year,Section,Classes Held,Classes Attended,Percentage,Status\n';
-        const students = await M.Student.find(studentFilter).limit(200).lean();
-        const studentTrackIds = students.map(s => s.trackId || String(s._id));
-        const attDocs = await M.StudentAttendance.find({ studentTrackId: { $in: studentTrackIds } }).lean();
-        const attMap = new Map();
-        attDocs.forEach(a => attMap.set(a.studentTrackId, a));
-
-        students.forEach(s => {
-          const track = s.trackId || String(s._id);
-          const att = attMap.get(track);
-          let totalHeld = 0;
-          let totalAttended = 0;
-          if (att && Array.isArray(att.records)) {
-            totalHeld = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
-            totalAttended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
-          }
-          const pct = percentageOf(att);
-          const status = pct === null ? 'No data' : pct >= 75 ? 'Eligible' : 'Shortage';
-          csvContent += `${escapeCsv(s.registerNo || '')},${escapeCsv(s.fullName || '')},${escapeCsv(s.deptName || s.department || '')},${escapeCsv(s.year || '')},${escapeCsv(s.section || '')},${totalHeld},${totalAttended},${pct === null ? '—' : pct + '%'},${escapeCsv(status)}\n`;
-        });
-      } else {
-        csvContent = 'Index,Date,Class,Period,Subject,Faculty,Present,Absent,Total Students,Attendance %\n';
-        const attQuery = {};
-        if (filters.classId) attQuery.classId = filters.classId;
-        else if (studentFilter.deptId) {
-          const deptClasses = await M.Class.find({ deptId: studentFilter.deptId }).select('_id trackId classTrackId name').lean();
-          const classKeys = [];
-          (deptClasses || []).forEach(c => {
-            classKeys.push(String(c._id));
-            if (c.trackId) classKeys.push(c.trackId);
-            if (c.classTrackId) classKeys.push(c.classTrackId);
-          });
-          attQuery.classId = { $in: classKeys.length ? classKeys : ['__none__'] };
+      students.forEach(s => {
+        const track = s.trackId || String(s._id);
+        const att = attMap.get(track);
+        let totalHeld = 0;
+        let totalAttended = 0;
+        if (att && Array.isArray(att.records)) {
+          totalHeld = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
+          totalAttended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
         }
-        if (dateRange?.startDate && dateRange?.endDate) {
-          attQuery.date = { $gte: new Date(dateRange.startDate), $lte: new Date(dateRange.endDate) };
+        const pct = att && att.overallPercentage !== undefined
+          ? att.overallPercentage
+          : (s.attendancePercentage !== undefined ? s.attendancePercentage : (totalHeld > 0 ? Math.round((totalAttended / totalHeld) * 100) : 100));
+        if (pct < threshold) {
+          rows.push([
+            s.registerNo || s.trackId || '',
+            s.fullName || '',
+            s.deptName || s.department || '',
+            s.year || '',
+            s.section || '',
+            totalHeld,
+            totalAttended,
+            `${pct}%`,
+            'Shortage (Not Eligible)'
+          ]);
         }
-        const sessions = await M.ClassAttendance.find(attQuery).sort({ date: -1 }).limit(100).lean();
-        if (sessions.length > 0) {
-          sessions.forEach((sess, idx) => {
-            const dateStr = sess.date ? new Date(sess.date).toISOString().slice(0, 10) : '';
-            const p = sess.periods?.[0] || {};
-            const total = (sess.records?.length) || (p.records?.length) || 0;
-            const pres = (p.records || []).filter(r => r.status === 'P').length;
-            const abs = Math.max(0, total - pres);
-            const pct = total > 0 ? Math.round((pres / total) * 100) : 0;
-            csvContent += `${idx + 1},${escapeCsv(dateStr)},${escapeCsv(sess.className || sess.classId || '')},${escapeCsv('P' + (p.periodNumber || 1))},${escapeCsv(p.subjectName || '')},${escapeCsv(p.markedBy || '')},${pres},${abs},${total},${pct}%\n`;
-          });
-        }
+      });
+    } else if (reportType.includes('student')) {
+      columns = ['Register No', 'Student Name', 'Department', 'Year', 'Section', 'Classes Held', 'Attended', 'Percentage', 'Status'];
+      if (savedConfig.options?.studentId) {
+        const sid = savedConfig.options.studentId;
+        if (mongoose.isValidObjectId(sid)) studentFilter._id = sid;
+        else studentFilter.trackId = sid;
       }
+      const students = await M.Student.find(studentFilter).limit(ROW_LIMIT).lean();
+      const studentTrackIds = students.map(s => s.trackId || String(s._id));
+      const attDocs = await M.StudentAttendance.find({ studentTrackId: { $in: studentTrackIds } }).lean();
+      const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
 
-      const filename = `Muster_${reportType}_${history.exportTrackId}_${timestamp}.${format === 'excel' ? 'csv' : 'csv'}`;
+      students.forEach(s => {
+        const track = s.trackId || String(s._id);
+        const att = attMap.get(track);
+        let totalHeld = 0;
+        let totalAttended = 0;
+        if (att && Array.isArray(att.records)) {
+          totalHeld = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
+          totalAttended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
+        }
+        const pct = percentageOf(att);
+        const status = pct === null ? 'No data' : pct >= threshold ? 'Eligible' : 'Shortage';
+        rows.push([
+          s.registerNo || s.trackId || '',
+          s.fullName || '',
+          s.deptName || s.department || '',
+          s.year || '',
+          s.section || '',
+          totalHeld,
+          totalAttended,
+          pct === null ? '—' : `${pct}%`,
+          status
+        ]);
+      });
+    } else {
+      columns = ['#', 'Date', 'Class', 'Period', 'Subject', 'Faculty', 'Present', 'Absent', 'Total', 'Attendance %'];
+      const attQuery = {};
+      if (filters.classId) attQuery.classId = filters.classId;
+      else if (studentFilter.deptId) {
+        const deptClasses = await M.Class.find({ deptId: studentFilter.deptId }).select('_id trackId classTrackId name').lean();
+        const classKeys = [];
+        (deptClasses || []).forEach(c => {
+          classKeys.push(String(c._id));
+          if (c.trackId) classKeys.push(c.trackId);
+          if (c.classTrackId) classKeys.push(c.classTrackId);
+        });
+        attQuery.classId = { $in: classKeys.length ? classKeys : ['__none__'] };
+      }
+      const startD = dateRange?.startDate || dateRange?.start;
+      const endD = dateRange?.endDate || dateRange?.end;
+      if (startD && endD) {
+        attQuery.date = { $gte: new Date(startD), $lte: new Date(endD) };
+      }
+      const sessions = await M.ClassAttendance.find(attQuery).sort({ date: -1 }).limit(ROW_LIMIT).lean();
+      sessions.forEach((sess, idx) => {
+        const dateStr = sess.date ? new Date(sess.date).toISOString().slice(0, 10) : '';
+        const p = sess.periods?.[0] || {};
+        const total = (sess.records?.length) || (p.records?.length) || 0;
+        const pres = (p.records || []).filter(r => r.status === 'P').length;
+        const abs = Math.max(0, total - pres);
+        const pct = total > 0 ? Math.round((pres / total) * 100) : 0;
+        rows.push([
+          idx + 1,
+          dateStr,
+          sess.className || sess.classId || '',
+          `P${p.periodNumber || 1}`,
+          p.subjectName || '',
+          p.markedBy || '',
+          pres,
+          abs,
+          total,
+          `${pct}%`
+        ]);
+      });
+    }
+
+    if (format === 'csv') {
+      let csvContent = columns.map(escapeCsv).join(',') + '\n';
+      rows.forEach(r => {
+        csvContent += r.map(escapeCsv).join(',') + '\n';
+      });
+      const filename = `Muster_${reportType}_${history.exportTrackId}_${timestamp}.csv`;
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       return res.send(csvContent);
-    } else {
-      // PDF / HTML formatted document
-      let htmlRows = '';
-      const sampleStudents = await M.Student.find(studentFilter).limit(50).lean();
-      if (sampleStudents.length === 0) {
-        htmlRows = '<tr><td colspan="6" style="text-align:center;padding:24px;color:#64748b;">No records found for the selected export filters.</td></tr>';
-      } else {
-        const studentTrackIds = sampleStudents.map(s => s.trackId || String(s._id));
-        const attDocs = await M.StudentAttendance.find({ studentTrackId: { $in: studentTrackIds } }).lean();
-        const attMap = new Map();
-        attDocs.forEach(a => attMap.set(a.studentTrackId, a));
+    }
 
-        sampleStudents.forEach((s, idx) => {
-          const track = s.trackId || String(s._id);
-          const att = attMap.get(track);
-          let totalHeld = 0;
-          let totalAttended = 0;
-          if (att && Array.isArray(att.records)) {
-            totalHeld = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
-            totalAttended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
+    if (format === 'excel' || format === 'xlsx') {
+      const ExcelJS = require('exceljs');
+      const wb = new ExcelJS.Workbook();
+      wb.creator = 'Muster';
+      wb.created = new Date();
+      const ws = wb.addWorksheet('Report', {
+        pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+      });
+
+      const titleRow = ws.addRow([instName]);
+      titleRow.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF14532D' } };
+      const metaRow = ws.addRow([`Report: ${String(reportType).toUpperCase()}  |  TrackId: ${history.exportTrackId}  |  Generated: ${timestamp}`]);
+      metaRow.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF4B5563' } };
+      ws.addRow([]);
+
+      const hdrRow = ws.addRow(columns);
+      hdrRow.eachCell(cell => {
+        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF14532D' } };
+        cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+      });
+      hdrRow.height = 22;
+
+      rows.forEach((r, idx) => {
+        const row = ws.addRow(r);
+        row.hidden = false;
+        row.eachCell(cell => {
+          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF111827' } };
+          if (idx % 2 === 1) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FDF4' } };
           }
-          const pct = percentageOf(att);
-          const isEligible = pct === null || pct >= threshold;
-          htmlRows += `<tr>
-            <td>${idx + 1}</td>
-            <td>${escapeHtml(s.registerNo || s.trackId || String(s._id))}</td>
-            <td>${escapeHtml(s.fullName || '')}</td>
-            <td>${escapeHtml(s.deptName || s.department || 'General')} (${escapeHtml(s.year || '')} Year)</td>
-            <td>${pct === null ? '—' : pct + '%'} (${totalAttended}/${totalHeld})</td>
-            <td><span class="badge ${isEligible ? 'badge-ok' : 'badge-warn'}">${pct === null ? 'No data' : isEligible ? 'Eligible' : 'Shortage'}</span></td>
-          </tr>`;
         });
-      }
+      });
 
-      const htmlDoc = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Muster Report - ${escapeHtml(reportType)}</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; color: #1e293b; }
-    .hdr { border-bottom: 2px solid #16a34a; padding-bottom: 16px; margin-bottom: 24px; display: flex; justify-content: space-between; align-items: center; }
-    h1 { margin: 0; color: #15803d; font-size: 24px; }
-    .meta { font-size: 13px; color: #64748b; margin-top: 6px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 13px; }
-    th { background: #f0fdf4; color: #166534; padding: 10px 12px; border: 1px solid #cbd5e1; text-align: left; }
-    td { padding: 9px 12px; border: 1px solid #e2e8f0; }
-    tr:nth-child(even) { background: #f8fafc; }
-    .footer { margin-top: 40px; font-size: 11px; color: #94a3b8; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 12px; }
-    .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 700; }
-    .badge-ok { background: #dcfce7; color: #15803d; }
-    .badge-warn { background: #fef3c7; color: #b45309; }
-  </style>
-</head>
-<body>
-  <div class="hdr">
-    <div>
-      <h1>Muster Institutional Report</h1>
-      <div class="meta">Report: <strong>${escapeHtml(reportType.toUpperCase())}</strong> · Export ID: <code>${escapeHtml(history.exportTrackId)}</code></div>
-    </div>
-    <div style="text-align:right;">
-      <div style="font-weight:bold;color:#15803d;">Sri Shakthi Institute of Engineering &amp; Technology</div>
-      <div class="meta">Generated on ${new Date().toLocaleString('en-IN')}</div>
-    </div>
-  </div>
+      ws.columns.forEach((col, i) => {
+        col.hidden = false;
+        const headerLen = String(columns[i] || '').length;
+        const maxData = rows.reduce((m, r) => Math.max(m, String(r[i] == null ? '' : r[i]).length), headerLen);
+        col.width = Math.min(34, Math.max(10, maxData + 3));
+      });
 
-  <p>This official document was generated from the Muster Academic Management Portal. Below is the record summary for this extraction.</p>
-
-  <table>
-    <thead>
-      <tr>
-        <th>#</th>
-        <th>Register / Ref No</th>
-        <th>Student / Target Name</th>
-        <th>Department &amp; Scope</th>
-        <th>Attendance Record</th>
-        <th>Status</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${htmlRows}
-    </tbody>
-  </table>
-
-  <div class="footer">
-    Muster System Document · Verified Cryptographic Audit Trail · Valid without physical signature
-  </div>
-  <script>
-    if (window.location.search.includes('print=true')) {
-      window.print();
-    }
-  </script>
-</body>
-</html>
-      `;
-
-      const filename = `Muster_${reportType}_${history.exportTrackId}_${timestamp}.html`;
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      const buf = await wb.xlsx.writeBuffer();
+      const filename = `Muster_${reportType}_${history.exportTrackId}_${timestamp}.xlsx`;
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      return res.send(htmlDoc);
+      return res.send(Buffer.from(buf));
     }
+
+    // Real A4 Portrait PDF via PDFKit (fit-to-page)
+    const PDFDocument = require('pdfkit');
+    const doc = new PDFDocument({ size: 'A4', layout: 'portrait', margin: 36, bufferPages: true });
+    const chunks = [];
+    doc.on('data', c => chunks.push(c));
+    const pdfDone = new Promise((resolve, reject) => {
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+    });
+
+    const pageW = doc.page.width - 72;
+    doc.fillColor('#14532D').font('Helvetica-Bold').fontSize(14).text(instName, 36, 36, { width: pageW });
+    doc.fillColor('#4B5563').font('Helvetica').fontSize(8.5).text(
+      `Report: ${String(reportType).toUpperCase()}   •   TrackId: ${history.exportTrackId}   •   Generated: ${timestamp}   •   Records: ${rows.length}`,
+      36, 54, { width: pageW }
+    );
+    doc.moveTo(36, 68).lineTo(36 + pageW, 68).strokeColor('#15803D').lineWidth(1).stroke();
+
+    const colCount = Math.max(1, columns.length);
+    const colW = pageW / colCount;
+    let y = 78;
+
+    const drawHeader = () => {
+      doc.rect(36, y, pageW, 18).fill('#14532D');
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(7.5);
+      columns.forEach((col, i) => {
+        doc.text(String(col), 38 + i * colW, y + 5, { width: colW - 4, ellipsis: true, lineBreak: false });
+      });
+      y += 20;
+    };
+
+    drawHeader();
+    if (!rows.length) {
+      doc.fillColor('#64748B').font('Helvetica').fontSize(9).text('No records found for the selected export filters.', 36, y + 8, { width: pageW, align: 'center' });
+    } else {
+      rows.forEach((r, idx) => {
+        if (y > doc.page.height - 54) {
+          doc.addPage({ size: 'A4', layout: 'portrait', margin: 36 });
+          y = 36;
+          drawHeader();
+        }
+        if (idx % 2 === 1) {
+          doc.rect(36, y - 1, pageW, 16).fill('#F0FDF4');
+        }
+        doc.fillColor('#111827').font('Helvetica').fontSize(7.5);
+        r.forEach((val, i) => {
+          doc.text(String(val == null ? '' : val), 38 + i * colW, y + 3, { width: colW - 4, ellipsis: true, lineBreak: false });
+        });
+        y += 16;
+      });
+    }
+
+    const range = doc.bufferedPageRange();
+    for (let p = 0; p < range.count; p++) {
+      doc.switchToPage(p);
+      doc.fillColor('#64748B').font('Helvetica').fontSize(7.5).text(
+        `Muster Verified Export · TrackId: ${history.exportTrackId} · Page ${p + 1} of ${range.count}`,
+        36, doc.page.height - 28, { width: pageW, align: 'center' }
+      );
+    }
+    doc.end();
+
+    const pdfBuf = await pdfDone;
+    const filename = `Muster_${reportType}_${history.exportTrackId}_${timestamp}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(pdfBuf);
   } catch (err) {
     console.error('Download export error:', err);
     return next(err);

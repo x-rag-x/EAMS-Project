@@ -121,8 +121,12 @@
       global.showToast(msg, 'err');
     } else if (typeof global.toast === 'function') {
       global.toast(msg, 'error');
+    } else if (typeof global.customAlert === 'function') {
+      global.customAlert(msg, 'Export Notice');
+    } else if (global.MusterPopup && typeof global.MusterPopup.alert === 'function') {
+      global.MusterPopup.alert(msg, 'Export Notice');
     } else {
-      alert(msg);
+      console.error('[MusterExport]', msg);
     }
   }
 

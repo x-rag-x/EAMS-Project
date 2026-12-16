@@ -16,6 +16,7 @@
   <script src="/js/core/escape.js"></script>
   <script src="/js/core/icons.js"></script>
   <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/admin.students.css">
   <link rel="stylesheet" href="/css/controller.css?v=4.1.0">
   <link rel="stylesheet" href="/css/controller.theme.css?v=4.1.0">
   <link rel="stylesheet" href="/css/workload.shared.css">
@@ -195,6 +196,33 @@
 
         
         <div class="ctrl-tab-panel act" id="pg-board">
+        <div class="card" id="campus-pulse-card" style="margin-bottom:16px;border:1px solid var(--br,#cfe0d1);background:linear-gradient(135deg,#f3f8f4 0%,#ffffff 100%);">
+          <div class="card-hd" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <div class="card-title" style="color:var(--gD,#14532d);"><re-icon icon="activity"></re-icon> Live Campus Pulse <span id="pulse-period-tag" style="font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:10px;background:var(--gLt,#dcfce7);color:var(--gD,#14532d);margin-left:6px;">Current Period</span></div>
+              <div style="font-size:12px;color:var(--tmu,#526656);margin-top:2px;">Real-time snapshot of empty classrooms, free non-HOD faculty, and unmarked active periods right now.</div>
+            </div>
+            <button type="button" class="btn btn-sec btn-sm" onclick="loadCampusPulse()"><re-icon icon="refresh" size="13"></re-icon> Refresh Pulse</button>
+          </div>
+          <div style="padding:14px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
+            <div style="background:#fff;border:1px solid var(--brl,#e2ece4);border-radius:12px;padding:12px;">
+              <div style="font-size:11.5px;font-weight:600;color:var(--tmu);">Free Rooms Now</div>
+              <div id="pulse-free-rooms-count" style="font-size:24px;font-weight:700;color:var(--gD,#14532d);margin:2px 0;">—</div>
+              <div id="pulse-free-rooms-list" style="font-size:11.5px;color:var(--tmu);max-height:76px;overflow-y:auto;">Loading…</div>
+            </div>
+            <div style="background:#fff;border:1px solid var(--brl,#e2ece4);border-radius:12px;padding:12px;">
+              <div style="font-size:11.5px;font-weight:600;color:var(--tmu);">Free Faculty Now (Non-HOD)</div>
+              <div id="pulse-free-fac-count" style="font-size:24px;font-weight:700;color:var(--gK,#15803d);margin:2px 0;">—</div>
+              <div id="pulse-free-fac-list" style="font-size:11.5px;color:var(--tmu);max-height:76px;overflow-y:auto;">Loading…</div>
+            </div>
+            <div style="background:#fff;border:1px solid var(--brl,#e2ece4);border-radius:12px;padding:12px;">
+              <div style="font-size:11.5px;font-weight:600;color:var(--tmu);">Unmarked Active Classes</div>
+              <div id="pulse-unmarked-count" style="font-size:24px;font-weight:700;color:#b45309;margin:2px 0;">—</div>
+              <div id="pulse-unmarked-list" style="font-size:11.5px;color:var(--tmu);max-height:76px;overflow-y:auto;">Loading…</div>
+            </div>
+          </div>
+        </div>
+
 
         <div class="page-hd">
           <div>
@@ -211,6 +239,7 @@
             <button type="button" class="btn btn-pri" onclick="generateTodaySessions()" title="Sync / Regenerate Class Sessions from Timetables"><re-icon icon="bolt" size="14"></re-icon> Sync Timetable</button>
             <button type="button" class="btn btn-sec" onclick="openModal('m-declare-holiday')" title="Declare Holiday / Half-Day"><re-icon icon="calendar" size="14"></re-icon> Declare Holiday</button>
             <button type="button" class="btn btn-warning" onclick="openModal('m-extend-lock')" title="Extend Lock Window"><re-icon icon="timer" size="14"></re-icon> Extend Lock</button>
+            <button type="button" class="btn btn-sec" onclick="openRetroClaimDrawer()" title="Bulk OD / Medical Leave Retroactive Attendance Credit"><re-icon icon="file-check" size="14"></re-icon> Retro OD / Medical</button>
           </div>
         </div>
 
@@ -800,6 +829,7 @@
           </div>
           <div class="page-actions" style="display:flex;gap:8px;align-items:center;">
             <button type="button" class="btn btn-sec btn-sm" onclick="exportDefaultersCsv()"><re-icon icon="download" size="14"></re-icon> Export CSV</button>
+            <button type="button" class="btn btn-pri btn-sm" onclick="sendDefaulterWarningBatch(this)"><re-icon icon="alert-triangle" size="14"></re-icon> Send Warning Batch</button>
             <button type="button" class="btn btn-danger btn-sm" onclick="openMeetDefaultersModal()"><re-icon icon="bell" size="14"></re-icon> Bulk "Meet Me" Notice</button>
           </div>
         </div>
@@ -2254,100 +2284,26 @@
   </div>
 
   
-  <div id="student-record-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sr-name">
-    <div class="modal-box modal-box-xl" style="max-height:90vh;display:flex;flex-direction:column;">
-      <div class="modal-hd">
-        <div class="student-rec-hero">
-          <div class="student-rec-av" id="sr-avatar">S</div>
-          <div>
-            <h3 class="modal-title" id="sr-name">Student Full Name</h3>
-            <div style="font-size:12px;color:var(--tmu);margin-top:2px;" id="sr-sub-info">Roll No: — · Reg No: — · Class: — · Dept: —</div>
-          </div>
-        </div>
-        <button type="button" class="modal-close-btn" onclick="closeStudentRecordModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
-      </div>
-      <div class="modal-body" style="overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:16px;">
-        
-        <div class="student-rec-kpis">
-          <div class="sr-kpi-card t-stat-mini">
-            <div class="t-stat-icon green"><re-icon icon="grid" size="20"></re-icon></div>
-            <div>
-              <div class="sr-kpi-val t-stat-val" id="sr-overall-pct">0%</div>
-              <div class="sr-kpi-lbl t-stat-label">Overall Attendance</div>
-              <div id="sr-band-badge" class="sr-band-badge good">Good Standing</div>
-            </div>
-          </div>
-          <div class="sr-kpi-card t-stat-mini" style="flex:2;">
-            <div class="t-stat-icon blue"><re-icon icon="trend-up" size="20"></re-icon></div>
-            <div>
-              <div style="font-size:11.5px;font-weight:700;color:var(--tmu);">Projection / Safe Margin (75% Target)</div>
-              <div id="sr-projection-text" style="font-size:14px;font-weight:700;margin-top:4px;color:var(--td);">Evaluating academic projection…</div>
-              <div style="font-size:11.5px;color:var(--tmu);margin-top:4px;" id="sr-counts-text">0 attended of 0 held classes</div>
-            </div>
-          </div>
-        </div>
-
-        
-        <div class="card" style="margin:0;padding:14px;box-shadow:none;border:1px solid var(--br);">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-            <div style="font-size:12.5px;font-weight:700;color:var(--td);">Daily Attendance Calendar (Current Month)</div>
-            <div class="heatmap-legend" style="display:flex;gap:8px;font-size:11px;color:var(--tmu);">
-              <span style="display:flex;align-items:center;gap:3px;"><span class="hm-dot dot-pres"></span> Full Day</span>
-              <span style="display:flex;align-items:center;gap:3px;"><span class="hm-dot dot-part"></span> Partial / OD</span>
-              <span style="display:flex;align-items:center;gap:3px;"><span class="hm-dot dot-abs"></span> Absent</span>
-              <span style="display:flex;align-items:center;gap:3px;"><span class="hm-dot dot-off"></span> Off</span>
-            </div>
-          </div>
-          <div id="sr-month-heatmap" class="month-heatmap-grid">
-            
-          </div>
-        </div>
-
-        
-        <div class="card" style="margin:0;padding:0;box-shadow:none;border:1px solid var(--br);overflow:hidden;">
-          <div style="padding:10px 14px;background:var(--gP);border-bottom:1px solid var(--br);font-size:12.5px;font-weight:700;color:var(--td);">
-            Subject-wise Attendance Performance
-          </div>
-          <div class="table-responsive" style="max-height:200px;">
-            <table class="table-data" id="sr-subject-table">
-              <thead>
-                <tr>
-                  <th>Subject</th>
-                  <th>Faculty</th>
-                  <th>Conducted</th>
-                  <th>Attended</th>
-                  <th>Attendance %</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="sr-subject-tbody">
-                <tr><td colspan="6" class="text-center">Loading subjects…</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-      <div class="modal-ft" style="display:flex;justify-content:space-between;align-items:center;">
-        <button type="button" class="btn btn-sec" onclick="closeStudentRecordModal()">Close Profile</button>
-        <button type="button" class="btn btn-warning" id="sr-btn-warning-letter" onclick="generateWarningLetterFromCurrent()"><re-icon icon="file-text" size="14"></re-icon> Official Warning Letter</button>
-      </div>
-    </div>
+  <div id="student-record-modal" class="modal-bg" role="dialog" aria-modal="true" aria-label="Student profile" style="z-index:1050;" onclick="if(event.target===this)closeStudentRecordModal()">
+    <div class="modal stx stx-drawer" id="stx-drawer"></div>
   </div>
 
   
-  <div id="warning-letter-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="warning-letter-modal-title">
+  <div id="warning-letter-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="warning-letter-modal-title" style="z-index:1100;">
     <div class="modal-box modal-box-xl" style="max-height:92vh;display:flex;flex-direction:column;">
       <div class="modal-hd">
         <h3 id="warning-letter-modal-title" class="modal-title"><re-icon icon="file-text"></re-icon> Official Attendance Warning Letterhead</h3>
         <button type="button" class="modal-close-btn" onclick="closeWarningLetterModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body" style="overflow-y:auto;flex:1;background:var(--gP);padding:16px;">
-        
+        <div id="wl-no-inst-banner" style="display:none;margin-bottom:12px;padding:12px 16px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;font-weight:600;">
+          College name is not set in Settings. Please set it first — ask the Sudo Admin to configure the Institution Name in Settings.
+        </div>
         <div class="letterhead-sheet" id="letterhead-print-area">
           <div class="lh-header">
-            <div class="lh-inst-name">EXCELLENCE INSTITUTE OF ENGINEERING &amp; TECHNOLOGY</div>
+            <div class="lh-inst-name" id="wl-inst-name"></div>
             <div class="lh-inst-sub">Office of the Controller of Examinations &amp; Academic Attendance</div>
-            <div class="lh-inst-contact">Campus Road, Knowledge Park · Tel: +91 44 2839 0000 · Email: controller@muster.edu</div>
+            <div class="lh-inst-contact" id="wl-inst-contact"></div>
           </div>
           <div class="lh-meta-row">
             <div><strong>Ref No:</strong> <span id="wl-ref-no">MUSTER/ATT/2026/000</span></div>
@@ -2382,7 +2338,7 @@
       </div>
       <div class="modal-ft" style="display:flex;justify-content:space-between;align-items:center;">
         <button type="button" class="btn btn-sec" onclick="closeWarningLetterModal()">Close</button>
-        <button type="button" class="btn btn-pri" onclick="printWarningLetter()"><re-icon icon="printer" size="14"></re-icon> Print / Save PDF</button>
+        <button type="button" class="btn btn-pri" id="wl-print-btn" onclick="printWarningLetter()"><re-icon icon="printer" size="14"></re-icon> Print / Save PDF</button>
       </div>
     </div>
   </div>
@@ -2552,6 +2508,34 @@
 
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;" id="fl-rev-actions">
         <button type="button" class="btn btn-sec" onclick="closeModal('m-fl-review')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="m-auto-sub-drawer" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:10010;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="auto-sub-title">
+    <div class="modal-box" style="background:var(--sf,#ffffff);border-radius:16px;max-width:860px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 24px 48px -12px rgba(20,83,45,0.22);border:1px solid var(--br,#d7e3d8);overflow:hidden;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;padding:18px 22px;background:var(--gP,#f3f8f4);border-bottom:1px solid var(--br,#d7e3d8);">
+        <div>
+          <h2 id="auto-sub-title" style="font-family:'Playfair Display',Georgia,serif;font-size:20px;font-weight:700;color:var(--gD,#14532d);margin:0;">Auto-Substitution Planner</h2>
+          <div id="auto-sub-subtitle" style="font-size:12.5px;color:var(--tmu,#526656);margin-top:3px;">Select substitute teachers for affected periods · Timetable &amp; Manage X Matrix auto-update upon teacher approval.</div>
+        </div>
+        <button type="button" onclick="closeAutoSubDrawer()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tmu,#526656);padding:4px;" aria-label="Close Auto-Substitution Planner"><re-icon icon="x" size="16"></re-icon></button>
+      </div>
+
+      <div id="auto-sub-summary" style="display:flex;gap:10px;flex-wrap:wrap;padding:12px 22px;background:#ffffff;border-bottom:1px solid var(--brl,#e5efe6);"></div>
+
+      <div id="auto-sub-body" style="padding:16px 22px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:10px;background:#fafcfa;">
+        <div style="padding:28px;text-align:center;color:var(--tmu);">Loading affected timetable periods and free faculty…</div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 22px;background:var(--gP,#f3f8f4);border-top:1px solid var(--br,#d7e3d8);flex-wrap:wrap;">
+        <div style="font-size:11.5px;color:var(--tmu,#526656);">
+          <re-icon icon="info" size="13"></re-icon> Requests stay <b>Pending</b> until the selected teacher approves, then Timetable, Manage X Matrix &amp; Class/Teacher matrices sync automatically.
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" class="btn btn-sec" onclick="closeAutoSubDrawer()">Close</button>
+          <button type="button" class="btn btn-pri" id="btn-auto-sub-send" onclick="submitAutoSubRequests(this)"><re-icon icon="send" size="13"></re-icon> Send Substitution Requests</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2732,6 +2716,82 @@
   <script src="/js/pages/controller.routes.js"></script>
 
   
+  <!-- Bulk OD / Medical Leave Retroactive Attendance Credit Modal -->
+  <div id="m-retro-claim" class="modal-backdrop allow-backdrop-close" onclick="if(event.target===this)closeModal('m-retro-claim')">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="retro-claim-title" style="max-width:860px;width:95%;">
+      <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--br,#d4e5d9);padding-bottom:12px;">
+        <div>
+          <h3 id="retro-claim-title" style="margin:0;font-family:'Playfair Display',Georgia,serif;color:var(--gD,#14532d);">OD / Medical Bulk Claim &amp; Retroactive Credit</h3>
+          <div style="font-size:12px;color:var(--tmu,#526656);margin-top:2px;">Submit date-range event/medical claims and auto-convert marked absences into verified OD credit upon HOD approval.</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-sec" onclick="closeModal('m-retro-claim')" aria-label="Close">✕</button>
+      </div>
+      <div style="display:flex;gap:8px;margin:14px 0 12px;border-bottom:1px solid var(--br,#d4e5d9);padding-bottom:10px;">
+        <button type="button" class="btn btn-sm btn-pri" id="retro-tab-queue" onclick="switchRetroTab('queue')">Claims Queue</button>
+        <button type="button" class="btn btn-sm btn-sec" id="retro-tab-submit" onclick="switchRetroTab('submit')">+ Submit Bulk Claim</button>
+        <button type="button" class="btn btn-sm btn-sec" style="margin-left:auto;" onclick="loadRetroClaims()">Refresh</button>
+      </div>
+      <div id="retro-pane-queue" style="max-height:58vh;overflow-y:auto;">
+        <div id="retro-claims-list" style="font-size:13px;color:var(--tmu);">Loading claims…</div>
+      </div>
+      <div id="retro-pane-submit" style="display:none;max-height:60vh;overflow-y:auto;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div>
+            <label class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Claim Type</label>
+            <select id="retro-type" class="fc" style="width:100%;">
+              <option value="OD">On-Duty (Symposium / Sports / Event)</option>
+              <option value="MEDICAL">Medical Leave (Hospitalization / Certified)</option>
+            </select>
+          </div>
+          <div>
+            <label class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Event / Medical Title *</label>
+            <input type="text" id="retro-title" class="fc" style="width:100%;" placeholder="e.g., Inter-College Symposium 2026" maxlength="160">
+          </div>
+          <div>
+            <label class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Start Date *</label>
+            <input type="date" id="retro-start" class="fc" style="width:100%;">
+          </div>
+          <div>
+            <label class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">End Date *</label>
+            <input type="date" id="retro-end" class="fc" style="width:100%;">
+          </div>
+          <div>
+            <label class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Organizer / Hospital (Optional)</label>
+            <input type="text" id="retro-org" class="fc" style="width:100%;" placeholder="e.g., IEEE Student Chapter / City Hospital" maxlength="160">
+          </div>
+          <div>
+            <label class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Specific Periods (Optional, blank = All)</label>
+            <input type="text" id="retro-periods" class="fc" style="width:100%;" placeholder="e.g., 1,2,3 or leave blank for full days">
+          </div>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Target Students (Comma-separated Register Nos / Track IDs)</label>
+          <textarea id="retro-students" class="fc" rows="2" style="width:100%;" placeholder="e.g., 21CS001, 21CS014, 21CS022 (or leave blank and pick a full class below)"></textarea>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div>
+            <label class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Or Entire Class (Optional)</label>
+            <select id="retro-class-id" class="fc" style="width:100%;">
+              <option value="">-- Select Class (optional) --</option>
+            </select>
+          </div>
+          <div>
+            <label class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Evidence / Proof Link (Optional)</label>
+            <input type="url" id="retro-evidence" class="fc" style="width:100%;" placeholder="https://drive.google.com/...">
+          </div>
+        </div>
+        <div style="margin-bottom:14px;">
+          <label class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Remarks</label>
+          <input type="text" id="retro-remarks" class="fc" style="width:100%;" placeholder="Additional notes for HOD review" maxlength="1000">
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="btn btn-sec" onclick="switchRetroTab('queue')">Cancel</button>
+          <button type="button" class="btn btn-pri" id="retro-submit-btn" onclick="submitRetroClaimFromController(this)">Submit Bulk Claim</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="m-global-search" class="modal-backdrop allow-backdrop-close" onclick="if(event.target===this)closeGlobalSearch()">
     <div class="modal-box ctrl-search-modal-box" role="dialog" aria-modal="true" aria-labelledby="global-search-title">
       <h2 id="global-search-title" class="sr-only">Global Search</h2>

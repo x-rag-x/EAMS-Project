@@ -1,4 +1,5 @@
 const M = require('../models');
+const { computeStudentAttendance } = require('./attendanceCalculator');
 
 /**
  * Reconcile attendance records when an OD Request is approved.
@@ -71,6 +72,11 @@ async function reconcileOnODApproved({
       classAtt.updatedAt = new Date();
       await classAtt.save();
     }
+  }
+  try {
+    await computeStudentAttendance(studentTrackId, classId);
+  } catch (e) {
+    console.warn('[reconcileOnODApproved] computeStudentAttendance warn:', e.message);
   }
 }
 

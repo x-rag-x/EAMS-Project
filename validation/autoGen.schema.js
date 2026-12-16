@@ -9,11 +9,19 @@ module.exports = {
   'GET /conditions': {
     query: z.object({}).strict()
   },
+  'GET /reference-classes': {
+    query: z.object({
+      workspaceId: f.ref,
+      _t: optCacheBuster
+    }).strict()
+  },
   'POST /test': {
     body: z.object({
       workspaceId: f.ref,
       scope: f.enumOf(M.AutoGenRun, 'scope'),
       targetClassId: f.ref.nullable().optional(),
+      targetClassIds: z.array(f.ref).max(100).optional(),
+      referenceClassIds: z.array(f.ref).max(200).optional(),
       strategy: f.enumOf(M.AutoGenRun, 'strategy'),
       staffingMode: f.enumOf(M.AutoGenRun, 'staffingMode')
         .refine(v => v === 'keep' || v === 'restaff', 'staffingMode must be keep or restaff')
@@ -29,6 +37,8 @@ module.exports = {
       workspaceId: f.ref,
       scope: f.enumOf(M.AutoGenRun, 'scope'),
       targetClassId: f.ref.nullable().optional(),
+      targetClassIds: z.array(f.ref).max(100).optional(),
+      referenceClassIds: z.array(f.ref).max(200).optional(),
       strategy: f.enumOf(M.AutoGenRun, 'strategy'),
       staffingMode: f.enumOf(M.AutoGenRun, 'staffingMode')
         .refine(v => v === 'keep' || v === 'restaff', 'staffingMode must be keep or restaff')

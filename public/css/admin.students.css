@@ -164,7 +164,7 @@
 .stx-secret code{flex:1;font-size:15px;font-weight:700;overflow-wrap:anywhere}
 
 /* profile popup */
-#m-stu-detail .modal.stx-drawer{width:980px;max-width:96vw;height:90vh;max-height:92vh;display:flex;flex-direction:column;padding:0;border-radius:24px;overflow:hidden;background:#fff}
+#m-stu-detail .modal.stx-drawer,#student-record-modal .modal.stx-drawer{width:980px;max-width:96vw;height:90vh;max-height:92vh;display:flex;flex-direction:column;padding:0;border-radius:24px;overflow:hidden;background:#fff}
 .stx-dhead{display:flex;align-items:center;gap:16px;flex-shrink:0;padding:20px 24px 12px;background:linear-gradient(135deg,#e8f5e9,#fff)}
 .stx-dhead h3{margin:0;font-size:22px}
 .stx-dhead p{margin:4px 0 0;font-size:12.5px;color:var(--st-mut)}

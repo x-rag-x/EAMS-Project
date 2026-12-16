@@ -188,8 +188,8 @@ module.exports = {
     body: z.object({
       classId: f.ref,
       slotKey: z.string().max(64),
-      slot: z.record(z.any()).optional(),
-      payload: z.record(z.any()).optional()
+      slot: z.record(z.string().max(64), z.unknown()).optional(),
+      payload: z.record(z.string().max(64), z.unknown()).optional()
     }).passthrough()
   },
   'POST /maintenance-windows/:id/force-edit-resolve': {

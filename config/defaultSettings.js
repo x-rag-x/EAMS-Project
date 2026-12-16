@@ -99,6 +99,7 @@ const DEFAULT_SETTINGS_MAP = {
       modelUndo: true,
       modelAddStudent: true,
       modelExportSheet: true,
+      modelPersonalIcsExport: false,
       moduleDelUseAdminPass: true,
       requireHodApproval: true,
       bulkMailCredentials: true,

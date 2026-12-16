@@ -3957,7 +3957,7 @@ select.tt-cockpit-ctrl-select {
 
 .tt-tab-chip.tt-tab-pinned {
   border-left: 3px solid var(--gD, #1d1b3a);
-  background: #f0fdf4;
+  background: var(--gLt, #ecebf7);
 }
 
 .matrix-class-card:hover {
@@ -7597,7 +7597,7 @@ input.field-error, select.field-error, textarea.field-error {
 #room-picker-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: calc(var(--z-modal, 1100) + 2);
+  z-index: 10050;
   background: rgba(0, 0, 0, 0.48);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);

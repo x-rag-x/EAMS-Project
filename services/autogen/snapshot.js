@@ -368,6 +368,8 @@ async function buildWorkspaceSnapshot(params = {}) {
     workspaceId,
     scope = 'batch',
     targetClassId = null,
+    targetClassIds: explicitTargetClassIds = null,
+    referenceClassIds: explicitReferenceClassIds = null,
     saturdayMode = 'Mode 1'
   } = params;
   const enabledRules = params.enabledRules || await ttRulebook.getEnabledRulesMap();
@@ -439,7 +441,17 @@ async function buildWorkspaceSnapshot(params = {}) {
   });
 
   let targetClassDocs = workspaceClasses;
-  if (scope === 'single_class') {
+  if (Array.isArray(explicitTargetClassIds) && explicitTargetClassIds.length > 0) {
+    const wanted = new Set(explicitTargetClassIds.map(String));
+    const matched = workspaceClasses.filter(c => wanted.has(String(c._id)));
+    if (!matched.length) {
+      const err = new Error('Selected target classes do not belong to this workspace');
+      err.status = 400;
+      err.code = 'INVALID_TARGET_CLASS';
+      throw err;
+    }
+    targetClassDocs = matched;
+  } else if (scope === 'single_class') {
     const tId = String(targetClassId || '');
     const match = workspaceClasses.find(c => String(c._id) === tId);
     if (!match) {
@@ -553,15 +565,52 @@ async function buildWorkspaceSnapshot(params = {}) {
     };
   });
 
-  // GEN-6 + sibling draft override for non-target classes in SAME workspace (when GEN-6 enabled)
+  // Fixed / Reference Class Occupancy (hard-locked rooms, faculty slots, and faculty weekly load)
   const productionSlots = [];
   const overriddenClassIds = new Set();
+  const hasExplicitRefs = Array.isArray(explicitReferenceClassIds);
+  const explicitRefSet = hasExplicitRefs
+    ? new Set(explicitReferenceClassIds.map(String).filter(cid => !targetClassIdSet.has(cid)))
+    : null;
+  const accountedRefClassIds = new Set();
 
-  if (gen6Enabled) {
+  if (hasExplicitRefs) {
+    // User explicitly verified which fixed/reference classes must be accounted for (always hard-enforced)
+    const otherDraftByClassId = new Map();
+    for (const od of otherWsDrafts) {
+      const ocid = String(od.classId);
+      if (!otherDraftByClassId.has(ocid) && !isPristineDraft(od)) otherDraftByClassId.set(ocid, od);
+    }
+    for (const refCid of explicitRefSet) {
+      const curDraft = draftByClassId.get(refCid);
+      const prodDoc = prodByClassId.get(refCid);
+      const otherDraft = otherDraftByClassId.get(refCid);
+      let blocks = [];
+      let clsName = '';
+      if (curDraft && !isPristineDraft(curDraft)) {
+        blocks = extractBlocksFromSource(curDraft.grid, refCid);
+        clsName = curDraft.className || 'Draft';
+      } else if (prodDoc && prodDoc.slots) {
+        blocks = extractBlocksFromSource(prodDoc.slots, refCid);
+        clsName = prodDoc.className || 'Production';
+      } else if (otherDraft) {
+        blocks = extractBlocksFromSource(otherDraft.grid, refCid);
+        clsName = otherDraft.className || 'Other Draft';
+      }
+      if (blocks.length) {
+        overriddenClassIds.add(refCid);
+        accountedRefClassIds.add(refCid);
+        for (const b of blocks) {
+          productionSlots.push({ ...b, classId: refCid, className: clsName, referenceLocked: true });
+        }
+      }
+    }
+  } else if (gen6Enabled) {
     for (const dd of currentWsDrafts) {
       const cid = String(dd.classId);
       if (targetClassIdSet.has(cid) || isPristineDraft(dd)) continue;
       overriddenClassIds.add(cid);
+      accountedRefClassIds.add(cid);
       const clsName = dd.className || 'Draft';
       for (const b of extractBlocksFromSource(dd.grid, cid)) {
         productionSlots.push({ ...b, classId: cid, className: clsName });
@@ -571,6 +620,7 @@ async function buildWorkspaceSnapshot(params = {}) {
     for (const prodDoc of allProdDocs) {
       const cid = String(prodDoc.classId);
       if (targetClassIdSet.has(cid) || overriddenClassIds.has(cid)) continue;
+      accountedRefClassIds.add(cid);
       const clsName = prodDoc.className || 'Production';
       for (const b of extractBlocksFromSource(prodDoc.slots, cid)) {
         productionSlots.push({ ...b, classId: cid, className: clsName });
@@ -583,7 +633,7 @@ async function buildWorkspaceSnapshot(params = {}) {
   if (env10Enabled) {
     for (const od of otherWsDrafts) {
       const cid = String(od.classId);
-      if (targetClassIdSet.has(cid)) continue; // another draft of a class this run builds
+      if (targetClassIdSet.has(cid) || overriddenClassIds.has(cid)) continue;
       const wsMeta = otherWsById.get(String(od.workspaceId));
       for (const b of extractBlocksFromSource(od.grid, cid)) {
         draftSlots.push({
@@ -674,8 +724,15 @@ async function buildWorkspaceSnapshot(params = {}) {
     deptName: workspace.deptName || deptDoc?.name || '',
     batch: workspace.academicYear || targetClassDocs[0]?.batch || '',
     scope,
-    targetClassId: scope === 'single_class' ? String(targetClassId) : null,
+    targetClassId: targetClassIds.length === 1 ? targetClassIds[0] : (scope === 'single_class' ? String(targetClassId) : null),
     targetClassIds,
+    referenceClassIds: [...accountedRefClassIds],
+    referenceSummary: {
+      classCount: accountedRefClassIds.size,
+      slotCount: productionSlots.reduce((sum, b) => sum + Math.max(1, Number(b.span || 1)), 0),
+      facultyCount: new Set(productionSlots.map(b => b.teacherId).filter(Boolean)).size,
+      roomCount: new Set(productionSlots.map(b => b.hallId || b.roomId).filter(Boolean)).size
+    },
     saturdayMode,
     subjectSetConfirmed: allSubjectSetsConfirmed,
     classes,
@@ -695,8 +752,96 @@ async function buildWorkspaceSnapshot(params = {}) {
   };
 }
 
+/**
+ * Read-only preview of all classes and their active matrices (Draft vs Production)
+ * for the AutoGen pre-run verification popup.
+ */
+async function getReferenceClassesPreview(workspaceId) {
+  const workspace = await safeFindById(M.TimetableWorkspace, workspaceId);
+  if (!workspace) {
+    const err = new Error('Timetable workspace not found');
+    err.status = 404;
+    err.code = 'WORKSPACE_NOT_FOUND';
+    throw err;
+  }
+  const wsIdStr = String(workspace._id);
+  const deptIdStr = String(workspace.deptId || '');
+
+  const [allClassesDocs, allDeptsDocs, allProdDocs, currentWsDrafts] = await Promise.all([
+    safeFind(M.Class),
+    safeFind(M.Department),
+    safeFind(M.SectionTimetable),
+    safeFind(M.WorkspaceClassDraft, { workspaceId: workspace._id })
+  ]);
+
+  const deptById = new Map(allDeptsDocs.map(d => [String(d._id), d]));
+  const draftByClassId = new Map(currentWsDrafts.map(d => [String(d.classId), d]));
+  const prodByClassId = new Map(allProdDocs.map(p => [String(p.classId), p]));
+  const wsClassIdSet = new Set((workspace.classIds || []).map(String));
+
+  const items = [];
+  for (const c of allClassesDocs) {
+    const cid = String(c._id);
+    const cDeptId = String(c.deptId || '');
+    const dDoc = deptById.get(cDeptId);
+    const inWorkspace = wsClassIdSet.size > 0 ? wsClassIdSet.has(cid) : (cDeptId === deptIdStr);
+    const sameDept = Boolean(deptIdStr && cDeptId === deptIdStr);
+
+    const draftDoc = draftByClassId.get(cid);
+    const prodDoc = prodByClassId.get(cid);
+    let source = 'Empty';
+    let blocks = [];
+    if (draftDoc && !isPristineDraft(draftDoc)) {
+      blocks = extractBlocksFromSource(draftDoc.grid, cid);
+      if (blocks.length) source = 'Draft';
+    }
+    if (!blocks.length && prodDoc && prodDoc.slots) {
+      blocks = extractBlocksFromSource(prodDoc.slots, cid);
+      if (blocks.length) source = 'Production';
+    }
+
+    // Include all workspace classes, all same-dept classes, and any cross-dept class that has an existing matrix
+    if (!inWorkspace && !sameDept && blocks.length === 0) continue;
+
+    const slotCount = blocks.reduce((sum, b) => sum + Math.max(1, Number(b.span || 1)), 0);
+    const facultyCount = new Set(blocks.map(b => b.teacherId).filter(Boolean)).size;
+    const roomCount = new Set(blocks.map(b => b.hallId || b.roomId).filter(Boolean)).size;
+
+    items.push({
+      classId: cid,
+      className: c.name || cid,
+      deptId: cDeptId,
+      deptName: (dDoc && (dDoc.shortName || dDoc.code || dDoc.name)) || c.department || '',
+      year: c.year || '',
+      batch: c.batch || '',
+      inWorkspace,
+      sameDept,
+      source,
+      slotCount,
+      facultyCount,
+      roomCount
+    });
+  }
+
+  items.sort((a, b) => {
+    if (a.inWorkspace !== b.inWorkspace) return a.inWorkspace ? -1 : 1;
+    if (a.sameDept !== b.sameDept) return a.sameDept ? -1 : 1;
+    return String(a.className).localeCompare(String(b.className), undefined, { numeric: true });
+  });
+
+  const deptDoc = deptById.get(deptIdStr);
+  return {
+    workspaceId: wsIdStr,
+    workspaceName: workspace.name || '',
+    deptId: deptIdStr,
+    deptName: workspace.deptName || (deptDoc && deptDoc.name) || '',
+    classes: items
+  };
+}
+
 module.exports = {
   buildWorkspaceSnapshot,
+  getReferenceClassesPreview,
   extractBlocksFromSource,
   normalizeSlot,
   buildSubjectEntry

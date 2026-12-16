@@ -56,7 +56,7 @@
       confirm: (msg) => w.confirm(msg),
       notice: (msg) => {
         if (typeof w.showToast === 'function') w.showToast(msg, 'warn');
-        else if (typeof w.showToast === 'function') w.showToast(msg, 'warn');
+        else if (typeof w.dbToast === 'function') w.dbToast(msg, 'warn');
       },
       resolveCode: (code) => w.apiCall('GET', '/links/' + encodeURIComponent(code)).then(res => res && res.data),
       createCode: (kind, ref) => w.apiCall('POST', '/links', { kind, ref }).then(res => res && res.data && res.data.code)
@@ -142,6 +142,16 @@
         .then(ok => { fromAddress = null; return ok; });
     }
 
+    let confirmingDiscard = false;
+
+    function finishPopState(p) {
+      const before = current;
+      current = p;
+      const recordMoved = !p.pop && !(before && before.pop) && before && before.record !== p.record;
+      if (!before || before.tab !== p.tab || before.sub !== p.sub || before.ws !== p.ws || before.cls !== p.cls || recordMoved) showTab(p);
+      if (p.pop && (!openPop || openPop.code !== p.pop)) openFromAddress(p);
+    }
+
     function onPopState() {
       const p = MusterRoute.parse(E().location.pathname, E().location.search);
       if (!p || !opts || p.portal !== opts.portal) return;
@@ -150,21 +160,40 @@
       if (openPop && p.pop !== openPop.code) {
         const entry = entryFor(openPop.id);
         const h = handlerFor(entry);
-        if (h && typeof h.isDirty === 'function' && h.isDirty() && !E().confirm(MSG_DISCARD)) {
-          // keep editing: put the popup's address back on top
-          E().history.pushState({ musterPop: openPop.code }, '', MusterRoute.build(Object.assign({}, current)));
-          current = MusterRoute.parse(E().location.pathname, E().location.search);
-          return;
+        if (h && typeof h.isDirty === 'function' && h.isDirty()) {
+          const restorePopupUrl = () => {
+            E().history.pushState({ musterPop: openPop.code }, '', MusterRoute.build(Object.assign({}, current)));
+            current = MusterRoute.parse(E().location.pathname, E().location.search);
+          };
+          if (confirmingDiscard) {
+            restorePopupUrl();
+            return;
+          }
+          const ans = E().confirm(MSG_DISCARD);
+          if (ans && typeof ans.then === 'function') {
+            // popup.js overrides window.confirm to return a Promise; hold URL until user decides
+            confirmingDiscard = true;
+            restorePopupUrl();
+            ans.then(ok => {
+              confirmingDiscard = false;
+              if (!ok) return;
+              openPop = null;
+              if (h && typeof h.close === 'function') { try { h.close(); } catch (_) {} }
+              E().history.replaceState({}, '', MusterRoute.build(Object.assign({}, p)));
+              finishPopState(p);
+            }).catch(() => { confirmingDiscard = false; });
+            return;
+          }
+          if (!ans) {
+            restorePopupUrl();
+            return;
+          }
         }
         openPop = null;
         if (h && typeof h.close === 'function') { try { h.close(); } catch (_) { /* page already closed it */ } }
       }
 
-      const before = current;
-      current = p;
-      const recordMoved = !p.pop && !(before && before.pop) && before && before.record !== p.record;
-      if (!before || before.tab !== p.tab || before.sub !== p.sub || before.ws !== p.ws || before.cls !== p.cls || recordMoved) showTab(p);
-      if (p.pop && (!openPop || openPop.code !== p.pop)) openFromAddress(p);
+      finishPopState(p);
     }
 
     function start(o) {

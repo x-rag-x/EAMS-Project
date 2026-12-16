@@ -66,7 +66,7 @@ const mxmRoutes = require('./mxm.routes');
 // Mount routes
 // Nothing is written to a class while its batch is being archived (A-S9).
 const { classArchiveGuard } = require('../middleware/classArchiveGuard');
-router.use(['/attendance', '/attendance-records', '/exam-attendance', '/leave', '/od', '/live-session', '/quick-pass', '/qr-attendance', '/rep-share', '/timetable', '/mxm'], classArchiveGuard);
+router.use(['/attendance', '/attendance-records', '/exam-attendance', '/leave', '/student-leave', '/od', '/live-session', '/quick-pass', '/qr-attendance', '/rep-share', '/timetable', '/mxm'], classArchiveGuard);
 
 router.use('/admin',            adminRoutes);
 router.use('/assignments',      assignmentRoutes);

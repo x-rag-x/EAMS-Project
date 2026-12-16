@@ -501,7 +501,7 @@
       return;
     }
 
-    logDiag(`Connecting to WebSocket: ${wsUrl.replace(/ticket=[^&]+/, 'ticket=[REDACTED]')}...`);
+    logDiag(`Connecting to WebSocket: ${wsUrl.replace(/([?&](?:ticket|token)=)[^&]+/g, '$1[REDACTED]')}...`);
     setConnectionStatus('connecting');
 
     try {
@@ -668,6 +668,26 @@
         handleRemoteCommand(msg);
         break;
 
+      case 'board_live_banner': {
+        try {
+          const barEl = document.getElementById('boardBroadcastBar');
+          const textEl = document.getElementById('boardBroadcastText');
+          const metaEl = document.getElementById('boardBroadcastMeta');
+          if (barEl && textEl) {
+            const prefix = msg.kind === 'hall_shift' ? '[HALL SHIFT] ' : '[SUBSTITUTION] ';
+            textEl.textContent = prefix + (msg.message || msg.title || 'Schedule updated');
+            barEl.classList.add('vis');
+            if (msg.endsAt) {
+              const endMs = new Date(msg.endsAt).getTime();
+              if (Number.isFinite(endMs) && endMs > Date.now()) {
+                activeBroadcastEndsAtMs = endMs;
+              }
+            }
+            if (metaEl && !activeBroadcastEndsAtMs) metaEl.textContent = msg.title || 'Live Update';
+          }
+        } catch (_) {}
+        break;
+      }
       case 'broadcast':
         logDiag(`Live broadcast pushed to board: category=${msg.category || 'announcement'} emergency=${Boolean(msg.emergency)}`, msg.emergency ? 'WARN' : 'INFO');
         (function renderBoardBroadcast() {

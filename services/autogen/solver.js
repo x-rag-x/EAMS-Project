@@ -99,6 +99,23 @@ function intervalsOverlap(a, b) {
 function getTeacherPolicyLimits(teacher, workloadPolicy, policy = null) {
   const desig = String(teacher?.designation || 'Assistant Professor').trim();
   const p = (workloadPolicy && (workloadPolicy[desig] || workloadPolicy[desig.toLowerCase()])) || {};
+  const ov = teacher?.workloadOverride && typeof teacher.workloadOverride === 'object' ? teacher.workloadOverride : null;
+  const hasCustomMax = Boolean(ov && ov.maxPerWeek !== null && ov.maxPerWeek !== undefined && Number(ov.maxPerWeek) > 0);
+  if (hasCustomMax) {
+    const weeklyMax = Number(ov.maxPerWeek);
+    const floor = (ov.floorLoad !== null && ov.floorLoad !== undefined && Number.isFinite(Number(ov.floorLoad)))
+      ? Number(ov.floorLoad)
+      : Number(p.floor || p.floorLoad || 8);
+    return {
+      weeklyMax,
+      weeklyMin: (ov.minPerWeek !== null && ov.minPerWeek !== undefined && Number.isFinite(Number(ov.minPerWeek))) ? Number(ov.minPerWeek) : Number(p.weeklyMin || p.minPerWeek || 12),
+      perDay: (ov.maxPerDay !== null && ov.maxPerDay !== undefined && Number.isFinite(Number(ov.maxPerDay))) ? Number(ov.maxPerDay) : Number(p.perDay || p.maxPerDay || 6),
+      inARow: (ov.maxInRow !== null && ov.maxInRow !== undefined && Number.isFinite(Number(ov.maxInRow))) ? Number(ov.maxInRow) : Number(p.inARow || p.maxInRow || 3),
+      floor,
+      respDeduction: 0,
+      allowedMax: weeklyMax
+    };
+  }
   const weeklyMax = Number(p.weeklyMax || p.maxPerWeek || 24);
   const floor = Number(p.floor || p.floorLoad || 8);
   let respDeduction = 0;

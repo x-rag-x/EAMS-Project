@@ -546,7 +546,11 @@ router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (
       models: mods,
       institution: {
         institutionName: inst.institutionName || 'Muster',
+        institutionConfiguredName: (inst.institutionName || '').trim(),
         institutionShort: inst.institutionShort || '',
+        institutionAddress: (inst.institutionAddress || '').trim(),
+        institutionPhone: (inst.institutionPhone || '').trim(),
+        institutionEmail: (inst.institutionEmail || '').trim(),
         logoUrl: logoResolved,
         institutionLogoUrl: logoResolved,
         institutionLogoUrl2: logoResolved2,

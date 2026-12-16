@@ -342,9 +342,10 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
     console.warn('[BackupService] Self-verification warning:', verErr.message);
   }
 
-  const finalDriveUrl =
-    driveResult.driveUrl ||
-    (driveResult.fileId ? `https://drive.google.com/file/d/${driveResult.fileId}/view` : 'https://drive.google.com');
+  const driveUploaded = Boolean(driveResult && driveResult.success && driveResult.fileId);
+  const finalDriveUrl = driveUploaded
+    ? (driveResult.driveUrl || `https://drive.google.com/file/d/${driveResult.fileId}/view`)
+    : '';
 
   const durationMs = Date.now() - startedAtMs;
 
@@ -437,7 +438,7 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
     user?.name || 'Administrator',
     user?.role || 'sudo',
     'System Backup Created',
-    `Full encrypted backup (${totalDocs} docs, ${zipSizeMBNum.toFixed(2)} MB) created & uploaded to Google Drive. Link mailed to Sudo Admin (${sudoAdmin.email}).`,
+    `Full encrypted backup (${totalDocs} docs, ${zipSizeMBNum.toFixed(2)} MB) ${driveUploaded ? 'created & uploaded to Google Drive' : 'created locally (Google Drive upload skipped or failed)'}.${mailResult.sent ? ` Notification mailed to Sudo Admin (${sudoAdmin.email}).` : ''}`,
     'system',
     'info',
     ip,

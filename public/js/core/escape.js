@@ -29,7 +29,7 @@
   function safeHref(url) {
     if (!url || typeof url !== 'string') return '#';
     var trimmed = url.trim();
-    if (/^(?:javascript|data|vbscript):/i.test(trimmed)) return '#';
+    if (/^(?:javascript|data|vbscript):/i.test(trimmed) || trimmed.startsWith('//')) return '#';
     if (trimmed.startsWith('/') || trimmed.startsWith('./') || trimmed.startsWith('#')) return trimmed;
     try {
       var origin = (typeof window !== 'undefined' && window.location && window.location.origin) ? window.location.origin : 'http://localhost';

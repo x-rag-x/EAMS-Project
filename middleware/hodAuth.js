@@ -11,7 +11,7 @@ async function controllerAuth(req, res, next) {
 
     // Check for Principal authorization via flags or user specials
     const isPrincipal = flags.isPrincipal || req.user.isPrincipal === true ||
-      (Array.isArray(req.user.specials) && req.user.specials.some(s => s && s.option === 'isPrincipal'));
+      (Array.isArray(req.user.specials) && req.user.specials.some(s => s && s.option === 'isPrincipal' && s.value !== false && s.value !== 'false'));
 
     if (isPrincipal) {
       req.controllerContext = {
@@ -47,7 +47,7 @@ async function controllerAuth(req, res, next) {
       req.user.role === 'hod' ||
       req.user.isHod === true ||
       (req.user.role === 'teacher' && req.user.isHod) ||
-      specials.some(s => s && s.option === 'isHod');
+      specials.some(s => s && s.option === 'isHod' && s.value !== false && s.value !== 'false');
 
     if (isHodUserRole) {
       let deptDoc = null;

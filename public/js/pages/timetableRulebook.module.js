@@ -83,6 +83,13 @@
     cascadedIds: new Set(),
 
     selectedDeptId: '',
+    wlSubTab: 'designations',  // 'designations' | 'staff'
+    staffWorkloadSearch: '',
+    staffWorkloadFilter: 'all', // 'all' | 'custom'
+    staffWorkloadByDept: {},   // deptId -> staff array
+    staffWorkloadLoading: {},  // deptId -> bool
+    staffWorkloadDirty: {},    // deptId -> bool
+    staffWorkloadSaving: false,
     baselineWorkload: {},      // deptId -> rules array
     workingWorkload: {},       // deptId -> rules array
     pendingRevertWorkload: null,
@@ -407,6 +414,91 @@
       }
       refreshHeroControls();
       return false;
+    }
+  }
+
+  async function loadDeptStaffWorkloads(deptId, force = false) {
+    const key = String(deptId || '');
+    if (!key) return;
+    if (!force && Array.isArray(state.staffWorkloadByDept[key])) return;
+    if (state.staffWorkloadLoading[key]) return;
+    state.staffWorkloadLoading[key] = true;
+    try {
+      const res = await requestJson('GET', `/workload-policy/${encodeURIComponent(key)}/staff?_t=${Date.now()}`);
+      const staff = (res && res.data && Array.isArray(res.data.staff)) ? res.data.staff : [];
+      state.staffWorkloadByDept[key] = staff.map((s) => ({
+        ...s,
+        workloadOverride: s.workloadOverride ? { ...s.workloadOverride } : { minPerWeek: null, maxPerWeek: null, maxPerDay: null, maxInRow: null, floorLoad: null }
+      }));
+      state.staffWorkloadDirty[key] = false;
+    } catch (err) {
+      if (typeof root.dbToast === 'function') {
+        root.dbToast((err && err.message) || 'Failed to load department staff.', 'error');
+      }
+      state.staffWorkloadByDept[key] = [];
+    } finally {
+      state.staffWorkloadLoading[key] = false;
+      refreshView();
+    }
+  }
+
+  async function saveDeptStaffWorkloads(deptId) {
+    const key = String(deptId || state.selectedDeptId || '');
+    if (!key || !canEditWorkloadDept(key)) return false;
+    const list = state.staffWorkloadByDept[key] || [];
+    if (!list.length) return false;
+
+    const norm = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+    const payload = list.map((s) => {
+      const ov = s.workloadOverride || {};
+      return {
+        teacherId: String(s._id),
+        minPerWeek: norm(ov.minPerWeek),
+        maxPerWeek: norm(ov.maxPerWeek),
+        maxPerDay: norm(ov.maxPerDay),
+        maxInRow: norm(ov.maxInRow),
+        floorLoad: norm(ov.floorLoad)
+      };
+    });
+
+    state.staffWorkloadSaving = true;
+    setSyncStatus('saving', 'Saving…');
+    refreshView();
+    try {
+      await requestJson('PUT', `/workload-policy/${encodeURIComponent(key)}/staff`, { staffWorkloads: payload });
+      state.staffWorkloadDirty[key] = false;
+      state.historyLoaded = false;
+
+      if (root._masterData && Array.isArray(root._masterData.teachers)) {
+        const byId = new Map(payload.map((p) => [p.teacherId, p]));
+        root._masterData.teachers.forEach((t) => {
+          const hit = byId.get(String(t._id || t.id));
+          if (hit) {
+            t.workloadOverride = {
+              minPerWeek: hit.minPerWeek,
+              maxPerWeek: hit.maxPerWeek,
+              maxPerDay: hit.maxPerDay,
+              maxInRow: hit.maxInRow,
+              floorLoad: hit.floorLoad
+            };
+          }
+        });
+      }
+      notifyOtherTabs('timetable_staff_workload_updated', { deptId: key });
+      setSyncStatus('saved', 'Saved');
+      if (typeof root.dbToast === 'function') {
+        root.dbToast('Staff workloads saved. AutoGen and workload displays will use these values.', 'success');
+      }
+      return true;
+    } catch (err) {
+      setSyncStatus('error', 'Save failed');
+      if (typeof root.dbToast === 'function') {
+        root.dbToast((err && err.message) || 'Failed to save staff workloads.', 'error');
+      }
+      return false;
+    } finally {
+      state.staffWorkloadSaving = false;
+      refreshView();
     }
   }
 
@@ -1146,6 +1238,121 @@
     const stf9On = Boolean(state.workingRules['STF-9'] !== false);
     const stf16On = Boolean(state.workingRules['STF-16'] !== false);
     const stf11On = Boolean(state.workingRules['STF-11'] !== false);
+    const deptKey = String(state.selectedDeptId || '');
+    const staffList = state.staffWorkloadByDept[deptKey] || [];
+    const customStaffCount = staffList.filter((s) => s.workloadOverride && s.workloadOverride.maxPerWeek !== null && s.workloadOverride.maxPerWeek !== undefined && Number(s.workloadOverride.maxPerWeek) > 0).length;
+
+    if (state.wlSubTab === 'staff' && deptKey && !Array.isArray(state.staffWorkloadByDept[deptKey]) && !state.staffWorkloadLoading[deptKey]) {
+      setTimeout(() => loadDeptStaffWorkloads(deptKey), 0);
+    }
+
+    const resolveDesigRule = (desig) => {
+      const k = String(desig || '').trim().toLowerCase();
+      return rules.find((r) => r.designation && r.designation.trim().toLowerCase() === k)
+        || rules.find((r) => r.designation && r.designation.trim().toLowerCase() === 'default')
+        || rules[0]
+        || { minPerWeek: 18, maxPerWeek: 24, maxPerDay: 5, maxInRow: 3, floorLoad: 10 };
+    };
+
+    const staffQuery = (state.staffWorkloadSearch || '').toLowerCase().trim();
+    const filteredStaff = staffList.filter((s) => {
+      const ov = s.workloadOverride || {};
+      const hasCustom = ov.maxPerWeek !== null && ov.maxPerWeek !== undefined && Number(ov.maxPerWeek) > 0;
+      if (state.staffWorkloadFilter === 'custom' && !hasCustom) return false;
+      if (!staffQuery) return true;
+      const hay = `${s.fullName || s.name || ''} ${s.employeeNo || ''} ${s.designation || ''}`.toLowerCase();
+      return hay.includes(staffQuery);
+    });
+
+    const subTabsHtml = `
+      <div class="rb-wl-subtabs" role="tablist" aria-label="Workload policy mode">
+        <button type="button" role="tab" class="rb-wl-subtab ${state.wlSubTab !== 'staff' ? 'act' : ''}" data-rb-wl-subtab="designations" aria-selected="${state.wlSubTab !== 'staff'}">
+          Designation Policy
+        </button>
+        <button type="button" role="tab" class="rb-wl-subtab ${state.wlSubTab === 'staff' ? 'act' : ''}" data-rb-wl-subtab="staff" aria-selected="${state.wlSubTab === 'staff'}">
+          Staff Workloads
+          ${customStaffCount > 0 ? `<span class="rb-wl-subtab-badge">${customStaffCount} custom</span>` : ''}
+        </button>
+      </div>
+    `;
+
+    const staffTabBody = `
+      <div class="rb-staff-toolbar">
+        <div class="rb-search-box" style="max-width:340px;">
+          <span class="rb-search-ico" aria-hidden="true">${icon('search', 14)}</span>
+          <input type="search" id="rb-staff-wl-search" class="rb-search-input" placeholder="Search staff by name, ID, or designation…" value="${esc(state.staffWorkloadSearch || '')}">
+        </div>
+        <div class="rb-filter-group">
+          <button type="button" class="rb-filter-chip ${state.staffWorkloadFilter !== 'custom' ? 'is-active' : ''}" data-rb-staff-filter="all">All Staff (${staffList.length})</button>
+          <button type="button" class="rb-filter-chip ${state.staffWorkloadFilter === 'custom' ? 'is-active' : ''}" data-rb-staff-filter="custom">Custom Overrides (${customStaffCount})</button>
+        </div>
+      </div>
+
+      ${state.staffWorkloadLoading[deptKey]
+        ? '<div class="rb-empty">Loading department staff…</div>'
+        : !filteredStaff.length
+          ? '<div class="rb-empty">No staff found for this department or search filter.</div>'
+          : `<div class="rb-wl-table-wrap">
+              <table class="rb-wl-table">
+                <thead>
+                  <tr>
+                    <th>Staff Member</th>
+                    <th>Designation</th>
+                    <th>Effective Load</th>
+                    <th>Min / Wk</th>
+                    <th>Max / Wk</th>
+                    <th>Max / Day</th>
+                    <th>Max in Row</th>
+                    <th>Floor Load</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filteredStaff.map((s) => {
+                    const tid = String(s._id);
+                    const ov = s.workloadOverride || {};
+                    const defRule = resolveDesigRule(s.designation);
+                    const hasCustom = ov.maxPerWeek !== null && ov.maxPerWeek !== undefined && Number(ov.maxPerWeek) > 0;
+                    const effMax = hasCustom ? Number(ov.maxPerWeek) : Number(defRule.maxPerWeek || 24);
+                    const numVal = (v) => (v === null || v === undefined ? '' : esc(v));
+                    return `
+                      <tr data-rb-staff-id="${esc(tid)}">
+                        <td>
+                          <div class="rb-staff-name">${esc(s.fullName || s.name || 'Staff')}</div>
+                          <div class="rb-staff-meta">${esc(s.employeeNo || s.deptCode || '')}</div>
+                        </td>
+                        <td>
+                          <div>${esc(s.designation || 'Default')}</div>
+                          <div class="rb-staff-meta">Policy: ${Number(defRule.minPerWeek || 0)}–${Number(defRule.maxPerWeek || 0)}/wk</div>
+                        </td>
+                        <td>
+                          <span class="rb-staff-pill ${hasCustom ? 'custom' : 'default'}">
+                            ${hasCustom ? `Custom: ${effMax}/wk` : `Default: ${effMax}/wk`}
+                          </span>
+                        </td>
+                        <td><input type="number" min="0" max="60" class="rb-wl-input rb-wl-input-num" data-rb-staff-wl-field="minPerWeek" value="${numVal(ov.minPerWeek)}" placeholder="${esc(defRule.minPerWeek)}" ${canEditThisDept ? '' : 'disabled'}></td>
+                        <td><input type="number" min="1" max="60" class="rb-wl-input rb-wl-input-num" data-rb-staff-wl-field="maxPerWeek" value="${numVal(ov.maxPerWeek)}" placeholder="${esc(defRule.maxPerWeek)}" ${canEditThisDept ? '' : 'disabled'}></td>
+                        <td><input type="number" min="1" max="12" class="rb-wl-input rb-wl-input-num" data-rb-staff-wl-field="maxPerDay" value="${numVal(ov.maxPerDay)}" placeholder="${esc(defRule.maxPerDay)}" ${canEditThisDept ? '' : 'disabled'}></td>
+                        <td><input type="number" min="1" max="12" class="rb-wl-input rb-wl-input-num" data-rb-staff-wl-field="maxInRow" value="${numVal(ov.maxInRow)}" placeholder="${esc(defRule.maxInRow)}" ${canEditThisDept ? '' : 'disabled'}></td>
+                        <td><input type="number" min="0" max="60" class="rb-wl-input rb-wl-input-num" data-rb-staff-wl-field="floorLoad" value="${numVal(ov.floorLoad)}" placeholder="${esc(defRule.floorLoad)}" ${canEditThisDept ? '' : 'disabled'}></td>
+                        <td>
+                          ${canEditThisDept && hasCustom
+                            ? `<button type="button" class="rb-btn rb-btn-sm" data-rb-staff-wl-reset="${esc(tid)}">Reset</button>`
+                            : '<span style="font-size:11px;color:var(--tmu,#5a7a5a)">Policy</span>'}
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>`
+      }
+
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;font-size:12px;color:var(--tmu,#5a7a5a);margin-top:8px;">
+        <span>When a staff member's Max / Wk is set here, AutoGen and all workload displays use only that edited workload. Leave blank to use the Designation Policy.</span>
+        ${canEditThisDept ? `<button type="button" class="rb-btn rb-btn-pri rb-btn-sm" id="rb-staff-wl-save-btn" ${state.staffWorkloadSaving ? 'disabled' : ''}>${state.staffWorkloadSaving ? 'Saving…' : (state.staffWorkloadDirty[deptKey] ? 'Save staff workloads *' : 'Save staff workloads')}</button>` : ''}
+      </div>
+    `;
 
     return `
       <div class="rb-wl-card">
@@ -1162,11 +1369,14 @@
                 ? depts.map((d) => `<option value="${esc(d._id)}" ${String(d._id) === String(state.selectedDeptId) ? 'selected' : ''}>${esc(d.name || d.code)} ${d.code ? `(${esc(d.code)})` : ''}</option>`).join('')
                 : '<option value="">No departments found</option>'}
             </select>
-            ${canEditThisDept ? `<button type="button" class="rb-btn rb-btn-sm" id="rb-wl-add-row">+ Add designation</button>` : ''}
-            ${canEditThisDept ? `<button type="button" class="rb-btn rb-btn-sm" id="rb-wl-reset-dept">Restore dept defaults</button>` : ''}
+            ${state.wlSubTab !== 'staff' && canEditThisDept ? `<button type="button" class="rb-btn rb-btn-sm" id="rb-wl-add-row">+ Add designation</button>` : ''}
+            ${state.wlSubTab !== 'staff' && canEditThisDept ? `<button type="button" class="rb-btn rb-btn-sm" id="rb-wl-reset-dept">Restore dept defaults</button>` : ''}
           </div>
         </div>
 
+        ${subTabsHtml}
+
+        ${state.wlSubTab === 'staff' ? staffTabBody : `
         <div class="rb-stat-pills" style="margin-bottom:14px">
           <span class="rb-stat-pill"><span class="rb-stat-dot ${stf16On ? 'on' : 'off'}"></span>STF-16 Prep Load (+1/subj): <strong>${stf16On ? 'ON' : 'OFF'}</strong></span>
           <span class="rb-stat-pill"><span class="rb-stat-dot ${stf9On ? 'on' : 'off'}"></span>STF-9 Responsibility Relief Floor: <strong>${stf9On ? 'ON' : 'OFF'}</strong></span>
@@ -1227,7 +1437,7 @@
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;font-size:12px;color:var(--tmu,#5a7a5a)">
           <span>Edits auto-save after a 5-second countdown with Undo support (matching institutional Settings). Seniority Rank leaves higher numbers more senior when provided; blank uses built-in academic hierarchy.</span>
           ${canEditThisDept ? `<button type="button" class="rb-btn rb-btn-pri rb-btn-sm" id="rb-wl-save-btn">Save department policy now</button>` : ''}
-        </div>
+        </div>`}
       </div>
     `;
   }
@@ -1917,6 +2127,41 @@
         return;
       }
 
+      const subTabBtn = target.closest('[data-rb-wl-subtab]');
+      if (subTabBtn) {
+        state.wlSubTab = subTabBtn.getAttribute('data-rb-wl-subtab') || 'designations';
+        if (state.wlSubTab === 'staff' && state.selectedDeptId) {
+          loadDeptStaffWorkloads(state.selectedDeptId);
+        }
+        refreshView();
+        return;
+      }
+
+      const staffFilterBtn = target.closest('[data-rb-staff-filter]');
+      if (staffFilterBtn) {
+        state.staffWorkloadFilter = staffFilterBtn.getAttribute('data-rb-staff-filter') || 'all';
+        refreshView();
+        return;
+      }
+
+      const staffResetBtn = target.closest('[data-rb-staff-wl-reset]');
+      if (staffResetBtn && canEditWorkloadDept(state.selectedDeptId)) {
+        const tid = staffResetBtn.getAttribute('data-rb-staff-wl-reset');
+        const list = state.staffWorkloadByDept[String(state.selectedDeptId)] || [];
+        const staff = list.find((s) => String(s._id) === String(tid));
+        if (staff) {
+          staff.workloadOverride = { minPerWeek: null, maxPerWeek: null, maxPerDay: null, maxInRow: null, floorLoad: null };
+          state.staffWorkloadDirty[String(state.selectedDeptId)] = true;
+          refreshView();
+        }
+        return;
+      }
+
+      if (target.closest('#rb-staff-wl-save-btn') && canEditWorkloadDept(state.selectedDeptId)) {
+        saveDeptStaffWorkloads(state.selectedDeptId);
+        return;
+      }
+
       // Editable Bell Timing Sets buttons
       if (target.closest('#rb-ts-add-set') && state.permissions.canEdit) {
         const tt = getTTTime();
@@ -2059,6 +2304,9 @@
       if (target.id === 'rb-wl-dept') {
         state.selectedDeptId = target.value || '';
         ensureDeptWorkloadLoaded(state.selectedDeptId);
+        if (state.wlSubTab === 'staff' && state.selectedDeptId) {
+          loadDeptStaffWorkloads(state.selectedDeptId);
+        }
         refreshView();
         return;
       }
@@ -2163,6 +2411,27 @@
       if (target.id === 'rb-search-input') {
         state.searchQuery = target.value || '';
         refreshRulesListOnly();
+        return;
+      }
+
+      if (target.id === 'rb-staff-wl-search') {
+        state.staffWorkloadSearch = target.value || '';
+        refreshView();
+        return;
+      }
+
+      const staffWlField = target.getAttribute('data-rb-staff-wl-field');
+      if (staffWlField && canEditWorkloadDept(state.selectedDeptId)) {
+        const rowEl = target.closest('[data-rb-staff-id]');
+        const tid = rowEl ? rowEl.getAttribute('data-rb-staff-id') : '';
+        const deptKey = String(state.selectedDeptId || '');
+        const list = state.staffWorkloadByDept[deptKey] || [];
+        const staff = list.find((s) => String(s._id) === String(tid));
+        if (staff) {
+          if (!staff.workloadOverride) staff.workloadOverride = {};
+          staff.workloadOverride[staffWlField] = target.value === '' ? null : Number(target.value);
+          state.staffWorkloadDirty[deptKey] = true;
+        }
         return;
       }
 

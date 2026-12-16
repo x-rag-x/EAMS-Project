@@ -357,7 +357,7 @@ async function createDevtoolsSystemBlock({
 
   const primaryIdentifier = cleanDeviceId
     ? `dev:${cleanDeviceId}`
-    : (cleanFp ? `fp:${cleanFp.slice(0, 96)}` : `sys:${crypto.randomBytes(12).toString('hex')}`);
+    : `sys:${crypto.randomBytes(12).toString('hex')}`;
 
   let blockDocId = primaryIdentifier;
   const baseFields = {
@@ -392,15 +392,7 @@ async function createDevtoolsSystemBlock({
         )
       );
     }
-    if (cleanFp) {
-      writes.push(
-        M.SecurityBlock.findOneAndUpdate(
-          { blockType: 'devtools_fingerprint', identifier: cleanFp.slice(0, 120) },
-          { $set: baseFields, $inc: { failedCount: 1 } },
-          { upsert: true, returnDocument: 'after' }
-        )
-      );
-    }
+    // Fingerprint-only blocking removed: identical lab PCs/phones share hardware fingerprints.
     const results = await Promise.allSettled(writes);
     if (results[0] && results[0].status === 'fulfilled' && results[0].value?._id) {
       blockDocId = String(results[0].value._id);
@@ -411,7 +403,6 @@ async function createDevtoolsSystemBlock({
   cacheSystemBlock(`id:${blockDocId}`, cachePayload);
   cacheSystemBlock(`sys:${primaryIdentifier}`, cachePayload);
   if (cleanDeviceId) cacheSystemBlock(`dev:${cleanDeviceId}`, cachePayload);
-  if (cleanFp) cacheSystemBlock(`fp:${cleanFp.slice(0, 120)}`, cachePayload);
 
   const cookieValue = signSystemLockCookie({ blockId: blockDocId, expiresAtMs });
   return {
@@ -452,10 +443,9 @@ async function checkSystemBlock({ cookieHeader = '', deviceId = '', fingerprintH
     }
   }
 
-  // 2. Check fast in-memory cache for device / fingerprint
+  // 2. Check fast in-memory cache for device only (fingerprint-only blocking disabled)
   const cacheKeys = [];
   if (cleanDeviceId) cacheKeys.push(`dev:${cleanDeviceId}`);
-  if (cleanFp) cacheKeys.push(`fp:${cleanFp}`);
   for (const key of cacheKeys) {
     const hit = systemBlockCache.get(key);
     if (hit && hit.expiresAtMs > nowMs) {
@@ -474,15 +464,11 @@ async function checkSystemBlock({ cookieHeader = '', deviceId = '', fingerprintH
     }
   }
 
-  // 3. Fallback to MongoDB lookup if deviceId or fingerprintHash was supplied
-  if ((cleanDeviceId || cleanFp) && mongoose.connection && mongoose.connection.readyState === 1) {
-    const orClauses = [];
-    if (cleanDeviceId) {
-      orClauses.push({ blockType: 'devtools_device', identifier: cleanDeviceId, active: true, expiresAt: { $gt: new Date(nowMs) } });
-    }
-    if (cleanFp) {
-      orClauses.push({ blockType: 'devtools_fingerprint', identifier: cleanFp, active: true, expiresAt: { $gt: new Date(nowMs) } });
-    }
+  // 3. Fallback to MongoDB lookup if deviceId was supplied (fingerprint-only lookup disabled)
+  if (cleanDeviceId && mongoose.connection && mongoose.connection.readyState === 1) {
+    const orClauses = [
+      { blockType: 'devtools_device', identifier: cleanDeviceId, active: true, expiresAt: { $gt: new Date(nowMs) } }
+    ];
     if (orClauses.length) {
       const doc = await M.SecurityBlock.findOne({ $or: orClauses }).select('_id expiresAt reason blockType identifier').lean();
       if (doc && doc.expiresAt) {
@@ -490,7 +476,6 @@ async function checkSystemBlock({ cookieHeader = '', deviceId = '', fingerprintH
         if (expMs > nowMs) {
           const payload = { expiresAtMs: expMs, reason: doc.reason || SYSTEM_LOCK_REASON, blockId: String(doc._id) };
           if (cleanDeviceId) cacheSystemBlock(`dev:${cleanDeviceId}`, payload);
-          if (cleanFp) cacheSystemBlock(`fp:${cleanFp}`, payload);
           return {
             blocked: true,
             source: 'db',
@@ -570,12 +555,7 @@ function checkSystemBlockSync({ cookieHeader = '', deviceId = '', fingerprintHas
       return { blocked: true, source: 'cache', blockId: hit.blockId, expiresAtMs: hit.expiresAtMs };
     }
   }
-  if (cleanFp) {
-    const hit = systemBlockCache.get(`fp:${cleanFp}`);
-    if (hit && hit.expiresAtMs > nowMs) {
-      return { blocked: true, source: 'cache', blockId: hit.blockId, expiresAtMs: hit.expiresAtMs };
-    }
-  }
+  // Fingerprint-only cache check removed to prevent collateral blocks across identical devices
   return { blocked: false };
 }
 

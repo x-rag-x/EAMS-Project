@@ -1157,7 +1157,7 @@ function initAdminReports() {
         el.style.cursor = 'not-allowed';
       } else {
         el.innerHTML = '<option value="">All Departments</option>'
-          + depts.map(function (d) { return '<option value="' + d._id + '">' + d.name + '</option>'; }).join('');
+          + depts.map(function (d) { return '<option value="' + escapeHtml(d._id) + '">' + escapeHtml(d.name) + '</option>'; }).join('');
         el.disabled = false;
         el.style.cursor = '';
       }
@@ -1355,7 +1355,7 @@ function genOverallRpt() {
       var pct = total > 0 ? ((dg.totalPresent / total) * 100).toFixed(1) : '0.0';
       return '<tr>'
         + '<td>' + (index + 1) + '</td>'
-        + '<td class="b">' + dg.name + '</td>'
+        + '<td class="b">' + escapeHtml(dg.name) + '</td>'
         + '<td>' + dg.classCount + '</td>'
         + '<td>' + dg.studentCount + '</td>'
         + '<td>' + dg.recordCount + '</td>'
@@ -1545,8 +1545,8 @@ function showWidgetRetry(containerId, label) {
   var el = document.getElementById(containerId);
   if (!el) return;
   el.innerHTML = '<div style="padding:20px;text-align:center;color:var(--tdi);font-size:12px;">'
-    + '<re-icon icon="alert-triangle"></re-icon> ' + label + ' failed to load. '
-    + '<button onclick="retryDeferredWidget(\'' + containerId + '\',\'' + label + '\')" style="background:var(--gD);color:#fff;border:none;border-radius:6px;padding:5px 14px;font-size:11px;font-weight:600;cursor:pointer;font-family:Poppins,sans-serif;margin-left:8px;">Retry</button>'
+    + '<re-icon icon="alert-triangle"></re-icon> ' + escapeHtml(label) + ' failed to load. '
+    + '<button type="button" data-cid="' + escapeHtml(containerId) + '" data-lbl="' + escapeHtml(label) + '" onclick="retryDeferredWidget(this.dataset.cid,this.dataset.lbl)" style="background:var(--gD);color:#fff;border:none;border-radius:6px;padding:5px 14px;font-size:11px;font-weight:600;cursor:pointer;font-family:Poppins,sans-serif;margin-left:8px;">Retry</button>'
     + '</div>';
 }
 
@@ -1606,7 +1606,8 @@ function renderDeferredDashboard() {
     pending.push(fetchWithTimeout('/api/dashboard/defaulters', 8000, h)
       .then(function (data) {
         var list = Array.isArray(data) ? data : [];
-        document.getElementById('def-total-label').textContent = list.length + ' student' + (list.length !== 1 ? 's' : '');
+        var defLbl = document.getElementById('def-total-label');
+        if (defLbl) defLbl.textContent = list.length + ' student' + (list.length !== 1 ? 's' : '');
         var listEl = document.getElementById('def-list');
         if (!list.length) {
           listEl.innerHTML = '<div style="padding:20px;text-align:center;color:rgba(255,255,255,.5);font-size:12px;"><re-icon icon="confetti"></re-icon> No defaulters</div>';
@@ -1666,10 +1667,14 @@ var reportType = 'overall';
 
 function setReportType(type) {
   reportType = type;
-  document.getElementById('rp-overall').classList.toggle('act', type === 'overall');
-  document.getElementById('rp-specific').classList.toggle('act', type === 'specific');
-  document.getElementById('date-overall-row').style.display = type === 'overall' ? 'flex' : 'none';
-  document.getElementById('date-specific-row').style.display = type === 'specific' ? 'flex' : 'none';
+  var rpOverall = document.getElementById('rp-overall');
+  var rpSpecific = document.getElementById('rp-specific');
+  var dateOverall = document.getElementById('date-overall-row');
+  var dateSpecific = document.getElementById('date-specific-row');
+  if (rpOverall) rpOverall.classList.toggle('act', type === 'overall');
+  if (rpSpecific) rpSpecific.classList.toggle('act', type === 'specific');
+  if (dateOverall) dateOverall.style.display = type === 'overall' ? 'flex' : 'none';
+  if (dateSpecific) dateSpecific.style.display = type === 'specific' ? 'flex' : 'none';
   onFilterChange();
 }
 
@@ -12702,10 +12707,13 @@ function populateAdminDropdowns() {
     });
     onStuDeptChange();
   } else {
+    var programmeDepts = depts.filter(function (d) {
+      return !_isServiceDeptCategory(String((d && d.category) || 'programme').toLowerCase());
+    });
     ['stu-dept', 'edit-dept'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) {
-        el.innerHTML = _formatDeptOptions(depts, '— Select —');
+        el.innerHTML = _formatDeptOptions(programmeDepts, '— Select —');
         el.disabled = false;
         el.style.cursor = '';
       }

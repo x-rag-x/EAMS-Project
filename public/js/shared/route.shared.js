@@ -183,7 +183,7 @@
     rooms: {
       file: 'rooms.html',
       wired: true,
-      tabs: 'explorer:explorer maintenance:maintenance boards:boards audit:audit',
+      tabs: 'explorer:explorer maintenance:maintenance boards:boards hall-shifts:hall-shifts audit:audit',
       pops: 'fjcdfv:modal-block:block 585p6r:modal-floor:block rgnhjp:modal-unit:room x792n4:modal-link-board:room ' +
         'd2wp5n:modal-board-logs:board tdpbzr:modal-register-board 47pvdb:modal-prebook-hall'
     },

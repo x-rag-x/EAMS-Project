@@ -608,12 +608,13 @@ async function handleMonitorConnection(ws, req) {
       return;
     }
     if (decoded.sessionId && M.LoginSession && mongoose.connection?.readyState === 1) {
-      const sess = await M.LoginSession.findOne({ sessionId: decoded.sessionId, isActive: { $ne: false } }).select('_id').lean().catch(() => null);
+      const sess = await M.LoginSession.findOne({ sessionId: decoded.sessionId, active: true }).select('_id').lean().catch(() => null);
       if (!sess) {
         ws.close(4001, 'Monitor session revoked');
         return;
       }
     }
+    ws._monitorSessionId = decoded.sessionId || null;
   } catch (err) {
     ws.close(4001, 'Invalid or expired monitor ticket');
     return;
@@ -666,6 +667,26 @@ function startStaleSweeper() {
     // Clean expired WebSocket tickets (30s lifetime)
     for (const [t, data] of boardWsTickets.entries()) {
       if (now > data.expiresAt) boardWsTickets.delete(t);
+    }
+
+    // Disconnect open /ws/monitor sockets whose backing LoginSession was logged out / revoked
+    if (activeMonitors.size > 0 && M.LoginSession && mongoose.connection?.readyState === 1) {
+      const monitorSids = [];
+      for (const mws of activeMonitors) {
+        if (mws._monitorSessionId) monitorSids.push(mws._monitorSessionId);
+      }
+      if (monitorSids.length > 0) {
+        try {
+          const live = await M.LoginSession.find({ sessionId: { $in: monitorSids }, active: true }).select('sessionId').lean();
+          const liveSet = new Set(live.map(s => s.sessionId));
+          for (const mws of activeMonitors) {
+            if (mws._monitorSessionId && !liveSet.has(mws._monitorSessionId)) {
+              try { mws.close(4001, 'Monitor session revoked'); } catch (_) {}
+              activeMonitors.delete(mws);
+            }
+          }
+        } catch (_) {}
+      }
     }
 
     for (const [deviceId, session] of activeBoardSockets.entries()) {
@@ -1057,7 +1078,9 @@ function verifyTempBoardCode(boardId, rawCode) {
   const supplied = String(rawCode).trim();
   if (supplied.length !== rec.code.length) return false;
   try {
-    return crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(rec.code));
+    const ok = crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(rec.code));
+    if (ok) tempBoardCodes.delete(key); // Single-use temp code
+    return ok;
   } catch (_) {
     return false;
   }
@@ -1176,6 +1199,50 @@ function bulkCommandBoards(command, deviceIds = null) {
   return { ok: true, command: cmd, targetedCount, sentCount };
 }
 
+/**
+ * Push a live substitution or hall-shift banner to connected Smart Boards for a room/class.
+ */
+function emitBoardLiveBanner({ roomId = null, hallNo = '', classId = null, kind = 'substitution', title = '', message = '', periodNumber = null, date = '', durationMs = 45 * 60 * 1000 } = {}) {
+  const payload = {
+    type: 'board_live_banner',
+    kind,
+    title: String(title || (kind === 'hall_shift' ? 'Hall Shift Update' : 'Substitution Update')),
+    message: String(message || ''),
+    periodNumber: periodNumber != null ? Number(periodNumber) : null,
+    date: String(date || ''),
+    hallNo: String(hallNo || ''),
+    classId: classId ? String(classId) : '',
+    endsAt: new Date(Date.now() + Math.max(60000, Number(durationMs) || 45 * 60 * 1000)).toISOString()
+  };
+
+  let sent = 0;
+  const targetRoom = roomId ? String(roomId) : '';
+  const targetHall = String(hallNo || '').trim().toLowerCase();
+  const targetClass = classId ? String(classId) : '';
+
+  for (const [, entry] of activeBoardSockets.entries()) {
+    const ws = entry && entry.ws;
+    if (!ws || ws.readyState !== 1) continue;
+    const bRoom = entry.roomId ? String(entry.roomId) : (entry.board && entry.board.roomId ? String(entry.board.roomId) : '');
+    const bHall = String(entry.hallNo || (entry.board && entry.board.hallNo) || '').trim().toLowerCase();
+    const bClass = entry.classId ? String(entry.classId) : '';
+    const match = (targetRoom && bRoom && targetRoom === bRoom) ||
+      (targetHall && bHall && targetHall === bHall) ||
+      (targetClass && bClass && targetClass === bClass);
+    if (match) {
+      try {
+        ws.send(JSON.stringify(payload));
+        sent++;
+      } catch (_) {}
+    }
+  }
+
+  if (targetRoom && typeof pushContextToRoomBoards === 'function') {
+    Promise.resolve(pushContextToRoomBoards(targetRoom)).catch(() => {});
+  }
+  return { ok: true, sent };
+}
+
 module.exports = {
   initBoardSocket,
   stopStaleSweeper,
@@ -1199,5 +1266,6 @@ module.exports = {
   verifyTempBoardCode,
   pushScopedBoardBroadcast,
   getActiveBoardBroadcast,
-  bulkCommandBoards
+  bulkCommandBoards,
+  emitBoardLiveBanner
 };

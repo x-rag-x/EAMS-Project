@@ -42,8 +42,11 @@ function open(sealed) {
   const parts = String(sealed || '').split('.');
   if (parts.length !== 4 || parts[0] !== PREFIX) throw new Error('Stored login secret is unreadable');
   const key = keyBytes();
-  const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(parts[1], 'base64'));
-  d.setAuthTag(Buffer.from(parts[2], 'base64'));
+  const ivBuf = Buffer.from(parts[1], 'base64');
+  const tagBuf = Buffer.from(parts[2], 'base64');
+  if (ivBuf.length !== 12 || tagBuf.length !== 16) throw new Error('Stored login secret is unreadable');
+  const d = crypto.createDecipheriv('aes-256-gcm', key, ivBuf, { authTagLength: 16 });
+  d.setAuthTag(tagBuf);
   return Buffer.concat([d.update(Buffer.from(parts[3], 'base64')), d.final()]).toString('utf8');
 }
 

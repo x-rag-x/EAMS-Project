@@ -531,7 +531,7 @@ function renderUpcomingExams(exams) {
     var statusPill = ex.status==='ongoing'?'<span class="bge bgg">Ongoing</span>':'<span class="bge bgb">'+ex.status+'</span>';
     html+='<div class="upcoming-exam">'
       +'<div class="ue-type-ic" style="background:'+col+'">'+ic+'</div>'
-      +'<div class="ue-info"><div class="ue-title">'+ex.title+'</div>'
+      +'<div class="ue-info"><div class="ue-title">'+escapeHtml(ex.title)+'</div>'
       +'<div class="ue-meta">'+fmtDate(rng.start)+' – '+fmtDate(rng.end)+' &nbsp;|&nbsp; Sem '+ex.semester+' &nbsp;'+statusPill+'</div></div>'
       +'</div>';
   });
@@ -1866,7 +1866,7 @@ function loadDepts(){
 function populateDeptSelectsAll(){
   var sel=document.getElementById('em-dept'); if(!sel) return;
   sel.innerHTML='<option value="">All Departments</option>';
-  deptsData.forEach(function(dp){ sel.innerHTML+='<option value="'+dp._id+'">'+dp.name+'</option>'; });
+  deptsData.forEach(function(dp){ sel.innerHTML+='<option value="'+escapeHtml(dp._id)+'">'+escapeHtml(dp.name)+'</option>'; });
 }
 function populateExamFilterAcYears(){
   var efAcSel = document.getElementById('ef-acyear');
@@ -1898,10 +1898,10 @@ function renderExamsTable(exams){
   var html='';
   exams.forEach(function(ex,i){
     var rng=examDates(ex);
-    html+='<tr><td class="b">'+(i+1)+'</td><td class="b">'+ex.title+'</td><td>'+(typePills[ex.examType]||ex.examType)+'</td><td><span class="bge bgg">'+ex.semester+'</span></td><td>'+(ex.deptName||'<em style="color:var(--tdi)">All</em>')+'</td><td>'+fmtDate(rng.start)+'</td><td>'+fmtDate(rng.end)+'</td><td style="white-space:nowrap;">'+(ex.timing?ex.timing.start+'–'+ex.timing.end:'—')+'</td><td>'+(statusPills[ex.status]||ex.status)+'</td>'
+    html+='<tr><td class="b">'+(i+1)+'</td><td class="b">'+escapeHtml(ex.title)+'</td><td>'+(typePills[ex.examType]||escapeHtml(ex.examType))+'</td><td><span class="bge bgg">'+escapeHtml(ex.semester)+'</span></td><td>'+(ex.deptName?escapeHtml(ex.deptName):'<em style="color:var(--tdi)">All</em>')+'</td><td>'+escapeHtml(fmtDate(rng.start))+'</td><td>'+escapeHtml(fmtDate(rng.end))+'</td><td style="white-space:nowrap;">'+(ex.timing?escapeHtml(ex.timing.start)+'–'+escapeHtml(ex.timing.end):'—')+'</td><td>'+(statusPills[ex.status]||escapeHtml(ex.status))+'</td>'
       +'<td style="white-space:nowrap;">'
-      +(isManageReadOnly() ? '' : ('<button class="btn-out btn-xs" onclick="openExamModal(\''+ex.ExamTrackId+'\')" style="margin-right:4px;"><re-icon icon="edit"></re-icon></button>'))
-      +'<button style="background:rgba(59,130,246,.08);color:#2563eb;border:1px solid rgba(59,130,246,.2);border-radius:9px;padding:3px 8px;font-size:11px;font-weight:600;cursor:pointer;font-family:\'Poppins\',sans-serif;" onclick="quickViewAtt(\''+ex.ExamTrackId+'\',\''+ex.title+'\')"><re-icon icon="eye"></re-icon>️</button>'
+      +(isManageReadOnly() ? '' : ('<button type="button" class="btn-out btn-xs" data-exam-id="'+escapeHtml(ex.ExamTrackId)+'" onclick="openExamModal(this.dataset.examId)" style="margin-right:4px;"><re-icon icon="edit"></re-icon></button>'))
+      +'<button type="button" data-exam-id="'+escapeHtml(ex.ExamTrackId)+'" data-exam-title="'+escapeHtml(ex.title)+'" style="background:rgba(59,130,246,.08);color:#2563eb;border:1px solid rgba(59,130,246,.2);border-radius:9px;padding:3px 8px;font-size:11px;font-weight:600;cursor:pointer;font-family:\'Poppins\',sans-serif;" onclick="quickViewAtt(this.dataset.examId,this.dataset.examTitle)"><re-icon icon="eye"></re-icon></button>'
       +'</td></tr>';
   });
   document.getElementById('exams-tbody').innerHTML=html;
@@ -1939,7 +1939,7 @@ function populateExamBatches(selectedBatch, selectedSem){
   var batches = (yObj && Array.isArray(yObj.batches)) ? yObj.batches : [];
   var html = '<option value="">— Select Batch —</option>';
   batches.forEach(function(b){
-    html += '<option value="' + b.batch + '" data-year="' + (b.currentYear||'') + '" data-sem="' + (b.currentSem||'') + '">' + b.batch + ' (Year ' + b.currentYear + ' • Sem ' + b.currentSem + ')</option>';
+    html += '<option value="' + escapeHtml(b.batch) + '" data-year="' + escapeHtml(b.currentYear||'') + '" data-sem="' + escapeHtml(b.currentSem||'') + '">' + escapeHtml(b.batch) + ' (Year ' + escapeHtml(b.currentYear) + ' • Sem ' + escapeHtml(b.currentSem) + ')</option>';
   });
   bSel.innerHTML = html;
   if (selectedBatch) {
@@ -2133,7 +2133,7 @@ function populateExamSel(){
   apiCall('GET','/exams/active').then(function(data){
     var exams=Array.isArray(data)?data:[], sel=document.getElementById('ea-exam-sel');
     sel.innerHTML='<option value="">— Select Exam —</option>';
-    exams.forEach(function(ex){ var rng=examDates(ex); sel.innerHTML+='<option value="'+ex.ExamTrackId+'">'+ex.title+' ('+fmtDate(rng.start)+' – '+fmtDate(rng.end)+')</option>'; });
+    exams.forEach(function(ex){ var rng=examDates(ex); sel.innerHTML+='<option value="'+escapeHtml(ex.ExamTrackId)+'">'+escapeHtml(ex.title)+' ('+escapeHtml(fmtDate(rng.start))+' – '+escapeHtml(fmtDate(rng.end))+')</option>'; });
   }).catch(function(){});
 }
 function onExamSelChange(){
@@ -3143,7 +3143,7 @@ async function loadSmMasterData() {
     var headers = tok ? { 'Authorization': 'Bearer ' + tok } : {};
 
     // Regulations
-    var regRes = await fetch('/api/settings/curriculum-regulations', { headers: headers });
+    var regRes = await fetch('/api/year/regulations', { headers: headers });
     var regJson = await regRes.json();
     _smData.regulations = Array.isArray(regJson) ? regJson : (regJson?.data || [{ code: '2021' }, { code: '2025' }]);
 
@@ -3153,7 +3153,7 @@ async function loadSmMasterData() {
     _smData.departments = Array.isArray(deptJson) ? deptJson : (deptJson?.data || []);
 
     // Batches
-    var batchRes = await fetch('/api/year/academic-years', { headers: headers });
+    var batchRes = await fetch('/api/year', { headers: headers });
     var batchJson = await batchRes.json();
     var allBatches = [];
     (Array.isArray(batchJson) ? batchJson : (batchJson?.data || [])).forEach(function(y) {

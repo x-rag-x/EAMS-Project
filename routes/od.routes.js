@@ -17,6 +17,12 @@ const { getSettings } = require('../utils/settingsCache');
 const { getNextRequestId, getNextAcademicRequestId } = require('../utils/requestIds');
 const { resolveStageApprover, advanceWorkflowStage, recordApprovalHistory } = require('../utils/approvalWorkflow');
 const {
+  expandDateRange,
+  generateRetroClaimId,
+  previewRetroImpact,
+  applyRetroactiveCredit
+} = require('../services/odRetroCreditService');
+const {
   reconcileOnODApproved,
   reconcileOnODRejected,
   previewODRejection
@@ -899,6 +905,297 @@ async function isStageApprover(user, request, stage) {
 }
 
 // ── GET /api/od/:id — Request Detail with Timeline & Verification Score ──
+// ═══════════════════════════════════════════════════════════════════════════
+// RETROACTIVE OD / MEDICAL LEAVE BULK CLAIMS & ATTENDANCE CREDIT
+// ═══════════════════════════════════════════════════════════════════════════
+function isRetroApprover(user) {
+  if (!user) return false;
+  const role = String(user.role || '').toLowerCase();
+  if (['sudo', 'principal', 'admin', 'superadmin', 'controller', 'hod'].includes(role)) return true;
+  if (user.isHod || user.isPrincipal || user.isSudo || user.isController) return true;
+  if (Array.isArray(user.specials) && user.specials.some(s => ['isHod', 'isPrincipal', 'isSudo', 'isController'].includes(s))) return true;
+  return false;
+}
+
+async function resolveUserDeptScope(user) {
+  const role = String(user?.role || '').toLowerCase();
+  if (['sudo', 'principal', 'admin', 'superadmin', 'controller'].includes(role) || user?.isPrincipal || user?.isSudo) {
+    return null; // Institution-wide
+  }
+  const dept = user?.deptCode || user?.departmentCode || user?.department || '';
+  if (dept) return String(dept).trim();
+  if (user?.trackId) {
+    const acting = await M.ActingRole.findOne({
+      actingTeacherTrackId: user.trackId,
+      role: 'hod',
+      status: 'active',
+      endDate: { $gte: new Date() }
+    }).lean();
+    if (acting && acting.scopeId) return String(acting.scopeId).trim();
+  }
+  return '';
+}
+
+router.get('/retro-claims', validate(S['GET /retro-claims']), asyncHandler(async (req, res) => {
+  const user = req.user;
+  const role = String(user.role || '').toLowerCase();
+  const filter = {};
+  if (req.query.status && req.query.status !== 'all') filter.status = req.query.status;
+  if (req.query.claimType && req.query.claimType !== 'all') filter.claimType = req.query.claimType;
+
+  if (role === 'student') {
+    filter['students.studentTrackId'] = user.trackId;
+  } else if (isRetroApprover(user)) {
+    const deptScope = await resolveUserDeptScope(user);
+    if (deptScope) {
+      filter.deptCode = deptScope;
+    } else if (req.query.deptCode) {
+      filter.deptCode = String(req.query.deptCode).trim();
+    }
+  } else {
+    // Class advisor / teacher: show claims they submitted or for classes they advise
+    const advisedClasses = await M.Class.find({
+      $or: [
+        { advisorTrackId: user.trackId },
+        { classAdvisorTrackId: user.trackId },
+        { advisor: user._id }
+      ]
+    }).select('_id classTrackId').lean();
+    const classIds = [];
+    for (const c of advisedClasses) {
+      if (c._id) classIds.push(String(c._id));
+      if (c.classTrackId) classIds.push(String(c.classTrackId));
+    }
+    filter.$or = [
+      { 'submittedBy.trackId': user.trackId },
+      ...(classIds.length ? [{ classId: { $in: classIds } }, { 'students.classId': { $in: classIds } }] : [])
+    ];
+  }
+
+  const claims = await M.OdRetroClaim.find(filter).sort({ createdAt: -1 }).limit(150).lean();
+  res.json({ ok: true, claims });
+}));
+
+router.post('/retro-claims', validate(S['POST /retro-claims']), odCreateLimiter, asyncHandler(async (req, res) => {
+  const user = req.user;
+  const role = String(user.role || '').toLowerCase();
+  const {
+    claimType = 'OD',
+    title,
+    organizerOrDoctor = '',
+    remarks = '',
+    evidenceUrl = '',
+    startDate,
+    endDate,
+    periodNumbers = [],
+    classId = '',
+    studentIdentifiers = []
+  } = req.body;
+
+  const dates = expandDateRange(startDate, endDate);
+  let studentDocs = [];
+
+  if (role === 'student') {
+    const stu = await M.Student.findOne({
+      $or: [
+        { trackId: user.trackId },
+        ...(mongoose.isValidObjectId(user._id) ? [{ _id: user._id }] : [])
+      ]
+    }).select('_id trackId fullName name registerNo regNo classId class className deptCode departmentCode').lean();
+    if (!stu) return res.status(404).json({ error: 'Student profile not found' });
+    studentDocs = [stu];
+  } else {
+    const cleanIds = (studentIdentifiers || []).map(v => String(v || '').trim()).filter(Boolean);
+    if (cleanIds.length > 0) {
+      const objIds = cleanIds.filter(v => mongoose.isValidObjectId(v));
+      studentDocs = await M.Student.find({
+        $or: [
+          { trackId: { $in: cleanIds } },
+          { registerNo: { $in: cleanIds } },
+          { regNo: { $in: cleanIds } },
+          ...(objIds.length ? [{ _id: { $in: objIds } }] : [])
+        ]
+      }).select('_id trackId fullName name registerNo regNo classId class className deptCode departmentCode').limit(150).lean();
+    } else if (classId) {
+      const cls = await M.Class.findOne({
+        $or: [
+          ...(mongoose.isValidObjectId(classId) ? [{ _id: classId }] : []),
+          { classTrackId: classId },
+          { trackId: classId }
+        ]
+      }).select('_id classTrackId name deptCode').lean();
+      if (!cls) return res.status(404).json({ error: 'Selected class not found' });
+      studentDocs = await M.Student.find({
+        $or: [
+          { classId: String(cls._id) },
+          { classId: cls.classTrackId },
+          { class: cls._id }
+        ]
+      }).select('_id trackId fullName name registerNo regNo classId class className deptCode departmentCode').limit(150).lean();
+    } else {
+      return res.status(400).json({ error: 'Select a class or provide at least one student Register No / Track ID' });
+    }
+  }
+
+  if (!studentDocs.length) {
+    return res.status(404).json({ error: 'No matching students found for this bulk claim' });
+  }
+
+  // Enrich class names & dept codes
+  const clsIds = [...new Set(studentDocs.map(s => String(s.classId || s.class || '')).filter(Boolean))];
+  const clsObjIds = clsIds.filter(v => mongoose.isValidObjectId(v));
+  const clsDocs = clsIds.length ? await M.Class.find({
+    $or: [
+      ...(clsObjIds.length ? [{ _id: { $in: clsObjIds } }] : []),
+      { classTrackId: { $in: clsIds } }
+    ]
+  }).select('_id classTrackId name deptCode departmentCode').lean() : [];
+  const clsMap = new Map();
+  for (const c of clsDocs) {
+    clsMap.set(String(c._id), c);
+    if (c.classTrackId) clsMap.set(String(c.classTrackId), c);
+  }
+
+  const normalizedStudents = studentDocs.map(s => {
+    const rawCls = String(s.classId || s.class || '');
+    const cInfo = clsMap.get(rawCls);
+    return {
+      studentId: s._id,
+      studentTrackId: s.trackId || String(s._id),
+      studentName: s.fullName || s.name || s.registerNo || s.trackId,
+      registerNo: s.registerNo || s.regNo || '',
+      classId: cInfo ? (cInfo.classTrackId || String(cInfo._id)) : rawCls,
+      className: s.className || (cInfo ? cInfo.name : ''),
+      deptCode: s.deptCode || s.departmentCode || (cInfo ? (cInfo.deptCode || cInfo.departmentCode || '') : '')
+    };
+  });
+
+  const primaryDept = normalizedStudents[0]?.deptCode || user.deptCode || user.departmentCode || '';
+  const primaryClassId = normalizedStudents[0]?.classId || String(classId || '');
+  const primaryClassName = normalizedStudents[0]?.className || '';
+
+  const claim = await M.OdRetroClaim.create({
+    claimId: generateRetroClaimId(),
+    claimType,
+    title: sanitizeToString(title),
+    organizerOrDoctor: sanitizeToString(organizerOrDoctor),
+    remarks: sanitizeToString(remarks),
+    evidenceUrl: String(evidenceUrl || '').trim(),
+    startDate,
+    endDate,
+    dates,
+    periodNumbers: Array.isArray(periodNumbers) ? periodNumbers : [],
+    deptCode: primaryDept,
+    classId: primaryClassId,
+    className: primaryClassName,
+    students: normalizedStudents,
+    submittedBy: {
+      trackId: user.trackId || String(user._id),
+      name: user.fullName || user.name || user.trackId || 'User',
+      role
+    },
+    status: 'pending'
+  });
+
+  res.status(201).json({
+    ok: true,
+    message: `Retroactive ${claimType} claim ${claim.claimId} submitted for ${normalizedStudents.length} student(s) and queued for HOD approval.`,
+    claim
+  });
+}));
+
+router.get('/retro-claims/:id/preview', validate(S['GET /retro-claims/:id/preview']), asyncHandler(async (req, res) => {
+  if (!isRetroApprover(req.user)) {
+    return res.status(403).json({ error: 'Only HOD, Controller, Principal, or Admin can preview retroactive credit impact' });
+  }
+  const q = mongoose.isValidObjectId(req.params.id)
+    ? { $or: [{ _id: req.params.id }, { claimId: req.params.id }] }
+    : { claimId: req.params.id };
+  const claim = await M.OdRetroClaim.findOne(q).lean();
+  if (!claim) return res.status(404).json({ error: 'Retroactive claim not found' });
+
+  const deptScope = await resolveUserDeptScope(req.user);
+  if (deptScope && claim.deptCode && claim.deptCode !== deptScope) {
+    return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
+  }
+
+  const preview = await previewRetroImpact({
+    students: claim.students || [],
+    dates: claim.dates || [],
+    periodNumbers: claim.periodNumbers || []
+  });
+  res.json({ ok: true, claimId: claim.claimId, preview });
+}));
+
+router.post('/retro-claims/:id/approve', validate(S['POST /retro-claims/:id/approve']), asyncHandler(async (req, res) => {
+  if (!isRetroApprover(req.user)) {
+    return res.status(403).json({ error: 'Only HOD, Acting HOD, Controller, Principal, or Admin can approve retroactive credit claims' });
+  }
+  const q = mongoose.isValidObjectId(req.params.id)
+    ? { $or: [{ _id: req.params.id }, { claimId: req.params.id }] }
+    : { claimId: req.params.id };
+  const claim = await M.OdRetroClaim.findOne(q);
+  if (!claim) return res.status(404).json({ error: 'Retroactive claim not found' });
+  if (claim.status !== 'pending') {
+    return res.status(400).json({ error: `Cannot approve claim with status '${claim.status}'` });
+  }
+
+  const deptScope = await resolveUserDeptScope(req.user);
+  if (deptScope && claim.deptCode && claim.deptCode !== deptScope) {
+    return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
+  }
+
+  const actorTrackId = req.user.trackId || String(req.user._id);
+  const actorName = req.user.fullName || req.user.name || 'HOD';
+  const actorRole = req.user.role || 'hod';
+  const remarks = sanitizeToString(req.body.remarks) || '';
+
+  const summary = await applyRetroactiveCredit({ claim, actorTrackId, actorName, actorRole });
+
+  claim.status = 'approved';
+  claim.reviewedBy = { trackId: actorTrackId, name: actorName, role: actorRole, at: new Date(), remarks };
+  claim.creditSummary = summary;
+  await claim.save();
+
+  res.json({
+    ok: true,
+    message: `Approved ${claim.claimId}: converted ${summary.periodsConverted} absent period(s) across ${summary.affectedSubjects.length} subject(s) for ${summary.studentsCredited} student(s).`,
+    claim,
+    summary
+  });
+}));
+
+router.post('/retro-claims/:id/reject', validate(S['POST /retro-claims/:id/reject']), asyncHandler(async (req, res) => {
+  if (!isRetroApprover(req.user)) {
+    return res.status(403).json({ error: 'Only HOD, Acting HOD, Controller, Principal, or Admin can reject retroactive credit claims' });
+  }
+  const q = mongoose.isValidObjectId(req.params.id)
+    ? { $or: [{ _id: req.params.id }, { claimId: req.params.id }] }
+    : { claimId: req.params.id };
+  const claim = await M.OdRetroClaim.findOne(q);
+  if (!claim) return res.status(404).json({ error: 'Retroactive claim not found' });
+  if (claim.status !== 'pending') {
+    return res.status(400).json({ error: `Cannot reject claim with status '${claim.status}'` });
+  }
+
+  const deptScope = await resolveUserDeptScope(req.user);
+  if (deptScope && claim.deptCode && claim.deptCode !== deptScope) {
+    return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
+  }
+
+  claim.status = 'rejected';
+  claim.reviewedBy = {
+    trackId: req.user.trackId || String(req.user._id),
+    name: req.user.fullName || req.user.name || 'HOD',
+    role: req.user.role || 'hod',
+    at: new Date(),
+    remarks: sanitizeToString(req.body.remarks || req.body.reason || '')
+  };
+  await claim.save();
+
+  res.json({ ok: true, message: `Rejected retroactive claim ${claim.claimId}.`, claim });
+}));
+
 router.get('/:id', validate(S['GET /:id']), async (req, res) => {
   try {
     const idParam = String(req.params.id || '').trim();

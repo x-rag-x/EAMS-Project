@@ -177,6 +177,20 @@ async function acceptHallShift(shiftId, acceptedBy, chosenHallId = null, ctx = {
     }
   );
 
+  // Push live banner to classroom Smart Board
+  try {
+    const { emitBoardLiveBanner } = require('./board.socket');
+    emitBoardLiveBanner({
+      roomId: shift.currentHallId || null,
+      hallNo: (shift.currentHallId && shift.currentHallId.hallNo) || shift.currentHallNo || '',
+      classId: shift.classId || null,
+      kind: 'hall_shift',
+      title: 'Hall Shift Notice',
+      message: `${shift.className || 'Class'} relocated to ${targetHallName} (${shift.date}) due to exam hall booking.`,
+      date: shift.date
+    });
+  } catch (_) {}
+
   return {
     ok: true,
     message: `Hall shift accepted: relocated class to ${targetHallName}.`,

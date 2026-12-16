@@ -1432,6 +1432,87 @@ a.tt-rule-link:focus-visible {
   padding-top: 6px;
 }
 
+/* ── WORKLOAD SUB-TABS & STAFF WORKLOADS ── */
+.rb-wl-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--gP, #f4f7f4);
+  border: 1px solid var(--brl, rgba(27, 94, 32, 0.10));
+  margin-bottom: 14px;
+}
+.rb-wl-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tmu, #5a7a5a);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.rb-wl-subtab:hover {
+  color: var(--td, #1a2e1a);
+}
+.rb-wl-subtab.act {
+  background: #ffffff;
+  color: var(--gD, #1d1b3a);
+  box-shadow: 0 2px 6px rgba(29, 27, 58, 0.10);
+}
+.rb-wl-subtab-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--gLt, #ecebf7);
+  color: var(--gD, #1d1b3a);
+}
+.rb-staff-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+}
+.rb-staff-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rb-staff-pill.custom {
+  background: var(--gLt, #ecebf7);
+  color: var(--gD, #1d1b3a);
+  border: 1px solid var(--gLr, #d3d0ee);
+}
+.rb-staff-pill.default {
+  background: var(--gP, #f4f7f4);
+  color: var(--tmu, #5a7a5a);
+}
+.rb-staff-name {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--td, #1a2e1a);
+}
+.rb-staff-meta {
+  font-size: 11px;
+  color: var(--tmu, #5a7a5a);
+  margin-top: 2px;
+}
+
 @media (max-width: 1080px) {
   .rb-ts-cards {
     grid-template-columns: 1fr;

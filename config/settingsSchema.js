@@ -126,6 +126,7 @@ const SETTINGS_SCHEMAS = {
     modelUndo: z.boolean(),
     modelAddStudent: z.boolean(),
     modelExportSheet: z.boolean(),
+    modelPersonalIcsExport: z.boolean(),
     moduleDelUseAdminPass: z.boolean(),
     requireHodApproval: z.boolean(),
     bulkMailCredentials: z.boolean(),

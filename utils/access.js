@@ -383,13 +383,16 @@ const PRIVILEGE_BEARING_SPECIALS = [
   'isPrincipal',
   'isHod',
   'isHOD',
+  'isSecondaryHod',
   'HodDeptTrackId',
   'isClassAdvisor',
+  'isSecondaryClassAdvisor',
   'ClassAdvisorTrackId',
   'isWarden',
   'isExamCoordinator',
   'isPlacementCoordinator',
-  'isTimeTableCoordinator'
+  'isTimeTableCoordinator',
+  'isSecondaryTimeTableCoordinator'
 ];
 
 /**

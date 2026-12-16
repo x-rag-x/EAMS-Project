@@ -37,7 +37,7 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
   window.escapeHtml = escapeHtml;
 }
 
@@ -225,7 +225,7 @@ function freezeUIOnLogout(reason) {
       overlay.id = 'logout-freeze-overlay';
       overlay.className = 'logout-freeze-overlay';
       overlay.innerHTML = '<div style="width:58px;height:58px;border-radius:50%;background:#e8f5e9;border:2px solid #a5d6a7;display:flex;align-items:center;justify-content:center;font-size:26px;box-shadow:0 8px 30px rgba(0,0,0,0.35);"><re-icon icon="lock"></re-icon></div>' +
-        '<div style="font-size:18px;font-weight:700;letter-spacing:-0.3px;color:#ffffff;">' + (reason || 'Signing Out…') + '</div>' +
+        '<div style="font-size:18px;font-weight:700;letter-spacing:-0.3px;color:#ffffff;">' + escapeHtml(reason || 'Signing Out…') + '</div>' +
         '<div style="font-size:12.5px;color:#a5d6a7;font-weight:500;">Securing session and clearing credentials…</div>' +
         '<div style="width:22px;height:22px;border:2.5px solid rgba(255,255,255,0.25);border-top-color:#a5d6a7;border-radius:50%;animation:spinLoader 0.6s linear infinite;margin-top:4px;"></div>';
       document.body.appendChild(overlay);
@@ -262,10 +262,15 @@ async function doLogout(reasonType) {
   try {
     if (typeof localStorage !== 'undefined') {
       Object.keys(localStorage).forEach(function (k) {
-        if (k && k.indexOf('eams_tt_scratchpad_') === 0) {
+        if (k && (k.indexOf('eams_tt_scratchpad_') === 0 || k === 'eams_token' || k === 'token' || k === 'eams_user' || k === 'user')) {
           localStorage.removeItem(k);
         }
       });
+    }
+    if (typeof caches !== 'undefined' && caches.keys) {
+      caches.keys().then(function (keys) {
+        keys.forEach(function (k) { caches.delete(k).catch(function () {}); });
+      }).catch(function () {});
     }
   } catch (err) {}
   var targetUrl = isAutoTimeout ? '/index.html?logout=timeout' : '/index.html?logout=manual';

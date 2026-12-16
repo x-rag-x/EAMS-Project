@@ -1534,7 +1534,7 @@ async function loadMasterDataBasePayload() {
     M.Class.find({ status: { $ne: 'archived' } }).sort({ name: 1 }).lean(),
     M.Subject.find().sort({ name: 1 }).lean(),
     M.Teacher.find()
-      .select('_id name fullName displayName username department deptId deptCode designation employeeNo email status trackId')
+      .select('_id name fullName displayName username department deptId deptCode designation employeeNo email status trackId workloadOverride')
       .sort({ fullName: 1 })
       .lean(),
     M.Room.find({ status: { $ne: 'Inactive' } })
@@ -7435,7 +7435,7 @@ router.get('/dashboard-cockpit', authMiddleware, requireDevAccess, validate(S['G
       M.Class.find(classFilter).lean(),
       getSlotSource(env, null, targetDeptId, req, targetDateStr),
       M.User.find({ role: { $in: ['teacher', 'faculty'] } }).lean(),
-      M.Teacher.find().select('_id trackId fullName department deptCode deptId designation specials').lean(),
+      M.Teacher.find().select('_id trackId fullName department deptCode deptId designation specials workloadOverride').lean(),
       M.Room.find({ status: { $ne: 'Inactive' } }).lean(),
       M.SmartBoard.find().lean(),
       M.TimingSet.find().lean()
@@ -8332,6 +8332,143 @@ router.delete('/production-shares/:id', authMiddleware, validate(S['DELETE /prod
   } catch (err) {
     if (typeof next === 'function') return next(err);
     return res.status(500).json({ error: 'Failed to revoke production share.' });
+  }
+}));
+
+// ─── PERSONAL TIMETABLE CALENDAR EXPORT (.ics) — FEATURE-FLAGGED (DEFAULT OFF) ──
+router.get('/personal-ics', authMiddleware, asyncHandler(async (req, res, next) => {
+  try {
+    const { getSetting } = require('../utils/settingsCache');
+    const modelsCfg = (await getSetting('models')) || {};
+    if (modelsCfg.modelPersonalIcsExport !== true) {
+      return res.status(403).json({ error: 'Personal timetable calendar (.ics) export is currently disabled in Settings.' });
+    }
+
+    const DAY_BYDAY = { Monday: 'MO', Tuesday: 'TU', Wednesday: 'WE', Thursday: 'TH', Friday: 'FR', Saturday: 'SA' };
+    const DAY_OFFSET = { Monday: 0, Tuesday: 1, Wednesday: 2, Thursday: 3, Friday: 4, Saturday: 5 };
+    const DEFAULT_TIMES = {
+      1: ['083000', '093000'], 2: ['093000', '103000'], 3: ['104500', '114500'], 4: ['114500', '124500'],
+      5: ['133000', '142500'], 6: ['142500', '152000'], 7: ['152000', '161500'], 8: ['161500', '171000']
+    };
+
+    const timingSet = await M.TimingSet.findOne({ isDefault: true }).lean().catch(() => null);
+    const periodTimes = { ...DEFAULT_TIMES };
+    if (timingSet && Array.isArray(timingSet.periods)) {
+      timingSet.periods.forEach(p => {
+        const num = Number(p.periodNumber || p.period || p.index);
+        if (num > 0 && p.startTime && p.endTime) {
+          const st = String(p.startTime).replace(':', '').padEnd(6, '0').slice(0, 6);
+          const en = String(p.endTime).replace(':', '').padEnd(6, '0').slice(0, 6);
+          if (/^\d{6}$/.test(st) && /^\d{6}$/.test(en)) periodTimes[num] = [st, en];
+        }
+      });
+    }
+
+    const escIcs = (s) => String(s == null ? '' : s)
+      .replace(/\\/g, '\\\\')
+      .replace(/;/g, '\\;')
+      .replace(/,/g, '\\,')
+      .replace(/\r?\n/g, '\\n');
+
+    const isStudent = req.user.role === 'student' || req.user.kind === 'student';
+    const events = [];
+
+    if (isStudent) {
+      const stu = await M.Student.findById(req.user._id).select('classId className').lean();
+      if (stu && stu.classId) {
+        const tt = await M.SectionTimetable.findOne({ classId: stu.classId }).lean();
+        if (tt && tt.slots) {
+          const slotsObj = tt.slots instanceof Map ? Object.fromEntries(tt.slots) : tt.slots;
+          Object.keys(DAY_BYDAY).forEach(day => {
+            const dv = slotsObj[day] || slotsObj[day.toLowerCase()];
+            if (!dv || typeof dv !== 'object') return;
+            const entries = Array.isArray(dv) ? dv.map((e, i) => [i + 1, e]) : Object.entries(dv);
+            entries.forEach(([pk, e]) => {
+              if (!e || (!e.subject && !e.subjectName)) return;
+              const pNum = Number(e.period || e.periodNumber || String(pk).replace(/^\D+/, ''));
+              if (!pNum) return;
+              events.push({
+                day,
+                period: pNum,
+                summary: `${e.subject || e.subjectName}${e.teacher || e.teacherName ? ' — ' + (e.teacher || e.teacherName) : ''}`,
+                location: e.hall || e.hallNo || e.room || '',
+                description: `Class: ${tt.className || stu.className || ''} | Period P${pNum}`
+              });
+            });
+          });
+        }
+      }
+    } else {
+      const tId = String(req.user._id || '');
+      const tTr = String(req.user.trackId || '').trim().toLowerCase();
+      const tNm = String(req.user.fullName || req.user.name || '').trim().toLowerCase();
+      const allTT = await M.SectionTimetable.find({}).lean();
+      allTT.forEach(tt => {
+        const slotsObj = tt.slots instanceof Map ? Object.fromEntries(tt.slots) : (tt.slots || {});
+        Object.keys(DAY_BYDAY).forEach(day => {
+          const dv = slotsObj[day] || slotsObj[day.toLowerCase()];
+          if (!dv || typeof dv !== 'object') return;
+          const entries = Array.isArray(dv) ? dv.map((e, i) => [i + 1, e]) : Object.entries(dv);
+          entries.forEach(([pk, e]) => {
+            if (!e || (!e.subject && !e.subjectName)) return;
+            const match = (tId && e.teacherId && String(e.teacherId) === tId) ||
+              (tTr && e.teacherTrackId && String(e.teacherTrackId).trim().toLowerCase() === tTr) ||
+              (tNm && String(e.teacher || e.teacherName || '').trim().toLowerCase() === tNm);
+            if (!match) return;
+            const pNum = Number(e.period || e.periodNumber || String(pk).replace(/^\D+/, ''));
+            if (!pNum) return;
+            events.push({
+              day,
+              period: pNum,
+              summary: `${e.subject || e.subjectName} (${tt.className || 'Class'})`,
+              location: e.hall || e.hallNo || e.room || '',
+              description: `Class: ${tt.className || ''} | Period P${pNum}`
+            });
+          });
+        });
+      });
+    }
+
+    // Anchor recurrence to the Monday of the current week
+    const now = new Date();
+    const dow = now.getDay(); // 0=Sun..6=Sat
+    const diffToMon = dow === 0 ? 1 : (1 - dow);
+    const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMon);
+    const stamp = now.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Muster//Personal Timetable//EN',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'X-WR-CALNAME:Muster Personal Timetable'
+    ];
+
+    events.forEach((ev, idx) => {
+      const dt = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + (DAY_OFFSET[ev.day] || 0));
+      const ymd = `${dt.getFullYear()}${String(dt.getMonth() + 1).padStart(2, '0')}${String(dt.getDate()).padStart(2, '0')}`;
+      const [st, en] = periodTimes[ev.period] || ['090000', '100000'];
+      lines.push('BEGIN:VEVENT');
+      lines.push(`UID:muster-tt-${String(req.user._id || 'user')}-${ev.day}-p${ev.period}-${idx}@muster`);
+      lines.push(`DTSTAMP:${stamp}`);
+      lines.push(`DTSTART:${ymd}T${st}`);
+      lines.push(`DTEND:${ymd}T${en}`);
+      lines.push(`RRULE:FREQ=WEEKLY;BYDAY=${DAY_BYDAY[ev.day] || 'MO'}`);
+      lines.push(`SUMMARY:${escIcs(ev.summary)}`);
+      if (ev.location) lines.push(`LOCATION:${escIcs(ev.location)}`);
+      lines.push(`DESCRIPTION:${escIcs(ev.description)}`);
+      lines.push('END:VEVENT');
+    });
+
+    lines.push('END:VCALENDAR');
+    const icsBody = lines.join('\r\n') + '\r\n';
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="Muster_Timetable.ics"');
+    return res.send(icsBody);
+  } catch (err) {
+    console.error('[Personal ICS Export Error]:', err);
+    return next(err);
   }
 }));
 

@@ -353,5 +353,20 @@ module.exports = {
       search: f.search.optional(),
       _t: optCacheBuster
     }).strict()
+  },
+  'GET /campus-pulse': {
+    query: z.object({
+      deptId: f.ref.optional(),
+      period: f.period.optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'POST /defaulters/warn-batch': {
+    body: z.object({
+      studentTrackIds: z.array(f.ref).min(1).max(300),
+      threshold: z.coerce.number().min(1).max(100).optional(),
+      customNote: z.string().trim().max(500).optional(),
+      sendEmail: z.boolean().optional()
+    }).strict()
   }
 };
