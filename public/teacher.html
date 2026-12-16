@@ -2022,11 +2022,11 @@
       <div class="fr fr2">
         <div>
           <label class="fl">From Date</label>
-          <input type="date" class="fc2" id="tl-from" onchange="onTeacherLeaveDatesChanged()">
+          <input type="date" class="fc2" id="tl-from" max="2099-12-31" onchange="onTeacherLeaveDatesChanged(this)">
         </div>
         <div>
           <label class="fl">To Date</label>
-          <input type="date" class="fc2" id="tl-to" onchange="onTeacherLeaveDatesChanged()">
+          <input type="date" class="fc2" id="tl-to" max="2099-12-31" onchange="onTeacherLeaveDatesChanged(this)" onblur="onTeacherLeaveToBlur()">
         </div>
       </div>
 
@@ -2096,7 +2096,7 @@
 
 
 <div class="modal-bg" id="m-free-slot-finder">
-  <div class="modal modal-md" style="max-width:680px;border-radius:18px;">
+  <div class="modal modal-md fsf-modal">
     <div class="modal-hd">
       <div>
         <div class="modal-title" style="display:flex;align-items:center;gap:8px;">
@@ -2107,13 +2107,13 @@
       <div class="modal-close" onclick="closeModalBg('m-free-slot-finder')"><re-icon icon="x" size="18"></re-icon></div>
     </div>
     <div class="mbody" style="max-height:70vh;overflow-y:auto;padding-right:6px;">
-      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
-        <div style="flex:1;min-width:130px;">
-          <label class="fl" style="font-size:11px;font-weight:700;">Date</label>
+      <div class="fsf-filters">
+        <div class="fsf-field">
+          <label class="fl" for="fsf-date">Date</label>
           <input type="date" class="fc" id="fsf-date" onchange="runFreeSlotSearch()">
         </div>
-        <div style="flex:1;min-width:110px;">
-          <label class="fl" style="font-size:11px;font-weight:700;">Target Period</label>
+        <div class="fsf-field">
+          <label class="fl" for="fsf-period">Target Period</label>
           <select class="fc" id="fsf-period" onchange="runFreeSlotSearch()">
             <option value="">All Periods</option>
             <option value="1">Period 1 (08:30–09:15)</option>
@@ -2127,28 +2127,37 @@
             <option value="9">Period 9 (03:45–04:30)</option>
           </select>
         </div>
-        <div style="flex:1;min-width:130px;">
-          <label class="fl" style="font-size:11px;font-weight:700;">Department</label>
+        <div class="fsf-field">
+          <label class="fl" for="fsf-dept">Department</label>
           <select class="fc" id="fsf-dept" onchange="runFreeSlotSearch()">
             <option value="all">All Departments</option>
           </select>
         </div>
-        <div style="flex:1.2;min-width:140px;">
-          <label class="fl" style="font-size:11px;font-weight:700;">Search Faculty</label>
+        <div class="fsf-field">
+          <label class="fl" for="fsf-search">Search Faculty</label>
           <input type="text" class="fc" id="fsf-search" placeholder="Faculty name…" oninput="runFreeSlotSearch()">
         </div>
       </div>
 
-      <div id="fsf-results-summary" style="font-size:11.5px;font-weight:700;color:var(--tmu);margin-bottom:10px;">
+      <div id="fsf-results-summary" class="fsf-summary">
         Showing faculty availability…
       </div>
 
-      <div id="fsf-faculty-list" style="display:flex;flex-direction:column;gap:8px;">
-        <div style="text-align:center;padding:24px;color:var(--tdi);">Loading available faculty…</div>
+      <div id="fsf-faculty-list" class="fsf-list">
+        <div class="ui-skeleton-card fsf-skeleton-card">
+          <div style="flex:1;min-width:180px;">
+            <div class="ui-skeleton ui-skeleton-title" style="width:55%;height:14px;margin-bottom:8px;"></div>
+            <div class="ui-skeleton ui-skeleton-line" style="width:38%;height:11px;"></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="ui-skeleton" style="width:68px;height:24px;border-radius:999px;"></div>
+            <div class="ui-skeleton ui-skeleton-btn" style="width:78px;height:28px;border-radius:8px;"></div>
+          </div>
+        </div>
       </div>
     </div>
     <div class="modal-actions">
-      <button class="btn-form-ghost" onclick="closeModalBg('m-free-slot-finder')">Close</button>
+      <button type="button" class="btn-form-ghost" onclick="closeModalBg('m-free-slot-finder')">Close</button>
     </div>
   </div>
 </div>
@@ -2797,6 +2806,7 @@
 <script src="/js/core/session.js?v=3.0.0-sb1" defer></script>
 <script src="/js/shared/fieldRules.js"></script>
 <script src="/js/core/api.js" defer></script>
+<script src="/js/shared/exportTrigger.shared.js?v=1.0.0" defer></script>
 <script src="/js/core/toast.js" defer></script>
 <script src="/js/core/modal.js" defer></script>
 <script src="/js/core/popup.js" defer></script>

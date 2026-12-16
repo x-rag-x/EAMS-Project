@@ -46,7 +46,7 @@
   function render() {
     var w = S.win.data;
     if (S.win.error) return '<div class="page"><div class="page-in"><div class="errline">' + esc(S.win.error) + '</div></div></div>';
-    if (!S.win.data && !S.win.sections) return '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Loading the import window…</div>';
+    if (!S.win.data && !S.win.sections) return window.MusterSkeleton ? window.MusterSkeleton.page(2, 4) : '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Loading the import window…</div>';
     var exists = w && w.id && w.status !== 'none';
     var open = exists && w.open;
     var pill = !exists ? ['Not set', ''] : open ? ['Open', 'done'] : w.status === 'scheduled' ? ['Scheduled', 'fin'] : ['Closed', ''];

@@ -2737,9 +2737,13 @@
     const copy = o.copy === 'executive' ? 'executive' : (o.copy === 'both' ? 'both' : 'sharable');
     const format = o.format === 'pdf' ? 'pdf' : 'xlsx';
     const data = o.data || {};
+    const useAuthPipeline = !!(root.MusterExport && typeof root.MusterExport.trigger === 'function');
+    if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
+      root.MusterExport.setButtonPhase(o.button, 'preparing');
+    }
+    try {
     const branding = await prepareBranding(o.branding || brandingFromSettings(o.settings), false);
-
-    const trackId = await reserveTrackId({
+    const trackId = useAuthPipeline ? 'TR-EXP-AUTHZ' : await reserveTrackId({
       kind: data.kind || 'class',
       classId: data.classId || '',
       section: data.section || '',
@@ -2755,7 +2759,23 @@
     const copyTag = copy === 'executive' ? 'Executive' : (copy === 'both' ? 'Complete' : 'Sharable');
     const base = o.filename || `Timetable_${slug(data.title || data.section)}_${copyTag}_${trackId}`;
     const opt = Object.assign({}, o, { copy, trackId, branding });
-    const save = (blob, name) => {
+    const save = async (blob, name) => {
+      if (useAuthPipeline) {
+        const base64 = await root.MusterExport.blobToBase64(blob);
+        return root.MusterExport.trigger({
+          button: o.button,
+          initialPhase: 'creating',
+          reportType: 'timetable-' + (data.kind || 'class'),
+          format,
+          sourcePortal: window.location.pathname.indexOf('/export') === 0 ? 'export' : 'timetable',
+          sourcePage: window.location.pathname,
+          copy: copy === 'both' ? 'executive' : copy,
+          kind: data.kind || 'class',
+          title: data.title || data.section || '',
+          filters: { classId: data.classId || '', section: data.section || '', status: /pub/i.test(data.status || '') ? 'published' : 'draft', draftRef: data.ref || '', effectiveDate: data.effectiveDate || '' },
+          payloadSnapshot: { base64, fileName: name, recordCount: (data.slots || []).length }
+        });
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -2766,18 +2786,27 @@
       setTimeout(() => URL.revokeObjectURL(url), 3000);
     };
 
+    if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
+      root.MusterExport.setButtonPhase(o.button, 'creating');
+    }
     if (format === 'pdf') {
       const pm = o.pdfMake || root.pdfMake || null;
       if (!pm) throw new Error('pdfmake is not loaded – add the pdfmake + vfs_fonts script tags.');
       const blob = await pdfBlobFromDoc(pm, buildTimetablePdf(data, opt));
-      save(blob, base + '.pdf');
+      await save(blob, base + '.pdf');
     } else {
       const lib = o.ExcelJS || root.ExcelJS || null;
       if (!lib) throw new Error('ExcelJS is not loaded – add the exceljs script tag.');
       const buf = await buildTimetableWorkbook(lib, data, opt).xlsx.writeBuffer();
-      save(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), base + '.xlsx');
+      await save(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), base + '.xlsx');
     }
     return { trackId, fileName: base + '.' + format };
+    } catch (err) {
+      if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
+        root.MusterExport.setButtonPhase(o.button, 'reset');
+      }
+      throw err;
+    }
   }
 
   // ===========================================================================
@@ -3628,12 +3657,17 @@
     const totalCount = bulkType === 'department-matrix' ? (classItems.length + facultyItems.length) : items.length;
     if (!totalCount) throw new Error('No records available to export.');
 
+    const useAuthPipeline = !!(root.MusterExport && typeof root.MusterExport.trigger === 'function');
+    if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
+      root.MusterExport.setButtonPhase(o.button, 'preparing');
+    }
+    try {
     const branding = await prepareBranding(o.branding || brandingFromSettings(o.settings), false);
     const first = (bulkType === 'department-matrix' ? (classItems[0] || facultyItems[0]) : items[0]) || {};
     const kindTag = bulkType === 'all-faculty' ? 'faculty' : ((bulkType === 'all-rooms' || bulkType === 'rooms-by-block') ? 'room' : 'class');
     const allForSlotCount = bulkType === 'department-matrix' ? classItems.concat(facultyItems) : items;
 
-    const trackId = await reserveTrackId({
+    const trackId = useAuthPipeline ? 'TR-EXP-AUTHZ' : await reserveTrackId({
       kind: kindTag,
       section: o.title || '',
       title: o.title || bulkType,
@@ -3648,7 +3682,23 @@
     const opt = Object.assign({}, o, { copy, trackId, branding });
     const copyTag = copy === 'executive' ? 'Executive' : 'Sharable';
     const base = o.filename || `${slug(o.title || bulkType)}_${copyTag}_${trackId}`;
-    const save = (blob, name) => {
+    const save = async (blob, name) => {
+      if (useAuthPipeline) {
+        const base64 = await root.MusterExport.blobToBase64(blob);
+        return root.MusterExport.trigger({
+          button: o.button,
+          initialPhase: 'creating',
+          reportType: 'timetable-bulk-' + bulkType,
+          format,
+          sourcePortal: window.location.pathname.indexOf('/export') === 0 ? 'export' : 'timetable',
+          sourcePage: window.location.pathname,
+          copy,
+          kind: kindTag,
+          title: o.title || bulkType,
+          filters: { section: o.title || '', status: /pub/i.test(first.status || '') ? 'published' : 'draft', draftRef: first.ref || '', effectiveDate: first.effectiveDate || '' },
+          payloadSnapshot: { base64, fileName: name, recordCount: allForSlotCount.reduce((s, it) => s + ((it.slots || []).length), 0) }
+        });
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -3659,12 +3709,15 @@
       setTimeout(() => URL.revokeObjectURL(url), 3000);
     };
 
+    if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
+      root.MusterExport.setButtonPhase(o.button, 'creating');
+    }
     if (format === 'pdf') {
       const pm = o.pdfMake || root.pdfMake || null;
       if (!pm) throw new Error('pdfmake is not loaded – add the pdfmake + vfs_fonts script tags.');
       const payload = bulkType === 'department-matrix' ? { classItems, facultyItems } : items;
       const blob = await pdfBlobFromDoc(pm, buildBulkTimetablePdf(bulkType, payload, opt));
-      save(blob, base + '.pdf');
+      await save(blob, base + '.pdf');
     } else {
       const lib = o.ExcelJS || root.ExcelJS || null;
       if (!lib) throw new Error('ExcelJS is not loaded – add the exceljs script tag.');
@@ -3681,9 +3734,15 @@
         wb = buildBatchTimetableWorkbook(lib, items, opt);
       }
       const buf = await wb.xlsx.writeBuffer();
-      save(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), base + '.xlsx');
+      await save(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), base + '.xlsx');
     }
     return { trackId, fileName: base + '.' + format, count: totalCount };
+    } catch (err) {
+      if (useAuthPipeline && typeof root.MusterExport.setButtonPhase === 'function') {
+        root.MusterExport.setButtonPhase(o.button, 'reset');
+      }
+      throw err;
+    }
   }
 
   const api = {

@@ -755,7 +755,7 @@
 
   function loadRecycleBinPage() {
     var list = el('recycle-bin-list');
-    if (list) list.innerHTML = '<div style="color:var(--ds-mut);font-size:13px;text-align:center;padding:30px 0;">Loading deleted items…</div>';
+    if (list) list.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.list(4) : '<div style="color:var(--ds-mut);font-size:13px;text-align:center;padding:30px 0;">Loading deleted items…</div>';
     Promise.all([
       req('GET', '/api/recycle-bin'),
       isSudo() ? req('GET', '/api/system/backups').catch(function () { return { backups: [] }; }) : Promise.resolve({ backups: [] })
@@ -930,7 +930,7 @@
       card.classList.toggle('active', card.getAttribute('data-rb-id') === id);
     });
     var previewEl = el('ds-rec-preview');
-    if (previewEl) previewEl.innerHTML = '<div style="padding:28px 10px;text-align:center;color:var(--ds-mut);font-size:13px;">Loading restore preview…</div>';
+    if (previewEl) previewEl.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.modal(4) : '<div style="padding:28px 10px;text-align:center;color:var(--ds-mut);font-size:13px;">Loading restore preview…</div>';
     req('GET', '/api/recycle-bin/' + encodeURIComponent(id) + '/preview').then(function (res) {
       if (S.recycleSelectedId !== id) return;
       S.recyclePreview = res.data;
@@ -1247,7 +1247,7 @@
     if (r.step === 1) {
       var listHtml = '';
       if (r.backups === null) {
-        listHtml = '<div style="padding:24px;color:var(--ds-mut);font-size:13px;">Loading Drive backups…</div>';
+        listHtml = window.MusterSkeleton ? window.MusterSkeleton.list(3) : '<div style="padding:24px;color:var(--ds-mut);font-size:13px;">Loading Drive backups…</div>';
       } else if (!r.backups.length) {
         listHtml = '<div style="padding:24px;color:var(--ds-mut);font-size:13px;">No Drive backups listed yet. Upload a .zip backup instead.</div>';
       } else {

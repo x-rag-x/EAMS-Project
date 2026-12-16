@@ -116,7 +116,7 @@
     var h = '<div class="page"><div class="page-in">';
     h += '<div class="ph"><div><h2>' + esc(hello()) + '</h2><p>Every class advisor’s import, in one place. You approve each file before verification, and again before anything is created.</p></div></div>';
     if (S.overviewError) return h + '<div class="errline">' + esc(S.overviewError) + '</div></div></div>';
-    if (!ov) return h + '<div class="loadp"><span class="spin" aria-hidden="true"></span>Loading the overview…</div></div></div>';
+    if (!ov) return h + (window.MusterSkeleton ? window.MusterSkeleton.page(4, 4) : '<div class="loadp"><span class="spin" aria-hidden="true"></span>Loading the overview…</div>') + '</div></div>';
     var k = ov.kpis || {};
     var kpi = function (cls, icon, n, label, act) {
       return '<button class="kpi' + (cls ? ' ' + cls : '') + '" type="button" data-act="' + act + '">' + B.ic(icon) + '<b>' + esc(n) + '</b><span>' + esc(label) + '</span></button>';

@@ -437,4 +437,116 @@ if (typeof window !== 'undefined') {
   window.actionToast = actionToast;
   window.clearActionToastTimers = clearActionToastTimers;
   window.clearDbToasts = clearDbToasts;
+
+  /* ── Universal CSS Skeleton HTML Builders ─────────────────────────────── */
+  function _skInline(width) {
+    return '<span class="ui-skeleton ui-skeleton-inline" style="width:' + (width || '42px') + ';" aria-hidden="true"></span>';
+  }
+  function _skCards(count, withBtn) {
+    var cards = [];
+    var n = count || 6;
+    for (var i = 0; i < n; i++) {
+      cards.push(
+        '<div class="ui-skeleton-card" aria-hidden="true">' +
+        '<div class="ui-skeleton-header">' +
+        '<div class="ui-skeleton ui-skeleton-avatar"></div>' +
+        '<div style="flex:1;min-width:0;">' +
+        '<div class="ui-skeleton ui-skeleton-title" style="width:' + (68 + (i % 3) * 10) + '%;"></div>' +
+        '<div class="ui-skeleton ui-skeleton-line" style="width:' + (42 + (i % 2) * 14) + '%;"></div>' +
+        '</div>' +
+        '</div>' +
+        '<div class="ui-skeleton-pills">' +
+        '<div class="ui-skeleton ui-skeleton-pill"></div>' +
+        '<div class="ui-skeleton ui-skeleton-pill"></div>' +
+        '</div>' +
+        (withBtn ? '<div class="ui-skeleton ui-skeleton-btn"></div>' : '') +
+        '</div>'
+      );
+    }
+    return '<div class="ui-skeleton-grid" aria-busy="true" aria-label="Loading">' + cards.join('') + '</div>';
+  }
+  function _skList(count) {
+    var rows = [];
+    var n = count || 5;
+    for (var i = 0; i < n; i++) {
+      rows.push(
+        '<div class="ui-skeleton-row" aria-hidden="true">' +
+        '<div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div>' +
+        '<div style="flex:1;min-width:0;">' +
+        '<div class="ui-skeleton ui-skeleton-title" style="width:' + (40 + (i % 3) * 14) + '%;height:13px;"></div>' +
+        '<div class="ui-skeleton ui-skeleton-line" style="width:' + (26 + (i % 2) * 12) + '%;height:10px;"></div>' +
+        '</div>' +
+        '<div class="ui-skeleton ui-skeleton-line" style="width:72px;height:22px;border-radius:99px;"></div>' +
+        '<div class="ui-skeleton ui-skeleton-line" style="width:84px;height:28px;border-radius:8px;"></div>' +
+        '</div>'
+      );
+    }
+    return '<div class="ui-skeleton-list" aria-busy="true" aria-label="Loading">' + rows.join('') + '</div>';
+  }
+  function _skTableRows(cols, rows) {
+    var trs = [];
+    var cCount = cols || 6;
+    var rCount = rows || 5;
+    for (var r = 0; r < rCount; r++) {
+      var tds = [];
+      for (var c = 0; c < cCount; c++) {
+        var w = c === 0 ? '28px' : (c === 1 ? '75%' : (c === cCount - 1 ? '56px' : (50 + ((r + c) % 3) * 15) + '%'));
+        tds.push('<td><div class="ui-skeleton ui-skeleton-td" style="width:' + w + ';"></div></td>');
+      }
+      trs.push('<tr class="ui-skeleton-tr" aria-hidden="true">' + tds.join('') + '</tr>');
+    }
+    return trs.join('');
+  }
+  function _skPage(kpis, rows) {
+    var kpiHtml = [];
+    var kCount = kpis || 4;
+    for (var i = 0; i < kCount; i++) {
+      kpiHtml.push(
+        '<div class="ui-skeleton-kpi" aria-hidden="true">' +
+        '<div class="ui-skeleton ui-skeleton-line" style="width:45%;height:10px;"></div>' +
+        '<div class="ui-skeleton ui-skeleton-title" style="width:55%;height:22px;margin-bottom:0;"></div>' +
+        '<div class="ui-skeleton ui-skeleton-line" style="width:70%;height:10px;"></div>' +
+        '</div>'
+      );
+    }
+    return '<div class="ui-skeleton-page" aria-busy="true" aria-label="Loading">' +
+      '<div class="ui-skeleton-kpis">' + kpiHtml.join('') + '</div>' +
+      _skList(rows || 5) +
+      '</div>';
+  }
+  function _skChart(bars) {
+    var b = [];
+    var n = bars || 8;
+    var heights = [45, 72, 58, 88, 64, 92, 50, 76];
+    for (var i = 0; i < n; i++) {
+      b.push('<div class="ui-skeleton ui-skeleton-chart-bar" style="height:' + heights[i % heights.length] + '%;" aria-hidden="true"></div>');
+    }
+    return '<div class="ui-skeleton-chart" aria-busy="true" aria-label="Loading chart">' + b.join('') + '</div>';
+  }
+  function _skForm(fields) {
+    var f = [];
+    var n = fields || 4;
+    for (var i = 0; i < n; i++) {
+      f.push(
+        '<div class="ui-skeleton-field" aria-hidden="true">' +
+        '<div class="ui-skeleton ui-skeleton-line" style="width:' + (28 + (i % 3) * 10) + '%;height:11px;"></div>' +
+        '<div class="ui-skeleton ui-skeleton-line" style="width:100%;height:36px;border-radius:10px;"></div>' +
+        '</div>'
+      );
+    }
+    return '<div class="ui-skeleton-form" aria-busy="true" aria-label="Loading form">' + f.join('') + '</div>';
+  }
+  function _skModal(rows) {
+    return '<div class="ui-skeleton-modal" aria-busy="true" aria-label="Loading">' + _skList(rows || 3) + '</div>';
+  }
+  window.MusterSkeleton = {
+    inline: _skInline,
+    cards: _skCards,
+    list: _skList,
+    tableRows: _skTableRows,
+    page: _skPage,
+    chart: _skChart,
+    form: _skForm,
+    modal: _skModal
+  };
 }

@@ -2333,12 +2333,26 @@ function exportFacilityReport() {
       r.status || 'Active'
     ].map(v => '"' + String(v).replace(/"/g, '""') + '"'));
   });
+  const fileName = `Muster-Campus-Facilities-${todayIST()}.csv`;
+  if (window.MusterExport && typeof window.MusterExport.triggerRows === 'function') {
+    window.MusterExport.triggerRows({
+      reportType: 'rooms-facility',
+      format: 'csv',
+      sourcePortal: 'rooms',
+      sourcePage: window.location.pathname,
+      title: 'Campus Facilities Report',
+      fileName: fileName,
+      headers: headers,
+      rows: rows.slice(1).map(r => r.map(v => String(v).replace(/^"|"$/g, '').replace(/""/g, '"')))
+    });
+    return;
+  }
   const csv = rows.map(r => r.join(',')).join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `Muster-Campus-Facilities-${todayIST()}.csv`;
+  a.download = fileName;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

@@ -32,6 +32,7 @@ const ACTIONS = [
   'edit',
   'delete',
   'export',
+  'download',
   'assign',
   'change',
   'approve',
@@ -68,8 +69,8 @@ const PAGE_REGISTRY = {
   export: {
     file: 'export.html',
     name: 'Export Center',
-    tabs: ['dash', 'student', 'class', 'subject', 'teacher', 'dept', 'bulk', 'scheduled', 'templates', 'history'],
-    actions: ['view', 'create', 'export']
+    tabs: ['dash', 'student', 'class', 'subject', 'teacher', 'dept', 'bulk', 'tt', 'scheduled', 'templates', 'history', 'authorize'],
+    actions: ['view', 'create', 'export', 'download']
   },
   logs: {
     file: 'logs.html',
@@ -293,38 +294,38 @@ function buildPagesDictionary(userDoc, access) {
     return pages;
   }
 
-  // Super Admin identity (Template grants from role_access_plan.md)
+  // Super Admin identity: Department-level ALL actions on Admin & Export
   if (flags.isSuper || access.isSuperAdmin || access.tier === 'superAdmin') {
     pages.admin = {
-      module: '-depts,-logs',
-      actions: ['view', 'create', 'edit', 'delete', 'assign'],
+      module: '*',
+      actions: ['view', 'create', 'edit', 'delete', 'assign', 'export'],
       scope: 'department',
       dept: userDept,
       deptId: userDeptId,
-      allowedTabs: parseAllowedTabs('admin', '-depts,-logs'),
+      allowedTabs: parseAllowedTabs('admin', '*'),
       tabActions: {
-        students: ['view', 'create', 'edit', 'delete'],
-        teachers: ['view', 'create', 'edit', 'delete'],
-        roles: ['view', 'assign'],
-        struct: ['view'],
-        reports: ['view']
+        students: ['view', 'create', 'edit', 'delete', 'export'],
+        teachers: ['view', 'create', 'edit', 'delete', 'export'],
+        roles: ['view', 'create', 'edit', 'delete', 'assign'],
+        struct: ['view', 'create', 'edit', 'delete'],
+        reports: ['view', 'create', 'export']
       }
     };
     pages.manage = {
       module: '*',
-      actions: ['view'],
+      actions: ['view', 'create', 'edit', 'export', 'change', 'publish'],
       scope: 'department',
       dept: userDept,
       deptId: userDeptId,
       allowedTabs: parseAllowedTabs('manage', '*')
     };
     pages.export = {
-      module: '-history',
-      actions: ['view', 'export'],
+      module: '*',
+      actions: ['view', 'create', 'export', 'download'],
       scope: 'department',
       dept: userDept,
       deptId: userDeptId,
-      allowedTabs: parseAllowedTabs('export', '-history')
+      allowedTabs: parseAllowedTabs('export', '*')
     };
 
     // Check if bulk is explicitly enabled for this Super Admin
@@ -421,9 +422,10 @@ function buildPagesDictionary(userDoc, access) {
   const specialsList = Array.isArray(userDoc?.specials) ? userDoc.specials : [];
   const isTtCoord = Boolean(
     userDoc?.isTimeTableCoordinator ||
+    userDoc?.isSecondaryTimeTableCoordinator ||
     access?.isTimeTableCoordinator ||
     flags?.isTimeTableCoordinator ||
-    specialsList.some(s => s && s.option === 'isTimeTableCoordinator' && s.value !== false && s.value !== 'false')
+    specialsList.some(s => s && (s.option === 'isTimeTableCoordinator' || s.option === 'isSecondaryTimeTableCoordinator') && s.value !== false && s.value !== 'false')
   );
 
   let ttDept = userDoc?.TTdeptName || null;
@@ -436,16 +438,29 @@ function buildPagesDictionary(userDoc, access) {
   }
   if (!ttDept) ttDept = userDept;
 
-  if (isTtCoord && !pages.timetable) {
-    const reg = PAGE_REGISTRY.timetable;
-    pages.timetable = {
-      module: '*',
-      actions: reg ? [...reg.actions] : ['view', 'create', 'edit', 'delete', 'export', 'change', 'approve', 'publish'],
-      scope: 'department',
-      dept: ttDept,
-      deptId: userDeptId,
-      allowedTabs: ['*']
-    };
+  if (isTtCoord) {
+    if (!pages.timetable) {
+      const reg = PAGE_REGISTRY.timetable;
+      pages.timetable = {
+        module: '*',
+        actions: reg ? [...reg.actions] : ['view', 'create', 'edit', 'delete', 'export', 'change', 'approve', 'publish'],
+        scope: 'department',
+        dept: ttDept,
+        deptId: userDeptId,
+        allowedTabs: ['*']
+      };
+    }
+    // TTC: all department-level exports
+    if (!pages.export) {
+      pages.export = {
+        module: '*',
+        actions: ['view', 'create', 'export', 'download'],
+        scope: 'department',
+        dept: ttDept,
+        deptId: userDeptId,
+        allowedTabs: ['*']
+      };
+    }
   }
 
   const isHod = Boolean(
@@ -472,11 +487,29 @@ function buildPagesDictionary(userDoc, access) {
     userDoc?.isPrincipal ||
     specialsList.some(s => s && s.option === 'isPrincipal' && s.value !== false && s.value !== 'false')
   );
-  if (isPrincipal && !pages.timetable) {
-    const reg = PAGE_REGISTRY.timetable;
-    pages.timetable = {
+  const isController = Boolean(
+    isPrincipal ||
+    userDoc?.isController ||
+    userDoc?.role === 'controller' ||
+    userDoc?.isCoE ||
+    flags.isController
+  );
+  if (isController) {
+    if (!pages.timetable) {
+      const reg = PAGE_REGISTRY.timetable;
+      pages.timetable = {
+        module: '*',
+        actions: reg ? [...reg.actions] : ['view', 'create', 'edit', 'export', 'change', 'approve', 'publish'],
+        scope: 'institution',
+        dept: null,
+        deptId: null,
+        allowedTabs: ['*']
+      };
+    }
+    // Controller / Principal: ALL exports (institution-wide)
+    pages.export = {
       module: '*',
-      actions: reg ? [...reg.actions] : ['view', 'create', 'edit', 'export', 'change', 'approve', 'publish'],
+      actions: ['view', 'create', 'export', 'download'],
       scope: 'institution',
       dept: null,
       deptId: null,

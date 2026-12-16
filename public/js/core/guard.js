@@ -576,7 +576,9 @@
         '<div class="mmd-icon-tile" style="background:#e8f5ec;color:#166534;">' + shieldSvg + '</div>'
         + '<h2 class="mmd-title">Special access during maintenance</h2>'
         + '<p class="mmd-sub">These people stay signed in with full portal access.</p>'
-        + '<div class="mmd-spec-list" id="mmd-spec-who-list"><div style="padding:14px 0;text-align:center;color:#55705a;font-size:13px;">Loading…</div></div>'
+        + '<div class="mmd-spec-list" id="mmd-spec-who-list">'
+        + (typeof window.MusterSkeleton === 'object' ? window.MusterSkeleton.modal(3) : '<div class="ui-skeleton-list" aria-busy="true" aria-label="Loading"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:32px;height:32px;border-radius:50%;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:55%;height:12px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:35%;height:10px;"></div></div></div></div>')
+        + '</div>'
         + '<button type="button" class="mmd-btn-pri" id="mmd-close-who-btn">Close</button>'
       );
       var cBtn = document.getElementById('mmd-close-who-btn');
@@ -1510,7 +1512,7 @@
       var currentTab = params.get('tab') || params.get('page') ||
         (routed && window.location.pathname.split('/').filter(Boolean).length > 1 ? routed.legacyTab : null);
       // 'profile' is the user's own account view (its data comes from /api/profile/me), not a permissioned tab
-        if (currentTab && currentTab !== 'profile' && currentTab !== 'notifications' && !self.canTab(pageKey, currentTab)) {
+        if (currentTab && currentTab !== 'profile' && currentTab !== 'notifications' && currentTab !== 'authorize' && !self.canTab(pageKey, currentTab)) {
         var fallbackTab = (allowedTabs && allowedTabs.length && allowedTabs[0] !== '*')
           ? allowedTabs[0]
           : 'overview';
@@ -1685,8 +1687,9 @@
         }
 
         var isAllowed = data.pages && (Boolean(data.pages[pageKey]) || Boolean(data.pages[pageKey.replace(/\.html$/, '')]));
+        var isExportAuthorizeGate = !isStudentRole && pageKey === 'export' && /^\/export\/authorize(?:\/|$)/i.test(window.location.pathname || '');
 
-        if (!isAllowed && pageKey !== 'index' && pageKey !== 'selector' && pageKey !== 'timetable-share') {
+        if (!isAllowed && !isExportAuthorizeGate && pageKey !== 'index' && pageKey !== 'selector' && pageKey !== 'timetable-share') {
           sessionStorage.setItem('eams_flash_toast', JSON.stringify({
             msg: "You don't have access to " + pageKey,
             type: 'error'
@@ -1976,8 +1979,9 @@
         }
 
         var isAllowed = data.pages && (Boolean(data.pages[pageKey]) || Boolean(data.pages[pageKey.replace(/\.html$/, '')]));
+        var isExportAuthorizeGate = !isStudentRole && pageKey === 'export' && /^\/export\/authorize(?:\/|$)/i.test(window.location.pathname || '');
 
-        if (!isAllowed) {
+        if (!isAllowed && !isExportAuthorizeGate) {
           sessionStorage.setItem('eams_flash_toast', JSON.stringify({
             msg: "You don't have access to " + pageKey,
             type: 'error'

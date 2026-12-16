@@ -304,8 +304,10 @@
           <div class="live-main-content">
             
             <div id="board-view-grid">
-              <div class="tiles-grid-wrap" id="board-tiles-container">
-                <div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--tmu);">Loading classroom sessions…</div>
+              <div class="tiles-grid-wrap" id="board-tiles-container" aria-busy="true" aria-label="Loading classroom sessions">
+                <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:65%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:45%;"></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div></div>
+                <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:72%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:50%;"></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div></div>
+                <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:60%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:40%;"></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div></div>
               </div>
             </div>
 
@@ -327,7 +329,7 @@
                     </tr>
                   </thead>
                   <tbody id="matrix-tbody">
-                    <tr><td colspan="9" style="text-align:center;padding:30px;color:var(--tmu);">Loading day matrix…</td></tr>
+                    <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td></tr>
                   </tbody>
                 </table>
               </div>
@@ -426,7 +428,7 @@
             </div>
             <div class="chart-container" id="chart-bars-wrap">
               
-              <div class="chart-placeholder">Loading attendance trends…</div>
+              <div class="ui-skeleton-chart" aria-busy="true" aria-label="Loading attendance trends"><div class="ui-skeleton ui-skeleton-chart-bar" style="height:45%;"></div><div class="ui-skeleton ui-skeleton-chart-bar" style="height:72%;"></div><div class="ui-skeleton ui-skeleton-chart-bar" style="height:58%;"></div><div class="ui-skeleton ui-skeleton-chart-bar" style="height:88%;"></div><div class="ui-skeleton ui-skeleton-chart-bar" style="height:64%;"></div><div class="ui-skeleton ui-skeleton-chart-bar" style="height:80%;"></div></div>
             </div>
           </div>
 
@@ -508,8 +510,8 @@
               </div>
               <button type="button" class="btn btn-sm btn-sec" onclick="loadLiveAlerts()"><re-icon icon="refresh" size="13"></re-icon> Refresh Alerts</button>
             </div>
-            <div id="full-alerts-container">
-              <div style="text-align:center;padding:30px;color:var(--tmu);">Loading alerts…</div>
+            <div id="full-alerts-container" aria-busy="true" aria-label="Loading alerts">
+              <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:50%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:35%;height:10px;"></div></div></div></div>
             </div>
           </div>
         </div>
@@ -554,8 +556,8 @@
         <div class="ctrl-inbox-shell" id="ctrl-inbox-shell">
           
           <div class="ctrl-inbox-list-pane" id="ctrl-inbox-list-pane">
-            <div id="inbox-items-container" class="ctrl-inbox-items-container">
-              <div style="text-align:center;padding:40px;color:var(--tmu);">Loading approvals queue…</div>
+            <div id="inbox-items-container" class="ctrl-inbox-items-container" aria-busy="true" aria-label="Loading approvals queue">
+              <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:48%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:32%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:84px;height:28px;border-radius:8px;"></div></div><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:56%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:38%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:84px;height:28px;border-radius:8px;"></div></div></div>
             </div>
           </div>
 
@@ -659,7 +661,7 @@
                 </tr>
               </thead>
               <tbody id="calendar-tbody">
-                <tr><td colspan="6" class="text-center">Loading academic calendar…</td></tr>
+                <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50px;"></div></td></tr>
               </tbody>
             </table>
           </div>
@@ -2711,6 +2713,7 @@
   <script src="/js/core/session.js?v=3.0.0-sb1"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
+  <script src="/js/shared/exportTrigger.shared.js?v=1.0.0"></script>
   <script src="/js/core/toast.js"></script>
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/modal.js"></script>

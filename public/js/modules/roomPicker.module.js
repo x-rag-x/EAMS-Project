@@ -611,10 +611,7 @@
 
         <!-- Room List / Tree View -->
         <div id="rp-rooms-container" class="rp-body">
-          <div class="rp-loading">
-            <div class="rp-spinner"></div>
-            <span>Loading registered campus rooms...</span>
-          </div>
+          ${window.MusterSkeleton ? window.MusterSkeleton.cards(4, false) : '<div class="rp-loading"><div class="rp-spinner"></div><span>Loading registered campus rooms...</span></div>'}
         </div>
 
         <!-- Footer -->

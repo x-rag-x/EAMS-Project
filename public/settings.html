@@ -1325,8 +1325,9 @@
           <div style="font-size:12px;color:var(--tmu);margin-bottom:14px;line-height:1.5;">
             Configure individual passing/exam eligibility attendance thresholds per syllabus regulation (e.g. Regulation 2021, 2025). Any regulation without an override will inherit the default minimum requirement (<strong id="acad-global-min-badge" style="color:var(--gD);">75%</strong>).
           </div>
-          <div id="acad-regulations-grid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(280px, 1fr));gap:14px;">
-            <div style="color:var(--tdi);font-size:12px;padding:12px 0;">Loading curriculum regulations…</div>
+          <div id="acad-regulations-grid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(280px, 1fr));gap:14px;" aria-busy="true" aria-label="Loading curriculum regulations">
+            <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:65%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:45%;"></div></div>
+            <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:58%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:40%;"></div></div>
           </div>
         </div>
       </div>
@@ -1407,8 +1408,8 @@
           </button>
         </div>
 
-        <div id="history-list-container">
-          <div style="text-align:center;padding:40px;color:var(--tmu);">Loading change history…</div>
+        <div id="history-list-container" aria-busy="true" aria-label="Loading change history">
+          <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:48%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:32%;height:10px;"></div></div></div><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:54%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:36%;height:10px;"></div></div></div></div>
         </div>
 
         <div id="history-pagination" style="display:flex;align-items:center;justify-content:space-between;margin-top:20px;padding-top:16px;border-top:1px solid var(--brl);">

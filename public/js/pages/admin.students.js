@@ -571,7 +571,7 @@
   function paintDrawer() {
     var el = drawerBox();
     if (!el) return;
-    el.innerHTML = drawer.data ? drawerHtml(drawer.data, drawer.tab) : '<p class="stx-none">Loading…</p>';
+    el.innerHTML = drawer.data ? drawerHtml(drawer.data, drawer.tab) : (window.MusterSkeleton ? window.MusterSkeleton.modal(5) : '<p class="stx-none">Loading…</p>');
   }
 
   function loadDrawer() {

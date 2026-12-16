@@ -662,14 +662,19 @@
       })();
 
     const capTxt = (target.hasPolicy && target.allowedMax !== null) ? String(target.allowedMax) : '—';
+    const limDoc = (ctx.getTeacherPolicyLimits && ctx.getTeacherPolicyLimits(selectedTeacher, null)?.tDoc) || null;
+    const tDoc = target.tDoc || limDoc;
+    const displayHeadingName = (tDoc && tDoc.displayName && String(tDoc.displayName).trim())
+      ? String(tDoc.displayName).trim()
+      : selectedTeacher;
 
     const hero = `
       <div class="wl-hero-card">
         <div class="wl-hero-left">
-          <span class="wl-hero-avatar">${esc(initials(selectedTeacher))}</span>
+          <span class="wl-hero-avatar">${esc(initials(displayHeadingName))}</span>
           <div>
             <h2 class="wl-hero-title">
-              <span>${esc(selectedTeacher)}</span>
+              <span>${esc(displayHeadingName)}</span>
               ${target.dept ? `<span class="wl-dept-tag">${esc(target.dept)}</span>` : ''}
               ${statusPillHtml(target)}
             </h2>
@@ -923,14 +928,21 @@
       if (!val) return;
       item.classList.add('wl-has-hover');
       item.querySelectorAll('.ttx-card-wrap').forEach(card => {
-        let raw = '';
-        if (kind === 'subject') raw = card.dataset.ttxSubject || '';
-        else if (kind === 'section') raw = card.dataset.ttxSection || '';
-        else if (kind === 'room') raw = card.dataset.ttxRoom || '';
-        const norm = raw.trim().toLowerCase();
-        const isMatch = kind === 'section'
-          ? norm.split(/[,/]+/).map(s => s.trim()).includes(val) || norm === val
-          : norm === val;
+        let isMatch = false;
+        if (kind === 'subject') {
+          const normSub = String(card.dataset.ttxSubject || '').trim().toLowerCase();
+          const normRaw = String(card.dataset.ttxSubjectRaw || '').trim().toLowerCase();
+          isMatch = normSub === val || normRaw === val
+            || normSub.endsWith(' ' + val) || val.endsWith(' ' + normSub)
+            || (normRaw && (normRaw.endsWith(' ' + val) || val.endsWith(' ' + normRaw)));
+        } else if (kind === 'section') {
+          const normSec = String(card.dataset.ttxSection || '').trim().toLowerCase();
+          isMatch = normSec.split(/[,/]+/).map(s => s.trim()).includes(val) || normSec === val;
+        } else if (kind === 'room') {
+          const normRm = String(card.dataset.ttxRoom || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const normVal = val.replace(/\s+/g, ' ');
+          isMatch = normRm === normVal || normRm.replace(/[\s-]+/g, '') === normVal.replace(/[\s-]+/g, '');
+        }
         card.classList.toggle('wl-slot-hl', isMatch);
       });
     }

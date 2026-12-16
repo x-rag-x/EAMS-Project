@@ -30,12 +30,17 @@
     lastOverviewScreen: '',
     _restoringUrl: false,
     screen: 'picker', // 'picker' | 'board' | 'month' | 'week' | 'day'
-    env: 'development',
+    env: 'production',
     month: '',
     today: '',
     overview: null,
     activeDeptId: '',
     activeClassId: '',
+    activeFacultyId: '',
+    facultySearch: '',
+    activeRoomId: '',
+    roomSearch: '',
+    roomTypeFilter: 'ALL',
     selectedDate: '',
     boardData: null,
     boardFilterYear: 'ALL',
@@ -44,6 +49,12 @@
     monthData: null,
     weekData: null,
     dayData: null,
+    facultyMonthData: null,
+    facultyWeekData: null,
+    facultyDayData: null,
+    roomMonthData: null,
+    roomWeekData: null,
+    roomDayData: null,
     showVersionDrawer: false,
     compareVer: null,
     popover: null, // { type: 'board-cell'|'reset-day', x, y, payload }
@@ -100,6 +111,51 @@
     } else if (typeof global.showToast === 'function') {
       global.showToast(msg, type || 'info');
     }
+  }
+
+  async function runBtnWork(btn, busyText, doneText, fn) {
+    if (!btn) return fn();
+    const origHtml = btn.innerHTML;
+    const origDisabled = btn.disabled;
+    btn.disabled = true;
+    btn.textContent = busyText;
+    try {
+      const res = await fn();
+      btn.textContent = doneText;
+      return res;
+    } catch (err) {
+      btn.textContent = 'Failed';
+      btn.title = (err && err.message) ? err.message : 'Action failed';
+      setTimeout(() => {
+        if (btn.isConnected) {
+          btn.innerHTML = origHtml;
+          btn.disabled = origDisabled;
+        }
+      }, 1400);
+      throw err;
+    }
+  }
+
+  function syncMxmGliders() {
+    if (!S.mountEl) return;
+    S.mountEl.querySelectorAll('.tt-hub-pills.has-glider').forEach(rail => {
+      const glider = rail.querySelector('.tt-hub-pill-glider');
+      const activeBtn = rail.querySelector('.tt-hub-filter-btn.is-active, .on');
+      if (!glider || !activeBtn) return;
+      const x = activeBtn.offsetLeft;
+      const w = activeBtn.offsetWidth;
+      if (!w) return;
+      glider.classList.add('no-anim');
+      rail.style.setProperty('--tt-glider-x', x + 'px');
+      rail.style.setProperty('--tt-glider-w', w + 'px');
+      glider.style.opacity = '1';
+      void glider.offsetWidth;
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => glider.classList.remove('no-anim'));
+      } else {
+        glider.classList.remove('no-anim');
+      }
+    });
   }
 
   function svgIcon(name, size = 16) {
@@ -171,6 +227,40 @@
       || null;
   }
 
+  function getFacultySlug(teacherId) {
+    const list = S.overview?.facultyCards || S.overview?.teachers || [];
+    const f = list.find(x => String(x._id) === String(teacherId))
+      || (S.facultyMonthData?.facultyInfo && String(S.facultyMonthData.facultyInfo._id) === String(teacherId) ? S.facultyMonthData.facultyInfo : null)
+      || (S.facultyWeekData?.facultyInfo && String(S.facultyWeekData.facultyInfo._id) === String(teacherId) ? S.facultyWeekData.facultyInfo : null)
+      || (S.facultyDayData?.facultyInfo && String(S.facultyDayData.facultyInfo._id) === String(teacherId) ? S.facultyDayData.facultyInfo : null);
+    return f ? slugifyText(f.trackId || f.displayName || f.name) : '';
+  }
+
+  function resolveFacultyBySlug(slug, deptId) {
+    const want = slugifyText(slug);
+    if (!want) return null;
+    const list = S.overview?.facultyCards || S.overview?.teachers || [];
+    return list.find(f => (!deptId || String(f.deptId) === String(deptId)) && (slugifyText(f.trackId) === want || slugifyText(f.displayName || f.name) === want || slugifyText(f.name) === want))
+      || list.find(f => slugifyText(f.trackId) === want || slugifyText(f.displayName || f.name) === want || slugifyText(f.name) === want)
+      || null;
+  }
+
+  function getRoomSlug(roomId) {
+    const list = S.overview?.roomCards || S.overview?.rooms || [];
+    const r = list.find(x => String(x._id) === String(roomId))
+      || (S.roomMonthData?.roomInfo && String(S.roomMonthData.roomInfo._id) === String(roomId) ? S.roomMonthData.roomInfo : null)
+      || (S.roomWeekData?.roomInfo && String(S.roomWeekData.roomInfo._id) === String(roomId) ? S.roomWeekData.roomInfo : null)
+      || (S.roomDayData?.roomInfo && String(S.roomDayData.roomInfo._id) === String(roomId) ? S.roomDayData.roomInfo : null);
+    return r ? slugifyText(r.hallNo || r.name) : '';
+  }
+
+  function resolveRoomBySlug(slug) {
+    const want = slugifyText(slug);
+    if (!want) return null;
+    const list = S.overview?.roomCards || S.overview?.rooms || [];
+    return list.find(r => slugifyText(r.hallNo) === want || slugifyText(r.name) === want) || null;
+  }
+
   function buildCurrentUrl() {
     if (!global.MusterRoute || !S.overview) return null;
     const parts = {
@@ -178,15 +268,48 @@
       tab: 'manage-matrix',
       query: {}
     };
-    if (S.env === 'production') {
-      parts.query.env = 'prod';
-    } else if (S.env === 'development' && S.overview?.user?.canAccessDev !== false) {
-      parts.query.env = 'dev';
-    }
+    parts.query.env = 'prod';
     const dSlug = getDeptSlug(S.activeDeptId);
     if (dSlug) parts.mxmDept = dSlug;
 
-    if (S.screen === 'month' || S.screen === 'week' || S.screen === 'day') {
+    if (S.screen === 'room-month' || S.screen === 'room-week' || S.screen === 'room-day') {
+      const rSlug = getRoomSlug(S.activeRoomId);
+      if (dSlug && rSlug) {
+        parts.mxmRoom = rSlug;
+        if ((S.screen === 'room-week' || S.screen === 'room-day') && /^\d{4}-\d{2}-\d{2}$/.test(String(S.selectedDate || ''))) {
+          parts.mxmMode = S.screen;
+          parts.mxmDate = S.selectedDate;
+        } else if (/^\d{4}-\d{2}$/.test(String(S.month || ''))) {
+          parts.mxmMonth = S.month;
+        }
+      }
+    } else if (S.screen === 'room-picker') {
+      if (dSlug && /^\d{4}-\d{2}$/.test(String(S.month || ''))) {
+        parts.mxmMonth = S.month;
+      }
+      parts.query.view = 'rooms';
+    } else if (S.screen === 'faculty-month' || S.screen === 'faculty-week' || S.screen === 'faculty-day') {
+      const fSlug = getFacultySlug(S.activeFacultyId);
+      if (dSlug && fSlug) {
+        parts.mxmFaculty = fSlug;
+        if ((S.screen === 'faculty-week' || S.screen === 'faculty-day') && /^\d{4}-\d{2}-\d{2}$/.test(String(S.selectedDate || ''))) {
+          parts.mxmMode = S.screen;
+          parts.mxmDate = S.selectedDate;
+        } else if (/^\d{4}-\d{2}$/.test(String(S.month || ''))) {
+          parts.mxmMonth = S.month;
+        }
+      }
+    } else if (S.screen === 'faculty-radar') {
+      if (dSlug && /^\d{4}-\d{2}$/.test(String(S.month || ''))) {
+        parts.mxmMonth = S.month;
+      }
+      parts.query.view = 'faculty-radar';
+    } else if (S.screen === 'faculty-picker') {
+      if (dSlug && /^\d{4}-\d{2}$/.test(String(S.month || ''))) {
+        parts.mxmMonth = S.month;
+      }
+      parts.query.view = 'faculty';
+    } else if (S.screen === 'month' || S.screen === 'week' || S.screen === 'day') {
       const cSlug = getClassSlug(S.activeClassId);
       if (dSlug && cSlug) {
         parts.mxmCls = cSlug;
@@ -201,6 +324,7 @@
       if (dSlug && /^\d{4}-\d{2}$/.test(String(S.month || ''))) {
         parts.mxmMonth = S.month;
       }
+      parts.query.view = 'board';
     } else if (S.screen === 'picker') {
       if (dSlug && /^\d{4}-\d{2}$/.test(String(S.month || ''))) {
         parts.mxmMonth = S.month;
@@ -231,19 +355,48 @@
 
   function renderOverviewHeader() {
     const activeDeptId = S.activeDeptId || S.overview?.activeDeptId || S.overview?.departments?.[0]?._id || '';
-    const subText = (S.screen === 'board' || S.screen === 'month')
-      ? 'Every class and date for the department on one board. Click any square to adjust that day alone.'
-      : 'Pick a class to open its month. Every day can be adjusted on its own, without touching the weekly timetable.';
+    const isFacultyDomain = S.screen.startsWith('faculty-');
+    const isRoomDomain = S.screen.startsWith('room-');
+    const activeDomain = isRoomDomain ? 'rooms' : (isFacultyDomain ? 'faculty' : 'classes');
+    const classSub = S.screen === 'board' ? 'board' : 'picker';
+    const facultySub = S.screen === 'faculty-radar' ? 'faculty-radar' : 'faculty-picker';
+    const showClassSub = activeDomain === 'classes' && (S.screen === 'picker' || S.screen === 'board');
+    const showFacultySub = activeDomain === 'faculty' && (S.screen === 'faculty-picker' || S.screen === 'faculty-radar');
+
+    const subText = activeDomain === 'rooms'
+      ? 'Inspect lecture hall & laboratory occupancy, exam allocations, and hall changes across the month.'
+      : (activeDomain === 'faculty'
+        ? 'View each faculty member’s monthly schedule, substitution duties, and approved leaves.'
+        : (S.screen === 'board'
+          ? 'Every class and date for the department on one board. Click any square to adjust that day alone.'
+          : 'Pick a class to open its month. Every day can be adjusted on its own, without touching the weekly timetable.'));
+
     return `
-      <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
-        <div style="flex:1;min-width:260px">
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div>
           <h1 style="margin:0;font-size:28px;font-weight:700;letter-spacing:-.01em">Manage &times; Matrix</h1>
           <p style="margin:4px 0 0;color:var(--mut)">${esc(subText)}</p>
         </div>
-        ${activeDeptId ? `
-          <div class="sg" role="tablist" aria-label="Manage Matrix overview layout" style="width:248px;flex:none">
-            <button type="button" role="tab" aria-selected="${S.screen === 'board'}" class="${S.screen === 'board' ? 'on' : ''}" data-mxm-open-board="${esc(activeDeptId)}">Month Board</button>
-            <button type="button" role="tab" aria-selected="${S.screen === 'picker'}" class="${S.screen === 'picker' ? 'on' : ''}" data-mxm-go="picker">Class Cards</button>
+        ${(activeDeptId || showClassSub || showFacultySub) ? `
+          <div class="mt-mxm-ext-bar" style="display:flex;align-items:center;justify-content:flex-start;gap:12px;flex-wrap:wrap">
+            ${activeDeptId ? `
+              <div class="sg" role="tablist" aria-label="Manage Matrix domain" style="width:296px;max-width:100%;flex:none">
+                <button type="button" role="tab" aria-selected="${activeDomain === 'classes'}" class="${activeDomain === 'classes' ? 'on' : ''}" data-mxm-go="picker">Classes</button>
+                <button type="button" role="tab" aria-selected="${activeDomain === 'faculty'}" class="${activeDomain === 'faculty' ? 'on' : ''}" data-mxm-go="faculty-picker">Faculty</button>
+                <button type="button" role="tab" aria-selected="${activeDomain === 'rooms'}" class="${activeDomain === 'rooms' ? 'on' : ''}" data-mxm-go="room-picker">Rooms</button>
+              </div>
+            ` : '<div></div>'}
+            ${showClassSub ? `
+              <div class="sg" role="tablist" aria-label="Manage Matrix sub-view" style="flex:none">
+                <button type="button" role="tab" aria-selected="${classSub === 'picker'}" class="${classSub === 'picker' ? 'on' : ''}" data-mxm-go="picker">Class Cards</button>
+                <button type="button" role="tab" aria-selected="${classSub === 'board'}" class="${classSub === 'board' ? 'on' : ''}" data-mxm-open-board="${esc(activeDeptId)}">Month Board</button>
+              </div>
+            ` : (showFacultySub ? `
+              <div class="sg" role="tablist" aria-label="Manage Matrix sub-view" style="flex:none">
+                <button type="button" role="tab" aria-selected="${facultySub === 'faculty-picker'}" class="${facultySub === 'faculty-picker' ? 'on' : ''}" data-mxm-go="faculty-picker">Faculty Cards</button>
+                <button type="button" role="tab" aria-selected="${facultySub === 'faculty-radar'}" class="${facultySub === 'faculty-radar' ? 'on' : ''}" data-mxm-go="faculty-radar">Sub &amp; Leave Radar</button>
+              </div>
+            ` : '')}
           </div>
         ` : ''}
       </div>
@@ -294,12 +447,15 @@
     return `
       <div class="mt">
         <div class="ldb" style="margin:-8px 0 16px"></div>
-        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
-          <div style="flex:1;min-width:260px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;flex-direction:column;gap:8px">
             <span class="sk" style="display:block;width:230px;height:30px;border-radius:9px"></span>
             <span class="sk" style="display:block;width:440px;max-width:100%;height:14px;border-radius:6px"></span>
           </div>
-          <span class="sk" style="display:block;width:248px;height:44px;border-radius:12px;flex:none"></span>
+          <div style="display:flex;align-items:center;justify-content:flex-start;gap:12px;flex-wrap:wrap">
+            <span class="sk" style="display:block;width:296px;height:44px;border-radius:12px;flex:none"></span>
+            <span class="sk" style="display:block;width:236px;height:44px;border-radius:999px;flex:none"></span>
+          </div>
         </div>
         <div style="height:18px"></div>
         <div class="mt-stepper">
@@ -355,12 +511,15 @@
     return `
       <div class="mt">
         <div class="ldb" style="margin:-8px 0 16px"></div>
-        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
-          <div style="flex:1;min-width:260px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;flex-direction:column;gap:8px">
             <span class="sk" style="display:block;width:230px;height:30px;border-radius:9px"></span>
             <span class="sk" style="display:block;width:460px;max-width:100%;height:14px;border-radius:6px"></span>
           </div>
-          <span class="sk" style="display:block;width:248px;height:44px;border-radius:12px;flex:none"></span>
+          <div style="display:flex;align-items:center;justify-content:flex-start;gap:12px;flex-wrap:wrap">
+            <span class="sk" style="display:block;width:296px;height:44px;border-radius:12px;flex:none"></span>
+            <span class="sk" style="display:block;width:236px;height:44px;border-radius:999px;flex:none"></span>
+          </div>
         </div>
         <div style="height:18px"></div>
         <section style="border-radius:26px;background:linear-gradient(120deg,#14122b 0%,#1d1b3a 62%,#3b3770 100%);padding:26px 32px;display:flex;gap:28px;align-items:center;flex-wrap:wrap">
@@ -523,12 +682,15 @@
     return `
       <div class="mt">
         <div class="ldb" style="margin:-8px 0 16px"></div>
-        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
-          <div style="flex:1;min-width:260px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;flex-direction:column;gap:8px">
             <span class="sk" style="display:block;width:230px;height:30px;border-radius:9px"></span>
             <span class="sk" style="display:block;width:460px;max-width:100%;height:14px;border-radius:6px"></span>
           </div>
-          <span class="sk" style="display:block;width:248px;height:44px;border-radius:12px;flex:none"></span>
+          <div style="display:flex;align-items:center;justify-content:flex-start;gap:12px;flex-wrap:wrap">
+            <span class="sk" style="display:block;width:296px;height:44px;border-radius:12px;flex:none"></span>
+            <span class="sk" style="display:block;width:236px;height:44px;border-radius:999px;flex:none"></span>
+          </div>
         </div>
         <div style="height:18px"></div>
         <section style="border-radius:26px;background:linear-gradient(120deg,#14122b 0%,#1d1b3a 62%,#3b3770 100%);padding:26px 32px;display:flex;gap:28px;align-items:center;flex-wrap:wrap">
@@ -604,10 +766,15 @@
     for (const d of heatmap) {
       let bg = '#dfddf3';
       let extra = '';
-      if (d.type === 'leave') bg = '#e7e6f1';
-      else if (d.type === 'exam') bg = '#1d1b3a';
-      else if (d.type === 'half') bg = '#b4b0e0';
-      if (d.edited) extra = 'box-shadow:inset 0 -3px 0 #ff6b4a;';
+      if (d.onLeave) {
+        bg = '#fef3c7';
+        extra = 'box-shadow:inset 0 -3px 0 #d97706;';
+      } else {
+        if (d.type === 'leave') bg = '#e7e6f1';
+        else if (d.type === 'exam') bg = '#1d1b3a';
+        else if (d.type === 'half') bg = '#b4b0e0';
+        if (d.hasSub || d.edited) extra = 'box-shadow:inset 0 -3px 0 #ff6b4a;';
+      }
       cells.push(`<i style="background:${bg};${extra}"></i>`);
     }
     return `<div class="mt-mini-heat" aria-hidden="true">${cells.join('')}</div>`;
@@ -678,7 +845,7 @@
             </div>
             <div class="mt-dept-note">
               ${svgIcon('info', 15)}
-              <span>Mathematics and English teach inside other departments&rsquo; classes, so their substitutions show up in each class.</span>
+              <span>Only supportive departments will be listed.</span>
             </div>
           </section>
 
@@ -725,6 +892,869 @@
             </div>
           </section>
         </div>
+      </div>
+    `;
+  }
+
+  function renderFacultyPicker() {
+    const ov = S.overview || {};
+    const depts = ov.departments || [];
+    const facultyAll = ov.facultyCards || ov.teachers || [];
+    const activeDept = depts.find(d => String(d._id) === String(S.activeDeptId)) || depts[0] || null;
+    const deptFaculty = activeDept
+      ? facultyAll.filter(f => String(f.deptId || '') === String(activeDept._id))
+      : facultyAll;
+    const q = String(S.facultySearch || '').trim().toLowerCase();
+    const filtered = q
+      ? deptFaculty.filter(f =>
+          String(f.displayName || f.name || '').toLowerCase().includes(q)
+          || String(f.name || '').toLowerCase().includes(q)
+          || String(f.designation || '').toLowerCase().includes(q)
+          || (f.classesList || []).some(c => String(c).toLowerCase().includes(q)))
+      : deptFaculty;
+
+    const monthLabel = formatMonthLabel(S.month);
+    const monthNameOnly = monthLabel.split(' ')[0] || 'Month';
+    const maxEdited = Math.max(12, ...depts.map(d => d.editedDaysCount || 0));
+
+    return `
+      <div class="mt">
+        ${renderOverviewHeader()}
+        <div style="height:18px"></div>
+        <div class="mt-picker-layout">
+          <section class="card" style="padding:20px 22px;display:flex;flex-direction:column;gap:14px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <h2 style="margin:0;font-size:17px;font-weight:700">Departments</h2>
+              <div style="display:flex;align-items:center;gap:4px">
+                <button type="button" class="ib" data-mxm-shift-month="-1" aria-label="Previous month" style="width:32px;height:32px">${svgIcon('chevL', 14)}</button>
+                <span class="tag lav">${esc(monthLabel)}</span>
+                <button type="button" class="ib" data-mxm-shift-month="1" aria-label="Next month" style="width:32px;height:32px">${svgIcon('chevR', 14)}</button>
+              </div>
+            </div>
+            <div class="mt-dept-list">
+              ${depts.length ? depts.map(d => {
+                const sel = activeDept && String(d._id) === String(activeDept._id);
+                const pct = Math.min(100, Math.round(((d.editedDaysCount || 0) / maxEdited) * 100));
+                const deptFacCount = facultyAll.filter(f => String(f.deptId || '') === String(d._id)).length;
+                return `
+                  <button type="button" class="mt-dept-card ${sel ? 'sel' : ''}" data-mxm-pick-dept="${esc(d._id)}">
+                    <div style="display:flex;align-items:center;gap:10px;width:100%">
+                      <b class="mono" style="font-size:13px;width:44px;color:var(--gK);flex:none">${esc(d.code)}</b>
+                      <b style="font-size:14px;flex:1;line-height:1.3">${esc(d.name)}</b>
+                      ${d.isUserDept ? '<span class="tag s" style="background:#1d1b3a;color:#fff;flex:none">Your department</span>' : ''}
+                    </div>
+                    <div style="display:flex;gap:14px;font-size:12.5px;color:var(--mut);flex-wrap:wrap">
+                      <span><b style="color:var(--ink)">${deptFacCount}</b> faculty</span>
+                      <span><b style="color:${d.editedDaysCount ? '#b3361b' : 'var(--ink)'}">${Number(d.editedDaysCount || 0)}</b> days edited in ${esc(monthNameOnly)}</span>
+                    </div>
+                    <div style="height:6px;border-radius:4px;background:#e8e7f2;width:100%">
+                      <div style="width:${pct}%;height:100%;border-radius:4px;background:#ff6b4a"></div>
+                    </div>
+                  </button>
+                `;
+              }).join('') : '<div style="color:var(--mut);font-size:13px;padding:12px 0">No active departments found.</div>'}
+            </div>
+          </section>
+
+          <section class="card" style="padding:20px 22px;display:flex;flex-direction:column;gap:16px">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              <h2 style="margin:0;font-size:17px;font-weight:700;flex:1">${esc(activeDept ? activeDept.name : 'Department')} &middot; faculty (${filtered.length})</h2>
+              <span class="lk"><i style="background:#dfddf3"></i>Working</span>
+              <span class="lk"><i style="background:#fef3c7;box-shadow:inset 0 -3px 0 #d97706;border:1px solid #fde68a"></i>On Leave</span>
+              <span class="lk"><i style="background:#fff;box-shadow:inset 0 -3px 0 #ff6b4a;border:1px solid #dedcf0"></i>Sub / Edited</span>
+              <input type="search" id="mxm-faculty-search" class="fv" style="max-width:220px;height:34px" placeholder="Search faculty or class…" value="${esc(S.facultySearch || '')}">
+            </div>
+            <div class="mt-class-cards">
+              ${filtered.length ? filtered.map(f => {
+                const isSel = String(f._id) === String(S.activeFacultyId);
+                const labelName = f.displayName || f.name || 'Faculty';
+                return `
+                  <div class="mt-class-card ${isSel ? 'sel' : ''}" data-mxm-open-faculty="${esc(f._id)}" role="button" tabindex="0">
+                    <div style="flex:1;line-height:1.4;min-width:0">
+                      <b style="font-size:18px;letter-spacing:-.01em;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(labelName)}</b>
+                      <div style="font-size:12px;color:var(--mut);margin-top:2px">${esc(f.designation || 'Faculty')}${f.classesList?.length ? ` &middot; ${f.classesList.length} class${f.classesList.length === 1 ? '' : 'es'}` : ''}</div>
+                      <div style="font-size:12px;margin-top:10px;white-space:nowrap">
+                        <b style="color:var(--ink)">${Number(f.weeklySlots || 0)}</b>p/wk &middot;
+                        <b style="color:${f.subsCount ? '#b3361b' : 'var(--ink)'}">${Number(f.subsCount || 0)}</b> sub${f.subsCount === 1 ? '' : 's'} &middot;
+                        <b style="color:${f.leaveDaysCount ? '#b45309' : 'var(--ink)'}">${Number(f.leaveDaysCount || 0)}</b> leave${f.leaveDaysCount === 1 ? '' : 's'}
+                      </div>
+                      <div style="margin-top:10px">
+                        <span style="font-size:12.5px;color:var(--gK);font-weight:700">Open ${esc(monthNameOnly)} ${svgIcon('chevR', 13)}</span>
+                      </div>
+                    </div>
+                    ${renderMiniHeatmap(f.heatmap || [])}
+                  </div>
+                `;
+              }).join('') : '<div style="color:var(--mut);font-size:13px;padding:12px 0">No matching faculty members in this department.</div>'}
+            </div>
+          </section>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderFacultyMonth() {
+    const m = S.facultyMonthData;
+    if (!m) return renderSkeleton();
+    const k = m.kpis || {};
+    const days = m.days || [];
+    const fi = m.facultyInfo || {};
+    const facName = fi.displayName || fi.name || 'Faculty';
+    const monthLabel = formatMonthLabel(S.month);
+    const selDay = days.find(d => d.date === S.selectedDate) || days.find(d => d.date === m.today) || days[0];
+    if (selDay && !S.selectedDate) S.selectedDate = selDay.date;
+
+    const firstDow = days.length ? new Date(`${days[0].date}T00:00:00Z`).getUTCDay() : 1;
+    const offset = firstDow === 0 ? 6 : firstDow - 1;
+    const leadBlanks = Array.from({ length: offset }, () => '<div></div>').join('');
+    const slots = selDay ? (selDay.slots || []) : [];
+
+    return `
+      <div class="mt">
+        ${renderOverviewHeader()}
+        <div style="height:18px"></div>
+        <section class="mt-hero">
+          <div class="mt-hero-left">
+            <div class="mt-hero-eyebrow">
+              <button type="button" class="crumb-btn" data-mxm-go="faculty-picker">Faculty Cards</button>
+              <span>&rsaquo;</span>
+              <span>${esc(m.department?.name || fi.deptCode || 'Department')}</span>
+              <span>&rsaquo;</span>
+              <span style="color:#fff;font-weight:600">${esc(facName)}</span>
+            </div>
+            <h1 class="mt-hero-title">${esc(facName)}</h1>
+            <p class="mt-hero-sub">${esc(monthLabel)} &middot; ${esc(fi.designation || 'Faculty')}${fi.deptCode ? ` &middot; ${esc(fi.deptCode)}` : ''}</p>
+          </div>
+          <div class="mt-hero-kpis">
+            <div class="gl"><strong>${Number(k.workingCount || 0)}</strong><span>Working</span></div>
+            <div class="gl"><strong>${Number(k.totalTeachingSlots || 0)}</strong><span>Periods</span></div>
+            <div class="gl coral"><strong>${Number(k.subsCount || 0)}</strong><span>Subs</span></div>
+            <div class="gl" style="border-color:rgba(253,230,138,.45)"><strong>${Number(k.teacherLeaveDays || 0)}</strong><span>On Leave</span></div>
+            <div class="gl"><strong>${Number(k.examCount || 0)}</strong><span>Exam</span></div>
+          </div>
+          ${renderHeroWave()}
+        </section>
+
+        <div class="mt-month-layout">
+          <section class="card" style="padding:20px 22px;display:flex;flex-direction:column;gap:14px">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:180px;flex-wrap:wrap">
+                <h2 style="margin:0;font-size:19px;font-weight:700">${esc(monthLabel)}</h2>
+                <span class="tag" style="background:#dcfce7;color:#166534;font-size:11px">Production</span>
+              </div>
+              <button type="button" class="ib" data-mxm-shift-month="-1" aria-label="Previous month">${svgIcon('chevL', 16)}</button>
+              <button type="button" class="ib" data-mxm-shift-month="1" aria-label="Next month">${svgIcon('chevR', 16)}</button>
+              <button type="button" class="btn sm lt" data-mxm-go-today="1">Today</button>
+              <div class="sg tt-hub-pills has-glider" style="width:200px">
+                <span class="tt-hub-pill-glider" aria-hidden="true"></span>
+                <button type="button" class="tt-hub-filter-btn on is-active" data-mxm-fscreen="faculty-month">Month</button>
+                <button type="button" class="tt-hub-filter-btn" data-mxm-fscreen="faculty-week">Week</button>
+                <button type="button" class="tt-hub-filter-btn" data-mxm-fscreen="faculty-day">Day</button>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+              <span class="lk"><i style="background:#eeedf8;border:1px solid #d3d0ee"></i>Working</span>
+              <span class="lk"><i style="background:#fffbeb;box-shadow:inset 0 -3px 0 #d97706;border:1px solid #fde68a"></i>Faculty Leave</span>
+              <span class="lk"><i style="background:#ffe8e2;box-shadow:inset 0 -3px 0 #ff6b4a;border:1px solid #ffd0c4"></i>Substitution</span>
+              <span class="lk"><i style="background:#1d1b3a"></i>Exam</span>
+              <span class="lk"><i style="background:repeating-linear-gradient(135deg,#f1f0f7 0 4px,#fbfbfe 4px 8px);border:1px solid #dedce9"></i>Holiday</span>
+            </div>
+
+            <div class="mt-cal-grid">
+              <div class="mt-cal-wd">Mon</div>
+              <div class="mt-cal-wd">Tue</div>
+              <div class="mt-cal-wd">Wed</div>
+              <div class="mt-cal-wd">Thu</div>
+              <div class="mt-cal-wd">Fri</div>
+              <div class="mt-cal-wd wknd">Sat</div>
+              <div class="mt-cal-wd wknd">Sun</div>
+              ${leadBlanks}
+              ${days.map((d, idx) => {
+                const dayNum = Number(d.date.slice(8, 10));
+                const cls = ['dy'];
+                if (d.dayType === 'leave') cls.push('l');
+                else if (d.dayType === 'exam') cls.push('x');
+                else if (d.dayType === 'half') cls.push('h');
+                if (d.teacherOnLeave) cls.push('lv');
+                else if (d.editCount > 0 || d.subCount > 0) cls.push('ed');
+                if (d.date === S.selectedDate) cls.push('sel');
+                if (d.date === m.today) cls.push('td');
+
+                const topLbl = d.teacherOnLeave ? 'ON LEAVE' : (d.dayType === 'leave' ? 'HOLIDAY' : (d.dayType === 'exam' ? 'EXAM' : (d.dayType === 'half' ? 'HALF DAY' : 'WORKING')));
+                const subTxt = d.dayType === 'leave'
+                  ? (d.holidayReason || 'Holiday')
+                  : `${d.slots ? d.slots.length : 0} class${(d.slots && d.slots.length === 1) ? '' : 'es'}`;
+                const badges = [];
+                if (d.teacherOnLeave) badges.push(`<span class="lv-pill">${esc(d.leaveSlot || 'Leave')}</span>`);
+                if (d.subCount > 0) badges.push(`<span class="sub-pill">${d.subCount} sub${d.subCount > 1 ? 's' : ''}</span>`);
+                else if (d.cancelledCount > 0) badges.push(`<span class="sub-pill">${d.cancelledCount} cancel</span>`);
+                return `
+                  <button type="button" class="${cls.join(' ')}" style="--i:${idx}" data-mxm-fselect-day="${esc(d.date)}">
+                    <span class="dn">${dayNum}</span>
+                    <span class="dl">${topLbl}</span>
+                    <span style="font-size:11px;opacity:0.85">${esc(subTxt)}</span>
+                    ${badges.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:auto">${badges.join('')}</div>` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </section>
+
+          <aside class="card" style="padding:20px 22px;display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
+              <div>
+                <div style="font-size:10.5px;font-weight:700;letter-spacing:0.08em;color:var(--mut)">SELECTED DAY</div>
+                <h3 style="margin:2px 0 0;font-size:20px;font-weight:700">${esc(selDay ? formatPrettyDate(selDay.date) : '')}</h3>
+              </div>
+              ${selDay?.teacherOnLeave ? '<span class="tag" style="background:#fef3c7;color:#b45309">On Leave</span>' : (selDay ? `<span class="tag lav">${esc(selDay.dayType)}</span>` : '')}
+            </div>
+
+            ${selDay?.teacherOnLeave ? `
+              <div style="padding:10px 12px;border-radius:12px;background:#fffbeb;border:1px solid #fde68a;font-size:12px;color:#92400e">
+                <b>Approved Leave (${esc(selDay.leaveInfo?.slot || selDay.leaveSlot || 'Full Day')})</b>
+                ${selDay.leaveInfo?.leaveType ? ` &middot; ${esc(selDay.leaveInfo.leaveType)}` : ''}
+                ${selDay.leaveInfo?.reason ? `<div style="margin-top:3px;opacity:0.85">${esc(selDay.leaveInfo.reason)}</div>` : ''}
+              </div>
+            ` : ''}
+
+            <div style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto">
+              ${selDay && selDay.dayType === 'leave'
+                ? `<div class="cl l" style="min-height:84px"><b>${esc(selDay.holidayReason || 'Holiday')}</b><span>No classes on this day</span></div>`
+                : (slots.length ? slots.map(sl => {
+                    const isSubIn = sl.state === 'sub_in';
+                    const isSubOut = sl.state === 'sub_out';
+                    const isCancel = sl.status === 'cancelled';
+                    const isLv = sl.status === 'leave';
+                    const rowBg = isCancel
+                      ? 'background:repeating-linear-gradient(135deg,#fff0eb 0 6px,#fff 6px 12px);border:1.5px dashed #ff6b4a;'
+                      : isLv
+                        ? 'background:#fffbeb;border:1px solid #fde68a;box-shadow:inset 4px 0 0 #d97706;'
+                        : (isSubIn || isSubOut)
+                          ? 'background:#fff5f2;border:1px solid #ffd0c4;box-shadow:inset 4px 0 0 #ff6b4a;'
+                          : 'background:#f6f5fb;border:1px solid var(--line);';
+                    const badge = isSubIn
+                      ? '<span class="tag dark">Sub In</span>'
+                      : isSubOut
+                        ? '<span class="tag peach">Sub Out</span>'
+                        : isLv
+                          ? '<span class="tag" style="background:#fef3c7;color:#b45309">Leave</span>'
+                          : isCancel
+                            ? '<span class="tag peach">Cancelled</span>'
+                            : '';
+                    return `
+                      <div style="border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px;${rowBg}">
+                        <span class="mono" style="font-size:11.5px;opacity:0.75;width:44px;flex:none">${esc(sl.start || `P${sl.period}`)}</span>
+                        <div style="flex:1;min-width:0">
+                          <b style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sl.subject)}</b>
+                          <div style="font-size:11.5px;opacity:0.85">${esc(sl.className || '')} &middot; ${esc(sl.hall || 'TBA')}</div>
+                          ${sl.note ? `<div style="font-size:11px;color:#b45309;margin-top:2px">${esc(sl.note)}</div>` : ''}
+                        </div>
+                        ${badge}
+                      </div>
+                    `;
+                  }).join('') : '<div style="font-size:12.5px;color:var(--mut);padding:12px 0">No teaching periods scheduled on this day.</div>')
+              }
+            </div>
+
+            <div style="display:flex;gap:10px;margin-top:auto">
+              <button type="button" class="btn pri" style="flex:1" data-mxm-fopen-day-date="${esc(selDay ? selDay.date : '')}">${svgIcon('eye', 15)} Open day</button>
+              <button type="button" class="btn lt" data-mxm-fscreen="faculty-week">Open week</button>
+            </div>
+          </aside>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderFacultyWeek() {
+    const w = S.facultyWeekData;
+    if (!w) return renderSkeleton();
+    const days = w.days || [];
+    const fi = w.facultyInfo || {};
+    const facName = fi.displayName || fi.name || 'Faculty';
+    const first = days[0]?.date || w.weekDates?.[0] || S.selectedDate;
+    const last = days[days.length - 1]?.date || w.weekDates?.[5] || first;
+    const rangeLabel = `${Number(first.slice(8, 10))} – ${Number(last.slice(8, 10))} ${formatMonthLabel(first.slice(0, 7))}`;
+    const maxP = 9;
+
+    const colorMap = new Map();
+    let ci = 0;
+    days.forEach(d => (d.slots || []).forEach(sl => {
+      const k = mxmBaseSubjectKey(sl.subject);
+      if (k && !colorMap.has(k)) colorMap.set(k, ci++);
+    }));
+
+    const pHeaders = Array.from({ length: maxP }, (_, idx) => {
+      const p = idx + 1;
+      const dt = DEFAULT_PERIOD_TIMES[idx] || ['', ''];
+      return `<div class="ph" style="grid-column:${p + 1};grid-row:1;"><b>Period ${p}</b><span>${esc(mxmFormat12h(dt[0]))} &ndash; ${esc(mxmFormat12h(dt[1]))}</span></div>`;
+    }).join('');
+
+    const dayRows = days.map((d, dIdx) => {
+      const gridRow = dIdx + 2;
+      const dayNum = Number(d.date.slice(8, 10));
+      const dowLabel = DAY_SHORT[new Date(`${d.date}T00:00:00Z`).getUTCDay()];
+      const statusTag = d.teacherOnLeave
+        ? `<span class="tag" style="background:#fef3c7;color:#b45309">On Leave</span>`
+        : (d.dayType === 'leave' ? `<span class="tag peach">Holiday</span>`
+          : (d.subCount ? `<span class="tag dark">${d.subCount} sub</span>` : `<span class="tag lav">${(d.slots || []).length} cls</span>`));
+      const dayHead = `<button type="button" class="dd" style="grid-column:1;grid-row:${gridRow};" data-mxm-fopen-day-date="${esc(d.date)}"><b>${dayNum} ${esc(dowLabel)}</b>${statusTag}</button>`;
+      if (d.dayType === 'leave') {
+        return dayHead + `<div class="cl l" style="grid-column:2/${maxP + 2};grid-row:${gridRow};flex-direction:row;align-items:center;justify-content:center;gap:8px;"><b>${esc(d.holidayReason || 'Holiday')}</b></div>`;
+      }
+      const covered = new Set();
+      let cells = '';
+      for (let p = 1; p <= maxP; p++) {
+        if (covered.has(p)) continue;
+        const sl = (d.slots || []).find(s => Number(s.period) === p);
+        if (!sl) {
+          cells += `<div class="cl f" style="grid-column:${p + 1};grid-row:${gridRow};justify-content:center;">&mdash;</div>`;
+          continue;
+        }
+        const span = Math.min(Math.max(1, Number(sl.span || 1)), maxP - p + 1);
+        for (let k = p; k < p + span; k++) covered.add(k);
+        const sCol = p + 1;
+        const eCol = sCol + span;
+        const bk = mxmBaseSubjectKey(sl.subject);
+        const pal = MXM_WM_PALETTE[(colorMap.get(bk) || 0) % MXM_WM_PALETTE.length];
+        if (sl.status === 'cancelled') {
+          cells += `<div class="cl c" style="grid-column:${sCol}/${eCol};grid-row:${gridRow};"><b>${esc(sl.subject)}</b><span>${esc(sl.className)} &middot; Cancelled</span></div>`;
+        } else {
+          const extraTag = sl.state === 'sub_in'
+            ? '<span class="sb">SUB IN</span>'
+            : (sl.state === 'sub_out'
+              ? '<span class="sb" style="background:#b45309">SUB OUT</span>'
+              : (sl.status === 'leave' ? '<span class="sb" style="background:#d97706">LEAVE</span>' : ''));
+          cells += `
+            <button type="button" class="cl t ${sl.isLab ? 'lab' : ''}" data-mxm-fopen-day-date="${esc(d.date)}" style="grid-column:${sCol}/${eCol};grid-row:${gridRow};--t:${sl.status === 'leave' ? '#fffbeb' : pal.t};--b:${sl.status === 'leave' ? '#d97706' : pal.b};text-align:left">
+              <div class="cd">${esc(sl.subject)}${extraTag}</div>
+              <div class="tc">${esc(sl.className || '')}</div>
+              <div class="hl">${esc(sl.hall || 'TBA')}</div>
+            </button>
+          `;
+        }
+      }
+      return dayHead + cells;
+    }).join('');
+
+    return `
+      <div class="mt">
+        ${renderOverviewHeader()}
+        <div style="height:18px"></div>
+        <div class="mt-compact-top">
+          <div style="flex:1;min-width:240px">
+            <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut)">
+              <button type="button" data-mxm-go="faculty-picker">Faculty Cards</button>
+              <span>&rsaquo;</span>
+              <button type="button" data-mxm-fscreen="faculty-month">${esc(facName)}</button>
+            </div>
+            <h1 style="margin:2px 0 0;font-size:24px;font-weight:700">${esc(facName)} &middot; ${esc(rangeLabel)}</h1>
+          </div>
+          <div class="sg tt-hub-pills has-glider" style="width:200px">
+            <span class="tt-hub-pill-glider" aria-hidden="true"></span>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-fscreen="faculty-month">Month</button>
+            <button type="button" class="tt-hub-filter-btn on is-active" data-mxm-fscreen="faculty-week">Week</button>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-fscreen="faculty-day">Day</button>
+          </div>
+          <button type="button" class="ib" data-mxm-shift-week="-7" aria-label="Previous week">${svgIcon('chevL', 16)}</button>
+          <button type="button" class="ib" data-mxm-shift-week="7" aria-label="Next week">${svgIcon('chevR', 16)}</button>
+        </div>
+        <section class="card" style="padding:18px 20px;overflow-x:auto">
+          <div class="mt-week-grid" style="--mxm-pcols:${maxP};--mxm-days:${Math.max(1, days.length)}">
+            <div class="mt-week-corner" style="grid-column:1;grid-row:1;"><b>Day /<br>Period</b></div>
+            ${pHeaders}
+            ${dayRows}
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function renderFacultyDay() {
+    const resp = S.facultyDayData;
+    if (!resp || !resp.day) return renderSkeleton();
+    const day = resp.day;
+    const fi = resp.facultyInfo || {};
+    const facName = fi.displayName || fi.name || 'Faculty';
+    const slots = day.slots || [];
+
+    return `
+      <div class="mt">
+        ${renderOverviewHeader()}
+        <div style="height:18px"></div>
+        <div class="mt-compact-top">
+          <div style="flex:1;min-width:240px">
+            <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut)">
+              <button type="button" data-mxm-go="faculty-picker">Faculty Cards</button>
+              <span>&rsaquo;</span>
+              <button type="button" data-mxm-fscreen="faculty-month">${esc(facName)}</button>
+            </div>
+            <h1 style="margin:2px 0 0;font-size:24px;font-weight:700">${esc(formatFullDateTitle(day.date))}</h1>
+            <div style="font-size:12.5px;color:var(--mut);margin-top:2px">${esc(facName)} &middot; ${esc(fi.designation || 'Faculty')}</div>
+          </div>
+          <div class="sg tt-hub-pills has-glider" style="width:200px">
+            <span class="tt-hub-pill-glider" aria-hidden="true"></span>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-fscreen="faculty-month">Month</button>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-fscreen="faculty-week">Week</button>
+            <button type="button" class="tt-hub-filter-btn on is-active" data-mxm-fscreen="faculty-day">Day</button>
+          </div>
+          <button type="button" class="ib" data-mxm-shift-day="-1" aria-label="Previous day">${svgIcon('chevL', 16)}</button>
+          <button type="button" class="ib" data-mxm-shift-day="1" aria-label="Next day">${svgIcon('chevR', 16)}</button>
+        </div>
+
+        <section class="card" style="padding:22px 24px;display:flex;flex-direction:column;gap:12px">
+          ${day.teacherOnLeave ? `
+            <div style="padding:12px 14px;border-radius:12px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:13px">
+              <b>Approved Teacher Leave (${esc(day.leaveInfo?.slot || day.leaveSlot || 'Full Day')})</b>
+              ${day.leaveInfo?.leaveType ? ` &middot; ${esc(day.leaveInfo.leaveType)}` : ''}
+              ${day.leaveInfo?.reason ? ` &mdash; ${esc(day.leaveInfo.reason)}` : ''}
+            </div>
+          ` : ''}
+          ${day.dayType === 'leave'
+            ? `<div class="mt-day-slot" style="background:repeating-linear-gradient(135deg,#f1f0f7 0 8px,#fbfbfe 8px 16px)"><div><b>${esc(day.holidayReason || 'Holiday')}</b><div style="font-size:12.5px;color:var(--mut)">No classes scheduled</div></div></div>`
+            : (slots.length ? slots.map(sl => {
+                const cls = ['mt-day-slot'];
+                if (sl.status === 'cancelled') cls.push('cancelled');
+                else if (sl.status === 'exam') cls.push('exam');
+                else if (sl.state === 'sub_in' || sl.state === 'sub_out' || sl.status === 'leave') cls.push('edited');
+                return `
+                  <div class="mt-day-row">
+                    <div class="mt-day-time mono">
+                      <b style="color:var(--ink)">${esc(mxmFormat12h(sl.start) || `P${sl.period}`)}</b>
+                      <span>${esc(mxmFormat12h(sl.end) || '')}</span>
+                    </div>
+                    <div class="${cls.join(' ')}">
+                      <div style="flex:1;min-width:0">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                          <span class="mono" style="font-size:11.5px;opacity:0.7">P${Number(sl.period)}${sl.span > 1 ? `–P${Number(sl.period) + sl.span - 1}` : ''}</span>
+                          <b style="font-size:15px">${esc(sl.subject)}</b>
+                          ${sl.state === 'sub_in' ? '<span class="tag dark">Substitute In</span>' : ''}
+                          ${sl.state === 'sub_out' ? '<span class="tag peach">Substituted Out</span>' : ''}
+                          ${sl.status === 'leave' ? '<span class="tag" style="background:#fef3c7;color:#b45309">On Leave</span>' : ''}
+                          ${sl.status === 'cancelled' ? '<span class="tag peach">Cancelled</span>' : ''}
+                        </div>
+                        <div style="font-size:12.5px;margin-top:3px;opacity:0.85">
+                          ${esc(sl.className || '')}${sl.hall ? ` &middot; ${esc(sl.hall)}` : ''}${sl.timingSetCode ? ` &middot; ${esc(sl.timingSetCode.replace('_', ' '))}` : ''}
+                        </div>
+                        ${sl.note ? `<div style="font-size:12px;color:#b45309;margin-top:4px">${esc(sl.note)}</div>` : ''}
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('') : '<div style="padding:24px;text-align:center;color:var(--mut)">No teaching periods scheduled on this day.</div>')
+          }
+        </section>
+      </div>
+    `;
+  }
+
+  function renderFacultyRadar() {
+    const ov = S.overview || {};
+    const depts = ov.departments || [];
+    const facultyAll = ov.facultyCards || [];
+    const activeDept = depts.find(d => String(d._id) === String(S.activeDeptId)) || depts[0] || null;
+    const deptFaculty = activeDept
+      ? facultyAll.filter(f => String(f.deptId || '') === String(activeDept._id))
+      : facultyAll;
+    const radarRows = deptFaculty
+      .filter(f => (f.leaveDaysCount || 0) > 0 || (f.subsCount || 0) > 0 || (f.editedDaysCount || 0) > 0)
+      .sort((a, b) => (b.leaveDaysCount + b.subsCount) - (a.leaveDaysCount + a.subsCount));
+    const displayRows = radarRows.length ? radarRows : deptFaculty;
+    const dates = (displayRows[0]?.heatmap || []).map(h => h.date);
+    const monthLabel = formatMonthLabel(S.month);
+    const totalLeaves = deptFaculty.reduce((s, f) => s + Number(f.leaveDaysCount || 0), 0);
+    const totalSubs = deptFaculty.reduce((s, f) => s + Number(f.subsCount || 0), 0);
+
+    return `
+      <div class="mt">
+        ${renderOverviewHeader()}
+        <div style="height:18px"></div>
+        <section class="card" style="padding:20px 22px;display:flex;flex-direction:column;gap:16px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <div style="flex:1;min-width:220px">
+              <h2 style="margin:0;font-size:18px;font-weight:700">${esc(activeDept ? activeDept.name : 'Department')} &middot; Sub &amp; Leave Radar (${esc(monthLabel)})</h2>
+              <div style="font-size:12.5px;color:var(--mut);margin-top:2px">
+                ${totalLeaves} approved leave day(s) &middot; ${totalSubs} substitution(s) across ${deptFaculty.length} faculty
+              </div>
+            </div>
+            <button type="button" class="ib" data-mxm-shift-month="-1" aria-label="Previous month">${svgIcon('chevL', 16)}</button>
+            <button type="button" class="ib" data-mxm-shift-month="1" aria-label="Next month">${svgIcon('chevR', 16)}</button>
+            <button type="button" class="btn sm lt" data-mxm-go-today="1">Today</button>
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+            <span class="lk"><i style="background:#fef3c7;box-shadow:inset 0 -3px 0 #d97706;border:1px solid #fde68a"></i>Faculty on Leave</span>
+            <span class="lk"><i style="background:#ffe8e2;box-shadow:inset 0 -3px 0 #ff6b4a;border:1px solid #ffd0c4"></i>Substitution / Edit</span>
+            <span class="lk"><i style="background:#eeedf8;border:1px solid #d3d0ee"></i>Regular</span>
+          </div>
+          ${dates.length ? `
+            <div class="mt-board-table-wrap">
+              <table class="mt-board-table">
+                <thead>
+                  <tr>
+                    <th style="min-width:190px;text-align:left">Faculty</th>
+                    ${dates.map(ds => {
+                      const dow = DAY_SHORT[new Date(`${ds}T00:00:00Z`).getUTCDay()];
+                      return `<th><div>${Number(ds.slice(8, 10))}</div><div style="font-size:9.5px;opacity:0.7">${esc(dow.slice(0, 2))}</div></th>`;
+                    }).join('')}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${displayRows.map(f => `
+                    <tr>
+                      <td style="text-align:left;font-weight:600;white-space:nowrap">
+                        <button type="button" data-mxm-open-faculty="${esc(f._id)}" style="font-weight:700;color:var(--ink);text-align:left">${esc(f.displayName || f.name)}</button>
+                        <div style="font-size:11px;color:var(--mut)">${Number(f.leaveDaysCount || 0)} leave &middot; ${Number(f.subsCount || 0)} sub</div>
+                      </td>
+                      ${(f.heatmap || []).map(cell => {
+                        const cls = ['mt-board-sq'];
+                        if (cell.type === 'leave') cls.push('l');
+                        else if (cell.type === 'exam') cls.push('x');
+                        else if (cell.type === 'half') cls.push('h');
+                        if (cell.onLeave) cls.push('att');
+                        else if (cell.hasSub || cell.edited) cls.push('ed');
+                        const tip = `${f.displayName || f.name} · ${cell.date}${cell.onLeave ? ' (On Leave)' : (cell.hasSub ? ' (Substitution)' : '')}`;
+                        return `<td><button type="button" class="${cls.join(' ')}" data-tip="${esc(tip)}" data-mxm-radar-fac="${esc(f._id)}" data-mxm-radar-date="${esc(cell.date)}" style="${cell.onLeave ? 'background:#fef3c7;border-color:#d97706;color:#b45309;' : ''}"></button></td>`;
+                      }).join('')}
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : '<div style="color:var(--mut);font-size:13px;padding:16px 0">No calendar data for this month.</div>'}
+        </section>
+      </div>
+    `;
+  }
+
+  function renderRoomPicker() {
+    const ov = S.overview || {};
+    const rooms = ov.roomCards || [];
+    const monthLabel = formatMonthLabel(S.month);
+    const monthNameOnly = monthLabel.split(' ')[0] || 'Month';
+    const q = String(S.roomSearch || '').trim().toLowerCase();
+    const tFilter = S.roomTypeFilter || 'ALL';
+
+    const filtered = rooms.filter(r => {
+      const isLab = String(r.type || '').toLowerCase().includes('lab') || String(r.hallNo || '').toLowerCase().includes('lab');
+      if (tFilter === 'LAB' && !isLab) return false;
+      if (tFilter === 'HALL' && isLab) return false;
+      if (!q) return true;
+      return String(r.hallNo || '').toLowerCase().includes(q)
+        || String(r.name || '').toLowerCase().includes(q)
+        || (r.classesList || []).some(c => String(c).toLowerCase().includes(q));
+    });
+
+    return `
+      <div class="mt">
+        ${renderOverviewHeader()}
+        <div style="height:18px"></div>
+        <section class="card" style="padding:20px 22px;display:flex;flex-direction:column;gap:16px">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <h2 style="margin:0;font-size:18px;font-weight:700;flex:1">Room Utilization Cards (${filtered.length})</h2>
+            <div class="sg" style="width:240px">
+              <button type="button" class="${tFilter === 'ALL' ? 'on' : ''}" data-mxm-room-type="ALL">All</button>
+              <button type="button" class="${tFilter === 'HALL' ? 'on' : ''}" data-mxm-room-type="HALL">Halls</button>
+              <button type="button" class="${tFilter === 'LAB' ? 'on' : ''}" data-mxm-room-type="LAB">Labs</button>
+            </div>
+            <input type="search" id="mxm-room-search" class="fv" style="max-width:220px;height:34px" placeholder="Search room or class…" value="${esc(S.roomSearch || '')}">
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+            <span class="lk"><i style="background:#dfddf3"></i>Regular</span>
+            <span class="lk"><i style="background:#1d1b3a"></i>Exam Hall</span>
+            <span class="lk"><i style="background:#fff;box-shadow:inset 0 -3px 0 #ff6b4a;border:1px solid #dedcf0"></i>Hall Change</span>
+            <span class="lk"><i style="background:#e7e6f1"></i>Holiday</span>
+          </div>
+          <div class="mt-class-cards">
+            ${filtered.length ? filtered.map(r => {
+              const isSel = String(r._id) === String(S.activeRoomId);
+              return `
+                <div class="mt-class-card ${isSel ? 'sel' : ''}" data-mxm-open-room="${esc(r._id)}" role="button" tabindex="0">
+                  <div style="flex:1;line-height:1.4;min-width:0">
+                    <b style="font-size:20px;letter-spacing:-.01em;display:block">${esc(r.hallNo)}</b>
+                    <div style="font-size:12px;color:var(--mut)">${esc(r.type)} &middot; ${Number(r.capacity || 60)} seats</div>
+                    <div style="font-size:12px;margin-top:10px;white-space:nowrap">
+                      <b style="color:var(--ink)">${Number(r.weeklySlots || 0)}</b>p/wk &middot;
+                      <b style="color:${r.examDaysCount ? '#1d1b3a' : 'var(--ink)'}">${Number(r.examDaysCount || 0)}</b> exam &middot;
+                      <b style="color:${r.hallChangesCount ? '#b3361b' : 'var(--ink)'}">${Number(r.hallChangesCount || 0)}</b> move${r.hallChangesCount === 1 ? '' : 's'}
+                    </div>
+                    <div style="margin-top:10px">
+                      <span style="font-size:12.5px;color:var(--gK);font-weight:700">Open ${esc(monthNameOnly)} ${svgIcon('chevR', 13)}</span>
+                    </div>
+                  </div>
+                  ${renderMiniHeatmap(r.heatmap || [])}
+                </div>
+              `;
+            }).join('') : '<div style="color:var(--mut);font-size:13px;padding:12px 0">No matching rooms found.</div>'}
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function renderRoomMonth() {
+    const m = S.roomMonthData;
+    if (!m) return renderSkeleton();
+    const k = m.kpis || {};
+    const days = m.days || [];
+    const ri = m.roomInfo || {};
+    const roomName = ri.hallNo || ri.name || 'Room';
+    const monthLabel = formatMonthLabel(S.month);
+    const selDay = days.find(d => d.date === S.selectedDate) || days.find(d => d.date === m.today) || days[0];
+    if (selDay && !S.selectedDate) S.selectedDate = selDay.date;
+
+    const firstDow = days.length ? new Date(`${days[0].date}T00:00:00Z`).getUTCDay() : 1;
+    const offset = firstDow === 0 ? 6 : firstDow - 1;
+    const leadBlanks = Array.from({ length: offset }, () => '<div></div>').join('');
+    const slots = selDay ? (selDay.slots || []) : [];
+
+    return `
+      <div class="mt">
+        ${renderOverviewHeader()}
+        <div style="height:18px"></div>
+        <section class="mt-hero">
+          <div class="mt-hero-left">
+            <div class="mt-hero-eyebrow">
+              <button type="button" class="crumb-btn" data-mxm-go="room-picker">Rooms</button>
+              <span>&rsaquo;</span>
+              <span style="color:#fff;font-weight:600">${esc(roomName)}</span>
+            </div>
+            <h1 class="mt-hero-title">${esc(roomName)}</h1>
+            <p class="mt-hero-sub">${esc(monthLabel)} &middot; ${esc(ri.type || 'Lecture Hall')} &middot; ${Number(ri.capacity || 60)} seats</p>
+          </div>
+          <div class="mt-hero-kpis">
+            <div class="gl"><strong>${Number(k.workingCount || 0)}</strong><span>Working</span></div>
+            <div class="gl"><strong>${Number(k.totalOccupied || 0)}</strong><span>Occupied</span></div>
+            <div class="gl"><strong>${Number(k.examCount || 0)}</strong><span>Exam Days</span></div>
+            <div class="gl coral"><strong>${Number(k.hallChanges || 0)}</strong><span>Hall Moves</span></div>
+          </div>
+          ${renderHeroWave()}
+        </section>
+
+        <div class="mt-month-layout">
+          <section class="card" style="padding:20px 22px;display:flex;flex-direction:column;gap:14px">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <h2 style="margin:0;font-size:19px;font-weight:700;flex:1">${esc(monthLabel)}</h2>
+              <button type="button" class="ib" data-mxm-shift-month="-1" aria-label="Previous month">${svgIcon('chevL', 16)}</button>
+              <button type="button" class="ib" data-mxm-shift-month="1" aria-label="Next month">${svgIcon('chevR', 16)}</button>
+              <button type="button" class="btn sm lt" data-mxm-go-today="1">Today</button>
+              <div class="sg tt-hub-pills has-glider" style="width:200px">
+                <span class="tt-hub-pill-glider" aria-hidden="true"></span>
+                <button type="button" class="tt-hub-filter-btn on is-active" data-mxm-rscreen="room-month">Month</button>
+                <button type="button" class="tt-hub-filter-btn" data-mxm-rscreen="room-week">Week</button>
+                <button type="button" class="tt-hub-filter-btn" data-mxm-rscreen="room-day">Day</button>
+              </div>
+            </div>
+            <div class="mt-cal-grid">
+              <div class="mt-cal-wd">Mon</div>
+              <div class="mt-cal-wd">Tue</div>
+              <div class="mt-cal-wd">Wed</div>
+              <div class="mt-cal-wd">Thu</div>
+              <div class="mt-cal-wd">Fri</div>
+              <div class="mt-cal-wd wknd">Sat</div>
+              <div class="mt-cal-wd wknd">Sun</div>
+              ${leadBlanks}
+              ${days.map((d, idx) => {
+                const dayNum = Number(d.date.slice(8, 10));
+                const cls = ['dy'];
+                if (d.dayType === 'leave') cls.push('l');
+                else if (d.dayType === 'exam') cls.push('x');
+                else if (d.dayType === 'half') cls.push('h');
+                if (d.hallChangeCount > 0) cls.push('ed');
+                if (d.date === S.selectedDate) cls.push('sel');
+                if (d.date === m.today) cls.push('td');
+                const lbl = d.dayType === 'leave' ? 'HOLIDAY' : (d.dayType === 'exam' ? 'EXAM' : (d.dayType === 'half' ? 'HALF DAY' : 'ACTIVE'));
+                const subTxt = d.dayType === 'leave' ? (d.holidayReason || 'Holiday') : `${d.occupiedPeriods || 0}/9 occupied`;
+                return `
+                  <button type="button" class="${cls.join(' ')}" style="--i:${idx}" data-mxm-rselect-day="${esc(d.date)}">
+                    <span class="dn">${dayNum}</span>
+                    <span class="dl">${lbl}</span>
+                    <span style="font-size:11px;opacity:0.85">${esc(subTxt)}</span>
+                    ${d.hallChangeCount > 0 ? `<span class="sub-pill">${d.hallChangeCount} move</span>` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </section>
+
+          <aside class="card" style="padding:20px 22px;display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
+              <div>
+                <div style="font-size:10.5px;font-weight:700;letter-spacing:0.08em;color:var(--mut)">SELECTED DAY</div>
+                <h3 style="margin:2px 0 0;font-size:20px;font-weight:700">${esc(selDay ? formatPrettyDate(selDay.date) : '')}</h3>
+              </div>
+              ${selDay ? `<span class="tag lav">${selDay.occupiedPeriods || 0}/9 periods</span>` : ''}
+            </div>
+            ${selDay && selDay.freePeriods?.length ? `
+              <div style="font-size:12px;color:var(--mut)">Free slots: <b style="color:var(--ink)">${selDay.freePeriods.map(p => `P${p}`).join(', ')}</b></div>
+            ` : ''}
+            <div style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto">
+              ${selDay && selDay.dayType === 'leave'
+                ? `<div class="cl l" style="min-height:84px"><b>${esc(selDay.holidayReason || 'Holiday')}</b><span>Room unscheduled</span></div>`
+                : (slots.length ? slots.map(sl => `
+                    <div style="border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px;${sl.state === 'exam' ? 'background:#1d1b3a;color:#fff;' : (sl.state === 'hall_moved' ? 'background:#fff5f2;border:1px solid #ffd0c4;' : 'background:#f6f5fb;border:1px solid var(--line);')}">
+                      <span class="mono" style="font-size:11.5px;opacity:0.75;width:44px;flex:none">${esc(sl.start || `P${sl.period}`)}</span>
+                      <div style="flex:1;min-width:0">
+                        <b style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sl.subject)}</b>
+                        <div style="font-size:11.5px;opacity:0.85">${esc(sl.className || '')}${sl.teacher ? ` &middot; ${esc(sl.teacher)}` : ''}</div>
+                        ${sl.note ? `<div style="font-size:11px;color:#b3361b;margin-top:2px">${esc(sl.note)}</div>` : ''}
+                      </div>
+                    </div>
+                  `).join('') : '<div style="font-size:12.5px;color:var(--mut);padding:12px 0">Room is completely free on this day.</div>')
+              }
+            </div>
+            <div style="display:flex;gap:10px;margin-top:auto">
+              <button type="button" class="btn pri" style="flex:1" data-mxm-ropen-day-date="${esc(selDay ? selDay.date : '')}">${svgIcon('eye', 15)} Open day</button>
+              <button type="button" class="btn lt" data-mxm-rscreen="room-week">Open week</button>
+            </div>
+          </aside>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderRoomWeek() {
+    const w = S.roomWeekData;
+    if (!w) return renderSkeleton();
+    const days = w.days || [];
+    const ri = w.roomInfo || {};
+    const roomName = ri.hallNo || ri.name || 'Room';
+    const first = days[0]?.date || w.weekDates?.[0] || S.selectedDate;
+    const last = days[days.length - 1]?.date || w.weekDates?.[5] || first;
+    const rangeLabel = `${Number(first.slice(8, 10))} – ${Number(last.slice(8, 10))} ${formatMonthLabel(first.slice(0, 7))}`;
+    const maxP = 9;
+    const colorMap = new Map();
+    let ci = 0;
+    days.forEach(d => (d.slots || []).forEach(sl => {
+      const k = mxmBaseSubjectKey(sl.subject);
+      if (k && !colorMap.has(k)) colorMap.set(k, ci++);
+    }));
+    const pHeaders = Array.from({ length: maxP }, (_, idx) => {
+      const p = idx + 1;
+      const dt = DEFAULT_PERIOD_TIMES[idx] || ['', ''];
+      return `<div class="ph" style="grid-column:${p + 1};grid-row:1;"><b>Period ${p}</b><span>${esc(mxmFormat12h(dt[0]))} &ndash; ${esc(mxmFormat12h(dt[1]))}</span></div>`;
+    }).join('');
+    const dayRows = days.map((d, dIdx) => {
+      const gridRow = dIdx + 2;
+      const dayNum = Number(d.date.slice(8, 10));
+      const dowLabel = DAY_SHORT[new Date(`${d.date}T00:00:00Z`).getUTCDay()];
+      const statusTag = d.dayType === 'leave'
+        ? `<span class="tag peach">Holiday</span>`
+        : `<span class="tag lav">${d.occupiedPeriods || 0}/9 used</span>`;
+      const dayHead = `<button type="button" class="dd" style="grid-column:1;grid-row:${gridRow};" data-mxm-ropen-day-date="${esc(d.date)}"><b>${dayNum} ${esc(dowLabel)}</b>${statusTag}</button>`;
+      if (d.dayType === 'leave') {
+        return dayHead + `<div class="cl l" style="grid-column:2/${maxP + 2};grid-row:${gridRow};flex-direction:row;align-items:center;justify-content:center"><b>${esc(d.holidayReason || 'Holiday')}</b></div>`;
+      }
+      const covered = new Set();
+      let cells = '';
+      for (let p = 1; p <= maxP; p++) {
+        if (covered.has(p)) continue;
+        const sl = (d.slots || []).find(s => Number(s.period) === p);
+        if (!sl) {
+          cells += `<div class="cl f" style="grid-column:${p + 1};grid-row:${gridRow};justify-content:center">Free</div>`;
+          continue;
+        }
+        const span = Math.min(Math.max(1, Number(sl.span || 1)), maxP - p + 1);
+        for (let k = p; k < p + span; k++) covered.add(k);
+        const pal = MXM_WM_PALETTE[(colorMap.get(mxmBaseSubjectKey(sl.subject)) || 0) % MXM_WM_PALETTE.length];
+        if (sl.state === 'exam') {
+          cells += `<div class="cl x" style="grid-column:${p + 1}/${p + 1 + span};grid-row:${gridRow}"><b>${esc(sl.subject)}</b><span>${esc(sl.className)}</span></div>`;
+        } else {
+          cells += `
+            <button type="button" class="cl t ${sl.isLab ? 'lab' : ''}" data-mxm-ropen-day-date="${esc(d.date)}" style="grid-column:${p + 1}/${p + 1 + span};grid-row:${gridRow};--t:${pal.t};--b:${pal.b};text-align:left">
+              <div class="cd">${esc(sl.subject)}</div>
+              <div class="tc">${esc(sl.className || '')}</div>
+              <div class="hl">${esc(sl.teacher || 'TBA')}</div>
+            </button>
+          `;
+        }
+      }
+      return dayHead + cells;
+    }).join('');
+    return `
+      <div class="mt">
+        ${renderOverviewHeader()}
+        <div style="height:18px"></div>
+        <div class="mt-compact-top">
+          <div style="flex:1;min-width:240px">
+            <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut)">
+              <button type="button" data-mxm-go="room-picker">Rooms</button>
+              <span>&rsaquo;</span>
+              <button type="button" data-mxm-rscreen="room-month">${esc(roomName)}</button>
+            </div>
+            <h1 style="margin:2px 0 0;font-size:24px;font-weight:700">${esc(roomName)} &middot; ${esc(rangeLabel)}</h1>
+          </div>
+          <div class="sg tt-hub-pills has-glider" style="width:200px">
+            <span class="tt-hub-pill-glider" aria-hidden="true"></span>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-rscreen="room-month">Month</button>
+            <button type="button" class="tt-hub-filter-btn on is-active" data-mxm-rscreen="room-week">Week</button>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-rscreen="room-day">Day</button>
+          </div>
+          <button type="button" class="ib" data-mxm-shift-week="-7" aria-label="Previous week">${svgIcon('chevL', 16)}</button>
+          <button type="button" class="ib" data-mxm-shift-week="7" aria-label="Next week">${svgIcon('chevR', 16)}</button>
+        </div>
+        <section class="card" style="padding:18px 20px;overflow-x:auto">
+          <div class="mt-week-grid" style="--mxm-pcols:${maxP};--mxm-days:${Math.max(1, days.length)}">
+            <div class="mt-week-corner" style="grid-column:1;grid-row:1"><b>Day /<br>Period</b></div>
+            ${pHeaders}${dayRows}
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function renderRoomDay() {
+    const resp = S.roomDayData;
+    if (!resp || !resp.day) return renderSkeleton();
+    const day = resp.day;
+    const ri = resp.roomInfo || {};
+    const roomName = ri.hallNo || ri.name || 'Room';
+    const slots = day.slots || [];
+    return `
+      <div class="mt">
+        ${renderOverviewHeader()}
+        <div style="height:18px"></div>
+        <div class="mt-compact-top">
+          <div style="flex:1;min-width:240px">
+            <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut)">
+              <button type="button" data-mxm-go="room-picker">Rooms</button>
+              <span>&rsaquo;</span>
+              <button type="button" data-mxm-rscreen="room-month">${esc(roomName)}</button>
+            </div>
+            <h1 style="margin:2px 0 0;font-size:24px;font-weight:700">${esc(formatFullDateTitle(day.date))}</h1>
+            <div style="font-size:12.5px;color:var(--mut);margin-top:2px">${esc(roomName)} &middot; ${day.occupiedPeriods || 0}/9 occupied &middot; Free: ${day.freePeriods?.length ? day.freePeriods.map(p => `P${p}`).join(', ') : 'None'}</div>
+          </div>
+          <div class="sg tt-hub-pills has-glider" style="width:200px">
+            <span class="tt-hub-pill-glider" aria-hidden="true"></span>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-rscreen="room-month">Month</button>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-rscreen="room-week">Week</button>
+            <button type="button" class="tt-hub-filter-btn on is-active" data-mxm-rscreen="room-day">Day</button>
+          </div>
+          <button type="button" class="ib" data-mxm-shift-day="-1" aria-label="Previous day">${svgIcon('chevL', 16)}</button>
+          <button type="button" class="ib" data-mxm-shift-day="1" aria-label="Next day">${svgIcon('chevR', 16)}</button>
+        </div>
+        <section class="card" style="padding:22px 24px;display:flex;flex-direction:column;gap:12px">
+          ${day.dayType === 'leave'
+            ? `<div class="mt-day-slot" style="background:repeating-linear-gradient(135deg,#f1f0f7 0 8px,#fbfbfe 8px 16px)"><div><b>${esc(day.holidayReason || 'Holiday')}</b><div style="font-size:12.5px;color:var(--mut)">Room unscheduled</div></div></div>`
+            : (slots.length ? slots.map(sl => `
+                <div class="mt-day-row">
+                  <div class="mt-day-time mono"><b style="color:var(--ink)">${esc(mxmFormat12h(sl.start) || `P${sl.period}`)}</b><span>${esc(mxmFormat12h(sl.end) || '')}</span></div>
+                  <div class="mt-day-slot ${sl.state === 'exam' ? 'exam' : (sl.state === 'hall_moved' ? 'edited' : '')}">
+                    <div style="flex:1;min-width:0">
+                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        <span class="mono" style="font-size:11.5px;opacity:0.7">P${Number(sl.period)}${sl.span > 1 ? `–P${Number(sl.period) + sl.span - 1}` : ''}</span>
+                        <b style="font-size:15px">${esc(sl.subject)}</b>
+                        ${sl.state === 'exam' ? '<span class="tag lav">Exam</span>' : ''}
+                        ${sl.state === 'hall_moved' ? '<span class="tag peach">Hall Move</span>' : ''}
+                      </div>
+                      <div style="font-size:12.5px;margin-top:3px;opacity:0.85">${esc(sl.className || '')}${sl.teacher ? ` &middot; ${esc(sl.teacher)}` : ''}</div>
+                      ${sl.note ? `<div style="font-size:12px;color:#b3361b;margin-top:4px">${esc(sl.note)}</div>` : ''}
+                    </div>
+                  </div>
+                </div>
+              `).join('') : '<div style="padding:24px;text-align:center;color:var(--mut)">Room is completely free on this day.</div>')
+          }
+        </section>
       </div>
     `;
   }
@@ -972,10 +2002,11 @@
               <button type="button" class="ib" data-mxm-shift-month="-1" aria-label="Previous month">${svgIcon('chevL', 16)}</button>
               <button type="button" class="ib" data-mxm-shift-month="1" aria-label="Next month">${svgIcon('chevR', 16)}</button>
               <button type="button" class="btn sm lt" data-mxm-go-today="1">Today</button>
-              <div class="sg" style="width:200px">
-                <button type="button" class="on" data-mxm-screen="month">Month</button>
-                <button type="button" data-mxm-screen="week">Week</button>
-                <button type="button" data-mxm-screen="day">Day</button>
+              <div class="sg tt-hub-pills has-glider" style="width:200px">
+                <span class="tt-hub-pill-glider" aria-hidden="true"></span>
+                <button type="button" class="tt-hub-filter-btn on is-active" data-mxm-screen="month">Month</button>
+                <button type="button" class="tt-hub-filter-btn" data-mxm-screen="week">Week</button>
+                <button type="button" class="tt-hub-filter-btn" data-mxm-screen="day">Day</button>
               </div>
               ${m.canEdit && m.monthSavedInManage !== false && m.mxmMonthStatus !== 'not_filled' ? `<button type="button" class="btn sm dgl" data-mxm-open-reset="month">Reset month</button>` : ''}
             </div>
@@ -1360,10 +2391,11 @@
             <h1 style="margin:2px 0 0;font-size:24px;font-weight:700">${esc(w.classInfo.name)} &middot; ${esc(rangeLabel)}</h1>
             <div style="font-size:12px;color:var(--mut);margin-top:2px">${svgIcon('check', 13)} Saved ${esc(latestUpdated ? formatTimeShort(latestUpdated) : 'now')} &middot; autosave on &middot; ${esc(w.draftLabel)}</div>
           </div>
-          <div class="sg" style="width:200px">
-            <button type="button" data-mxm-screen="month">Month</button>
-            <button type="button" class="on" data-mxm-screen="week">Week</button>
-            <button type="button" data-mxm-screen="day">Day</button>
+          <div class="sg tt-hub-pills has-glider" style="width:200px">
+            <span class="tt-hub-pill-glider" aria-hidden="true"></span>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-screen="month">Month</button>
+            <button type="button" class="tt-hub-filter-btn on is-active" data-mxm-screen="week">Week</button>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-screen="day">Day</button>
           </div>
           <button type="button" class="ib" data-mxm-shift-week="-7" aria-label="Previous week">${svgIcon('chevL', 16)}</button>
           <button type="button" class="ib" data-mxm-shift-week="7" aria-label="Next week">${svgIcon('chevR', 16)}</button>
@@ -1477,10 +2509,11 @@
               ${esc(day.source?.label || '')}${day.editCount ? ` plus ${day.editCount} edit${day.editCount > 1 ? 's' : ''}` : ''} &middot; ${esc(dResp.classInfo.timingSetLabel)}
             </div>
           </div>
-          <div class="sg" style="width:200px">
-            <button type="button" data-mxm-screen="month">Month</button>
-            <button type="button" data-mxm-screen="week">Week</button>
-            <button type="button" class="on" data-mxm-screen="day">Day</button>
+          <div class="sg tt-hub-pills has-glider" style="width:200px">
+            <span class="tt-hub-pill-glider" aria-hidden="true"></span>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-screen="month">Month</button>
+            <button type="button" class="tt-hub-filter-btn" data-mxm-screen="week">Week</button>
+            <button type="button" class="tt-hub-filter-btn on is-active" data-mxm-screen="day">Day</button>
           </div>
           <button type="button" class="ib" data-mxm-shift-day="-1" aria-label="Previous day">${svgIcon('chevL', 16)}</button>
           <button type="button" class="ib" data-mxm-shift-day="1" aria-label="Next day">${svgIcon('chevR', 16)}</button>
@@ -1674,7 +2707,7 @@
             <button type="button" class="mi" data-mxm-ctx-act="copy">${svgIcon('copy', 15)} Copy <em>Ctrl C</em></button>
             ${S.clipboard ? `<button type="button" class="mi" data-mxm-ctx-act="paste">${svgIcon('paste', 15)} Paste (${esc(S.clipboard.subject || 'Slot')})</button>` : ''}
             <div style="height:1px;background:var(--line);margin:4px 6px"></div>
-            <button type="button" class="mi" data-mxm-ctx-act="reset_slot">${svgIcon('reset', 15)} Reset to ${S.env === 'development' ? 'Development draft' : 'Production'}</button>
+            <button type="button" class="mi" data-mxm-ctx-act="reset_slot">${svgIcon('reset', 15)} Reset to Production</button>
           ` : '<div style="padding:8px 12px;font-size:12px;color:var(--mut)">Read-only slot</div>'}
           <button type="button" class="mi" data-mxm-ctx-act="open_day">${svgIcon('clock', 15)} Slot &amp; day history</button>
         </div>
@@ -1878,10 +2911,19 @@
     let html = '';
     if (S.loading) html = renderSkeleton();
     else if (S.screen === 'picker') html = renderPicker();
+    else if (S.screen === 'faculty-picker') html = renderFacultyPicker();
+    else if (S.screen === 'faculty-radar') html = renderFacultyRadar();
+    else if (S.screen === 'room-picker') html = renderRoomPicker();
     else if (S.screen === 'board') html = renderBoard();
     else if (S.screen === 'month') html = renderMonth();
     else if (S.screen === 'week') html = renderWeek();
     else if (S.screen === 'day') html = renderDay();
+    else if (S.screen === 'faculty-month') html = renderFacultyMonth();
+    else if (S.screen === 'faculty-week') html = renderFacultyWeek();
+    else if (S.screen === 'faculty-day') html = renderFacultyDay();
+    else if (S.screen === 'room-month') html = renderRoomMonth();
+    else if (S.screen === 'room-week') html = renderRoomWeek();
+    else if (S.screen === 'room-day') html = renderRoomDay();
     else html = renderPicker();
 
     S.mountEl.innerHTML = html;
@@ -1923,15 +2965,17 @@
 
   async function loadOverview(keepScreen = false, nextScreen = '', initialRoute = null) {
     const routeHint = initialRoute || {};
-    let fallbackKind = S.lastOverviewScreen || (S.screen === 'picker' ? 'board' : S.screen) || 'board';
+    let fallbackKind = S.lastOverviewScreen || S.screen || 'picker';
     if (routeHint.mxmMode === 'week' || routeHint.mxmMode === 'day' || routeHint.mxmMode === 'month') {
       fallbackKind = routeHint.mxmMode;
-    } else if (routeHint.mxmMode === 'cards') {
+    } else if (routeHint.mxmMode === 'board') {
+      fallbackKind = 'board';
+    } else if (routeHint.mxmMode === 'cards' || routeHint.mxmMode === 'faculty-cards') {
       fallbackKind = 'picker';
-    } else if (routeHint.mxmCls) {
+    } else if (routeHint.mxmCls || routeHint.mxmFaculty) {
       fallbackKind = 'month';
     } else if (routeHint.mxmDept) {
-      fallbackKind = 'board';
+      fallbackKind = 'picker';
     }
     const initialKind = nextScreen || (keepScreen && S.screen ? S.screen : fallbackKind);
     const skelStart = showSkeletonIfNeeded(initialKind);
@@ -1942,23 +2986,17 @@
       const data = await apiGet(`/mxm/overview?${q.toString()}`);
       S.overview = data;
       S.today = data.today || S.today;
-      if (data.user && data.user.canAccessDev === false && S.env !== 'production') {
-        S.env = 'production';
-        if (typeof S.onEnvSync === 'function') S.onEnvSync('production');
-      }
+      S.env = 'production';
+      if (typeof S.onEnvSync === 'function') S.onEnvSync('production');
       if (!S.month) S.month = data.month;
       if (!S.activeDeptId) S.activeDeptId = data.activeDeptId || '';
       if (!keepScreen) {
-        if (initialRoute && (initialRoute.mxmDept || initialRoute.mxmMode === 'cards')) {
+        if (initialRoute && (initialRoute.mxmDept || initialRoute.mxmMode === 'cards' || initialRoute.mxmMode === 'faculty-cards' || initialRoute.mxmMode === 'faculty-radar' || initialRoute.mxmMode === 'room-cards' || initialRoute.mxmMode === 'board')) {
           await applyParsedRoute(initialRoute, skelStart, true);
           return;
         }
         if (data.user?.autoLandingDeptId) {
           S.activeDeptId = data.user.autoLandingDeptId;
-          S.lastOverviewScreen = 'board';
-          S.screen = 'board';
-          await loadBoard(S.activeDeptId, false, skelStart, { replaceUrl: true });
-          return;
         }
         S.lastOverviewScreen = 'picker';
         S.screen = 'picker';
@@ -1982,14 +3020,8 @@
     const prevRestoring = S._restoringUrl;
     S._restoringUrl = true;
     try {
-      const qEnv = parsed.query && parsed.query.env;
-      if (qEnv === 'prod' || qEnv === 'production') {
-        S.env = 'production';
-        if (typeof S.onEnvSync === 'function') S.onEnvSync('production');
-      } else if ((qEnv === 'dev' || qEnv === 'development') && S.overview?.user?.canAccessDev !== false) {
-        S.env = 'development';
-        if (typeof S.onEnvSync === 'function') S.onEnvSync('development');
-      }
+      S.env = 'production';
+      if (typeof S.onEnvSync === 'function') S.onEnvSync('production');
 
       if (parsed.mxmDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.mxmDate)) {
         S.selectedDate = parsed.mxmDate;
@@ -2028,6 +3060,77 @@
         }
       }
 
+      if (parsed.mxmRoom) {
+        const targetRm = resolveRoomBySlug(parsed.mxmRoom);
+        if (!targetRm) {
+          toast('Room not found', 'warn');
+        } else {
+          S.activeRoomId = String(targetRm._id);
+          S.lastOverviewScreen = 'room-picker';
+          if (parsed.mxmMode === 'room-day') {
+            await loadRoomDay(targetRm._id, parsed.mxmDate || S.selectedDate, { replaceUrl: true, inheritedSkelStart });
+            return;
+          }
+          if (parsed.mxmMode === 'room-week') {
+            await loadRoomWeek(targetRm._id, parsed.mxmDate || S.selectedDate, { replaceUrl: true, inheritedSkelStart });
+            return;
+          }
+          await loadRoomMonth(targetRm._id, { replaceUrl: true, inheritedSkelStart });
+          return;
+        }
+      }
+
+      if (parsed.mxmMode === 'room-cards' || (parsed.query && parsed.query.view === 'rooms')) {
+        S.lastOverviewScreen = 'room-picker';
+        S.screen = 'room-picker';
+        await finishSkeletonDelay(inheritedSkelStart);
+        S.loading = false;
+        render();
+        syncMxmUrl(true);
+        return;
+      }
+
+      if (parsed.mxmMode === 'faculty-radar' || (parsed.query && parsed.query.view === 'faculty-radar')) {
+        S.lastOverviewScreen = 'faculty-radar';
+        S.screen = 'faculty-radar';
+        await finishSkeletonDelay(inheritedSkelStart);
+        S.loading = false;
+        render();
+        syncMxmUrl(true);
+        return;
+      }
+
+      if (parsed.mxmFaculty) {
+        const targetFac = resolveFacultyBySlug(parsed.mxmFaculty, S.activeDeptId);
+        if (!targetFac) {
+          toast('Faculty member not found or access denied', 'warn');
+        } else {
+          S.activeFacultyId = String(targetFac._id);
+          if (targetFac.deptId) S.activeDeptId = String(targetFac.deptId);
+          S.lastOverviewScreen = 'faculty-picker';
+          if (parsed.mxmMode === 'faculty-day') {
+            await loadFacultyDay(targetFac._id, parsed.mxmDate || S.selectedDate, { replaceUrl: true, inheritedSkelStart });
+            return;
+          }
+          if (parsed.mxmMode === 'faculty-week') {
+            await loadFacultyWeek(targetFac._id, parsed.mxmDate || S.selectedDate, { replaceUrl: true, inheritedSkelStart });
+            return;
+          }
+          await loadFacultyMonth(targetFac._id, { replaceUrl: true, inheritedSkelStart });
+          return;
+        }
+      }
+
+      if (parsed.mxmMode === 'faculty-cards' || (parsed.query && parsed.query.view === 'faculty')) {
+        S.lastOverviewScreen = 'faculty-picker';
+        S.screen = 'faculty-picker';
+        await finishSkeletonDelay(inheritedSkelStart);
+        S.loading = false;
+        render();
+        syncMxmUrl(true);
+        return;
+      }
+
       if (parsed.mxmMode === 'cards' || (parsed.query && parsed.query.view === 'cards')) {
         S.lastOverviewScreen = 'picker';
         S.screen = 'picker';
@@ -2038,12 +3141,18 @@
         return;
       }
 
-      if (targetDept || (!parsed.mxmDept && S.overview?.user?.autoLandingDeptId)) {
+      if ((parsed.mxmMode === 'board' || (parsed.query && parsed.query.view === 'board')) && (targetDept || S.overview?.user?.autoLandingDeptId)) {
         const deptId = targetDept ? String(targetDept._id) : S.overview.user.autoLandingDeptId;
         S.activeDeptId = deptId;
         S.lastOverviewScreen = 'board';
         await loadBoard(deptId, !isBoot, inheritedSkelStart, { replaceUrl: true });
         return;
+      }
+
+      if (targetDept) {
+        S.activeDeptId = String(targetDept._id);
+      } else if (!S.activeDeptId && S.overview?.user?.autoLandingDeptId) {
+        S.activeDeptId = S.overview.user.autoLandingDeptId;
       }
 
       S.lastOverviewScreen = 'picker';
@@ -2149,6 +3258,149 @@
     }
   }
 
+  async function loadFacultyMonth(teacherId, urlOpts = {}) {
+    const skelStart = urlOpts.inheritedSkelStart || showSkeletonIfNeeded('month');
+    try {
+      S.activeFacultyId = teacherId || S.activeFacultyId;
+      S.lastOverviewScreen = 'faculty-picker';
+      const q = new URLSearchParams({ env: S.env, month: S.month });
+      S.facultyMonthData = await apiGet(`/mxm/faculty/${encodeURIComponent(S.activeFacultyId)}/month?${q.toString()}`);
+      if (S.facultyMonthData?.department?._id) {
+        S.activeDeptId = String(S.facultyMonthData.department._id);
+      }
+      if (!S.selectedDate || !S.selectedDate.startsWith(S.month)) {
+        const todayMatch = (S.facultyMonthData.days || []).find(d => d.date === S.facultyMonthData.today);
+        const firstWork = (S.facultyMonthData.days || []).find(d => d.dayType !== 'leave');
+        S.selectedDate = (todayMatch || firstWork || S.facultyMonthData.days?.[0])?.date || '';
+      }
+      S.screen = 'faculty-month';
+      await finishSkeletonDelay(skelStart);
+    } catch (err) {
+      toast(err.message || 'Failed to load faculty month', 'error');
+    } finally {
+      S.loading = false;
+      render();
+      syncMxmUrl(Boolean(urlOpts.replaceUrl));
+    }
+  }
+
+  async function loadFacultyWeek(teacherId, dateStr, urlOpts = {}) {
+    const skelStart = urlOpts.inheritedSkelStart || showSkeletonIfNeeded('week');
+    try {
+      S.activeFacultyId = teacherId || S.activeFacultyId;
+      S.lastOverviewScreen = 'faculty-picker';
+      S.selectedDate = dateStr || S.selectedDate || S.today;
+      if (S.selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(S.selectedDate)) {
+        S.month = S.selectedDate.slice(0, 7);
+      }
+      const q = new URLSearchParams({ env: S.env, date: S.selectedDate });
+      S.facultyWeekData = await apiGet(`/mxm/faculty/${encodeURIComponent(S.activeFacultyId)}/week?${q.toString()}`);
+      if (S.facultyWeekData?.department?._id) {
+        S.activeDeptId = String(S.facultyWeekData.department._id);
+      }
+      S.screen = 'faculty-week';
+      await finishSkeletonDelay(skelStart);
+    } catch (err) {
+      toast(err.message || 'Failed to load faculty week', 'error');
+    } finally {
+      S.loading = false;
+      render();
+      syncMxmUrl(Boolean(urlOpts.replaceUrl));
+    }
+  }
+
+  async function loadFacultyDay(teacherId, dateStr, urlOpts = {}) {
+    const skelStart = urlOpts.inheritedSkelStart || showSkeletonIfNeeded('day');
+    try {
+      S.activeFacultyId = teacherId || S.activeFacultyId;
+      S.lastOverviewScreen = 'faculty-picker';
+      S.selectedDate = dateStr || S.selectedDate || S.today;
+      if (S.selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(S.selectedDate)) {
+        S.month = S.selectedDate.slice(0, 7);
+      }
+      const q = new URLSearchParams({ env: S.env, date: S.selectedDate });
+      S.facultyDayData = await apiGet(`/mxm/faculty/${encodeURIComponent(S.activeFacultyId)}/day?${q.toString()}`);
+      if (S.facultyDayData?.department?._id) {
+        S.activeDeptId = String(S.facultyDayData.department._id);
+      }
+      S.screen = 'faculty-day';
+      await finishSkeletonDelay(skelStart);
+    } catch (err) {
+      toast(err.message || 'Failed to load faculty day', 'error');
+    } finally {
+      S.loading = false;
+      render();
+      syncMxmUrl(Boolean(urlOpts.replaceUrl));
+    }
+  }
+
+  async function loadRoomMonth(roomId, urlOpts = {}) {
+    const skelStart = urlOpts.inheritedSkelStart || showSkeletonIfNeeded('month');
+    try {
+      S.activeRoomId = roomId || S.activeRoomId;
+      S.lastOverviewScreen = 'room-picker';
+      const q = new URLSearchParams({ env: S.env, month: S.month });
+      S.roomMonthData = await apiGet(`/mxm/room/${encodeURIComponent(S.activeRoomId)}/month?${q.toString()}`);
+      if (!S.selectedDate || !S.selectedDate.startsWith(S.month)) {
+        const todayMatch = (S.roomMonthData.days || []).find(d => d.date === S.roomMonthData.today);
+        const firstWork = (S.roomMonthData.days || []).find(d => d.dayType !== 'leave');
+        S.selectedDate = (todayMatch || firstWork || S.roomMonthData.days?.[0])?.date || '';
+      }
+      S.screen = 'room-month';
+      await finishSkeletonDelay(skelStart);
+    } catch (err) {
+      toast(err.message || 'Failed to load room month', 'error');
+    } finally {
+      S.loading = false;
+      render();
+      syncMxmUrl(Boolean(urlOpts.replaceUrl));
+    }
+  }
+
+  async function loadRoomWeek(roomId, dateStr, urlOpts = {}) {
+    const skelStart = urlOpts.inheritedSkelStart || showSkeletonIfNeeded('week');
+    try {
+      S.activeRoomId = roomId || S.activeRoomId;
+      S.lastOverviewScreen = 'room-picker';
+      S.selectedDate = dateStr || S.selectedDate || S.today;
+      if (S.selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(S.selectedDate)) {
+        S.month = S.selectedDate.slice(0, 7);
+      }
+      const q = new URLSearchParams({ env: S.env, date: S.selectedDate });
+      S.roomWeekData = await apiGet(`/mxm/room/${encodeURIComponent(S.activeRoomId)}/week?${q.toString()}`);
+      S.screen = 'room-week';
+      await finishSkeletonDelay(skelStart);
+    } catch (err) {
+      toast(err.message || 'Failed to load room week', 'error');
+    } finally {
+      S.loading = false;
+      render();
+      syncMxmUrl(Boolean(urlOpts.replaceUrl));
+    }
+  }
+
+  async function loadRoomDay(roomId, dateStr, urlOpts = {}) {
+    const skelStart = urlOpts.inheritedSkelStart || showSkeletonIfNeeded('day');
+    try {
+      S.activeRoomId = roomId || S.activeRoomId;
+      S.lastOverviewScreen = 'room-picker';
+      S.selectedDate = dateStr || S.selectedDate || S.today;
+      if (S.selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(S.selectedDate)) {
+        S.month = S.selectedDate.slice(0, 7);
+      }
+      const q = new URLSearchParams({ env: S.env, date: S.selectedDate });
+      S.roomDayData = await apiGet(`/mxm/room/${encodeURIComponent(S.activeRoomId)}/day?${q.toString()}`);
+      S.screen = 'room-day';
+      await finishSkeletonDelay(skelStart);
+    } catch (err) {
+      toast(err.message || 'Failed to load room day', 'error');
+    } finally {
+      S.loading = false;
+      render();
+      syncMxmUrl(Boolean(urlOpts.replaceUrl));
+    }
+  }
+
   async function runDayAction(classId, dateStr, payload) {
     toast('Saving day change…', 'saving');
     try {
@@ -2214,6 +3466,7 @@
 
   function bindContentEvents() {
     if (!S.mountEl) return;
+    syncMxmGliders();
 
     S.mountEl.querySelectorAll('[data-mxm-pick-dept]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2322,25 +3575,140 @@
       btn.addEventListener('click', async () => {
         const action = btn.dataset.mxmMonthAction;
         if (!action || !S.activeClassId) return;
-        const label = action === 'publish' ? 'Publishing month…' : (action === 'save_draft' ? 'Saving draft…' : 'Auto-filling month…');
-        toast(label, 'saving');
+        const busyLabel = action === 'publish'
+          ? 'Saving & Publishing...'
+          : (action === 'save_draft' ? 'Saving Draft...' : 'Auto Filling the Month...');
+        const doneLabel = action === 'publish'
+          ? 'Published'
+          : (action === 'save_draft' ? 'Saved' : 'Ready');
         try {
-          const data = await apiPost(`/mxm/class/${encodeURIComponent(S.activeClassId)}/month-action`, {
-            env: S.env,
-            month: S.month,
-            action
-          });
-          S.monthData = data;
-          toast(
-            action === 'publish'
-              ? 'Month saved & published to students and class advisor'
-              : (action === 'save_draft' ? 'Month saved as draft' : 'Month auto-filled from default timetable'),
-            'success'
+          const data = await runBtnWork(btn, busyLabel, doneLabel, () =>
+            apiPost(`/mxm/class/${encodeURIComponent(S.activeClassId)}/month-action`, {
+              env: S.env,
+              month: S.month,
+              action
+            })
           );
-          render();
-        } catch (err) {
-          toast(err.message || 'Month action failed', 'error');
+          S.monthData = data;
+          setTimeout(() => { render(); }, 550);
+        } catch (_) {}
+      });
+    });
+
+    S.mountEl.querySelectorAll('[data-mxm-open-faculty]').forEach(el => {
+      el.addEventListener('click', () => {
+        loadFacultyMonth(el.dataset.mxmOpenFaculty);
+      });
+      if (!el.matches('button')) {
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            loadFacultyMonth(el.dataset.mxmOpenFaculty);
+          }
+        });
+      }
+    });
+
+    const fSearch = S.mountEl.querySelector('#mxm-faculty-search');
+    if (fSearch) {
+      fSearch.addEventListener('input', () => {
+        const pos = fSearch.selectionStart;
+        S.facultySearch = fSearch.value;
+        render();
+        const nextEl = S.mountEl.querySelector('#mxm-faculty-search');
+        if (nextEl) {
+          nextEl.focus();
+          if (typeof pos === 'number') nextEl.setSelectionRange(pos, pos);
         }
+      });
+    }
+
+    S.mountEl.querySelectorAll('[data-mxm-fselect-day]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        S.selectedDate = btn.dataset.mxmFselectDay;
+        render();
+      });
+    });
+
+    S.mountEl.querySelectorAll('[data-mxm-fscreen]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.mxmFscreen;
+        if (target === 'faculty-month') loadFacultyMonth(S.activeFacultyId);
+        else if (target === 'faculty-week') loadFacultyWeek(S.activeFacultyId, S.selectedDate);
+        else if (target === 'faculty-day') loadFacultyDay(S.activeFacultyId, S.selectedDate);
+      });
+    });
+
+    S.mountEl.querySelectorAll('[data-mxm-fopen-day-date]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const dt = btn.dataset.mxmFopenDayDate || S.selectedDate;
+        loadFacultyDay(S.activeFacultyId, dt);
+      });
+    });
+
+    S.mountEl.querySelectorAll('[data-mxm-radar-fac]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const fid = btn.dataset.mxmRadarFac;
+        const dt = btn.dataset.mxmRadarDate || S.selectedDate;
+        if (fid) loadFacultyDay(fid, dt);
+      });
+    });
+
+    S.mountEl.querySelectorAll('[data-mxm-open-room]').forEach(el => {
+      el.addEventListener('click', () => {
+        loadRoomMonth(el.dataset.mxmOpenRoom);
+      });
+      if (!el.matches('button')) {
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            loadRoomMonth(el.dataset.mxmOpenRoom);
+          }
+        });
+      }
+    });
+
+    S.mountEl.querySelectorAll('[data-mxm-room-type]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        S.roomTypeFilter = btn.dataset.mxmRoomType || 'ALL';
+        render();
+      });
+    });
+
+    const rSearch = S.mountEl.querySelector('#mxm-room-search');
+    if (rSearch) {
+      rSearch.addEventListener('input', () => {
+        const pos = rSearch.selectionStart;
+        S.roomSearch = rSearch.value;
+        render();
+        const nextEl = S.mountEl.querySelector('#mxm-room-search');
+        if (nextEl) {
+          nextEl.focus();
+          if (typeof pos === 'number') nextEl.setSelectionRange(pos, pos);
+        }
+      });
+    }
+
+    S.mountEl.querySelectorAll('[data-mxm-rselect-day]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        S.selectedDate = btn.dataset.mxmRselectDay;
+        render();
+      });
+    });
+
+    S.mountEl.querySelectorAll('[data-mxm-rscreen]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.mxmRscreen;
+        if (target === 'room-month') loadRoomMonth(S.activeRoomId);
+        else if (target === 'room-week') loadRoomWeek(S.activeRoomId, S.selectedDate);
+        else if (target === 'room-day') loadRoomDay(S.activeRoomId, S.selectedDate);
+      });
+    });
+
+    S.mountEl.querySelectorAll('[data-mxm-ropen-day-date]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const dt = btn.dataset.mxmRopenDayDate || S.selectedDate;
+        loadRoomDay(S.activeRoomId, dt);
       });
     });
 
@@ -2349,6 +3717,8 @@
         S.month = shiftMonth(S.month, Number(btn.dataset.mxmShiftMonth));
         if (S.screen === 'board') loadBoard(S.activeDeptId);
         else if (S.screen === 'month') loadClassMonth(S.activeClassId);
+        else if (S.screen === 'faculty-month') loadFacultyMonth(S.activeFacultyId);
+        else if (S.screen === 'room-month') loadRoomMonth(S.activeRoomId);
         else loadOverview(true);
       });
     });
@@ -2356,15 +3726,21 @@
     S.mountEl.querySelectorAll('[data-mxm-shift-week]').forEach(btn => {
       btn.addEventListener('click', () => {
         const nextDate = shiftDate(S.selectedDate || S.today, Number(btn.dataset.mxmShiftWeek));
-        loadClassWeek(S.activeClassId, nextDate);
+        if (S.screen === 'faculty-week') loadFacultyWeek(S.activeFacultyId, nextDate);
+        else if (S.screen === 'room-week') loadRoomWeek(S.activeRoomId, nextDate);
+        else loadClassWeek(S.activeClassId, nextDate);
       });
     });
 
     S.mountEl.querySelectorAll('[data-mxm-shift-day]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const curDate = S.dayData?.day?.date || S.selectedDate || S.today;
+        const curDate = (S.screen === 'faculty-day'
+          ? S.facultyDayData?.day?.date
+          : (S.screen === 'room-day' ? S.roomDayData?.day?.date : S.dayData?.day?.date)) || S.selectedDate || S.today;
         const nextDate = shiftDate(curDate, Number(btn.dataset.mxmShiftDay));
-        loadClassDay(S.activeClassId, nextDate);
+        if (S.screen === 'faculty-day') loadFacultyDay(S.activeFacultyId, nextDate);
+        else if (S.screen === 'room-day') loadRoomDay(S.activeRoomId, nextDate);
+        else loadClassDay(S.activeClassId, nextDate);
       });
     });
 
@@ -2374,6 +3750,9 @@
         S.month = today.slice(0, 7);
         S.selectedDate = today;
         if (S.screen === 'board') loadBoard(S.activeDeptId);
+        else if (S.screen === 'faculty-month') loadFacultyMonth(S.activeFacultyId);
+        else if (S.screen === 'room-month') loadRoomMonth(S.activeRoomId);
+        else if (S.screen === 'faculty-radar') loadOverview(true);
         else loadClassMonth(S.activeClassId);
       });
     });
@@ -2550,17 +3929,15 @@
       btn.addEventListener('click', async () => {
         const vNum = Number(btn.dataset.mxmRestoreVer);
         const dt = S.dayData?.day?.date || S.selectedDate;
-        toast(`Restoring version ${vNum}…`, 'saving');
         try {
-          S.dayData = await apiPost(`/mxm/class/${encodeURIComponent(S.activeClassId)}/day/${encodeURIComponent(dt)}/restore`, {
-            env: S.env,
-            versionNumber: vNum
-          });
-          toast(`Restored version ${vNum}`, 'success');
-          render();
-        } catch (err) {
-          toast(err.message || 'Restore failed', 'error');
-        }
+          S.dayData = await runBtnWork(btn, 'Restoring...', 'Ready', () =>
+            apiPost(`/mxm/class/${encodeURIComponent(S.activeClassId)}/day/${encodeURIComponent(dt)}/restore`, {
+              env: S.env,
+              versionNumber: vNum
+            })
+          );
+          setTimeout(() => { render(); }, 500);
+        } catch (_) {}
       });
     });
   }
@@ -2640,23 +4017,20 @@
     S.overlayEl.querySelectorAll('[data-mxm-run-prepare]').forEach(btn => {
       btn.addEventListener('click', async () => {
         if (!S.modal) return;
-        S.modal.running = true;
-        renderOverlay();
         try {
-          const data = await apiPost(`/mxm/department/${encodeURIComponent(S.activeDeptId)}/prepare-month`, {
-            month: S.month,
-            env: S.env
-          });
+          const data = await runBtnWork(btn, 'Preparing...', 'Ready', () =>
+            apiPost(`/mxm/department/${encodeURIComponent(S.activeDeptId)}/prepare-month`, {
+              month: S.month,
+              env: S.env
+            })
+          );
           S.modal.rows = data.classes || [];
           S.modal.running = false;
           S.modal.done = true;
-          toast('Month prepared successfully', 'success');
           renderOverlay();
           if (S.screen === 'board') loadBoard(S.activeDeptId, false);
-        } catch (err) {
-          S.modal.running = false;
-          toast(err.message || 'Prepare month failed', 'error');
-          renderOverlay();
+        } catch (_) {
+          if (S.modal) S.modal.running = false;
         }
       });
     });
@@ -2679,24 +4053,22 @@
     S.overlayEl.querySelectorAll('[data-mxm-confirm-reset-modal]').forEach(btn => {
       btn.addEventListener('click', async () => {
         if (!S.modal) return;
-        toast('Resetting Manage × Matrix…', 'saving');
         try {
-          await apiPost(`/mxm/class/${encodeURIComponent(S.activeClassId)}/reset`, {
-            env: S.env,
-            scope: S.modal.scope,
-            date: S.selectedDate || S.today,
-            month: S.month,
-            confirmName: S.modal.confirmName || ''
-          });
+          await runBtnWork(btn, 'Resetting...', 'Ready', () =>
+            apiPost(`/mxm/class/${encodeURIComponent(S.activeClassId)}/reset`, {
+              env: S.env,
+              scope: S.modal.scope,
+              date: S.selectedDate || S.today,
+              month: S.month,
+              confirmName: S.modal.confirmName || ''
+            })
+          );
           S.modal = null;
-          toast('Reset completed', 'success');
           renderOverlay();
           if (S.screen === 'week') loadClassWeek(S.activeClassId, S.selectedDate);
           else if (S.screen === 'month') loadClassMonth(S.activeClassId);
           else if (S.screen === 'day') loadClassDay(S.activeClassId, S.selectedDate);
-        } catch (err) {
-          toast(err.message || 'Reset failed', 'error');
-        }
+        } catch (_) {}
       });
     });
 
@@ -2790,25 +4162,14 @@
     }
   }
 
-  function setEnv(nextEnv) {
-    if (nextEnv === 'development' && S.overview?.user?.canAccessDev === false) {
-      toast('Development drafts are restricted to HODs, Principals, and Timetable Coordinators', 'warn');
-      return;
-    }
-    const norm = nextEnv === 'production' ? 'production' : 'development';
-    if (norm === S.env) return;
-    S.env = norm;
-    if (typeof S.onEnvSync === 'function') S.onEnvSync(norm);
-    if (S.screen === 'board' && S.activeDeptId) loadBoard(S.activeDeptId);
-    else if (S.screen === 'month' && S.activeClassId) loadClassMonth(S.activeClassId);
-    else if (S.screen === 'week' && S.activeClassId) loadClassWeek(S.activeClassId, S.selectedDate);
-    else if (S.screen === 'day' && S.activeClassId) loadClassDay(S.activeClassId, S.selectedDate);
-    else loadOverview(true);
+  function setEnv() {
+    S.env = 'production';
+    if (typeof S.onEnvSync === 'function') S.onEnvSync('production');
   }
 
   function mount(el, opts = {}) {
     S.mountEl = el;
-    if (opts.env) S.env = opts.env === 'production' ? 'production' : 'development';
+    S.env = 'production';
     if (typeof opts.onEnvSync === 'function') S.onEnvSync = opts.onEnvSync;
     if (!mount._docBound) {
       document.addEventListener('click', onDocClick);

@@ -183,6 +183,7 @@
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .mt .tag.s {
@@ -256,7 +257,111 @@
   color: #3b3770;
 }
 
-/* Fields, inputs, notes */
+.mt .sg.tt-hub-pills.has-glider {
+  position: relative;
+  display: inline-flex;
+  padding: 4px;
+  background: #f6f5fb;
+  border: 1px solid #d3d0ee;
+  border-radius: 12px;
+}
+
+.mt .sg.tt-hub-pills.has-glider .tt-hub-pill-glider {
+  background: var(--wf-dual-grad, linear-gradient(135deg, #1d1b3a 0%, #3b3770 54%, #ff6b4a 100%));
+  box-shadow: 0 4px 12px rgba(29, 27, 58, 0.22), 0 2px 8px rgba(255, 107, 74, 0.22);
+}
+
+.mt .sg.tt-hub-pills.has-glider .tt-hub-filter-btn {
+  flex: 1;
+  height: 36px;
+  padding: 0 12px;
+  justify-content: center;
+}
+
+.mt .sg.tt-hub-pills.has-glider .tt-hub-filter-btn.is-active {
+  background: transparent;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.mt .sg[aria-label="Manage Matrix domain"] {
+  background: #f6f5fb;
+  border: 1px solid var(--gLr, #d3d0ee);
+  padding: 4px;
+  border-radius: 12px;
+}
+.mt .sg[aria-label="Manage Matrix domain"] button:not(.on):hover {
+  background: var(--wf-coral-soft, rgba(255, 107, 74, 0.1));
+  color: var(--wf-coral-ink, #b3361b);
+}
+.mt .sg[aria-label="Manage Matrix domain"] button.on {
+  background: var(--wf-dual-grad, linear-gradient(135deg, #1d1b3a 0%, #3b3770 54%, #ff6b4a 100%));
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(29, 27, 58, 0.22), 0 2px 8px rgba(255, 107, 74, 0.22);
+}
+.mt .sg[aria-label="Manage Matrix sub-view"] {
+  background: #f6f5fb;
+  border: 1px solid var(--gLr, #d3d0ee);
+  padding: 4px;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(29, 27, 58, 0.05);
+}
+.mt .sg[aria-label="Manage Matrix sub-view"] button {
+  height: 36px;
+  padding: 0 18px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 999px;
+}
+.mt .sg[aria-label="Manage Matrix sub-view"] button:not(.on):hover {
+  background: var(--wf-coral-soft, rgba(255, 107, 74, 0.1));
+  color: var(--wf-coral-ink, #b3361b);
+}
+.mt .sg[aria-label="Manage Matrix sub-view"] button.on {
+  background: var(--wf-dual-grad, linear-gradient(135deg, #1d1b3a 0%, #3b3770 54%, #ff6b4a 100%));
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(29, 27, 58, 0.22), 0 2px 8px rgba(255, 107, 74, 0.22);
+}
+.mt .dy.lv {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+.mt .dy.lv::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: #d97706;
+  border-radius: 0 0 12px 12px;
+}
+.mt .dy .lv-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 9.5px;
+  font-weight: 700;
+  margin-top: auto;
+  width: fit-content;
+}
+.mt .dy .sub-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ffe8e2;
+  color: #b3361b;
+  font-size: 9.5px;
+  font-weight: 700;
+  width: fit-content;
+}
+
 .mt .fl,
 .mt-overlay .fl {
   display: block;
@@ -1139,6 +1244,15 @@
   font-size: 13px;
   color: #1d1b3a;
   white-space: nowrap;
+}
+
+.mt-week-grid .dd .tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 10.5px;
+  height: 21px;
+  padding: 0 8px;
 }
 
 .mt .cl {

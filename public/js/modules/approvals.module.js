@@ -1629,12 +1629,9 @@
      */
     async renderReviewConsole(containerEl, commitTrackId, opts = {}) {
       if (!containerEl) return;
-      containerEl.innerHTML = `
-        <div style="padding:30px;text-align:center;color:#64748b;">
-          <div style="width:24px;height:24px;border:3px solid #cbd5e1;border-top-color:#1b5e20;border-radius:50%;animation:spin 1s linear infinite;margin:0 auto 10px auto;"></div>
-          <span>Loading commit review data for ${esc(commitTrackId)}...</span>
-        </div>
-      `;
+      containerEl.innerHTML = window.MusterSkeleton
+        ? window.MusterSkeleton.modal(4)
+        : `<div style="padding:30px;text-align:center;color:#64748b;"><span>Loading commit review data for ${esc(commitTrackId)}...</span></div>`;
 
       try {
         const res = await fetch(`/api/timetable/commits/${encodeURIComponent(commitTrackId)}`, {

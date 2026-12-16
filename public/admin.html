@@ -443,17 +443,17 @@
 
           <!-- 1. DEPARTMENTS SECTION (§7.4) -->
           <div id="role-sec-departments">
-            <div id="roles-dept-grid" class="roles-dept-grid">
-              <div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--tmu);">
-                Loading executive roles overview…
-              </div>
+            <div id="roles-dept-grid" class="roles-dept-grid" aria-busy="true" aria-label="Loading executive roles overview">
+              <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton-header"><div class="ui-skeleton ui-skeleton-avatar"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:68%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:45%;"></div></div></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div></div>
+              <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton-header"><div class="ui-skeleton ui-skeleton-avatar"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:74%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:52%;"></div></div></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div></div>
+              <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton-header"><div class="ui-skeleton ui-skeleton-avatar"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:62%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:40%;"></div></div></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div></div>
             </div>
           </div>
 
           <!-- 2. WARDENS SECTION (§7.7) -->
           <div id="role-sec-wardens" data-sudo-only="true" style="display:none;">
-            <div id="roles-wardens-container">
-              <div style="text-align:center;padding:40px;color:var(--tmu);">Loading hostel wardens…</div>
+            <div id="roles-wardens-container" aria-busy="true" aria-label="Loading hostel wardens">
+              <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:46%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:84px;height:28px;border-radius:8px;"></div></div><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:54%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:35%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:84px;height:28px;border-radius:8px;"></div></div></div>
             </div>
           </div>
 
@@ -490,11 +490,11 @@
                 <div id="inst-admins-summary" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
                   <div style="background:var(--bg2,#f8fafc);border-radius:10px;padding:14px;">
                     <div style="font-size:12px;font-weight:600;color:var(--tmu);margin-bottom:6px;">Sudo Administrators (Break-Glass)</div>
-                    <div id="inst-sudo-list" style="font-size:13px;line-height:1.6;">Loading…</div>
+                    <div id="inst-sudo-list" style="font-size:13px;line-height:1.6;"><span class="ui-skeleton ui-skeleton-inline" style="width:140px;" aria-hidden="true"></span></div>
                   </div>
                   <div style="background:var(--bg2,#f8fafc);border-radius:10px;padding:14px;">
                     <div style="font-size:12px;font-weight:600;color:var(--tmu);margin-bottom:6px;">Super Administrators (Department-Scoped)</div>
-                    <div id="inst-super-list" style="font-size:13px;line-height:1.6;">Loading…</div>
+                    <div id="inst-super-list" style="font-size:13px;line-height:1.6;"><span class="ui-skeleton ui-skeleton-inline" style="width:140px;" aria-hidden="true"></span></div>
                   </div>
                 </div>
               </div>
@@ -517,7 +517,8 @@
                       </tr>
                     </thead>
                     <tbody id="inst-history-tbody">
-                      <tr><td colspan="6" class="text-center">Loading role history…</td></tr>
+                      <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td></tr>
+                      <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:68%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:58%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:74%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
                     </tbody>
                   </table>
                 </div>
@@ -552,8 +553,8 @@
                 <button class="btn-sm btn-out" id="req-chip-denied" onclick="filterAccessRequestsByStatus('denied')">Denied</button>
               </div>
 
-              <div id="roles-requests-container">
-                <div style="text-align:center;padding:40px;color:var(--tmu);">Loading access requests…</div>
+              <div id="roles-requests-container" aria-busy="true" aria-label="Loading access requests">
+                <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:48%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:32%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:84px;height:28px;border-radius:8px;"></div></div></div>
               </div>
             </div>
           </div>
@@ -584,7 +585,7 @@
                 </div>
               </div>
               <div id="exec-portal-admins-list" class="pa-list" aria-live="polite">
-                <div class="pa-empty">Loading portal admins…</div>
+                <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:45%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div></div></div>
               </div>
             </div>
           </div>
@@ -827,7 +828,7 @@
                   </tr>
                 </thead>
                 <tbody id="trust-students-tbody">
-                  <tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">Loading student trust records…</td></tr>
+                  <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50px;"></div></td></tr>
                 </tbody>
               </table>
             </div>
@@ -860,7 +861,7 @@
                   </tr>
                 </thead>
                 <tbody id="trust-windows-tbody">
-                  <tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tmu);">Loading registration windows…</td></tr>
+                  <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50px;"></div></td></tr>
                 </tbody>
               </table>
             </div>
@@ -899,7 +900,7 @@
                   </tr>
                 </thead>
                 <tbody id="trust-queues-tbody">
-                  <tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tmu);">Loading queued requests…</td></tr>
+                  <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50px;"></div></td></tr>
                 </tbody>
               </table>
             </div>
@@ -940,7 +941,7 @@
                   </tr>
                 </thead>
                 <tbody id="trust-disputes-tbody">
-                  <tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">Loading disputes queue…</td></tr>
+                  <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50px;"></div></td></tr>
                 </tbody>
               </table>
             </div>
@@ -980,7 +981,7 @@
                   </tr>
                 </thead>
                 <tbody id="trust-cases-tbody">
-                  <tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">Loading device share cases…</td></tr>
+                  <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50px;"></div></td></tr>
                 </tbody>
               </table>
             </div>
@@ -1022,7 +1023,7 @@
                   </tr>
                 </thead>
                 <tbody id="trust-history-tbody">
-                  <tr><td colspan="9" style="text-align:center;padding:24px;color:var(--tmu);">Loading ticket history…</td></tr>
+                  <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
                 </tbody>
               </table>
             </div>
@@ -1044,8 +1045,8 @@
             </div>
           </div>
 
-          <div id="trust-embedded-settings-container">
-            <div style="text-align:center;padding:36px;color:var(--tmu);">Loading trust policy settings…</div>
+          <div id="trust-embedded-settings-container" aria-busy="true" aria-label="Loading trust policy settings">
+            <div class="ui-skeleton-form"><div class="ui-skeleton-field"><div class="ui-skeleton ui-skeleton-line" style="width:32%;height:11px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:100%;height:36px;border-radius:10px;"></div></div><div class="ui-skeleton-field"><div class="ui-skeleton ui-skeleton-line" style="width:40%;height:11px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:100%;height:36px;border-radius:10px;"></div></div></div>
           </div>
         </div>
       </div>
@@ -3325,7 +3326,7 @@
       </div>
 
       <div id="rsp-staff-list" class="rsp-staff-list" role="radiogroup" aria-labelledby="rsp-title">
-        <div class="rsp-state-empty">Loading eligible faculty members…</div>
+        <div class="ui-skeleton-list" aria-busy="true" aria-label="Loading eligible faculty members"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:55%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:35%;height:10px;"></div></div></div><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:62%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:40%;height:10px;"></div></div></div></div>
       </div>
 
       <div id="rsp-preview-box" class="rsp-preview-box is-empty" aria-live="polite">
@@ -3617,7 +3618,7 @@
                 </tr>
               </thead>
               <tbody id="trust-drawer-ledger-tbody">
-                <tr><td colspan="7" style="text-align:center;padding:16px;color:var(--tmu);">Loading ledger…</td></tr>
+                <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
               </tbody>
             </table>
           </div>
@@ -3639,7 +3640,7 @@
                 </tr>
               </thead>
               <tbody id="trust-drawer-devices-tbody">
-                <tr><td colspan="7" style="text-align:center;padding:16px;color:var(--tmu);">Loading device history…</td></tr>
+                <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45px;"></div></td></tr>
               </tbody>
             </table>
           </div>
@@ -3800,6 +3801,7 @@
 <script src="/js/core/session.js?v=3.0.0-sb1"></script>
 <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
+  <script src="/js/shared/exportTrigger.shared.js?v=1.0.0"></script>
 <script src="/js/core/toast.js"></script>
 <script src="/js/core/modal.js"></script>
 <script src="/js/core/popup.js"></script>

@@ -281,8 +281,9 @@
 
             
             <div id="exp-view-blocks" class="exp-viewport act">
-              <div class="blocks-grid" id="blocks-container">
-                <div class="empty-state">Loading campus blocks…</div>
+              <div class="blocks-grid" id="blocks-container" aria-busy="true" aria-label="Loading campus blocks">
+                <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:65%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:45%;"></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div></div>
+                <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:72%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:50%;"></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div></div>
               </div>
             </div>
 
@@ -359,7 +360,7 @@
                   </tr>
                 </thead>
                 <tbody id="tbody-maintenance-list">
-                  <tr><td colspan="7" class="td-empty">Loading maintenance status…</td></tr>
+                  <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50px;"></div></td></tr>
                 </tbody>
               </table>
             </div>
@@ -426,7 +427,7 @@
                   </tr>
                 </thead>
                 <tbody id="tbody-boards-list">
-                  <tr><td colspan="7" class="td-empty">Loading smart boards…</td></tr>
+                  <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50px;"></div></td></tr>
                 </tbody>
               </table>
             </div>
@@ -456,7 +457,7 @@
                   </tr>
                 </thead>
                 <tbody id="tbody-audit-logs">
-                  <tr><td colspan="6" class="td-empty">Loading audit records…</td></tr>
+                  <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td></tr>
                 </tbody>
               </table>
             </div>
@@ -868,8 +869,8 @@
           
         </div>
         <div style="font-size:11.5px;font-weight:700;color:var(--gD);margin:14px 0 6px;">TELEMETRY & IP HISTORY</div>
-        <div class="board-logs-box" id="board-logs-content">
-          Loading board logs…
+        <div class="board-logs-box" id="board-logs-content" aria-busy="true" aria-label="Loading board logs">
+          <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:55%;height:12px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:35%;height:10px;"></div></div></div></div>
         </div>
       </div>
       <div class="form-actions">
@@ -1119,6 +1120,7 @@
   <script src="/js/core/session.js?v=3.0.0-sb1"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
+  <script src="/js/shared/exportTrigger.shared.js?v=1.0.0"></script>
   <script src="/js/core/modal.js"></script>
   <script src="/js/core/popup.js"></script>
   <script src="/js/core/toast.js"></script>

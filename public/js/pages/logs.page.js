@@ -862,11 +862,25 @@ function exportFilteredCSV() {
         if (!res.ok) throw new Error('Export failed with status ' + res.status);
         return res.blob();
       })
-      .then(function (blob) {
+      .then(async function (blob) {
+        var fileName = 'Muster_Audit_Logs_' + currentSection + '_' + Date.now() + '.csv';
+        if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
+          var base64 = await window.MusterExport.blobToBase64(blob);
+          return window.MusterExport.trigger({
+            reportType: 'audit-logs',
+            format: 'csv',
+            sourcePortal: 'logs',
+            sourcePage: window.location.pathname,
+            title: 'Audit Logs (' + currentSection + ')',
+            filters: { module: currentSection, subType: currentSubType, severity: currentSeverity },
+            dateRange: { start: fromDate, end: toDate },
+            payloadSnapshot: { base64: base64, fileName: fileName, recordCount: 1 }
+          });
+        }
         var url = window.URL.createObjectURL(blob);
         var a = document.createElement('a');
         a.href = url;
-        a.download = 'Muster_Audit_Logs_' + currentSection + '_' + Date.now() + '.csv';
+        a.download = fileName;
         document.body.appendChild(a);
         a.click();
         a.remove();

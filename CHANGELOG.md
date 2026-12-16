@@ -1,3 +1,27 @@
+## 🔹 `v3.6` — 16 December 2026 *(MxM & Export Portal)*
+
+This release expands Manage × Matrix (`MxM`) with Faculty and Room calendars and Production-only locking, introduces an 8-character one-time code Export Authorization pipeline with email attachment delivery and Export Center botanical redesign, rolls out universal `MusterSkeleton` shimmer loaders across all portals, and connects Teacher *My Schedule* directly to published `MxM` faculty feeds following `v3.5`.
+
+### **Manage × Matrix (`MxM`)**
+- **Two-Level Domain & Sub-View Navigation**: Added `Classes | Faculty | Rooms` domain pills with contextual capsule sub-toggles (`Class Cards | Month Board`, `Faculty Cards | Sub & Leave Radar`, `Room Utilization Cards`), deep-link URLs for faculty and room calendars, and `tt-hub-pill-glider` transitions on `Month | Week | Day` views.
+- **Faculty & Room Calendars, Radar & Leave Markers**: Added faculty and room monthly/weekly/daily schedules, a department-wide *Sub & Leave Radar*, `All | Halls | Labs` room utilization heatmaps, and live approved-leave and substitution markers (`ON LEAVE`, `sub`, `cancel`) across `mxmService.js` and `timetableMxm.module.js`.
+- **Production Lock, Inline Button States & Layout Polish**: Locked `MxM` strictly to Production mode, replaced async `dbToast` alerts with inline `runBtnWork()` button-text states (*Auto Filling… → Ready*, *Saving… → Saved*, *Published*), tightened `.mt-week-grid` tag wrapping, and aligned skeletons and supportive-department notes.
+
+### **Export Authorization, Mailer & Export Center**
+- **One-Time Code Export Handshake (`TR-EXP-XXXXXX`)**: Routed all portal exports through `POST /api/export/request` and `/export/authorize` (`MusterExport`), generating unified `TR-EXP-XXXXXX` track IDs (mirrored to `TimetableExport`) and SHA-256 single-use 8-character codes with `15 MB` payload support on `/api/export/request`.
+- **Strict Role Enforcement & Restriction Lockout**: Blocked students (`403 NO_STUDENT_EXPORT`), scoped Super Admin, TTC, Controller/Principal, Class Advisor, and Teacher download rights via `exportAuthorizationService.js`, and automatically restricted accounts (`status: 'restricted'`, session revocation, `EXPORT_ACCESS_DENIED_RESTRICTED` audit log, and forced sign-out) on unauthorized or tampered attempts.
+- **5-Second Authorize Flow & Email Attachment Delivery**: Added inline button phase spinners (`Preparing…` → `Creating…` → `Redirecting…`), a 4-step `/export/authorize` verification screen with `tmp/exports/` caching, and `sendGenericMail` attachment support (`multipart/mixed` Gmail API and SMTP fallback).
+- **Export Center v4 Redesign & Filter Fixes**: Applied the botanical green `export.css` redesign, wired `SearchableDropdown` across Timetable Export Center and Export filter/config selectors, expanded `ExportHistory` section/batch field limits for bulk exports, and fixed `/api/export/{dashboard,history,preview}` metrics and `'all'` filters.
+
+### **Universal Skeletons, Teacher & Timetable Cleanup**
+- **Global `.ui-skeleton` & `MusterSkeleton` Rollout**: Added shimmer CSS primitives in `base.css` and `window.MusterSkeleton` builders in `toast.js`, replacing static loading text across Admin, Control, Controller, Bulk, Export, Logs, Rooms, Settings, Student, Notifications, Guard, and Timetable modals/pages.
+- **Teacher `My Schedule` MxM Sync & Free-Slot Finder**: Connected Teacher `Week` and `Day` *My Schedule* and substitute duties to `/api/mxm/published/faculty/{week,day}` with live attendance links, tightened leave date validation and 14-day previews, and redesigned the *Faculty Free-Slot Finder* modal with department/search filters and skeletons.
+- **Timetable Cleanup & Workload Chip Polish**: Removed the retired *Attendance Insights* (`/timetable/attendance`) tab and route while preserving Matrix live attendance overlays, displayed `displayName` in single-faculty Workload headings, and improved `.wl-hover-chip` subject/room matching.
+
+### `Total 79 Files changed and updated in v3.6`
+
+---
+
 ## 🔹 `v3.5` — 15 December 2026 *(Weft Timetable & Portal Improvements)*
 
 This release introduces the dual-tone Weft Timetable redesign, the Manage × Matrix (`MxM`) daily override workspace, a top-level 149-rule Timetable Rule Book with editable Bell Timing Sets, any-user Shared Timetables (`/timetable/share`), the 5-card Timetable Export Center with `TEMPLATE.xlsx`-matched Class/Faculty/Room/Batch/Department Excel and 1-entity-per-page PDF exports (`TR-EPTT-XXXX`), the Conflict & Verification Center, Post-AutoGen audit and clash repair, the Controller v4 light-only Muster redesign with role-adaptive capabilities and universal skeletons, a Muster-green Admin Dashboard and Smart Board kiosk redesign with 6-digit login and live attendance feeds, Teacher `displayName` and college header logo upload, Student and Teacher portal/profile upgrades, and hardened maintenance and modal controls following `v3.4`.

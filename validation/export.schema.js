@@ -18,14 +18,14 @@ const dateRangeSchema = z.object({
 }).strict();
 
 const filterSchema = z.object({
-  departmentId: z.union([f.ref, z.literal(''), z.literal('all')]).nullable().optional(),
-  deptId: z.union([f.ref, z.literal(''), z.literal('all')]).nullable().optional(),
-  classId: z.union([f.ref, z.literal(''), z.literal('all')]).nullable().optional(),
-  subjectId: z.union([f.ref, z.literal(''), z.literal('all')]).nullable().optional(),
+  departmentId: z.union([f.ref, optText(120, 'departmentId'), z.literal(''), z.literal('all'), z.literal('__all__')]).nullable().optional(),
+  deptId: z.union([f.ref, optText(120, 'deptId'), z.literal(''), z.literal('all'), z.literal('__all__')]).nullable().optional(),
+  classId: z.union([f.ref, optText(120, 'classId'), z.literal(''), z.literal('all')]).nullable().optional(),
+  subjectId: z.union([f.ref, optText(120, 'subjectId'), z.literal(''), z.literal('all')]).nullable().optional(),
   year: z.union([z.coerce.number().int().min(1).max(6), z.literal(''), z.literal('all')]).optional(),
-  section: optText(16, 'section').optional(),
-  semester: z.union([f.semester, z.literal(''), z.literal('all')]).optional(),
-  batch: optText(32, 'batch').optional()
+  section: optText(180, 'section').optional(),
+  semester: z.union([f.semester, optText(32, 'semester'), z.literal(''), z.literal('all')]).optional(),
+  batch: optText(120, 'batch').optional()
 }).passthrough();
 
 const configSchema = z.object({
@@ -54,8 +54,8 @@ module.exports = {
       page: f.page.optional(),
       limit: z.coerce.number().int().min(1).max(50).optional(),
       reportType: optText(64, 'reportType').optional(),
-      format: z.enum(['pdf', 'excel', 'xlsx', 'csv', 'json', 'all', '']).optional(),
-      status: z.enum(['pending', 'completed', 'failed', 'all', '']).optional(),
+      format: z.enum(['pdf', 'excel', 'xlsx', 'csv', 'zip', 'json', 'all', '']).optional(),
+      status: z.enum(['draft', 'pending', 'processing', 'completed', 'failed', 'denied', 'all', '']).optional(),
       _t: optCacheBuster
     }).strict()
   },
@@ -78,6 +78,29 @@ module.exports = {
       filters: filterSchema.optional(),
       format: z.enum(['pdf', 'excel', 'xlsx', 'csv', 'json']).optional()
     }).strict().optional()
+  },
+  'POST /request': {
+    body: z.object({
+      reportType: noControl(64, 'reportType'),
+      format: z.enum(['pdf', 'excel', 'xlsx', 'csv', 'zip', 'json']).optional().default('csv'),
+      sourcePortal: optText(64, 'sourcePortal').optional(),
+      sourcePage: optText(120, 'sourcePage').optional(),
+      dateRange: dateRangeSchema.optional(),
+      filters: filterSchema.optional(),
+      studentId: optText(64, 'studentId').optional(),
+      threshold: z.coerce.number().min(0).max(100).optional(),
+      copy: optText(32, 'copy').optional(),
+      env: optText(32, 'env').optional(),
+      kind: optText(64, 'kind').optional(),
+      title: optText(180, 'title').optional(),
+      payloadSnapshot: z.any().optional()
+    }).passthrough()
+  },
+  'POST /authorize-download': {
+    body: z.object({
+      trackId: noControl(64, 'trackId'),
+      code: noControl(16, 'code')
+    }).strict()
   },
   'POST /generate': {
     query: z.object({

@@ -137,7 +137,7 @@
       file: 'timetable.html',
       wired: true, // own address code (timetable.page.js ttSearch/ttUrlFor), no MusterRouter.start
       tabs: 'workspaces:hub workspace:workspace classes:classes dashboard:dashboard grid:grid manage-matrix:mxm workload:workload rooms:rooms exports:exports ' +
-        'autogen:autogen subjects:subjects approvals:approvals history:history attendance:attendance notifications:notifications share:share rulebook:rulebook',
+        'autogen:autogen subjects:subjects approvals:approvals history:history notifications:notifications share:share rulebook:rulebook',
       pops: 'mqq388:slot-modal:slot dkfm5s:comment-modal:slot qhjwfz:faculty-conflict-modal:teacher wxxvxt:tt-subject-modal:subject'
     },
     control: {
@@ -171,7 +171,7 @@
       file: 'export.html',
       wired: true,
       tabs: 'dashboard:dash student:student class:class subject:subject teacher:teacher department:dept bulk:bulk timetable:tt scheduled:scheduled ' +
-        'templates:templates history:history',
+        'templates:templates history:history authorize:authorize',
       pops: 'b86f9m:modal-report-config'
     },
     logs: {
@@ -316,14 +316,43 @@
       else res.unknown = true;
       i = segs.length;
     }
-    // /timetable/manage-matrix[/<dept>[/<month>|<class>[/<month>|/week/<date>|/day/<date>]]]
+    // /timetable/manage-matrix[/<dept>[/<month>|<class>[/<month>|/week/<date>|/day/<date>]|/faculty/<teacher>[/<month>|/week/<date>|/day/<date>]]]
     if (portal === 'timetable' && res.tab === 'manage-matrix') {
       if (q.view === 'cards') res.mxmMode = 'cards';
+      else if (q.view === 'faculty') res.mxmMode = 'faculty-cards';
+      else if (q.view === 'faculty-radar') res.mxmMode = 'faculty-radar';
+      else if (q.view === 'rooms') res.mxmMode = 'room-cards';
+      else if (q.view === 'board') res.mxmMode = 'board';
       if (i < segs.length) {
         const rest = segs.slice(i);
         if (isName(rest[0]) && !MONTH_RE.test(rest[0]) && !DATE_RE.test(rest[0])) {
           res.mxmDept = rest[0];
-          if (rest.length === 2) {
+          if (rest.length >= 3 && (rest[1] === 'faculty' || rest[1] === 'room') && isName(rest[2]) && !MONTH_RE.test(rest[2]) && !DATE_RE.test(rest[2])) {
+            const isRoom = rest[1] === 'room';
+            if (isRoom) res.mxmRoom = rest[2];
+            else res.mxmFaculty = rest[2];
+            const prefix = isRoom ? 'room-' : 'faculty-';
+            if (rest.length === 3) {
+              res.mxmMode = prefix + 'month';
+            } else if (rest.length === 4) {
+              if (MONTH_RE.test(rest[3])) {
+                res.mxmMonth = rest[3];
+                res.mxmMode = prefix + 'month';
+              } else if (DATE_RE.test(rest[3])) {
+                res.mxmDate = rest[3];
+                res.mxmMonth = rest[3].slice(0, 7);
+                res.mxmMode = prefix + 'day';
+              } else {
+                res.unknown = true;
+              }
+            } else if (rest.length === 5 && (rest[3] === 'week' || rest[3] === 'day') && DATE_RE.test(rest[4])) {
+              res.mxmMode = prefix + rest[3];
+              res.mxmDate = rest[4];
+              res.mxmMonth = rest[4].slice(0, 7);
+            } else {
+              res.unknown = true;
+            }
+          } else if (rest.length === 2) {
             if (MONTH_RE.test(rest[1])) {
               res.mxmMonth = rest[1];
             } else if (isName(rest[1]) && !DATE_RE.test(rest[1])) {
@@ -428,10 +457,24 @@
       if (isName(parts.ws)) segs.push(parts.ws);
       segs.push(parts.cls);
     }
-    // /timetable/manage-matrix[/<dept>[/<month>|<class>[/<month>|/week/<date>|/day/<date>]]]
+    // /timetable/manage-matrix[/<dept>[/<month>|<class>[/<month>|/week/<date>|/day/<date>]|/faculty/<teacher>[/<month>|/week/<date>|/day/<date>]]]
     if (P.name === 'timetable' && tab === 'manage-matrix' && isName(parts.mxmDept) && !MONTH_RE.test(parts.mxmDept) && !DATE_RE.test(parts.mxmDept)) {
       segs.push(parts.mxmDept);
-      if (isName(parts.mxmCls) && !MONTH_RE.test(parts.mxmCls) && !DATE_RE.test(parts.mxmCls)) {
+      if (isName(parts.mxmRoom) && !MONTH_RE.test(parts.mxmRoom) && !DATE_RE.test(parts.mxmRoom)) {
+        segs.push('room', parts.mxmRoom);
+        if ((parts.mxmMode === 'room-week' || parts.mxmMode === 'room-day') && DATE_RE.test(String(parts.mxmDate || ''))) {
+          segs.push(parts.mxmMode.replace('room-', ''), parts.mxmDate);
+        } else if (MONTH_RE.test(String(parts.mxmMonth || ''))) {
+          segs.push(parts.mxmMonth);
+        }
+      } else if (isName(parts.mxmFaculty) && !MONTH_RE.test(parts.mxmFaculty) && !DATE_RE.test(parts.mxmFaculty)) {
+        segs.push('faculty', parts.mxmFaculty);
+        if ((parts.mxmMode === 'faculty-week' || parts.mxmMode === 'faculty-day') && DATE_RE.test(String(parts.mxmDate || ''))) {
+          segs.push(parts.mxmMode.replace('faculty-', ''), parts.mxmDate);
+        } else if (MONTH_RE.test(String(parts.mxmMonth || ''))) {
+          segs.push(parts.mxmMonth);
+        }
+      } else if (isName(parts.mxmCls) && !MONTH_RE.test(parts.mxmCls) && !DATE_RE.test(parts.mxmCls)) {
         segs.push(parts.mxmCls);
         if ((parts.mxmMode === 'week' || parts.mxmMode === 'day') && DATE_RE.test(String(parts.mxmDate || ''))) {
           segs.push(parts.mxmMode, parts.mxmDate);

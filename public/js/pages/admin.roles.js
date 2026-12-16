@@ -1861,7 +1861,7 @@
     if (clearBtn) clearBtn.style.display = 'none';
     if (hintEl) hintEl.textContent = 'Loading faculty…';
     if (confirmLabelEl) confirmLabelEl.textContent = cfg.ctaLabel;
-    if (listEl) listEl.innerHTML = '<div class="rsp-state-empty">Loading eligible faculty members…</div>';
+    if (listEl) listEl.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.list(4) : '<div class="rsp-state-empty">Loading eligible faculty members…</div>';
 
     updateStaffPickerPreview();
 

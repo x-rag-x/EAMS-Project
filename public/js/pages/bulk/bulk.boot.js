@@ -171,7 +171,7 @@
   function renderMain() {
     var reopen = S.sbOff ? '<button class="ib reopen" type="button" aria-label="Show sidebar" data-act="sb-show">' + B.ic('sidebar') + '</button>' : '';
     switch (S.view) {
-      case 'loading': return '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Loading Bulk imports…</div>';
+      case 'loading': return window.MusterSkeleton ? window.MusterSkeleton.page(4, 5) : '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Loading Bulk imports…</div>';
       case 'noaccess': return reopen + '<div class="noacc">' + B.ic('lock', 'l') + '<b>You don’t have access to Bulk imports.</b><span>Class advisors get access when the Sudo Admin turns it on for their department. Staff see an import once someone shares it with them.</span></div>';
       case 'home': return reopen + B.home.render(S);
       case 'new': return reopen + B.home.renderNew(S);

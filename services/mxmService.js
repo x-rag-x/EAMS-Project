@@ -22,7 +22,7 @@ function makeTrackId(prefix) {
 }
 
 function normEnv(raw) {
-  return String(raw || '').toLowerCase() === 'production' ? 'production' : 'development';
+  return String(raw || '').toLowerCase() === 'development' ? 'development' : 'production';
 }
 
 function normalizeYearRoman(yr) {
@@ -708,7 +708,7 @@ async function fetchMonthSupportData(monthBounds, classIds, env) {
       ]
     }).lean(),
     M.TeacherLeaveRequest.find({
-      status: 'Approved',
+      status: { $in: ['Approved', 'approved'] },
       $or: [
         { dates: { $in: monthBounds.dates } },
         { fromDate: { $lte: monthBounds.lastDate }, toDate: { $gte: monthBounds.firstDate } }
@@ -733,13 +733,13 @@ async function fetchMonthSupportData(monthBounds, classIds, env) {
 
 async function getOverviewPayload(req, { month, env, deptId } = {}) {
   const scope = await resolveMxmScope(req);
-  const normE = env ? normEnv(env) : (scope.canAccessDev ? 'development' : 'production');
+  const normE = env ? normEnv(env) : 'production';
   assertEnvAccess(scope, normE);
   const bounds = getMonthBounds(month);
 
   const [mxmMonthDocs, teachers, subjects, rooms] = await Promise.all([
     M.MxmDay.find({ month: bounds.monthKey, env: normE }).select('classId deptId date slots').lean(),
-    M.Teacher.find({ status: { $ne: 'archived' } }).select('name fullName trackId deptId deptCode designation').sort({ name: 1 }).lean(),
+    M.Teacher.find({ status: { $ne: 'archived' } }).select('name fullName displayName trackId deptId deptCode designation').sort({ displayName: 1, name: 1 }).lean(),
     M.Subject.find({}).select('name code shortName deptId type credits').sort({ name: 1 }).lean(),
     M.Room.find({ status: { $ne: 'Inactive' } }).select('hallNo name category type capacity deptId').sort({ hallNo: 1 }).lean()
   ]);
@@ -856,10 +856,30 @@ async function getOverviewPayload(req, { month, env, deptId } = {}) {
     teachers: teachers.map(t => ({
       _id: t._id,
       name: t.name || t.fullName,
+      fullName: t.fullName || t.name || '',
+      displayName: (t.displayName && String(t.displayName).trim()) || t.fullName || t.name || '',
       trackId: t.trackId || '',
       deptId: t.deptId,
-      deptCode: t.deptCode || ''
+      deptCode: t.deptCode || '',
+      designation: t.designation || ''
     })),
+    facultyCards: buildFacultyOverviewSummaries({
+      teachers,
+      allClasses: scope.allClasses || scope.classes,
+      visibleDeptIds: new Set(deptsOut.map(d => String(d._id))),
+      ctx,
+      support,
+      mxmMonthDocs,
+      bounds
+    }),
+    roomCards: buildRoomOverviewSummaries({
+      rooms,
+      allClasses: scope.allClasses || scope.classes,
+      ctx,
+      support,
+      mxmMonthDocs,
+      bounds
+    }),
     subjects: subjects.map(s => ({
       _id: s._id,
       name: s.name,
@@ -2574,6 +2594,1170 @@ async function getPublishedDayPayload(req, { classId, date } = {}) {
   };
 }
 
+function normTeacherText(v) {
+  return String(v || '').trim().toLowerCase();
+}
+
+function buildTeacherMatcher(tDoc) {
+  const idStr = tDoc && tDoc._id ? String(tDoc._id) : '';
+  const trackStr = String(tDoc?.trackId || '').trim();
+  const names = new Set(
+    [tDoc?.name, tDoc?.fullName, tDoc?.displayName]
+      .map(normTeacherText)
+      .filter(Boolean)
+  );
+  return { idStr, trackStr, names };
+}
+
+function slotSideMatches(side, m) {
+  if (!side) return false;
+  if (side.teacherId && m.idStr && String(side.teacherId) === m.idStr) return true;
+  if (side.teacherTrackId && m.trackStr && String(side.teacherTrackId).trim() === m.trackStr) return true;
+  const nm = normTeacherText(side.teacher || side.teacherName || '');
+  return Boolean(nm && m.names.has(nm));
+}
+
+function slotMatchesSubRecord(sl, m) {
+  if (!sl || sl.state !== 'sub') return false;
+  const sub = sl.sub || {};
+  if (sub.toId && m.idStr && String(sub.toId) === m.idStr) return 'in';
+  if (sub.toName && m.names.has(normTeacherText(sub.toName))) return 'in';
+  if (sub.fromId && m.idStr && String(sub.fromId) === m.idStr) return 'out';
+  if (sub.fromName && m.names.has(normTeacherText(sub.fromName))) return 'out';
+  return null;
+}
+
+function buildFacultyLeaveMap(m, leaves, dates) {
+  const dateSet = new Set(dates || []);
+  const out = new Map();
+  for (const lv of (leaves || [])) {
+    const lvMatch = (lv.teacherId && m.idStr && String(lv.teacherId) === m.idStr)
+      || (lv.teacherTrackId && m.trackStr && String(lv.teacherTrackId).trim() === m.trackStr)
+      || (lv.teacherName && m.names.has(normTeacherText(lv.teacherName)));
+    if (!lvMatch) continue;
+    const covered = new Set(Array.isArray(lv.dates) ? lv.dates : []);
+    for (const ds of dateSet) {
+      if (covered.has(ds) || (lv.fromDate && lv.toDate && ds >= lv.fromDate && ds <= lv.toDate)) {
+        if (!out.has(ds)) {
+          out.set(ds, {
+            requestId: lv.requestId || String(lv._id || ''),
+            leaveType: lv.leaveType || lv.category || 'Leave',
+            category: lv.category || 'Leave',
+            slot: lv.slot || 'Full Day',
+            coverage: lv.coverage || 'full_day',
+            periods: Array.isArray(lv.periods) ? lv.periods : [],
+            reason: lv.reason || ''
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function leaveCoversPeriod(leaveInfo, periodNum, lunchAfter) {
+  if (!leaveInfo) return false;
+  const cov = String(leaveInfo.coverage || '').toLowerCase();
+  const sl = String(leaveInfo.slot || '').toLowerCase();
+  if (cov === 'full_day' || sl === 'full day') return true;
+  if (cov === 'fn' || sl === 'fn') return Number(periodNum) <= Number(lunchAfter || 5);
+  if (cov === 'an' || sl === 'an') return Number(periodNum) > Number(lunchAfter || 5);
+  if (cov === 'periods' || sl === 'custom hours') {
+    return Array.isArray(leaveInfo.periods) && leaveInfo.periods.map(Number).includes(Number(periodNum));
+  }
+  return true;
+}
+
+function buildFacultyOverviewSummaries({ teachers, allClasses, visibleDeptIds, ctx, support, mxmMonthDocs, bounds }) {
+  const classNameById = new Map((allClasses || []).map(c => [String(c._id), c.name]));
+  const calDefaultByDate = new Map();
+  if (support.monthSavedInManage) {
+    for (const dateStr of bounds.dates) {
+      const calDay = support.calByDate.get(dateStr) || null;
+      const dt = new Date(`${dateStr}T00:00:00Z`);
+      const dow = dt.getUTCDay();
+      let type = dow === 0 ? 'leave' : 'working';
+      if (calDay && Array.isArray(calDay.details) && calDay.details.length) {
+        const l = String(calDay.details[0]?.dayType || '').toLowerCase();
+        if (['leave', 'holiday', 'vacation'].includes(l)) type = 'leave';
+        else if (l === 'half-day' || l === 'half') type = 'half';
+      }
+      calDefaultByDate.set(dateStr, { dow, type });
+    }
+  }
+
+  // Pre-index class templates per teacher
+  const tplClassesByTeacherKey = new Map();
+  const tplSlotsByTeacherKey = new Map();
+  const addKeyHit = (key, clsName, isSlot) => {
+    if (!key) return;
+    if (!tplClassesByTeacherKey.has(key)) tplClassesByTeacherKey.set(key, new Set());
+    tplClassesByTeacherKey.get(key).add(clsName);
+    if (isSlot) tplSlotsByTeacherKey.set(key, (tplSlotsByTeacherKey.get(key) || 0) + 1);
+  };
+  for (const cls of (allClasses || [])) {
+    const tpl = getTemplateForClass(cls, 'production', ctx);
+    for (const raw of Object.values(tpl?.slotsObj || {})) {
+      if (!raw || raw.isSpanContinuation) continue;
+      if (raw.teacherId) addKeyHit(`id:${String(raw.teacherId)}`, cls.name, true);
+      if (raw.teacherTrackId) addKeyHit(`tr:${String(raw.teacherTrackId).trim()}`, cls.name, true);
+      const nm = normTeacherText(raw.teacher || raw.teacherName);
+      if (nm) addKeyHit(`nm:${nm}`, cls.name, true);
+    }
+  }
+
+  // Pre-index MxmDay subs/edits per teacher key
+  const subDatesByKey = new Map();
+  const editedDatesByKey = new Map();
+  const subsCountByKey = new Map();
+  const addMxmKey = (key, dateStr, isSub) => {
+    if (!key) return;
+    if (!editedDatesByKey.has(key)) editedDatesByKey.set(key, new Set());
+    editedDatesByKey.get(key).add(dateStr);
+    if (isSub) {
+      if (!subDatesByKey.has(key)) subDatesByKey.set(key, new Set());
+      subDatesByKey.get(key).add(dateStr);
+      subsCountByKey.set(key, (subsCountByKey.get(key) || 0) + 1);
+    }
+  };
+  for (const doc of (mxmMonthDocs || [])) {
+    for (const sl of (doc.slots || [])) {
+      if (!sl || sl.isSpanContinuation) continue;
+      const isEdit = ['edited', 'sub', 'cancelled', 'added'].includes(sl.state);
+      const isSub = sl.state === 'sub';
+      const cname = classNameById.get(String(doc.classId)) || '';
+      const keysForSlot = new Set();
+      [sl.now, sl.base].forEach(side => {
+        if (!side) return;
+        if (side.teacherId) keysForSlot.add(`id:${String(side.teacherId)}`);
+        if (side.teacherTrackId) keysForSlot.add(`tr:${String(side.teacherTrackId).trim()}`);
+        const nm = normTeacherText(side.teacher || side.teacherName);
+        if (nm) keysForSlot.add(`nm:${nm}`);
+      });
+      if (sl.sub?.toId) keysForSlot.add(`id:${String(sl.sub.toId)}`);
+      if (sl.sub?.toName) keysForSlot.add(`nm:${normTeacherText(sl.sub.toName)}`);
+      if (sl.sub?.fromId) keysForSlot.add(`id:${String(sl.sub.fromId)}`);
+      if (sl.sub?.fromName) keysForSlot.add(`nm:${normTeacherText(sl.sub.fromName)}`);
+      keysForSlot.forEach(k => {
+        if (cname) addKeyHit(k, cname, false);
+        if (isEdit) addMxmKey(k, doc.date, isSub);
+      });
+    }
+  }
+
+  const out = [];
+  for (const t of (teachers || [])) {
+    const did = t.deptId ? String(t.deptId) : '';
+    if (visibleDeptIds && visibleDeptIds.size && did && !visibleDeptIds.has(did)) continue;
+    const m = buildTeacherMatcher(t);
+    const keys = [];
+    if (m.idStr) keys.push(`id:${m.idStr}`);
+    if (m.trackStr) keys.push(`tr:${m.trackStr}`);
+    m.names.forEach(nm => keys.push(`nm:${nm}`));
+
+    const clsSet = new Set();
+    let weeklySlots = 0;
+    const subDates = new Set();
+    const editDates = new Set();
+    let subsCount = 0;
+    for (const k of keys) {
+      (tplClassesByTeacherKey.get(k) || []).forEach(c => clsSet.add(c));
+      if (!weeklySlots) weeklySlots = tplSlotsByTeacherKey.get(k) || 0;
+      (subDatesByKey.get(k) || []).forEach(d => subDates.add(d));
+      (editedDatesByKey.get(k) || []).forEach(d => editDates.add(d));
+      subsCount = Math.max(subsCount, subsCountByKey.get(k) || 0);
+    }
+
+    const leaveMap = buildFacultyLeaveMap(m, support.leaves, bounds.dates);
+    const heatmap = [];
+    for (const dateStr of bounds.dates) {
+      const def = calDefaultByDate.get(dateStr) || {
+        dow: new Date(`${dateStr}T00:00:00Z`).getUTCDay(),
+        type: new Date(`${dateStr}T00:00:00Z`).getUTCDay() === 0 ? 'leave' : 'working'
+      };
+      heatmap.push({
+        date: dateStr,
+        dow: def.dow,
+        type: def.type,
+        onLeave: leaveMap.has(dateStr),
+        hasSub: subDates.has(dateStr),
+        edited: editDates.has(dateStr)
+      });
+    }
+
+    out.push({
+      _id: t._id,
+      name: t.name || t.fullName,
+      fullName: t.fullName || t.name || '',
+      displayName: (t.displayName && String(t.displayName).trim()) || t.fullName || t.name || '',
+      trackId: t.trackId || '',
+      deptId: t.deptId,
+      deptCode: t.deptCode || '',
+      designation: t.designation || '',
+      weeklySlots,
+      classCount: clsSet.size,
+      classesList: Array.from(clsSet).sort(),
+      subsCount,
+      editedDaysCount: editDates.size,
+      leaveDaysCount: leaveMap.size,
+      heatmap
+    });
+  }
+  return out;
+}
+
+async function resolveTargetTeacher(scope, teacherId) {
+  let tDoc = null;
+  if (mongoose.isValidObjectId(teacherId)) {
+    tDoc = await M.Teacher.findById(teacherId).lean();
+  }
+  if (!tDoc) {
+    tDoc = await M.Teacher.findOne({ trackId: String(teacherId || '').trim() }).lean();
+  }
+  if (!tDoc) {
+    const err = new Error('Faculty member not found');
+    err.status = 404;
+    throw err;
+  }
+  const canViewAll = scope.isSudo || scope.isPrincipal || scope.isAdmin || scope.isTtc || scope.isHod;
+  if (!canViewAll && String(tDoc._id) !== String(scope.user?._id)) {
+    const err = new Error('Access denied for this faculty schedule');
+    err.status = 403;
+    throw err;
+  }
+  return tDoc;
+}
+
+async function resolveSignedInTeacherDoc(req) {
+  const user = req.user;
+  if (!user) {
+    const err = new Error('Authentication required');
+    err.status = 401;
+    throw err;
+  }
+  if (user.role === 'student' || user.kind === 'student') {
+    const err = new Error('Faculty schedule is not available for students');
+    err.status = 403;
+    throw err;
+  }
+  let tDoc = null;
+  if (user._id && mongoose.isValidObjectId(user._id)) {
+    tDoc = await M.Teacher.findById(user._id).lean();
+  }
+  if (!tDoc && user.trackId) {
+    tDoc = await M.Teacher.findOne({ trackId: String(user.trackId).trim() }).lean();
+  }
+  if (!tDoc) {
+    const err = new Error('Teacher profile not found for signed-in user');
+    err.status = 404;
+    throw err;
+  }
+  return tDoc;
+}
+
+function getPeriodTimingForClassDay(timingSet, periodNum) {
+  const p = Number(periodNum);
+  const periods = (timingSet && Array.isArray(timingSet.periods)) ? timingSet.periods : [];
+  const hit = periods.find(x => !x.isBreak && Number(x.periodNumber) === p);
+  if (hit && hit.start && hit.end) return [hit.start, hit.end];
+  const fallback = [
+    ['08:30', '09:15'], ['09:15', '10:00'], ['10:00', '10:45'], ['11:00', '11:45'],
+    ['11:45', '12:30'], ['12:30', '13:15'], ['14:00', '14:45'], ['14:45', '15:30'], ['15:45', '16:30']
+  ];
+  return fallback[p - 1] || ['', ''];
+}
+
+async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production', includeAttendance = false }) {
+  const normE = normEnv(env);
+  const m = buildTeacherMatcher(teacherDoc);
+  const dateList = Array.isArray(dates) ? dates : [];
+  const firstDate = dateList[0];
+  const lastDate = dateList[dateList.length - 1] || firstDate;
+  const startDt = new Date(`${firstDate}T00:00:00.000Z`);
+  const endDt = new Date(`${lastDate}T23:59:59.999Z`);
+  const monthsNeeded = [...new Set(dateList.map(d => d.slice(0, 7)))];
+
+  const [allClasses, calDocs, exams, leaves, mxmDocs] = await Promise.all([
+    M.Class.find({ status: { $ne: 'archived' } }).sort({ year: 1, name: 1 }).lean(),
+    M.CalendarDay.find({
+      $or: [
+        { date: { $gte: startDt, $lte: endDt } },
+        ...monthsNeeded.map(ym => ({ month: ym.slice(5, 7), year: ym.slice(0, 4) }))
+      ]
+    }).lean(),
+    M.Exam.find({
+      status: { $in: ['upcoming', 'ongoing'] },
+      $or: [{ Dates: { $in: dateList } }, { 'sessions.date': { $in: dateList } }]
+    }).lean(),
+    M.TeacherLeaveRequest.find({
+      status: { $in: ['Approved', 'approved'] },
+      $or: [
+        { dates: { $in: dateList } },
+        { fromDate: { $lte: lastDate }, toDate: { $gte: firstDate } }
+      ]
+    }).lean(),
+    M.MxmDay.find({ date: { $in: dateList }, env: normE }).lean()
+  ]);
+
+  const deptIds = [...new Set(allClasses.map(c => c.deptId).filter(Boolean).map(String))];
+  const ctx = await loadDeptTemplateContext(deptIds, allClasses, normE);
+
+  const calByDate = new Map();
+  for (const cd of calDocs) {
+    const key = cd.date instanceof Date ? todayIST(cd.date) : String(cd.date || '').slice(0, 10);
+    if (key) calByDate.set(key, cd);
+  }
+  const mxmByClassDate = new Map();
+  const mxmHitClasses = new Set();
+  for (const doc of mxmDocs) {
+    mxmByClassDate.set(`${String(doc.classId)}_${doc.date}`, doc);
+    for (const sl of (doc.slots || [])) {
+      if (slotSideMatches(sl?.now, m) || slotSideMatches(sl?.base, m) || slotMatchesSubRecord(sl, m)) {
+        mxmHitClasses.add(String(doc.classId));
+      }
+    }
+  }
+
+  const candidateClasses = allClasses.filter(cls => {
+    if (mxmHitClasses.has(String(cls._id))) return true;
+    const tpl = getTemplateForClass(cls, normE, ctx);
+    return Object.values(tpl?.slotsObj || {}).some(raw => slotSideMatches(raw, m));
+  });
+
+  const sectionsByClassId = new Map();
+  let sessionsByKey = new Map();
+  let attByClassDate = new Map();
+  let subjectsList = [];
+  if (includeAttendance) {
+    const candIds = candidateClasses.map(c => c._id);
+    const [secDocs, sessDocs, attDocs, subDocs] = await Promise.all([
+      candIds.length ? M.SectionTimetable.find({ classId: { $in: candIds } }).select('classId headTrackId').lean() : [],
+      candIds.length ? M.ClassSession.find({ classId: { $in: candIds }, date: { $in: dateList } }).lean() : [],
+      candIds.length ? M.ClassAttendance.find({ classId: { $in: candIds }, date: { $gte: startDt, $lte: endDt } }).lean() : [],
+      M.Subject.find({}).select('name code shortForm shortName').lean()
+    ]);
+    secDocs.forEach(s => sectionsByClassId.set(String(s.classId), s));
+    sessDocs.forEach(cs => sessionsByKey.set(`${String(cs.classId)}_${cs.date}_${Number(cs.periodNumber)}`, cs));
+    attDocs.forEach(at => {
+      const ds = at.date instanceof Date ? todayIST(at.date) : String(at.date || '').slice(0, 10);
+      attByClassDate.set(`${String(at.classId)}_${ds}`, at);
+    });
+    subjectsList = subDocs || [];
+  }
+
+  const leaveMap = buildFacultyLeaveMap(m, leaves, dateList);
+  const days = [];
+
+  for (const dateStr of dateList) {
+    const calDay = calByDate.get(dateStr) || null;
+    const dt = new Date(`${dateStr}T00:00:00Z`);
+    const dow = dt.getUTCDay();
+    const examsOnDate = exams.filter(ex =>
+      (ex.Dates || []).includes(dateStr) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === dateStr)
+    );
+    const leaveInfo = leaveMap.get(dateStr) || null;
+    const teacherOnLeave = Boolean(leaveInfo);
+
+    let dayType = dow === 0 ? 'leave' : 'working';
+    let holidayReason = dow === 0 ? 'Sunday' : '';
+    let calendarComment = calDay?.comment || '';
+    let saturdayFollows = '';
+    if (calDay && Array.isArray(calDay.details) && calDay.details.length) {
+      const l = String(calDay.details[0]?.dayType || '').toLowerCase();
+      if (['leave', 'holiday', 'vacation'].includes(l)) {
+        dayType = 'leave';
+        holidayReason = calDay.details[0]?.holidayReason || calDay.comment || 'College Holiday';
+      } else if (l === 'half-day' || l === 'half') {
+        dayType = 'half';
+      }
+      saturdayFollows = calDay.details[0]?.dayOrder || '';
+    } else if (dow === 6 && dayType !== 'leave') {
+      const resolved = await resolveSaturdayWeekday(dateStr).catch(() => null);
+      if (resolved && typeof resolved === 'string') saturdayFollows = resolved;
+    }
+
+    const slots = [];
+    let subInCount = 0;
+    let subOutCount = 0;
+    let cancelledCount = 0;
+    let editCount = 0;
+    let activePeriods = 0;
+    let sawNonLeaveClass = false;
+    let sawExamClass = false;
+
+    for (const cls of candidateClasses) {
+      const mxmDoc = mxmByClassDate.get(`${String(cls._id)}_${dateStr}`) || null;
+      const clsDay = await computeComputedDay({
+        classDoc: cls,
+        dateStr,
+        env: normE,
+        ctx,
+        calDay,
+        examsOnDate,
+        leavesOnDate: leaves,
+        existingMxm: mxmDoc
+      });
+      if (clsDay.dayType !== 'leave') sawNonLeaveClass = true;
+      if (clsDay.dayType === 'exam') sawExamClass = true;
+      if (clsDay.saturdayFollows && !saturdayFollows) saturdayFollows = clsDay.saturdayFollows;
+      if (clsDay.calendarComment && !calendarComment) calendarComment = clsDay.calendarComment;
+
+      for (const sl of (clsDay.slots || [])) {
+        if (!sl || sl.isSpanContinuation) continue;
+        const nowMatch = slotSideMatches(sl.now, m);
+        const subDir = slotMatchesSubRecord(sl, m);
+        const baseMatch = slotSideMatches(sl.base, m);
+        const isSubIn = Boolean(sl.state === 'sub' && (subDir === 'in' || (nowMatch && !baseMatch)));
+        const isSubOut = Boolean(sl.state === 'sub' && !isSubIn && (subDir === 'out' || baseMatch));
+        if (!nowMatch && !isSubIn && !isSubOut) continue;
+
+        const [start, end] = getPeriodTimingForClassDay(clsDay.timingSet, sl.period);
+        const span = Math.max(1, Number(sl.now?.span || sl.base?.span || 1));
+        const pNums = Array.from({ length: span }, (_, idx) => Number(sl.period) + idx);
+        const subjStr = isSubOut
+          ? (sl.base?.subject || sl.now?.subject || 'Class')
+          : (sl.now?.subject || sl.base?.subject || 'Class');
+        const hallStr = isSubOut
+          ? (sl.base?.hall || sl.now?.hall || cls.hallNo || '')
+          : (sl.now?.hall || sl.base?.hall || cls.hallNo || '');
+
+        const periodLeave = !isSubIn && !isSubOut && sl.state !== 'cancelled' && sl.state !== 'exam'
+          && leaveCoversPeriod(leaveInfo, sl.period, clsDay.lunchAfter);
+
+        let slotState = sl.state || 'same';
+        let status = 'scheduled';
+        let role = 'owner';
+        let note = '';
+
+        if (isSubIn) {
+          slotState = 'sub_in';
+          status = 'scheduled';
+          role = 'substitute';
+          subInCount++;
+          note = `Substitute for ${sl.sub?.fromName || sl.base?.teacher || 'Faculty'}`;
+        } else if (isSubOut) {
+          slotState = 'sub_out';
+          status = 'substituted';
+          role = 'owner';
+          subOutCount++;
+          note = `Covered by ${sl.sub?.toName || sl.now?.teacher || 'Substitute'}`;
+        } else if (sl.state === 'cancelled') {
+          status = 'cancelled';
+          cancelledCount++;
+          editCount++;
+          note = sl.attention?.title || 'Period cancelled';
+        } else if (periodLeave) {
+          slotState = 'leave';
+          status = 'leave';
+          note = `On Approved Leave (${leaveInfo.slot || 'Full Day'})`;
+        } else if (sl.state === 'exam') {
+          status = 'exam';
+        } else if (['edited', 'added'].includes(sl.state)) {
+          editCount++;
+        }
+
+        if (status === 'scheduled') activePeriods++;
+
+        const slotPayload = {
+          period: Number(sl.period),
+          periodNumber: Number(sl.period),
+          periodNumbers: pNums,
+          periods: pNums,
+          span,
+          start,
+          end,
+          classId: String(cls._id),
+          classTrackId: cls.trackId || '',
+          className: cls.name,
+          timingSetCode: clsDay.timingSet?.code || cls.timingSetCode || 'SET_1',
+          subject: subjStr,
+          subjectName: subjStr,
+          subjectCode: sl.now?.subjectCode || sl.base?.subjectCode || '',
+          subjectId: (sl.now?.subjectId || sl.base?.subjectId) ? String(sl.now?.subjectId || sl.base?.subjectId) : null,
+          hall: hallStr,
+          hallNo: hallStr,
+          room: hallStr,
+          isLab: Boolean(sl.now?.isLab || sl.base?.isLab),
+          state: slotState,
+          status,
+          role,
+          onLeave: periodLeave,
+          subInfo: (isSubIn || isSubOut) ? {
+            kind: isSubIn ? 'sub_in' : 'sub_out',
+            fromName: sl.sub?.fromName || sl.base?.teacher || '',
+            toName: sl.sub?.toName || sl.now?.teacher || ''
+          } : null,
+          originalTeacher: sl.sub?.fromName || sl.base?.teacher || '',
+          substituteTeacher: sl.sub?.toName || sl.now?.teacher || '',
+          exam: sl.exam || null,
+          note
+        };
+
+        if (includeAttendance) {
+          const secDoc = sectionsByClassId.get(String(cls._id));
+          slotPayload.headTrackId = secDoc?.headTrackId || '';
+          const sSess = sessionsByKey.get(`${String(cls._id)}_${dateStr}_${Number(sl.period)}`);
+          slotPayload.sessionId = sSess ? String(sSess._id) : null;
+
+          const attDoc = attByClassDate.get(`${String(cls._id)}_${dateStr}`);
+          const matchAttP = attDoc && Array.isArray(attDoc.periods)
+            ? attDoc.periods.find(p => (p.periodNumbers || []).includes(Number(sl.period)))
+            : null;
+          if (matchAttP) {
+            slotPayload.attendance = {
+              marked: true,
+              finalized: Boolean(matchAttP.isFinal),
+              present: (matchAttP.records || []).filter(r => r.status === 'P').length,
+              total: (matchAttP.records || []).length,
+              markedAt: matchAttP.markedAt || null,
+              method: (matchAttP.source && matchAttP.source.method) || ''
+            };
+          } else if (sSess?.attendance?.savedAt) {
+            slotPayload.attendance = { marked: true, finalized: true };
+          }
+          if (!slotPayload.subjectId && subjectsList.length) {
+            const subNorm = normTeacherText(subjStr);
+            const matchedSub = subjectsList.find(s =>
+              normTeacherText(s.name) === subNorm ||
+              normTeacherText(s.code) === subNorm ||
+              normTeacherText(s.shortForm || s.shortName) === subNorm ||
+              `${normTeacherText(s.code)} ${normTeacherText(s.shortForm || s.shortName)}`.trim() === subNorm
+            );
+            if (matchedSub) {
+              slotPayload.subjectId = String(matchedSub._id);
+              slotPayload.subjectCode = matchedSub.code || slotPayload.subjectCode;
+            }
+          }
+          slotPayload.attendanceState = (slotPayload.attendance && slotPayload.attendance.marked)
+            ? 'marked'
+            : (status === 'cancelled' ? 'cancelled' : (status === 'substituted' ? 'substituted' : 'pending'));
+          slotPayload.markAttendanceUrl = slotPayload.sessionId
+            ? `/teacher/attendance?sessionId=${slotPayload.sessionId}&classId=${cls._id}&period=${sl.period}&date=${dateStr}`
+            : `/teacher/attendance?classId=${cls._id}&period=${sl.period}&date=${dateStr}`;
+        }
+
+        slots.push(slotPayload);
+      }
+    }
+
+    if (sawNonLeaveClass && dayType === 'leave') dayType = 'working';
+    if (sawExamClass && dayType === 'working' && slots.length && slots.every(s => s.status === 'exam')) {
+      dayType = 'exam';
+    }
+
+    slots.sort((a, b) => {
+      const sa = timeToMinutes(a.start) ?? (a.period * 60);
+      const sb = timeToMinutes(b.start) ?? (b.period * 60);
+      return sa - sb || a.period - b.period || String(a.className).localeCompare(String(b.className));
+    });
+
+    const isHoliday = dayType === 'leave';
+    days.push({
+      date: dateStr,
+      month: dateStr.slice(0, 7),
+      dayType,
+      isHoliday,
+      holidayReason: isHoliday ? (holidayReason || 'Holiday') : '',
+      onLeave: teacherOnLeave,
+      teacherOnLeave,
+      leaveSlot: leaveInfo ? (leaveInfo.slot || 'Full Day') : null,
+      leaveInfo,
+      saturdayFollows,
+      calendarComment,
+      notes: leaveInfo
+        ? `On Leave (${leaveInfo.slot || 'Full Day'})`
+        : (calendarComment || (saturdayFollows ? `Follows ${saturdayFollows.slice(0, 3)}` : '')),
+      subInCount,
+      subOutCount,
+      subCount: subInCount + subOutCount,
+      cancelledCount,
+      editCount: editCount + subInCount + subOutCount,
+      activePeriods,
+      slots
+    });
+  }
+
+  return {
+    days,
+    timingSets: ctx.timingSets,
+    monthSavedInManage: calDocs.length > 0
+  };
+}
+
+function summarizeFacultyDays(days) {
+  let workingCount = 0;
+  let leaveCount = 0;
+  let teacherLeaveDays = 0;
+  let examCount = 0;
+  let subInCount = 0;
+  let subOutCount = 0;
+  let editedDaysCount = 0;
+  let totalTeachingSlots = 0;
+  for (const d of (days || [])) {
+    if (d.dayType === 'working' || d.dayType === 'half') workingCount++;
+    else if (d.dayType === 'exam') examCount++;
+    else if (d.dayType === 'leave') leaveCount++;
+    if (d.teacherOnLeave) teacherLeaveDays++;
+    subInCount += Number(d.subInCount || 0);
+    subOutCount += Number(d.subOutCount || 0);
+    if (d.editCount > 0) editedDaysCount++;
+    totalTeachingSlots += Number(d.activePeriods || 0);
+  }
+  return {
+    workingCount,
+    leaveCount,
+    teacherLeaveDays,
+    examCount,
+    subInCount,
+    subOutCount,
+    subsCount: subInCount + subOutCount,
+    editedDaysCount,
+    totalTeachingSlots
+  };
+}
+
+async function getFacultyMonthPayload(req, teacherId, { month, env } = {}) {
+  const scope = await resolveMxmScope(req);
+  const tDoc = await resolveTargetTeacher(scope, teacherId);
+  const normE = normEnv(env);
+  assertEnvAccess(scope, normE);
+  const bounds = getMonthBounds(month);
+  const dept = scope.allDepts.find(d => String(d._id) === String(tDoc.deptId));
+  const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: bounds.dates, env: normE, includeAttendance: false });
+  return {
+    department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
+    facultyInfo: {
+      _id: tDoc._id,
+      name: tDoc.name || tDoc.fullName || '',
+      fullName: tDoc.fullName || tDoc.name || '',
+      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
+      trackId: tDoc.trackId || '',
+      designation: tDoc.designation || 'Faculty',
+      deptCode: tDoc.deptCode || dept?.code || ''
+    },
+    month: bounds.monthKey,
+    monthSavedInManage: built.monthSavedInManage,
+    env: normE,
+    today: await todayInInstitutionTz(),
+    kpis: summarizeFacultyDays(built.days),
+    timingSets: built.timingSets,
+    days: built.days
+  };
+}
+
+async function getFacultyWeekPayload(req, teacherId, { date, env } = {}) {
+  const scope = await resolveMxmScope(req);
+  const tDoc = await resolveTargetTeacher(scope, teacherId);
+  const normE = normEnv(env);
+  assertEnvAccess(scope, normE);
+  const today = await todayInInstitutionTz();
+  const weekDates = getWeekDates(date || today);
+  const dept = scope.allDepts.find(d => String(d._id) === String(tDoc.deptId));
+  const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: weekDates, env: normE, includeAttendance: false });
+  return {
+    department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
+    facultyInfo: {
+      _id: tDoc._id,
+      name: tDoc.name || tDoc.fullName || '',
+      fullName: tDoc.fullName || tDoc.name || '',
+      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
+      trackId: tDoc.trackId || '',
+      designation: tDoc.designation || 'Faculty',
+      deptCode: tDoc.deptCode || dept?.code || ''
+    },
+    env: normE,
+    today,
+    weekDates,
+    monthSavedInManage: built.monthSavedInManage,
+    timingSets: built.timingSets,
+    days: built.days
+  };
+}
+
+async function getFacultyDayPayload(req, teacherId, { date, env } = {}) {
+  const scope = await resolveMxmScope(req);
+  const tDoc = await resolveTargetTeacher(scope, teacherId);
+  const normE = normEnv(env);
+  assertEnvAccess(scope, normE);
+  const today = await todayInInstitutionTz();
+  const targetDate = date || today;
+  const dept = scope.allDepts.find(d => String(d._id) === String(tDoc.deptId));
+  const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: [targetDate], env: normE, includeAttendance: false });
+  return {
+    department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
+    facultyInfo: {
+      _id: tDoc._id,
+      name: tDoc.name || tDoc.fullName || '',
+      fullName: tDoc.fullName || tDoc.name || '',
+      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
+      trackId: tDoc.trackId || '',
+      designation: tDoc.designation || 'Faculty',
+      deptCode: tDoc.deptCode || dept?.code || ''
+    },
+    env: normE,
+    today,
+    monthSavedInManage: built.monthSavedInManage,
+    timingSets: built.timingSets,
+    day: built.days[0] || null
+  };
+}
+
+async function getPublishedFacultyMonthPayload(req, { month, teacherId } = {}) {
+  const tDoc = teacherId && (ttAccess.isRealSudoUser(req.user) || ttAccess.isPrincipalUser(req.user))
+    ? (await M.Teacher.findById(teacherId).lean() || await resolveSignedInTeacherDoc(req))
+    : await resolveSignedInTeacherDoc(req);
+  const bounds = getMonthBounds(month);
+  const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: bounds.dates, env: 'production', includeAttendance: false });
+  return {
+    published: true,
+    readOnly: true,
+    facultyInfo: {
+      _id: tDoc._id,
+      name: tDoc.name || tDoc.fullName || '',
+      fullName: tDoc.fullName || tDoc.name || '',
+      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
+      trackId: tDoc.trackId || ''
+    },
+    month: bounds.monthKey,
+    today: await todayInInstitutionTz(),
+    kpis: summarizeFacultyDays(built.days),
+    timingSets: built.timingSets,
+    days: built.days
+  };
+}
+
+async function getPublishedFacultyWeekPayload(req, { date, teacherId } = {}) {
+  const tDoc = teacherId && (ttAccess.isRealSudoUser(req.user) || ttAccess.isPrincipalUser(req.user))
+    ? (await M.Teacher.findById(teacherId).lean() || await resolveSignedInTeacherDoc(req))
+    : await resolveSignedInTeacherDoc(req);
+  const today = await todayInInstitutionTz();
+  const weekDates = getWeekDates(date || today);
+  const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: weekDates, env: 'production', includeAttendance: true });
+  return {
+    published: true,
+    readOnly: true,
+    facultyInfo: {
+      _id: tDoc._id,
+      name: tDoc.name || tDoc.fullName || '',
+      fullName: tDoc.fullName || tDoc.name || '',
+      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
+      trackId: tDoc.trackId || ''
+    },
+    today,
+    weekDates,
+    timingSets: built.timingSets,
+    days: built.days
+  };
+}
+
+async function getPublishedFacultyDayPayload(req, { date, teacherId } = {}) {
+  const tDoc = teacherId && (ttAccess.isRealSudoUser(req.user) || ttAccess.isPrincipalUser(req.user))
+    ? (await M.Teacher.findById(teacherId).lean() || await resolveSignedInTeacherDoc(req))
+    : await resolveSignedInTeacherDoc(req);
+  const today = await todayInInstitutionTz();
+  const targetDate = date || today;
+  const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: [targetDate], env: 'production', includeAttendance: true });
+  return {
+    published: true,
+    readOnly: true,
+    facultyInfo: {
+      _id: tDoc._id,
+      name: tDoc.name || tDoc.fullName || '',
+      fullName: tDoc.fullName || tDoc.name || '',
+      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
+      trackId: tDoc.trackId || ''
+    },
+    today,
+    timingSets: built.timingSets,
+    day: built.days[0] || null
+  };
+}
+
+function normRoomKey(v) {
+  return String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function buildRoomOverviewSummaries({ rooms, allClasses, ctx, support, mxmMonthDocs, bounds }) {
+  const calDefaultByDate = new Map();
+  if (support.monthSavedInManage) {
+    for (const dateStr of bounds.dates) {
+      const calDay = support.calByDate.get(dateStr) || null;
+      const dt = new Date(`${dateStr}T00:00:00Z`);
+      const dow = dt.getUTCDay();
+      let type = dow === 0 ? 'leave' : 'working';
+      if (calDay && Array.isArray(calDay.details) && calDay.details.length) {
+        const l = String(calDay.details[0]?.dayType || '').toLowerCase();
+        if (['leave', 'holiday', 'vacation'].includes(l)) type = 'leave';
+        else if (l === 'half-day' || l === 'half') type = 'half';
+      }
+      calDefaultByDate.set(dateStr, { dow, type });
+    }
+  }
+
+  const tplSlotsByRoom = new Map();
+  const classesByRoom = new Map();
+  for (const cls of (allClasses || [])) {
+    const tpl = getTemplateForClass(cls, 'production', ctx);
+    for (const raw of Object.values(tpl?.slotsObj || {})) {
+      if (!raw || raw.isSpanContinuation) continue;
+      const rk = normRoomKey(raw.hall || raw.hallNo || raw.room || cls.hallNo);
+      if (!rk) continue;
+      tplSlotsByRoom.set(rk, (tplSlotsByRoom.get(rk) || 0) + 1);
+      if (!classesByRoom.has(rk)) classesByRoom.set(rk, new Set());
+      classesByRoom.get(rk).add(cls.name);
+    }
+  }
+
+  const editedDatesByRoom = new Map();
+  const hallChangesByRoom = new Map();
+  for (const doc of (mxmMonthDocs || [])) {
+    for (const sl of (doc.slots || [])) {
+      if (!sl || sl.isSpanContinuation) continue;
+      const isHallChanged = (sl.state === 'edited' && sl.now?.hall && sl.base?.hall && sl.now.hall !== sl.base.hall)
+        || sl.state === 'added'
+        || sl.state === 'sub';
+      if (!isHallChanged) continue;
+      const rk = normRoomKey(sl.now?.hall || sl.base?.hall);
+      if (!rk) continue;
+      if (!editedDatesByRoom.has(rk)) editedDatesByRoom.set(rk, new Set());
+      editedDatesByRoom.get(rk).add(doc.date);
+      hallChangesByRoom.set(rk, (hallChangesByRoom.get(rk) || 0) + 1);
+    }
+  }
+
+  const examDatesByRoom = new Map();
+  for (const ex of (support.exams || [])) {
+    const exDates = new Set(ex.Dates || []);
+    for (const sess of (ex.sessions || [])) {
+      const sd = sess.date ? String(sess.date).slice(0, 10) : '';
+      const halls = Array.isArray(sess.hallNames) ? sess.hallNames : [];
+      for (const h of halls) {
+        const rk = normRoomKey(h);
+        if (!rk) continue;
+        if (!examDatesByRoom.has(rk)) examDatesByRoom.set(rk, new Set());
+        if (sd) examDatesByRoom.get(rk).add(sd);
+        else exDates.forEach(d => examDatesByRoom.get(rk).add(d));
+      }
+    }
+  }
+
+  return (rooms || []).map(r => {
+    const rk = normRoomKey(r.hallNo || r.name);
+    const exDates = examDatesByRoom.get(rk) || new Set();
+    const edDates = editedDatesByRoom.get(rk) || new Set();
+    const heatmap = bounds.dates.map(dateStr => {
+      const def = calDefaultByDate.get(dateStr) || {
+        dow: new Date(`${dateStr}T00:00:00Z`).getUTCDay(),
+        type: new Date(`${dateStr}T00:00:00Z`).getUTCDay() === 0 ? 'leave' : 'working'
+      };
+      const hasExam = exDates.has(dateStr);
+      return {
+        date: dateStr,
+        dow: def.dow,
+        type: hasExam ? 'exam' : def.type,
+        hasExam,
+        edited: edDates.has(dateStr)
+      };
+    });
+    return {
+      _id: r._id,
+      hallNo: r.hallNo || r.name,
+      name: r.name || r.hallNo,
+      type: r.type || r.category || (String(r.hallNo || '').toLowerCase().includes('lab') ? 'Lab' : 'Lecture Hall'),
+      capacity: r.capacity || 60,
+      deptId: r.deptId || null,
+      weeklySlots: tplSlotsByRoom.get(rk) || 0,
+      classesList: Array.from(classesByRoom.get(rk) || []).sort(),
+      examDaysCount: exDates.size,
+      hallChangesCount: hallChangesByRoom.get(rk) || 0,
+      heatmap
+    };
+  });
+}
+
+async function resolveTargetRoom(roomId) {
+  let rDoc = null;
+  if (mongoose.isValidObjectId(roomId)) {
+    rDoc = await M.Room.findById(roomId).lean();
+  }
+  if (!rDoc) {
+    rDoc = await M.Room.findOne({ hallNo: String(roomId || '').trim() }).lean();
+  }
+  if (!rDoc) {
+    const err = new Error('Room not found');
+    err.status = 404;
+    throw err;
+  }
+  return rDoc;
+}
+
+async function buildRoomCalendarDays({ roomDoc, dates, env = 'production' }) {
+  const normE = normEnv(env);
+  const targetRoomKey = normRoomKey(roomDoc.hallNo || roomDoc.name);
+  const dateList = Array.isArray(dates) ? dates : [];
+  const firstDate = dateList[0];
+  const lastDate = dateList[dateList.length - 1] || firstDate;
+  const startDt = new Date(`${firstDate}T00:00:00.000Z`);
+  const endDt = new Date(`${lastDate}T23:59:59.999Z`);
+  const monthsNeeded = [...new Set(dateList.map(d => d.slice(0, 7)))];
+
+  const [allClasses, calDocs, exams, leaves, mxmDocs] = await Promise.all([
+    M.Class.find({ status: { $ne: 'archived' } }).sort({ year: 1, name: 1 }).lean(),
+    M.CalendarDay.find({
+      $or: [
+        { date: { $gte: startDt, $lte: endDt } },
+        ...monthsNeeded.map(ym => ({ month: ym.slice(5, 7), year: ym.slice(0, 4) }))
+      ]
+    }).lean(),
+    M.Exam.find({
+      status: { $in: ['upcoming', 'ongoing'] },
+      $or: [{ Dates: { $in: dateList } }, { 'sessions.date': { $in: dateList } }]
+    }).lean(),
+    M.TeacherLeaveRequest.find({
+      status: { $in: ['Approved', 'approved'] },
+      $or: [{ dates: { $in: dateList } }, { fromDate: { $lte: lastDate }, toDate: { $gte: firstDate } }]
+    }).lean(),
+    M.MxmDay.find({ date: { $in: dateList }, env: normE }).lean()
+  ]);
+
+  const deptIds = [...new Set(allClasses.map(c => c.deptId).filter(Boolean).map(String))];
+  const ctx = await loadDeptTemplateContext(deptIds, allClasses, normE);
+
+  const calByDate = new Map();
+  for (const cd of calDocs) {
+    const key = cd.date instanceof Date ? todayIST(cd.date) : String(cd.date || '').slice(0, 10);
+    if (key) calByDate.set(key, cd);
+  }
+  const mxmByClassDate = new Map();
+  const mxmHitClasses = new Set();
+  for (const doc of mxmDocs) {
+    mxmByClassDate.set(`${String(doc.classId)}_${doc.date}`, doc);
+    for (const sl of (doc.slots || [])) {
+      if (normRoomKey(sl?.now?.hall) === targetRoomKey || normRoomKey(sl?.base?.hall) === targetRoomKey) {
+        mxmHitClasses.add(String(doc.classId));
+      }
+    }
+  }
+
+  const candidateClasses = allClasses.filter(cls => {
+    if (normRoomKey(cls.hallNo) === targetRoomKey) return true;
+    if (mxmHitClasses.has(String(cls._id))) return true;
+    const tpl = getTemplateForClass(cls, normE, ctx);
+    return Object.values(tpl?.slotsObj || {}).some(raw => normRoomKey(raw?.hall || raw?.hallNo || raw?.room) === targetRoomKey);
+  });
+
+  const days = [];
+  for (const dateStr of dateList) {
+    const calDay = calByDate.get(dateStr) || null;
+    const dt = new Date(`${dateStr}T00:00:00Z`);
+    const dow = dt.getUTCDay();
+    const examsOnDate = exams.filter(ex =>
+      (ex.Dates || []).includes(dateStr) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === dateStr)
+    );
+
+    let dayType = dow === 0 ? 'leave' : 'working';
+    let holidayReason = dow === 0 ? 'Sunday' : '';
+    if (calDay && Array.isArray(calDay.details) && calDay.details.length) {
+      const l = String(calDay.details[0]?.dayType || '').toLowerCase();
+      if (['leave', 'holiday', 'vacation'].includes(l)) {
+        dayType = 'leave';
+        holidayReason = calDay.details[0]?.holidayReason || calDay.comment || 'College Holiday';
+      } else if (l === 'half-day' || l === 'half') {
+        dayType = 'half';
+      }
+    }
+
+    const slots = [];
+    const seenExamKeys = new Set();
+    let hallChangeCount = 0;
+    let examSlotCount = 0;
+    let sawNonLeave = false;
+
+    for (const cls of candidateClasses) {
+      const mxmDoc = mxmByClassDate.get(`${String(cls._id)}_${dateStr}`) || null;
+      const clsDay = await computeComputedDay({
+        classDoc: cls,
+        dateStr,
+        env: normE,
+        ctx,
+        calDay,
+        examsOnDate,
+        leavesOnDate: leaves,
+        existingMxm: mxmDoc
+      });
+      if (clsDay.dayType !== 'leave') sawNonLeave = true;
+
+      for (const sl of (clsDay.slots || [])) {
+        if (!sl || sl.isSpanContinuation) continue;
+        if (sl.state === 'cancelled') continue;
+        const slHallKey = normRoomKey(sl.now?.hall || sl.base?.hall || cls.hallNo);
+        if (slHallKey !== targetRoomKey) continue;
+        if (!sl.now?.subject && sl.state !== 'exam') continue;
+
+        const [start, end] = getPeriodTimingForClassDay(clsDay.timingSet, sl.period);
+        const span = Math.max(1, Number(sl.now?.span || sl.base?.span || 1));
+        const isHallMoved = Boolean(sl.state === 'edited' && sl.now?.hall && sl.base?.hall && normRoomKey(sl.now.hall) !== normRoomKey(sl.base.hall));
+        if (isHallMoved) hallChangeCount++;
+        if (sl.state === 'exam') {
+          examSlotCount++;
+          seenExamKeys.add(`${sl.period}_${sl.exam?.examId || sl.now?.subject}`);
+        }
+        slots.push({
+          period: Number(sl.period),
+          span,
+          start,
+          end,
+          classId: String(cls._id),
+          className: cls.name,
+          timingSetCode: clsDay.timingSet?.code || cls.timingSetCode || 'SET_1',
+          subject: sl.now?.subject || sl.exam?.title || 'Scheduled',
+          teacher: sl.now?.teacher || '',
+          hall: sl.now?.hall || roomDoc.hallNo,
+          isLab: Boolean(sl.now?.isLab),
+          state: isHallMoved ? 'hall_moved' : (sl.state || 'same'),
+          note: isHallMoved ? `Moved from ${sl.base.hall}` : ''
+        });
+      }
+    }
+
+    // Add standalone exam hall sessions targeting this room if not already captured
+    for (const ex of examsOnDate) {
+      for (const sess of (ex.sessions || [])) {
+        const sd = sess.date ? String(sess.date).slice(0, 10) : '';
+        if (sd && sd !== dateStr) continue;
+        const halls = Array.isArray(sess.hallNames) ? sess.hallNames : [];
+        if (!halls.some(h => normRoomKey(h) === targetRoomKey)) continue;
+        const key = `1_${ex._id}`;
+        if (!seenExamKeys.has(key) && !slots.some(s => s.state === 'exam' && s.subject.includes(sess.subjectName || ex.title))) {
+          examSlotCount++;
+          slots.push({
+            period: 1,
+            span: 3,
+            start: sess.timing?.start || '09:30',
+            end: sess.timing?.end || '12:30',
+            classId: '',
+            className: (ex.targetClasses && ex.targetClasses[0]) || 'Exam Hall',
+            timingSetCode: 'EXAM',
+            subject: `${ex.examType || 'Exam'} · ${sess.subjectName || ex.title}`,
+            teacher: '',
+            hall: roomDoc.hallNo,
+            isLab: false,
+            state: 'exam',
+            note: 'Exam Hall Allocation'
+          });
+        }
+      }
+    }
+
+    if (sawNonLeave && dayType === 'leave') dayType = 'working';
+    if (examSlotCount > 0 && dayType !== 'leave') dayType = 'exam';
+
+    slots.sort((a, b) => (timeToMinutes(a.start) ?? a.period * 60) - (timeToMinutes(b.start) ?? b.period * 60) || a.period - b.period);
+
+    const occupiedSet = new Set();
+    slots.forEach(s => {
+      for (let p = s.period; p < s.period + s.span; p++) occupiedSet.add(p);
+    });
+    const freePeriods = dayType === 'leave'
+      ? []
+      : [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(p => !occupiedSet.has(p));
+
+    days.push({
+      date: dateStr,
+      month: dateStr.slice(0, 7),
+      dayType,
+      isHoliday: dayType === 'leave',
+      holidayReason: dayType === 'leave' ? (holidayReason || 'Holiday') : '',
+      occupiedPeriods: occupiedSet.size,
+      freePeriods,
+      examSlotCount,
+      hallChangeCount,
+      editCount: hallChangeCount,
+      slots
+    });
+  }
+
+  return { days, timingSets: ctx.timingSets, monthSavedInManage: calDocs.length > 0 };
+}
+
+async function getRoomMonthPayload(req, roomId, { month, env } = {}) {
+  await resolveMxmScope(req);
+  const rDoc = await resolveTargetRoom(roomId);
+  const normE = normEnv(env);
+  const bounds = getMonthBounds(month);
+  const built = await buildRoomCalendarDays({ roomDoc: rDoc, dates: bounds.dates, env: normE });
+  let workingCount = 0;
+  let examCount = 0;
+  let leaveCount = 0;
+  let totalOccupied = 0;
+  let hallChanges = 0;
+  for (const d of built.days) {
+    if (d.dayType === 'working' || d.dayType === 'half') workingCount++;
+    else if (d.dayType === 'exam') examCount++;
+    else if (d.dayType === 'leave') leaveCount++;
+    totalOccupied += Number(d.occupiedPeriods || 0);
+    hallChanges += Number(d.hallChangeCount || 0);
+  }
+  return {
+    roomInfo: {
+      _id: rDoc._id,
+      hallNo: rDoc.hallNo || rDoc.name,
+      name: rDoc.name || rDoc.hallNo,
+      type: rDoc.type || rDoc.category || 'Lecture Hall',
+      capacity: rDoc.capacity || 60
+    },
+    month: bounds.monthKey,
+    monthSavedInManage: built.monthSavedInManage,
+    env: normE,
+    today: await todayInInstitutionTz(),
+    kpis: { workingCount, examCount, leaveCount, totalOccupied, hallChanges },
+    days: built.days
+  };
+}
+
+async function getRoomWeekPayload(req, roomId, { date, env } = {}) {
+  await resolveMxmScope(req);
+  const rDoc = await resolveTargetRoom(roomId);
+  const normE = normEnv(env);
+  const today = await todayInInstitutionTz();
+  const weekDates = getWeekDates(date || today);
+  const built = await buildRoomCalendarDays({ roomDoc: rDoc, dates: weekDates, env: normE });
+  return {
+    roomInfo: {
+      _id: rDoc._id,
+      hallNo: rDoc.hallNo || rDoc.name,
+      name: rDoc.name || rDoc.hallNo,
+      type: rDoc.type || rDoc.category || 'Lecture Hall',
+      capacity: rDoc.capacity || 60
+    },
+    env: normE,
+    today,
+    weekDates,
+    days: built.days
+  };
+}
+
+async function getRoomDayPayload(req, roomId, { date, env } = {}) {
+  await resolveMxmScope(req);
+  const rDoc = await resolveTargetRoom(roomId);
+  const normE = normEnv(env);
+  const today = await todayInInstitutionTz();
+  const targetDate = date || today;
+  const built = await buildRoomCalendarDays({ roomDoc: rDoc, dates: [targetDate], env: normE });
+  return {
+    roomInfo: {
+      _id: rDoc._id,
+      hallNo: rDoc.hallNo || rDoc.name,
+      name: rDoc.name || rDoc.hallNo,
+      type: rDoc.type || rDoc.category || 'Lecture Hall',
+      capacity: rDoc.capacity || 60
+    },
+    env: normE,
+    today,
+    day: built.days[0] || null
+  };
+}
+
 module.exports = {
   resolveMxmScope,
   getOverviewPayload,
@@ -2590,5 +3774,14 @@ module.exports = {
   getPublishedClassesPayload,
   getPublishedMonthPayload,
   getPublishedWeekPayload,
-  getPublishedDayPayload
+  getPublishedDayPayload,
+  getFacultyMonthPayload,
+  getFacultyWeekPayload,
+  getFacultyDayPayload,
+  getPublishedFacultyMonthPayload,
+  getPublishedFacultyWeekPayload,
+  getPublishedFacultyDayPayload,
+  getRoomMonthPayload,
+  getRoomWeekPayload,
+  getRoomDayPayload
 };

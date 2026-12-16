@@ -138,6 +138,8 @@ app.use((req, res, next) => {
 });
 app.use(headerRulesMiddleware);
 
+// Allow up to 15MB for authorized export request snapshots (PDF/XLSX base64), keep 1MB globally
+app.use('/api/export/request', express.json({ limit: '15mb' }));
 // JSON body parsing with 1MB limit and malformed JSON handler
 app.use(express.json({ limit: '1mb' }));
 app.use((err, req, res, next) => {

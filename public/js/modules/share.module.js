@@ -324,7 +324,7 @@
           <!-- TAB 2: ACTIVE COLLABORATORS -->
           <div id="tt-share-panel-active" style="display:none;flex-direction:column;gap:12px;">
             <div id="tt-share-collab-list" style="display:flex;flex-direction:column;gap:10px;">
-              <div style="padding:24px;text-align:center;color:var(--mut);font-size:13px;">Loading collaborators…</div>
+              ${window.MusterSkeleton ? window.MusterSkeleton.list(3) : '<div style="padding:24px;text-align:center;color:var(--mut);font-size:13px;">Loading collaborators…</div>'}
             </div>
             <div class="nt" style="margin-top:4px;">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -374,7 +374,7 @@
                 <span id="tt-share-req-inline-count" class="tag s" style="background:#ffe7df;color:#b3361b;height:20px;font-size:11px;padding:0 7px;">0</span>
               </div>
               <div id="tt-share-requests-list" style="display:flex;flex-direction:column;gap:8px;">
-                <div style="padding:16px;text-align:center;color:var(--mut);font-size:12.5px;">Loading requests…</div>
+                ${window.MusterSkeleton ? window.MusterSkeleton.list(2) : '<div style="padding:16px;text-align:center;color:var(--mut);font-size:12.5px;">Loading requests…</div>'}
               </div>
             </div>
           </div>
@@ -891,7 +891,7 @@
         </div>
 
         <div class="mb" id="tt-comm-list">
-          <div style="text-align:center;color:var(--mut);padding:24px;font-size:13px;">Loading comments…</div>
+          ${window.MusterSkeleton ? window.MusterSkeleton.list(3) : '<div style="text-align:center;color:var(--mut);padding:24px;font-size:13px;">Loading comments…</div>'}
         </div>
 
         ${canComment ? `
@@ -1225,7 +1225,7 @@
           </div>
           <button type="button" class="modal-close" id="tt-sa-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
         </div>
-        <div class="modal-body" id="tt-sa-body" style="overflow-y:auto;padding:18px 22px;">Loading staff matrix…</div>
+        <div class="modal-body" id="tt-sa-body" style="overflow-y:auto;padding:18px 22px;">${window.MusterSkeleton ? window.MusterSkeleton.modal(4) : 'Loading staff matrix…'}</div>
       </div>`;
     document.body.appendChild(bg);
     bg.addEventListener('modal:before-close', e => { e.preventDefault(); bg.remove(); });
@@ -1262,7 +1262,7 @@
           </div>
           <button type="button" class="modal-close" id="tt-swm-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
         </div>
-        <div class="modal-body" id="tt-swm-list" style="padding:18px 22px;">Loading shared workspaces…</div>
+        <div class="modal-body" id="tt-swm-list" style="padding:18px 22px;">${window.MusterSkeleton ? window.MusterSkeleton.modal(4) : 'Loading shared workspaces…'}</div>
       </div>`;
     document.body.appendChild(bg);
     bg.addEventListener('modal:before-close', e => { e.preventDefault(); bg.remove(); });

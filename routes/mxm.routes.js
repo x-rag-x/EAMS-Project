@@ -85,4 +85,49 @@ router.get('/published/day', authMiddleware, validate(S['GET /published/day']), 
   res.json({ ok: true, message: 'Published day timetable loaded', data });
 }));
 
+router.get('/faculty/:teacherId/month', authMiddleware, validate(S['GET /faculty/:teacherId/month']), asyncHandler(async (req, res) => {
+  const data = await mxmService.getFacultyMonthPayload(req, req.params.teacherId, req.query);
+  res.json({ ok: true, message: 'Faculty month matrix loaded', data });
+}));
+
+router.get('/faculty/:teacherId/week', authMiddleware, validate(S['GET /faculty/:teacherId/week']), asyncHandler(async (req, res) => {
+  const data = await mxmService.getFacultyWeekPayload(req, req.params.teacherId, req.query);
+  res.json({ ok: true, message: 'Faculty week matrix loaded', data });
+}));
+
+router.get('/faculty/:teacherId/day', authMiddleware, validate(S['GET /faculty/:teacherId/day']), asyncHandler(async (req, res) => {
+  const data = await mxmService.getFacultyDayPayload(req, req.params.teacherId, req.query);
+  res.json({ ok: true, message: 'Faculty day matrix loaded', data });
+}));
+
+router.get('/published/faculty/month', authMiddleware, validate(S['GET /published/faculty/month']), asyncHandler(async (req, res) => {
+  const data = await mxmService.getPublishedFacultyMonthPayload(req, req.query);
+  res.json({ ok: true, message: 'Published faculty month timetable loaded', data });
+}));
+
+router.get('/published/faculty/week', authMiddleware, validate(S['GET /published/faculty/week']), asyncHandler(async (req, res) => {
+  const data = await mxmService.getPublishedFacultyWeekPayload(req, req.query);
+  res.json({ ok: true, message: 'Published faculty week timetable loaded', data });
+}));
+
+router.get('/published/faculty/day', authMiddleware, validate(S['GET /published/faculty/day']), asyncHandler(async (req, res) => {
+  const data = await mxmService.getPublishedFacultyDayPayload(req, req.query);
+  res.json({ ok: true, message: 'Published faculty day timetable loaded', data });
+}));
+
+router.get('/room/:roomId/month', authMiddleware, validate(S['GET /room/:roomId/month']), asyncHandler(async (req, res) => {
+  const data = await mxmService.getRoomMonthPayload(req, req.params.roomId, req.query);
+  res.json({ ok: true, message: 'Room month matrix loaded', data });
+}));
+
+router.get('/room/:roomId/week', authMiddleware, validate(S['GET /room/:roomId/week']), asyncHandler(async (req, res) => {
+  const data = await mxmService.getRoomWeekPayload(req, req.params.roomId, req.query);
+  res.json({ ok: true, message: 'Room week matrix loaded', data });
+}));
+
+router.get('/room/:roomId/day', authMiddleware, validate(S['GET /room/:roomId/day']), asyncHandler(async (req, res) => {
+  const data = await mxmService.getRoomDayPayload(req, req.params.roomId, req.query);
+  res.json({ ok: true, message: 'Room day matrix loaded', data });
+}));
+
 module.exports = router;

@@ -341,7 +341,7 @@
       ? '<button type="button" class="mi" data-assign="">Unassigned</button>' + state.assignees.map(function (p) {
         return '<button type="button" class="mi rolec' + (t.assigneeId === p.id ? ' on' : '') + '" data-assign="' + esc(p.id) + '">' + avatar(p.name, p.roleKey) + esc(p.name) + '</button>';
       }).join('')
-      : '<p class="none">Loading…</p>';
+      : (window.MusterSkeleton ? window.MusterSkeleton.list(3) : '<p class="none">Loading…</p>');
     var priorityItems = G.PRIORITIES.map(function (p) {
       return '<button type="button" class="mi' + (t.priority === p ? ' on' : '') + '" data-priority="' + p + '"><span class="pd ' + p + '"></span>' + p + '</button>';
     }).join('');
@@ -452,7 +452,7 @@
 
   function insightsHtml() {
     var d = state.insights;
-    if (!d) return '<p class="none">Loading…</p>';
+    if (!d) return window.MusterSkeleton ? window.MusterSkeleton.page(4, 3) : '<p class="none">Loading…</p>';
     var tile = function (label, value, note) { return '<div class="it"><span>' + label + '</span><b>' + esc(value) + '</b><small>' + esc(note) + '</small></div>'; };
     var weeks = d.weekly.slice(-8);
     var open = d.openByDept.reduce(function (n, x) { return n + x.count; }, 0);

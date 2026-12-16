@@ -43,12 +43,14 @@ document.addEventListener('DOMContentLoaded', async function () {
     nav(initialTab);
   }
 
-  await Promise.all([
-    buildFilterOptions(),
-    loadDashboard(),
-    loadTemplates(),
-    loadHistory(1)
-  ]);
+  if (window._currentPage !== 'authorize') {
+    await Promise.allSettled([
+      buildFilterOptions(),
+      loadDashboard(),
+      loadTemplates(),
+      loadHistory(1)
+    ]);
+  }
 });
 
 function applyTimetableExportLock() {
@@ -110,11 +112,11 @@ window.toggleExportSidebar = toggleExportSidebar;
 window.toggleAdminSidebar = toggleExportSidebar;
 
 // ─── TAB NAVIGATION (Matching admin.html) ──
-var PAGE_NAMES = ['dash', 'student', 'class', 'subject', 'teacher', 'dept', 'bulk', 'tt', 'scheduled', 'templates', 'history'];
+var PAGE_NAMES = ['dash', 'student', 'class', 'subject', 'teacher', 'dept', 'bulk', 'tt', 'scheduled', 'templates', 'history', 'authorize'];
 
 function nav(pageName) {
   if (window.isTimetableScoped) {
-    var allowedTabs = ['class', 'teacher', 'tt', 'scheduled', 'templates', 'history'];
+    var allowedTabs = ['class', 'teacher', 'tt', 'scheduled', 'templates', 'history', 'authorize'];
     if (allowedTabs.indexOf(pageName) === -1) {
       pageName = 'tt';
     }
@@ -122,7 +124,7 @@ function nav(pageName) {
   if (PAGE_NAMES.indexOf(pageName) === -1) pageName = 'dash';
   window._currentPage = pageName;
 
-  if (window.history && window.history.replaceState) {
+  if (pageName !== 'authorize' && window.history && window.history.replaceState) {
     var url = window.MusterRoute.legacyUrl();
     url.searchParams.set('tab', pageName);
     window.MusterRouter.legacy(url); // URL plan 7e-7f: a tab change is a new history entry
@@ -165,9 +167,204 @@ function nav(pageName) {
     loadTemplates();
   } else if (pageName === 'history') {
     loadHistory(1);
+  } else if (pageName === 'authorize') {
+    runExportAuthorizeFlow();
   }
 }
 window.nav = nav;
+
+var _authzInFlight = false;
+async function runExportAuthorizeFlow() {
+  if (_authzInFlight) return;
+  _authzInFlight = true;
+
+  var params = new URLSearchParams(window.location.search || '');
+  var trackId = (params.get('trackId') || '').trim();
+  var code = (params.get('code') || '').trim().toUpperCase();
+
+  var badgeEl = document.getElementById('authz-status-badge');
+  var trackEl = document.getElementById('authz-track-id');
+  var titleEl = document.getElementById('authz-title');
+  var subEl = document.getElementById('authz-subtitle');
+  var detailsEl = document.getElementById('authz-details');
+  var dlBtn = document.getElementById('authz-download-btn');
+  var orbEl = document.getElementById('authz-orb');
+  var barEl = document.getElementById('authz-progress-bar');
+  var pctEl = document.getElementById('authz-progress-pct');
+  var progLabelEl = document.getElementById('authz-progress-label');
+
+  function setAuthzStep(stepNum, state) {
+    var el = document.querySelector('#authz-steps [data-authz-step="' + stepNum + '"]');
+    if (!el) return;
+    el.classList.remove('is-active', 'is-done', 'is-err');
+    if (state) el.classList.add('is-' + state);
+    var dot = el.querySelector('.authz-step-dot');
+    if (dot) dot.textContent = state === 'done' ? '✓' : (state === 'err' ? '✕' : '');
+  }
+
+  function setAuthzProgress(pct, label) {
+    if (barEl) barEl.style.width = pct + '%';
+    if (pctEl) pctEl.textContent = pct + '%';
+    if (progLabelEl && label) progLabelEl.textContent = label;
+  }
+
+  if (trackEl) trackEl.textContent = trackId || 'MISSING-TRACK-ID';
+
+  if (!trackId || !code || code.length !== 8) {
+    if (orbEl) orbEl.classList.add('is-err');
+    setAuthzStep(1, 'err');
+    setAuthzProgress(100, 'Invalid Token');
+    if (badgeEl) {
+      badgeEl.style.background = 'rgba(220,38,38,0.12)';
+      badgeEl.style.color = '#b91c1c';
+      badgeEl.textContent = 'Invalid Token';
+    }
+    if (titleEl) titleEl.textContent = 'Authorization Failed';
+    if (subEl) subEl.textContent = 'Missing or malformed Track ID / 8-character access code.';
+    if (detailsEl) detailsEl.textContent = 'No export was generated. Please initiate exports from an authorized button.';
+    _authzInFlight = false;
+    return;
+  }
+
+  try {
+    var authToken = (typeof getToken === 'function' ? getToken() : null) || localStorage.getItem('eams_token') || localStorage.getItem('token');
+    var fetchPromise = fetch('/api/export/authorize-download', {
+      method: 'POST',
+      credentials: 'include',
+      headers: Object.assign(
+        { 'Content-Type': 'application/json' },
+        authToken ? { 'Authorization': 'Bearer ' + authToken } : {}
+      ),
+      body: JSON.stringify({ trackId: trackId, code: code })
+    }).then(async function (rawRes) {
+      var json = await rawRes.json().catch(function () { return {}; });
+      return { ok: rawRes.ok, json: json };
+    });
+
+    // Minimum 5-second rich staged verification loader
+    var stageTimers = [
+      setTimeout(function () { setAuthzStep(1, 'done'); setAuthzStep(2, 'active'); setAuthzProgress(35, 'Checking Role & Scope…'); }, 1100),
+      setTimeout(function () { setAuthzStep(2, 'done'); setAuthzStep(3, 'active'); setAuthzProgress(68, 'Preparing Document…'); }, 2500),
+      setTimeout(function () { setAuthzStep(3, 'done'); setAuthzStep(4, 'active'); setAuthzProgress(90, 'Finalizing Delivery…'); }, 3900)
+    ];
+    var minDelayPromise = new Promise(function (resolve) { setTimeout(resolve, 5000); });
+    var settled = await Promise.all([fetchPromise, minDelayPromise]);
+    stageTimers.forEach(clearTimeout);
+
+    var rawResult = settled[0];
+    var res = rawResult.json;
+
+    if (rawResult.ok && res && res.ok && res.data && res.data.allowed) {
+      if (orbEl) orbEl.classList.add('is-done');
+      setAuthzStep(1, 'done'); setAuthzStep(2, 'done'); setAuthzStep(3, 'done'); setAuthzStep(4, 'done');
+      setAuthzProgress(100, 'Completed');
+      var info = res.data;
+      if (badgeEl) {
+        badgeEl.style.background = 'rgba(22,163,74,0.12)';
+        badgeEl.style.color = '#15803d';
+        badgeEl.textContent = 'Authorized & Prepared';
+      }
+      if (titleEl) titleEl.textContent = 'Export Ready: ' + (info.fileName || trackId);
+      if (subEl) {
+        subEl.textContent = info.emailed
+          ? 'Your document has been prepared, downloaded, and emailed to your verified address.'
+          : 'Your document has been prepared and downloaded. (Email delivery skipped or unavailable.)';
+      }
+      if (detailsEl) {
+        detailsEl.textContent = '';
+        var rows = [
+          ['Track ID: ', info.trackId || trackId],
+          ['Format: ', String(info.format || '').toUpperCase()],
+          ['Email Status: ', info.emailed ? 'Sent with attachment' : 'Not emailed']
+        ];
+        rows.forEach(function (pair) {
+          var rowDiv = document.createElement('div');
+          var strong = document.createElement('strong');
+          strong.textContent = pair[0];
+          rowDiv.appendChild(strong);
+          rowDiv.appendChild(document.createTextNode(pair[1]));
+          detailsEl.appendChild(rowDiv);
+        });
+      }
+
+      var downloadUrl = info.downloadUrl || ('/api/export/download/' + encodeURIComponent(trackId));
+      if (dlBtn) {
+        dlBtn.href = downloadUrl;
+        dlBtn.download = info.fileName || '';
+        dlBtn.style.display = 'inline-flex';
+      }
+
+      // Trigger authenticated download automatically
+      var downloadedOk = false;
+      try {
+        var fileRes = await fetch(downloadUrl, {
+          credentials: 'include',
+          headers: authToken ? { 'Authorization': 'Bearer ' + authToken } : {}
+        });
+        if (fileRes.ok) {
+          var blob = await fileRes.blob();
+          var blobUrl = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = blobUrl;
+          a.download = info.fileName || (trackId + '.' + (info.format || 'pdf'));
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 5000);
+          downloadedOk = true;
+        }
+      } catch (_dlErr) { /* fallback link remains visible */ }
+
+      if (downloadedOk) {
+        var okMsg = 'Downloaded ' + (info.fileName || trackId) + (info.emailed ? ' & emailed!' : '');
+        if (typeof window.dbToast === 'function') {
+          window.dbToast(okMsg, 'success');
+        } else if (typeof showToast === 'function') {
+          showToast(okMsg, 'success');
+        }
+      }
+
+      if (typeof loadHistory === 'function') loadHistory(1);
+    } else {
+      var denyErr = new Error((res && res.error) || 'Authorization denied');
+      denyErr.details = (res && res.details) || {};
+      throw denyErr;
+    }
+  } catch (err) {
+    var details = (err && err.details) || (err && err.data && err.data.details) || {};
+    var forceLogout = !!(details && details.forceLogout);
+    if (orbEl) orbEl.classList.add('is-err');
+    setAuthzStep(2, 'err');
+    setAuthzProgress(100, forceLogout ? 'Account Restricted' : 'Access Denied');
+    if (badgeEl) {
+      badgeEl.style.background = 'rgba(220,38,38,0.12)';
+      badgeEl.style.color = '#b91c1c';
+      badgeEl.textContent = forceLogout ? 'Account Restricted' : 'Access Denied';
+    }
+    if (titleEl) titleEl.textContent = forceLogout ? 'Unauthorized Export — Account Restricted' : 'Export Authorization Denied';
+    if (subEl) subEl.textContent = (err && err.message) || 'You do not have permission to export or download this document.';
+    if (detailsEl) {
+      detailsEl.textContent = forceLogout
+        ? 'Your account has been restricted for security review and your session is being signed out.'
+        : 'This 8-character token is invalid, expired, or already used.';
+    }
+
+    if (forceLogout) {
+      try {
+        localStorage.removeItem('eams_token');
+        localStorage.removeItem('token');
+        localStorage.removeItem('eams_user');
+        localStorage.removeItem('user');
+        sessionStorage.clear();
+      } catch (_e) {}
+      setTimeout(function () {
+        window.location.replace('/login?reason=restricted');
+      }, 1500);
+    }
+  } finally {
+    _authzInFlight = false;
+  }
+}
 
 function updateTopDate() {
   var el = document.getElementById('tdt-label');
@@ -423,10 +620,10 @@ async function buildFilterOptions() {
     if (data.students) filterOptions.students = data.students;
 
     // Populate search bar selects
-    populateSelect('filter-department', filterOptions.departments, currentFilters.department, '<re-icon icon="building2"></re-icon> All Departments');
-    populateSelect('filter-year', filterOptions.years, currentFilters.year, '<re-icon icon="graduation-cap"></re-icon> All Years');
-    populateSelect('filter-section', filterOptions.sections, currentFilters.section, '<re-icon icon="tag"></re-icon> All Sections');
-    populateSelect('filter-subject', filterOptions.subjects, currentFilters.subject, '<re-icon icon="book-open"></re-icon> All Subjects');
+    populateSelect('filter-department', filterOptions.departments, currentFilters.department, 'All Departments');
+    populateSelect('filter-year', filterOptions.years, currentFilters.year, 'All Years');
+    populateSelect('filter-section', filterOptions.sections, currentFilters.section, 'All Sections');
+    populateSelect('filter-subject', filterOptions.subjects, currentFilters.subject, 'All Subjects');
 
     // Populate modal selects
     populateSelect('config-department', filterOptions.departments, '', 'All Departments');
@@ -434,6 +631,25 @@ async function buildFilterOptions() {
     populateSelect('config-section', filterOptions.sections, '', 'All Sections');
     populateSelect('config-subject', filterOptions.subjects, '', 'All Subjects');
     populateSelect('config-student', filterOptions.students, '', '— Select Student —');
+
+    if (typeof window.SearchableDropdown !== 'undefined') {
+      [
+        { id: 'filter-department', kind: 'dept', placeholder: 'All Departments' },
+        { id: 'filter-year', kind: 'year', placeholder: 'All Years' },
+        { id: 'filter-section', kind: 'sec', placeholder: 'All Sections' },
+        { id: 'filter-subject', kind: 'subject', placeholder: 'All Subjects' },
+        { id: 'config-department', kind: 'dept', placeholder: 'All Departments' },
+        { id: 'config-year', kind: 'year', placeholder: 'All Years' },
+        { id: 'config-section', kind: 'sec', placeholder: 'All Sections' },
+        { id: 'config-subject', kind: 'subject', placeholder: 'All Subjects' },
+        { id: 'config-student', kind: 'student', placeholder: '— Select Student —' },
+      ].forEach(function (cfg) {
+        var el = document.getElementById(cfg.id);
+        if (!el) return;
+        if (window.SearchableDropdown.get(el)) window.SearchableDropdown.sync(el);
+        else window.SearchableDropdown.attach(el, cfg);
+      });
+    }
   } catch (e) {
     console.error('Failed to load filter options:', e);
   }
@@ -700,6 +916,33 @@ window.handleConfigFormSubmit = handleConfigFormSubmit;
 async function executeGenerate(config) {
   var genBtn = document.getElementById('btn-generate');
 
+  if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
+    await withBtn(genBtn, {
+      busy: 'Authorizing ' + config.format.toUpperCase() + '…',
+      done: 'Redirecting…'
+    }, async function () {
+      return window.MusterExport.trigger({
+        reportType: config.reportType,
+        format: config.format,
+        sourcePortal: 'export',
+        sourcePage: window.location.pathname,
+        dateRange: { start: config.dateFrom, end: config.dateTo },
+        filters: {
+          departmentId: config.department,
+          year: config.year,
+          section: config.section,
+          subjectId: config.subject,
+          studentId: config.studentId,
+          threshold: config.threshold
+        }
+      });
+    }).catch(function (err) {
+      console.error('Authorization request failed:', err);
+      if (typeof window.dbToast === 'function') window.dbToast('Preparing the report didn’t work. Check your connection and try again.', 'error');
+    });
+    return;
+  }
+
   await withBtn(genBtn, {
     busy: 'Generating ' + config.format.toUpperCase() + '…',
     done: 'Generated'
@@ -900,6 +1143,12 @@ async function loadTemplate(id) {
     }
   }
 
+  if (typeof window.SearchableDropdown !== 'undefined') {
+    ['config-department', 'config-year', 'config-section', 'config-subject', 'config-student'].forEach(function (sid) {
+      window.SearchableDropdown.sync(sid);
+    });
+  }
+
   showToast('Loaded preset: ' + (tmpl.templateName || 'Template'), 'info');
 }
 window.loadTemplate = loadTemplate;
@@ -947,7 +1196,7 @@ async function loadHistory(page) {
 
   var tbody = document.getElementById('history-list');
   if (tbody) {
-    tbody.innerHTML = '<tr><td colspan="7" class="ec-empty-state">Loading history…</td></tr>';
+    tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(7, 4) : '<tr><td colspan="7" class="ec-empty-state">Loading history…</td></tr>';
   }
 
   try {
@@ -1347,13 +1596,26 @@ function renderTTPageDropdowns() {
     if (prevBlk && rmBlkSel.querySelector('option[value="' + CSS.escape(prevBlk) + '"]')) rmBlkSel.value = prevBlk;
   }
 
+  var normalizeTTPageBatchKey = function (val) {
+    var str = String(val || '').trim().replace(/[–/]/g, '-');
+    if (!str) return '';
+    var m = str.match(/^(\d{2,4})\s*-\s*(\d{2,4})$/);
+    if (!m) return str;
+    var century = Math.floor(new Date().getFullYear() / 100) * 100;
+    var startYear = m[1].length === 2 ? (century + parseInt(m[1], 10)) : parseInt(m[1], 10);
+    var endYear = m[2].length === 2 ? (Math.floor(startYear / 100) * 100 + parseInt(m[2], 10)) : parseInt(m[2], 10);
+    if (endYear < startYear) endYear += 100;
+    return startYear + '-' + endYear;
+  };
+
   var batchSel = document.getElementById('tt-export-batch-select');
   if (batchSel) {
     var prevBatch = batchSel.value;
     var batchSet = new Set();
     (md.classes || []).forEach(function (c) {
-      var m = String(c.name || '').trim().match(/^(\d{2,4}[-–]\d{2,4})/);
-      var b = String(c.batch || c.batchName || '').trim() || (m ? m[1].replace('–', '-') : '');
+      var m = String(c.name || '').trim().match(/^(\d{2,4}\s*[-–/]\s*\d{2,4})/);
+      var rawBatch = String(c.batch || c.batchName || '').trim();
+      var b = rawBatch ? normalizeTTPageBatchKey(rawBatch) : (m ? normalizeTTPageBatchKey(m[1]) : '');
       if (b) batchSet.add(b);
     });
     var batches = Array.from(batchSet).sort(function (a, b) { return b.localeCompare(a); });
@@ -1636,6 +1898,13 @@ function buildTTPageExportData(kind, targetName) {
     seen.add(k);
     secSlots.push(isDirect ? x : Object.assign({}, x, { section: secName }));
   });
+  var slotSourceRow = (ttState.slotSourceByEnv[ttState.env || 'production'] || []).find(function (st) {
+    return (classId && String(st.classId || '') === String(classId)) ||
+      (secName && String(st.className || '').toLowerCase() === secLower);
+  });
+  var refId = ttState.env === 'development'
+    ? ((slotSourceRow && slotSourceRow.draftTrackId) || '')
+    : ((slotSourceRow && slotSourceRow.headTrackId) || '');
   return {
     kind: 'class',
     title: secName,
@@ -1647,6 +1916,7 @@ function buildTTPageExportData(kind, targetName) {
     advisor: (cDoc && cDoc.advisorTeacherName) || '',
     academicYear: academicYear,
     status: status,
+    ref: refId,
     hodName: (cDept && cDept.hodName) || '',
     coordinatorName: curUser.fullName || curUser.name || '',
     principalName: inst.principalName || '',
@@ -1658,6 +1928,40 @@ function buildTTPageExportData(kind, targetName) {
   };
 }
 
+async function fetchTTPageSectionFallback(classId, secName) {
+  if (!classId) return [];
+  var env = ttState.env || 'production';
+  var envSuffix = env === 'development' ? '?env=development' : '';
+  try {
+    var sec = await apiCall('GET', '/timetable/section/' + encodeURIComponent(classId) + envSuffix);
+    var slotsObj = (sec && sec.slots) || {};
+    var flat = [];
+    Object.keys(slotsObj).forEach(function (key) {
+      var s = slotsObj[key];
+      if (!s || s.isSpanContinuation || Number(s.spanIndex) > 0) return;
+      flat.push({
+        id: s._id || s.id || key,
+        day: s.day || key.split('_')[0],
+        period: s.period ? ('P' + s.period) : (key.split('_')[1] || 'P1'),
+        duration: s.span || s.duration || 1,
+        subject: s.subject || '',
+        subjectId: s.subjectId || null,
+        teacher: s.teacher || '',
+        teacherId: s.teacherId || null,
+        room: s.room || '',
+        roomId: s.roomId || null,
+        section: secName || sec.className || '',
+        classId: classId,
+        combinedWith: Array.isArray(s.combinedWith) ? s.combinedWith : [],
+        type: (s.isLab || s.kind === 'lab' || s.type === 'Lab') ? 'Lab' : 'Theory',
+      });
+    });
+    return flat;
+  } catch (_) {
+    return [];
+  }
+}
+
 async function runTTPageExport(kind, copy, format, target) {
   if (!window.TimetableExport || typeof window.TimetableExport.exportTimetable !== 'function') {
     return showToast('Export library is still loading. Please try again in a moment.', 'warn');
@@ -1665,6 +1969,10 @@ async function runTTPageExport(kind, copy, format, target) {
   await ensureTTPageSlotSource(false);
   var data = buildTTPageExportData(kind, target);
   if (!data.title) return showToast('Please select a ' + kind + ' first.', 'warn');
+  if (kind === 'class' && (!data.slots || !data.slots.length) && data.classId) {
+    var fallback = await fetchTTPageSectionFallback(data.classId, data.section || data.title);
+    if (fallback.length) data.slots = mapTTPageSlots(fallback, data.section);
+  }
   if (!data.slots || !data.slots.length) return showToast('No timetable slots found for ' + data.title + '.', 'warn');
 
   try {
@@ -1675,7 +1983,9 @@ async function runTTPageExport(kind, copy, format, target) {
       settings: ttState.publicSettings || {},
       showCombined: true,
     });
-    showToast('Downloaded ' + out.fileName + ' (' + out.trackId + ')', 'success');
+    if (!window.MusterExport && out && out.fileName) {
+      showToast('Downloaded ' + out.fileName + ' (' + out.trackId + ')', 'success');
+    }
     loadTTExportHistory();
   } catch (err) {
     showToast((err && err.message) || 'Could not export timetable.', 'error');
@@ -1716,13 +2026,25 @@ async function runTTPageBulkExport(opts) {
 
   if (bulkType === 'batch') {
     var batchSel = document.getElementById('tt-export-batch-select')?.value || '__all__';
+    var normalizeBatchMatchKey = function (val) {
+      var str = String(val || '').trim().replace(/[–/]/g, '-');
+      var m = str.match(/^(\d{2,4})\s*-\s*(\d{2,4})$/);
+      if (!m) return str;
+      var century = Math.floor(new Date().getFullYear() / 100) * 100;
+      var startYear = m[1].length === 2 ? (century + parseInt(m[1], 10)) : parseInt(m[1], 10);
+      var endYear = m[2].length === 2 ? (Math.floor(startYear / 100) * 100 + parseInt(m[2], 10)) : parseInt(m[2], 10);
+      if (endYear < startYear) endYear += 100;
+      return startYear + '-' + endYear;
+    };
     var secPool = allClasses.map(function (c) { return c.name; }).filter(Boolean);
     var matchingSecs = batchSel === '__all__'
       ? secPool
       : secPool.filter(function (sec) {
           var cDoc = allClasses.find(function (c) { return String(c.name || '').toLowerCase() === String(sec).toLowerCase(); });
-          var cBatch = cDoc ? String(cDoc.batch || cDoc.batchName || '').trim() : '';
-          return cBatch === batchSel || String(sec).trim().startsWith(batchSel);
+          var cBatch = cDoc ? normalizeBatchMatchKey(cDoc.batch || cDoc.batchName || '') : '';
+          var secPrefix = (String(sec).trim().match(/^(\d{2,4}\s*[-–/]\s*\d{2,4})/) || [])[1] || '';
+          var secBatch = secPrefix ? normalizeBatchMatchKey(secPrefix) : '';
+          return cBatch === batchSel || secBatch === batchSel || String(sec).trim().startsWith(batchSel);
         });
     if (!matchingSecs.length) return showToast('No classes found for the selected batch.', 'warn');
     items = matchingSecs.map(function (sec) { return buildTTPageExportData('class', sec); });
@@ -1793,7 +2115,6 @@ async function runTTPageBulkExport(opts) {
   }
 
   try {
-    showToast('Generating ' + (format === 'pdf' ? 'PDF' : 'Excel') + ' export…', 'info');
     var result = await window.TimetableExport.exportBulkTimetable({
       bulkType: resolvedBulkType,
       copy: copy,
@@ -1806,7 +2127,9 @@ async function runTTPageBulkExport(opts) {
       sheetName: sheetName,
       settings: ttState.publicSettings || {},
     });
-    showToast('Downloaded ' + result.fileName + ' (' + result.count + ' items · ' + result.trackId + ')', 'success');
+    if (!window.MusterExport && result && result.fileName) {
+      showToast('Downloaded ' + result.fileName + ' (' + result.count + ' items · ' + result.trackId + ')', 'success');
+    }
     loadTTExportHistory();
   } catch (err) {
     showToast((err && err.message) || 'Bulk export failed.', 'error');

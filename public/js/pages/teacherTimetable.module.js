@@ -892,7 +892,7 @@
 
         var titleAttr = escHtml(subName + '\n' + clsName + (room ? ' • Room ' + room : '') + '\n' + range(r.s, r.e, tf) + ' · ' + (chipText || r.setCode || '') + (blendLabel ? '\nBlend: ' + blendLabel : ''));
 
-        html += '<div class="' + cardCls + '" data-ttx-subject="' + escHtml(subName) + '" data-ttx-section="' + escHtml(clsName || raw.section || '') + '" data-ttx-room="' + escHtml(room) + '" style="grid-column:' + (r.c0 + 2) + '/' + (r.c1 + 2) + ';grid-row:' + (r0 + r.lane) + '/' + (r0 + r.lane + 1) + ';--t:' + cardBg + ';--b:' + cardBorder + ';" title="' + titleAttr + '">';
+        html += '<div class="' + cardCls + '" data-ttx-subject="' + escHtml(subName) + '" data-ttx-subject-raw="' + escHtml(raw.subject || '') + '" data-ttx-section="' + escHtml(clsName || raw.section || '') + '" data-ttx-room="' + escHtml(room) + '" style="grid-column:' + (r.c0 + 2) + '/' + (r.c1 + 2) + ';grid-row:' + (r0 + r.lane) + '/' + (r0 + r.lane + 1) + ';--t:' + cardBg + ';--b:' + cardBorder + ';" title="' + titleAttr + '">';
         html += '<div class="faculty-slot-top">';
         html += '<b class="faculty-slot-sub" title="' + escHtml(subName) + '">' + escHtml(subName) + '</b>';
         if (chipText) {

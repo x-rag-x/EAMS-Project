@@ -308,7 +308,6 @@ function updateDocumentTitle() {
     approvals: 'Conflict & Approvals · Timetable | Muster',
     presets: 'Layout Presets · Timetable | Muster',
     history: 'Version History · Timetable | Muster',
-    attendance: 'Attendance Insights · Timetable | Muster',
     subjects: 'Department Subjects Curriculum · Timetable | Muster',
     dashboard: 'Operations Dashboard · Timetable | Muster',
     rulebook: 'Rule Book & Settings · Timetable | Muster',
@@ -352,11 +351,6 @@ const state = {
   versions: [],
   loadingVersions: false,
   historyTrack: 'production',
-  attendanceInsights: null,
-  loadingAttendance: false,
-  attendanceRange: 30,
-  attendanceSubject: '',
-  attendanceSearch: '',
   substitutions: [],
   activeLeaves: [],
   loadingSubstitutions: false,
@@ -569,8 +563,7 @@ const VALID_TABS = {
   exports: 'exports',
   approvals: 'approvals',
   presets: 'presets',
-  history: 'history',
-  attendance: 'attendance'
+  history: 'history'
 };
 
 function isUserHod(u) {
@@ -760,11 +753,14 @@ function isAnyTabDirty() {
 }
 
 const DEV_ONLY_VIEWS = ['autogen'];
-const NON_APPLICABLE_ENV_VIEWS = ['approvals', 'attendance', 'presets', 'subjects', 'autogen'];
+const NON_APPLICABLE_ENV_VIEWS = ['approvals', 'mxm', 'presets', 'subjects', 'autogen'];
 
 function getEnvToggleDisabledReason(view) {
   if (view === 'autogen') {
     return 'Auto Gen is only available in Development mode — environment switching is disabled here';
+  }
+  if (view === 'mxm') {
+    return 'Manage × Matrix only operates in Production mode — environment switching is disabled here';
   }
   if (NON_APPLICABLE_ENV_VIEWS.includes(view)) {
     return 'Environment switching is not applicable for this view';
@@ -1404,7 +1400,6 @@ function switchTab(viewName) {
     approvals: 'Conflict & Approvals',
     presets: 'Layout Presets',
     history: 'Version History',
-    attendance: 'Attendance Insights',
     subjects: 'Department Subjects Curriculum',
     'hall-roster': 'Combined Hall Roster',
     autogen: 'Auto-Generation Engine',
@@ -1520,6 +1515,8 @@ function switchTab(viewName) {
     state.view = viewName;
     if (DEV_ONLY_VIEWS.includes(viewName) && canAccessDev() && state.env !== 'development') {
       updateWorkspaceMode('development');
+    } else if (viewName === 'mxm' && state.env !== 'production') {
+      updateWorkspaceMode('production');
     } else {
       updateToggleApplicability();
     }
@@ -1606,8 +1603,6 @@ function switchTab(viewName) {
           await loadDashboardCockpit();
         } else if (viewName === 'history') {
           await loadVersions();
-        } else if (viewName === 'attendance') {
-          await loadAttendanceInsights();
         } else if (viewName === 'approvals') {
           await loadCommitApprovals();
         } else if (viewName === 'subjects') {
@@ -2149,7 +2144,7 @@ async function initApp() {
       state._bootOpenHub = false;
       switchTab('grid', { sync: true, activateMainMatrix: true });
     } else if (!isMatrixInitial) {
-      const validFullTabs = ['dashboard', 'mxm', 'workload', 'faculty', 'rooms', 'exports', 'approvals', 'presets', 'history', 'attendance', 'subjects', 'hall-roster', 'autogen', 'rulebook', 'notifications'];
+      const validFullTabs = ['dashboard', 'mxm', 'workload', 'faculty', 'rooms', 'exports', 'approvals', 'presets', 'history', 'subjects', 'hall-roster', 'autogen', 'rulebook', 'notifications'];
       if (initialTab === 'dashboard' || initialTab === 'dash' || initialTab === 'cockpit') {
         switchTab('dashboard', { sync: true });
       } else if (validFullTabs.includes(initialTab)) {
@@ -8449,20 +8444,31 @@ function roomsView() {
 function otherView() {
   if (state.view === 'faculty') return facultyScheduleView();
   if (state.view === 'rooms') return roomsView();
-  if (state.view === 'attendance') return attendanceView();
   if (state.view === 'exports') {
     const curSec = state.filterSection || (SECTIONS.length ? SECTIONS[0] : 'Current Class');
     const facNames = (TEACHERS && TEACHERS.length ? TEACHERS : [...new Set(getAllClassesEntries().map(x => x.teacher).filter(Boolean))]).slice().sort((a, b) => a.localeCompare(b));
     const roomNames = [...new Set([...((_masterData.rooms || []).map(r => r.hallNo || r.name).filter(Boolean)), ...getAllClassesEntries().map(x => x.room).filter(Boolean)])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     const curFac = (state.selectedFaculty && state.selectedFaculty !== 'all') ? state.selectedFaculty : (facNames[0] || '');
+    const normalizeBatchKey = (val) => {
+      const str = String(val || '').trim().replace(/[–/]/g, '-');
+      if (!str) return '';
+      const m = str.match(/^(\d{2,4})\s*-\s*(\d{2,4})$/);
+      if (!m) return str;
+      const century = Math.floor(new Date().getFullYear() / 100) * 100;
+      const startYear = m[1].length === 2 ? (century + parseInt(m[1], 10)) : parseInt(m[1], 10);
+      let endYear = m[2].length === 2 ? (Math.floor(startYear / 100) * 100 + parseInt(m[2], 10)) : parseInt(m[2], 10);
+      if (endYear < startYear) endYear += 100;
+      return `${startYear}-${endYear}`;
+    };
     const extractBatchKey = (secStr) => {
-      const m = String(secStr || '').trim().match(/^(\d{2,4}[-–]\d{2,4})/);
-      return m ? m[1].replace('–', '-') : '';
+      const m = String(secStr || '').trim().match(/^(\d{2,4}\s*[-–/]\s*\d{2,4})/);
+      return m ? normalizeBatchKey(m[1]) : '';
     };
     const batchSet = new Set();
     (SECTIONS || []).forEach(s => { const b = extractBatchKey(s); if (b) batchSet.add(b); });
     ((_masterData && _masterData.classes) || []).forEach(c => {
-      const b = String(c.batch || c.batchName || '').trim() || extractBatchKey(c.name);
+      const rawBatch = String(c.batch || c.batchName || '').trim();
+      const b = rawBatch ? normalizeBatchKey(rawBatch) : extractBatchKey(c.name);
       if (b) batchSet.add(b);
     });
     const batchOptions = [...batchSet].sort((a, b) => b.localeCompare(a));
@@ -9144,433 +9150,6 @@ function historyView() {
     </div>`;
 }
 
-function attendanceView() {
-  const d = state.attendanceInsights;
-  const range = state.attendanceRange || 30;
-
-  const rangeButtons = [7, 15, 30, 60].map(days => `
-    <button type="button" class="att-range-btn ${range === days ? 'active' : ''}" data-days="${days}" style="padding:5px 12px;font-size:12px;font-weight:700;border:none;border-radius:6px;background:${range === days ? 'var(--gM, #2e7d32)' : 'transparent'};color:${range === days ? '#fff' : 'var(--td, #1a2e1a)'};cursor:pointer;transition:all .2s ease;">
-      ${days}D
-    </button>
-  `).join('');
-
-  const topButtons = `
-    <div style="display:inline-flex;border-radius:8px;border:1px solid var(--br, rgba(27,94,32,0.15));background:#ffffff;padding:2px;">
-      ${rangeButtons}
-    </div>
-    ${button('<re-icon icon="download"></re-icon> Export Student CSV', 'btn-out', 'export-attendance-csv')}
-    ${button('↻ Refresh', 'btn-out', 'refresh-attendance-btn')}
-  `;
-
-  let contentHtml = '';
-
-  if (state.loadingAttendance) {
-    contentHtml = `<div class="panel" style="padding:48px 24px;text-align:center;">
-      <div style="font-size:28px;margin-bottom:8px;"><re-icon icon="grid"></re-icon></div>
-      <b style="font-size:15px;color:var(--td);">Analyzing Class Attendance Metrics…</b>
-      <p style="font-size:12px;color:var(--tmu);margin-top:4px;">Aggregating sessions, student turnout patterns, method distributions, and period correlations.</p>
-    </div>`;
-  } else if (!d || !d.kpi || d.kpi.sessionCount === 0) {
-    contentHtml = emptyState(
-      'No Attendance Sessions Found',
-      `No verified class sessions found for ${esc(state.filterSection || 'this class')} in the last ${range} days. Mark QR or manual attendance in Muster to populate live analytics.`
-    );
-  } else {
-    const k = d.kpi;
-    const isMeetingTarget = k.avgPercentage >= (k.minThreshold || 75);
-
-    // KPI Cards
-    const kpiHtml = `
-      <div class="kpis" style="margin-bottom:20px;">
-        <div class="kpi-card" style="border-left:4px solid ${isMeetingTarget ? 'var(--gM, #2e7d32)' : '#dc2626'};">
-          <div class="kpi-val" style="color:${isMeetingTarget ? 'var(--gM, #2e7d32)' : '#dc2626'};">${k.avgPercentage}%</div>
-          <div class="kpi-lbl">Class Average Turnout</div>
-          <div style="font-size:11px;color:${isMeetingTarget ? '#166534' : '#991b1b'};margin-top:4px;font-weight:600;">
-            ${isMeetingTarget ? '<re-icon icon="check"></re-icon> Meeting 75% target' : '<re-icon icon="alert-triangle"></re-icon> Below 75% requirement'}
-          </div>
-        </div>
-        <div class="kpi-card" style="border-left:4px solid ${k.defaultersCount > 0 ? '#dc2626' : '#2e7d32'};">
-          <div class="kpi-val" style="color:${k.defaultersCount > 0 ? '#dc2626' : 'var(--td)'};">${k.defaultersCount}</div>
-          <div class="kpi-lbl">Defaulter Students</div>
-          <div style="font-size:11px;color:var(--tmu);margin-top:4px;">Students with &lt; 75% attendance</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-val">${k.sessionCount}</div>
-          <div class="kpi-lbl">Class Sessions Held</div>
-          <div style="font-size:11px;color:var(--tmu);margin-top:4px;">${k.totalMarks} total student verifications</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-val" style="font-size:19px;">${esc(k.topMethod)}</div>
-          <div class="kpi-lbl">Primary Capture Method</div>
-          <div style="font-size:11px;color:var(--tmu);margin-top:4px;">Quick Pass · Live QR · Rep · Manual</div>
-        </div>
-      </div>
-    `;
-
-    // Method breakdown progress bars
-    const totalM = d.methods.total || 1;
-    const methodItems = [
-      { label: 'Quick Pass (12-Char Code)', count: d.methods.quickPass, color: '#3b82f6', bg: '#eff6ff' },
-      { label: 'Live Scan / QR (7-Layer)', count: d.methods.liveScan, color: '#10b981', bg: '#ecfdf5' },
-      { label: 'Rep Share (Class Rep)', count: d.methods.repShare, color: '#8b5cf6', bg: '#f5f3ff' },
-      { label: 'Manual Teacher Marking', count: d.methods.manual, color: '#f59e0b', bg: '#fffbeb' }
-    ];
-
-    const methodBarsHtml = methodItems.map(m => {
-      const pct = Math.round((m.count / totalM) * 100);
-      return `
-        <div style="margin-bottom:12px;">
-          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:4px;">
-            <span style="color:var(--td);">${m.label}</span>
-            <span style="color:var(--tmu);">${m.count} marks (${pct}%)</span>
-          </div>
-          <div style="width:100%;height:8px;background:${m.bg};border-radius:6px;overflow:hidden;border:1px solid rgba(0,0,0,.06);">
-            <div style="width:${pct}%;height:100%;background:${m.color};border-radius:6px;transition:width .4s ease;"></div>
-          </div>
-        </div>
-      `;
-    }).join('');
-
-    // Period-wise chart
-    let lowestPeriod = null;
-    let lowestPct = 101;
-    const periodBars = (d.periodWise || []).map(p => {
-      if (p.total > 0 && p.percentage < lowestPct) {
-        lowestPct = p.percentage;
-        lowestPeriod = p.period;
-      }
-      const barH = Math.max(10, Math.round((p.percentage / 100) * 110));
-      const barColor = p.percentage >= 80 ? '#10b981' : (p.percentage >= 65 ? '#3b82f6' : '#ef4444');
-      return `
-        <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;" title="Period ${p.period}: ${p.percentage}% attendance (${p.present}/${p.total})">
-          <div style="font-size:10px;font-weight:700;color:var(--tmu);">${p.total ? p.percentage + '%' : '—'}</div>
-          <div style="width:100%;max-width:32px;height:${barH}px;background:${p.total ? barColor : 'var(--br,#e2e8f0)'};border-radius:5px 5px 0 0;transition:height .3s ease;"></div>
-          <div style="font-size:11px;font-weight:700;color:var(--td);margin-top:2px;">P${p.period}</div>
-        </div>
-      `;
-    }).join('');
-
-    const periodInsightText = lowestPeriod
-      ? `<re-icon icon="alert-triangle"></re-icon> Lowest turnout detected in <b>Period ${lowestPeriod} (${lowestPct}% average)</b>. Consider scheduling interactive sessions or tutorials earlier in the day.`
-      : 'Consistent attendance distribution maintained across teaching periods.';
-
-    // Consecutive alerts
-    const alertsHtml = (d.consecutiveAlerts || []).length === 0
-      ? `<div style="text-align:center;padding:24px;color:#10b981;font-weight:600;font-size:12.5px;"><re-icon icon="check"></re-icon> No consecutive absence patterns detected (all enrolled students are attending regularly).</div>`
-      : `<div style="overflow-x:auto;">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Student Name</th>
-                <th>Register No</th>
-                <th>Consecutive Absences</th>
-                <th>Overall Turnout</th>
-                <th>Last Attended</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${d.consecutiveAlerts.map(a => `
-                <tr>
-                  <td><b>${esc(a.name)}</b></td>
-                  <td><code>${esc(a.regNo)}</code></td>
-                  <td><span class="pill red" style="font-weight:800;">${a.consecutive} consecutive classes missed</span></td>
-                  <td><b style="color:${a.percentage < 75 ? '#dc2626' : 'var(--td)'};">${a.percentage}%</b></td>
-                  <td style="color:var(--tmu);font-size:12px;">${esc(a.lastAttended || '—')}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>`;
-
-    // Filter student summary by search
-    const q = (state.attendanceSearch || '').toLowerCase().trim();
-    const filteredStudents = (d.studentSummary || []).filter(s =>
-      !q || (s.name && s.name.toLowerCase().includes(q)) || (s.regNo && s.regNo.toLowerCase().includes(q))
-    );
-
-    // Student roster table
-    const rosterTableHtml = filteredStudents.length === 0
-      ? `<div style="text-align:center;padding:24px;color:var(--tmu);font-size:12.5px;">No students matching "${esc(state.attendanceSearch)}".</div>`
-      : `<div style="overflow-x:auto;">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Register No</th>
-                <th>Student Name</th>
-                <th>Sessions Held</th>
-                <th>Attended</th>
-                <th>Attendance %</th>
-                <th style="min-width:140px;">Turnout Meter</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filteredStudents.map(s => {
-                const statusPill = s.status === 'good'
-                  ? '<span class="pill pri">Good (≥85%)</span>'
-                  : (s.status === 'warning' ? '<span class="pill warn">Warning (75–84%)</span>' : '<span class="pill red">Defaulter (&lt;75%)</span>');
-                const meterColor = s.percentage >= 85 ? '#10b981' : (s.percentage >= 75 ? '#f59e0b' : '#ef4444');
-                return `
-                  <tr>
-                    <td><code>${esc(s.regNo)}</code></td>
-                    <td><b>${esc(s.name)}</b></td>
-                    <td>${s.held}</td>
-                    <td>${s.attended}</td>
-                    <td><b style="color:${meterColor};font-size:13.5px;">${s.percentage}%</b></td>
-                    <td>
-                      <div style="width:100%;height:8px;background:var(--br,#e2e8f0);border-radius:4px;overflow:hidden;">
-                        <div style="width:${s.percentage}%;height:100%;background:${meterColor};border-radius:4px;"></div>
-                      </div>
-                    </td>
-                    <td>${statusPill}</td>
-                  </tr>
-                `;
-              }).join('')}
-            </tbody>
-          </table>
-        </div>`;
-
-    contentHtml = `
-      ${kpiHtml}
-
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(360px, 1fr));gap:20px;margin-bottom:20px;">
-        <!-- Card 1: Method Breakdown -->
-        <div class="panel" style="margin-bottom:0;">
-          <div class="panel-head">
-            <div>
-              <h2>Attendance Capture Methods</h2>
-              <p>Breakdown across Quick Pass, Live QR, Rep Share, and Manual</p>
-            </div>
-          </div>
-          <div class="panel-body" style="padding:18px 22px;">
-            ${methodBarsHtml}
-          </div>
-        </div>
-
-        <!-- Card 2: Period Turnout Comparison -->
-        <div class="panel" style="margin-bottom:0;">
-          <div class="panel-head">
-            <div>
-              <h2>Period-Wise Turnout (P1–P9)</h2>
-              <p>Comparison of attendance percentages across time slots</p>
-            </div>
-          </div>
-          <div class="panel-body" style="padding:18px 22px;">
-            <div style="display:flex;align-items:flex-end;gap:6px;height:140px;padding-top:10px;border-bottom:1px solid var(--br,#e2e8f0);margin-bottom:12px;">
-              ${periodBars}
-            </div>
-            <div style="font-size:11.5px;color:var(--td);line-height:1.4;">${periodInsightText}</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Consecutive Absence Alerts -->
-      <div class="panel" style="margin-bottom:20px;">
-        <div class="panel-head">
-          <div>
-            <h2><re-icon icon="alert-triangle"></re-icon> Consecutive Absence Alerts (3+ Missed Classes)</h2>
-            <p>Students exhibiting chronic attendance gaps requiring advisor intervention</p>
-          </div>
-          <span class="pill ${d.consecutiveAlerts.length ? 'red' : 'pri'}">${d.consecutiveAlerts.length} Student${d.consecutiveAlerts.length === 1 ? '' : 's'}</span>
-        </div>
-        ${alertsHtml}
-      </div>
-
-      ${(function() {
-        const ped = state.pedagogicalInsights;
-        if (!ped || !Array.isArray(ped.matrix)) return '';
-        const pDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-        const pNums = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-        let matrixRowsHtml = '';
-        for (const dKey of pDays) {
-          matrixRowsHtml += `<tr><td style="font-weight:700;padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">${dKey}</td>`;
-          for (const p of pNums) {
-            const cell = ped.matrix.find(m => m.day === dKey && m.period === p);
-            let bg = '#f8fafc';
-            let textColor = '#64748b';
-            let valText = '—';
-            if (cell && cell.avgAttendance !== null && cell.markedSessions > 0) {
-              valText = `${cell.avgAttendance}%`;
-              if (cell.level === 'high') {
-                bg = '#dcfce7';
-                textColor = '#166534';
-              } else if (cell.level === 'medium') {
-                bg = '#fef3c7';
-                textColor = '#92400e';
-              } else {
-                bg = '#fee2e2';
-                textColor = '#dc2626';
-              }
-            }
-            matrixRowsHtml += `<td style="padding:8px;text-align:center;background:${bg};color:${textColor};font-weight:700;font-size:11px;border:1px solid #e2e8f0;" title="${dKey} Period ${p}: ${cell ? cell.markedSessions : 0} sessions, ${valText}">${valText}</td>`;
-          }
-          matrixRowsHtml += `</tr>`;
-        }
-
-        let recsHtml = '';
-        if (Array.isArray(ped.recommendations) && ped.recommendations.length > 0) {
-          recsHtml = `
-            <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:14px 18px;margin-top:16px;">
-              <div style="font-size:13px;font-weight:700;color:#92400e;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
-                <span>💡</span> Automated Timetable Optimization Recommendations
-              </div>
-              <ul style="margin:0;padding-left:18px;font-size:12px;color:#78350f;line-height:1.6;">
-                ${ped.recommendations.map(r => `<li>${esc(r.suggestion)}</li>`).join('')}
-              </ul>
-            </div>
-          `;
-        }
-
-        return `
-          <div class="panel" style="margin-bottom:20px;">
-            <div class="panel-head">
-              <div>
-                <h2>Period × Day Attendance Drop-off Heatmap</h2>
-                <p>Systemic attendance turnout analysis across bell schedule periods and weekdays.</p>
-              </div>
-              ${ped.punctuality ? `
-              <div style="display:flex;align-items:center;gap:12px;font-size:12px;">
-                <span class="pill" style="background:#f0fdf4;color:#166534;border:1px solid #bbf7d0;">
-                  ⏱ ${ped.punctuality.onTimeRate}% On-Time Starts
-                </span>
-                <span class="pill" style="background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;">
-                  Avg Delay: ${ped.punctuality.avgDelayMinutes} min
-                </span>
-              </div>
-              ` : ''}
-            </div>
-            <div style="overflow-x:auto;">
-              <table class="data-table" style="width:100%;border-collapse:collapse;margin-top:8px;">
-                <thead>
-                  <tr style="background:#f1f5f9;">
-                    <th style="padding:8px 12px;text-align:left;border-bottom:1px solid #cbd5e1;">Day</th>
-                    ${pNums.map(p => `<th style="padding:8px;text-align:center;border-bottom:1px solid #cbd5e1;font-size:11px;">P${p}</th>`).join('')}
-                  </tr>
-                </thead>
-                <tbody>
-                  ${matrixRowsHtml}
-                </tbody>
-              </table>
-            </div>
-            ${recsHtml}
-          </div>
-        `;
-      })()}
-
-      <!-- Student Roster Table -->
-      <div class="panel">
-        <div class="panel-head">
-          <div>
-            <h2>Student Attendance Summary</h2>
-            <p>Individual student turnout rates for ${esc(d.classInfo.name || state.filterSection || 'Class')}</p>
-          </div>
-          <span class="pill pri">${filteredStudents.length} Students</span>
-        </div>
-        ${rosterTableHtml}
-      </div>
-    `;
-  }
-
-  // Filter bar
-  const filterBarHtml = `
-    <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap;">
-      <div style="display:flex;align-items:center;gap:8px;">
-        <label style="font-size:12.5px;font-weight:700;color:var(--td);">Subject:</label>
-        <div class="tt-custom-dropdown" id="att-subject-dropdown" style="min-width:220px;">
-          <input type="hidden" id="att-subject-filter" value="${esc(state.attendanceSubject || '')}">
-          <div class="tt-dropdown-trigger" id="att-subject-trigger" onclick="event.stopPropagation(); toggleAttSubjectDropdown(this);" tabindex="0" role="combobox" aria-haspopup="listbox" aria-expanded="false" style="height:34px;padding:4px 10px;background:var(--cardBg,#fff);border:1px solid var(--br);border-radius:7px;cursor:pointer;" title="Filter by Subject">
-            <div class="tt-dropdown-trigger-left" style="display:flex;align-items:center;gap:8px;overflow:hidden;">
-              <span class="tt-dropdown-trigger-icon"><re-icon icon="book-open"></re-icon></span>
-              <span class="tt-dropdown-trigger-text" id="att-selected-subject-label" style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(state.attendanceSubject || 'All Subjects')}</span>
-            </div>
-            <div class="tt-dropdown-trigger-right" style="display:flex;align-items:center;gap:6px;">
-              <span class="tt-dropdown-trigger-badge">${state.attendanceSubject ? 'Filtered' : `${SUBJECTS.length} Subjects`}</span>
-              <span class="tt-dropdown-trigger-arrow">▾</span>
-            </div>
-          </div>
-          <div class="tt-dropdown-menu" id="att-subject-menu" role="listbox" style="display:none;min-width:240px;">
-            <div class="tt-dropdown-search-box">
-              <span class="tt-dropdown-search-icon"><re-icon icon="search"></re-icon></span>
-              <input type="text" class="tt-dropdown-search-input" id="att-subject-search-input" oninput="filterAttSubjectDropdown(this.value, this)" placeholder="Search subjects…" autocomplete="off" spellcheck="false">
-              <button type="button" class="tt-dropdown-search-clear" onclick="event.stopPropagation(); const si = this.closest('.tt-custom-dropdown').querySelector('.tt-dropdown-search-input'); if(si){ si.value=''; filterAttSubjectDropdown('', si); si.focus(); }" style="display:none;" title="Clear search"><re-icon icon="x"></re-icon></button>
-            </div>
-            <div class="tt-dropdown-list" id="att-subject-options-list">
-              <div class="tt-dropdown-item ${!state.attendanceSubject ? 'selected' : ''}" data-value="" onclick="event.stopPropagation(); selectAttSubject('');" role="option">
-                <div class="tt-dropdown-item-left">
-                  <span class="tt-dropdown-item-dot"></span>
-                  <span class="tt-dropdown-item-text" style="font-weight:700;">All Subjects</span>
-                </div>
-                <div class="tt-dropdown-item-right">
-                  ${!state.attendanceSubject ? '<span class="tt-dropdown-item-check"><re-icon icon="check"></re-icon></span>' : ''}
-                </div>
-              </div>
-              ${SUBJECTS.map(s => `
-                <div class="tt-dropdown-item ${state.attendanceSubject === s ? 'selected' : ''}" data-value="${esc(s)}" onclick="event.stopPropagation(); selectAttSubject('${esc(s)}');" role="option">
-                  <div class="tt-dropdown-item-left">
-                    <span class="tt-dropdown-item-dot"></span>
-                    <span class="tt-dropdown-item-text">${esc(s)}</span>
-                  </div>
-                  <div class="tt-dropdown-item-right">
-                    ${state.attendanceSubject === s ? '<span class="tt-dropdown-item-check"><re-icon icon="check"></re-icon></span>' : ''}
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        </div>
-      </div>
-      <div style="flex:1;min-width:220px;">
-        <input type="text" id="att-student-search" class="search-input" placeholder="Search student by name or register no…" value="${esc(state.attendanceSearch)}" style="height:34px;padding:4px 12px;width:100%;border-radius:7px;">
-      </div>
-    </div>
-  `;
-
-  return heading(
-    'Attendance Intelligence',
-    'Class Attendance Analytics',
-    'Real-time class turnout rates, method verification metrics, student alerts, and period correlations',
-    topButtons
-  ) + renderClassSelectorBar() + filterBarHtml + contentHtml;
-}
-
-function toggleAttSubjectDropdown(triggerEl) {
-  const dd = triggerEl ? triggerEl.closest('#att-subject-dropdown') : document.getElementById('att-subject-dropdown');
-  const isOpen = dd && dd.classList.contains('is-open');
-  closeCascadeDropdowns();
-  if (!isOpen && dd) {
-    dd.classList.add('is-open');
-    const menu = dd.querySelector('#att-subject-menu') || document.getElementById('att-subject-menu');
-    if (menu) menu.style.display = 'block';
-    const trigger = dd.querySelector('#att-subject-trigger') || document.getElementById('att-subject-trigger');
-    if (trigger) trigger.setAttribute('aria-expanded', 'true');
-    const sInput = dd.querySelector('#att-subject-search-input');
-    if (sInput) {
-      sInput.value = '';
-      sInput.focus();
-    }
-  }
-}
-
-async function selectAttSubject(subj) {
-  state.attendanceSubject = subj || '';
-  closeCascadeDropdowns();
-  await loadAttendanceInsights();
-  render();
-}
-
-function filterAttSubjectDropdown(query, inputEl) {
-  const dd = inputEl ? inputEl.closest('#att-subject-dropdown') : document.getElementById('att-subject-dropdown');
-  if (!dd) return;
-  const q = (query || '').toLowerCase().trim();
-  const clearBtn = dd.querySelector('.tt-dropdown-search-clear');
-  if (clearBtn) clearBtn.style.display = q ? 'block' : 'none';
-  const items = dd.querySelectorAll('.tt-dropdown-item');
-  items.forEach(item => {
-    const text = item.textContent.toLowerCase();
-    item.style.display = (!q || text.includes(q)) ? '' : 'none';
-  });
-}
-
 // ── Department Subjects Curriculum Management View ──
 async function loadSubjectsData() {
   try {
@@ -10002,7 +9581,7 @@ function subjectsView() {
       </div>
 
       ${state.loadingSubjects
-        ? '<div style="text-align:center;padding:36px;color:var(--tmu);font-size:13px;">Loading department subjects…</div>'
+        ? (window.MusterSkeleton ? window.MusterSkeleton.cards(6, false) : '<div style="text-align:center;padding:36px;color:var(--tmu);font-size:13px;">Loading department subjects…</div>')
         : (!displaySubjects.length
           ? emptyState('No Subjects Found', 'No subjects configured under this department/regulation filter. Click "+ Add Subject" to create one.')
           : (viewMode === 'grid'
@@ -12083,7 +11662,9 @@ function timetableCockpitView() {
     return window.WeftTimetableDashboard.viewHtml();
   }
   if (state.loadingDashboard && !state.dashboardData) {
-    return `<div class="tt-dash-wrap" style="text-align:center;padding:80px 20px;">
+    return window.MusterSkeleton
+      ? `<div class="tt-dash-wrap">${window.MusterSkeleton.page(4, 5)}</div>`
+      : `<div class="tt-dash-wrap" style="text-align:center;padding:80px 20px;">
       <div style="font-size:32px;margin-bottom:12px;"><re-icon icon="bolt"></re-icon></div>
       <h2 style="color:var(--gD,#1b5e20);margin:0 0 8px 0;">Loading Academic Operations Dashboard…</h2>
       <p style="color:var(--tmu,#5a7a5a);font-size:13px;margin:0;">Aggregating live schedules, attendance records, room telemetry, and disruptions</p>
@@ -13716,7 +13297,6 @@ function viewHtml() {
   if (state.view === 'editor') return editorView();
   if (state.view === 'workload') return dashboardView();
   if (state.view === 'history') return historyView();
-  if (state.view === 'attendance') return attendanceView();
   if (state.view === 'subjects') return subjectsView();
   if (state.view === 'autogen') {
     return (window.TTAutogen && typeof window.TTAutogen.render === 'function') ? window.TTAutogen.render() : '';
@@ -13913,9 +13493,6 @@ async function renderTabContent(tab, paneEl) {
       } else if (tab.viewType === 'history') {
         setLiveSyncStatus('loading', 'Loading..');
         await loadVersions();
-      } else if (tab.viewType === 'attendance') {
-        setLiveSyncStatus('loading', 'Loading..');
-        await loadAttendanceInsights();
       }
     }
 
@@ -14116,9 +13693,6 @@ updateLiveSyncFromCurrentState();
     if (tab.viewType === 'history') {
       setLiveSyncStatus('loading', 'Loading..');
       await loadVersions();
-    } else if (tab.viewType === 'attendance') {
-      setLiveSyncStatus('loading', 'Loading..');
-      await loadAttendanceInsights();
     }
 updateLiveSyncFromCurrentState();
   }
@@ -14649,7 +14223,6 @@ async function initTabWorkspace(options = {}) {
   if (!window.TabWorkspace || !tabstripEl || !viewportEl) {
     console.warn('[Timetable] TabWorkspace not available or DOM container missing; using classic render');
     if (state.view === 'history') await loadVersions();
-    if (state.view === 'attendance') await loadAttendanceInsights();
     render();
     return;
   }
@@ -17946,10 +17519,23 @@ async function exportCurrent() {
   });
 
   const csv = csvRows.join('\n');
+  const fileName = `Muster-Timetable-${state.filterSection || 'All'}${isDev ? '_DRAFT_' : '_LIVE_'}${todayIST()}.csv`;
+  if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
+    const base64 = await window.MusterExport.blobToBase64(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    return window.MusterExport.trigger({
+      reportType: 'timetable-csv',
+      format: 'csv',
+      sourcePortal: 'timetable',
+      sourcePage: window.location.pathname,
+      title: `Timetable ${state.filterSection || 'All'}`,
+      filters: { section: state.filterSection || 'All', env: state.env },
+      payloadSnapshot: { base64, fileName, recordCount: entries.length }
+    });
+  }
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `Muster-Timetable-${state.filterSection || 'All'}${isDev ? '_DRAFT_' : '_LIVE_'}${todayIST()}.csv`;
+  link.download = fileName;
   link.click();
   URL.revokeObjectURL(url);
   notify(`${entries.length} timetable records exported to CSV.`, 'success');
@@ -18441,7 +18027,9 @@ async function runMusterTimetableExport({ kind = 'class', target = '', copy = 's
       settings: _publicSettings || window._publicSettings || {},
       showCombined: true,
     });
-    notify(`Downloaded ${res.fileName} (${res.trackId})`, 'success');
+    if (!window.MusterExport && res && res.fileName) {
+      notify(`Downloaded ${res.fileName} (${res.trackId})`, 'success');
+    }
     if (state.view === 'exports') {
       loadTimetableExportHistory(true);
     }
@@ -18574,13 +18162,25 @@ async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharab
 
   if (bulkType === 'batch') {
     const batchSel = document.getElementById('tt-export-batch-select')?.value || '__all__';
+    const normalizeBatchMatchKey = (val) => {
+      const str = String(val || '').trim().replace(/[–/]/g, '-');
+      const m = str.match(/^(\d{2,4})\s*-\s*(\d{2,4})$/);
+      if (!m) return str;
+      const century = Math.floor(new Date().getFullYear() / 100) * 100;
+      const startYear = m[1].length === 2 ? (century + parseInt(m[1], 10)) : parseInt(m[1], 10);
+      let endYear = m[2].length === 2 ? (Math.floor(startYear / 100) * 100 + parseInt(m[2], 10)) : parseInt(m[2], 10);
+      if (endYear < startYear) endYear += 100;
+      return `${startYear}-${endYear}`;
+    };
     const secPool = (SECTIONS && SECTIONS.length) ? SECTIONS.slice() : allClasses.map(c => c.name).filter(Boolean);
     const matchingSecs = batchSel === '__all__'
       ? secPool
       : secPool.filter(sec => {
           const cDoc = allClasses.find(c => String(c.name || '').toLowerCase() === String(sec).toLowerCase());
-          const cBatch = cDoc ? String(cDoc.batch || cDoc.batchName || '').trim() : '';
-          return cBatch === batchSel || String(sec).trim().startsWith(batchSel);
+          const cBatch = cDoc ? normalizeBatchMatchKey(cDoc.batch || cDoc.batchName || '') : '';
+          const secPrefix = (String(sec).trim().match(/^(\d{2,4}\s*[-–/]\s*\d{2,4})/) || [])[1] || '';
+          const secBatch = secPrefix ? normalizeBatchMatchKey(secPrefix) : '';
+          return cBatch === batchSel || secBatch === batchSel || String(sec).trim().startsWith(batchSel);
         });
     if (!matchingSecs.length) {
       notify('No classes found for the selected batch.', 'warn');
@@ -18665,8 +18265,6 @@ async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharab
   }
 
   try {
-    const fmtLabel = format === 'pdf' ? 'PDF' : 'Excel';
-    notify(`Generating ${fmtLabel} export…`, 'info');
     const result = await window.TimetableExport.exportBulkTimetable({
       bulkType: resolvedBulkType,
       copy,
@@ -18679,7 +18277,9 @@ async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharab
       sheetName,
       settings: _publicSettings || window._publicSettings || {},
     });
-    notify(`Downloaded ${result.fileName} (${result.count} items · ${result.trackId})`, 'ok');
+    if (!window.MusterExport && result && result.fileName) {
+      notify(`Downloaded ${result.fileName} (${result.count} items · ${result.trackId})`, 'ok');
+    }
     if (typeof loadTimetableExportHistory === 'function') loadTimetableExportHistory(true);
     return result;
   } catch (err) {
@@ -18883,7 +18483,20 @@ async function exportRoomUtilizationCSV() {
   });
 
   const csv = [...watermark, headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
-  downloadBlob(csv, `Room_Utilization_Report_${isDev ? 'DRAFT_' : 'LIVE_'}${todayIST()}.csv`, 'text/csv;charset=utf-8');
+  const fileName = `Room_Utilization_Report_${isDev ? 'DRAFT_' : 'LIVE_'}${todayIST()}.csv`;
+  if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
+    const base64 = await window.MusterExport.blobToBase64(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    return window.MusterExport.trigger({
+      reportType: 'timetable-room-utilization',
+      format: 'csv',
+      sourcePortal: 'timetable',
+      sourcePage: window.location.pathname,
+      title: 'Room Utilization Report',
+      filters: { env: state.env },
+      payloadSnapshot: { base64, fileName, recordCount: rows.length }
+    });
+  }
+  downloadBlob(csv, fileName, 'text/csv;charset=utf-8');
   notify('Room utilization report exported.', 'success');
 }
 
@@ -19610,69 +19223,6 @@ async function inspectDevVersionActions(vId) {
   } catch (err) {
     if (typeof dbToast === 'function') dbToast('Couldn’t load version action log.', 'error');
   }
-}
-
-// ── Class Attendance Analytics (Item 3) ──
-async function loadAttendanceInsights() {
-  try {
-    state.loadingAttendance = true;
-    state.loading = true;
-    setLiveSyncStatus('loading', 'Loading..');
-    const classId = getSelectedClassId() || state.filterSection;
-    let url = `/timetable/class-attendance-analytics?days=${state.attendanceRange || 30}`;
-    if (classId) url += `&classId=${encodeURIComponent(classId)}`;
-    if (state.attendanceSubject) url += `&subjectId=${encodeURIComponent(state.attendanceSubject)}`;
-    const res = await apiCall('GET', url);
-    state.attendanceInsights = res.data || null;
-    try {
-      const pedRes = await apiCall('GET', '/timetable/analytics/pedagogical-insights');
-      if (pedRes && pedRes.ok && pedRes.data) {
-        state.pedagogicalInsights = pedRes.data;
-      }
-    } catch (_) {}
-    return true;
-  } catch (err) {
-    console.error('Failed to load class attendance analytics:', err);
-    state.attendanceInsights = null;
-    if (typeof dbToast === 'function') dbToast('The insights weren’t loaded. Give it another try.', 'error');
-    return false;
-  } finally {
-    state.loadingAttendance = false;
-    state.loading = false;
-  }
-}
-
-function exportAttendanceCSV() {
-  const d = state.attendanceInsights;
-  if (!d || !d.studentSummary || !d.studentSummary.length) {
-    return notify('No attendance data available to export.', 'warn');
-  }
-
-  const clsName = d.classInfo.name || state.filterSection || 'Class';
-  const days = d.timeframeDays || 30;
-
-  const headers = ['Register No', 'Student Name', 'Roll No', 'Sessions Held', 'Sessions Attended', 'Attendance Percentage', 'Status'];
-  const rows = d.studentSummary.map(s => [
-    `"${(s.regNo || '').replace(/"/g, '""')}"`,
-    `"${(s.name || '').replace(/"/g, '""')}"`,
-    `"${(s.rollNo || '').replace(/"/g, '""')}"`,
-    s.held,
-    s.attended,
-    `${s.percentage}%`,
-    s.status === 'good' ? 'Good (>=85%)' : (s.status === 'warning' ? 'Warning (75-84%)' : 'Defaulter (<75%)')
-  ]);
-
-  const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `Attendance_Report_${clsName}_${days}D_${todayIST()}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  notify('Student attendance report exported successfully.', 'success');
 }
 
 // State flag and controller for Auto-Generate button disabling & singleton modal enforcement
@@ -20612,15 +20162,6 @@ async function onSectionChange(newSection) {
   if (!newSection) return;
 
   if (window.workspace) {
-    if (state.view === 'attendance') {
-      state.filterSection = newSection;
-  applyTimingSet(TIMING_SETS, newSection);
-      setLiveSyncStatus('loading', 'Loading..');
-      await loadAttendanceInsights();
-      render();
-  updateLiveSyncFromCurrentState();
-      return;
-    }
     if (state.view === 'history') {
       state.filterSection = newSection;
   applyTimingSet(TIMING_SETS, newSection);
@@ -20692,7 +20233,6 @@ async function onSectionChange(newSection) {
   applyTimingSet(TIMING_SETS, newSection);
   await loadState();
   if (state.view === 'history') await loadVersions();
-  if (state.view === 'attendance') await loadAttendanceInsights();
   render();
 }
 
@@ -20931,19 +20471,19 @@ function bindView() {
     return;
   }
   if (state.view === 'mxm') {
+    if (state.env !== 'production' && typeof updateWorkspaceMode === 'function') {
+      updateWorkspaceMode('production');
+    } else {
+      updateToggleApplicability();
+    }
     if (window.TTMxm && typeof window.TTMxm.mount === 'function') {
       const fp = document.getElementById('tt-full-page-container');
       const initialRoute = state._initialMxmRoute
         || (window.MusterRoute ? window.MusterRoute.parse(window.location.pathname, window.location.search) : null);
       state._initialMxmRoute = null;
       window.TTMxm.mount(fp, {
-        env: state.env || 'development',
-        initialRoute: (initialRoute && initialRoute.tab === 'manage-matrix') ? initialRoute : null,
-        onEnvSync: (nextEnv) => {
-          if (nextEnv && nextEnv !== state.env && typeof updateWorkspaceMode === 'function') {
-            updateWorkspaceMode(nextEnv);
-          }
-        }
+        env: 'production',
+        initialRoute: (initialRoute && initialRoute.tab === 'manage-matrix') ? initialRoute : null
       });
     }
     return;
@@ -21099,7 +20639,6 @@ function bindView() {
     state.filterSection = SECTIONS[0] || '';
     loadState().then(async () => {
       if (state.view === 'history') await loadVersions();
-      if (state.view === 'attendance') await loadAttendanceInsights();
       render();
     });
   });
@@ -21233,48 +20772,6 @@ function bindView() {
     const order = (state.versions || []).map(v => String(v._id));
     const pair = [a, b].sort((x, y) => order.indexOf(y) - order.indexOf(x));
     if (pair.length === 2) openVersionCompare(pair[0], pair[1]);
-  });
-
-  // Attendance Insights buttons & controls
-  document.querySelectorAll('.att-range-btn').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      state.attendanceRange = parseInt(btn.dataset.days, 10) || 30;
-      await loadAttendanceInsights();
-      render();
-    });
-  });
-
-  $('#att-subject-filter')?.addEventListener('change', async e => {
-    state.attendanceSubject = e.target.value;
-    await loadAttendanceInsights();
-    render();
-  });
-
-  $('#att-student-search')?.addEventListener('input', e => {
-    state.attendanceSearch = e.target.value;
-    render();
-    const input = $('#att-student-search');
-    if (input) {
-      input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
-    }
-  });
-
-  $('#export-attendance-csv')?.addEventListener('click', exportAttendanceCSV);
-  $('#refresh-attendance-btn')?.addEventListener('click', async () => {
-    const btn = $('#refresh-attendance-btn');
-    const refreshTask = async () => {
-      const ok = await loadAttendanceInsights();
-      render();
-      if (!ok) throw new Error('Refresh failed');
-    };
-    try {
-      if (typeof withBtn === 'function') {
-        await withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, refreshTask);
-      } else {
-        await refreshTask();
-      }
-    } catch (_) {}
   });
 
   // Faculty Schedule Filter (Item 8)

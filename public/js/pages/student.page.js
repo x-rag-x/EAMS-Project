@@ -1184,7 +1184,7 @@ function renderAttendancePage(d) {
 
   if (!d) {
 
-    cont.innerHTML = '<div class="loading-screen"><div class="spinner"></div><div style="font-size:13px;color:var(--tmu);">Loading attendance details…</div></div>';
+    cont.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.page(3, 4) : '<div class="loading-screen"><div class="spinner"></div><div style="font-size:13px;color:var(--tmu);">Loading attendance details…</div></div>';
 
     return;
 

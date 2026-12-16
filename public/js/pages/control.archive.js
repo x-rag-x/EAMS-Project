@@ -96,7 +96,7 @@
     closeDialog();
     var p = params();
     var mine = ++seq;
-    root().innerHTML = '<div class="arc-loading">Loading…</div>';
+    root().innerHTML = window.MusterSkeleton ? window.MusterSkeleton.page(4, 5) : '<div class="arc-loading">Loading…</div>';
     get('/status').then(data).then(function (status) {
       if (mine !== seq) return;
       S.status = status;

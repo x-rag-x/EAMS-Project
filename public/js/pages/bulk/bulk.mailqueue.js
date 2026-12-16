@@ -30,7 +30,7 @@
     if (m && m.total) h += '<button class="btn pri sm" type="button" data-act="mq-send-all">' + B.ic('send', 's') + '<span>' + esc('Send all ' + m.total + ' now') + '</span></button>';
     h += '</header><div class="page"><div class="page-in">';
     if (S.mailError) return h + '<div class="errline">' + esc(S.mailError) + '</div></div></div>';
-    if (!m) return h + '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Loading…</div></div></div>';
+    if (!m) return h + (window.MusterSkeleton ? window.MusterSkeleton.list(4) : '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Loading…</div>') + '</div></div>';
     h += '<div class="inf flush ' + (S.mailEnabled ? 'grn' : 'amb') + '">' + B.ic(S.mailEnabled ? 'mail' : 'mailoff', 's') + '<span>' + esc(S.mailEnabled
       ? 'Mail is on, so logins go out as soon as advisors approve students. Anything that couldn’t be sent waits here.'
       : 'Mail notifications are off in Settings › Mail, so logins approved by advisors are held here. Send them whenever you’re ready, today or any later day.') + '</span></div>';

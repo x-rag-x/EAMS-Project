@@ -119,7 +119,7 @@
 
     h += '<nav class="list" aria-label="Import chats">';
     if (!S.batchesLoaded) {
-      h += '<p class="nochats"><span class="spin" aria-hidden="true"></span> Loading imports…</p>';
+      h += (window.MusterSkeleton ? window.MusterSkeleton.list(4) : '<p class="nochats"><span class="spin" aria-hidden="true"></span> Loading imports…</p>');
     } else {
       var any = false;
       groupsFor(S).forEach(function (g) {

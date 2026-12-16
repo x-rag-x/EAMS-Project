@@ -514,7 +514,18 @@
 
   function settingsView() {
     var p = state.prefs;
-    if (!p) return h('div', { class: 'nt-empty' }, h('b', { text: 'Loading your settings…' }));
+    if (!p) {
+      var skWrap = h('div', { class: 'nt-st ui-skeleton-form', 'aria-busy': 'true', 'aria-label': 'Loading your settings' });
+      for (var si = 0; si < 4; si++) {
+        skWrap.appendChild(h('div', { class: 'ui-skeleton-row' },
+          h('div', { class: 'ui-skeleton ui-skeleton-avatar', style: 'width:32px;height:32px;border-radius:8px;' }),
+          h('div', { style: 'flex:1;min-width:0;' },
+            h('div', { class: 'ui-skeleton ui-skeleton-title', style: 'width:' + (42 + (si % 3) * 14) + '%;height:13px;' }),
+            h('div', { class: 'ui-skeleton ui-skeleton-line', style: 'width:' + (28 + (si % 2) * 16) + '%;height:10px;' })),
+          h('div', { class: 'ui-skeleton ui-skeleton-line', style: 'width:44px;height:24px;border-radius:99px;' })));
+      }
+      return skWrap;
+    }
     var quiet = function (patch) { savePrefs({ quietHours: Object.assign({}, p.quietHours, patch) }); };
     var rows = CATS.filter(function (c) { return c.id; }).map(function (c, i) {
       var channel = p.channels[c.id] || {};

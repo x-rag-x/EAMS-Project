@@ -891,7 +891,7 @@ function loadStaffCompliance() {
   var gapList = document.getElementById('staff-coverage-gaps-list');
   var gapCard = document.getElementById('staff-coverage-gaps-card');
 
-  if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="text-center" style="padding:24px;"><div class="spin" style="margin:0 auto 10px;"></div>Loading compliance metrics…</td></tr>';
+  if (tbody) tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(6, 5) : '';
 
   fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
     .then(function (r) { return r.json(); })
@@ -983,7 +983,7 @@ function reloadLiveBoardData() {
 
   var container = document.getElementById('board-tiles-container');
   if (container) {
-    container.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--tmu);"><div class="spin" style="margin:0 auto 10px;"></div>Loading classroom sessions…</div>';
+    container.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.cards(6, false) : '';
   }
 
   fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
@@ -1149,7 +1149,7 @@ function loadDayMatrix() {
   if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('matrix-tbody', 8, 5);
   var tbody = document.getElementById('matrix-tbody');
   if (!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:30px;color:var(--tmu);"><div class="spin" style="margin:0 auto 10px;"></div>Loading day matrix…</td></tr>';
+  tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(9, 5) : '';
 
   var token = getToken();
   var url = '/api/controller/day-matrix?_t=' + Date.now();
@@ -2023,7 +2023,7 @@ function loadDailyAttendance() {
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
 
   var tbody = document.getElementById('att-classes-tbody');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="9" class="text-center">Loading daily attendance…</td></tr>';
+  if (tbody) tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(9, 5) : '';
 
   fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
     .then(function (r) { return r.json(); })
@@ -2098,7 +2098,7 @@ function loadLeavesData() {
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
 
   var tbody = document.getElementById('leaves-tbody');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="10" class="text-center">Loading leave requests…</td></tr>';
+  if (tbody) tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(10, 5) : '';
 
   fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
     .then(function (r) { return r.json(); })
@@ -2303,7 +2303,7 @@ function loadFacultyData() {
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
 
   var tbody = document.getElementById('faculty-tbody');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="text-center">Loading faculty list…</td></tr>';
+  if (tbody) tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(7, 5) : '';
 
   fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
     .then(function (r) { return r.json(); })
@@ -2399,7 +2399,7 @@ function loadStudentsData() {
   var url = '/api/controller/students?' + params.toString();
 
   var tbody = document.getElementById('students-tbody');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="10" class="text-center" style="padding:30px;"><div class="spin" style="margin:0 auto 10px;"></div>Loading student records…</td></tr>';
+  if (tbody) tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(10, 5) : '';
 
   fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
     .then(function (r) { return r.json(); })
@@ -3184,7 +3184,7 @@ function loadAcademicCalendar() {
   if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('calendar-tbody', 4, 6);
   var token = getToken();
   var tbody = document.getElementById('calendar-tbody');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="text-center">Loading academic calendar…</td></tr>';
+  if (tbody) tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(6, 5) : '';
 
   fetch('/api/controller/calendar?_t=' + Date.now(), {
     headers: { 'Authorization': 'Bearer ' + token }
@@ -3374,7 +3374,7 @@ function loadInboxData() {
   var detailContent = document.getElementById('ctrl-inbox-detail-content');
 
   if (listContainer) {
-    listContainer.innerHTML = '<div style="text-align:center;padding:40px;color:var(--tmu);"><div class="spin" style="margin:0 auto 10px;"></div>Loading approvals queue…</div>';
+    listContainer.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.list(5) : '';
   }
 
   var token = getToken();
@@ -4008,7 +4008,7 @@ function loadFacultyLeaveData() {
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
 
   var tbody = document.getElementById('fl-pending-tbody');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="9" class="text-center"><div class="spin" style="margin:0 auto 10px;"></div>Loading pending leave requests…</td></tr>';
+  if (tbody) tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(9, 5) : '';
 
   fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
     .then(function (r) { return r.json(); })
@@ -4250,7 +4250,7 @@ function openFacultyLeaveReviewModal(id) {
 
   if (title) title.textContent = 'Faculty Leave Review';
   if (sub) sub.textContent = 'Request ID: ' + id;
-  if (body) body.innerHTML = '<div style="text-align:center;padding:30px;"><div class="spin" style="margin:0 auto 10px;"></div>Loading details…</div>';
+  if (body) body.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.modal(4) : '';
 
   var modal = document.getElementById('m-fl-review');
   if (modal) {
@@ -4738,7 +4738,7 @@ function loadParticipationTracker() {
   if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
 
   var tbody = document.getElementById('part-roster-tbody');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="10" class="text-center"><div class="spin" style="margin:0 auto 10px;"></div>Loading participation records…</td></tr>';
+  if (tbody) tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(10, 5) : '';
 
   fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
     .then(function (r) { return r.json(); })
@@ -5026,7 +5026,7 @@ function openODDetailModal(id) {
 
   if (title) title.textContent = 'Activity Details';
   if (sub) sub.textContent = 'Request ID: ' + id;
-  if (body) body.innerHTML = '<div style="text-align:center;padding:30px;"><div class="spin" style="margin:0 auto 10px;"></div>Loading activity details…</div>';
+  if (body) body.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.modal(4) : '';
 
   var modal = document.getElementById('m-part-detail');
   if (modal) {
@@ -5171,7 +5171,7 @@ function openRejectODModal(id) {
   var reason = document.getElementById('part-reject-reason');
   if (prevBox) prevBox.style.display = 'none';
   if (reason) reason.value = '';
-  if (wrap) wrap.innerHTML = '<div style="color:var(--tmu);font-size:12px;">Loading dates…</div>';
+  if (wrap) wrap.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.inline('120px') : '<div style="color:var(--tmu);font-size:12px;">Loading dates…</div>';
 
   var modal = document.getElementById('m-part-reject-od');
   if (modal) {
@@ -5288,7 +5288,7 @@ function loadAuditLogData(page) {
   if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('audit-log-tbody', 6, 8);
   var tbody = document.getElementById('audit-log-tbody');
   if (!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="7" class="text-center"><div class="spin" style="margin:0 auto 10px;"></div>Loading executive audit stream…</td></tr>';
+  tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(7, 5) : '';
 
   var p = (typeof page === 'number') ? page : _auditCurrentPage;
   _auditCurrentPage = p;

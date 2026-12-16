@@ -25,9 +25,6 @@
   {
    "id": "sb-nav-approvals",
    "data-view": "approvals"
-  },
-  {
-   "data-view": "attendance"
   }
  ],
  "admin": [

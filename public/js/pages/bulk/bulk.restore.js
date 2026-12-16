@@ -86,7 +86,7 @@
         '<small>' + esc(r.file ? util.formatBytes(r.file.size) + ' · kept on the server for one hour while you work, then deleted' : 'Kept on the server for one hour while you work, then deleted') + '</small></button></div>';
     }
     h += '<div role="radiogroup" aria-label="Backups">';
-    if (r.backups === null) h += '<p class="emptyp"><span class="spin" aria-hidden="true"></span> Loading backups…</p>';
+    if (r.backups === null) h += (window.MusterSkeleton ? window.MusterSkeleton.list(3) : '<p class="emptyp"><span class="spin" aria-hidden="true"></span> Loading backups…</p>');
     else if (!r.backups.length) h += '<p class="emptyp">' + esc(r.backupsError || 'No backups are listed yet. Upload a backup .zip instead.') + '</p>';
     (r.backups || []).forEach(function (b) {
       var on = r.selected === b.id && !r.file;

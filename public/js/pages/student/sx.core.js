@@ -116,7 +116,10 @@
   SX.plural = function (n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); };
 
   // ── shared states ──────────────────────────────────────────────────────────────────────────────
-  SX.loading = function (text) { return '<div class="sx-state" role="status" aria-live="polite"><span class="sx-spin" aria-hidden="true"></span><span>' + esc(text || 'Loading…') + '</span></div>'; };
+  SX.loading = function (text) {
+    if (window.MusterSkeleton) return '<div role="status" aria-live="polite" aria-label="' + esc(text || 'Loading') + '">' + window.MusterSkeleton.page(3, 4) + '</div>';
+    return '<div class="sx-state" role="status" aria-live="polite"><span class="sx-spin" aria-hidden="true"></span><span>' + esc(text || 'Loading…') + '</span></div>';
+  };
   SX.errorState = function (message, retryKey) {
     return '<div class="sx-state sx-state-err" role="alert"><b>Something went wrong</b><span>' + esc(message || 'Please try again.') + '</span>' +
       (retryKey ? '<button type="button" class="bt" data-sx="' + esc(retryKey) + '">Try again</button>' : '') + '</div>';

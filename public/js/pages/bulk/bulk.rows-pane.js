@@ -81,7 +81,7 @@
 
     var list = filtered(b);
     h += '<div class="plist">';
-    if (!S.chat.rows) h += '<p class="emptyp"><span class="spin" aria-hidden="true"></span> Loading rows…</p>';
+    if (!S.chat.rows) h += (window.MusterSkeleton ? window.MusterSkeleton.list(4) : '<p class="emptyp"><span class="spin" aria-hidden="true"></span> Loading rows…</p>');
     list.forEach(function (r) {
       var d = r.data || {};
       var name = d.fullName || d.name || '(no name)';

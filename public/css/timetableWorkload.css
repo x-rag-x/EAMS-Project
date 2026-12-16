@@ -958,7 +958,11 @@
 .wl-detail-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px 18px; border-top: 1px solid var(--br, rgba(29, 27, 58, 0.1)); background: #fafafc; }
 .wl-detail-foot-box h4 { margin: 0 0 6px 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--tmu, #5c5a80); }
 .wl-pill-wrap { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.wl-tag { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: #ffffff; color: var(--td, #1d1b3a); border: 1px solid #d9d7ee; box-shadow: 0 1px 2px rgba(29, 27, 58, 0.04); line-height: 1.2; }
+.wl-tag { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: #ffffff; color: var(--td, #1d1b3a); border: 1px solid #d9d7ee; box-shadow: 0 1px 2px rgba(29, 27, 58, 0.04); line-height: 1.2; transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease; }
+.wl-hover-chip { cursor: pointer; }
+.wl-hover-chip:hover,
+.wl-hover-chip.is-active { border-color: #1d1b3a; box-shadow: 0 2px 8px rgba(29, 27, 58, 0.14); transform: translateY(-1px); }
+.wl-hover-chip.is-active { background: #1d1b3a !important; color: #ffffff !important; border-color: #1d1b3a !important; }
 .wl-chip-dot { width: 7px; height: 7px; border-radius: 50%; background: #6978d8; flex-shrink: 0; transition: background 0.16s ease; }
 .wl-tag.wl-chip-sub { background: #f5f4fc; border-color: #dcd9f2; color: #1d1b3a; font-weight: 700; }
 .wl-tag.wl-chip-sec { background: #eef4ff; border-color: #c7d7fe; color: #2b3a8c; font-weight: 700; }

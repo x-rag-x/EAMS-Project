@@ -126,5 +126,65 @@ module.exports = {
       classId: optRef,
       date: f.dateYmd
     }).strict()
+  },
+  'GET /faculty/:teacherId/month': {
+    params: z.object({ teacherId: f.ref }).strict(),
+    query: z.object({
+      month: monthYm.optional(),
+      env: envSchema.optional()
+    }).strict()
+  },
+  'GET /faculty/:teacherId/week': {
+    params: z.object({ teacherId: f.ref }).strict(),
+    query: z.object({
+      date: f.dateYmd.optional(),
+      env: envSchema.optional()
+    }).strict()
+  },
+  'GET /faculty/:teacherId/day': {
+    params: z.object({ teacherId: f.ref }).strict(),
+    query: z.object({
+      date: f.dateYmd.optional(),
+      env: envSchema.optional()
+    }).strict()
+  },
+  'GET /published/faculty/month': {
+    query: z.object({
+      teacherId: optRef,
+      month: monthYm.optional()
+    }).strict()
+  },
+  'GET /published/faculty/week': {
+    query: z.object({
+      teacherId: optRef,
+      date: f.dateYmd.optional()
+    }).strict()
+  },
+  'GET /published/faculty/day': {
+    query: z.object({
+      teacherId: optRef,
+      date: f.dateYmd.optional()
+    }).strict()
+  },
+  'GET /room/:roomId/month': {
+    params: z.object({ roomId: f.ref }).strict(),
+    query: z.object({
+      month: monthYm.optional(),
+      env: envSchema.optional()
+    }).strict()
+  },
+  'GET /room/:roomId/week': {
+    params: z.object({ roomId: f.ref }).strict(),
+    query: z.object({
+      date: f.dateYmd.optional(),
+      env: envSchema.optional()
+    }).strict()
+  },
+  'GET /room/:roomId/day': {
+    params: z.object({ roomId: f.ref }).strict(),
+    query: z.object({
+      date: f.dateYmd.optional(),
+      env: envSchema.optional()
+    }).strict()
   }
 };

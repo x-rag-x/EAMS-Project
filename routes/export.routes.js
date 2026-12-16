@@ -1,4 +1,6 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
 const { registerParamChecks } = require('../middleware/paramChecks');
@@ -18,8 +20,25 @@ const { percentageOf } = require('../services/students/attendance');
 const { logAction } = require('../utils/logAction');
 const { todayInInstitutionTz, getStartOfInstitutionDaySync } = require('../utils/institutionTime');
 const { checkModuleGuard, checkExportPortalGuard } = require('../middleware/portalGuard');
+const {
+  createExportDraft,
+  authorizeAndPrepareExport,
+  getCachedArtifactPath,
+  hasExportDownloadAccess
+} = require('../services/exportAuthorizationService');
 
 router.use(authMiddleware, checkExportPortalGuard, checkModuleGuard('modelExportSheet', 'Export Sheet'));
+
+// Strictly forbid student accounts from exporting or downloading any documents
+router.use((req, res, next) => {
+  if (req.user && (req.user.role === 'student' || req.user.kind === 'student')) {
+    return res.status(403).json({
+      error: 'Export access is not permitted for student accounts.',
+      details: 'NO_STUDENT_EXPORT'
+    });
+  }
+  return next();
+});
 
 
 // Helper to escape CSV fields and neutralize formula injection (CWE-1236)
@@ -136,12 +155,19 @@ router.get('/dashboard', authMiddleware, validate(S['GET /dashboard']), asyncHan
       { $limit: 5 }
     ]);
 
+    const [templatesCount, totalExports] = await Promise.all([
+      M.ExportTemplate.countDocuments({ userId }),
+      M.ExportHistory.countDocuments({ userId })
+    ]);
+
     res.json({
       ok: true,
       data: {
         stats: {
           exportsThisMonth: statsThisMonth,
-          totalExports: await M.ExportHistory.countDocuments({ userId })
+          totalExports,
+          templatesCount,
+          popularReportType: popularReports[0]?._id || ''
         },
         recentExports,
         popularReports: popularReports.map(r => ({ type: r._id, count: r.count }))
@@ -256,9 +282,12 @@ router.get('/history', authMiddleware, validate(S['GET /history']), requirePage(
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
 
     const filter = { userId: req.user._id };
-    if (req.query.reportType) filter.reportType = sanitizeToString(req.query.reportType);
-    if (req.query.format) filter.format = sanitizeToString(req.query.format);
-    if (req.query.status) filter.status = sanitizeToString(req.query.status);
+    const cleanType = req.query.reportType ? sanitizeToString(req.query.reportType) : '';
+    const cleanFmt = req.query.format ? sanitizeToString(req.query.format) : '';
+    const cleanStatus = req.query.status ? sanitizeToString(req.query.status) : '';
+    if (cleanType && cleanType !== 'all') filter.reportType = cleanType;
+    if (cleanFmt && cleanFmt !== 'all') filter.format = cleanFmt;
+    if (cleanStatus && cleanStatus !== 'all') filter.status = cleanStatus;
 
     const total = await M.ExportHistory.countDocuments(filter);
     const history = await M.ExportHistory
@@ -339,6 +368,8 @@ router.post('/preview', authMiddleware, validate(S['POST /preview']), asyncHandl
     let count = 0;
     if (reportType.includes('student')) {
       count = await M.Student.countDocuments(filter);
+    } else if (reportType.includes('teacher') || reportType.includes('faculty')) {
+      count = await M.Teacher.countDocuments(filter.deptId ? { deptId: filter.deptId } : {});
     } else if (reportType.includes('class') || reportType.includes('attendance')) {
       count = await M.ClassAttendance.countDocuments(filter);
     } else if (reportType.includes('subject')) {
@@ -641,6 +672,42 @@ router.post('/generate', authMiddleware, validate(S['POST /generate']), asyncHan
   }
 }));
 
+// POST /api/export/request - Create an authorized draft export with unique trackId + 8-char access code
+router.post('/request', validate(S['POST /request']), asyncHandler(async (req, res) => {
+  const result = await createExportDraft(req, req.body);
+  return res.json({
+    ok: true,
+    message: 'Export request registered',
+    data: result
+  });
+}));
+
+// POST /api/export/authorize-download - Atomically verify 8-char code & access, prepare artifact, email, or restrict
+router.post('/authorize-download', validate(S['POST /authorize-download']), asyncHandler(async (req, res) => {
+  const result = await authorizeAndPrepareExport(req, req.body);
+  if (!result.allowed) {
+    if (result.forceLogout) {
+      res.clearCookie('eams_refresh', { path: '/api/auth/refresh' });
+      res.clearCookie('token');
+      res.clearCookie('eams_token');
+    }
+    return res.status(result.expired ? 410 : 403).json({
+      error: result.reason || 'Unauthorized export attempt. Account restricted.',
+      details: {
+        restricted: !!result.restricted,
+        forceLogout: !!result.forceLogout,
+        expired: !!result.expired,
+        trackId: result.trackId || req.body?.trackId
+      }
+    });
+  }
+  return res.json({
+    ok: true,
+    message: 'Export authorized and prepared',
+    data: result
+  });
+}));
+
 // GET /api/export/download/:trackId - Download generated export document
 router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trackId']), asyncHandler(async (req, res, next) => {
   try {
@@ -657,13 +724,29 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
     }
 
     const isOwner = history.userId && String(history.userId) === String(req.user._id);
-    const isPrivileged = isSudoAdmin(req.user) || req.user.role === 'admin' || req.user.role === 'principal' || req.user.isPrincipal;
+    const isPrivileged = isSudoAdmin(req.user) || req.user.role === 'admin' || req.user.role === 'principal' || req.user.isPrincipal || req.user.role === 'controller' || req.user.isController;
     if (!isOwner && !isPrivileged) {
       return res.status(403).json({ error: 'Access denied: You do not have permission to download this export file' });
+    }
+    const authCheck = hasExportDownloadAccess(req, {
+      reportType: history.reportType,
+      sourcePortal: history.sourcePortal || 'export',
+      filters: history.config?.filters || {}
+    });
+    if (!authCheck.allowed) {
+      return res.status(403).json({ error: authCheck.reason || 'Access denied: Missing export/download permission' });
     }
 
     // Update downloaded timestamp
     await M.ExportHistory.findByIdAndUpdate(history._id, { downloadedAt: new Date() });
+
+    const cachedPath = getCachedArtifactPath(history);
+    if (cachedPath && fs.existsSync(cachedPath)) {
+      const safeName = String(history.fileName || `${history.exportTrackId || 'export'}.${history.format || 'bin'}`).replace(/["\r\n]/g, '_');
+      res.setHeader('Content-Type', history.mimeType || 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      return res.sendFile(path.resolve(cachedPath));
+    }
 
     const format = (history.format || 'csv').toLowerCase();
     const reportType = history.reportType || 'report';

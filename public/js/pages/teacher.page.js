@@ -159,6 +159,17 @@ var _memStore = {};
   }
   window.toggleRoleToolsGroup = toggleRoleToolsGroup;
 
+  function _isValidLeaveDateStr(val) {
+    if (!val || !/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
+    var parts = val.split('-');
+    var y = Number(parts[0]);
+    var m = Number(parts[1]);
+    var d = Number(parts[2]);
+    if (y < 2000 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+    var dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  }
+
   // ── LIVE FACULTY LEAVE POLICY METER ──
   function updateLeavePolicyMeter() {
     var meterWrap = document.getElementById('tl-policy-meter');
@@ -175,16 +186,16 @@ var _memStore = {};
     var medDocThresh = Number(pol.medicalDocThresholdDays ?? 3);
 
     var days = 1;
-    if (fromVal && toVal) {
-      var d1 = new Date(fromVal);
-      var d2 = new Date(toVal);
-      if (!isNaN(d1.getTime()) && !isNaN(d2.getTime())) {
-        var diffMs = d2.getTime() - d1.getTime();
-        days = Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24)) + 1);
-      }
+    if (_isValidLeaveDateStr(fromVal) && _isValidLeaveDateStr(toVal)) {
+      var d1 = new Date(fromVal + 'T00:00:00Z');
+      var d2 = new Date(toVal + 'T00:00:00Z');
+      var diffMs = d2.getTime() - d1.getTime();
+      days = Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24)) + 1);
     }
     if (slotVal === 'FN' || slotVal === 'AN') {
       days = days * 0.5;
+    } else if (slotVal === 'periods') {
+      days = 0;
     }
 
     var labelEl = document.getElementById('pm-consec-label');
@@ -192,7 +203,7 @@ var _memStore = {};
 
     var fillEl = document.getElementById('pm-bar-fill');
     if (fillEl) {
-      var pct = Math.min(100, Math.round((days / maxConsec) * 100));
+      var pct = maxConsec > 0 ? Math.min(100, Math.round((days / maxConsec) * 100)) : 0;
       fillEl.style.width = pct + '%';
       fillEl.className = 'pm-bar-fill ' + (days > maxConsec ? 'exceed' : (days === maxConsec ? 'warn' : 'safe'));
     }
@@ -215,21 +226,44 @@ var _memStore = {};
   }
   window.updateLeavePolicyMeter = updateLeavePolicyMeter;
 
-  function onTeacherLeaveDatesChanged() {
+  var _leaveDatesDebounce = null;
+  function onTeacherLeaveDatesChanged(changedEl) {
     var fromEl = document.getElementById('tl-from');
     var toEl = document.getElementById('tl-to');
     if (fromEl && toEl) {
-      if (fromEl.value) {
-        toEl.min = fromEl.value;
-        if (toEl.value && toEl.value < fromEl.value) {
+      var fromValid = _isValidLeaveDateStr(fromEl.value);
+      var toValid = _isValidLeaveDateStr(toEl.value);
+      // Only update toEl.min / clamp toEl.value when fromEl changed (never mutate toEl while user is typing in toEl)
+      if (fromValid && changedEl !== toEl) {
+        if (toEl.min !== fromEl.value) toEl.min = fromEl.value;
+        if (toValid && toEl.value < fromEl.value) {
           toEl.value = fromEl.value;
         }
       }
+      if ((fromEl.value && !fromValid) || (toEl.value && !toValid)) {
+        updateLeavePolicyMeter();
+        return;
+      }
     }
-    if (typeof fetchTeacherAffectedSlots === 'function') fetchTeacherAffectedSlots();
     updateLeavePolicyMeter();
+    clearTimeout(_leaveDatesDebounce);
+    _leaveDatesDebounce = setTimeout(function () {
+      if (typeof fetchTeacherAffectedSlots === 'function') fetchTeacherAffectedSlots();
+    }, 200);
   }
   window.onTeacherLeaveDatesChanged = onTeacherLeaveDatesChanged;
+
+  function onTeacherLeaveToBlur() {
+    var fromEl = document.getElementById('tl-from');
+    var toEl = document.getElementById('tl-to');
+    if (fromEl && toEl && _isValidLeaveDateStr(fromEl.value) && _isValidLeaveDateStr(toEl.value)) {
+      if (toEl.value < fromEl.value) {
+        toEl.value = fromEl.value;
+        onTeacherLeaveDatesChanged(fromEl);
+      }
+    }
+  }
+  window.onTeacherLeaveToBlur = onTeacherLeaveToBlur;
 
   function onTeacherEmergencyToggled() {
     var emEl = document.getElementById('tl-emergency');
@@ -684,40 +718,40 @@ var _memStore = {};
     })
     .catch(function() { failed = true; return DB.get('timetable') || []; });
 
-    // 2) Fetch resolved schedule range around the given week offset: GET /api/timetable/my-schedule?from=...&to=...
+    // 2) Fetch resolved Week & Day schedule from Faculty Cards API (Manage x Matrix published)
     var _tParts = todayISO().split('-').map(Number);
     var today = new Date(_tParts[0], _tParts[1] - 1, _tParts[2]);
     var monday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     var diffToMon = (monday.getDay() + 6) % 7;
     monday.setDate(monday.getDate() - diffToMon + (weekOffsetDays || 0));
 
-    var fromDate = new Date(monday);
-    var toDate = new Date(monday);
-    toDate.setDate(toDate.getDate() + 13); // 14-day window (inclusive)
-    var fromStr = localISO(fromDate);
-    var toStr = localISO(toDate);
+    var nextMonday = new Date(monday);
+    nextMonday.setDate(nextMonday.getDate() + 7);
+    var fromStr = localISO(monday);
+    var nextMonStr = localISO(nextMonday);
 
-    var pSchedule = api('/api/timetable/my-schedule?from=' + encodeURIComponent(fromStr) + '&to=' + encodeURIComponent(toStr), {
-      headers: authHeaders()
-    })
-    .then(function(r) {
-      if (!r.ok) { failed = true; return null; }
-      return r.json();
-    })
-    .then(function(res) {
-      if (res && res.ok && res.data && Array.isArray(res.data.days)) {
-        if (Array.isArray(res.data.notices)) DB.set('tt-notices', res.data.notices);
-        if (res.data.changes) DB.set('tt-changes', res.data.changes);
-        var existing = DB.get('schedule-days') || {};
-        res.data.days.forEach(function(dayObj) {
-          if (dayObj && dayObj.date) {
-            existing[dayObj.date] = dayObj;
-          }
+    var fetchFacultyWeek = function(dStr) {
+      return api('/api/mxm/published/faculty/week?date=' + encodeURIComponent(dStr), {
+        headers: authHeaders()
+      }).then(function(r) {
+        if (!r.ok) { failed = true; return []; }
+        return r.json().then(function(res) {
+          return (res && res.ok && res.data && Array.isArray(res.data.days)) ? res.data.days : [];
         });
-        DB.set('schedule-days', existing);
-        return existing;
-      }
-      return DB.get('schedule-days') || {};
+      });
+    };
+
+    var pSchedule = Promise.all([fetchFacultyWeek(fromStr), fetchFacultyWeek(nextMonStr)])
+    .then(function(weekArrays) {
+      var allDays = [].concat(weekArrays[0] || [], weekArrays[1] || []);
+      var existing = DB.get('schedule-days') || {};
+      allDays.forEach(function(dayObj) {
+        if (dayObj && dayObj.date) {
+          existing[dayObj.date] = dayObj;
+        }
+      });
+      DB.set('schedule-days', existing);
+      return existing;
     })
     .catch(function() { failed = true; return DB.get('schedule-days') || {}; });
 
@@ -773,15 +807,15 @@ var _memStore = {};
       var tok = getToken();
       if (tok) {
         getMyDay._inFlight[dateISO] = true;
-        api('/api/timetable/my-schedule?from=' + encodeURIComponent(dateISO) + '&to=' + encodeURIComponent(dateISO), {
+        api('/api/mxm/published/faculty/day?date=' + encodeURIComponent(dateISO), {
           headers: authHeaders()
         })
         .then(function(r) { return r.ok ? r.json() : null; })
         .then(function(res) {
           delete getMyDay._inFlight[dateISO];
           var cur = DB.get('schedule-days') || {};
-          if (res && res.ok && res.data && Array.isArray(res.data.days)) {
-            var dayDoc = res.data.days[0] || { date: dateISO, slots: [] };
+          var dayDoc = (res && res.ok && res.data && res.data.day) || (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) || null;
+          if (dayDoc) {
             cur[dateISO] = dayDoc;
             DB.set('schedule-days', cur);
             if (dateISO === todayISO()) {
@@ -4054,7 +4088,7 @@ var _memStore = {};
     if (!getMyDay(dateISO)) {
       var tok = getToken();
       if (tok) {
-        return api('/api/timetable/my-schedule?from=' + encodeURIComponent(dateISO) + '&to=' + encodeURIComponent(dateISO), {
+        return api('/api/mxm/published/faculty/day?date=' + encodeURIComponent(dateISO), {
           headers: authHeaders()
         })
         .then(function(r) {
@@ -4062,9 +4096,10 @@ var _memStore = {};
           return r.json();
         })
         .then(function(res) {
-          if (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) {
+          var dayDoc = (res && res.ok && res.data && res.data.day) || (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) || null;
+          if (dayDoc) {
             var cur = DB.get('schedule-days') || {};
-            cur[dateISO] = res.data.days[0];
+            cur[dateISO] = dayDoc;
             DB.set('schedule-days', cur);
             renderDayView();
             updateSchedControlsBar();
@@ -4087,7 +4122,7 @@ var _memStore = {};
     if (!getMyDay(dateISO)) {
       var tok = getToken();
       if (tok) {
-        api('/api/timetable/my-schedule?from=' + encodeURIComponent(dateISO) + '&to=' + encodeURIComponent(dateISO), {
+        api('/api/mxm/published/faculty/day?date=' + encodeURIComponent(dateISO), {
           headers: authHeaders()
         })
         .then(function(r) {
@@ -4095,9 +4130,10 @@ var _memStore = {};
           return r.json();
         })
         .then(function(res) {
-          if (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) {
+          var dayDoc = (res && res.ok && res.data && res.data.day) || (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) || null;
+          if (dayDoc) {
             var cur = DB.get('schedule-days') || {};
-            cur[dateISO] = res.data.days[0];
+            cur[dateISO] = dayDoc;
             DB.set('schedule-days', cur);
             renderDayView();
             updateSchedControlsBar();
@@ -4630,6 +4666,16 @@ var _memStore = {};
   window.requestSubstituteForSlot = requestSubstituteForSlot;
 
   function exportTeacherTimetablePDF() {
+    if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
+      window.MusterExport.trigger({
+        reportType: 'teacher-schedule',
+        format: 'pdf',
+        sourcePortal: 'teacher',
+        sourcePage: window.location.pathname,
+        title: 'Faculty Weekly Schedule'
+      });
+      return;
+    }
     window.print();
   }
   window.exportTeacherTimetablePDF = exportTeacherTimetablePDF;
@@ -5063,13 +5109,13 @@ var _memStore = {};
     var tok = getToken();
     if (!tok) return Promise.resolve(null);
 
-    return api('/api/timetable/my-schedule?from=' + encodeURIComponent(dateISO) + '&to=' + encodeURIComponent(dateISO), {
+    return api('/api/mxm/published/faculty/day?date=' + encodeURIComponent(dateISO), {
       headers: authHeaders()
     })
     .then(function(r) { return r.ok ? r.json() : null; })
     .then(function(res) {
-      if (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) {
-        var dayDoc = res.data.days[0];
+      var dayDoc = (res && res.ok && res.data && res.data.day) || (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) || null;
+      if (dayDoc) {
         var cur = DB.get('schedule-days') || {};
         cur[dateISO] = dayDoc;
         DB.set('schedule-days', cur);
@@ -8433,6 +8479,16 @@ var _memStore = {};
   window.renderAttendanceInsights = renderAttendanceInsights;
 
   function exportAttendanceInsightsPDF() {
+    if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
+      window.MusterExport.trigger({
+        reportType: 'attendance-summary',
+        format: 'pdf',
+        sourcePortal: 'teacher',
+        sourcePage: window.location.pathname,
+        title: 'Attendance Insights Report'
+      });
+      return;
+    }
     window.print();
   }
   window.exportAttendanceInsightsPDF = exportAttendanceInsightsPDF;
@@ -9429,6 +9485,20 @@ var _memStore = {};
   var showT = showToast;
 
   function downloadCSV(rows, filename) {
+    const outName = filename + '_' + todayISO() + '.csv';
+    if (window.MusterExport && typeof window.MusterExport.triggerRows === 'function' && Array.isArray(rows) && rows.length) {
+      window.MusterExport.triggerRows({
+        reportType: String(filename || 'teacher-export').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        format: 'csv',
+        sourcePortal: 'teacher',
+        sourcePage: window.location.pathname,
+        title: filename || 'Teacher Export',
+        fileName: outName,
+        headers: rows[0],
+        rows: rows.slice(1)
+      });
+      return;
+    }
     const csvContent = rows.map(function(row) {
       return row.map(function(cell) {
         return '"' + String(cell || '').replace(/"/g, '""') + '"';
@@ -9437,7 +9507,7 @@ var _memStore = {};
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const link = document.createElement('a');
     link.href     = URL.createObjectURL(blob);
-    link.download = filename + '_' + todayISO() + '.csv';
+    link.download = outName;
     link.click();
   }
   var dlCSV = downloadCSV;
@@ -10416,15 +10486,23 @@ function renderTeacherSubstituteDuties() {
 
   tbody.innerHTML = UIStates.skeletonTableRows(4, 7);
 
-  api('/api/timetable/my-schedule?from=' + encodeURIComponent(fromDate) + '&to=' + encodeURIComponent(toDate), {
-    headers: authHeaders()
-  })
-    .then(function(res) {
-      if (!res.ok) throw new Error('Failed to load schedule');
-      return res.json();
-    })
-    .then(function(result) {
-      var days = result?.data?.days || [];
+  var nextWDate = new Date();
+  nextWDate.setDate(nextWDate.getDate() + 7);
+  var nextWeekStr = localISO(nextWDate);
+
+  Promise.all([
+    api('/api/mxm/published/faculty/week?date=' + encodeURIComponent(fromDate), { headers: authHeaders() }).then(function(r) { if (!r.ok) throw new Error('Failed'); return r.json(); }),
+    api('/api/mxm/published/faculty/week?date=' + encodeURIComponent(nextWeekStr), { headers: authHeaders() }).then(function(r) { if (!r.ok) throw new Error('Failed'); return r.json(); })
+  ])
+    .then(function(results) {
+      var days = [].concat((results[0]?.data?.days) || [], (results[1]?.data?.days) || []);
+      var seenDates = {};
+      days = days.filter(function(d) {
+        if (!d || !d.date || seenDates[d.date]) return false;
+        if (d.date < fromDate || d.date > toDate) return false;
+        seenDates[d.date] = true;
+        return true;
+      });
       var duties = [];
       days.forEach(function(day) {
         (day.slots || []).forEach(function(slot) {
@@ -10599,6 +10677,7 @@ async function deleteTeacherLeaveDraft(id) {
 }
 window.deleteTeacherLeaveDraft = deleteTeacherLeaveDraft;
 
+var _affectedSlotsSeq = 0;
 function fetchTeacherAffectedSlots() {
   var fromDate = document.getElementById('tl-from')?.value;
   var toDate = document.getElementById('tl-to')?.value || fromDate;
@@ -10606,14 +10685,26 @@ function fetchTeacherAffectedSlots() {
   var cont = document.getElementById('tl-affected-slots-container');
   var badge = document.getElementById('tl-slots-count-badge');
 
-  if (!fromDate) {
+  if (!_isValidLeaveDateStr(fromDate) || !_isValidLeaveDateStr(toDate)) {
+    _currentAffectedSlots = [];
     if (badge) badge.textContent = '0 class slot(s)';
-    if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:var(--tdi);font-size:12px;">Select valid dates above.</div>';
+    if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:var(--tdi);font-size:12px;">Select valid dates above (YYYY-MM-DD).</div>';
     return;
   }
   if (toDate < fromDate) {
+    _currentAffectedSlots = [];
     if (badge) badge.textContent = '0 class slot(s)';
     if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:#dc2626;font-size:12px;">To Date cannot be earlier than From Date.</div>';
+    return;
+  }
+
+  var dFrom = new Date(fromDate + 'T00:00:00Z');
+  var dTo = new Date(toDate + 'T00:00:00Z');
+  var diffDays = Math.round((dTo.getTime() - dFrom.getTime()) / (24 * 60 * 60 * 1000)) + 1;
+  if (diffDays > 14) {
+    _currentAffectedSlots = [];
+    if (badge) badge.textContent = '0 class slot(s)';
+    if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:#d97706;font-size:12px;font-weight:600;">Affected class slot preview is limited to 14 days (' + diffDays + ' days selected). You can still submit leave up to 60 days.</div>';
     return;
   }
 
@@ -10621,6 +10712,7 @@ function fetchTeacherAffectedSlots() {
   if (slot === 'periods') {
     var checkedPeriods = Array.from(document.querySelectorAll('input[name="tl-period"]:checked')).map(function (cb) { return cb.value; });
     if (!checkedPeriods.length) {
+      _currentAffectedSlots = [];
       if (badge) badge.textContent = '0 class slot(s)';
       if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:var(--tdi);font-size:12px;">Select one or more periods above to detect affected classes.</div>';
       return;
@@ -10628,6 +10720,7 @@ function fetchTeacherAffectedSlots() {
     url += '&periods=' + encodeURIComponent(checkedPeriods.join(','));
   }
 
+  var reqSeq = ++_affectedSlotsSeq;
   if (badge) badge.textContent = 'Checking…';
   if (cont) {
     cont.innerHTML = Array.from({ length: 3 }, function () {
@@ -10647,8 +10740,16 @@ function fetchTeacherAffectedSlots() {
   api(url, {
     headers: authHeaders()
   })
-  .then(function(res) { return res.json(); })
+  .then(function(res) {
+    return res.json().catch(function() { return {}; }).then(function(data) {
+      if (!res.ok || data.error) {
+        throw new Error(data.error || 'Failed to fetch schedule slots.');
+      }
+      return data;
+    });
+  })
   .then(function(data) {
+    if (reqSeq !== _affectedSlotsSeq) return;
     _currentAffectedSlots = (data.affectedSlots || []).map(function(s) {
       return Object.assign({}, s, {
         substituteTeacherTrackId: '',
@@ -10661,7 +10762,10 @@ function fetchTeacherAffectedSlots() {
     renderAffectedSlotsList();
   })
   .catch(function(err) {
-    if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:#dc2626;font-size:12px;">Failed to fetch schedule slots.</div>';
+    if (reqSeq !== _affectedSlotsSeq) return;
+    _currentAffectedSlots = [];
+    if (badge) badge.textContent = '0 class slot(s)';
+    if (cont) cont.innerHTML = '<div style="text-align:center;padding:16px;color:#dc2626;font-size:12px;">' + escapeHtml((err && err.message) || 'Failed to fetch schedule slots.') + '</div>';
   });
 }
 
@@ -10731,42 +10835,106 @@ function openSubstituteFinderModal(slotIdx) {
   runFreeSlotSearch();
 }
 
+function _fsfSkeletonHtml() {
+  return Array.from({ length: 3 }, function () {
+    return '<div class="ui-skeleton-card fsf-skeleton-card">'
+      + '<div style="flex:1;min-width:180px;">'
+      + '  <div class="ui-skeleton ui-skeleton-title" style="width:58%;height:14px;margin-bottom:8px;"></div>'
+      + '  <div class="ui-skeleton ui-skeleton-line" style="width:40%;height:11px;"></div>'
+      + '</div>'
+      + '<div style="display:flex;align-items:center;gap:8px;">'
+      + '  <div class="ui-skeleton" style="width:68px;height:24px;border-radius:999px;"></div>'
+      + '  <div class="ui-skeleton ui-skeleton-btn" style="width:76px;height:28px;border-radius:8px;"></div>'
+      + '</div>'
+      + '</div>';
+  }).join('');
+}
+
+var _fsfSearchSeq = 0;
 function runFreeSlotSearch() {
   var date = document.getElementById('fsf-date')?.value;
   var period = document.getElementById('fsf-period')?.value;
-  var cont = document.getElementById('fsf-results-tbody');
+  var deptFilter = (document.getElementById('fsf-dept')?.value || 'all').toLowerCase();
+  var searchQ = (document.getElementById('fsf-search')?.value || '').trim().toLowerCase();
+  var summaryEl = document.getElementById('fsf-results-summary');
+  var cont = document.getElementById('fsf-faculty-list');
   if (!cont) return;
 
   if (!date || !period) {
-    cont.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--tdi);">Select date and period.</td></tr>';
+    if (summaryEl) summaryEl.textContent = 'Select a date and target period to check availability.';
+    cont.innerHTML = '<div class="fsf-empty">Select date and target period above.</div>';
     return;
   }
 
-  cont.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--tdi);"><re-icon icon="search"></re-icon> Checking live faculty availability…</td></tr>';
+  var reqSeq = ++_fsfSearchSeq;
+  if (summaryEl) summaryEl.textContent = 'Checking live faculty availability…';
+  cont.innerHTML = _fsfSkeletonHtml();
 
   api('/api/leave/substitutes/available?date=' + encodeURIComponent(date) + '&periodNumber=' + encodeURIComponent(period), {
     headers: authHeaders()
   })
-  .then(function(res) { return res.json(); })
+  .then(function(res) {
+    return res.json().catch(function() { return {}; }).then(function(data) {
+      if (!res.ok || data.error) throw new Error(data.error || 'Error querying free slots.');
+      return data;
+    });
+  })
   .then(function(data) {
-    var teachers = data.availableTeachers || [];
+    if (reqSeq !== _fsfSearchSeq) return;
+    var teachers = (data.availableTeachers || []).filter(function(t) {
+      if (deptFilter && deptFilter !== 'all') {
+        var dCode = String(t.deptCode || '').toLowerCase();
+        var dName = String(t.department || '').toLowerCase();
+        if (dCode !== deptFilter && dName !== deptFilter) return false;
+      }
+      if (searchQ) {
+        var nameStr = String(t.name || t.fullName || '').toLowerCase();
+        var trackStr = String(t.trackId || '').toLowerCase();
+        if (nameStr.indexOf(searchQ) === -1 && trackStr.indexOf(searchQ) === -1) return false;
+      }
+      return true;
+    });
+
+    if (summaryEl) {
+      summaryEl.textContent = teachers.length + ' available faculty found for Period ' + period + ' on ' + formatDDMMYYYY(date);
+    }
+
     if (teachers.length === 0) {
-      cont.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:#dc2626;font-weight:600;">No free teachers found for this period. You may mark slot emergency or appoint HOD directly.</td></tr>';
+      cont.innerHTML = '<div class="fsf-empty fsf-empty--error">No free teachers found matching these filters. You may adjust filters or mark the slot as emergency.</div>';
       return;
     }
 
-    cont.innerHTML = teachers.map(function(t) {
-      return '<tr>'
-        + '<td style="font-weight:700;">' + escapeHtml(t.name) + '</td>'
-        + '<td><span class="tt-slot-badge badge-theory">' + escapeHtml(t.deptCode || t.department || '—') + '</span></td>'
-        + '<td style="color:var(--tmu);font-size:11.5px;">' + escapeHtml(t.workloadToday || '0') + ' slot(s) today</td>'
-        + '<td><span style="color:#16a34a;font-weight:800;font-size:11.5px;background:rgba(22,163,74,0.1);padding:3px 8px;border-radius:6px;"><re-icon icon="check"></re-icon> Free</span></td>'
-        + '<td><button class="btn-pri bxs" onclick="selectSubstituteTeacher(\'' + t.trackId + '\', \'' + escapeHtml(t.name).replace(/'/g, "\\'") + '\', \'' + (t._id || '') + '\')">Assign</button></td>'
-        + '</tr>';
+    cont.innerHTML = teachers.map(function(t, idx) {
+      var tName = t.name || t.fullName || 'Faculty';
+      var deptLabel = t.deptCode || t.department || '—';
+      var load = Number(t.workloadToday || 0);
+      return '<div class="fsf-card">'
+        + '<div class="fsf-card-info">'
+        + '  <div class="fsf-card-name">' + escapeHtml(tName) + '</div>'
+        + '  <div class="fsf-card-meta">'
+        + '    <span class="tt-slot-badge badge-theory">' + escapeHtml(deptLabel) + '</span>'
+        + '    <span>' + load + ' slot(s) today</span>'
+        + '  </div>'
+        + '</div>'
+        + '<div class="fsf-card-actions">'
+        + '  <span class="fsf-free-badge"><re-icon icon="check" size="12"></re-icon> Free</span>'
+        + '  <button type="button" class="btn-pri bxs fsf-assign-btn" data-idx="' + idx + '">Assign</button>'
+        + '</div>'
+        + '</div>';
     }).join('');
+
+    var btns = cont.querySelectorAll('.fsf-assign-btn');
+    btns.forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var t = teachers[Number(btn.getAttribute('data-idx'))];
+        if (t) selectSubstituteTeacher(t.trackId, t.name || t.fullName || 'Faculty', t._id || '');
+      });
+    });
   })
-  .catch(function() {
-    cont.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:#dc2626;">Error querying free slots.</td></tr>';
+  .catch(function(err) {
+    if (reqSeq !== _fsfSearchSeq) return;
+    if (summaryEl) summaryEl.textContent = 'Unable to load faculty availability.';
+    cont.innerHTML = '<div class="fsf-empty fsf-empty--error">' + escapeHtml((err && err.message) || 'Error querying free slots.') + '</div>';
   });
 }
 

@@ -278,7 +278,7 @@
   function renderLoadingState() {
     var bodyEl = document.getElementById('roster-content-area');
     if (!bodyEl) return;
-    bodyEl.innerHTML = '<div style="padding:60px 20px;text-align:center;color:var(--tmu);"><div class="three-body" style="margin:0 auto 16px;"><div class="three-body__dot"></div><div class="three-body__dot"></div><div class="three-body__dot"></div></div>Loading class attendance roster…</div>';
+    bodyEl.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.page(4, 6) : '<div class="ui-skeleton-list"></div>';
   }
 
   function renderErrorState(msg) {
@@ -526,7 +526,7 @@
 
     overlay.classList.add('act');
     drawer.classList.add('act');
-    bodyEl.innerHTML = '<div style="padding:40px;text-align:center;color:var(--tmu);"><div class="three-body" style="margin:0 auto 12px;"><div class="three-body__dot"></div><div class="three-body__dot"></div><div class="three-body__dot"></div></div>Loading student forensic profile…</div>';
+    bodyEl.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.modal(5) : '<div class="ui-skeleton-list"></div>';
 
     var url = '/attendance-records/roster/student?classId=' + encodeURIComponent(rosterState.selectedClassId) +
       '&date=' + encodeURIComponent(rosterState.selectedDate) +

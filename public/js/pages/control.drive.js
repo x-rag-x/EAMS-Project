@@ -580,7 +580,7 @@
     if (!append) {
       state.folderId = folderId || 'root';
       var list = el('drv-files-list');
-      if (list) list.textContent = 'Loading…';
+      if (list) list.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.list(5) : 'Loading…';
     }
 
     var params = new URLSearchParams();

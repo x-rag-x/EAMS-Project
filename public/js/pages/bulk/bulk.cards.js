@@ -73,7 +73,7 @@
           esc(c.help + (c.example ? ' · e.g. ' + c.example : '')) + '</span></div>';
       }).join('') + '</div>';
     }
-    if (!schema) h += '<p class="small-note"><span class="spin" aria-hidden="true"></span> Loading the columns…</p>';
+    if (!schema) h += (window.MusterSkeleton ? window.MusterSkeleton.list(2) : '<p class="small-note"><span class="spin" aria-hidden="true"></span> Loading the columns…</p>');
     return bot(h + '</div>', util.when(b.createdAt), 'card-tpl-' + b._id);
   }
 

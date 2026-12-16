@@ -1046,7 +1046,7 @@
       cancelLabel: 'Close',
       primaryLabel: '',
       maxWidth: 920,
-      bodyHtml: `<div id="tt-cvc-grid-mount" style="font-size:13px;color:#5c5a80;padding:12px 0;">Loading timetable grid…</div>`
+      bodyHtml: `<div id="tt-cvc-grid-mount" style="padding:8px 0;">${window.MusterSkeleton ? window.MusterSkeleton.list(4) : 'Loading timetable grid…'}</div>`
     });
 
     const mountEl = dlg.bd.querySelector('#tt-cvc-grid-mount');
@@ -1548,7 +1548,7 @@
         `;
 
         const queueHtml = loading && !commits.length
-          ? `<div class="tt-cvc-empty">Loading timetable pushes…</div>`
+          ? (window.MusterSkeleton ? window.MusterSkeleton.list(4) : `<div class="tt-cvc-empty">Loading timetable pushes…</div>`)
           : (!shownCommits.length
               ? `<div class="tt-cvc-empty">
                   <span>${commits.length ? 'No pushes match this filter.' : 'No workspace pushes submitted yet.'}</span>

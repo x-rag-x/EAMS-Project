@@ -152,10 +152,6 @@
             <span class="msb-lbl-clip"><span class="msb-lbl">Conflict &amp; Approvals</span></span>
             <span class="sb-badge msb-badge alert" id="approval-count"></span>
           </button>
-          <button class="sb-item msb-item" data-view="attendance" type="button">
-            <span class="msb-ico"><re-icon icon="trend-up"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Attendance Insights</span></span>
-          </button>
           <button class="sb-item msb-item" data-view="rulebook" id="sb-nav-rulebook" type="button">
             <span class="msb-ico"><re-icon icon="settings"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Rule Book &amp; Settings</span></span>
@@ -438,8 +434,8 @@
           </div>
 
           
-          <div id="fcm-tt-container" style="overflow-x:auto;border-radius:10px;border:1px solid var(--brl, #e5e7eb);background:#fff;max-height:300px;">
-            <div style="text-align:center;padding:28px;color:var(--tdi);font-size:12px;">Loading teacher timetable…</div>
+          <div id="fcm-tt-container" style="overflow-x:auto;border-radius:10px;border:1px solid var(--brl, #e5e7eb);background:#fff;max-height:300px;padding:12px;" aria-busy="true" aria-label="Loading teacher timetable">
+            <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:55%;height:12px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:35%;height:10px;"></div></div></div><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:48%;height:12px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div></div></div>
           </div>
         </div>
 
@@ -643,6 +639,7 @@
   <script defer src="/js/core/session.js?v=3.0.0-sb1"></script>
   <script defer src="/js/shared/fieldRules.js"></script>
   <script defer src="/js/core/api.js"></script>
+  <script defer src="/js/shared/exportTrigger.shared.js?v=1.0.0"></script>
   <script defer src="/js/core/toast.js"></script>
   <script defer src="/js/core/btnState.js"></script>
   <script defer src="/js/core/modal.js"></script>

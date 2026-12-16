@@ -1556,7 +1556,7 @@ function retryDeferredWidget(containerId, label) {
   if (_deferredWidgetRetries[containerId]) return;
   _deferredWidgetRetries[containerId] = true;
   var el = document.getElementById(containerId);
-  if (el) el.innerHTML = '<div style="padding:20px;text-align:center;color:var(--tdi);font-size:12px;"><re-icon icon="hourglass"></re-icon> Loading ' + label + '…</div>';
+  if (el) el.innerHTML = (typeof _adminSkeletonList === 'function') ? _adminSkeletonList(3) : (window.MusterSkeleton ? window.MusterSkeleton.list(3) : '<div class="ui-skeleton-list"></div>');
   renderDeferredDashboard();
 }
 
@@ -7009,7 +7009,7 @@ function openClassAssignModal(classId) {
         if (inst) inst.destroy();
       });
     }
-    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:18px;color:var(--tmu);font-size:13px;">⌛ Loading subjects &amp; teachers from database…</td></tr>';
+    tbody.innerHTML = (typeof _adminSkeletonTableRows === 'function') ? _adminSkeletonTableRows(4, 4) : (window.MusterSkeleton ? window.MusterSkeleton.tableRows(4, 4) : '');
   }
   var warnEl = document.getElementById('ca-warn');
   if (warnEl) warnEl.style.display = 'none';
@@ -12991,6 +12991,20 @@ var cli = clearInputs; // alias
 
 
 function downloadCSV(rows, filename) {
+  var outName = filename + '_' + todayIST() + '.csv';
+  if (window.MusterExport && typeof window.MusterExport.triggerRows === 'function' && Array.isArray(rows) && rows.length) {
+    window.MusterExport.triggerRows({
+      reportType: String(filename || 'admin-export').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      format: 'csv',
+      sourcePortal: 'admin',
+      sourcePage: window.location.pathname,
+      title: filename || 'Admin Export',
+      fileName: outName,
+      headers: rows[0],
+      rows: rows.slice(1)
+    });
+    return;
+  }
   var csvContent = rows.map(function (row) {
     return row.map(function (cell) {
       return '"' + String(cell || '').replace(/"/g, '""') + '"';
@@ -13000,7 +13014,7 @@ function downloadCSV(rows, filename) {
   var url = URL.createObjectURL(blob);
   var link = document.createElement('a');
   link.href = url;
-  link.download = filename + '_' + todayIST() + '.csv';
+  link.download = outName;
   link.click();
 }
 var dlcsv = downloadCSV; // alias

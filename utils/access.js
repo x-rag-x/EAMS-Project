@@ -8,7 +8,7 @@
  */
 
 const ALLOWED_PAGES = ['*', 'control', 'manage', 'bulk', 'settings', 'timetable', 'export', 'logs'];
-const ALLOWED_ACTIONS = ['view', 'create', 'edit', 'delete', 'approve', 'export', 'assign', 'publish'];
+const ALLOWED_ACTIONS = ['view', 'create', 'edit', 'delete', 'approve', 'export', 'download', 'assign', 'publish'];
 const ALLOWED_ROLES = ['sudoAdmin', 'superAdmin', 'principal', 'hod', 'classAdvisor', 'ttCoordinator', 'examCoordinator', 'placementCoordinator', 'warden', 'staff'];
 const ALLOWED_SCOPES = ['institution', 'department', 'assigned', 'own'];
 

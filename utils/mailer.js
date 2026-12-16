@@ -311,7 +311,8 @@ async function sendGenericMail({
   text = '',
   html = '',
   eventKey = '',
-  force = false
+  force = false,
+  attachments = []
 }) {
   if (!to || !to.includes('@')) {
     return { sent: false, simulated: true, error: 'No valid recipient email provided' };
@@ -333,16 +334,50 @@ async function sendGenericMail({
       const accessToken = await getGmailAccessToken();
       if (accessToken) {
         const fromAddr = `${mailFromName} <${mailFromEmail}>`;
-        const rawMessage = [
-          `From: ${fromAddr}`,
-          `To: ${to}`,
-          `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
-          'MIME-Version: 1.0',
-          'Content-Type: text/html; charset=UTF-8',
-          'Content-Transfer-Encoding: 7bit',
-          '',
-          htmlContent
-        ].join('\r\n');
+        const validAtts = Array.isArray(attachments) ? attachments.filter(a => a && a.filename && a.content !== undefined) : [];
+        let rawLines;
+        if (validAtts.length > 0) {
+          const boundary = `muster_mix_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+          rawLines = [
+            `From: ${fromAddr}`,
+            `To: ${to}`,
+            `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
+            'MIME-Version: 1.0',
+            `Content-Type: multipart/mixed; boundary="${boundary}"`,
+            '',
+            `--${boundary}`,
+            'Content-Type: text/html; charset=UTF-8',
+            'Content-Transfer-Encoding: 7bit',
+            '',
+            htmlContent
+          ];
+          for (const att of validAtts) {
+            const buf = Buffer.isBuffer(att.content) ? att.content : Buffer.from(String(att.content), 'utf8');
+            const safeName = String(att.filename).replace(/[^A-Za-z0-9._-]/g, '_');
+            const mime = att.mimeType || 'application/octet-stream';
+            rawLines.push(
+              `--${boundary}`,
+              `Content-Type: ${mime}; name="${safeName}"`,
+              `Content-Disposition: attachment; filename="${safeName}"`,
+              'Content-Transfer-Encoding: base64',
+              '',
+              buf.toString('base64').replace(/(.{76})/g, '$1\r\n')
+            );
+          }
+          rawLines.push(`--${boundary}--`);
+        } else {
+          rawLines = [
+            `From: ${fromAddr}`,
+            `To: ${to}`,
+            `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
+            'MIME-Version: 1.0',
+            'Content-Type: text/html; charset=UTF-8',
+            'Content-Transfer-Encoding: 7bit',
+            '',
+            htmlContent
+          ];
+        }
+        const rawMessage = rawLines.join('\r\n');
 
         const base64UrlMessage = Buffer.from(rawMessage).toString('base64url');
 
@@ -375,12 +410,20 @@ async function sendGenericMail({
     try {
       const smtpFallbackEmail = mailCfg.fromEmail || process.env.SMTP_FROM || `noreply@${mailCfg.smtpHost || 'muster.edu'}`;
       const fromAddr = smtpFallbackEmail.includes('<') ? smtpFallbackEmail : `${mailFromName} <${smtpFallbackEmail}>`;
+      const validAtts = Array.isArray(attachments) ? attachments.filter(a => a && a.filename && a.content !== undefined) : [];
       const info = await transporter.sendMail({
         from: fromAddr,
         to,
         subject,
         text: textContent,
-        html: htmlContent
+        html: htmlContent,
+        ...(validAtts.length ? {
+          attachments: validAtts.map(a => ({
+            filename: String(a.filename).replace(/[^A-Za-z0-9._-]/g, '_'),
+            content: Buffer.isBuffer(a.content) ? a.content : Buffer.from(String(a.content), 'utf8'),
+            contentType: a.mimeType || 'application/octet-stream'
+          }))
+        } : {})
       });
       return { sent: true, simulated: false, provider: 'smtp', messageId: info.messageId };
     } catch (err) {

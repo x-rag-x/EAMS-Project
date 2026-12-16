@@ -107,9 +107,9 @@
   </header>
 
   <!-- Redesigned views (rendered by js/pages/student/*.js) -->
-  <div class="pg sx-view act" id="view-sx-dashboard"><div class="sx-pg sx-dashboard" id="sx-dashboard-root"><p role="status" style="color:var(--tmu);font-size:13px;">Loading your day…</p></div></div>
-  <div class="pg sx-view" id="view-sx-attendance"><div class="sx-pg sx-attendance" id="sx-attendance-root"><p role="status" style="color:var(--tmu);font-size:13px;">Loading attendance…</p></div></div>
-  <div class="pg sx-view" id="view-sx-requests"><div class="sx-pg sx-requests" id="sx-requests-root"><p role="status" style="color:var(--tmu);font-size:13px;">Loading requests…</p></div></div>
+  <div class="pg sx-view act" id="view-sx-dashboard"><div class="sx-pg sx-dashboard" id="sx-dashboard-root"><div class="ui-skeleton-page" aria-busy="true" aria-label="Loading your day"><div class="ui-skeleton-kpis"><div class="ui-skeleton-kpi"><div class="ui-skeleton ui-skeleton-line" style="width:45%;height:10px;"></div><div class="ui-skeleton ui-skeleton-title" style="width:55%;height:22px;margin-bottom:0;"></div></div><div class="ui-skeleton-kpi"><div class="ui-skeleton ui-skeleton-line" style="width:45%;height:10px;"></div><div class="ui-skeleton ui-skeleton-title" style="width:55%;height:22px;margin-bottom:0;"></div></div><div class="ui-skeleton-kpi"><div class="ui-skeleton ui-skeleton-line" style="width:45%;height:10px;"></div><div class="ui-skeleton ui-skeleton-title" style="width:55%;height:22px;margin-bottom:0;"></div></div></div><div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:45%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div></div><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:52%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:35%;height:10px;"></div></div></div></div></div></div></div>
+  <div class="pg sx-view" id="view-sx-attendance"><div class="sx-pg sx-attendance" id="sx-attendance-root"><div class="ui-skeleton-page" aria-busy="true" aria-label="Loading attendance"><div class="ui-skeleton-list"><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:48%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:32%;height:10px;"></div></div></div><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:54%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:36%;height:10px;"></div></div></div></div></div></div></div>
+  <div class="pg sx-view" id="view-sx-requests"><div class="sx-pg sx-requests" id="sx-requests-root"><div class="ui-skeleton-page" aria-busy="true" aria-label="Loading requests"><div class="ui-skeleton-list"><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:44%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div></div></div></div></div></div>
 
   <!-- Previous views: kept in the DOM for the old page script, never shown -->
   <div class="pg" id="view-dashboard">
@@ -177,7 +177,7 @@
           <div style="width:42px;height:42px;border-radius:10px;background:var(--gLt);color:var(--gD);display:flex;align-items:center;justify-content:center;font-size:20px;"><re-icon icon="sparkles"></re-icon></div>
           <div>
             <div style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;">Class Advisor</div>
-            <div id="leave-adv-name" style="font-size:14px;font-weight:800;color:var(--td);margin-top:2px;">Loading advisor…</div>
+            <div id="leave-adv-name" style="font-size:14px;font-weight:800;color:var(--td);margin-top:2px;"><span class="ui-skeleton ui-skeleton-inline" style="width:120px;" aria-hidden="true"></span></div>
             <div id="leave-adv-cls" style="font-size:11px;color:var(--tmu);">—</div>
           </div>
         </div>
@@ -322,7 +322,7 @@
               </tr>
             </thead>
             <tbody id="tbody-leave-history">
-              <tr><td colspan="10" style="text-align:center;padding:24px;color:var(--tdi);">Loading history…</td></tr>
+              <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45px;"></div></td></tr>
             </tbody>
           </table>
         </div>
@@ -585,7 +585,7 @@
               </tr>
             </thead>
             <tbody id="tbody-od-history">
-              <tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tdi);">Loading OD history…</td></tr>
+              <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45px;"></div></td></tr>
             </tbody>
           </table>
         </div>
@@ -1034,8 +1034,10 @@
             <button type="button" class="btn-xs btn-out" data-action="clear-absent-periods" style="font-size:10.5px;padding:2px 8px;border-radius:6px;cursor:pointer;">Clear</button>
           </div>
         </div>
-        <div id="sa-periods-container" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(115px, 1fr));gap:8px;margin-top:6px;">
-          <div style="font-size:12px;color:var(--tmu);grid-column:1/-1;">Loading scheduled periods…</div>
+        <div id="sa-periods-container" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(115px, 1fr));gap:8px;margin-top:6px;" aria-busy="true" aria-label="Loading scheduled periods">
+          <div class="ui-skeleton" style="height:44px;border-radius:10px;" aria-hidden="true"></div>
+          <div class="ui-skeleton" style="height:44px;border-radius:10px;" aria-hidden="true"></div>
+          <div class="ui-skeleton" style="height:44px;border-radius:10px;" aria-hidden="true"></div>
         </div>
       </div>
 

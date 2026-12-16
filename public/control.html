@@ -422,10 +422,8 @@
           </div>
 
           
-          <div id="ug-loading" style="text-align:center;padding:50px;color:var(--tmu);display:none;">
-            <div style="font-size:32px;margin-bottom:8px;animation:spin 1s linear infinite;display:inline-block;"><re-icon icon="hourglass"></re-icon>
-            </div>
-            <div style="font-size:13px;font-weight:500;">Loading records from database…</div>
+          <div id="ug-loading" style="display:none;padding:12px 0;" aria-busy="true" aria-label="Loading records from database">
+            <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:45%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:80px;height:26px;border-radius:8px;"></div></div><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:52%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:36%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:80px;height:26px;border-radius:8px;"></div></div></div>
           </div>
           <div id="ug-empty" style="text-align:center;padding:50px;color:var(--tdi);display:none;">
             <div style="font-size:36px;margin-bottom:8px;"><re-icon icon="inbox"></re-icon></div>
@@ -923,8 +921,8 @@
                 </button>
               </div>
             </div>
-            <div class="ds-ov-checks" id="ds-ov-checks">
-              <div style="color:#b7cbb9;font-size:13px;padding:24px 0;">Loading safety checklist…</div>
+            <div class="ds-ov-checks" id="ds-ov-checks" aria-busy="true" aria-label="Loading safety checklist">
+              <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:28px;height:28px;border-radius:8px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:50%;height:12px;"></div></div></div><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:28px;height:28px;border-radius:8px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:42%;height:12px;"></div></div></div></div>
             </div>
           </section>
 
@@ -1136,8 +1134,8 @@
               <div class="ds-th ds-thh" style="grid-template-columns:1.5fr 1fr .8fr .9fr .8fr 1.2fr 1fr 170px;">
                 <span>Date</span><span>Type</span><span>Size</span><span>Documents</span><span>Time</span><span>Check</span><span>By</span><span></span>
               </div>
-              <div id="ds-bk-history-body">
-                <div style="padding:24px;text-align:center;color:var(--ds-mut);font-size:13px;">Loading backup history…</div>
+              <div id="ds-bk-history-body" aria-busy="true" aria-label="Loading backup history">
+                <div class="ui-skeleton-list" style="padding:12px 0;"><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:45%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:72px;height:24px;border-radius:8px;"></div></div></div>
               </div>
             </div>
           </section>
@@ -1195,8 +1193,8 @@
                   </div>
                 </div>
 
-                <div id="recycle-bin-list" style="margin-top:10px;display:flex;flex-direction:column;gap:10px;">
-                  <div style="color:var(--ds-mut);font-size:13px;text-align:center;padding:30px 0;">Loading Recycle Bin…</div>
+                <div id="recycle-bin-list" style="margin-top:10px;display:flex;flex-direction:column;gap:10px;" aria-busy="true" aria-label="Loading Recycle Bin">
+                  <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:48%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:32%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:76px;height:26px;border-radius:8px;"></div></div></div>
                 </div>
                 <div id="undo-list" style="display:none;"></div>
               </div>
@@ -1325,8 +1323,8 @@
               <div class="ds-th ds-thh" style="grid-template-columns:1.4fr 1.2fr .8fr 1fr 1fr;">
                 <span>What</span><span>By</span><span>Size</span><span>When</span><span>Status</span>
               </div>
-              <div id="ds-exp-history-body">
-                <div style="padding:24px;text-align:center;color:var(--ds-mut);font-size:13px;">Loading export history…</div>
+              <div id="ds-exp-history-body" aria-busy="true" aria-label="Loading export history">
+                <div class="ui-skeleton-list" style="padding:12px 0;"><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:44%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:28%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:70px;height:22px;border-radius:99px;"></div></div></div>
               </div>
             </div>
           </section>
@@ -1366,8 +1364,8 @@
                   <b>Recent clean ups</b>
                 </div>
                 <div class="ds-cu-sub-lbl">From the system log</div>
-                <div class="ds-cu-recent" id="ds-cu-recent-list">
-                  <div class="ds-cu-recent-empty">Loading recent clean ups…</div>
+                <div class="ds-cu-recent" id="ds-cu-recent-list" aria-busy="true" aria-label="Loading recent clean ups">
+                  <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:55%;height:12px;"></div></div></div></div>
                 </div>
               </div>
             </div>
@@ -1526,8 +1524,9 @@
             <div class="card-desc">Assign which Google Drive folders Muster uses for Backups, Bulk Imports, Archive Vault, and Evidence — takes effect immediately</div>
           </div>
         </div>
-        <div id="drv-assignments-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;">
-          <div style="color:var(--tmu);font-size:13px;padding:12px 0;">Loading folder assignments…</div>
+        <div id="drv-assignments-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;" aria-busy="true" aria-label="Loading folder assignments">
+          <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:60%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:40%;"></div></div>
+          <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:55%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:45%;"></div></div>
         </div>
       </div>
 
@@ -1561,8 +1560,8 @@
           </div>
         </div>
 
-        <div id="drv-files-list" style="display:flex;flex-direction:column;gap:6px;">
-          <div style="color:var(--tmu);font-size:13px;text-align:center;padding:24px 0;">Loading Drive contents…</div>
+        <div id="drv-files-list" style="display:flex;flex-direction:column;gap:6px;" aria-busy="true" aria-label="Loading Drive contents">
+          <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:32px;height:32px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:42%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:25%;height:10px;"></div></div></div><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:32px;height:32px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:50%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div></div></div>
         </div>
         <div id="drv-load-more-wrap" style="display:none;text-align:center;margin-top:14px;">
           <button class="btn btn-out" type="button" id="drv-load-more-btn">Load More</button>
@@ -1879,8 +1878,8 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                 </button>
               </div>
-              <div id="maint-log-list" class="mt-sec" style="max-height:300px;overflow-y:auto;">
-                <div style="text-align:center;padding:24px;color:var(--mt-mut);font-size:13px;">Loading activity log…</div>
+              <div id="maint-log-list" class="mt-sec" style="max-height:300px;overflow-y:auto;" aria-busy="true" aria-label="Loading activity log">
+                <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:52%;height:12px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:34%;height:10px;"></div></div></div></div>
               </div>
             </div>
           </div>
@@ -2398,13 +2397,13 @@
             </div>
 
             <div class="mt-slots-body">
-              <div id="mt-slots-main" style="min-width:0;">
-                <div style="padding:24px 0;color:var(--mt-mut);font-size:13px;">Loading weekly schedule…</div>
+              <div id="mt-slots-main" style="min-width:0;" aria-busy="true" aria-label="Loading weekly schedule">
+                <div class="ui-skeleton-grid"><div class="ui-skeleton-card"><div class="ui-skeleton ui-skeleton-title" style="width:65%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:45%;"></div></div><div class="ui-skeleton-card"><div class="ui-skeleton ui-skeleton-title" style="width:58%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:40%;"></div></div></div>
               </div>
               <div class="mt-upcoming-col">
                 <div class="mt-lb">Upcoming</div>
-                <div id="mt-upcoming-list" style="margin-top:8px;">
-                  <div style="padding:14px 0;color:var(--mt-mut);font-size:12.5px;">Loading upcoming windows…</div>
+                <div id="mt-upcoming-list" style="margin-top:8px;" aria-busy="true" aria-label="Loading upcoming windows">
+                  <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:70%;height:12px;"></div></div></div></div>
                 </div>
               </div>
             </div>
@@ -2752,9 +2751,7 @@
               </tr>
             </thead>
             <tbody id="bc-history-tbody">
-              <tr>
-                <td colspan="6" style="text-align:center;padding:30px;color:#5f7264;">Loading broadcast history…</td>
-              </tr>
+              <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td></tr>
             </tbody>
           </table>
         </div>
@@ -3065,6 +3062,7 @@
   <script src="/js/core/session.js?v=3.0.0-sb1"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
+  <script src="/js/shared/exportTrigger.shared.js?v=1.0.0"></script>
   <script src="/js/core/toast.js"></script>
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/modal.js"></script>

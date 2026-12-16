@@ -39,7 +39,7 @@
       const deptId = options.deptId || (window.state && window.state.deptId) || '';
 
       if (!this.isEmbedded) {
-        this.containerEl.innerHTML = `<div style="text-align: center; padding: 40px; color: #64748b;">Loading ${this.lens} history...</div>`;
+        this.containerEl.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.list(4) : `<div style="text-align: center; padding: 40px; color: #64748b;">Loading ${this.lens} history...</div>`;
       }
 
       try {
@@ -469,7 +469,7 @@
           </div>
 
           <div class="tt-commit-diff-panel" style="display: none; margin-top: 16px; padding-top: 16px; border-top: 1px solid #f1f5f9;">
-            <div style="font-size: 12px; color: #64748b;">Loading commit grid comparison...</div>
+            ${window.MusterSkeleton ? window.MusterSkeleton.list(2) : '<div style="font-size: 12px; color: #64748b;">Loading commit grid comparison...</div>'}
           </div>
         </div>
       `;
