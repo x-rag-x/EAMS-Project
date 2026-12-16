@@ -58,7 +58,7 @@
 #pg-att .sh .sp{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #pg-att .mtag{display:inline-flex;flex:none;align-items:center;gap:6px;white-space:nowrap;line-height:1.3;padding:5px 12px;border-radius:99px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 #pg-att .mtag>*,#pg-att .chip>*{flex:none}
-#pg-att .mt{display:inline-block;white-space:nowrap!important;text-align:left}
+#pg-att .mt{position:static;width:auto;min-height:0;padding:0;background:transparent;color:inherit;font-family:inherit;font-size:inherit;display:inline-block;white-space:nowrap!important;text-align:left}
 #pg-att .mt *{white-space:nowrap!important}
 #pg-att .mtag.rc{background:var(--gLt);color:#1b5e20}
 #pg-att .mtag.qp{background:#fff3d6;color:#92400e}

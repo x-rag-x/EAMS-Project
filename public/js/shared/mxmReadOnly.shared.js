@@ -138,7 +138,7 @@
           ? '<button type="button" class="ib" data-ro-shift-week="-7" aria-label="Previous week">&#8249;</button><button type="button" class="ib" data-ro-shift-week="7" aria-label="Next week">&#8250;</button><button type="button" class="btn sm lt" data-ro-today="1">Today</button>'
           : '<button type="button" class="ib" data-ro-shift-day="-1" aria-label="Previous day">&#8249;</button><button type="button" class="ib" data-ro-shift-day="1" aria-label="Next day">&#8250;</button><button type="button" class="btn sm lt" data-ro-today="1">Today</button>';
 
-      return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">'
+      return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:18px;">'
         + '<div style="display:flex;align-items:center;gap:8px;flex:1;min-width:180px;flex-wrap:wrap;">'
         + '  <h2 style="margin:0;font-size:19px;font-weight:700;color:var(--ink,#1d1b3a);white-space:nowrap;">' + esc(title) + '</h2>'
         + (state.data && state.data.published ? '<span class="tag" style="background:#dcfce7;color:#166534;font-size:11px;">Published</span>' : '')

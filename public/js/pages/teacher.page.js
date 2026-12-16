@@ -1248,6 +1248,8 @@ var _memStore = {};
     statusFilter: 'pending',
     selectedIds: new Set(),
     focusedIndex: -1,
+    activeItemId: null,
+    _filteredItems: [],
     data: {
       leaves: [],
       od: [],
@@ -1292,6 +1294,7 @@ var _memStore = {};
       this.activeTab = tabName;
       this.selectedIds.clear();
       this.focusedIndex = -1;
+      this.activeItemId = null;
       this.updateBulkActionBar();
 
       document.querySelectorAll('.appr-tab-btn').forEach(function(btn) {
@@ -1307,8 +1310,12 @@ var _memStore = {};
       if (apprRoot) {
         var triageHint = apprRoot.querySelector('.appr-triage-hint');
         var filterBar = apprRoot.querySelector('.appr-filter-bar');
+        var workspace = document.getElementById('appr-workspace');
+        var inspector = document.getElementById('appr-inspector');
         if (triageHint) triageHint.style.display = isTtTab ? 'none' : '';
         if (filterBar) filterBar.style.display = isTtTab ? 'none' : '';
+        if (workspace) workspace.classList.toggle('appr-workspace--full', isTtTab);
+        if (inspector) inspector.style.display = isTtTab ? 'none' : '';
       }
 
       this.loadQueue(tabName);
@@ -1339,6 +1346,11 @@ var _memStore = {};
 
     onStatusFilter: function(val) {
       this.statusFilter = val || 'pending';
+      var statusSelect = document.getElementById('appr-status-filter');
+      if (statusSelect) statusSelect.value = this.statusFilter;
+      document.querySelectorAll('#appr-status-pills .appr-status-pill').forEach(function(btn) {
+        btn.classList.toggle('act', btn.getAttribute('data-status') === (val || 'pending'));
+      });
       this.renderCurrentQueue();
     },
 
@@ -1349,6 +1361,9 @@ var _memStore = {};
       if (searchInput) searchInput.value = '';
       var statusSelect = document.getElementById('appr-status-filter');
       if (statusSelect) statusSelect.value = 'pending';
+      document.querySelectorAll('#appr-status-pills .appr-status-pill').forEach(function(btn) {
+        btn.classList.toggle('act', btn.getAttribute('data-status') === 'pending');
+      });
       this.renderCurrentQueue();
     },
 
@@ -1539,7 +1554,11 @@ var _memStore = {};
         return true;
       });
 
+      this._filteredItems = filtered;
+
       if (!filtered.length) {
+        this.activeItemId = null;
+        this.focusedIndex = -1;
         container.innerHTML = UIStates.empty({
           icon: 'clipboard-check',
           title: 'No pending items found',
@@ -1549,100 +1568,179 @@ var _memStore = {};
           actionText: 'Refresh Queue',
           onAction: "ApprovalsInbox.refreshCurrentQueue()"
         });
+        this.renderInspector();
         return;
       }
 
       var self = this;
+      var hasActive = this.activeItemId && filtered.some(function(item, i) {
+        return String(item._id || ('item-' + i)) === String(self.activeItemId);
+      });
+      if (!hasActive) {
+        this.activeItemId = String(filtered[0]._id || 'item-0');
+        this.focusedIndex = 0;
+      }
+
       container.innerHTML = filtered.map(function(item, idx) {
         return self.renderCard(item, idx);
       }).join('');
 
       this.syncCardSelectionUI();
+      this.renderInspector();
     },
 
-    renderCard: function(item, idx) {
+    _itemDetails: function(item, idx) {
       var tab = this.activeTab;
-      var id = item._id || ('item-' + idx);
-      var isSelected = this.selectedIds.has(id);
+      var id = String(item._id || ('item-' + idx));
       var status = (item.status || 'pending').toLowerCase();
       var isPending = status === 'pending' || status === 'verify';
-
-      var statusChip = '<span class="appr-card-chip ' + (status === 'approved' ? 'accent' : (status === 'rejected' ? 'amber' : 'purple')) + '">' + escapeHtml(item.status || 'Pending') + '</span>';
+      var statusCls = status === 'approved' || status === 'completed' ? 'accent' : (status === 'rejected' ? 'danger' : 'amber');
+      var statusLabel = item.status || 'Pending';
 
       var name = 'Applicant';
       var regNo = '';
-      var subHeader = '';
+      var typeLabel = '';
+      var extraLabel = '';
       var bodyText = '';
       var dateMeta = '';
-      var attachLink = '';
+      var attachUrl = '';
 
       if (tab === 'leaves') {
         name = item.studentName || (item.studentId && item.studentId.name) || 'Student';
         regNo = item.studentRegNo || (item.studentId && item.studentId.regNo) || '';
-        var leaveCat = item.leaveType || item.category || 'Leave';
-        subHeader = '<span class="appr-card-chip">' + escapeHtml(leaveCat) + '</span>'
-                  + (item.totalDays ? '<span class="appr-card-chip accent">' + item.totalDays + ' Day(s)</span>' : '');
-        bodyText = escapeHtml(item.reason || 'No reason specified.');
+        typeLabel = item.leaveType || item.category || 'Leave';
+        extraLabel = item.totalDays ? (item.totalDays + ' Day' + (item.totalDays === 1 ? '' : 's')) : '';
+        bodyText = item.reason || 'No reason specified.';
         var from = item.fromDate ? new Date(item.fromDate).toLocaleDateString() : '';
         var to = item.toDate ? new Date(item.toDate).toLocaleDateString() : '';
-        dateMeta = from + (to && to !== from ? ' &rarr; ' + to : '');
+        dateMeta = from + (to && to !== from ? ' → ' + to : '');
       } else if (tab === 'od') {
         name = (item.student && item.student.name) || item.studentName || 'Student';
         regNo = (item.student && item.student.regNo) || item.studentRegNo || '';
-        subHeader = '<span class="appr-card-chip accent">' + escapeHtml(item.kind || item.category || 'On-Duty') + '</span>'
-                  + (item.eventTitle ? '<span class="appr-card-chip purple">' + escapeHtml(item.eventTitle) + '</span>' : '');
-        bodyText = escapeHtml(item.description || item.reason || item.eventTitle || 'On-Duty Authorization Request');
+        typeLabel = item.kind || item.category || 'On-Duty';
+        extraLabel = item.eventTitle || '';
+        bodyText = item.description || item.reason || item.eventTitle || 'On-Duty Authorization Request';
         var sDate = item.startDate ? new Date(item.startDate).toLocaleDateString() : '';
         var eDate = item.endDate ? new Date(item.endDate).toLocaleDateString() : '';
-        dateMeta = sDate + (eDate && eDate !== sDate ? ' &rarr; ' + eDate : '');
-        if (item.proofUrl && item.proofUrl.startsWith('https:')) {
-          attachLink = '<a href="' + escapeHtml(item.proofUrl) + '" target="_blank" rel="noopener noreferrer" style="font-size:11.5px;color:var(--gD);display:inline-flex;align-items:center;gap:4px;"><re-icon icon="paperclip" size="12"></re-icon> View Proof</a>';
-        }
+        dateMeta = sDate + (eDate && eDate !== sDate ? ' → ' + eDate : '');
+        if (item.proofUrl && item.proofUrl.startsWith('https:')) attachUrl = item.proofUrl;
       } else if (tab === 'devices') {
         name = item.name || (item.student && item.student.name) || 'Student';
         regNo = item.regNo || (item.student && item.student.regNo) || '';
-        subHeader = '<span class="appr-card-chip purple">Device Binding</span>'
-                  + (item.deviceModel ? '<span class="appr-card-chip">' + escapeHtml(item.deviceModel) + '</span>' : '');
+        typeLabel = 'Device Binding';
+        extraLabel = item.deviceModel || '';
         bodyText = 'Device registration and verification for attendance authentication.';
-        dateMeta = item.macAddress ? ('MAC: ' + escapeHtml(item.macAddress)) : '';
-      } else if (tab === 'timetable') {
-        name = (item.classId && (item.classId.name || item.classId.code)) || 'Class Schedule';
-        regNo = (item.submittedBy && item.submittedBy.name) ? ('Submitted by ' + item.submittedBy.name) : 'Coordinator';
-        subHeader = '<span class="appr-card-chip accent">v' + (item.versionNumber || '1.0') + '</span>'
-                  + '<span class="appr-card-chip purple">' + escapeHtml(item.academicYear || '') + ' ' + escapeHtml(item.semester || '') + '</span>';
-        bodyText = 'Submitted timetable matrix requiring Department Head verification and atomic conflict validation.';
-        dateMeta = item.submittedAt ? ('Submitted ' + timeAgo(item.submittedAt)) : '';
+        dateMeta = item.macAddress ? ('MAC: ' + item.macAddress) : '';
       }
 
       var initials = name.split(' ').map(function(s) { return s[0]; }).join('').substring(0, 2).toUpperCase() || 'U';
+      return {
+        id: id,
+        status: status,
+        isPending: isPending,
+        statusCls: statusCls,
+        statusLabel: statusLabel,
+        name: name,
+        regNo: regNo,
+        typeLabel: typeLabel,
+        extraLabel: extraLabel,
+        bodyText: bodyText,
+        dateMeta: dateMeta,
+        attachUrl: attachUrl,
+        initials: initials
+      };
+    },
+
+    renderCard: function(item, idx) {
+      var d = this._itemDetails(item, idx);
+      var isSelected = this.selectedIds.has(d.id);
+      var isFocused = String(this.activeItemId) === d.id;
 
       var actionsHtml = '';
-      if (isPending) {
-        actionsHtml = '<button type="button" class="btn btn-pri btn-sm" onclick="ApprovalsInbox.approveItem(\x27' + id + '\x27)" style="background:#16a34a;color:#fff;"><re-icon icon="check" size="13"></re-icon> Approve</button>'
-                    + '<button type="button" class="btn btn-danger btn-sm" onclick="ApprovalsInbox.rejectItem(\x27' + id + '\x27)"><re-icon icon="x" size="13"></re-icon> Reject</button>';
+      if (d.isPending) {
+        actionsHtml = '<button type="button" class="appr-icon-act ok" title="Approve (A)" aria-label="Approve" onclick="event.stopPropagation();ApprovalsInbox.approveItem(\x27' + d.id + '\x27)"><re-icon icon="check" size="14"></re-icon></button>'
+                    + '<button type="button" class="appr-icon-act no" title="Reject (R)" aria-label="Reject" onclick="event.stopPropagation();ApprovalsInbox.rejectItem(\x27' + d.id + '\x27)"><re-icon icon="x" size="14"></re-icon></button>';
       }
-      actionsHtml += '<button type="button" class="btn btn-out btn-sm" onclick="ApprovalsInbox.viewItemDetails(\x27' + id + '\x27)"><re-icon icon="eye" size="13"></re-icon> Review</button>';
+      actionsHtml += '<button type="button" class="appr-icon-act eye" title="Open full review" aria-label="Open full review" onclick="event.stopPropagation();ApprovalsInbox.viewItemDetails(\x27' + d.id + '\x27)"><re-icon icon="eye" size="14"></re-icon></button>';
 
-      return '<div class="appr-card ' + (isSelected ? 'selected' : '') + '" id="appr-card-' + id + '" data-id="' + id + '" data-index="' + idx + '">'
-        + '<div class="appr-card-cb">'
-        + '  <input type="checkbox" class="appr-cb" data-id="' + id + '" ' + (isSelected ? 'checked' : '') + ' onchange="ApprovalsInbox.toggleItemSelect(\x27' + id + '\x27, this.checked)">'
+      return '<div class="appr-card ' + (isSelected ? 'selected ' : '') + (isFocused ? 'kb-focused' : '') + '" id="appr-card-' + d.id + '" data-id="' + d.id + '" data-index="' + idx + '" onclick="ApprovalsInbox.inspectItem(\x27' + d.id + '\x27, ' + idx + ')">'
+        + '<div class="appr-card-cb" onclick="event.stopPropagation()">'
+        + '  <input type="checkbox" class="appr-cb" data-id="' + d.id + '" ' + (isSelected ? 'checked' : '') + ' onchange="ApprovalsInbox.toggleItemSelect(\x27' + d.id + '\x27, this.checked)">'
         + '</div>'
-        + '<div class="appr-card-av">' + escapeHtml(initials) + '</div>'
+        + '<div class="appr-card-av">' + escapeHtml(d.initials) + '</div>'
         + '<div class="appr-card-main">'
         + '  <div class="appr-card-top">'
-        + '    <span class="appr-card-title">' + escapeHtml(name) + '</span>'
-        + (regNo ? '    <span class="appr-card-chip">' + escapeHtml(regNo) + '</span>' : '')
-        + subHeader
-        + statusChip
+        + '    <span class="appr-card-title">' + escapeHtml(d.name) + '</span>'
+        + (d.regNo ? '    <span class="appr-card-reg">' + escapeHtml(d.regNo) + '</span>' : '')
+        + (d.typeLabel ? '    <span class="appr-card-chip">' + escapeHtml(d.typeLabel) + '</span>' : '')
+        + (d.extraLabel ? '    <span class="appr-card-chip accent">' + escapeHtml(d.extraLabel) + '</span>' : '')
+        + '    <span class="appr-card-chip ' + d.statusCls + '">' + escapeHtml(d.statusLabel) + '</span>'
         + '  </div>'
-        + '  <div class="appr-card-body">' + bodyText + '</div>'
+        + '  <div class="appr-card-body">' + escapeHtml(d.bodyText) + '</div>'
         + '  <div class="appr-card-meta">'
-        + (dateMeta ? '    <span><re-icon icon="calendar" size="12"></re-icon> ' + dateMeta + '</span>' : '')
-        + (attachLink ? '    <span>' + attachLink + '</span>' : '')
+        + (d.dateMeta ? '    <span><re-icon icon="calendar" size="12"></re-icon> ' + escapeHtml(d.dateMeta) + '</span>' : '')
+        + (d.attachUrl ? '    <span><re-icon icon="paperclip" size="12"></re-icon> Proof attached</span>' : '')
         + '  </div>'
         + '</div>'
         + '<div class="appr-card-actions">' + actionsHtml + '</div>'
         + '</div>';
+    },
+
+    inspectItem: function(id, idx) {
+      this.activeItemId = String(id);
+      if (typeof idx === 'number') this.focusedIndex = idx;
+      document.querySelectorAll('.appr-card').forEach(function(c) {
+        c.classList.toggle('kb-focused', c.getAttribute('data-id') === String(id));
+      });
+      this.renderInspector();
+    },
+
+    renderInspector: function() {
+      var insp = document.getElementById('appr-inspector');
+      if (!insp || this.activeTab === 'timetable') return;
+      var items = this._filteredItems || [];
+      if (!items.length || !this.activeItemId) {
+        insp.innerHTML = '<div class="appr-insp-empty">'
+          + '<div class="appr-insp-empty-ico"><re-icon icon="clipboard-check" size="22"></re-icon></div>'
+          + '<h3>Nothing to inspect</h3>'
+          + '<p>Select a request from the queue or use <kbd>J</kbd> / <kbd>K</kbd> to preview details and take action.</p>'
+          + '</div>';
+        return;
+      }
+
+      var self = this;
+      var hitIdx = items.findIndex(function(it, i) { return String(it._id || ('item-' + i)) === String(self.activeItemId); });
+      if (hitIdx < 0) hitIdx = 0;
+      var d = this._itemDetails(items[hitIdx], hitIdx);
+
+      var actions = '';
+      if (d.isPending) {
+        actions += '<button type="button" class="appr-btn appr-btn-pri" onclick="ApprovalsInbox.approveItem(\x27' + d.id + '\x27)"><re-icon icon="check" size="14"></re-icon> Approve</button>'
+                 + '<button type="button" class="appr-btn appr-btn-danger" onclick="ApprovalsInbox.rejectItem(\x27' + d.id + '\x27)"><re-icon icon="x" size="14"></re-icon> Reject</button>';
+      }
+      actions += '<button type="button" class="appr-btn appr-btn-out" onclick="ApprovalsInbox.viewItemDetails(\x27' + d.id + '\x27)"><re-icon icon="eye" size="14"></re-icon> Full Review</button>';
+
+      insp.innerHTML = '<div class="appr-insp-hd">'
+        + '  <div class="appr-card-av">' + escapeHtml(d.initials) + '</div>'
+        + '  <div>'
+        + '    <div class="appr-insp-name">' + escapeHtml(d.name) + '</div>'
+        + '    <div class="appr-insp-sub">'
+        + (d.regNo ? '<span class="appr-card-reg">' + escapeHtml(d.regNo) + '</span>' : '')
+        + '      <span class="appr-card-chip ' + d.statusCls + '">' + escapeHtml(d.statusLabel) + '</span>'
+        + '    </div>'
+        + '  </div>'
+        + '</div>'
+        + '<div class="appr-insp-grid">'
+        + '  <div class="appr-insp-kv"><span>Category</span><b>' + escapeHtml(d.typeLabel || 'Request') + '</b></div>'
+        + '  <div class="appr-insp-kv"><span>Schedule / Info</span><b>' + escapeHtml(d.dateMeta || '—') + '</b></div>'
+        + (d.extraLabel ? '  <div class="appr-insp-kv" style="grid-column:1/-1;"><span>Details</span><b>' + escapeHtml(d.extraLabel) + '</b></div>' : '')
+        + (d.attachUrl ? '  <div class="appr-insp-kv" style="grid-column:1/-1;"><span>Attachment</span><b><a href="' + escapeHtml(d.attachUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--gD);display:inline-flex;align-items:center;gap:4px;"><re-icon icon="paperclip" size="13"></re-icon> Open Proof Document</a></b></div>' : '')
+        + '</div>'
+        + '<div class="appr-insp-note">'
+        + '  <div class="appr-insp-note-lbl">Reason / Statement</div>'
+        + '  <p>' + escapeHtml(d.bodyText) + '</p>'
+        + '</div>'
+        + '<div class="appr-insp-actions">' + actions + '</div>';
     },
 
     toggleItemSelect: function(id, isChecked) {
@@ -1963,6 +2061,11 @@ var _memStore = {};
         var target = cards[idx];
         target.classList.add('kb-focused');
         target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        var id = target.getAttribute('data-id');
+        if (id) {
+          this.activeItemId = id;
+          this.renderInspector();
+        }
       }
     }
   };

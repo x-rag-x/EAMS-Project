@@ -929,103 +929,102 @@
 </div>
 
 <div class="pg" id="pg-approvals">
-  <div class="page-hd">
-    <div>
-      <div class="page-title" style="display:flex;align-items:center;gap:10px;">
-        <span style="display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:10px;background:rgba(16,185,129,0.12);color:var(--accent,#10b981);">
-          <re-icon icon="clipboard-check" size="20"></re-icon>
-        </span>
-        Approvals &amp; Action Inbox
+  <div class="appr-head">
+    <div class="appr-head-left">
+      <div class="appr-head-icon" aria-hidden="true">
+        <re-icon icon="clipboard-check" size="22"></re-icon>
       </div>
-      <div class="page-sub">Centralized triage queue for student leaves, OD authorizations, device verifications, and timetable reviews.</div>
+      <div>
+        <h1 class="appr-title">Approvals &amp; Action Inbox</h1>
+        <p class="appr-sub">Review student leaves, OD authorizations, device bindings, and timetable submissions in one queue.</p>
+      </div>
     </div>
-    <div class="page-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-      <button type="button" class="btn btn-out btn-sm" onclick="ApprovalsInbox.refreshCurrentQueue()">
-        <re-icon icon="refresh" size="14"></re-icon> Refresh Queue
+    <div class="appr-head-actions">
+      <button type="button" class="appr-btn appr-btn-out" onclick="ApprovalsInbox.refreshCurrentQueue()">
+        <re-icon icon="refresh" size="14"></re-icon> Refresh
       </button>
-      <button type="button" class="btn btn-pri btn-sm" onclick="ApprovalsInbox.openQuickCreate()">
+      <button type="button" class="appr-btn appr-btn-pri" onclick="ApprovalsInbox.openQuickCreate()">
         <re-icon icon="plus" size="14"></re-icon> Quick File
       </button>
     </div>
   </div>
 
-  
-  <div class="appr-triage-hint">
-    <span class="appr-triage-icon"><re-icon icon="sparkles" size="14"></re-icon> Keyboard Triage</span>
-    <span class="appr-kbd-pill"><kbd>J</kbd> Next</span>
-    <span class="appr-kbd-pill"><kbd>K</kbd> Prev</span>
-    <span class="appr-kbd-pill"><kbd>A</kbd> Approve</span>
-    <span class="appr-kbd-pill"><kbd>R</kbd> Reject</span>
-    <span class="appr-kbd-pill"><kbd>X</kbd> Select</span>
-    <span class="appr-kbd-hint-note">Select card and press key for instant action</span>
-  </div>
-
-  
-  <div class="sw exec-sw appr-tabs-bar" id="appr-tabs-bar" role="tablist" aria-label="Approvals and Action Inbox queues">
-    <i class="ind exec-tab-ind" id="appr-tab-ind" aria-hidden="true"></i>
-    <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn act" id="appr-tab-leaves" onclick="ApprovalsInbox.switchTab('leaves')">
-      <re-icon icon="file-text" size="18"></re-icon> <span>Leave Requests</span>
-      <span class="appr-tab-badge" id="appr-badge-leaves" style="display:none;">0</span>
-    </button>
-    <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn" id="appr-tab-od" onclick="ApprovalsInbox.switchTab('od')">
-      <re-icon icon="trophy" size="18"></re-icon> <span>OD Approvals</span>
-      <span class="appr-tab-badge" id="appr-badge-od" style="display:none;">0</span>
-    </button>
-    <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn" id="appr-tab-devices" onclick="ApprovalsInbox.switchTab('devices')" style="display:none;">
-      <re-icon icon="smartphone" size="18"></re-icon> <span>Device Verification</span>
-      <span class="appr-tab-badge" id="appr-badge-devices" style="display:none;">0</span>
-    </button>
-    <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn" id="appr-tab-timetable" onclick="ApprovalsInbox.switchTab('timetable')" style="display:none;">
-      <re-icon icon="clipboard-list" size="18"></re-icon> <span>Timetable Verification</span>
-      <span class="appr-tab-badge" id="appr-badge-timetable" style="display:none;">0</span>
-    </button>
-  </div>
-
-  
-  <div class="card appr-filter-bar" style="margin-bottom:14px;padding:12px 18px;">
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between;">
-      <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:240px;">
-        <div style="position:relative;flex:1;">
-          <input type="search" class="fc" id="appr-search" placeholder="Search applicant, reg no, class, or reason…" oninput="ApprovalsInbox.onSearch(this.value)" style="height:38px;padding-left:34px;font-size:12.5px;">
-          <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--tdi);pointer-events:none;">
-            <re-icon icon="search" size="14"></re-icon>
-          </span>
-        </div>
-        <select class="fc" id="appr-status-filter" onchange="ApprovalsInbox.onStatusFilter(this.value)" style="height:38px;width:auto;min-width:130px;font-size:12.5px;">
-          <option value="pending" selected>Pending Action</option>
-          <option value="all">All Records</option>
-          <option value="approved">Approved</option>
-          <option value="rejected">Rejected</option>
-        </select>
+  <div class="appr-toolbar">
+    <div class="appr-top-bar">
+      <div class="sw exec-sw appr-tabs-bar" id="appr-tabs-bar" role="tablist" aria-label="Approvals and Action Inbox queues">
+        <i class="ind exec-tab-ind" id="appr-tab-ind" aria-hidden="true"></i>
+        <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn act" id="appr-tab-leaves" onclick="ApprovalsInbox.switchTab('leaves')">
+          <re-icon icon="file-text" size="16"></re-icon> <span>Leave Requests</span>
+          <span class="appr-tab-badge" id="appr-badge-leaves" style="display:none;">0</span>
+        </button>
+        <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn" id="appr-tab-od" onclick="ApprovalsInbox.switchTab('od')">
+          <re-icon icon="trophy" size="16"></re-icon> <span>OD Approvals</span>
+          <span class="appr-tab-badge" id="appr-badge-od" style="display:none;">0</span>
+        </button>
+        <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn" id="appr-tab-devices" onclick="ApprovalsInbox.switchTab('devices')" style="display:none;">
+          <re-icon icon="smartphone" size="16"></re-icon> <span>Device Verification</span>
+          <span class="appr-tab-badge" id="appr-badge-devices" style="display:none;">0</span>
+        </button>
+        <button type="button" role="tab" class="tab exec-tab-btn appr-tab-btn" id="appr-tab-timetable" onclick="ApprovalsInbox.switchTab('timetable')" style="display:none;">
+          <re-icon icon="clipboard-list" size="16"></re-icon> <span>Timetable Verification</span>
+          <span class="appr-tab-badge" id="appr-badge-timetable" style="display:none;">0</span>
+        </button>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <button type="button" class="btn btn-out btn-sm" onclick="ApprovalsInbox.resetFilters()" style="height:38px;font-size:12px;">Reset</button>
+
+      <div class="appr-triage-hint" aria-label="Keyboard triage shortcuts">
+        <span class="appr-triage-icon"><re-icon icon="sparkles" size="13"></re-icon> Triage</span>
+        <span class="appr-kbd-pill"><kbd>J</kbd><kbd>K</kbd> Move</span>
+        <span class="appr-kbd-pill"><kbd>A</kbd> Approve</span>
+        <span class="appr-kbd-pill"><kbd>R</kbd> Reject</span>
+        <span class="appr-kbd-pill"><kbd>X</kbd> Select</span>
+      </div>
+    </div>
+
+    <div class="appr-filter-bar">
+      <div class="appr-search-wrap">
+        <span class="appr-search-ico" aria-hidden="true"><re-icon icon="search" size="15"></re-icon></span>
+        <input type="search" class="appr-search-input" id="appr-search" placeholder="Search applicant, reg no, class, or reason…" oninput="ApprovalsInbox.onSearch(this.value)">
+      </div>
+
+      <div class="appr-status-pills" id="appr-status-pills" role="group" aria-label="Filter by status">
+        <button type="button" class="appr-status-pill act" data-status="pending" onclick="ApprovalsInbox.onStatusFilter('pending')">Pending</button>
+        <button type="button" class="appr-status-pill" data-status="all" onclick="ApprovalsInbox.onStatusFilter('all')">All</button>
+        <button type="button" class="appr-status-pill" data-status="approved" onclick="ApprovalsInbox.onStatusFilter('approved')">Approved</button>
+        <button type="button" class="appr-status-pill" data-status="rejected" onclick="ApprovalsInbox.onStatusFilter('rejected')">Rejected</button>
+      </div>
+      <input type="hidden" id="appr-status-filter" value="pending">
+
+      <div class="appr-filter-right">
+        <label class="appr-select-all-lbl" title="Select all visible items">
+          <input type="checkbox" id="appr-select-all" onchange="ApprovalsInbox.toggleSelectAll(this.checked)" class="appr-cb">
+          <span>Select all</span>
+        </label>
+        <button type="button" class="appr-btn appr-btn-ghost" onclick="ApprovalsInbox.resetFilters()">Reset</button>
       </div>
     </div>
   </div>
 
-  
   <div class="appr-bulk-bar" id="appr-bulk-bar" style="display:none;">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <input type="checkbox" id="appr-select-all" onchange="ApprovalsInbox.toggleSelectAll(this.checked)" class="appr-cb" title="Select all items in queue">
-      <span id="appr-selected-count" style="font-weight:600;font-size:13px;color:var(--td);">0 selected</span>
+    <div class="appr-bulk-left">
+      <span class="appr-bulk-dot" aria-hidden="true"></span>
+      <span id="appr-selected-count" class="appr-bulk-count">0 selected</span>
     </div>
-    <div style="display:flex;align-items:center;gap:8px;">
-      <button type="button" class="btn btn-pri btn-sm" onclick="ApprovalsInbox.bulkApproveSelected()" style="background:#16a34a;">
-        <re-icon icon="check" size="14"></re-icon> Bulk Approve
+    <div class="appr-bulk-actions">
+      <button type="button" class="appr-btn appr-btn-pri appr-btn-xs" onclick="ApprovalsInbox.bulkApproveSelected()">
+        <re-icon icon="check" size="13"></re-icon> Approve Selected
       </button>
-      <button type="button" class="btn btn-danger btn-sm" onclick="ApprovalsInbox.bulkRejectSelected()">
-        <re-icon icon="x" size="14"></re-icon> Bulk Reject
+      <button type="button" class="appr-btn appr-btn-danger appr-btn-xs" onclick="ApprovalsInbox.bulkRejectSelected()">
+        <re-icon icon="x" size="13"></re-icon> Reject Selected
       </button>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="ApprovalsInbox.clearSelection()" style="color:var(--tmu);">
-        Cancel
+      <button type="button" class="appr-btn appr-btn-ghost appr-btn-xs" onclick="ApprovalsInbox.clearSelection()">
+        Clear
       </button>
     </div>
   </div>
 
-  
-  <div class="appr-list" id="appr-list" role="feed" aria-label="Approval queue items">
-    
+  <div class="appr-workspace" id="appr-workspace">
+    <div class="appr-list" id="appr-list" role="feed" aria-label="Approval queue items"></div>
+    <aside class="appr-inspector" id="appr-inspector" aria-label="Selected request details"></aside>
   </div>
 </div>
 
