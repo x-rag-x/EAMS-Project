@@ -97,22 +97,8 @@ function executeConfirmCallback() {
 }
 
 function notify(msg, type = 'info') {
-  if (type === 'error') {
-    if (typeof dbToast === 'function') {
-      dbToast(msg, 'error');
-    } else if (typeof dbtoast === 'function') {
-      dbtoast(msg, 'error');
-    } else if (typeof showToast === 'function') {
-      showToast(msg, 'error');
-    }
-    return;
-  }
-  if (typeof showToast === 'function') {
-    showToast(msg, type);
-  } else if (typeof dbtoast === 'function') {
-    dbtoast(msg, type);
-  } else {
-    customAlert(msg, 'Notice');
+  if (typeof window.dbToast === 'function') {
+    window.dbToast(msg, type || 'info');
   }
 }
 
@@ -237,7 +223,7 @@ async function loadAllData() {
     else if (CURRENT_MAIN_TAB === 'audit') renderAuditLogsTable();
   } catch (err) {
     console.error('Failed to load facility data:', err);
-    if (typeof dbToast === 'function') dbToast('Unable to load the buildings right now. Try again, or reload the page if it keeps happening.', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to load the buildings right now', 'error', err);
   } finally {
     if (loader) {
       loader.classList.add('loader-fade');
@@ -889,7 +875,7 @@ function confirmDeleteFloor(blockId, floorNum) {
           renderFloorsGrid(blockId);
         });
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('We couldn’t delete the floor just now. Please try again in a moment.', 'error');
+        if (typeof dbToast === 'function') dbToast('We couldn’t delete the floor just now', 'error', err);
       }
     }
   );
@@ -1343,7 +1329,7 @@ async function saveBlockForm() {
       await loadAllData();
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Unable to save the building right now. Give it another try.', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to save the building right now', 'error', err);
     customAlert('Failed to save block: ' + err.message, 'Server Error');
   }
 }
@@ -1392,7 +1378,7 @@ function confirmDeleteBlock(blockId) {
           await loadAllData();
         });
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t delete the building. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t delete the building', 'error', err);
       }
     }
   );
@@ -1447,7 +1433,7 @@ async function saveFloorForm() {
       renderFloorsGrid(blockId);
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Couldn’t add the floor. Try again, or reload the page if it keeps happening.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t add the floor', 'error', err);
     customAlert('Failed to add floor: ' + err.message, 'Server Error');
   }
 }
@@ -1749,7 +1735,7 @@ async function saveUnitForm() {
       }
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('We couldn’t save the room just now. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('We couldn’t save the room just now', 'error', err);
     customAlert('Failed to save unit: ' + err.message, 'Server Error');
   }
 }
@@ -1770,7 +1756,7 @@ function confirmDeleteUnit(unitId) {
           navExplorer(2, room.buildingId?._id || room.buildingId, room.floor || 0);
         });
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Deleting the room didn’t work. Give it another try.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t delete the room', 'error', err);
       }
     }
   );
@@ -1827,7 +1813,7 @@ async function submitLinkBoard() {
         return res;
       });
     } catch (err) {
-      if (typeof dbToast === 'function') dbToast('Connecting the board didn’t work. Check the pairing code and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Connecting the board didn’t work. Check the pairing code and', 'error', err);
       customAlert('Pairing failed: ' + err.message, 'Pairing Error');
     }
     return;
@@ -1856,7 +1842,7 @@ async function submitLinkBoard() {
       }
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Connecting the board didn’t work. Check the pairing code and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Connecting the board didn’t work. Check the pairing code and', 'error', err);
     customAlert('Failed to link smart board: ' + err.message, 'Server Error');
   }
 }
@@ -1992,7 +1978,7 @@ async function submitRemoveBoard() {
       return res;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Something went wrong while removing the board. Try again, or reload the page if it keeps happening.', 'error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while removing the board', 'error', err);
     customAlert('Failed to remove smart board: ' + err.message, 'Server Error');
   }
 }
@@ -2061,7 +2047,7 @@ async function submitPreBookHall() {
       }
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Something went wrong while booking the hall. Wait a few seconds and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while booking the hall', 'error', err);
     customAlert(err.message, 'Collision or Reservation Error');
   }
 }
@@ -2081,7 +2067,7 @@ function cancelPreBooking(roomId, bookingId) {
           }
         });
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('The booking wasn’t cancelled. Wait a few seconds and try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('The booking wasn’t cancelled', 'error', err);
       }
     }
   );
@@ -2259,7 +2245,7 @@ async function toggleBoardStatus(boardId, newStatus) {
       return res;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Unable to change the board status right now. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to change the board status right now', 'error', err);
   }
 }
 window.toggleBoardStatus = toggleBoardStatus;
@@ -2523,7 +2509,7 @@ async function submitChangeBoardPassword() {
       return res;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('The board password wasn’t changed. Give it another try.', 'error');
+    if (typeof dbToast === 'function') dbToast('The board password wasn’t changed', 'error', err);
     customAlert('Failed to update board password: ' + (err.message || err), 'Error');
   }
 }
@@ -2940,7 +2926,7 @@ async function saveRegisterBoard() {
       return board;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Saving the board didn’t work. Please try again in a moment.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t save the board', 'error', err);
     customAlert('Failed to save board: ' + err.message, 'Server Error');
   }
 }
@@ -2978,7 +2964,7 @@ async function regenerateBoardApiKey(btnArg) {
       return data;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Creating a new board key didn’t work. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t create a new board key', 'error', err);
   }
 }
 
@@ -3012,7 +2998,7 @@ async function testBoardConnection() {
   } catch (err) {
     resultEl.textContent = '✗ Connection test could not reach the board.';
     resultEl.style.color = 'var(--red)';
-    if (typeof dbToast === 'function') dbToast('Something went wrong while reaching the board. Give it another try.', 'error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while reaching the board', 'error', err);
   }
 }
 

@@ -58,7 +58,7 @@
       window.dbToast(msg, 'error');
       return;
     }
-    if (typeof window.showToast === 'function') window.showToast(msg, type || 'info');
+    if (typeof window.dbToast === 'function') window.dbToast(msg, type || 'info');
   };
   TA.loading = function (label) { return '<div class="ta-state" role="status"><span class="ta-spin" aria-hidden="true"></span><span>' + esc(label || 'Loading…') + '</span></div>'; };
   TA.errorState = function (msg, action) {

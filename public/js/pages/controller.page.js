@@ -288,7 +288,7 @@ function initRealtimeStream() {
     })
     .catch(function (err) {
       console.warn('[Controller SSE Init]:', err.message);
-      if (typeof dbToast === 'function') dbToast('Connecting to live updates didn’t work. Please try again in a moment.', 'error');
+      if (typeof dbToast === 'function') dbToast('Connecting to live updates didn’t work', 'error', err);
       setLiveIndicator('live', 'Live');
       startFallbackPolling();
     });
@@ -312,7 +312,7 @@ function fetchControllerInit() {
     .then(function (r) {
       if (!r.ok) {
         if (r.status === 403) {
-          showToast('Access denied: HOD or Principal credentials required.');
+          dbToast('Access denied: HOD or Principal credentials required.');
           var fallbackUrl = (window.Guard && typeof window.Guard.resolveSafeRedirectUrl === 'function')
             ? window.Guard.resolveSafeRedirectUrl('/home')
             : '/teacher';
@@ -375,7 +375,7 @@ function fetchControllerInit() {
     })
     .catch(function (err) {
       console.error('[Controller Init Error]:', err);
-      if (typeof dbToast === 'function') dbToast('Loading your dashboard context didn’t work. Try again, or reload the page if it keeps happening.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t load your dashboard context', 'error', err);
     });
 }
 
@@ -1236,7 +1236,7 @@ function applyTimeMachine() {
   var dateVal = document.getElementById('tm-date-picker')?.value;
   var timeVal = document.getElementById('tm-time-picker')?.value;
   if (!dateVal) {
-    showToast('Please select a replay date.');
+    dbToast('Please select a replay date.');
     return;
   }
   _timeMachineActive = true;
@@ -1290,7 +1290,7 @@ function generateTodaySessions() {
     });
   }).catch(function (err) {
     console.error('[Sync Timetable Error]:', err);
-    if (typeof dbToast === 'function') dbToast('Syncing today’s class sessions didn’t work. Wait a few seconds and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t sync today’s class sessions', 'error', err);
   });
 }
 
@@ -1300,11 +1300,11 @@ function confirmDeclareHoliday() {
   var descVal = document.getElementById('hol-desc')?.value || '';
 
   if (!dateVal) {
-    showToast('Please select an event/holiday date.');
+    dbToast('Please select an event/holiday date.');
     return;
   }
   if (!descVal.trim()) {
-    showToast('Please provide a reason or event description.');
+    dbToast('Please provide a reason or event description.');
     return;
   }
 
@@ -1336,7 +1336,7 @@ function confirmDeclareHoliday() {
     });
   }).catch(function (err) {
     console.error('[Declare Holiday Error]:', err);
-    if (typeof dbToast === 'function') dbToast('The event wasn’t declared. Try again, or reload the page if it keeps happening.', 'error');
+    if (typeof dbToast === 'function') dbToast('The event wasn’t declared', 'error', err);
   });
 }
 
@@ -1345,7 +1345,7 @@ function confirmExtendAttendanceLock() {
   var reasonVal = document.getElementById('lock-ext-reason')?.value || '';
 
   if (!reasonVal.trim()) {
-    showToast('Please provide justification for extending the lock.');
+    dbToast('Please provide justification for extending the lock.');
     return;
   }
 
@@ -1376,7 +1376,7 @@ function confirmExtendAttendanceLock() {
     });
   }).catch(function (err) {
     console.error('[Extend Lock Error]:', err);
-    if (typeof dbToast === 'function') dbToast('Something went wrong while extending the attendance lock. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while extending the attendance lock', 'error', err);
   });
 }
 
@@ -1458,8 +1458,8 @@ function ackAlert(id) {
       loadLiveAlerts();
       return r;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Acknowledging the alert didn’t work. Check your connection and try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Acknowledging the alert didn’t work', 'error', _dbErr);
   });
 }
 
@@ -1476,8 +1476,8 @@ function resolveAlert(id) {
       loadLiveAlerts();
       return r;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('The alert wasn’t resolved. Please try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('The alert wasn’t resolved', 'error', _dbErr);
   });
 }
 
@@ -1494,8 +1494,8 @@ function nudgeTeacherSession(sessionId) {
       if (res.error) throw new Error(res.error);
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Something went wrong while sending the reminder. Give it another try.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Something went wrong while sending the reminder', 'error', _dbErr);
   });
 }
 
@@ -1598,8 +1598,8 @@ function confirmAssignSubstituteFromRadio(trackId) {
       reloadLiveBoardData();
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Couldn’t assign the substitute. Check your connection and try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t assign the substitute', 'error', _dbErr);
   });
 }
 
@@ -1640,7 +1640,7 @@ function confirmCancelSession() {
   if (!_currentSessionActionId) return;
   var reason = document.getElementById('cancel-session-reason')?.value || '';
   if (!reason.trim()) {
-    showToast('Cancellation reason is required.');
+    dbToast('Cancellation reason is required.');
     return;
   }
   var token = getToken();
@@ -1662,8 +1662,8 @@ function confirmCancelSession() {
       reloadLiveBoardData();
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Couldn’t cancel the period. Please try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t cancel the period', 'error', _dbErr);
   });
 }
 
@@ -1692,7 +1692,7 @@ function confirmMoveRoom() {
   var room = document.getElementById('move-room-name')?.value || '';
   var reason = document.getElementById('move-room-reason')?.value || '';
   if (!room.trim()) {
-    showToast('Room name/number is required.');
+    dbToast('Room name/number is required.');
     return;
   }
   var token = getToken();
@@ -1714,8 +1714,8 @@ function confirmMoveRoom() {
       reloadLiveBoardData();
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Couldn’t move the class to the new room. Check your connection and try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t move the class to the new room', 'error', _dbErr);
   });
 }
 
@@ -1743,7 +1743,7 @@ function confirmSaveSessionNote() {
   if (!_currentSessionActionId) return;
   var note = document.getElementById('session-note-text')?.value || '';
   if (!note.trim()) {
-    showToast('Please enter note text.');
+    dbToast('Please enter note text.');
     return;
   }
   var token = getToken();
@@ -1765,8 +1765,8 @@ function confirmSaveSessionNote() {
       reloadLiveBoardData();
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Saving the note didn’t work. Give it another try.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t save the note', 'error', _dbErr);
   });
 }
 
@@ -1988,8 +1988,8 @@ function _applyWarningLetterInstitution(inst) {
       printBtn.disabled = true;
       printBtn.title = 'Set Institution Name in Settings first (ask Sudo Admin)';
     }
-    if (typeof showToast === 'function') {
-      showToast('College name is not set in Settings. Ask Sudo Admin to set it first.', 'warn');
+    if (typeof dbToast === 'function') {
+      dbToast('College name is not set in Settings. Ask Sudo Admin to set it first.', 'warn');
     }
     return false;
   }
@@ -2072,8 +2072,8 @@ function closeWarningLetterModal() {
 function printWarningLetter() {
   var printBtn = document.getElementById('wl-print-btn');
   if (printBtn && printBtn.disabled) {
-    if (typeof showToast === 'function') {
-      showToast('Set the Institution Name in Settings first (ask Sudo Admin) before printing.', 'warn');
+    if (typeof dbToast === 'function') {
+      dbToast('Set the Institution Name in Settings first (ask Sudo Admin) before printing.', 'warn');
     }
     return;
   }
@@ -2381,7 +2381,7 @@ function toggleSelectAllLeaves(master) {
 function handleBulkLeaveAction(action) {
   var checked = document.querySelectorAll('.leave-item-check:checked');
   if (!checked.length) {
-    showToast('Please select at least one leave request to ' + action + '.');
+    dbToast('Please select at least one leave request to ' + action + '.');
     return;
   }
 
@@ -2393,7 +2393,7 @@ function handleBulkLeaveAction(action) {
   });
 
   if (!targetChecks.length) {
-    showToast('All selected leave requests are already ' + (action === 'approve' ? 'approved' : 'rejected') + '.');
+    dbToast('All selected leave requests are already ' + (action === 'approve' ? 'approved' : 'rejected') + '.');
     return;
   }
 
@@ -2420,11 +2420,11 @@ function openSingleLeaveAction(action, id) {
   if (leave) {
     var s = String(leave.status || '').toLowerCase();
     if (action === 'approve' && s === 'approved') {
-      showToast('This leave request is already approved.');
+      dbToast('This leave request is already approved.');
       return;
     }
     if (action === 'reject' && s === 'rejected') {
-      showToast('This leave request is already rejected.');
+      dbToast('This leave request is already rejected.');
       return;
     }
   }
@@ -2490,7 +2490,7 @@ function confirmLeaveAction() {
     : runAction()
   ).catch(function (err) {
     console.error('[Confirm Leave Action Error]:', err);
-    if (typeof dbToast === 'function') dbToast('Unable to update the leave requests right now. Please try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to update the leave requests right now', 'error', err);
   });
 }
 
@@ -2918,7 +2918,7 @@ async function _triggerControllerCsvExport(apiPath, reportType, fileName) {
     }
     await apiDownload(apiPath, fileName);
   } catch (err) {
-    if (typeof showToast === 'function') showToast(err && err.message ? err.message : 'Export failed', 'error');
+    if (typeof dbToast === 'function') dbToast(err && err.message ? err.message : 'Export failed', 'error');
   }
 }
 
@@ -2933,12 +2933,12 @@ function toggleSelectAllDefaulters(master) {
 
 function openMeetDefaultersModal() {
   if (controllerContext?.role === 'principal') {
-    showToast('Student attendance warning notices must be issued by the respective Department HoD or Class Advisor.', 'warning');
+    dbToast('Student attendance warning notices must be issued by the respective Department HoD or Class Advisor.', 'warning');
     return;
   }
   var checked = document.querySelectorAll('.defaulter-item-check:checked');
   if (!checked.length) {
-    showToast('Please select at least one defaulter student.');
+    dbToast('Please select at least one defaulter student.');
     return;
   }
   var countEl = document.getElementById('modal-selected-count');
@@ -2992,7 +2992,7 @@ function confirmSendMeetNotice() {
       });
   }).catch(function (err) {
     console.error('[Meet Notice Error]:', err);
-    if (typeof dbToast === 'function') dbToast('We couldn’t send the notices just now. Give it another try.', 'error');
+    if (typeof dbToast === 'function') dbToast('We couldn’t send the notices just now', 'error', err);
   });
 }
 
@@ -3257,7 +3257,7 @@ function exportReportToCsv() {
 
   if (isMonthly) {
     if (!cachedMonthlyReport.length) {
-      showToast('No monthly report data to export.');
+      dbToast('No monthly report data to export.');
       return;
     }
     csvRows.push(['Class', 'Department', 'Year', 'Semester', 'Days Conducted', 'Present Count', 'Absent Count', 'Attendance %']);
@@ -3266,7 +3266,7 @@ function exportReportToCsv() {
     });
   } else {
     if (!cachedSemReport.length) {
-      showToast('No semester report data to export.');
+      dbToast('No semester report data to export.');
       return;
     }
     csvRows.push(['Subject Code', 'Subject Name', 'Department', 'Semester', 'Classes Held', 'Classes Attended', 'Attendance %']);
@@ -3283,7 +3283,7 @@ function exportReportToCsv() {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  showToast('Exported report to CSV!');
+  dbToast('Exported report to CSV!');
 }
 
 // ── BROADCAST HUB
@@ -3352,7 +3352,7 @@ function handleSendBroadcast(e) {
   (typeof withBtn === 'function' ? withBtn(btn, { busy: 'Sending…', done: 'Sent' }, runSend) : runSend())
     .catch(function (err) {
       console.error('[Broadcast Error]:', err);
-      if (typeof dbToast === 'function') dbToast('Unable to send the announcement right now. Give it another try.', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to send the announcement right now', 'error', err);
     });
 }
 
@@ -3645,6 +3645,8 @@ function loadInboxData() {
       sbBadge.textContent = counts.all;
       sbBadge.style.display = counts.all > 0 ? 'inline-block' : 'none';
     }
+    var modePendEl = document.getElementById('inbox-mode-pending-count');
+    if (modePendEl) modePendEl.textContent = counts.all;
 
     if (typeof updateCtrlTtVerificationBadge === 'function') {
       updateCtrlTtVerificationBadge(counts.timetable_verification);
@@ -3691,6 +3693,229 @@ function toggleInboxSortOrder() {
     label.textContent = _inboxSort === 'priority' ? 'Urgent First' : (_inboxSort === 'newest' ? 'Newest First' : 'Oldest First');
   }
   loadInboxData();
+}
+
+// ── CONTROLLER INBOX HISTORY OF APPROVALS ──
+var _inboxMode = 'pending';
+var _inboxHistoryItems = [];
+var _inboxHistoryFilter = 'all';
+var _selectedHistoryId = null;
+
+function switchInboxMode(mode) {
+  _inboxMode = mode === 'history' ? 'history' : 'pending';
+  var btnPend = document.getElementById('btn-inbox-mode-pending');
+  var btnHist = document.getElementById('btn-inbox-mode-history');
+  var barPend = document.getElementById('inbox-pending-filter-bar');
+  var barHist = document.getElementById('inbox-history-filter-bar');
+
+  if (btnPend) { btnPend.classList.toggle('act', _inboxMode === 'pending'); btnPend.setAttribute('aria-selected', String(_inboxMode === 'pending')); }
+  if (btnHist) { btnHist.classList.toggle('act', _inboxMode === 'history'); btnHist.setAttribute('aria-selected', String(_inboxMode === 'history')); }
+  if (barPend) barPend.style.display = _inboxMode === 'pending' ? '' : 'none';
+  if (barHist) barHist.style.display = _inboxMode === 'history' ? '' : 'none';
+
+  clearInboxDetail();
+  if (_inboxMode === 'history') {
+    loadInboxHistory();
+  } else {
+    renderInboxItems();
+    var filtered = getFilteredInboxItems();
+    if (filtered.length > 0 && window.innerWidth >= 900) {
+      selectInboxItem(filtered[0].id || filtered[0]._id);
+    }
+  }
+}
+
+function refreshActiveInboxView() {
+  if (_inboxMode === 'history') {
+    loadInboxHistory();
+  } else {
+    loadInboxData();
+  }
+}
+
+function loadInboxHistory() {
+  var listContainer = document.getElementById('inbox-items-container');
+  if (listContainer) {
+    listContainer.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.list(5) : '';
+  }
+  var token = getToken();
+  fetch('/api/controller/inbox/history?limit=150&_t=' + Date.now(), {
+    headers: { 'Authorization': 'Bearer ' + token }
+  })
+  .then(function (r) {
+    if (!r.ok) throw new Error('Failed to load approval history');
+    return r.json();
+  })
+  .then(function (data) {
+    _inboxHistoryItems = Array.isArray(data.items) ? data.items : [];
+    var counts = data.counts || {};
+    var modeHistBadge = document.getElementById('inbox-mode-history-count');
+    if (modeHistBadge) modeHistBadge.textContent = _inboxHistoryItems.length;
+
+    ['all', 'student_od', 'student_leave', 'faculty_leave', 'attendance_unlock', 'role_access'].forEach(function (k) {
+      var el = document.getElementById('hist-count-' + k);
+      if (el) el.textContent = counts[k] != null ? counts[k] : 0;
+    });
+
+    if (_inboxMode === 'history') {
+      renderInboxHistoryItems();
+    }
+  })
+  .catch(function (err) {
+    console.error('[loadInboxHistory err]:', err);
+    if (listContainer && _inboxMode === 'history') {
+      listContainer.innerHTML = '<div style="text-align:center;padding:40px;color:var(--tmu);">Unable to load approval history right now.</div>';
+    }
+    if (typeof dbToast === 'function') dbToast('Couldn’t load the history of approvals.', 'error', err);
+  });
+}
+
+function filterInboxHistory(type, btn) {
+  _inboxHistoryFilter = type || 'all';
+  document.querySelectorAll('#inbox-history-chips .filter-chip').forEach(function (c) { c.classList.remove('act'); });
+  if (btn) btn.classList.add('act');
+  renderInboxHistoryItems();
+}
+
+function getFilteredInboxHistoryItems() {
+  var decEl = document.getElementById('inbox-history-decision-filter');
+  var dec = decEl ? decEl.value : 'all';
+  var qEl = document.getElementById('inbox-history-search');
+  var q = qEl && qEl.value ? qEl.value.trim().toLowerCase() : '';
+
+  return _inboxHistoryItems.filter(function (it) {
+    if (_inboxHistoryFilter !== 'all' && it.type !== _inboxHistoryFilter) return false;
+    if (dec && dec !== 'all' && it.decision !== dec) return false;
+    if (q) {
+      var hay = [it.title, it.subtitle, it.requester, it.department, it.decidedBy, it.context && it.context.requestId].filter(Boolean).join(' ').toLowerCase();
+      if (hay.indexOf(q) === -1) return false;
+    }
+    return true;
+  });
+}
+
+function renderInboxHistoryItems() {
+  var container = document.getElementById('inbox-items-container');
+  if (!container || _inboxMode !== 'history') return;
+  var items = getFilteredInboxHistoryItems();
+
+  if (!items.length) {
+    container.innerHTML = '<div class="card" style="text-align:center;padding:44px 20px;color:var(--tmu);font-size:13px;border-radius:14px;">' +
+      '<div style="font-size:28px;margin-bottom:8px;"><re-icon icon="history" size="32"></re-icon></div>' +
+      '<div style="font-weight:700;font-size:14px;color:var(--td);margin-bottom:4px;">No Approval History Yet</div>' +
+      '<div>Completed inbox decisions matching your filters will appear here.</div>' +
+    '</div>';
+    clearInboxDetail();
+    return;
+  }
+
+  container.innerHTML = items.map(function (item) {
+    var id = String(item.id || item._id);
+    var key = item.type + ':' + id;
+    var isSelected = String(_selectedHistoryId) === key;
+    var decCol = item.decision === 'approved' ? '#166534' : (item.decision === 'returned' ? '#9a3412' : '#991b1b');
+    var decBg = item.decision === 'approved' ? '#dcfce7' : (item.decision === 'returned' ? '#ffedd5' : '#fee2e2');
+    var dateStr = item.decidedAt ? new Date(item.decidedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+
+    return '<div class="card ctrl-inbox-item-card ' + (isSelected ? 'act' : '') + '" ' +
+      'id="hist-card-' + escapeHtml(key.replace(/[^a-zA-Z0-9_-]/g, '_')) + '" ' +
+      'onclick="selectInboxHistoryItem(\'' + escapeHtml(key) + '\')" ' +
+      'style="padding:14px 16px;margin-bottom:10px;cursor:pointer;border-radius:12px;border:1px solid ' + (isSelected ? 'var(--gD,#1b4d3e)' : 'var(--br)') + ';' +
+      'background:' + (isSelected ? 'rgba(27,77,62,0.05)' : '#fff') + ';border-left:4px solid ' + decCol + ';transition:all .15s ease;">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+          '<span class="badge" style="background:var(--gLt,#e8f3ee);color:var(--gD,#1b4d3e);font-weight:700;padding:2px 8px;border-radius:6px;font-size:10.5px;">' + escapeHtml(item.badge || item.type) + '</span>' +
+          '<span class="badge" style="background:' + decBg + ';color:' + decCol + ';font-weight:800;padding:2px 8px;border-radius:999px;font-size:10.5px;">' + escapeHtml(item.statusLabel || item.decision) + '</span>' +
+        '</div>' +
+        (dateStr ? '<span style="font-size:11px;color:var(--tmu);font-family:monospace;white-space:nowrap;">' + escapeHtml(dateStr) + '</span>' : '') +
+      '</div>' +
+      '<div style="font-size:13.5px;font-weight:700;color:var(--td);line-height:1.35;margin-bottom:3px;">' + escapeHtml(item.title) + '</div>' +
+      '<div style="font-size:12px;color:var(--tmu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(item.subtitle || '') + '</div>' +
+      (item.type === 'student_od' && window.MusterODView && item.context ? ('<div style="margin-top:6px;">' + MusterODView.renderMiniWorkflowPills(item.context) + '</div>') : '') +
+    '</div>';
+  }).join('');
+
+  var stillSel = _selectedHistoryId && items.find(function (it) { return (it.type + ':' + String(it.id || it._id)) === _selectedHistoryId; });
+  if (stillSel) {
+    selectInboxHistoryItem(_selectedHistoryId);
+  } else if (window.innerWidth >= 900) {
+    selectInboxHistoryItem(items[0].type + ':' + String(items[0].id || items[0]._id));
+  }
+}
+
+function selectInboxHistoryItem(key) {
+  _selectedHistoryId = String(key);
+  var item = _inboxHistoryItems.find(function (it) { return (it.type + ':' + String(it.id || it._id)) === _selectedHistoryId; });
+  if (!item) return;
+
+  document.querySelectorAll('.ctrl-inbox-item-card').forEach(function (card) {
+    card.classList.remove('act');
+    card.style.background = '#fff';
+    card.style.borderColor = 'var(--br)';
+  });
+  var activeCard = document.getElementById('hist-card-' + key.replace(/[^a-zA-Z0-9_-]/g, '_'));
+  if (activeCard) {
+    activeCard.classList.add('act');
+    activeCard.style.background = 'rgba(27,77,62,0.06)';
+    activeCard.style.borderColor = 'var(--gD,#1b4d3e)';
+  }
+
+  var detailEmpty = document.getElementById('ctrl-inbox-detail-empty');
+  var detailContent = document.getElementById('ctrl-inbox-detail-content');
+  if (detailEmpty) detailEmpty.style.display = 'none';
+  if (!detailContent) return;
+  detailContent.style.display = 'block';
+
+  var decCol = item.decision === 'approved' ? '#166534' : (item.decision === 'returned' ? '#9a3412' : '#991b1b');
+  var decBg = item.decision === 'approved' ? '#dcfce7' : (item.decision === 'returned' ? '#ffedd5' : '#fee2e2');
+  var decidedStr = item.decidedAt ? new Date(item.decidedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+  var ctx = item.context || {};
+
+  var bodyHtml = '';
+  if (item.type === 'student_od' && window.MusterODView) {
+    bodyHtml = '<div id="hist-od-bundle">' + MusterODView.renderCompleteBundle(ctx, ctx.studentSummary || null, { showStudentHeader: true }) + '</div>';
+    // Lazy-fetch live studentSummary if not already present on history item
+    if (!ctx.studentSummary && item.id) {
+      fetch('/api/od/' + encodeURIComponent(item.id), { headers: { 'Authorization': 'Bearer ' + getToken() } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (res) {
+          if (res && res.ok && res.request && _selectedHistoryId === key) {
+            ctx.studentSummary = res.studentSummary || null;
+            var el = document.getElementById('hist-od-bundle');
+            if (el) el.innerHTML = MusterODView.renderCompleteBundle(res.request, res.studentSummary || null, { showStudentHeader: true });
+          }
+        }).catch(function () {});
+    }
+  } else if (item.type === 'student_leave') {
+    bodyHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
+      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Student</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(item.requester) + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml([ctx.rollNumber, ctx.className].filter(Boolean).join(' · ')) + '</div></div>' +
+      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Leave Type &amp; Dates</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(ctx.leaveType || 'Leave') + ' (' + escapeHtml(ctx.daysCount || 1) + 'd)</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(ctx.fromDate || '') + ' → ' + escapeHtml(ctx.toDate || '') + '</div></div>' +
+    '</div>' +
+    '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);margin-bottom:4px;">Reason</div><div style="font-size:13px;color:var(--td);">' + escapeHtml(ctx.reason || '—') + '</div></div>';
+  } else if (item.type === 'faculty_leave') {
+    bodyHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
+      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Faculty</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(item.requester) + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(item.department || '') + '</div></div>' +
+      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Duration</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(ctx.leaveType || 'Leave') + ' (' + escapeHtml(ctx.daysCount || 1) + 'd)</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(ctx.fromDate || '') + ' → ' + escapeHtml(ctx.toDate || '') + '</div></div>' +
+    '</div>' +
+    '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);margin-bottom:4px;">Reason</div><div style="font-size:13px;color:var(--td);">' + escapeHtml(ctx.reason || '—') + '</div></div>';
+  } else {
+    bodyHtml = '<div class="card" style="padding:14px;"><div style="font-size:12px;color:var(--tmu);margin-bottom:4px;">Details</div><div style="font-size:13px;color:var(--td);">' + escapeHtml(ctx.modules || ctx.reason || item.subtitle || '—') + '</div></div>';
+  }
+
+  detailContent.innerHTML =
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-radius:12px;background:' + decBg + ';color:' + decCol + ';margin-bottom:14px;flex-wrap:wrap;">' +
+      '<div style="font-weight:800;font-size:13px;display:flex;align-items:center;gap:6px;">' +
+        '<re-icon icon="' + (item.decision === 'approved' ? 'check-circle' : 'x-circle') + '" size="15"></re-icon> ' +
+        escapeHtml(item.statusLabel || item.decision) + ' by ' + escapeHtml(item.decidedBy || 'HoD') +
+      '</div>' +
+      '<div style="font-size:11.5px;font-weight:600;">' + escapeHtml(decidedStr) + '</div>' +
+      (item.remarks ? '<div style="width:100%;font-size:12px;font-style:italic;margin-top:2px;">Remarks: “' + escapeHtml(item.remarks) + '”</div>' : '') +
+    '</div>' +
+    '<div style="margin-bottom:12px;">' +
+      '<h3 style="margin:0 0 4px;font-size:17px;color:var(--td);">' + escapeHtml(item.title) + '</h3>' +
+      '<div style="font-size:12px;color:var(--tmu);">' + escapeHtml(item.subtitle || '') + '</div>' +
+    '</div>' +
+    bodyHtml;
 }
 
 function filterInbox(type, btn) {
@@ -3792,6 +4017,7 @@ function renderInboxItems() {
       '</div>' +
       '<div style="font-size:13.5px;font-weight:700;color:var(--td);line-height:1.35;margin-bottom:3px;">' + escapeHtml(item.title) + '</div>' +
       '<div style="font-size:12px;color:var(--tmu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(item.subtitle || '') + '</div>' +
+      (item.type === 'student_od' && window.MusterODView && item.context ? ('<div style="margin-top:6px;">' + MusterODView.renderMiniWorkflowPills(item.context) + '</div>') : '') +
     '</div>';
   }).join('');
 }
@@ -3876,7 +4102,14 @@ function selectInboxItem(id) {
       subsHtml +
     '</div>';
   } else if (item.type === 'student_leave') {
-    metaCardsHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
+    var slSummaryHtml = (window.MusterODView && ctx.studentSummary)
+      ? ('<div style="margin-bottom:14px;">' + MusterODView.renderSummaryStrip(ctx.studentSummary) + '</div>')
+      : '';
+    var slHistHtml = (window.MusterODView && ctx.studentSummary)
+      ? ('<div style="margin-bottom:14px;">' + MusterODView.renderStudentHistory(ctx.studentSummary) + '</div>')
+      : '';
+    metaCardsHtml = slSummaryHtml +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
       '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Student</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(item.requester || ctx.studentName || 'Student') + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(ctx.rollNumber || ctx.registerNumber || '') + ' · ' + escapeHtml(ctx.className || '') + '</div></div>' +
       '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Leave Type &amp; Duration</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(ctx.leaveType || 'Leave') + ' (' + (ctx.daysCount || 1) + ' d)</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(ctx.fromDate || '') + ' → ' + escapeHtml(ctx.toDate || '') + '</div></div>' +
     '</div>' +
@@ -3884,19 +4117,16 @@ function selectInboxItem(id) {
       '<div style="font-size:11.5px;color:var(--tmu);margin-bottom:4px;">Reason for Absence</div>' +
       '<div style="font-size:13.5px;color:var(--td);line-height:1.45;">' + escapeHtml(ctx.reason || 'None provided.') + '</div>' +
       (ctx.parentConsent ? '<div style="margin-top:8px;font-size:12px;color:#166534;"><re-icon icon="check" size="12"></re-icon> Parent / Guardian Consent Verified</div>' : '') +
-    '</div>';
+    '</div>' + slHistHtml;
   } else if (item.type === 'student_od') {
-    metaCardsHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
-      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Student Participant</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(item.requester || 'Student') + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(ctx.rollNumber || '') + ' · ' + escapeHtml(ctx.className || '') + '</div></div>' +
-      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Event &amp; Organizer</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(ctx.eventName || item.title) + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(ctx.organizer || 'External / Institutional') + '</div></div>' +
-    '</div>' +
-    '<div class="card" style="padding:14px;margin-bottom:14px;">' +
-      '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:10px;">' +
-        '<div><div style="font-size:11px;color:var(--tmu);">Dates</div><div style="font-weight:600;font-size:13px;color:var(--td);">' + escapeHtml(ctx.fromDate || '') + (ctx.toDate ? (' → ' + escapeHtml(ctx.toDate)) : '') + '</div></div>' +
-        '<div><div style="font-size:11px;color:var(--tmu);">Category</div><div style="font-weight:600;font-size:13px;color:var(--td);">' + escapeHtml(ctx.category || 'Co-curricular') + '</div></div>' +
-        '<div><div style="font-size:11px;color:var(--tmu);">Merit Score</div><div style="font-weight:700;font-size:13px;color:#16a34a;">' + (ctx.score != null ? (ctx.score + ' / 100') : 'Pending review') + '</div></div>' +
-      '</div>' +
-    '</div>';
+    if (window.MusterODView) {
+      metaCardsHtml = '<div style="margin-bottom:14px;">' + MusterODView.renderCompleteBundle(ctx, ctx.studentSummary, { showStudentHeader: true }) + '</div>';
+    } else {
+      metaCardsHtml = '<div class="card" style="padding:14px;margin-bottom:14px;">' +
+        '<div style="font-size:14px;font-weight:700;color:var(--td);">' + escapeHtml(ctx.eventTitle || ctx.eventName || item.title) + '</div>' +
+        '<div style="font-size:12px;color:var(--tmu);margin-top:4px;">' + escapeHtml([ctx.category, ctx.subType, ctx.level, ctx.coverageLabel].filter(Boolean).join(' · ')) + '</div>' +
+      '</div>';
+    }
   } else if (item.type === 'attendance_unlock') {
     metaCardsHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
       '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Target Session</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(ctx.className || item.department || 'Class') + ' · Period ' + escapeHtml(String(ctx.periodNumber || ctx.period || '—')) + '</div><div style="font-size:12px;color:var(--tmu);">Date: ' + escapeHtml(ctx.date || '') + '</div></div>' +
@@ -4070,8 +4300,8 @@ async function executeInboxAction(actionType, id) {
           });
         };
         await (typeof withBtn === 'function' ? withBtn(btn, { busy: 'Approving…', done: 'Approved' }, runApprove) : runApprove())
-          .catch(function () {
-            if (typeof dbToast === 'function') dbToast('Approving the leave request didn’t work. Please try again in a moment.', 'error');
+          .catch(function (_dbErr) {
+            if (typeof dbToast === 'function') dbToast('Couldn’t approve the leave request', 'error', _dbErr);
           });
       } else if (actionType === 'reject') {
         var reason = await showPrompt('Enter reason for rejecting student leave:', '', 'Reject Leave');
@@ -4090,8 +4320,8 @@ async function executeInboxAction(actionType, id) {
           });
         };
         await (typeof withBtn === 'function' ? withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, runReject) : runReject())
-          .catch(function () {
-            if (typeof dbToast === 'function') dbToast('We couldn’t reject the leave request just now. Please try again.', 'error');
+          .catch(function (_dbErr) {
+            if (typeof dbToast === 'function') dbToast('We couldn’t reject the leave request just now', 'error', _dbErr);
           });
       }
     } else if (item.type === 'student_od') {
@@ -4114,18 +4344,18 @@ async function executeInboxAction(actionType, id) {
       }
     } else if (item.type === 'timetable_verification') {
       if (!canCtrl('verifyTimetable')) {
-        showToast('Timetable verification is reserved for departmental HoD jurisdiction.', 'warning');
+        dbToast('Timetable verification is reserved for departmental HoD jurisdiction.', 'warning');
         return;
       }
       if (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTimeTable')) {
-        showToast('Timetable Hub is currently hidden.', 'warning');
+        dbToast('Timetable Hub is currently hidden.', 'warning');
         return;
       }
       window.location.href = '/timetable/approvals';
     }
   } catch (err) {
     console.error('[executeInboxAction err]:', err);
-    if (typeof dbToast === 'function') dbToast('Unable to update the request right now. Give it another try.', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to update the request right now', 'error', err);
   }
 }
 
@@ -4565,8 +4795,8 @@ async function decideFacultyLeave(id, action, btnArg) {
     });
   };
   (typeof withBtn === 'function' ? withBtn(btn, { busy: busy, done: done }, runReq) : runReq())
-    .catch(function () {
-      if (typeof dbToast === 'function') dbToast('Unable to update the leave request right now. Please try again.', 'error');
+    .catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Unable to update the leave request right now', 'error', _dbErr);
     });
 }
 
@@ -4820,7 +5050,7 @@ function confirmDirectAssignSub() {
   if (!_pendingDirectAssign) return;
   var radio = document.querySelector('input[name="fl-assign-sub-radio"]:checked');
   if (!radio) {
-    showToast('Please select a substitute faculty member.');
+    dbToast('Please select a substitute faculty member.');
     return;
   }
   var reason = document.getElementById('fl-assign-reason')?.value || '';
@@ -4849,8 +5079,8 @@ function confirmDirectAssignSub() {
       loadFacultyLeaveData();
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('We couldn’t assign the substitute just now. Give it another try.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('We couldn’t assign the substitute just now', 'error', _dbErr);
   });
 }
 
@@ -4892,7 +5122,7 @@ function saveDepartmentLeavePolicy() {
   var reason = document.getElementById('pol-reason')?.value || '';
 
   if (!reason.trim()) {
-    showToast('Please provide a reason for policy revision.');
+    dbToast('Please provide a reason for policy revision.');
     return;
   }
 
@@ -4922,8 +5152,8 @@ function saveDepartmentLeavePolicy() {
       if (res.error) throw new Error(res.error);
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Saving the leave policy didn’t work. Wait a few seconds and try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t save the leave policy', 'error', _dbErr);
   });
 }
 
@@ -4998,8 +5228,8 @@ function loadDeptSettings() {
     });
   };
   (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, runLoad) : runLoad())
-    .catch(function () {
-      if (typeof dbToast === 'function') dbToast('We couldn’t load the leave policy just now. Wait a few seconds and try again.', 'error');
+    .catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('We couldn’t load the leave policy just now', 'error', _dbErr);
     });
 }
 
@@ -5039,19 +5269,19 @@ function renderDeptPolicyHistory(history) {
 
 function saveDeptPolicySettings() {
   if (isCtrlPrincipal()) {
-    showToast('Department leave policy configuration is reserved for departmental HoD jurisdiction.', 'warning');
+    dbToast('Department leave policy configuration is reserved for departmental HoD jurisdiction.', 'warning');
     return;
   }
   var dept = (typeof selectedDeptFilter !== 'undefined' && selectedDeptFilter) || controllerContext?.deptCode || '';
   if (!dept) {
-    showToast('Department code could not be determined.', 'error');
+    dbToast('Department code could not be determined.', 'error');
     return;
   }
 
   var reasonEl = document.getElementById('dept-pol-reason');
   var reason = reasonEl ? reasonEl.value.trim() : '';
   if (!reason) {
-    showToast('Please provide an operational revision reason for the audit trail.', 'warning');
+    dbToast('Please provide an operational revision reason for the audit trail.', 'warning');
     if (reasonEl) reasonEl.focus();
     return;
   }
@@ -5099,14 +5329,14 @@ function saveDeptPolicySettings() {
       }
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('The leave policy wasn’t saved. Check your connection and try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t save the leave policy', 'error', _dbErr);
   });
 }
 
 function resetDeptPolicyToDefaults() {
   if (!_institutionalDefaults) {
-    showToast('Institutional defaults not available.', 'warning');
+    dbToast('Institutional defaults not available.', 'warning');
     return;
   }
   var defs = _institutionalDefaults;
@@ -5133,7 +5363,7 @@ function resetDeptPolicyToDefaults() {
 
   var reasonEl = document.getElementById('dept-pol-reason');
   if (reasonEl) reasonEl.value = 'Reset to institutional defaults';
-  showToast('Populated fields with institutional default settings. Click "Save & Apply Policy" to commit.', 'info');
+  dbToast('Populated fields with institutional default settings. Click "Save & Apply Policy" to commit.', 'info');
 }
 
 window.loadDeptSettings = loadDeptSettings;
@@ -5467,22 +5697,11 @@ function openODDetailModal(id) {
     var dates = (Array.isArray(od.dates) && od.dates.length) ? formatDatesDDMMYYYY(od.dates) : (evt.startDate === evt.endDate ? formatDDMMYYYY(evt.startDate) : (formatDDMMYYYY(evt.startDate) + ' → ' + formatDDMMYYYY(evt.endDate)));
 
     if (body) {
-      body.innerHTML = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">' +
-        '<div class="card" style="padding:12px;"><div style="font-size:11px;color:var(--tmu);">Student</div><div style="font-size:14px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(od.studentName || 'Student') + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(od.studentRegNo || '') + ' · ' + escapeHtml(od.className || '') + '</div></div>' +
-        '<div class="card" style="padding:12px;"><div style="font-size:11px;color:var(--tmu);">Event &amp; Organiser</div><div style="font-size:14px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(evt.name || 'Event') + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(evt.organizer || '') + '</div></div>' +
-      '</div>' +
-      '<div class="card" style="padding:12px;">' +
-        '<div style="font-size:11px;color:var(--tmu);">Event Description &amp; Verification Score</div>' +
-        '<div style="font-size:13px;color:var(--td);margin-top:4px;">' + escapeHtml(evt.description || 'No description provided') + '</div>' +
-        '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;">' +
-          '<span class="badge" style="background:#e0e7ff;color:#4338ca;font-weight:700;">Score: ' + (od.odVerificationScore || 0) + ' pts</span>' +
-          '<span class="badge" style="background:#f1f5f9;color:#334155;">Type: ' + escapeHtml(evt.type || 'Technical') + ' (' + escapeHtml(evt.level || 'College') + ')</span>' +
-        '</div>' +
-      '</div>' +
-      '<div class="card" style="padding:12px;">' +
-        '<div style="font-size:11px;color:var(--tmu);">Attendance Coverage Dates</div>' +
-        '<div style="font-size:13px;font-weight:600;color:var(--td);margin-top:2px;">' + escapeHtml(dates) + '</div>' +
-      '</div>';
+      if (window.MusterODView) {
+        body.innerHTML = MusterODView.renderCompleteBundle(od, data.studentSummary || null, { showStudentHeader: true });
+      } else {
+        body.innerHTML = '<div class="card" style="padding:12px;"><div style="font-size:14px;font-weight:700;color:var(--td);">' + escapeHtml(evt.name || 'Event') + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(dates) + '</div></div>';
+      }
     }
 
     if (actions) {
@@ -5523,8 +5742,8 @@ function approveOD(id) {
       loadInboxData();
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Couldn’t approve the request. Try again, or reload the page if it keeps happening.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t approve the request', 'error', _dbErr);
   });
 }
 
@@ -5552,8 +5771,8 @@ async function rejectOD(id) {
       loadInboxData();
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Unable to reject the request right now. Give it another try.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Unable to reject the request right now', 'error', _dbErr);
   });
 }
 
@@ -5581,8 +5800,8 @@ async function returnOD(id) {
       loadInboxData();
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Something went wrong while returning the request for correction. Please try again in a moment.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Something went wrong while returning the request for correction', 'error', _dbErr);
   });
 }
 
@@ -5630,7 +5849,7 @@ function previewODRevocation() {
   var reason = document.getElementById('part-reject-reason')?.value || '';
 
   if (!reason.trim()) {
-    showToast('Please enter a reason for revocation before previewing.');
+    dbToast('Please enter a reason for revocation before previewing.');
     return;
   }
 
@@ -5654,8 +5873,8 @@ function previewODRevocation() {
       }
       return data;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Unable to preview the impact right now. Check your connection and try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Unable to preview the impact right now', 'error', _dbErr);
   });
 }
 
@@ -5666,7 +5885,7 @@ function confirmODRevocation() {
   var reason = document.getElementById('part-reject-reason')?.value || '';
 
   if (!reason.trim()) {
-    showToast('A revocation reason is required.');
+    dbToast('A revocation reason is required.');
     return;
   }
 
@@ -5690,8 +5909,8 @@ function confirmODRevocation() {
       loadInboxData();
       return res;
     });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Couldn’t revoke the approved OD request. Please try again in a moment.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t revoke the approved OD request', 'error', _dbErr);
   });
 }
 
@@ -6007,7 +6226,7 @@ function drawerNudgeFaculty() {
   if (!_currentDrawerData) return;
   var now = _currentDrawerData.nowSession || (_currentDrawerData.todaySessions && _currentDrawerData.todaySessions[0]);
   if (!now || !now._id) {
-    showToast('No active session selected to nudge.');
+    dbToast('No active session selected to nudge.');
     return;
   }
   nudgeTeacherSession(now._id);
@@ -6017,7 +6236,7 @@ function drawerOpenSubstituteModal() {
   if (!_currentDrawerData) return;
   var now = _currentDrawerData.nowSession || (_currentDrawerData.todaySessions && _currentDrawerData.todaySessions[0]);
   if (!now || !now._id) {
-    showToast('No session selected for substitute assignment.');
+    dbToast('No session selected for substitute assignment.');
     return;
   }
   var teacherName = (now.actualTeacher && now.actualTeacher.name) || (now.scheduledTeacher && now.scheduledTeacher.name) || 'Faculty';
@@ -6029,7 +6248,7 @@ function drawerOpenMoveRoomModal() {
   if (!_currentDrawerData) return;
   var now = _currentDrawerData.nowSession || (_currentDrawerData.todaySessions && _currentDrawerData.todaySessions[0]);
   if (!now || !now._id) {
-    showToast('No session selected to relocate.');
+    dbToast('No session selected to relocate.');
     return;
   }
   openMoveRoomModal(now._id, _currentDrawerData.classInfo?.room);
@@ -6039,7 +6258,7 @@ function drawerOpenNoteModal() {
   if (!_currentDrawerData) return;
   var now = _currentDrawerData.nowSession || (_currentDrawerData.todaySessions && _currentDrawerData.todaySessions[0]);
   if (!now || !now._id) {
-    showToast('No session selected to attach note.');
+    dbToast('No session selected to attach note.');
     return;
   }
   openSessionNoteModal(now._id);
@@ -6049,7 +6268,7 @@ function drawerOpenCancelModal() {
   if (!_currentDrawerData) return;
   var now = _currentDrawerData.nowSession || (_currentDrawerData.todaySessions && _currentDrawerData.todaySessions[0]);
   if (!now || !now._id) {
-    showToast('No session selected to cancel.');
+    dbToast('No session selected to cancel.');
     return;
   }
   openCancelSessionModal(now._id, now.periodNumber || 1, _currentDrawerData.classInfo?.name || 'Class');

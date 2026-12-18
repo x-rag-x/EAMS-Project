@@ -540,7 +540,7 @@
       .catch(function (err) {
         console.error('Drawer error:', err);
         bodyEl.innerHTML = '<div style="padding:20px;color:#dc2626;">Couldn’t load the student details. Please try again.</div>';
-        if (typeof dbToast === 'function') dbToast('Couldn’t load the student details. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t load the student details', 'error', err);
       });
   }
 

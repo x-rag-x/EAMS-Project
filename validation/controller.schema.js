@@ -299,6 +299,15 @@ module.exports = {
       _t: optCacheBuster
     }).strict()
   },
+  'GET /inbox/history': {
+    query: z.object({
+      type: z.enum(['all', 'faculty_leave', 'student_leave', 'student_od', 'attendance_unlock', 'role_access', 'timetable_verification', '']).optional(),
+      decision: z.enum(['all', 'approved', 'rejected', 'returned', '']).optional(),
+      limit: z.coerce.number().int().min(1).max(300).optional(),
+      dept: optText(64, 'dept').optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
   'GET /reports/daily': {
     query: z.object({
       date: f.dateYmd.optional(),

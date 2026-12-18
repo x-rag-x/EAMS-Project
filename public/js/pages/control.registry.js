@@ -594,7 +594,7 @@
 
   window.downloadRegistryExport = function (format) {
     if (!registryState.selectedClassId || !registryState.from || !registryState.to) {
-      if (typeof showToast === 'function') showToast('Please select a class and date range.', 'error');
+      if (typeof dbToast === 'function') dbToast('Please select a class and date range.', 'error');
       return;
     }
 
@@ -608,7 +608,7 @@
       return apiDownload(url);
     }).catch(function (err) {
       console.error('Download error:', err);
-      if (typeof dbToast === 'function') dbToast('Exporting the attendance registry didn’t work. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t export the attendance registry', 'error', err);
     });
   };
 

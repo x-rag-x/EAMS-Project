@@ -37,7 +37,7 @@
   }
 
   function notice(msg) {
-    if (typeof window.showToast === 'function') window.showToast(msg, 'warn');
+    if (typeof window.dbToast === 'function') window.dbToast(msg, 'warn');
   }
 
   // ── page -> router ────────────────────────────────────────────────────────────────────────────────────

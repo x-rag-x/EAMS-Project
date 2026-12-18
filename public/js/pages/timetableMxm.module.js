@@ -107,9 +107,7 @@
 
   function toast(msg, type) {
     if (typeof global.dbToast === 'function') {
-      global.dbToast(msg, type === 'warn' ? 'warn' : (type === 'error' ? 'error' : (type === 'saving' ? 'saving' : 'success')));
-    } else if (typeof global.showToast === 'function') {
-      global.showToast(msg, type || 'info');
+      global.dbToast(msg, type || 'info');
     }
   }
 
@@ -3405,29 +3403,44 @@
     }
   }
 
-  async function runDayAction(classId, dateStr, payload) {
-    toast('Saving day change…', 'saving');
-    try {
+  async function runDayAction(classId, dateStr, payload, opts) {
+    const o = opts || {};
+    const exec = async () => {
       const data = await apiPost(`/mxm/class/${encodeURIComponent(classId)}/day/${encodeURIComponent(dateStr)}/action`, {
         env: S.env,
         ...payload
       });
-      toast('Saved to Manage × Matrix', 'success');
       if (S.screen === 'day') {
         S.dayData = data;
       } else if (S.screen === 'month') {
         await loadClassMonth(classId);
-        return;
+        return data;
       } else if (S.screen === 'week') {
         await loadClassWeek(classId, S.selectedDate);
-        return;
+        return data;
       } else if (S.screen === 'board') {
         await loadBoard(S.activeDeptId, false);
-        return;
+        return data;
       }
       render();
+      return data;
+    };
+    try {
+      if (o.btn && typeof global.withBtn === 'function') {
+        return await global.withBtn(o.btn, {
+          busy: o.busy || 'Saving…',
+          done: o.done || 'Saved',
+          onDone: o.onDone
+        }, exec);
+      }
+      const res = await exec();
+      if (!o.silent) toast('Day change saved.', 'success');
+      return res;
     } catch (err) {
-      toast(err.message || 'Could not save change', 'error');
+      if (typeof global.dbToast === 'function') {
+        global.dbToast('Couldn’t save the timetable day change', 'error', err);
+      }
+      if (o.rethrow) throw err;
     }
   }
 
@@ -4121,9 +4134,16 @@
           payload.action = 'swap';
           payload.targetPeriod = Number(S.overlayEl.querySelector('#mxm-f-target')?.value || 1);
         }
-        S.modal = null;
-        renderOverlay();
-        await runDayAction(S.activeClassId, mod.date, payload);
+        const submitBtn = S.overlayEl ? S.overlayEl.querySelector('button[type="submit"], .mxm-btn-pri') : null;
+        await runDayAction(S.activeClassId, mod.date, payload, {
+          btn: submitBtn,
+          busy: 'Saving…',
+          done: 'Saved',
+          onDone: () => {
+            S.modal = null;
+            renderOverlay();
+          }
+        });
       });
     }
   }

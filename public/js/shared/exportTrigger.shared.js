@@ -117,8 +117,8 @@
   function notifyError(msg) {
     if (typeof global.dbToast === 'function') {
       global.dbToast(msg, 'error');
-    } else if (typeof global.showToast === 'function') {
-      global.showToast(msg, 'err');
+    } else if (typeof global.dbToast === 'function') {
+      global.dbToast(msg, 'err');
     } else if (typeof global.toast === 'function') {
       global.toast(msg, 'error');
     } else if (typeof global.customAlert === 'function') {

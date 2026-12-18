@@ -61,8 +61,8 @@
   }
 
   function notifyMsg(msg, type = 'info') {
-    if (typeof window.showToast === 'function') {
-      window.showToast(msg, type);
+    if (typeof window.dbToast === 'function') {
+      window.dbToast(msg, type);
     } else if (typeof window.notify === 'function') {
       window.notify(msg, type);
     }
@@ -190,7 +190,7 @@
           ? await withBtn(btn || null, { busy: 'Submitting…', done: 'Submitted' }, run)
           : await run();
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t submit for approval. Wait a few seconds and try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t submit for approval', 'error', err);
         throw err;
       }
     },
@@ -225,7 +225,7 @@
           ? await withBtn(btn || null, { busy: 'Approving…', done: 'Approved' }, run)
           : await run();
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Something went wrong while approving the version. Wait a few seconds and try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Something went wrong while approving the version', 'error', err);
         throw err;
       }
     },
@@ -487,7 +487,7 @@
             });
           }
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes', 'error', err);
         }
       });
 
@@ -647,7 +647,7 @@
             }
           }
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes', 'error', err);
           statusEl.style.display = 'block';
           statusEl.innerHTML = `<div style="padding:10px 14px;background:#fee2e2;color:#991b1b;border-radius:6px;font-size:12.5px;font-weight:600;">Error: ${esc(err.message)}</div>`;
         }
@@ -700,7 +700,7 @@
             }, 800);
           }
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes', 'error', err);
           statusEl.style.display = 'block';
           statusEl.innerHTML = `<div style="padding:10px 14px;background:#fee2e2;color:#991b1b;border-radius:6px;font-size:12.5px;font-weight:600;">Error: ${esc(err.message)}</div>`;
         }
@@ -795,7 +795,7 @@
             close();
           }
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t update the effective date. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t update the effective date', 'error', err);
           errEl.textContent = err.message || 'Failed to update effective date';
           errEl.style.display = 'block';
         }
@@ -883,7 +883,7 @@
             if (typeof onUpdated === 'function') await onUpdated();
           });
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Posting the comment didn’t work. Try again, or reload the page if it keeps happening.', 'error');
+          if (typeof dbToast === 'function') dbToast('Posting the comment didn’t work', 'error', err);
           errEl.textContent = err.message || 'Failed to save comment';
           errEl.style.display = 'block';
         }
@@ -901,7 +901,7 @@
       try {
         winInfo = await this.fetchCommitWindow(trackId);
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t load the maintenance window details. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t load the maintenance window details', 'error', err);
         return;
       }
 
@@ -1012,7 +1012,7 @@
             return res;
           });
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('We couldn’t book the maintenance window just now. Wait a few seconds and try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('We couldn’t book the maintenance window just now', 'error', err);
           errEl.textContent = err.message || 'Failed to book maintenance window';
           errEl.style.display = 'block';
         }
@@ -1030,7 +1030,7 @@
       try {
         winInfo = await this.fetchCommitWindow(trackId);
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t load the maintenance window details. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t load the maintenance window details', 'error', err);
         return;
       }
 
@@ -1118,7 +1118,7 @@
             return res;
           });
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('The maintenance window wasn’t rescheduled. Check your connection and try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('The maintenance window wasn’t rescheduled', 'error', err);
           errEl.textContent = err.message || 'Failed to reschedule window';
           errEl.style.display = 'block';
         }
@@ -1381,7 +1381,7 @@
               await runReject();
             }
           } catch (err) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t reject the push. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t reject the push', 'error', err);
           }
         });
       });
@@ -1411,7 +1411,7 @@
               await runCommit();
             }
           } catch (err) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t commit the push. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t commit the push', 'error', err);
           }
         });
       });
@@ -1438,7 +1438,7 @@
               await runWithdraw();
             }
           } catch (err) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t withdraw the push. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t withdraw the push', 'error', err);
           }
         });
       });
@@ -1484,7 +1484,7 @@
               await runResolve();
             }
           } catch (err) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t resolve the comment thread. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t resolve the comment thread', 'error', err);
           }
         });
       });
@@ -1741,7 +1741,7 @@
               await runReject();
             }
           } catch (e) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t reject the push. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t reject the push', 'error', e);
           }
         });
 
@@ -1784,7 +1784,7 @@
               await runCommit();
             }
           } catch (e) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t commit the push. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t commit the push', 'error', e);
           }
         });
 
@@ -1808,7 +1808,7 @@
               await runWithdraw();
             }
           } catch (e) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t withdraw the push. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t withdraw the push', 'error', e);
           }
         });
 

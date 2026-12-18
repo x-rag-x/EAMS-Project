@@ -13,8 +13,9 @@
   <script src="/js/core/escape.js" defer></script>
   <script src="/js/core/icons.js" defer></script>
   <script src="/js/core/btnState.js" defer></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/base.css?v=20261217">
   <link rel="stylesheet" href="/css/teacher.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/od-detail-view.css?v=20261217b">
   <link rel="stylesheet" href="/css/mxm.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/control.attendance.css">
   <link rel="stylesheet" href="/css/teacher.attendance.css">
@@ -1128,9 +1129,9 @@
             <th class="apr-sort" data-sort="date" style="cursor:pointer;user-select:none;" onclick="toggleLeaveSort()">Applied On <re-icon icon="arrow-down" size="12"></re-icon></th>
             <th>Register No</th>
             <th>Student Name</th>
-            <th>Category / Type</th>
-            <th>Total Days</th>
-            <th>Status</th>
+            <th>Event &amp; Category</th>
+            <th>Dates &amp; Coverage</th>
+            <th>Workflow Status</th>
             <th>Action / Remarks</th>
           </tr>
         </thead>
@@ -1195,7 +1196,8 @@
   <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;">
     <button class="sched-tab act" id="tab-od-pending" onclick="switchTeacherODTab('pending')"><re-icon icon="hourglass" size="14"></re-icon> Pending Approvals <span class="badge" id="badge-tab-od-pending" style="display:none;margin-left:4px;font-size:11px;padding:2px 6px;border-radius:10px;background:#f59e0b;color:#fff;">0</span></button>
     <button class="sched-tab" id="tab-od-verify" onclick="switchTeacherODTab('verify')"><re-icon icon="trophy" size="14"></re-icon> Outcome Verification <span class="badge" id="badge-tab-od-verify" style="display:none;margin-left:4px;font-size:11px;padding:2px 6px;border-radius:10px;background:#8b5cf6;color:#fff;">0</span></button>
-    <button class="sched-tab" id="tab-od-history" onclick="switchTeacherODTab('history')"><re-icon icon="clipboard-list" size="14"></re-icon> All Approved &amp; Completed ODs</button>
+    <button class="sched-tab" id="tab-od-history" onclick="switchTeacherODTab('history')"><re-icon icon="clipboard-list" size="14"></re-icon> OD Approval History</button>
+    <button class="sched-tab" id="tab-od-leave-history" onclick="switchTeacherODTab('leave-history')"><re-icon icon="history" size="14"></re-icon> Leave Approval History</button>
   </div>
 
   
@@ -1270,6 +1272,32 @@
           <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td></tr>
           <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:68%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:64%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:58%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
           <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:72%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:66%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:54%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card" id="cont-od-leave-history" style="padding:0;overflow:hidden;display:none;">
+    <div style="padding:12px 18px;background:var(--gP);border-bottom:1px solid var(--br);font-size:12px;color:var(--td);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <span><re-icon icon="history" size="14"></re-icon> <strong>Student Leave Approval History:</strong> All student leave and permission requests you have reviewed or advised.</span>
+      <button class="btn-out bsm" onclick="loadTeacherApprovalLeaveHistory()" style="font-size:11px;"><re-icon icon="refresh" size="13"></re-icon> Refresh</button>
+    </div>
+    <div style="overflow-x:auto;">
+      <table class="tbl" style="width:100%;margin:0;">
+        <thead>
+          <tr>
+            <th>Applied On</th>
+            <th>Register No</th>
+            <th>Student</th>
+            <th>Category / Type</th>
+            <th>Dates &amp; Coverage</th>
+            <th>Days</th>
+            <th>Status</th>
+            <th>Reviewed / Remarks</th>
+          </tr>
+        </thead>
+        <tbody id="od-leave-history-tbody">
+          <tr><td colspan="8" style="text-align:center;padding:32px;color:var(--tdi);">Loading leave approval history…</td></tr>
         </tbody>
       </table>
     </div>
@@ -2161,7 +2189,6 @@
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
 <div id="db-toast"></div>
 
 <div id="modal-quick-pass" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.92);backdrop-filter:blur(10px);z-index:9990;align-items:center;justify-content:center;padding:16px;">
@@ -2486,7 +2513,7 @@
 
 
 <div class="modal-bg" id="m-od-stage-review">
-  <div class="modal modal-md" style="max-width:660px;border-radius:20px;">
+  <div class="modal modal-md" style="max-width:740px;border-radius:20px;">
     <div class="modal-hd">
       <div>
         <div class="modal-title" style="display:flex;align-items:center;gap:8px;">
@@ -2518,42 +2545,7 @@
       </div>
 
       
-      <div style="background:linear-gradient(135deg,rgba(46,125,50,0.05),rgba(46,125,50,0.01));border:1.5px solid rgba(46,125,50,0.18);border-radius:14px;padding:14px 16px;margin-bottom:14px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid rgba(0,0,0,0.06);">
-          <div>
-            <div style="font-size:14px;font-weight:800;color:var(--td);" id="odr-student-name">—</div>
-            <div style="font-size:11.5px;color:var(--tmu);font-weight:600;" id="odr-student-reg">—</div>
-          </div>
-          <div style="text-align:right;">
-            <span id="odr-coverage" style="background:#e0f2fe;color:#0369a1;font-size:11px;font-weight:800;padding:3px 9px;border-radius:8px;">Full Day</span>
-            <div style="font-size:11.5px;font-weight:700;color:var(--td);margin-top:2px;" id="odr-days-count">—</div>
-          </div>
-        </div>
-
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;font-size:12px;margin-bottom:10px;">
-          <div>
-            <span style="color:var(--tmu);font-size:11px;display:block;">Event Title:</span>
-            <strong id="odr-event-title" style="color:var(--td);">—</strong>
-          </div>
-          <div>
-            <span style="color:var(--tmu);font-size:11px;display:block;">Level &amp; Type:</span>
-            <strong id="odr-event-level" style="color:var(--td);">—</strong>
-          </div>
-          <div style="grid-column:span 2;">
-            <span style="color:var(--tmu);font-size:11px;display:block;">Dates / Duration:</span>
-            <strong id="odr-dates" style="color:var(--td);line-height:1.4;">—</strong>
-          </div>
-          <div style="grid-column:span 2;">
-            <span style="color:var(--tmu);font-size:11px;display:block;">Attached Document:</span>
-            <span id="odr-evidence-link">—</span>
-          </div>
-        </div>
-
-        <div>
-          <span style="color:var(--tmu);font-size:11px;display:block;margin-bottom:3px;">Purpose / Reason:</span>
-          <div id="odr-reason" style="font-size:12px;color:var(--td);background:#fff;border-radius:8px;padding:8px 12px;border:1px solid var(--brl);font-style:italic;">—</div>
-        </div>
-      </div>
+      <div id="odr-rich-details" style="margin-bottom:14px;"></div>
 
       
       <div id="odr-outcome-details" style="display:none;background:#f0fdf4;border:1.5px solid #86efac;border-radius:14px;padding:12px 16px;margin-bottom:14px;">
@@ -2806,7 +2798,7 @@
 <script src="/js/shared/fieldRules.js"></script>
 <script src="/js/core/api.js" defer></script>
 <script src="/js/shared/exportTrigger.shared.js?v=1.0.0" defer></script>
-<script src="/js/core/toast.js" defer></script>
+<script src="/js/core/toast.js?v=20261217" defer></script>
 <script src="/js/core/modal.js" defer></script>
 <script src="/js/core/popup.js" defer></script>
 <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1" defer></script>
@@ -2822,7 +2814,8 @@
 <script src="/js/shared/mxmReadOnly.shared.js" defer></script>
 <script src="/js/shared/grievance.shared.js" defer></script>
 <script src="/js/pages/teacher/griev.js" defer></script>
-<script src="/js/pages/teacher.page.js?v=3.0.0-sb1" defer></script>
+<script src="/js/od-detail-renderer.js?v=20261217b" defer></script>
+<script src="/js/pages/teacher.page.js?v=20261217b" defer></script>
 <script src="/js/shared/taLogic.shared.js" defer></script>
 <script src="/js/pages/teacher/ta.core.js" defer></script>
 <script src="/js/pages/teacher/ta.start.js" defer></script>

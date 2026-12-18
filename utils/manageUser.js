@@ -5,6 +5,7 @@ const cfg = require('../config');
 const { normalizeYearRange, toBatchTrackId } = require('./yearFormat');
 const { setPassword, syncPasswordUsername, terminateUserSessions } = require('./passwordService');
 const { invalidateUserStatusCache } = require('../middleware/auth');
+const { logAction } = require('./logAction');
 
 const ROLE_MODELS = {
   teacher: () => M.Teacher,
@@ -82,6 +83,9 @@ async function updateUser(role, id, fields) {
   ALLOWED_FIELDS.forEach((key) => {
     if (fields[key] !== undefined) roleDoc[key] = fields[key];
   });
+  if (fields.status !== undefined && fields.active === undefined) {
+    roleDoc.active = fields.status !== 'inactive';
+  }
   if (newUsername) {
     roleDoc.username = newUsername;
   }
@@ -102,13 +106,19 @@ async function updateUser(role, id, fields) {
     await syncPasswordUsername(roleDoc.trackId, newUsername);
   }
 
+  let prevStatus = null;
   let effectiveStatus = null;
   const shadowUser = await M.User.findOne({ username: oldUsername, role });
   if (shadowUser) {
+    prevStatus = shadowUser.status;
     if (fields.username) shadowUser.username = roleDoc.username;
     if (fields.status) shadowUser.status = fields.status;
     if (fields.active !== undefined) shadowUser.status = fields.active ? 'active' : 'inactive';
     effectiveStatus = shadowUser.status;
+    if (effectiveStatus === 'active') {
+      shadowUser.failedLogins = 0;
+      shadowUser.lockedUntil = null;
+    }
     await shadowUser.save();
   } else if (fields.status) {
     effectiveStatus = fields.status;
@@ -116,9 +126,52 @@ async function updateUser(role, id, fields) {
     effectiveStatus = fields.active ? 'active' : 'inactive';
   }
 
-  if (roleDoc.trackId && (passwordUpdated || (effectiveStatus && effectiveStatus !== 'active'))) {
-    invalidateUserStatusCache(roleDoc.trackId);
-    await terminateUserSessions(roleDoc.trackId, effectiveStatus && effectiveStatus !== 'active' ? 'account_deactivated' : 'admin_reset');
+  if (roleDoc.trackId) {
+    if (passwordUpdated || (effectiveStatus && effectiveStatus !== 'active')) {
+      invalidateUserStatusCache(roleDoc.trackId);
+      await terminateUserSessions(roleDoc.trackId, effectiveStatus && effectiveStatus !== 'active' ? 'account_deactivated' : 'admin_reset');
+    } else if (effectiveStatus === 'active') {
+      invalidateUserStatusCache(roleDoc.trackId);
+      await M.LoginHistory.updateOne(
+        { trackId: roleDoc.trackId },
+        { $set: { failedLogins: 0, lockedUntil: null } }
+      ).catch(() => {});
+    }
+  }
+
+  if (prevStatus && effectiveStatus && prevStatus !== effectiveStatus) {
+    const restrictedSet = ['restricted', 'locked', 'suspended'];
+    const enteredRestricted = restrictedSet.includes(effectiveStatus);
+    const exitedRestricted = restrictedSet.includes(prevStatus) && effectiveStatus === 'active';
+    if (enteredRestricted || exitedRestricted) {
+      const secAction = enteredRestricted
+        ? (effectiveStatus === 'locked' ? 'Account Locked' : 'Account Restricted')
+        : (prevStatus === 'restricted' ? 'Account Unrestricted' : 'Account Unlocked');
+      const reasonText = (typeof fields.reason === 'string' && fields.reason.trim())
+        ? fields.reason.trim()
+        : `${prevStatus} → ${effectiveStatus}`;
+      await logAction(
+        'system',
+        'System (manageUser)',
+        'admin',
+        secAction,
+        `${secAction} for user: ${roleDoc.username} · ${reasonText}`,
+        'security',
+        enteredRestricted ? 'warning' : 'info',
+        '',
+        '',
+        {
+          module: 'admin',
+          subType: 'status-change',
+          targetTrackId: roleDoc.trackId || '',
+          targetUsername: roleDoc.username,
+          targetName: roleDoc.fullName || roleDoc.username,
+          targetRole: role,
+          reason: reasonText,
+          changes: { before: { status: prevStatus }, after: { status: effectiveStatus } }
+        }
+      ).catch(() => {});
+    }
   }
 
   return roleDoc;

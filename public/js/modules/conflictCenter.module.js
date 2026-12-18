@@ -45,8 +45,8 @@
   function notifyUser(msg, kind = 'info') {
     if (typeof window.dbToast === 'function') {
       window.dbToast(msg, kind);
-    } else if (typeof window.showToast === 'function') {
-      window.showToast(msg, kind);
+    } else if (typeof window.dbToast === 'function') {
+      window.dbToast(msg, kind);
     }
   }
 

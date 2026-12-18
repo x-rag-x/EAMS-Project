@@ -33,6 +33,7 @@ const { logAction } = require('../utils/logAction');
 const conditionsSvc = require('../services/autogen/conditions');
 const snapshotSvc = require('../services/autogen/snapshot');
 const certifySvc = require('../services/autogen/certify');
+const verifySvc = require('../services/autogen/verify');
 const runnerSvc = require('../services/autogen/runner');
 const applySvc = require('../services/autogen/apply');
 const clashResolverSvc = require('../services/autogen/clashResolver');
@@ -207,6 +208,16 @@ router.get('/reference-classes', authMiddleware, validate(S['GET /reference-clas
   }
 }));
 
+// POST /api/autogen/verify-matrices — Freeze-then-fill pre-run verification & feasibility check
+router.post('/verify-matrices', authMiddleware, validate(S['POST /verify-matrices']), denySudoAndPrincipal, requireAutogenCoordinator, asyncHandler(async (req, res, next) => {
+  try {
+    const result = await verifySvc.verifyMatricesForWorkspace(req.body);
+    return res.json({ ok: true, message: 'Matrix verification complete.', data: result });
+  } catch (err) {
+    return sendKnownError(res, err, next);
+  }
+}));
+
 // POST /api/autogen/test — Step 3 read-only pre-flight test (zero DB writes)
 router.post('/test', authMiddleware, validate(S['POST /test']), denySudoAndPrincipal, autoGenTestLimiter, checkAutoGenMaintenance, requireAutogenCoordinator, asyncHandler(async (req, res, next) => {
   try {
@@ -333,6 +344,7 @@ router.post('/runs', authMiddleware, validate(S['POST /runs']), denySudoAndPrinc
       targetClassId = null,
       targetClassIds = null,
       referenceClassIds = null,
+      verifyMatrices = false,
       strategy,
       staffingMode = 'keep',
       saturdayMode = 'Mode 1',
@@ -373,6 +385,29 @@ router.post('/runs', authMiddleware, validate(S['POST /runs']), denySudoAndPrinc
         code: blockers[0].code || 'AUTOGEN_BLOCKED',
         details: { blockers }
       });
+    }
+
+    if (verifyMatrices === true || Array.isArray(referenceClassIds)) {
+      const verifyRes = await verifySvc.verifySnapshotForRun(snap, { conditions: policy.normalizedConditions });
+      const vErrCount = verifyRes.verification.errorCount || 0;
+      const fBlockers = (verifyRes.feasibility && verifyRes.feasibility.blockers) || [];
+      if (vErrCount > 0 || fBlockers.length > 0) {
+        const firstMsg = (verifyRes.verification.facultyClashes[0]?.message)
+          || (verifyRes.verification.roomClashes[0]?.message)
+          || (verifyRes.verification.missingAssignments[0]?.message)
+          || (verifyRes.verification.overPlacedSubjects[0]?.message)
+          || (fBlockers[0]?.message)
+          || 'Pre-run matrix verification failed.';
+        return res.status(400).json({
+          error: firstMsg,
+          code: 'AUTOGEN_VERIFY_BLOCKED',
+          details: {
+            verification: verifyRes.verification,
+            feasibility: verifyRes.feasibility,
+            blockers: fBlockers
+          }
+        });
+      }
     }
 
     const u = req.user || {};

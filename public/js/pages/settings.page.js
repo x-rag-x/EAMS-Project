@@ -786,9 +786,9 @@ function loadAllSettings() {
       checkDirtyState();
       if (data.pages) syncPublishedPagesState(data.pages);
     })
-    .catch(function () {
+    .catch(function (_dbErr) {
       setSettingStatus('error', 'Error');
-      if (typeof dbToast === 'function') dbToast('We couldn’t load your settings just now. Wait a few seconds and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('We couldn’t load your settings just now', 'error', _dbErr);
     });
 }
 
@@ -1223,8 +1223,8 @@ function revertAutoSave() {
   });
   autoSaveBaselineBeforeChange = {};
   setSettingStatus('saved', 'Saved');
-  if (typeof showToast === 'function') {
-    showToast('Changes undone');
+  if (typeof dbToast === 'function') {
+    dbToast('Changes undone');
   }
   checkDirtyState();
 }
@@ -1238,7 +1238,7 @@ function saveCard(cardKey, opts) {
   try {
     payload = getCardValues(cardKey);
   } catch (err) {
-    if (!isSilent && typeof dbToast === 'function') dbToast('Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
+    if (!isSilent && typeof dbToast === 'function') dbToast('Something went wrong while saving your settings', 'error', err);
     return Promise.resolve(false);
   }
   var cardTitle = cardKey.charAt(0).toUpperCase() + cardKey.slice(1);
@@ -1265,9 +1265,9 @@ function saveCard(cardKey, opts) {
   };
 
   return (btn ? withBtn(btn, { busy: 'Saving…', done: 'Saved' }, task) : task())
-    .catch(function () {
+    .catch(function (_dbErr) {
       setSettingStatus('error', 'Error');
-      if (!isSilent && typeof dbToast === 'function') dbToast('Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
+      if (!isSilent && typeof dbToast === 'function') dbToast('Something went wrong while saving your settings', 'error', _dbErr);
       return false;
     });
 }
@@ -1594,15 +1594,15 @@ function changeAdminPassword() {
   var conf = document.getElementById('pw-conf').value.trim();
 
   if (!cur || !nw || !conf) {
-    showToast('Please fill all password fields');
+    dbToast('Please fill all password fields');
     return;
   }
   if (nw.length < 8) {
-    showToast('New password must be at least 8 characters');
+    dbToast('New password must be at least 8 characters');
     return;
   }
   if (nw !== conf) {
-    showToast('New passwords do not match');
+    dbToast('New passwords do not match');
     return;
   }
 
@@ -1621,8 +1621,8 @@ function changeAdminPassword() {
         document.getElementById('pw-conf').value = '';
         return res;
       });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Changing the password didn’t work. Check your current password and try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Changing the password didn’t work. Check your current password and', 'error', _dbErr);
   });
 }
 
@@ -1642,7 +1642,7 @@ function closeResetModal() {
 function executeResetSettings() {
   var pw = document.getElementById('reset-admin-pw').value.trim();
   if (!pw) {
-    showToast('Admin password required');
+    dbToast('Admin password required');
     return;
   }
 
@@ -1663,8 +1663,8 @@ function executeResetSettings() {
         }, 500);
         return res;
       });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Restoring the default settings didn’t work. Check your password and try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t restore the default settings', 'error', _dbErr);
   });
 }
 

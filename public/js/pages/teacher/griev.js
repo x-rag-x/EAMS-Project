@@ -51,7 +51,7 @@
       paint();
     }).catch(function (err) {
       box.innerHTML = '<div class="est"><span class="ei"><re-icon icon="x-circle"></re-icon></span><p style="font-size:12px;">Unable to load grievances right now.</p></div>';
-      if (typeof dbToast === 'function') dbToast('Unable to load grievances right now. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to load grievances right now', 'error', err);
     });
     loadLinks();
   }
@@ -159,7 +159,7 @@
     call('/' + encodeURIComponent(id)).then(function (g) {
       show(g);
       window.openModal('mgriev-thread');
-    }).catch(function () { if (typeof dbToast === 'function') dbToast('Couldn’t open the grievance. Please try again.', 'error'); });
+    }).catch(function (_dbErr) { if (typeof dbToast === 'function') dbToast('Couldn’t open the grievance', 'error', _dbErr); });
   }
 
   function act(action, btn) {
@@ -170,14 +170,14 @@
     var work;
     if (action === 'reply') {
       var picked = el('gv-files') ? el('gv-files').files : [];
-      if (!text && !picked.length) { window.showToast('Write a reply or attach a file', 'warn'); return; }
+      if (!text && !picked.length) { window.dbToast('Write a reply or attach a file', 'warn'); return; }
       var form = new FormData();
       form.append('kind', 'reply');
       form.append('body', text);
       Array.prototype.forEach.call(picked, function (f) { form.append('files', f); });
       work = function () { return post(path + '/messages', form); };
     } else if (action === 'reopen') {
-      if (!text) { window.showToast('Say what is still wrong', 'warn'); return; }
+      if (!text) { window.dbToast('Say what is still wrong', 'warn'); return; }
       work = function () { return post(path + '/reopen', { message: text }); };
     } else {
       work = function () { return post(path + '/confirm', {}); };
@@ -214,7 +214,7 @@
         a.click();
         setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
       })
-      .catch(function () { if (typeof dbToast === 'function') dbToast('The attachment wasn’t downloaded. Please try again.', 'error'); });
+      .catch(function (_dbErr) { if (typeof dbToast === 'function') dbToast('The attachment wasn’t downloaded', 'error', _dbErr); });
   }
 
   /* ── Filing ── */
@@ -233,7 +233,7 @@
     if (filing) return;
     var subject = (el('gsubj').value || '').trim();
     var detail = (el('gdetail').value || '').trim();
-    if (subject.length < 5 || !detail) { window.showToast('Give a title of at least 5 characters and the details', 'warn'); return; }
+    if (subject.length < 5 || !detail) { window.dbToast('Give a title of at least 5 characters and the details', 'warn'); return; }
     var form = new FormData();
     form.append('subject', subject);
     form.append('detail', detail);
@@ -260,8 +260,8 @@
         el('glink').value = '';
         return g;
       });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Couldn’t submit the grievance. Wait a few seconds and try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t submit the grievance', 'error', _dbErr);
     }).then(function () { filing = false; });
   }
 

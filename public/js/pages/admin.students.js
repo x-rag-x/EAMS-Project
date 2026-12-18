@@ -202,8 +202,8 @@
   var searchTimer = null;
   var drawer = { id: '', tab: 'overview', data: null };
 
-  var toast = function (text, kind) { if (root.showToast) root.showToast(text, kind); };
-  var errToast = function (text) { if (root.dbToast) root.dbToast(text, 'error'); };
+  var toast = function (text, kind) { if (root.showToast) root.dbToast(text, kind); };
+  var errToast = function (text, err) { if (root.dbToast) root.dbToast(text, 'error', err); };
 
   function call(method, path, body) {
     return root.api('/api/students' + path, method === 'GET' ? {} : { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
@@ -435,7 +435,7 @@
         var p = typeof root.withBtn === 'function'
           ? root.withBtn(target, { busy: 'Working…', done: 'Done' }, runTask)
           : (target.disabled = true, runTask());
-        return p.catch(function () { errToast('Could not complete that action. Please try again.'); target.disabled = false; });
+        return p.catch(function (_dbErr) { errToast('Could not complete that action', _dbErr); target.disabled = false; });
       }
       if (opts.click) opts.click(target, el);
     });
@@ -485,7 +485,7 @@
           var emailP = typeof root.withBtn === 'function'
             ? root.withBtn(button, { busy: 'Emailing…', done: 'Emailed' }, emailTask)
             : (button.disabled = true, emailTask());
-          emailP.catch(function () { button.disabled = false; errToast('Couldn’t send the email. Please try again.'); });
+          emailP.catch(function (_dbErr) { button.disabled = false; errToast('Couldn’t send the email', _dbErr); });
         } else if (button.hasAttribute('data-profile')) {
           closeDialog();
           openDrawer(opts.id);

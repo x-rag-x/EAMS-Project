@@ -79,8 +79,8 @@
   }
 
   function notifyUser(msg, type = 'info') {
-    if (typeof global.showToast === 'function') {
-      global.showToast(msg, type);
+    if (typeof global.dbToast === 'function') {
+      global.dbToast(msg, type);
     } else if (typeof global.notify === 'function') {
       global.notify(msg, type);
     }

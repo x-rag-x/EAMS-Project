@@ -221,25 +221,24 @@
   }
 
   function showNotificationToast(msg, type) {
-    if (typeof window.showToast === 'function') {
-      window.showToast(msg, type || 'info');
-      return;
+    if (typeof window.dbToast === 'function') {
+      window.dbToast(msg, type || 'info');
     }
-    if (typeof window.showToast === 'function') {
-      window.showToast(msg, type || 'info');
-      return;
+  }
+
+  function resolve401Reason(data) {
+    if (typeof window !== 'undefined' && typeof window.resolveAuthLogoutReason === 'function') {
+      return window.resolveAuthLogoutReason(data);
     }
-    // Fallback inline banner
-    var toast = document.getElementById('toast') || document.getElementById('db-toast');
-    if (toast) {
-      toast.textContent = msg;
-      toast.className = 'toast show ' + (type || 'info');
-      setTimeout(function () {
-        toast.className = toast.className.replace('show', '').trim();
-      }, 4500);
-    } else {
-      console.warn('[Muster Guard]:', msg);
-    }
+    var code = data && data.code ? String(data.code).toUpperCase() : '';
+    var err = data && data.error ? String(data.error).toLowerCase() : '';
+    if (code === 'ACCOUNT_DEACTIVATED' || err.indexOf('deactivated') !== -1) return 'deactivated';
+    if (code === 'ACCOUNT_RESTRICTED' || err.indexOf('restricted') !== -1) return 'restricted';
+    if (code === 'ACCOUNT_SUSPENDED' || err.indexOf('suspended') !== -1) return 'suspended';
+    if (code === 'ACCOUNT_LOCKED' || err.indexOf('locked') !== -1) return 'locked';
+    if (code === 'ACCOUNT_INACTIVE' || err.indexOf('inactive') !== -1) return 'inactive';
+    if (code === 'DEVICE_REVOKED' || err.indexOf('device has been revoked') !== -1) return 'device_revoked';
+    return 'timeout';
   }
 
   function handleAuthFailure(reason) {
@@ -1607,8 +1606,10 @@
       })
       .then(function (res) {
         if (res.status === 401) {
-          handleAuthFailure('timeout');
-          throw new Error('Unauthorized');
+          return res.clone().json().catch(function () { return null; }).then(function (d401) {
+            handleAuthFailure(resolve401Reason(d401));
+            throw new Error('Unauthorized');
+          });
         }
         if (res.status === 403) {
           return res.json().then(function (data) {
@@ -1740,8 +1741,10 @@
       })
       .then(function (res) {
         if (res.status === 401) {
-          handleAuthFailure('timeout');
-          return null;
+          return res.clone().json().catch(function () { return null; }).then(function (d401) {
+            handleAuthFailure(resolve401Reason(d401));
+            return null;
+          });
         }
         return res.json().then(function (data) {
           if (data && (data.code === 'PASSWORD_CHANGE_REQUIRED' || data.mustChangePassword || (data.user && data.user.mustChangePassword))) {
@@ -1899,8 +1902,10 @@
       })
       .then(function (res) {
         if (res.status === 401) {
-          handleAuthFailure('timeout');
-          throw new Error('Unauthorized');
+          return res.clone().json().catch(function () { return null; }).then(function (d401) {
+            handleAuthFailure(resolve401Reason(d401));
+            throw new Error('Unauthorized');
+          });
         }
         if (res.status === 403) {
           return res.json().then(function (data) {

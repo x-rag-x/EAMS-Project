@@ -493,9 +493,46 @@ document.addEventListener('DOMContentLoaded', function () {
     }).catch(function () {});
   }
 
-  switch (params.get('logout')) {
+  var logoutNotice = params.get('logout') || params.get('reason');
+  switch (logoutNotice) {
     case 'timeout':
       msgToast('Session expired. Please Sign in again.', type);
+      break;
+    case 'restricted':
+      var rMsg = 'Your account is restricted. Please contact an administrator.';
+      msgToast(rMsg, 'error');
+      var rErrBox = document.getElementById('lerr');
+      if (rErrBox) { rErrBox.textContent = rMsg; rErrBox.style.display = 'block'; }
+      break;
+    case 'locked':
+      var lkMsg = 'Your account is locked. Please contact an administrator.';
+      msgToast(lkMsg, 'error');
+      var lkErrBox = document.getElementById('lerr');
+      if (lkErrBox) { lkErrBox.textContent = lkMsg; lkErrBox.style.display = 'block'; }
+      break;
+    case 'suspended':
+      var spMsg = 'Your account is suspended. Please contact an administrator.';
+      msgToast(spMsg, 'error');
+      var spErrBox = document.getElementById('lerr');
+      if (spErrBox) { spErrBox.textContent = spMsg; spErrBox.style.display = 'block'; }
+      break;
+    case 'inactive':
+      var inMsg = 'Your account is inactive. Please contact an administrator.';
+      msgToast(inMsg, 'error');
+      var inErrBox = document.getElementById('lerr');
+      if (inErrBox) { inErrBox.textContent = inMsg; inErrBox.style.display = 'block'; }
+      break;
+    case 'deactivated':
+      var dMsg = 'Your account has been deactivated. Please contact an administrator.';
+      msgToast(dMsg, 'error');
+      var dErrBox = document.getElementById('lerr');
+      if (dErrBox) { dErrBox.textContent = dMsg; dErrBox.style.display = 'block'; }
+      break;
+    case 'device_revoked':
+      var dvMsg = 'Your trusted device was revoked or replaced. Please sign in again.';
+      msgToast(dvMsg, 'error');
+      var dvErrBox = document.getElementById('lerr');
+      if (dvErrBox) { dvErrBox.textContent = dvMsg; dvErrBox.style.display = 'block'; }
       break;
     case 'manual':
       msgToast('Logged out successfully.', type);
@@ -530,21 +567,15 @@ function canUserAccessTimetable(user) {
 }
 
 function msgToast(message, type) {
-  type = type || "info";
-  const toast = document.getElementById("msg-toast");
-  const text = document.getElementById("msg-toast-text");
-
-  if (!toast || !text) return;
-  text.textContent = message;
-
-  toast.className = "";
-  toast.id = "msg-toast";
-  toast.classList.add(type);
-  toast.classList.add("show");
+  if (typeof window.dbToast === "function") {
+    window.dbToast(message, type || "info");
+  }
 }
 
 function hideMsgToast() {
-  document.getElementById("msg-toast")?.classList.remove("show");
+  if (typeof window.clearDbToasts === "function") {
+    window.clearDbToasts();
+  }
 }
 
 (function checkPublicStatusOnLoad() {
@@ -977,7 +1008,13 @@ async function doSignIn() {
         errorBox.textContent = errorMsg;
         errorBox.style.display = 'block';
       }
-      if (typeof dbToast === 'function') dbToast('Signing you in didn’t work. Check your details and try again.', 'error');
+      if (typeof dbToast === 'function') {
+        if (data.code === 'ACCOUNT_RESTRICTED' || /restricted/i.test(errorMsg)) {
+          dbToast('Your account is restricted. Please contact an administrator.', 'error');
+        } else {
+          dbToast('Signing you in didn’t work', 'error', { status: response.status, data: data, message: errorMsg });
+        }
+      }
       if (pInp) pInp.value = '';
       return;
     }
@@ -1528,7 +1565,7 @@ function submitBootstrapStep1() {
       return res;
     });
   }).catch(function(err) {
-    if (typeof dbToast === 'function') dbToast('Couldn’t change the password. Check your current password and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t change the password. Check your current password and', 'error', err);
     showBootstrapError(err && err.message ? err.message : 'Network error while updating password');
   });
 }
@@ -1561,7 +1598,7 @@ function submitBootstrapStep2() {
       return res;
     });
   }).catch(function(err) {
-    if (typeof dbToast === 'function') dbToast('We couldn’t create the department just now. Please try again in a moment.', 'error');
+    if (typeof dbToast === 'function') dbToast('We couldn’t create the department just now', 'error', err);
     showBootstrapError(err && err.message ? err.message : 'Network error while creating department');
   });
 }
@@ -1595,7 +1632,7 @@ function submitBootstrapStep3() {
       return res;
     });
   }).catch(function(err) {
-    if (typeof dbToast === 'function') dbToast('Finishing the setup didn’t work. Give it another try.', 'error');
+    if (typeof dbToast === 'function') dbToast('Finishing the setup didn’t work', 'error', err);
     showBootstrapError(err && err.message ? err.message : 'Network error while saving profile');
   });
 }
@@ -1629,8 +1666,8 @@ function finishBootstrapAndLogout() {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + token }
       });
-    }).catch(function() {
-      if (typeof dbToast === 'function') dbToast('We couldn’t sign you out just now. Try again, or reload the page if it keeps happening.', 'error');
+    }).catch(function(_dbErr) {
+      if (typeof dbToast === 'function') dbToast('We couldn’t sign you out just now', 'error', _dbErr);
       completeResetOnIndex();
     });
   } else {
@@ -1708,7 +1745,11 @@ async function doDevSignIn(username) {
         if (data.fields && Array.isArray(data.fields) && data.fields.length > 0) {
           devErrorMsg = data.fields.map(function (f) { return (f.path ? f.path + ': ' : '') + f.message; }).join('; ');
         }
-        throw new Error(devErrorMsg);
+        var devErr = new Error(devErrorMsg);
+        devErr.code = data.code || '';
+        devErr.status = res.status;
+        devErr.data = data;
+        throw devErr;
       }
 
       if (activeItem) activeItem.classList.remove('loading');
@@ -1724,7 +1765,13 @@ async function doDevSignIn(username) {
       errorBox.textContent = err.message || 'Sign in failed';
       errorBox.style.display = 'block';
     }
-    if (typeof dbToast === 'function') dbToast('Something went wrong while signing you in. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') {
+      if (err && (err.code === 'ACCOUNT_RESTRICTED' || /restricted/i.test(String(err.message || '')))) {
+        dbToast('Your account is restricted. Please contact an administrator.', 'error');
+      } else {
+        dbToast('Signing you in didn’t work', 'error', err);
+      }
+    }
   }
 }
 window.doDevSignIn = doDevSignIn;
@@ -1873,7 +1920,7 @@ async function fetchDevUsers() {
       showDevUsersError(data.error || 'Failed to load dev users');
     }
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Unable to load the test users right now. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to load the test users right now', 'error', err);
     showDevUsersError('Failed to connect to dev users endpoint');
   }
 }

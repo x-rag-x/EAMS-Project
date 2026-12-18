@@ -34,6 +34,7 @@ const { calculateODVerificationScore } = require('../utils/participationScore');
 const { handleLeaveApprovalReversal } = require('../services/trustDailyService');
 const { buildOdTracker, buildODTracker = buildOdTracker } = require('../utils/requestTracker');
 const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
+const { buildOdWorkflowSteps, formatCoverageLabel } = require('../utils/odWorkflow');
 const { sendError } = require('../utils/sendError');
 const {
   buildOdTimeline, odStats, studentCanModify, modifiableFilter, canUploadCertificate, eventEnded, validateCertificateFile, CERT_MAX_BYTES
@@ -618,22 +619,48 @@ router.get('/pending', validate(S['GET /pending']), async (req, res) => {
       if (mongoose.isValidObjectId(ar.key)) classIds.push(new mongoose.Types.ObjectId(ar.key));
     }
 
-    const deptCode = req.user.deptCode;
-    const isHod = req.user.isHod || userRole === 'hod';
-    const isPrincipal = req.user.isPrincipal || userRole === 'principal';
-
-    // Base scope for this user (classes advised, students mentored, dept for hod, or all for principal)
+    // Teacher page API serves ONLY Mentor & Class Advisor workflow stages.
+    // HoD-stage and Principal-stage OD requests are routed exclusively to the Controller page (/api/controller/inbox).
     const scopeOr = [];
     if (classIds.length > 0) scopeOr.push({ classId: { $in: classIds } });
     if (userTrackId) {
       scopeOr.push({ mentorTrackId: userTrackId });
       scopeOr.push({ advisorTrackId: userTrackId });
-      scopeOr.push({ 'approvalChain.approverTrackId': userTrackId });
+      scopeOr.push({
+        approvalChain: {
+          $elemMatch: {
+            approverTrackId: userTrackId,
+            stage: { $in: ['mentor', 'advisor'] }
+          }
+        }
+      });
     }
-    if (isHod && deptCode) scopeOr.push({ deptCode });
-    if (isPrincipal) scopeOr.push({}); // principal sees all
 
-    const baseFilter = scopeOr.length > 0 ? { $or: scopeOr } : { studentTrackId: userTrackId };
+    const baseFilter = scopeOr.length > 0 ? { $or: scopeOr } : { _id: null };
+
+    const enrichOdItem = (r) => ({
+      ...r,
+      eventSelection: r.eventId ? 'Registered Academic Event' : 'Custom Event Entry',
+      coverageLabel: formatCoverageLabel(r.coverage, r.periods),
+      workflowSteps: buildOdWorkflowSteps(r)
+    });
+
+    const buildHistoryQuery = () => {
+      const statusOr = [
+        { status: { $in: ['approved', 'completed', 'rejected', 'returned', 'awaiting_outcome', 'evidence_overdue'] } }
+      ];
+      if (userTrackId) {
+        statusOr.push({
+          approvalChain: {
+            $elemMatch: {
+              approverTrackId: userTrackId,
+              stage: { $in: ['mentor', 'advisor'] }
+            }
+          }
+        });
+      }
+      return { $and: [baseFilter, { $or: statusOr }] };
+    };
 
     if (type === 'verify') {
       const verifyQuery = {
@@ -641,50 +668,47 @@ router.get('/pending', validate(S['GET /pending']), async (req, res) => {
         'verification.status': 'pending',
         'outcome.primaryOutcome': { $exists: true, $ne: null }
       };
-      const requests = await M.ODRequest.find(verifyQuery).sort({ 'outcome.submittedAt': -1, createdAt: -1 }).lean();
+      const raw = await M.ODRequest.find(verifyQuery).sort({ 'outcome.submittedAt': -1, createdAt: -1 }).lean();
+      const requests = raw.map(enrichOdItem);
       return res.json({ ok: true, requests, data: requests });
     }
 
     if (type === 'history') {
-      const historyQuery = {
-        ...baseFilter,
-        status: { $in: ['approved', 'completed', 'rejected'] }
-      };
-      const requests = await M.ODRequest.find(historyQuery).sort({ updatedAt: -1, createdAt: -1 }).limit(100).lean();
+      const raw = await M.ODRequest.find(buildHistoryQuery()).sort({ updatedAt: -1, createdAt: -1 }).limit(150).lean();
+      const requests = raw.map(enrichOdItem);
       return res.json({ ok: true, requests, data: requests });
     }
 
-    // Default: 'pending' reviews
+    // Default: 'pending' reviews (STRICTLY mentor & advisor stages — never hod or principal)
     const pendingOr = [];
     if (classIds.length > 0) {
       pendingOr.push({ currentStage: 'advisor', status: 'pending', classId: { $in: classIds } });
     }
     if (userTrackId) {
       pendingOr.push({ currentStage: 'mentor', status: 'pending', mentorTrackId: userTrackId });
-    }
-    if (isHod && deptCode) {
-      pendingOr.push({ currentStage: 'hod', status: 'pending', deptCode });
-    }
-    if (isPrincipal) {
-      pendingOr.push({ currentStage: 'principal', status: 'pending' });
+      pendingOr.push({ currentStage: 'advisor', status: 'pending', advisorTrackId: userTrackId });
     }
 
     const pendingQuery = pendingOr.length > 0 ? { $or: pendingOr } : { _id: null };
-    const requests = await M.ODRequest.find(pendingQuery).sort({ createdAt: -1 }).lean();
+    const rawPending = await M.ODRequest.find(pendingQuery).sort({ createdAt: -1 }).lean();
+    const requests = rawPending.map(enrichOdItem);
 
     if (type === 'all') {
-      const verifyRequests = await M.ODRequest.find({
-        ...baseFilter,
-        'verification.status': 'pending',
-        'outcome.primaryOutcome': { $exists: true, $ne: null }
-      }).sort({ createdAt: -1 }).lean();
+      const [rawVerify, rawHistory] = await Promise.all([
+        M.ODRequest.find({
+          ...baseFilter,
+          'verification.status': 'pending',
+          'outcome.primaryOutcome': { $exists: true, $ne: null }
+        }).sort({ createdAt: -1 }).lean(),
+        M.ODRequest.find(buildHistoryQuery()).sort({ updatedAt: -1, createdAt: -1 }).limit(150).lean()
+      ]);
 
-      const historyRequests = await M.ODRequest.find({
-        ...baseFilter,
-        status: { $in: ['approved', 'completed', 'rejected'] }
-      }).sort({ updatedAt: -1 }).limit(100).lean();
-
-      const approvedCount = historyRequests.filter(r => r.status === 'approved' || r.status === 'completed').length;
+      const verifyRequests = rawVerify.map(enrichOdItem);
+      const historyRequests = rawHistory.map(enrichOdItem);
+      const approvedCount = historyRequests.filter(r =>
+        ['approved', 'completed', 'awaiting_outcome', 'evidence_overdue'].includes(r.status) ||
+        (userTrackId && Array.isArray(r.approvalChain) && r.approvalChain.some(a => a.approverTrackId === userTrackId && a.status === 'approved'))
+      ).length;
 
       return res.json({
         ok: true,
@@ -1243,7 +1267,13 @@ router.get('/:id', validate(S['GET /:id']), async (req, res) => {
       console.warn('[OD Student Summary calculation error]:', sumErr.message);
     }
 
-    return res.json({ ok: true, request, history, verificationScore, tracker, studentSummary });
+    const enrichedRequest = {
+      ...request,
+      eventSelection: request.eventId ? 'Registered Academic Event' : 'Custom Event Entry',
+      coverageLabel: formatCoverageLabel(request.coverage, request.periods),
+      workflowSteps: buildOdWorkflowSteps(request)
+    };
+    return res.json({ ok: true, request: enrichedRequest, history, verificationScore, tracker, studentSummary });
   } catch (err) {
     console.error('[OD Detail Error]:', err);
     return res.status(500).json({ error: 'Failed to retrieve OD detail' });

@@ -893,7 +893,7 @@ function showDisabledNotice(event, portalTitle) {
     event.preventDefault();
     event.stopPropagation();
   }
-  showToast('<re-icon icon="lock"></re-icon> ' + portalTitle + ' is currently disabled by administrator for maintenance.');
+  dbToast('<re-icon icon="lock"></re-icon> ' + portalTitle + ' is currently disabled by administrator for maintenance.');
 }
 
 // ── REQUEST ACCESS MODAL HANDLERS ──
@@ -951,7 +951,7 @@ function submitAccessRequest(event) {
   var reason = (document.getElementById('req-reason') || {}).value || '';
 
   if (!reason.trim()) {
-    showToast('<re-icon icon="alert-triangle"></re-icon> Please enter a reason for requesting access.');
+    dbToast('<re-icon icon="alert-triangle"></re-icon> Please enter a reason for requesting access.');
     return;
   }
 
@@ -983,8 +983,8 @@ function submitAccessRequest(event) {
         return data;
       });
     });
-  }).catch(function() {
-    if (typeof dbToast === 'function') dbToast('Unable to send your access request right now. Wait a few seconds and try again.', 'error');
+  }).catch(function(_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Unable to send your access request right now', 'error', _dbErr);
   });
 }
 

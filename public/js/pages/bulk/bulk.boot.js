@@ -16,15 +16,11 @@
   // ── action registry (defined in bulk.store.js) ──
   var actions = B.actions;
 
-  // ── toast ──
-  var toastTimer = null;
-  B.toast = function (msg) {
-    var t = document.getElementById('toast');
-    if (!t || !msg) return;
-    t.textContent = msg;
-    t.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.hidden = true; }, 4500);
+  // ── toast (unified dbToast) ──
+  B.toast = function (msg, type) {
+    if (typeof window.dbToast === 'function') {
+      window.dbToast(msg, type || 'info');
+    }
   };
 
   // ── busy buttons: disabled + spinner + Busy/Done label while the request runs ──
@@ -596,10 +592,10 @@
           show(firstView(), { noRoute: true });
         }
       });
-    }).catch(function () {
+    }).catch(function (_dbErr) {
       S.view = 'noaccess';
       store.render();
-      if (typeof window.dbToast === 'function') window.dbToast('Unable to load bulk imports right now. Please try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Unable to load bulk imports right now', 'error', _dbErr);
     });
     // Keep the chat list fresh (status, unread dots) without a reload.
     setInterval(function () {

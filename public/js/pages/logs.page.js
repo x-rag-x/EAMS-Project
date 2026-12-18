@@ -253,8 +253,8 @@ function setSubType(subType) {
   renderSubfilterChips();
   var runFetch = function () { return fetchLogs(true, { silentError: true }); };
   (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Filtering…', done: 'Filtered' }, runFetch) : runFetch())
-    .catch(function () {
-      if (typeof dbToast === 'function') dbToast('Something went wrong while loading the activity logs. Wait a few seconds and try again.', 'error');
+    .catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Something went wrong while loading the activity logs', 'error', _dbErr);
     });
 }
 
@@ -289,8 +289,8 @@ function refreshCurrentLogs() {
   loadStats();
   var runFetch = function () { return fetchLogs(true, { silentError: true }); };
   (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, runFetch) : runFetch())
-    .catch(function () {
-      if (typeof dbToast === 'function') dbToast('Unable to load the activity logs right now. Wait a few seconds and try again.', 'error');
+    .catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Unable to load the activity logs right now', 'error', _dbErr);
     });
 }
 
@@ -361,7 +361,7 @@ function fetchLogs(reset, opts) {
     .catch(function (err) {
       isLoading = false;
       if (silentError) throw err;
-      if (typeof dbToast === 'function') dbToast('Unable to load the activity logs right now. Wait a few seconds and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to load the activity logs right now', 'error', err);
     });
 }
 
@@ -370,8 +370,8 @@ function loadMoreLogs() {
     var btn = document.getElementById('btn-load-more');
     var runFetch = function () { return fetchLogs(false, { silentError: true }); };
     (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, runFetch) : runFetch())
-      .catch(function () {
-        if (typeof dbToast === 'function') dbToast('We couldn’t load the activity logs just now. Please try again.', 'error');
+      .catch(function (_dbErr) {
+        if (typeof dbToast === 'function') dbToast('We couldn’t load the activity logs just now', 'error', _dbErr);
       });
   }
 }
@@ -596,7 +596,7 @@ function formatRelativeTime(isoString) {
 function copyTrackId(event, trackId) {
   event.stopPropagation();
   navigator.clipboard.writeText(trackId).then(function () {
-    showToast('Copied ' + trackId, 'info', 'clipboard-list');
+    dbToast('Copied ' + trackId + '.', 'info');
   });
 }
 
@@ -622,8 +622,8 @@ function openLogDetail(idOrTrackId) {
       }
       renderModalDetailContent(log);
     })
-    .catch(function () {
-      if (typeof dbToast === 'function') dbToast('The log details weren’t loaded. Give it another try.', 'error');
+    .catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t load the log details', 'error', _dbErr);
       body.innerHTML = '<div style="color:var(--danger);padding:20px;">The log details weren’t loaded. Give it another try.</div>';
     });
 }
@@ -887,8 +887,8 @@ function exportFilteredCSV() {
         window.URL.revokeObjectURL(url);
         return true;
       });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Couldn’t export the logs. Check your connection and try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t export the logs', 'error', _dbErr);
   });
 }
 
@@ -942,48 +942,15 @@ function confirmClearLogs() {
         }
         return data;
       });
-  }).catch(function () {
+  }).catch(function (_dbErr) {
     closeClearLogsModal();
-    if (typeof dbToast === 'function') dbToast('Clearing the logs didn’t work. Please try again in a moment.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t clear the logs', 'error', _dbErr);
   });
 }
 
-// TOAST MESSAGE
-function showToast(msg, type, customIcon) {
-  var toast = document.getElementById('app-toast');
-  var text = document.getElementById('toast-text');
-  var icon = document.getElementById('toast-icon');
-  if (!toast || !text) return;
-
-  var cleanMsg = msg;
-  var iconName = customIcon || '';
-
-  if (typeof msg === 'string' && msg.indexOf('<re-icon') !== -1) {
-    var match = msg.match(/icon=["']([^"']+)["']/);
-    if (match && !iconName) {
-      iconName = match[1];
-    }
-    cleanMsg = msg.replace(/<re-icon[^>]*><\/re-icon>/gi, '').trim();
-  }
-
-  if (!iconName) {
-    iconName = type === 'error' ? 'x-circle' : (type === 'warn' ? 'alert-triangle' : (type === 'success' ? 'check-circle' : 'info-circle'));
-  }
-
-  if (icon) {
-    icon.innerHTML = '<re-icon icon="' + iconName + '" size="16"></re-icon>';
-  }
-  text.textContent = cleanMsg;
-
-  toast.classList.remove('toast-info', 'toast-success', 'toast-warn', 'toast-error');
-  var typeClass = type === 'error' ? 'toast-error' : (type === 'warn' ? 'toast-warn' : (type === 'success' ? 'toast-success' : 'toast-info'));
-  toast.classList.add(typeClass);
-  toast.classList.add('show');
-
-  clearTimeout(toast._tid);
-  toast._tid = setTimeout(function () {
-    toast.classList.remove('show');
-  }, 3200);
+// Unified toast helper: always routes to dbToast
+function showToast(msg, type) {
+  if (typeof window.dbToast === 'function') window.dbToast(msg, type || 'info');
 }
 
 function copySessionId(e, sessId) {
@@ -991,7 +958,7 @@ function copySessionId(e, sessId) {
   if (!sessId) return;
   if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(sessId).then(function () {
-      showToast('Session ID copied to clipboard: ' + sessId, 'success');
+      dbToast('Session ID copied to clipboard.', 'success');
     }).catch(function () {
       if (typeof showPrompt === 'function') {
         showPrompt('Press Ctrl+C to copy Session ID:', sessId, 'Copy Session ID');

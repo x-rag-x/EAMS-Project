@@ -81,7 +81,7 @@ module.exports = {
   },
   'POST /logout': {
     body: z.object({
-      method: z.enum(['auto', 'manual']).optional()
+      method: z.enum(['auto', 'manual', 'forced', 'account_deactivated']).optional()
     }).strict()
   },
   'GET /device-challenge': {

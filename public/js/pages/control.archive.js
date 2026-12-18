@@ -62,7 +62,7 @@
   var get = function (path) { return apiCall('GET', API + path, null, { cache: false }); };
   var post = function (path, body) { return apiCall('POST', API + path, body || {}); };
   var data = function (r) { return r && r.data !== undefined ? r.data : r; };
-  var say = function (message, type) { showToast(message, type || 'info'); };
+  var say = function (message, type) { dbToast(message, type || 'info'); };
 
   /** A locked vault anywhere brings back the Locked screen (A-S6). */
   function failed(err) {

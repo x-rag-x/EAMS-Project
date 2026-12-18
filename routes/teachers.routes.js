@@ -863,7 +863,7 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
     }
 
     if (active !== undefined) teacher.active = Boolean(active);
-    if (status !== undefined) teacher.active = status === 'active';
+    if (status !== undefined) teacher.active = status !== 'inactive';
 
     await teacher.save();
 
@@ -873,9 +873,10 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
 
     // Sync shadow user
     let shadowUser = await M.User.findOne({ username: oldUsername, role: 'teacher' });
+    let prevShadowStatus = null;
     let effectiveStatus = status || (active !== undefined ? (active ? 'active' : 'inactive') : null);
     if (shadowUser) {
-      const prevShadowStatus = shadowUser.status;
+      prevShadowStatus = shadowUser.status;
       if (username && teacher.username !== shadowUser.username) {
         const shadowClash = await M.User.findOne({ username: teacher.username, _id: { $ne: shadowUser._id } });
         if (shadowClash) {
@@ -886,7 +887,17 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
       if (active !== undefined) shadowUser.status = active ? 'active' : 'inactive';
       if (status) shadowUser.status = status;
       effectiveStatus = shadowUser.status;
+      if (effectiveStatus === 'active') {
+        shadowUser.failedLogins = 0;
+        shadowUser.lockedUntil = null;
+      }
       await shadowUser.save();
+      if (effectiveStatus === 'active' && (shadowUser.trackId || teacher.trackId)) {
+        await M.LoginHistory.updateOne(
+          { trackId: shadowUser.trackId || teacher.trackId },
+          { $set: { failedLogins: 0, lockedUntil: null } }
+        ).catch(() => {});
+      }
       if (prevShadowStatus !== effectiveStatus) {
         if (prevShadowStatus !== 'active' && effectiveStatus === 'active') {
           await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
@@ -929,6 +940,42 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'teachers
         changes: { before, after: safeTeacher }
       }
     );
+    if (prevShadowStatus && effectiveStatus && prevShadowStatus !== effectiveStatus) {
+      const restrictedSet = ['restricted', 'locked', 'suspended'];
+      const enteredRestricted = restrictedSet.includes(effectiveStatus);
+      const exitedRestricted = restrictedSet.includes(prevShadowStatus) && effectiveStatus === 'active';
+      if (enteredRestricted || exitedRestricted) {
+        const customReason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+        const secAction = enteredRestricted
+          ? (effectiveStatus === 'locked' ? 'Account Locked' : 'Account Restricted')
+          : (prevShadowStatus === 'restricted' ? 'Account Unrestricted' : 'Account Unlocked');
+        const reasonText = customReason || (enteredRestricted
+          ? `Status changed to ${effectiveStatus} in Teachers portal`
+          : `${prevShadowStatus === 'restricted' ? 'Restriction lifted' : 'Unlocked'} in Teachers portal`);
+        await logAction(
+          req.user.trackId || req.user._id,
+          req.user.name,
+          req.user.role,
+          secAction,
+          `${secAction} for user: ${teacher.username} · ${reasonText}`,
+          'security',
+          enteredRestricted ? 'warning' : 'info',
+          req.ip,
+          req.user.sessionId,
+          {
+            module: 'admin',
+            subType: 'status-change',
+            trackId: req.user.trackId,
+            targetTrackId: teacher.trackId || (shadowUser && shadowUser.trackId) || '',
+            targetUsername: teacher.username,
+            targetName: teacher.fullName || teacher.username,
+            targetRole: 'teacher',
+            reason: reasonText,
+            changes: { before: { status: prevShadowStatus }, after: { status: effectiveStatus } }
+          }
+        );
+      }
+    }
     res.json({ ...safeTeacher, name: teacher.fullName, empId: teacher.employeeNo, dept: teacher.department, deptId: teacher.deptId, deptCode: teacher.deptCode, desig: teacher.designation });
   } catch (err) {
     if (err.code === 11000) {

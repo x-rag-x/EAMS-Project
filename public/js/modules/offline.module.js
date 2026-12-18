@@ -289,7 +289,7 @@
           await run();
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Unable to sync your changes right now. Try again, or reload the page if it keeps happening.', 'error');
+        if (typeof dbToast === 'function') dbToast('Unable to sync your changes right now', 'error', err);
       } finally {
         _syncInProgress = false;
         this.updateStatusPill();
@@ -473,7 +473,7 @@
               await runRevert();
             }
           } catch (e) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t sync your changes. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t sync your changes', 'error', e);
           }
         });
 
@@ -514,7 +514,7 @@
               await runKeep();
             }
           } catch (e) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t sync your changes. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t sync your changes', 'error', e);
           }
         });
       });

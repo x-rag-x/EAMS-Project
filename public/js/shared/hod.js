@@ -64,7 +64,7 @@
           ? await withBtn(btn || null, { busy: 'Permitting…', done: 'Permitted' }, run)
           : await run();
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Permitting the leave didn’t work. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Permitting the leave didn’t work', 'error', err);
         throw err;
       }
     },

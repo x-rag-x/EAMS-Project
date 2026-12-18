@@ -25,8 +25,14 @@ const usersListQuery = listQuery.extend({
   sortBy: z.enum(['name', 'fullName', 'username', 'role', 'status', 'department', 'lastLogin', 'email', 'employeeNo', 'registerNo']).optional()
 }).strict();
 
+const restrictionHistoryQuery = listQuery.extend({
+  type: z.enum(['all', 'restricted', 'unrestricted']).optional(),
+  role: z.enum(['all', 'teacher', 'student', 'admin']).optional()
+}).strict();
+
 module.exports = {
   'GET /': { query: usersListQuery },
+  'GET /restriction-history': { query: restrictionHistoryQuery },
   'PUT /:id': {
     params: z.object({ id: f.ref }).strict(),
     body: z.object({
@@ -40,7 +46,8 @@ module.exports = {
       deptId: f.ref.nullable().optional(),
       department: optText(100, 'department').optional(),
       username: z.string().trim().min(2).max(64).regex(/^[A-Za-z0-9._@-]+$/).optional(),
-      status: z.enum(['active', 'inactive', 'locked']).optional(),
+      status: z.enum(['active', 'inactive', 'locked', 'restricted', 'suspended']).optional(),
+      reason: optText(300, 'reason').optional(),
       active: z.boolean().optional(),
       deptCode: z.union([f.deptCode, z.literal('')]).optional(),
       designation: optText(64, 'designation').optional(),
@@ -76,12 +83,16 @@ module.exports = {
     }).strict()
   },
   'POST /:id/unlock': {
-    params: z.object({ id: f.ref }).strict()
+    params: z.object({ id: f.ref }).strict(),
+    body: z.object({
+      reason: optText(300, 'reason').optional()
+    }).strict().optional()
   },
   'POST /bulk-action': {
     body: z.object({
       userIds: f.idList,
-      action: z.enum(['activate', 'deactivate', 'lock', 'unlock', 'delete', 'require-password-change'])
+      action: z.enum(['activate', 'deactivate', 'restrict', 'lock', 'unlock', 'delete', 'require-password-change']),
+      reason: optText(300, 'reason').optional()
     }).strict()
   },
   'DELETE /:id': {

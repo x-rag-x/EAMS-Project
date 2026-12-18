@@ -104,28 +104,9 @@
   }
 
   function toast(msg, undo) {
-    var box = document.getElementById('wf-toasts');
-    if (!box) {
-      box = document.createElement('div');
-      box.id = 'wf-toasts';
-      box.className = 'wf-toasts';
-      box.setAttribute('role', 'status');
-      box.setAttribute('aria-live', 'polite');
-      document.body.appendChild(box);
+    if (typeof window.dbToast === 'function') {
+      window.dbToast(msg, 'info', '', undo ? { action: { label: 'Undo', onClick: undo }, duration: 4500 } : null);
     }
-    var t = document.createElement('div');
-    t.className = 'toast';
-    t.innerHTML = '<span>' + esc(msg) + '</span>';
-    if (undo) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = 'Undo';
-      b.onclick = function () { undo(); t.remove(); };
-      t.appendChild(b);
-    }
-    box.appendChild(t);
-    while (box.children.length > 3) box.firstChild.remove();
-    setTimeout(function () { if (t.isConnected) t.remove(); }, 4200);
   }
 
   function copyText(text, okMsg) {

@@ -1,23 +1,32 @@
 /* ============================================================================
- * Toast engine — one system for the whole app.
+ * Toast engine — one system for the whole app (`dbToast`).
  *
- * Every page shows its messages through `dbToast`. The older helpers
- * (`showToast`, `toast`, `errToast`) are kept as thin aliases so untouched
- * pages keep working, and every alias renders the same stacked toast.
+ * Every page shows its messages through `dbToast`. Older helpers
+ * (`showToast`, `toast`, `errToast`, `msgToast`) are thin aliases so untouched
+ * callers render in the same bottom-right `dbToast` stack.
  *
- * Toasts no longer replace each other: each call creates its own card in the
- * bottom-right stack. Up to DB_TOAST_MAX_VISIBLE cards are shown at a time;
- * the rest wait their turn and appear one by one as space frees up. A saving
- * card stays until its result arrives and is then updated in place.
+ * Key guarantees:
+ * 1. Stack one by one: each distinct message gets its own card in the
+ *    bottom-right stack (up to DB_TOAST_MAX_VISIBLE visible; extras queue).
+ * 2. Deduplication: repeated clicks or duplicate calls with the same message
+ *    never stack a second card — the active card resets its closing timer and
+ *    pulses gently to acknowledge the action.
+ * 3. Hover resets timer: hovering (or focusing) a toast stops the timer bar
+ *    immediately and resets its closing time back to the full duration.
+ *    Leaving starts a fresh full countdown.
+ * 4. Plain-English real error explanations inside `dbToast`: pass an Error or
+ *    API failure as the 3rd argument (`dbToast('Couldn’t retry the failed emails', 'error', err)`)
+ *    or as the 1st argument (`dbToast(err, 'error')`) and `dbToast` explains
+ *    the real cause in plain English with zero technical words or raw keys.
  * ========================================================================== */
 
 var _toastQueue = [];          // calls made while the page loader is still on screen
 var _loaderActive = true;
 var _dbToastTimer = null;      // legacy handle (kept for pages that read it)
-var _dbToastDuration = 2000;   // legacy base duration (kept for pages that read it)
+var _dbToastDuration = 2600;   // legacy base duration (kept for pages that read it)
 
-var DB_TOAST_MAX_VISIBLE = 4;
-var DB_TOAST_DURATION = { success: 2400, info: 2800, warn: 4200, error: 4800, saving: 0 };
+var DB_TOAST_MAX_VISIBLE = 5;
+var DB_TOAST_DURATION = { success: 2600, info: 3000, warn: 4400, error: 5200, saving: 0 };
 var DB_TOAST_LEAVE_MS = 200;
 
 var _dbToastStackEl = null;
@@ -33,12 +42,275 @@ var _DB_TOAST_ICONS = {
   info: 'info-circle'
 };
 
+/* ── plain-English error translation (internal to dbToast) ───────────────── */
+
+var _DB_FIELD_LABELS = {
+  deptid: 'department',
+  departmentid: 'department',
+  dept: 'department',
+  classid: 'class',
+  subjectid: 'subject',
+  subjectcode: 'subject code',
+  teacherid: 'faculty member',
+  facultyid: 'faculty member',
+  studentid: 'student',
+  roomid: 'room',
+  hallid: 'hall',
+  userid: 'user',
+  regno: 'register number',
+  rollno: 'roll number',
+  trackid: 'tracking ID',
+  startdate: 'start date',
+  enddate: 'end date',
+  fromdate: 'start date',
+  todate: 'end date',
+  academicyear: 'academic year',
+  academicyearid: 'academic year',
+  regulationid: 'regulation',
+  semester: 'semester',
+  period: 'period',
+  email: 'email address',
+  phone: 'phone number',
+  mobile: 'mobile number',
+  password: 'password',
+  currentpassword: 'current password',
+  newpassword: 'new password',
+  confirmpassword: 'password confirmation',
+  username: 'username',
+  fullname: 'full name',
+  name: 'name',
+  title: 'title',
+  reason: 'reason',
+  remarks: 'remarks',
+  notes: 'notes',
+  date: 'date',
+  time: 'time',
+  batch: 'batch',
+  section: 'section',
+  code: 'code',
+  otp: 'verification code',
+  pin: 'PIN',
+  designation: 'designation',
+  role: 'role',
+  status: 'status',
+  type: 'type',
+  file: 'file',
+  url: 'link'
+};
+
+function _dbIsErrorLike(val) {
+  if (!val || typeof val !== 'object') return false;
+  if (val instanceof Error) return true;
+  return Boolean(
+    typeof val.message === 'string' ||
+    typeof val.error === 'string' ||
+    typeof val.status === 'number' ||
+    val.isHttpError ||
+    val.isParseError ||
+    val._toastShown ||
+    (val.data && (val.data.error || val.data.message || Array.isArray(val.data.fields)))
+  );
+}
+
+function _dbHumanizeFieldKey(rawKey) {
+  if (!rawKey) return '';
+  var cleaned = String(rawKey)
+    .replace(/^(body|query|params|data)\./i, '')
+    .replace(/\[\d+\]/g, '')
+    .split('.')
+    .pop();
+  if (!cleaned) return '';
+  var lookup = cleaned.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (_DB_FIELD_LABELS[lookup]) return _DB_FIELD_LABELS[lookup];
+  return cleaned
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\bId\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function _dbCleanTechnicalText(raw) {
+  if (raw == null) return '';
+  var text = String(raw).replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+
+  text = text.replace(/^(TypeError|SyntaxError|ReferenceError|RangeError|Error|MongoServerError|MongoError|ValidationError|CastError|AbortError)\s*:\s*/i, '');
+  text = text.replace(/^HTTP\s+\d{3}\s*(from\s+\S+)?\s*:?\s*/i, '');
+  text = text.replace(/^Request failed with status\s+\d{3}\.?\s*/i, '');
+
+  if (/failed to fetch|networkerror|load failed|err_network|err_internet|net::err_|network request failed|unable to reach server/i.test(text)) {
+    return 'your internet connection was lost or the server could not be reached. Check your connection and try again.';
+  }
+  if (/request timeout|timed out|etimedout|econnaborted|timeout\s*\(\d+ms\)/i.test(text)) {
+    return 'the server took too long to respond. Please try again in a moment.';
+  }
+  if (/malformed json|non-json response|unexpected token|unexpected end of json|json\.parse/i.test(text)) {
+    return 'the server sent an unreadable reply. Please try again in a moment.';
+  }
+  if (/e11000|duplicate key/i.test(text)) {
+    return 'a matching record already exists. Check for duplicates and try again.';
+  }
+  if (/cast to objectid failed|invalid objectid|bson|mongoose|mongodb/i.test(text)) {
+    return 'the selected record could not be recognized. Refresh the page and try again.';
+  }
+  if (/jwt expired|invalid token|token expired|authentication failed|session expired|unauthorized/i.test(text)) {
+    return 'your sign-in session has expired. Please sign in again.';
+  }
+  if (/forbidden|insufficient permission|access denied|not authorized|unauthorized role/i.test(text)) {
+    return 'your account does not have permission to perform this action.';
+  }
+  if (/rate limit|too many requests|429/i.test(text)) {
+    return 'too many requests were sent too quickly. Please wait a moment and try again.';
+  }
+  if (/service temporarily unavailable|503|bad gateway|502|504|gateway timeout/i.test(text)) {
+    return 'the service is temporarily unavailable. Please wait a moment and try again.';
+  }
+  if (/internal server error|status\s*500|\b500\b/i.test(text)) {
+    return 'the server ran into an unexpected problem. Please try again shortly.';
+  }
+  if (/payload too large|entity too large|413/i.test(text)) {
+    return 'the file or information you sent is too large. Please make it smaller and try again.';
+  }
+  if (/econnrefused|enotfound|ehostunreach|socket hang up/i.test(text)) {
+    return 'the server could not be reached right now. Please try again shortly.';
+  }
+  if (/check the console\s*\(f12\)/i.test(text)) {
+    return 'Something went wrong while loading this page. Please refresh and try again.';
+  }
+
+  text = text.replace(/\b(?:body|query|params)\.([a-zA-Z0-9_.]+)\s*:/g, function (_, k) {
+    var label = _dbHumanizeFieldKey(k);
+    return label ? (label.charAt(0).toUpperCase() + label.slice(1) + ':') : '';
+  });
+
+  text = text.replace(/\bfrom\s+\/api\/[^\s,;)]+/gi, '');
+  text = text.replace(/\s+at\s+\S+\s+\([^)]+\).*/g, '');
+  text = text.replace(/\(\s*status\s*\d{3}\s*\)/gi, '');
+  text = text.replace(/\bHTTP\s+\d{3}\b/gi, '');
+  text = text.replace(/\bundefined\b|\bnull\b|\bNaN\b/g, 'missing value');
+  text = text.replace(/\s+/g, ' ').trim();
+  return text;
+}
+
+function _dbStatusFallback(status) {
+  switch (Number(status)) {
+    case 400: return 'some of the entered details are invalid or incomplete. Please check and try again.';
+    case 401: return 'your sign-in session has expired. Please sign in again.';
+    case 403: return 'your account does not have permission for this action.';
+    case 404: return 'the requested record could not be found — it may have been removed.';
+    case 409: return 'this conflicts with an existing record. Refresh and try again.';
+    case 413: return 'the file or data you sent is too large.';
+    case 422: return 'some details could not be accepted. Please review the form and try again.';
+    case 429: return 'too many requests were sent too quickly. Please wait a moment and try again.';
+    case 500: return 'the server ran into an unexpected problem. Please try again shortly.';
+    case 502:
+    case 503:
+    case 504: return 'the service is temporarily unavailable. Please wait a moment and try again.';
+    default: return '';
+  }
+}
+
+function _dbExtractFieldReason(data) {
+  if (!data || typeof data !== 'object') return '';
+  if (Array.isArray(data.fields) && data.fields.length) {
+    var parts = data.fields.slice(0, 2).map(function (f) {
+      var label = _dbHumanizeFieldKey(f.path || f.field || f.param || '');
+      var msg = _dbCleanTechnicalText(f.message || f.msg || 'is not valid');
+      return label ? (label.charAt(0).toUpperCase() + label.slice(1) + ': ' + msg) : msg;
+    }).filter(Boolean);
+    if (parts.length) return parts.join('. ');
+  }
+  if (Array.isArray(data.details) && data.details.length) {
+    var dParts = data.details.slice(0, 2).map(function (d) {
+      if (typeof d === 'string') return _dbCleanTechnicalText(d);
+      var label = _dbHumanizeFieldKey(d.path || d.field || '');
+      var msg = _dbCleanTechnicalText(d.message || d.msg || '');
+      return label && msg ? (label.charAt(0).toUpperCase() + label.slice(1) + ': ' + msg) : msg;
+    }).filter(Boolean);
+    if (dParts.length) return dParts.join('. ');
+  }
+  return '';
+}
+
+function _dbSentence(text) {
+  var s = String(text || '').trim();
+  if (!s) return '';
+  s = s.charAt(0).toUpperCase() + s.slice(1);
+  if (!/[.!?]$/.test(s)) s += '.';
+  return s;
+}
+
+function _dbExplainError(err, actionContext) {
+  var prefix = String(actionContext || '').trim().replace(/[.!?\s]+$/, '');
+  var status = null;
+  var rawMsg = '';
+  var fieldReason = '';
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    var offlineReason = 'your internet connection is offline. Reconnect and try again.';
+    return prefix ? _dbSentence(prefix + ' because ' + offlineReason) : _dbSentence(offlineReason);
+  }
+
+  if (typeof err === 'string') {
+    rawMsg = err;
+  } else if (err && typeof err === 'object') {
+    status = err.status || (err.data && err.data.status) || null;
+    fieldReason = _dbExtractFieldReason(err.data || err);
+    rawMsg = (err.data && (err.data.error || err.data.message)) || err.error || err.message || '';
+  }
+
+  var reason = fieldReason || _dbCleanTechnicalText(rawMsg);
+
+  if (/^(failed|error|request failed|something went wrong|unknown error|operation failed|action failed|mail retry failed|failed to .+)\.?$/i.test(reason)) {
+    reason = '';
+  }
+
+  if (!reason && status) {
+    reason = _dbStatusFallback(status);
+  }
+
+  if (!reason) {
+    if (prefix) {
+      return _dbSentence(prefix + ' because the server could not complete the request');
+    }
+    return 'The server could not complete your request.';
+  }
+
+  var lowerReason = reason.toLowerCase();
+  if (!prefix || (prefix.length > 8 && lowerReason.indexOf(prefix.toLowerCase().slice(0, 14)) !== -1)) {
+    return _dbSentence(reason);
+  }
+
+  if (/^(your |the |a |an |this |some |too many )/i.test(reason)) {
+    var lowered = reason.charAt(0).toLowerCase() + reason.slice(1);
+    return _dbSentence(prefix + ' because ' + lowered);
+  }
+
+  return _dbSentence(prefix + ': ' + reason);
+}
+
+function _dbToastSanitizeMessage(msg, state) {
+  if (state !== 'error' && state !== 'warn') return msg;
+  var text = msg == null ? '' : String(msg);
+  if (!text) return text;
+  var iconPrefix = text.match(/^\s*<re-icon\s+icon=["']([a-z0-9_-]+)["'][^>]*><\/re-icon>\s*/i);
+  var body = iconPrefix ? text.slice(iconPrefix[0].length) : text;
+  if (/failed to fetch|networkerror|malformed json|non-json response|request timeout|HTTP\s+\d{3}|E11000|CastError|ObjectId|check the console\s*\(f12\)|\b(body|query|params)\.[a-zA-Z0-9_]+:|Request failed with status\s+\d{3}/i.test(body)) {
+    var cleaned = _dbSentence(_dbCleanTechnicalText(body));
+    return iconPrefix ? (iconPrefix[0] + cleaned) : cleaned;
+  }
+  return text;
+}
+
 /* ── small helpers ───────────────────────────────────────────────────────── */
 
 function _dbToastNormState(state) {
-  var s = String(state || 'info').toLowerCase();
-  if (s === 'warning') return 'warn';
-  if (s === 'danger' || s === 'failed' || s === 'failure') return 'error';
+  var s = String(state || 'info').toLowerCase().trim();
+  if (s === 'warning' || s === 'amber') return 'warn';
+  if (s === 'danger' || s === 'failed' || s === 'failure' || s === 'err' || s === 'red') return 'error';
+  if (s === 'ok' || s === 'green') return 'success';
   if (s === 'black') return 'info';
   if (['saving', 'success', 'error', 'warn', 'info'].indexOf(s) === -1) return 'info';
   return s;
@@ -54,7 +326,6 @@ function _dbToastTextNode(msg) {
   var span = document.createElement('span');
   span.className = 'db-toast-text';
   var text = msg == null ? '' : String(msg);
-  // Safely parse a leading <re-icon icon="...">...</re-icon> without innerHTML; all remaining text is plain text.
   var iconPrefix = text.match(/^\s*<re-icon\s+icon=["']([a-z0-9_-]+)["'][^>]*><\/re-icon>\s*/i);
   if (iconPrefix) {
     span.appendChild(_dbToastIcon(iconPrefix[1]));
@@ -64,6 +335,13 @@ function _dbToastTextNode(msg) {
     span.textContent = text;
   }
   return span;
+}
+
+function _dbToastDedupKey(state, msg, changes, key) {
+  if (key) return 'k:' + String(key);
+  var m = String(msg == null ? '' : msg).replace(/<re-icon[^>]*><\/re-icon>/gi, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  var c = String(changes == null ? '' : changes).replace(/\s+/g, ' ').trim().toLowerCase();
+  return state + '|' + m + '|' + c;
 }
 
 function _ensureDbToastContainer() {
@@ -90,79 +368,129 @@ function _dbToastIsLoaderVisible() {
 
 /* ── card lifecycle ──────────────────────────────────────────────────────── */
 
-function _dbToastBuildBody(msg, state, changes) {
+function _dbToastBuildBody(entry) {
   var body = document.createElement('div');
   body.className = 'db-toast-body';
 
   var title = document.createElement('div');
   title.className = 'db-toast-title';
-  var icon = _DB_TOAST_ICONS[state];
+  var icon = _DB_TOAST_ICONS[entry.state];
   if (icon) {
     var ic = _dbToastIcon(icon);
     ic.className = 'db-toast-icon';
     title.appendChild(ic);
     title.appendChild(document.createTextNode(' '));
   }
-  title.appendChild(_dbToastTextNode(msg));
+  title.appendChild(_dbToastTextNode(entry.msg));
   body.appendChild(title);
 
-  if (changes) {
+  if (entry.changes) {
     var sub = document.createElement('div');
     sub.className = 'db-toast-sub';
-    sub.textContent = changes;
+    sub.textContent = entry.changes;
     body.appendChild(sub);
   }
+
+  if (entry.action && typeof entry.action.onClick === 'function') {
+    var actBtn = document.createElement('button');
+    actBtn.type = 'button';
+    actBtn.className = 'db-toast-action';
+    actBtn.textContent = entry.action.label || 'Undo';
+    actBtn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      try { entry.action.onClick(); } catch (err) { console.error(err); }
+      _dbToastDismiss(entry, true);
+    });
+    body.appendChild(actBtn);
+  }
+
   return body;
+}
+
+function _dbToastResetBarFull(entry) {
+  var bar = entry.el && entry.el.querySelector('.db-toast-bar');
+  if (!bar) return;
+  bar.style.transition = 'none';
+  bar.style.transform = 'scaleX(1)';
+  void bar.offsetWidth;
 }
 
 function _dbToastAnimateBar(entry, ms) {
   var bar = entry.el && entry.el.querySelector('.db-toast-bar');
   if (!bar) return;
-  bar.style.transition = 'none';
-  bar.style.transform = 'scaleX(1)';
-  bar.getBoundingClientRect();
+  _dbToastResetBarFull(entry);
   bar.style.transition = 'transform ' + ms + 'ms linear';
   bar.style.transform = 'scaleX(0)';
 }
 
 function _dbToastStartTimer(entry, ms) {
-  if (!entry || entry.state === 'saving') return;
-  var duration = typeof ms === 'number' ? ms : (DB_TOAST_DURATION[entry.state] || 2600);
+  if (!entry || entry.state === 'saving' || entry.dismissed) return;
+  var duration = (typeof ms === 'number' && ms > 0) ? ms : (entry.baseDuration || DB_TOAST_DURATION[entry.state] || 2800);
+  entry.baseDuration = entry.baseDuration || duration;
   entry.duration = duration;
   entry.remaining = duration;
-  _dbToastAnimateBar(entry, duration);
   clearTimeout(entry.timer);
+  entry.timer = null;
+
+  if (entry.hovered || entry.focused) {
+    _dbToastResetBarFull(entry);
+    return;
+  }
+
+  _dbToastAnimateBar(entry, duration);
   entry.timer = setTimeout(function () { _dbToastDismiss(entry); }, duration);
 }
 
 function _dbToastPauseTimer(entry) {
-  if (!entry || !entry.timer) return;
+  if (!entry || entry.state === 'saving' || entry.dismissed) return;
   clearTimeout(entry.timer);
   entry.timer = null;
-  var bar = entry.el && entry.el.querySelector('.db-toast-bar');
-  if (!bar || !entry.duration) return;
-  var computed = window.getComputedStyle(bar).transform;
-  var scale = 1;
-  if (computed && computed !== 'none') {
-    var m = computed.match(/matrix\(([^,]+)/);
-    if (m) scale = parseFloat(m[1]);
-  }
-  entry.remaining = Math.max(80, Math.round(scale * entry.duration));
-  bar.style.transition = 'none';
-  bar.style.transform = 'scaleX(' + scale + ')';
+  entry.remaining = entry.baseDuration || DB_TOAST_DURATION[entry.state] || 2800;
+  _dbToastResetBarFull(entry);
 }
 
 function _dbToastResumeTimer(entry) {
   if (!entry || entry.state === 'saving' || entry.dismissed) return;
-  _dbToastStartTimer(entry, Math.max(80, entry.remaining || entry.duration || 2600));
+  if (entry.hovered || entry.focused) return;
+  _dbToastStartTimer(entry, entry.baseDuration || DB_TOAST_DURATION[entry.state] || 2800);
 }
 
 function _dbToastAttachHover(entry) {
   if (!entry.el) return;
-  entry.el.addEventListener('mouseenter', function () { _dbToastPauseTimer(entry); });
-  entry.el.addEventListener('mouseleave', function () { _dbToastResumeTimer(entry); });
-  entry.el.addEventListener('focusin', function () { _dbToastPauseTimer(entry); });
-  entry.el.addEventListener('focusout', function () { _dbToastResumeTimer(entry); });
+  entry.el.addEventListener('mouseenter', function () {
+    entry.hovered = true;
+    _dbToastPauseTimer(entry);
+  });
+  entry.el.addEventListener('mouseleave', function () {
+    entry.hovered = false;
+    _dbToastResumeTimer(entry);
+  });
+  entry.el.addEventListener('focusin', function () {
+    entry.focused = true;
+    _dbToastPauseTimer(entry);
+  });
+  entry.el.addEventListener('focusout', function (e) {
+    if (entry.el && e.relatedTarget && entry.el.contains(e.relatedTarget)) return;
+    entry.focused = false;
+    _dbToastResumeTimer(entry);
+  });
+}
+
+function _dbToastBumpExisting(entry) {
+  if (!entry || entry.dismissed) return;
+  if (entry.state !== 'saving') {
+    _dbToastStartTimer(entry, entry.baseDuration || DB_TOAST_DURATION[entry.state] || 2800);
+  }
+  if (entry.el) {
+    entry.el.classList.remove('db-toast-bump');
+    void entry.el.offsetWidth;
+    entry.el.classList.add('db-toast-bump');
+    clearTimeout(entry._bumpTimer);
+    entry._bumpTimer = setTimeout(function () {
+      if (entry.el) entry.el.classList.remove('db-toast-bump');
+    }, 320);
+  }
 }
 
 function _dbToastMount(entry) {
@@ -197,11 +525,13 @@ function _dbToastMount(entry) {
   close.addEventListener('click', function () { _dbToastDismiss(entry, true); });
   el.appendChild(close);
 
-  el.appendChild(_dbToastBuildBody(entry.msg, entry.state, entry.changes));
+  el.appendChild(_dbToastBuildBody(entry));
 
   stack.appendChild(el);
   entry.el = el;
   entry.dismissed = false;
+  entry.hovered = false;
+  entry.focused = false;
   _dbToastItems.push(entry);
 
   requestAnimationFrame(function () {
@@ -213,14 +543,17 @@ function _dbToastMount(entry) {
   if (entry.state === 'saving') {
     _dbToastSavingItem = entry;
   } else {
-    _dbToastStartTimer(entry);
+    _dbToastStartTimer(entry, entry.baseDuration);
   }
 }
 
-function _dbToastRefresh(entry, msg, state, changes) {
+function _dbToastRefresh(entry, msg, state, changes, action) {
   entry.msg = msg;
   entry.state = state;
   entry.changes = changes;
+  entry.action = action || null;
+  entry.dedupKey = _dbToastDedupKey(state, msg, changes, entry.key);
+  entry.baseDuration = DB_TOAST_DURATION[state] || 2800;
   entry.dismissed = false;
 
   var el = entry.el;
@@ -246,20 +579,21 @@ function _dbToastRefresh(entry, msg, state, changes) {
   }
 
   var oldBody = el.querySelector('.db-toast-body');
-  var newBody = _dbToastBuildBody(msg, state, changes);
+  var newBody = _dbToastBuildBody(entry);
   if (oldBody) oldBody.replaceWith(newBody); else el.appendChild(newBody);
 
   if (state === 'saving') {
     _dbToastSavingItem = entry;
     return;
   }
-  if (state !== 'saving') _dbToastStartTimer(entry);
+  _dbToastStartTimer(entry, entry.baseDuration);
 }
 
 function _dbToastDismiss(entry, instant) {
   if (!entry || entry.dismissed) return;
   entry.dismissed = true;
   clearTimeout(entry.timer);
+  clearTimeout(entry._bumpTimer);
   entry.timer = null;
   if (_dbToastSavingItem === entry) _dbToastSavingItem = null;
 
@@ -284,45 +618,112 @@ function _dbToastPump() {
   var next = _dbToastPending.shift();
   if (!next) return;
   if (!document.body) { _dbToastPending.unshift(next); return; }
+  for (var i = 0; i < _dbToastItems.length; i++) {
+    if (!_dbToastItems[i].dismissed && _dbToastItems[i].dedupKey === next.dedupKey) {
+      _dbToastBumpExisting(_dbToastItems[i]);
+      _dbToastPump();
+      return;
+    }
+  }
   _dbToastMount(next);
 }
 
 /* ── public API ──────────────────────────────────────────────────────────── */
 
 /**
- * Show one toast card.
- * @param {string} msg    Plain-English sentence.
- * @param {string} state  'saving' | 'success' | 'error' | 'warn' | 'info'
- * @param {string} [changes]  Optional second line.
- * @param {object} [opts]     { key, force }
+ * Show one toast card in the unified `dbToast` stack.
+ *
+ * @param {string|Error|object} msg  Plain-English message, or an Error/response object.
+ * @param {string} state             'success' | 'error' | 'warn' | 'info'
+ * @param {string|Error|object} [changesOrErr] Optional subtitle string, OR caught Error object for plain-English error explanation.
+ * @param {object} [opts]            { key, force, duration, action: { label, onClick } }
  */
-function dbToast(msg, state, changes, opts) {
+function dbToast(msg, state, changesOrErr, opts) {
   var o = (opts && typeof opts === 'object') ? opts : {};
   var s = _dbToastNormState(state);
+  var subText = '';
+  var finalMsg = msg;
 
-  // Nothing can be painted before <body> exists: hold the message.
+  // Resolve Error objects passed as 1st or 3rd argument directly inside dbToast
+  if (_dbIsErrorLike(msg)) {
+    if (msg._toastShown) return;
+    if (msg.name === 'AbortError' && !/timeout/i.test(String(msg.message || ''))) return;
+    finalMsg = _dbExplainError(msg, typeof changesOrErr === 'string' ? changesOrErr : '');
+  } else if (_dbIsErrorLike(changesOrErr)) {
+    if (changesOrErr._toastShown) return;
+    if (changesOrErr.name === 'AbortError' && !/timeout/i.test(String(changesOrErr.message || ''))) return;
+    finalMsg = _dbExplainError(changesOrErr, msg);
+  } else if (typeof changesOrErr === 'string') {
+    subText = changesOrErr;
+  }
+
+  var cleanMsg = _dbToastSanitizeMessage(finalMsg, s);
+  if (!cleanMsg || !String(cleanMsg).trim()) return;
+
+  var dedupKey = _dbToastDedupKey(s, cleanMsg, subText, o.key);
+
   if (!document.body && !o.force) {
-    _toastQueue.push([msg, state, changes, opts]);
+    var existsPre = _toastQueue.some(function (a) {
+      return a && _dbToastDedupKey(_dbToastNormState(a[1]), a[0], a[2], a[3] && a[3].key) === dedupKey;
+    });
+    if (!existsPre) _toastQueue.push([cleanMsg, s, subText, o]);
     return;
   }
 
-  // The splash loader owns the screen; show queued messages once it fades.
   if (!o.force && s !== 'saving' && _dbToastIsLoaderVisible()) {
-    _toastQueue.push([msg, state, changes, opts]);
+    var existsLoad = _toastQueue.some(function (a) {
+      return a && _dbToastDedupKey(_dbToastNormState(a[1]), a[0], a[2], a[3] && a[3].key) === dedupKey;
+    });
+    if (!existsLoad) _toastQueue.push([cleanMsg, s, subText, o]);
     return;
   }
 
   _loaderActive = false;
 
-  // A result always lands on the saving card it belongs to.
+  // Deduplicate against currently visible toasts
+  for (var i = 0; i < _dbToastItems.length; i++) {
+    var cur = _dbToastItems[i];
+    if (!cur.dismissed && cur.dedupKey === dedupKey) {
+      if (o.action) cur.action = o.action;
+      _dbToastBumpExisting(cur);
+      return;
+    }
+  }
+
+  // Deduplicate against pending stack queue
+  for (var j = 0; j < _dbToastPending.length; j++) {
+    if (_dbToastPending[j].dedupKey === dedupKey) {
+      return;
+    }
+  }
+
   if (s !== 'saving' && _dbToastSavingItem && _dbToastSavingItem.el && !_dbToastSavingItem.dismissed) {
     var live = _dbToastSavingItem;
     _dbToastSavingItem = null;
-    _dbToastRefresh(live, msg, s, changes);
+    _dbToastRefresh(live, cleanMsg, s, subText, o.action);
     return;
   }
 
-  var entry = { id: ++_dbToastSeq, msg: msg, state: s, changes: changes, key: o.key || null, dismissed: false };
+  var baseDuration = (typeof o.duration === 'number' && o.duration > 0)
+    ? o.duration
+    : (DB_TOAST_DURATION[s] || 2800);
+
+  var entry = {
+    id: ++_dbToastSeq,
+    msg: cleanMsg,
+    state: s,
+    changes: subText,
+    key: o.key || null,
+    dedupKey: dedupKey,
+    action: o.action || null,
+    baseDuration: baseDuration,
+    duration: baseDuration,
+    remaining: baseDuration,
+    hovered: false,
+    focused: false,
+    dismissed: false
+  };
+
   if (s !== 'saving' && _dbToastItems.length >= DB_TOAST_MAX_VISIBLE) {
     _dbToastPending.push(entry);
     return;
@@ -337,7 +738,6 @@ function flushToastQueue() {
   _toastQueue = [];
   queued.forEach(function (args) {
     if (!args) return;
-    // A spinner whose result never arrived is pointless after load.
     if (_dbToastNormState(args[1]) === 'saving') return;
     dbToast(args[0], args[1], args[2], Object.assign({}, args[3], { force: true }));
   });
@@ -348,7 +748,7 @@ function clearDbToasts() {
   _dbToastItems.slice().forEach(function (entry) { _dbToastDismiss(entry, true); });
 }
 
-/* Legacy aliases: same stack, same look. */
+/* Legacy aliases: same `dbToast` stack, same look, same dedup & hover reset. */
 function showToast(msg, type) {
   return dbToast(msg, _dbToastNormState(type));
 }
@@ -390,7 +790,7 @@ function actionToast(opts) {
   if (barFill) {
     barFill.style.transition = 'none';
     barFill.style.transform = 'scaleX(1)';
-    barFill.getBoundingClientRect();
+    void barFill.offsetWidth;
     barFill.style.transition = 'transform ' + duration + 's linear';
     barFill.style.transform = 'scaleX(0)';
   }
@@ -421,8 +821,6 @@ function clearActionToastTimers() {
   if (_actionToast.interval) { clearInterval(_actionToast.interval); _actionToast.interval = null; }
 }
 
-// A page script that ran before <body> existed leaves its message in the queue.
-// Release it once the page is parsed, unless the splash loader is still up.
 if (typeof document !== 'undefined' && document.addEventListener) {
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () {
@@ -431,7 +829,6 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   }
 }
 
-// Global window exposure for unified app-wide access
 if (typeof window !== 'undefined') {
   window.showToast = showToast;
   window.showT = showToast;

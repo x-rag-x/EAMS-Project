@@ -477,15 +477,25 @@ router.get('/advisor-requests', authMiddleware, studentLeaveGuard, validate(S['G
         ]
       });
 
-      if (!hasSpecialAdvisor && !hasClassAdvised && !req.user.isAdmin) {
-        return res.status(403).json({ error: 'Access denied. Student Leave & Permission History is only available for Class Advisors.', notAdvisor: true });
-      }
+      const advisedClasses = await M.Class.find({
+        $or: [
+          { advisorTeacherId: req.user._id },
+          { advisorTeacherTrackId: req.user.trackId },
+          { advisorTeacherTrackId: teacher?.trackId }
+        ].filter(Boolean)
+      }).select('_id').lean();
+      const advisedClassIds = advisedClasses.map(c => c._id);
 
-      baseFilter.$or = [
+      const teacherOr = [
         { advisorId: req.user._id },
-        { advisorTrackId: req.user.trackId },
-        { advisorTrackId: teacher?.trackId }
+        req.user.trackId ? { advisorTrackId: req.user.trackId } : null,
+        teacher?.trackId ? { advisorTrackId: teacher.trackId } : null,
+        req.user.name ? { reviewedBy: req.user.name } : null,
+        teacher?.name ? { reviewedBy: teacher.name } : null,
+        advisedClassIds.length ? { classId: { $in: advisedClassIds } } : null
       ].filter(Boolean);
+
+      baseFilter.$or = teacherOr.length ? teacherOr : [{ _id: null }];
     }
 
     const statusParam = sanitizeToString(req.query.status);

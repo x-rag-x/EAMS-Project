@@ -357,7 +357,7 @@
           }
         })
         .catch(function (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t save changes to the shared scratchpad. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t save changes to the shared scratchpad', 'error', err);
           if (err && (err.status === 403 || err.status === 404)) {
             exitSharedView();
           }
@@ -980,8 +980,8 @@
         var firstTab = s.scopeType === 'note' ? 'notes' : ((s.tabs && s.tabs[0]) || 'notes');
         switchTab(firstTab);
       })
-      .catch(function () {
-        if (typeof dbToast === 'function') dbToast('Couldn’t open the shared scratchpad. Please try again.', 'error');
+      .catch(function (_dbErr) {
+        if (typeof dbToast === 'function') dbToast('Couldn’t open the shared scratchpad', 'error', _dbErr);
         fetchSharesList();
       });
   }
@@ -2252,8 +2252,8 @@
       var sharePromise = typeof withBtn === 'function'
         ? withBtn(shareBtn, { busy: 'Sharing…', done: 'Shared' }, shareTask)
         : shareTask();
-      sharePromise.catch(function () {
-        if (typeof dbToast === 'function') dbToast('The item wasn’t shared. Try again, or reload the page if it keeps happening.', 'error');
+      sharePromise.catch(function (_dbErr) {
+        if (typeof dbToast === 'function') dbToast('The item wasn’t shared', 'error', _dbErr);
       });
     });
 
@@ -2296,8 +2296,8 @@
           .then(function () {
             return fetchSharesList().then(renderOutgoingSharesList);
           })
-          .catch(function () {
-            if (typeof dbToast === 'function') dbToast('The item wasn’t shared. Try again, or reload the page if it keeps happening.', 'error');
+          .catch(function (_dbErr) {
+            if (typeof dbToast === 'function') dbToast('The item wasn’t shared', 'error', _dbErr);
           });
       });
     });
@@ -2316,8 +2316,8 @@
         var p = typeof withBtn === 'function'
           ? withBtn(btn, { busy: 'Removing…', done: 'Removed' }, removeTask)
           : removeTask();
-        p.catch(function () {
-          if (typeof dbToast === 'function') dbToast('Couldn’t remove the share. Please try again.', 'error');
+        p.catch(function (_dbErr) {
+          if (typeof dbToast === 'function') dbToast('Couldn’t remove the share', 'error', _dbErr);
         });
       });
     });
@@ -2337,14 +2337,8 @@
   }
 
   function toast(msg, type) {
-    if (type === 'error' && typeof window.dbToast === 'function') {
-      window.dbToast(msg, 'error');
-    } else if (typeof window.showToast === 'function') {
-      window.showToast(msg, type === 'error' ? 'red' : (type === 'warn' ? 'amber' : 'green'));
-    } else if (typeof window.notify === 'function') {
-      window.notify(msg, type);
-    } else {
-      console.log('[Scratchpad Toast]', msg);
+    if (typeof window.dbToast === 'function') {
+      window.dbToast(msg, type || 'info');
     }
   }
 

@@ -215,7 +215,7 @@
           const err = await res.json().catch(() => ({}));
           throw new Error(err.error || 'Save failed');
         }
-        if (typeof showToast === 'function') showToast('Version saved permanently.', 'success');
+        if (typeof dbToast === 'function') dbToast('Version saved permanently.', 'success');
         await this.load({ lens: 'development', workspaceId: this.workspaceId });
       } catch (err) {
         if (typeof dbToast === 'function') dbToast(err.message || 'Couldn’t save version permanently.', 'error');
@@ -235,7 +235,7 @@
           const err = await res.json().catch(() => ({}));
           throw new Error(err.error || 'Delete failed');
         }
-        if (typeof showToast === 'function') showToast('Version deleted.', 'success');
+        if (typeof dbToast === 'function') dbToast('Version deleted.', 'success');
         await this.load({ lens: 'development', workspaceId: this.workspaceId });
       } catch (err) {
         if (typeof dbToast === 'function') dbToast(err.message || 'Couldn’t delete this version.', 'error');
@@ -326,7 +326,7 @@
           await run();
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t restore the version. Check your connection and try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t restore the version', 'error', err);
       }
     }
 
@@ -587,7 +587,7 @@
           await run();
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('We couldn’t restore the version just now. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('We couldn’t restore the version just now', 'error', err);
       }
     }
 

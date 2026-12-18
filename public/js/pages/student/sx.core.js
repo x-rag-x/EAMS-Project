@@ -66,7 +66,13 @@
   SX.upload = function (url, formData) {
     return fetch(url, { method: 'POST', headers: { 'Authorization': 'Bearer ' + token() }, body: formData })
       .then(function (r) {
-        if (r.status === 401 && typeof window.doLogout === 'function') { window.doLogout(); throw new Error('Session expired'); }
+        if (r.status === 401 && typeof window.doLogout === 'function') {
+          return r.clone().json().catch(function () { return null; }).then(function (d401) {
+            var reason = typeof window.resolveAuthLogoutReason === 'function' ? window.resolveAuthLogoutReason(d401) : 'timeout';
+            window.doLogout(reason);
+            throw new Error((d401 && d401.error) || 'Session expired');
+          });
+        }
         return r.text().then(function (t) {
           var d; try { d = t ? JSON.parse(t) : {}; } catch (e) { throw new Error('Server returned an unexpected response (HTTP ' + r.status + ').'); }
           if (!r.ok || (d && d.error)) throw fail(d, r.status);

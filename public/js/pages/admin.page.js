@@ -595,8 +595,8 @@ function nav(pageName) {
           message: 'Trust & Devices Management is currently disabled by administrator for maintenance.',
           type: 'warn'
         });
-      } else if (typeof showToast === 'function') {
-        showToast('Trust & Devices Management is currently disabled by administrator.', 'warn');
+      } else if (typeof dbToast === 'function') {
+        dbToast('Trust & Devices Management is currently disabled by administrator.', 'warn');
       }
       pageName = 'dash';
     }
@@ -815,7 +815,7 @@ function nav(pageName) {
       return Promise.resolve(pageInitializers[pageName]());
     }).catch(function (err) {
       console.error(err);
-      if (typeof dbToast === 'function') dbToast('We couldn’t load this section just now. Give it another try.', 'error');
+      if (typeof dbToast === 'function') dbToast('We couldn’t load this section just now', 'error', err);
     });
   }
 }
@@ -838,8 +838,8 @@ function refreshAll() {
         resolve();
       }, null, { silentErrorToast: true });
     });
-  }).catch(function() {
-    dbToast('Unable to refresh the data right now. Check your connection and try again.', 'error');
+  }).catch(function(_dbErr) {
+    dbToast('Unable to refresh the data right now', 'error', _dbErr);
   });
 }
 
@@ -1102,7 +1102,7 @@ function clearAllLogs() {
             closeModalBg('m-dc-confirm');
           });
       }).catch(function(err) {
-        dbToast('Couldn’t clear the logs. Give it another try.', 'error');
+        dbToast('Couldn’t clear the logs', 'error', err);
       });
     });
   };
@@ -1476,7 +1476,7 @@ function expAdminRpt(type, format) {
   });
 
   if (rows.length === 0 || (rows.length === 1 && rows[0][0].indexOf('No') === 0 || rows[0][0].indexOf('<re-icon icon="hourglass"></re-icon>') === 0)) {
-    showToast('No data to export', 'warn');
+    dbToast('No data to export', 'warn');
     return;
   }
 
@@ -1487,7 +1487,7 @@ function expAdminRpt(type, format) {
     downloadCSV(allData, fileName);
   } else if (format === 'xlsx') {
     if (typeof XLSX === 'undefined') {
-      showToast('XLSX library not loaded yet', 'warn');
+      dbToast('XLSX library not loaded yet', 'warn');
       return;
     }
     var wb = XLSX.utils.book_new();
@@ -2029,7 +2029,7 @@ function clearAllNotifications() {
       });
     }).catch(function (err) {
       console.warn('[Muster] Failed to persist read-all notifications:', err);
-      if (typeof dbToast === 'function') dbToast('Couldn’t mark notifications as read. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t mark notifications as read', 'error', err);
     });
   }
 }
@@ -2049,8 +2049,8 @@ function approveRequest(id) {
       body: JSON.stringify({ read: true })
     }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Couldn’t approve the request. Please try again in a moment.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t approve the request', 'error', _dbErr);
     });
   }
   // success shown in UI; no success toast
@@ -2163,7 +2163,7 @@ function openNotifyModal(teacherId, teacherName, subjectName, className) {
 function sendNotification() {
   var message = document.getElementById('notify-msg').value.trim();
   var priority = document.getElementById('notify-priority').value;
-  if (!message) { showToast('Please enter a message', 'warn'); return; }
+  if (!message) { dbToast('Please enter a message', 'warn'); return; }
   if (!notifyTarget) { closeModalBg('m-notify'); return; }
 
   try {
@@ -2183,7 +2183,7 @@ function sendNotification() {
     // success shown in UI; no success toast
     notifyTarget = null;
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Sending the reminder didn’t work. Please try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t send the reminder', 'error', err);
   }
 }
 
@@ -2231,7 +2231,7 @@ function renderDefaulters(showFull) {
 
 function downloadDefaulters() {
   var list = window._defaultersFullList || [];
-  if (!list.length) { showToast('No defaulter data to download', 'warn'); return; }
+  if (!list.length) { dbToast('No defaulter data to download', 'warn'); return; }
   downloadCSV(
     [['Name', 'Reg No', 'Class', 'Dept', 'Attendance%']].concat(
       list.map(function (s) { return [s.name, s.regNo, s.className || '', s.deptName || '', s.pct + '%']; })
@@ -2790,7 +2790,7 @@ function openDeptAddClass(deptId) {
   closeModalBg('m-edit-dept');
   var dept = (DB.get('depts') || []).find(function (d) { return String(d._id) === String(targetDeptId); });
   if (dept && _isServiceDeptCategory(dept.category)) {
-    showToast('Service departments do not manage class sections', 'info');
+    dbToast('Service departments do not manage class sections', 'info');
     return;
   }
   openDeptStructure(targetDeptId, 'classes');
@@ -3376,8 +3376,8 @@ function saveEditDept() {
   var code = getFieldValue('ed-cd');
   var number = getFieldValue('ed-num');
   var category = document.getElementById('ed-category') ? document.getElementById('ed-category').value : 'programme';
-  if (!name || !code) { showToast('Department name and code are required', 'warn'); return; }
-  if (number && !/^\d{3}$/.test(number)) { showToast('Department Number must be exactly 3 digits', 'warn'); return; }
+  if (!name || !code) { dbToast('Department name and code are required', 'warn'); return; }
+  if (number && !/^\d{3}$/.test(number)) { dbToast('Department Number must be exactly 3 digits', 'warn'); return; }
 
   var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveEditDept"]');
   withBtn(btn, {
@@ -3395,7 +3395,7 @@ function saveEditDept() {
       return d;
     });
   }).catch(function(err) {
-    dbToast('Something went wrong while saving the department. Check your connection and try again.', 'error');
+    dbToast('Something went wrong while saving the department', 'error', err);
   });
 }
 window.saveEditDept = saveEditDept;
@@ -3406,10 +3406,10 @@ function addDept() {
   var code = getFieldValue('dept-code').toUpperCase();
   var number = getFieldValue('dept-number');
   var category = document.getElementById('dept-category') ? document.getElementById('dept-category').value : 'programme';
-  if (!name) { showToast('Department name is required', 'warn'); return; }
-  if (!twoLetterCode) { showToast('2-Letter code required (e.g. cs)', 'warn'); return; }
-  if (!code) { showToast('3-Letter code required (e.g. CSE)', 'warn'); return; }
-  if (!number || !/^\d{3}$/.test(number)) { showToast('3-digit register number required', 'warn'); return; }
+  if (!name) { dbToast('Department name is required', 'warn'); return; }
+  if (!twoLetterCode) { dbToast('2-Letter code required (e.g. cs)', 'warn'); return; }
+  if (!code) { dbToast('3-Letter code required (e.g. CSE)', 'warn'); return; }
+  if (!number || !/^\d{3}$/.test(number)) { dbToast('3-digit register number required', 'warn'); return; }
 
   var btn = document.getElementById('btn-add-dept');
   withBtn(btn, {
@@ -3428,7 +3428,7 @@ function addDept() {
       return d;
     });
   }).catch(function(err) {
-    dbToast('Adding the department didn’t work. Wait a few seconds and try again.', 'error');
+    dbToast('Couldn’t add the department', 'error', err);
   });
 }
 
@@ -3456,7 +3456,7 @@ function dDeptConfirmed(deptId, dept) {
         }, 800);
       });
     }).catch(function(err) {
-      dbToast('The department wasn’t deleted. Try again, or reload the page if it keeps happening.', 'error');
+      dbToast('Couldn’t delete the department', 'error', err);
     });
   };
   openModal_('m-dc-confirm');
@@ -5844,7 +5844,7 @@ async function unifiedDeleteClass() {
       }
     });
   }).catch(function(err) {
-    dbToast('We couldn’t delete the class just now. Wait a few seconds and try again.', 'error');
+    dbToast('We couldn’t delete the class just now', 'error', err);
   });
 }
 window.unifiedDeleteClass = unifiedDeleteClass;
@@ -6043,7 +6043,7 @@ function openRoomBoardFromClass() {
   var isRoomsHidden = (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageRooms')) ||
     Boolean(window._pubSettings && window._pubSettings.pages && (window._pubSettings.pages.pageRooms === 'hidden' || window._pubSettings.pages.pageRooms === false));
   if (isRoomsHidden) {
-    if (typeof showToast === 'function') showToast('Campus Facilities portal is currently hidden.', 'warn');
+    if (typeof dbToast === 'function') dbToast('Campus Facilities portal is currently hidden.', 'warn');
     return;
   }
   if (_currentClassRoom) {
@@ -6157,16 +6157,16 @@ function saveEditCls() {
   var name = _normalizeClassName(getFieldValue('ec-nm') || (dept ? (formatBatchShort(batch) + ' ' + dept.code + (section ? ('-' + section) : '')) : (cls ? cls.name : '')));
 
   if (!batch) {
-    showToast('Batch is required', 'warn');
+    dbToast('Batch is required', 'warn');
     return;
   }
   if (!name) {
-    showToast('Class name is required', 'warn');
+    dbToast('Class name is required', 'warn');
     return;
   }
   var dupClass = _findDuplicateClass(name, null, null, null, currentClassId);
   if (dupClass) {
-    showToast('Class "' + (dupClass.name || name) + '" already exists. Class Name must be unique.', 'warn');
+    dbToast('Class "' + (dupClass.name || name) + '" already exists. Class Name must be unique.', 'warn');
     return;
   }
 
@@ -6175,7 +6175,7 @@ function saveEditCls() {
   var rep1Id = ecRep1 ? ecRep1.value : '';
   var rep2Id = ecRep2 ? ecRep2.value : '';
   if (rep1Id && rep2Id && String(rep1Id) === String(rep2Id)) {
-    showToast('Representative 1 and Representative 2 must be different students', 'warn');
+    dbToast('Representative 1 and Representative 2 must be different students', 'warn');
     return;
   }
 
@@ -6214,7 +6214,7 @@ function saveEditCls() {
       return d;
     });
   }).catch(function (err) {
-    dbToast('Saving the class didn’t work. Try again, or reload the page if it keeps happening.', 'error');
+    dbToast('Couldn’t save the class', 'error', err);
   });
 }
 window.saveEditCls = saveEditCls;
@@ -6408,7 +6408,7 @@ function saveClassAdvisorFromModal() {
       });
   }).catch(function (err) {
     console.error('Failed to save advisor:', err);
-    dbToast('The class advisor wasn’t saved. Check your connection and try again.', 'error');
+    dbToast('Couldn’t save the class advisor', 'error', err);
   });
 }
 
@@ -6597,13 +6597,13 @@ function saveClassRepresentativesFromModal() {
   var rep2Id = s2 ? s2.value : '';
 
   if (!rep1Id) {
-    showToast('Please select at least 1 Class Representative (Primary is required)', 'warn');
+    dbToast('Please select at least 1 Class Representative (Primary is required)', 'warn');
     if (s1) s1.focus();
     return;
   }
 
   if (rep2Id && String(rep1Id) === String(rep2Id)) {
-    showToast('Representative 1 and Representative 2 must be different students', 'warn');
+    dbToast('Representative 1 and Representative 2 must be different students', 'warn');
     if (s2) s2.focus();
     return;
   }
@@ -6665,7 +6665,7 @@ function saveClassRepresentativesFromModal() {
       });
   }).catch(function(err) {
     console.error('Failed to save class representatives:', err);
-    dbToast('Something went wrong while saving the class representatives. Please try again.', 'error');
+    dbToast('Something went wrong while saving the class representatives', 'error', err);
   });
 }
 
@@ -6750,7 +6750,7 @@ function _buildCaSubjectOptions(selectedId, deptId) {
 
 function addAllDeptSubjectsToClassAssign() {
   if (!currentClassId) {
-    showToast('No class selected', 'warn');
+    dbToast('No class selected', 'warn');
     return;
   }
   var cls = (DB.get('classes') || []).find(function (c) { return String(c._id) === String(currentClassId); });
@@ -6761,7 +6761,7 @@ function addAllDeptSubjectsToClassAssign() {
 
   var deptId = cls.deptId || '';
   if (!deptId) {
-    showToast('Class has no assigned department', 'warn');
+    dbToast('Class has no assigned department', 'warn');
     return;
   }
 
@@ -6771,7 +6771,7 @@ function addAllDeptSubjectsToClassAssign() {
   });
 
   if (!deptSubjects.length) {
-    showToast('No subjects registered under this class department', 'warn');
+    dbToast('No subjects registered under this class department', 'warn');
     return;
   }
 
@@ -6821,7 +6821,7 @@ function addAllDeptSubjectsToClassAssign() {
   });
 
   if (addedCount <= 0) {
-    showToast('All department subjects (' + deptSubjects.length + ') are already in the assignment table', 'info');
+    dbToast('All department subjects (' + deptSubjects.length + ') are already in the assignment table', 'info');
   }
 }
 window.addAllDeptSubjectsToClassAssign = addAllDeptSubjectsToClassAssign;
@@ -6882,7 +6882,7 @@ function removeClassAssignRow(btn) {
   var tr = btn.closest ? btn.closest('tr') : btn.parentNode.parentNode;
   var tbody = document.getElementById('ca-rows');
   if (tbody.querySelectorAll('tr.ca-row').length <= 1) {
-    showToast('At least one row is required', 'warn'); return;
+    dbToast('At least one row is required', 'warn'); return;
   }
   var subjSel = tr.querySelector('.ca-subj');
   var tchSel = tr.querySelector('.ca-tch');
@@ -6900,7 +6900,7 @@ function saveClassSubjAssignments() {
   if (warnEl) warnEl.style.display = 'none';
 
   var rows = document.querySelectorAll('#ca-rows tr.ca-row');
-  if (!rows.length) { showToast('Add at least one row', 'warn'); return; }
+  if (!rows.length) { dbToast('Add at least one row', 'warn'); return; }
 
   var cls = (DB.get('classes') || []).find(function (c) { return String(c._id) === String(currentClassId); });
   if (!cls) { dbToast('Class not found.', 'error'); return; }
@@ -6958,7 +6958,7 @@ function saveClassSubjAssignments() {
       warnEl.textContent = '⚠ ' + errorMsg;
       warnEl.style.display = 'block';
     } else {
-      showToast(errorMsg, 'warn');
+      dbToast(errorMsg, 'warn');
     }
     return;
   }
@@ -6984,7 +6984,7 @@ function saveClassSubjAssignments() {
       });
   }).catch(function(err) {
     console.error('[Muster Save Class Assignments Error]:', err);
-    dbToast('Unable to save the subject assignments right now. Please try again in a moment.', 'error');
+    dbToast('Unable to save the subject assignments right now', 'error', err);
   });
 }
 
@@ -7078,7 +7078,7 @@ function rmAsgn(assignmentId, fromView) {
       });
     });
   }).catch(function(err) {
-    dbToast('Couldn’t remove the assignment. Give it another try.', 'error');
+    dbToast('Couldn’t remove the assignment', 'error', err);
   });
 }
 
@@ -7307,7 +7307,7 @@ function openSubjectModal(subjectId, initialTab) {
 
   var subj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(subjectId); });
   if (!subj) {
-    showToast('Subject not found in database', 'warn');
+    dbToast('Subject not found in database', 'warn');
     return;
   }
 
@@ -7473,7 +7473,7 @@ async function unifiedDeleteSubject() {
       return {};
     });
   }).catch(function(err) {
-    dbToast('Couldn’t delete the subject. Wait a few seconds and try again.', 'error');
+    dbToast('Couldn’t delete the subject', 'error', err);
   });
 }
 
@@ -7810,11 +7810,11 @@ function saveEditSubj() {
   var subjectCode = (courseCode && shortForm) ? (courseCode + '-' + shortForm) : '';
 
   if (!name || !courseCode || !shortForm) {
-    showToast('Subject Name, Course Code, and Subject Short Form are required', 'warn');
+    dbToast('Subject Name, Course Code, and Subject Short Form are required', 'warn');
     return;
   }
   if (!deptId) {
-    showToast('Please select a Department', 'warn');
+    dbToast('Please select a Department', 'warn');
     return;
   }
 
@@ -7824,7 +7824,7 @@ function saveEditSubj() {
       (s.subjectCode || '').trim().toLowerCase() === subjectCode.toLowerCase();
   });
   if (dup) {
-    showToast('Subject code "' + subjectCode + '" already exists for another subject (' + dup.name + ')', 'warn');
+    dbToast('Subject code "' + subjectCode + '" already exists for another subject (' + dup.name + ')', 'warn');
     return;
   }
 
@@ -7863,7 +7863,7 @@ function saveEditSubj() {
     var mappedTheoryId = document.getElementById('es-blend-mapped-theory-id')?.value || null;
 
     if (blendEnabled && isBlend && (blendTheorySlots + blendLabSlots <= 0)) {
-      showToast('Blend subject must have at least 1 Theory or Lab class allocated', 'warn');
+      dbToast('Blend subject must have at least 1 Theory or Lab class allocated', 'warn');
       throw new Error('Blend validation failed');
     }
 
@@ -7920,7 +7920,7 @@ function saveEditSubj() {
       return d;
     });
   }).catch(function (err) {
-    dbToast('We couldn’t save the subject just now. Try again, or reload the page if it keeps happening.', 'error');
+    dbToast('We couldn’t save the subject just now', 'error', err);
   });
 }
 
@@ -8137,19 +8137,19 @@ function addCls() {
       hallNo = sel.options[sel.selectedIndex].getAttribute('data-hall') || '';
     }
   }
-  if (!deptId) { showToast('Select a department', 'warn'); return; }
-  if (!batch) { showToast('Select a batch', 'warn'); return; }
-  if (!section) { showToast('Enter a section', 'warn'); return; }
-  if (!isDevMode() && !roomId && !hallNo) { showToast('Select an assigned room / hall', 'warn'); return; }
+  if (!deptId) { dbToast('Select a department', 'warn'); return; }
+  if (!batch) { dbToast('Select a batch', 'warn'); return; }
+  if (!section) { dbToast('Enter a section', 'warn'); return; }
+  if (!isDevMode() && !roomId && !hallNo) { dbToast('Select an assigned room / hall', 'warn'); return; }
   var dept = (DB.get('depts') || []).find(function (d) { return String(d._id) === String(deptId); });
-  if (!dept) { showToast('Selected department not found', 'warn'); return; }
+  if (!dept) { dbToast('Selected department not found', 'warn'); return; }
   var className = _normalizeClassName(getFieldValue('nc-name') || (formatBatchShort(batch) + ' ' + dept.code + '-' + section));
-  if (!className) { showToast('Class name is required', 'warn'); return; }
+  if (!className) { dbToast('Class name is required', 'warn'); return; }
   // Final duplicate check by unique Class Name and (dept, batch, section)
   var dup = _findDuplicateClass(className, deptId, batch, section, null);
   if (dup) {
     ncAutoName();
-    showToast('Class "' + (dup.name || className) + '" already exists. Class Name must be unique.', 'warn');
+    dbToast('Class "' + (dup.name || className) + '" already exists. Class Name must be unique.', 'warn');
     return;
   }
   _addingClass = true;
@@ -8190,7 +8190,7 @@ function addCls() {
 
 function openAddSubj() {
   if (!structureContext.deptId) {
-    showToast('Please explore a department first before adding a subject.', 'warn');
+    dbToast('Please explore a department first before adding a subject.', 'warn');
     return;
   }
 
@@ -8304,7 +8304,7 @@ function esScAuto() {
         warnEl.innerHTML = '<re-icon icon="alert-triangle"></re-icon> Subject Code <b>"' + escapeHtml(subjectCode) + '"</b> already exists (' + escapeHtml(dup.name) + ').';
         warnEl.style.display = 'block';
       }
-      showToast('Subject code "' + subjectCode + '" already exists (' + dup.name + ')', 'warn');
+      dbToast('Subject code "' + subjectCode + '" already exists (' + dup.name + ')', 'warn');
       if (saveBtn) { saveBtn.disabled = true; saveBtn.style.opacity = '0.5'; saveBtn.style.cursor = 'not-allowed'; }
     } else {
       if (warnEl) warnEl.style.display = 'none';
@@ -8325,11 +8325,11 @@ function addSubCtx() {
   var regulation = getFieldValue('ns-reg') || '2025';
   var subjectCode = (courseCode && shortForm) ? (courseCode + '-' + shortForm) : '';
   if (!name || !courseCode || !shortForm) {
-    showToast('Subject Name, Course Code, and Subject Short Form are required', 'warn');
+    dbToast('Subject Name, Course Code, and Subject Short Form are required', 'warn');
     return;
   }
   if (!structureContext.deptId) {
-    showToast('Please select a department first by exploring structure', 'warn');
+    dbToast('Please select a department first by exploring structure', 'warn');
     return;
   }
   var dept = DB.get('depts').find(function (d) { return d._id === structureContext.deptId; });
@@ -8339,7 +8339,7 @@ function addSubCtx() {
     return (s.subjectCode || '').trim().toLowerCase() === subjectCode.toLowerCase();
   });
   if (dup) {
-    showToast('Subject Code "' + subjectCode + '" already exists (' + dup.name + ')', 'warn');
+    dbToast('Subject Code "' + subjectCode + '" already exists (' + dup.name + ')', 'warn');
     return;
   }
 
@@ -8368,7 +8368,7 @@ function addSubCtx() {
   var labName = (getFieldValue('ns-blend-lab-nm') || '').trim();
 
   if (isBlend && (blendTheorySlots + blendLabSlots <= 0)) {
-    showToast('Blend subject must have at least 1 Theory or Lab class allocated', 'warn');
+    dbToast('Blend subject must have at least 1 Theory or Lab class allocated', 'warn');
     return;
   }
 
@@ -8550,7 +8550,7 @@ function removeAssignRow(btn) {
   var tr = btn.closest ? btn.closest('tr') : btn.parentNode.parentNode;
   var tbody = document.getElementById('sa-rows');
   if (tbody.querySelectorAll('tr.sa-row').length <= 1) {
-    showToast('At least one row is required', 'warn'); return;
+    dbToast('At least one row is required', 'warn'); return;
   }
   var clsSel = tr.querySelector('.sa-cls');
   var tchSel = tr.querySelector('.sa-tch');
@@ -8567,7 +8567,7 @@ function saveSubjAssignments() {
   var warnEl = document.getElementById('sa-warn');
   warnEl.style.display = 'none';
   var rows = document.querySelectorAll('#sa-rows tr.sa-row');
-  if (!rows.length) { showToast('Add at least one row', 'warn'); return; }
+  if (!rows.length) { dbToast('Add at least one row', 'warn'); return; }
   var assignments = [];
   var seenClasses = {};
   var errorMsg = '';
@@ -8625,7 +8625,7 @@ function apiBulkSaveAssignments(subjectId, assignments) {
       deptCode: cls.deptCode || subj.deptCode || ''
     });
   }
-  if (rowErr) { showToast(rowErr, 'warn'); return; }
+  if (rowErr) { dbToast(rowErr, 'warn'); return; }
 
   var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveSubjAssignments"]');
   withBtn(btn, {
@@ -8661,7 +8661,7 @@ function apiBulkSaveAssignments(subjectId, assignments) {
       });
   }).catch(function(err) {
     console.error('Bulk save error:', err);
-    dbToast('Unable to save the subject assignments right now. Please try again in a moment.', 'error');
+    dbToast('Unable to save the subject assignments right now', 'error', err);
   });
 }
 
@@ -8697,11 +8697,11 @@ function openClassInStudentsTab(classId) {
         if (fetchedCls && fetchedCls._id) {
           _doOpenClassInStudentsTab(fetchedCls);
         } else {
-          showToast('Could not find class information', 'warn');
+          dbToast('Could not find class information', 'warn');
         }
       })
-      .catch(function () {
-        dbToast('Failed to load class information.', 'error');
+      .catch(function (_dbErr) {
+        dbToast('Failed to load class information', 'error', _dbErr);
       });
   }
 }
@@ -8873,7 +8873,7 @@ function openStuEdit(studentId) {
         } else if (student) {
           _populateAndShowStuEditModal(student);
         } else {
-          showToast('Student not found in database', 'warn');
+          dbToast('Student not found in database', 'warn');
         }
         return fetched;
       });
@@ -9209,10 +9209,10 @@ function saveStuEdit() {
   var username = getFieldValue('edit-username') || (email ? email.split('@')[0] : '');
 
   if (!name || !regNo || !deptId || !classId) {
-    showToast('Name, Register No, Department and Class are required'); return;
+    dbToast('Name, Register No, Department and Class are required'); return;
   }
-  if (!ct) { showToast('Course Type is required', 'warn'); return; }
-  if (!branch) { showToast('Branch is required', 'warn'); return; }
+  if (!ct) { dbToast('Course Type is required', 'warn'); return; }
+  if (!branch) { dbToast('Branch is required', 'warn'); return; }
 
   var studentId = _currentEditingStudentId;
   if (!studentId) {
@@ -9220,7 +9220,7 @@ function saveStuEdit() {
     var match = allStudents.find(function (s) { return s.regNo === regNo || s.name === name; });
     if (match) studentId = match._id;
   }
-  if (!studentId) { showToast('Student not found'); return; }
+  if (!studentId) { dbToast('Student not found'); return; }
 
   var depts = Array.isArray(DB.get('depts')) ? DB.get('depts') : [];
   var classes = Array.isArray(DB.get('classes')) ? DB.get('classes') : [];
@@ -9254,7 +9254,7 @@ function saveStuEdit() {
       return d;
     });
   }).catch(function(err) {
-    dbToast('Unable to save the student right now. Give it another try.', 'error');
+    dbToast('Unable to save the student right now', 'error', err);
   });
 }
 
@@ -9263,7 +9263,7 @@ function dStuFromEdit() {
   var allStudents = (_studentData || []).concat(DB.get('students') || []);
   var student = allStudents.find(function (s) { return String(s._id) === String(studentId); });
   var sName = student ? student.name : getFieldValue('edit-name');
-  if (!studentId) { showToast('Student not found', 'warn'); return; }
+  if (!studentId) { dbToast('Student not found', 'warn'); return; }
   document.getElementById('dc-confirm-id').value = studentId;
   document.getElementById('dc-confirm-msg').textContent = 'Delete student "' + (sName || '') + '"?';
   document.getElementById('dc-confirm-btn').onclick = function () {
@@ -9282,7 +9282,7 @@ function dStuFromEdit() {
         _refreshStudentList();
         syncBadgesFromAPI();
       });
-    }).catch(function () { dbToast('Something went wrong while deleting the student. Please try again in a moment.', 'error'); });
+    }).catch(function (_dbErr) { dbToast('Something went wrong while deleting the student', 'error', _dbErr); });
   };
   openModal_('m-dc-confirm');
 }
@@ -9310,7 +9310,7 @@ function addStu() {
     var _tidEl = document.getElementById('stu-trackId');
     if (_tidEl) _tidEl.value = trackId;
   }
-  if (!trackId) { showToast('Track ID could not be generated — ensure the department has a 2-letter code', 'warn'); return; }
+  if (!trackId) { dbToast('Track ID could not be generated — ensure the department has a 2-letter code', 'warn'); return; }
   var year = document.getElementById('stu-year') ? document.getElementById('stu-year').value : '';
   var batch = document.getElementById('stu-batch') ? document.getElementById('stu-batch').value : '';
   var courseType = document.getElementById('stu-courseType') ? document.getElementById('stu-courseType').value : '';
@@ -9334,14 +9334,14 @@ function addStu() {
   }
   var cls = DB.get('classes').find(function (c) { return c._id === classId; });
 
-  if (!name) { showToast('Student name is required', 'warn'); return; }
-  if (!regNo || regNo.length < 12) { showToast('Valid 12-digit Register Number required', 'warn'); return; }
-  if (!courseType) { showToast('Course Type is required', 'warn'); return; }
-  if (!branch) { showToast('Branch is required', 'warn'); return; }
-  if (!classId) { showToast('Class is required', 'warn'); return; }
-  if (!email) { showToast('Email is required', 'warn'); return; }
+  if (!name) { dbToast('Student name is required', 'warn'); return; }
+  if (!regNo || regNo.length < 12) { dbToast('Valid 12-digit Register Number required', 'warn'); return; }
+  if (!courseType) { dbToast('Course Type is required', 'warn'); return; }
+  if (!branch) { dbToast('Branch is required', 'warn'); return; }
+  if (!classId) { dbToast('Class is required', 'warn'); return; }
+  if (!email) { dbToast('Email is required', 'warn'); return; }
   if (!_stuEmailVerified) {
-    showToast('Please confirm the email first (click the email field)', 'warn');
+    dbToast('Please confirm the email first (click the email field)', 'warn');
     document.getElementById('stu-email').focus(); return;
   }
   apiAddStudent({
@@ -10064,7 +10064,7 @@ function onStuRegNoChange() {
       return (myDeptId && String(d._id) === String(myDeptId)) || (myDInfo.name && d.name === myDInfo.name);
     });
     if (dept && myDeptObj && String(dept._id) !== String(myDeptObj._id)) {
-      showToast('As Super Admin, you can only add students for your department (' + (myDInfo.name || 'your department') + ')', 'warn');
+      dbToast('As Super Admin, you can only add students for your department (' + (myDInfo.name || 'your department') + ')', 'warn');
       return;
     }
     if (myDeptObj) dept = myDeptObj;
@@ -11684,9 +11684,9 @@ function sortTeachersBy(column) {
 
 // Exports the currently filtered + sorted teacher list to an .xlsx file
 function exportTeachersXlsx() {
-  if (typeof XLSX === 'undefined') { showToast('XLSX library not loaded yet', 'warn'); return; }
+  if (typeof XLSX === 'undefined') { dbToast('XLSX library not loaded yet', 'warn'); return; }
   var list = _getFilteredTeachers(_teacherData);
-  if (!list.length) { showToast('No teachers to export', 'warn'); return; }
+  if (!list.length) { dbToast('No teachers to export', 'warn'); return; }
   var assignments = Array.isArray(DB.get('assignments')) ? DB.get('assignments') : [];
   var headers = ['#', 'Name', 'Emp ID', 'Department', 'Designation', 'Email', 'Roles', 'Subjects'];
   var rows = list.map(function (t, i) {
@@ -11728,7 +11728,7 @@ function _confirmDeleteTeacher(tid, name, closeDetailModal) {
         _teacherData = _teacherData.filter(function (t) { return (t.trackId || t._id) !== tid; });
         _renderTeacherGrid(_teacherData);
       }).catch(function (err) {
-        dbToast('We couldn’t delete the teacher just now. Try again, or reload the page if it keeps happening.', 'error');
+        dbToast('We couldn’t delete the teacher just now', 'error', err);
       }).finally(function () {
         btn.disabled = false;
         btn.textContent = 'Confirm Delete';
@@ -12122,10 +12122,10 @@ function openTeacherModal(teacherId, initialTab) {
         _teacherData.push(t);
         openTeacherModal(t._id || teacherId, initialTab);
       } else {
-        showToast('Teacher not found', 'warn');
+        dbToast('Teacher not found', 'warn');
       }
-    }).catch(function () {
-      dbToast('Couldn’t load the teacher details. Give it another try.', 'error');
+    }).catch(function (_dbErr) {
+      dbToast('Couldn’t load the teacher details', 'error', _dbErr);
     });
     return;
   }
@@ -12178,9 +12178,9 @@ function saveTchEdit() {
   var email = (getFieldValue('td-edit-em') || '').replace(/\s+/g, '').toLowerCase();
   var username = (getFieldValue('td-edit-us') || '').replace(/\s+/g, '').toLowerCase();
   var password = getFieldValue('td-edit-pw');
-  if (!name) { showToast('Name required', 'warn'); return; }
+  if (!name) { dbToast('Name required', 'warn'); return; }
   if (!deptId) {
-    showToast('Please select a department first', 'warn');
+    dbToast('Please select a department first', 'warn');
     if (deptSel) deptSel.focus();
     return;
   }
@@ -12209,7 +12209,7 @@ function saveTchEdit() {
       return d;
     });
   }).catch(function (err) {
-    dbToast('We couldn’t save the teacher just now. Check your connection and try again.', 'error');
+    dbToast('We couldn’t save the teacher just now', 'error', err);
   });
 }
 window.saveTchEdit = saveTchEdit;
@@ -12247,20 +12247,20 @@ function addTch() {
     deptId = matchedDept._id || deptId;
   }
 
-  if (!fullName) { showToast('Full name is required', 'warn'); return; }
+  if (!fullName) { dbToast('Full name is required', 'warn'); return; }
   if (!deptId) {
-    showToast('Please select a department first', 'warn');
+    dbToast('Please select a department first', 'warn');
     if (deptSel) deptSel.focus();
     return;
   }
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    showToast('Valid email is required so the teacher can sign in', 'warn');
+    dbToast('Valid email is required so the teacher can sign in', 'warn');
     var emailEl = document.getElementById('t-em');
     if (emailEl) emailEl.focus();
     return;
   }
-  if (!uname) { showToast('Username could not be generated from email', 'warn'); return; }
-  if (!trackId) { showToast('Track ID could not be generated — enter Employee ID first', 'warn'); return; }
+  if (!uname) { dbToast('Username could not be generated from email', 'warn'); return; }
+  if (!trackId) { dbToast('Track ID could not be generated — enter Employee ID first', 'warn'); return; }
 
   var displayName = (getFieldValue('t-dn') || '').trim() || _buildTeacherDisplayName(fullName, desig, deptCode, '');
   const payload = {
@@ -12387,7 +12387,7 @@ function removeTeacherAssignRow(btn) {
   var tr = btn.closest ? btn.closest('tr') : btn.parentNode.parentNode;
   var tbody = document.getElementById('ta-rows');
   if (tbody.querySelectorAll('tr.ta-row').length <= 1) {
-    showToast('At least one row is required', 'warn'); return;
+    dbToast('At least one row is required', 'warn'); return;
   }
   var clsSel = tr.querySelector('.ta-cls');
   var subjSel = tr.querySelector('.ta-subj');
@@ -12403,7 +12403,7 @@ window.removeTeacherAssignRow = removeTeacherAssignRow;
 
 function oaat() {
   if (!currentTeacherId) {
-    showToast('Please select a teacher first', 'warn');
+    dbToast('Please select a teacher first', 'warn');
     return;
   }
 
@@ -12476,7 +12476,7 @@ function saveTeacherAssignments() {
   if (warnEl) warnEl.style.display = 'none';
 
   var rows = document.querySelectorAll('#ta-rows tr.ta-row');
-  if (!rows.length) { showToast('Add at least one row', 'warn'); return; }
+  if (!rows.length) { dbToast('Add at least one row', 'warn'); return; }
 
   var teacher = (_teacherData || []).find(function (t) { return String(t._id) === String(currentTeacherId) || String(t.trackId) === String(currentTeacherId); })
     || (DB.get('users') || []).find(function (u) { return String(u._id) === String(currentTeacherId) || String(u.trackId) === String(currentTeacherId); });
@@ -12536,7 +12536,7 @@ function saveTeacherAssignments() {
       warnEl.textContent = errorMsg;
       warnEl.style.display = 'block';
     }
-    showToast(errorMsg, 'warn');
+    dbToast(errorMsg, 'warn');
     return;
   }
 
@@ -12561,7 +12561,7 @@ function saveTeacherAssignments() {
       });
   }).catch(function(err) {
     console.error('[Muster Save Teacher Assignments Error]:', err);
-    dbToast('Unable to save the subject assignments right now. Please try again in a moment.', 'error');
+    dbToast('Unable to save the subject assignments right now', 'error', err);
   });
 }
 window.saveTeacherAssignments = saveTeacherAssignments;
@@ -13053,7 +13053,7 @@ initDB();
     if (loaderEl) loaderEl.style.display = 'none';
     var shellEl = document.getElementById('app-shell');
     if (shellEl) shellEl.classList.add('vis');
-    showToast('Something went wrong while loading the page — check the console (F12) for details', 'warn');
+    dbToast('Something went wrong while loading this page. Please refresh and try again.', 'warn');
   }
   setTimeout(updateAllSidebarBadges, 800);
 })();
@@ -13339,7 +13339,7 @@ function apiDeleteDept(id, name) {
         });
       });
   }).catch(function (err) {
-    dbToast('The department wasn’t deleted. Try again, or reload the page if it keeps happening.', 'error');
+    dbToast('Couldn’t delete the department', 'error', err);
     throw err;
   });
 }
@@ -13361,7 +13361,7 @@ function apiAddClass(data) {
         });
       });
   }).catch(function(err) {
-    dbToast('Unable to add the class right now. Please try again.', 'error');
+    dbToast('Unable to add the class right now', 'error', err);
     return null;
   });
 }
@@ -13382,7 +13382,7 @@ function apiDeleteClass(id, name) {
         });
       });
   }).catch(function(err) {
-    dbToast('We couldn’t delete the class just now. Wait a few seconds and try again.', 'error');
+    dbToast('We couldn’t delete the class just now', 'error', err);
     throw err;
   });
 }
@@ -13403,7 +13403,7 @@ function apiUpdateClass(id, data) {
         });
       });
   }).catch(function(err) {
-    dbToast('Saving the class didn’t work. Try again, or reload the page if it keeps happening.', 'error');
+    dbToast('Couldn’t save the class', 'error', err);
     return null;
   });
 }
@@ -13425,7 +13425,7 @@ function apiAddSubject(data) {
         });
       });
   }).catch(function(err) {
-    dbToast('Adding the subject didn’t work. Check your connection and try again.', 'error');
+    dbToast('Couldn’t add the subject', 'error', err);
     return null;
   });
 }
@@ -13446,7 +13446,7 @@ function apiUpdateSubject(id, data) {
         });
       });
   }).catch(function(err) {
-    dbToast('We couldn’t save the subject just now. Try again, or reload the page if it keeps happening.', 'error');
+    dbToast('We couldn’t save the subject just now', 'error', err);
     return null;
   });
 }
@@ -13467,7 +13467,7 @@ function apiDeleteSubject(id, name) {
         });
       });
   }).catch(function(err) {
-    dbToast('Couldn’t delete the subject. Wait a few seconds and try again.', 'error');
+    dbToast('Couldn’t delete the subject', 'error', err);
     throw err;
   });
 }
@@ -13530,7 +13530,7 @@ function apiDeleteTeacher(id, name) {
         });
       });
   }).catch(function(err) {
-    dbToast('We couldn’t delete the teacher just now. Try again, or reload the page if it keeps happening.', 'error');
+    dbToast('We couldn’t delete the teacher just now', 'error', err);
     throw err;
   });
 }
@@ -13552,7 +13552,7 @@ function apiUpdateTeacher(id, data, name) {
         });
       });
   }).catch(function(err) {
-    dbToast('We couldn’t save the teacher just now. Check your connection and try again.', 'error');
+    dbToast('We couldn’t save the teacher just now', 'error', err);
     return null;
   });
 }
@@ -13574,7 +13574,7 @@ function apiAddStudent(data) {
         });
       });
   }).catch(function(err) {
-    dbToast('The student wasn’t added. Please try again.', 'error');
+    dbToast('The student wasn’t added', 'error', err);
     return null;
   });
 }
@@ -13595,7 +13595,7 @@ function apiDeleteStudent(id, name) {
         });
       });
   }).catch(function(err) {
-    dbToast('Something went wrong while deleting the student. Please try again in a moment.', 'error');
+    dbToast('Something went wrong while deleting the student', 'error', err);
     throw err;
   });
 }
@@ -13616,7 +13616,7 @@ function apiUpdateStudent(id, data, name) {
       });
     });
   }).catch(function(err) {
-    dbToast('Unable to save the student right now. Give it another try.', 'error');
+    dbToast('Unable to save the student right now', 'error', err);
     return null;
   });
 }
@@ -13644,7 +13644,7 @@ function apiSaveSetting(key, value, label) {
         return d;
       });
   }).catch(function (err) {
-    dbToast('Unable to save the setting right now. Please try again in a moment.', 'error');
+    dbToast('Unable to save the setting right now', 'error', err);
     return null;
   });
 }
@@ -13688,7 +13688,7 @@ function verifySpecialPw() {
   }).catch(function(err) {
     errEl.textContent = err.message || 'Server error.';
     errEl.style.display = 'block';
-    dbToast('That wasn’t the right password. Give it another try.', 'error');
+    dbToast('That wasn’t the right password', 'error', err);
   });
 }
 
@@ -13715,7 +13715,7 @@ function toggleClearAll(master) {
 function confirmClearStorage() {
   var checked = Array.from(document.querySelectorAll('.clr-chk:checked')).map(function (c) { return c.value; });
   if (!checked.length) {
-    showToast('Nothing selected, Tick at least one item to clear.');
+    dbToast('Nothing selected, Tick at least one item to clear.');
     return;
   }
 
@@ -13763,7 +13763,7 @@ function confirmClearStorage() {
       resolve();
     });
   }).catch(function(err) {
-    dbToast('Couldn’t clear the saved data. Wait a few seconds and try again.', 'error');
+    dbToast('Couldn’t clear the saved data', 'error', err);
   });
 
 }
@@ -14019,7 +14019,7 @@ function submitBootstrapStep1() {
         return res;
       });
   }).catch(function (err) {
-    if (typeof dbToast === 'function') dbToast('Something went wrong while changing the password. Check your current password and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while changing the password. Check your current password and', 'error', err);
     showBootstrapError(err && err.message ? err.message : 'Network error while updating password');
   });
 }
@@ -14052,7 +14052,7 @@ function submitBootstrapStep2() {
         return res;
       });
   }).catch(function (err) {
-    if (typeof dbToast === 'function') dbToast('Unable to create the department right now. Wait a few seconds and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to create the department right now', 'error', err);
     showBootstrapError(err && err.message ? err.message : 'Network error while creating department');
   });
 }
@@ -14086,7 +14086,7 @@ function submitBootstrapStep3() {
         return res;
       });
   }).catch(function (err) {
-    if (typeof dbToast === 'function') dbToast('Couldn’t finish the setup. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t finish the setup', 'error', err);
     showBootstrapError(err && err.message ? err.message : 'Network error while saving profile');
   });
 }
@@ -14107,8 +14107,8 @@ function finishBootstrapAndLogout() {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + token }
       });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Signing you out didn’t work. Please try again in a moment.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t sign you out', 'error', _dbErr);
       window.location.replace('/signin?bootstrap=complete');
     });
   } else {

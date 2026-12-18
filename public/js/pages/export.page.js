@@ -259,6 +259,9 @@ async function runExportAuthorizeFlow() {
     var minDelayPromise = new Promise(function (resolve) { setTimeout(resolve, 2100); });
     var settled = await Promise.all([fetchPromise, minDelayPromise]);
     stageTimers.forEach(clearTimeout);
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState({}, '', window.location.pathname || '/export/authorize');
+    }
 
     var rawResult = settled[0];
     var res = rawResult.json;
@@ -411,8 +414,8 @@ async function runExportAuthorizeFlow() {
         var okMsg = 'Downloaded ' + finalFileName + (emailedFlag ? ' & emailed!' : '');
         if (typeof window.dbToast === 'function') {
           window.dbToast(okMsg, 'success');
-        } else if (typeof showToast === 'function') {
-          showToast(okMsg, 'success');
+        } else if (typeof dbToast === 'function') {
+          dbToast(okMsg, 'success');
         }
       }
 
@@ -448,7 +451,7 @@ async function runExportAuthorizeFlow() {
         sessionStorage.clear();
       } catch (_e) {}
       setTimeout(function () {
-        window.location.replace('/login?reason=restricted');
+        window.location.replace('/index.html?logout=restricted');
       }, 1500);
     }
   } finally {
@@ -894,7 +897,7 @@ function getActiveConfigFromModal() {
 async function handlePreviewClick() {
   var config = getActiveConfigFromModal();
   if (!config.reportType) {
-    showToast('Please select a report type first', 'error');
+    dbToast('Please select a report type first', 'error');
     return;
   }
 
@@ -902,7 +905,7 @@ async function handlePreviewClick() {
   if (isStudentReport && !config.studentId) {
     var studentSelect = document.getElementById('config-student');
     if (studentSelect && studentSelect.options.length > 1) {
-      showToast('Please choose a student for this report', 'error');
+      dbToast('Please choose a student for this report', 'error');
       studentSelect.focus();
       return;
     }
@@ -946,7 +949,7 @@ async function handlePreviewClick() {
       return res;
     });
   } catch (err) {
-    if (typeof window.dbToast === 'function') window.dbToast('We couldn’t count the records for this report just now. Try again, or reload the page if it keeps happening.', 'error');
+    if (typeof window.dbToast === 'function') window.dbToast('We couldn’t count the records for this report just now', 'error', err);
   }
 }
 window.handlePreviewClick = handlePreviewClick;
@@ -965,7 +968,7 @@ async function handleConfigFormSubmit(event) {
 
   var config = getActiveConfigFromModal();
   if (!config.reportType) {
-    showToast('Please choose a report to export', 'error');
+    dbToast('Please choose a report to export', 'error');
     return;
   }
 
@@ -973,7 +976,7 @@ async function handleConfigFormSubmit(event) {
   if (isStudentReport && !config.studentId) {
     var studentSelect = document.getElementById('config-student');
     if (studentSelect && studentSelect.options.length > 1) {
-      showToast('Please select a student for this report', 'error');
+      dbToast('Please select a student for this report', 'error');
       studentSelect.focus();
       return;
     }
@@ -1028,7 +1031,7 @@ async function executeGenerate(config) {
       });
     }).catch(function (err) {
       console.error('Authorization request failed:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Preparing the report didn’t work. Check your connection and try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Preparing the report didn’t work', 'error', err);
     });
     return;
   }
@@ -1067,7 +1070,7 @@ async function executeGenerate(config) {
     return data;
   }).catch(function(err) {
     console.error('Generation failed:', err);
-    if (typeof window.dbToast === 'function') window.dbToast('Preparing the report didn’t work. Check your connection and try again.', 'error');
+    if (typeof window.dbToast === 'function') window.dbToast('Preparing the report didn’t work', 'error', err);
   });
 }
 
@@ -1107,7 +1110,7 @@ async function triggerAuthenticatedDownload(url, defaultFilename) {
     }, 400);
   } catch (err) {
     console.error('Download error:', err);
-    if (typeof window.dbToast === 'function') dbToast('The file wasn’t downloaded. Wait a few seconds and try again.', 'error');
+    if (typeof window.dbToast === 'function') dbToast('The file wasn’t downloaded', 'error', err);
   }
 }
 
@@ -1180,14 +1183,14 @@ async function saveTemplate(payload) {
       await loadTemplates();
     });
   } catch (e) {
-    if (typeof window.dbToast === 'function') dbToast('Unable to save the template right now. Give it another try.', 'error');
+    if (typeof window.dbToast === 'function') dbToast('Unable to save the template right now', 'error', e);
   }
 }
 
 async function loadTemplate(id) {
   var tmpl = savedTemplates.find(function (t) { return t._id === id; });
   if (!tmpl) {
-    showToast('Template not found', 'error');
+    dbToast('Template not found', 'error');
     return;
   }
 
@@ -1239,7 +1242,7 @@ async function loadTemplate(id) {
     });
   }
 
-  showToast('Loaded preset: ' + (tmpl.templateName || 'Template'), 'info');
+  dbToast('Loaded preset: ' + (tmpl.templateName || 'Template'), 'info');
 }
 window.loadTemplate = loadTemplate;
 
@@ -1273,8 +1276,8 @@ async function confirmDeleteTemplateAction() {
     savedTemplates = savedTemplates.filter(function (t) { return t._id !== id; });
     await loadTemplates();
     return { id: id };
-  }).catch(function() {
-    if (typeof window.dbToast === 'function') dbToast('The template wasn’t deleted. Please try again.', 'error');
+  }).catch(function(_dbErr) {
+    if (typeof window.dbToast === 'function') dbToast('Couldn’t delete the template', 'error', _dbErr);
   });
 }
 window.confirmDeleteTemplateAction = confirmDeleteTemplateAction;
@@ -1499,7 +1502,7 @@ async function ensureTTPageSlotSource(force) {
     return rows;
   } catch (err) {
     if (env === 'development') {
-      showToast((err && err.message) || 'Development draft access is restricted.', 'warn');
+      dbToast((err && err.message) || 'Development draft access is restricted.', 'warn');
       ttState.env = 'production';
       var envSel = document.getElementById('tt-export-env-select');
       if (envSel) envSel.value = 'production';
@@ -1631,7 +1634,7 @@ async function initTTExportTab() {
       renderTTPageDropdowns();
       loadTTExportHistory();
     } catch (err) {
-      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while loading the timetable sections. Please try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while loading the timetable sections', 'error', err);
     } finally {
       ttState.loading = false;
     }
@@ -2056,16 +2059,16 @@ async function fetchTTPageSectionFallback(classId, secName) {
 
 async function runTTPageExport(kind, copy, format, target) {
   if (!window.TimetableExport || typeof window.TimetableExport.exportTimetable !== 'function') {
-    return showToast('Export library is still loading. Please try again in a moment.', 'warn');
+    return dbToast('Export library is still loading. Please try again in a moment.', 'warn');
   }
   await ensureTTPageSlotSource(false);
   var data = buildTTPageExportData(kind, target);
-  if (!data.title) return showToast('Please select a ' + kind + ' first.', 'warn');
+  if (!data.title) return dbToast('Please select a ' + kind + ' first.', 'warn');
   if (kind === 'class' && (!data.slots || !data.slots.length) && data.classId) {
     var fallback = await fetchTTPageSectionFallback(data.classId, data.section || data.title);
     if (fallback.length) data.slots = mapTTPageSlots(fallback, data.section);
   }
-  if (!data.slots || !data.slots.length) return showToast('No timetable slots found for ' + data.title + '.', 'warn');
+  if (!data.slots || !data.slots.length) return dbToast('No timetable slots found for ' + data.title + '.', 'warn');
 
   try {
     var out = await window.TimetableExport.exportTimetable({
@@ -2076,17 +2079,17 @@ async function runTTPageExport(kind, copy, format, target) {
       showCombined: true,
     });
     if (!window.MusterExport && out && out.fileName) {
-      showToast('Downloaded ' + out.fileName + ' (' + out.trackId + ')', 'success');
+      dbToast('Downloaded ' + out.fileName + ' (' + out.trackId + ')', 'success');
     }
     loadTTExportHistory();
   } catch (err) {
-    showToast((err && err.message) || 'Could not export timetable.', 'error');
+    dbToast((err && err.message) || 'Could not export timetable.', 'error');
   }
 }
 
 async function runTTPageBulkExport(opts) {
   if (!window.TimetableExport || typeof window.TimetableExport.exportBulkTimetable !== 'function') {
-    return showToast('Export library is still loading. Please try again in a moment.', 'warn');
+    return dbToast('Export library is still loading. Please try again in a moment.', 'warn');
   }
   await ensureTTPageSlotSource(false);
   var bulkType = opts.bulkType || 'batch';
@@ -2138,7 +2141,7 @@ async function runTTPageBulkExport(opts) {
           var secBatch = secPrefix ? normalizeBatchMatchKey(secPrefix) : '';
           return cBatch === batchSel || secBatch === batchSel || String(sec).trim().startsWith(batchSel);
         });
-    if (!matchingSecs.length) return showToast('No classes found for the selected batch.', 'warn');
+    if (!matchingSecs.length) return dbToast('No classes found for the selected batch.', 'warn');
     items = matchingSecs.map(function (sec) { return buildTTPageExportData('class', sec); });
     title = batchSel === '__all__' ? 'All_Batches_Timetables' : ('Batch_' + batchSel + '_Timetables');
   } else if (bulkType === 'room-utilization') {
@@ -2162,7 +2165,7 @@ async function runTTPageBulkExport(opts) {
       resolvedBulkType = 'rooms-by-block';
       title = 'Room_Utilization_By_Block';
     }
-    if (!filteredRooms.length) return showToast('No rooms found for the selected block.', 'warn');
+    if (!filteredRooms.length) return dbToast('No rooms found for the selected block.', 'warn');
     items = filteredRooms;
   } else if (bulkType === 'department-matrix') {
     var deptSel = document.getElementById('tt-export-dept-select')?.value || '__all__';
@@ -2196,7 +2199,7 @@ async function runTTPageBulkExport(opts) {
     facultyItems = Array.from(facByKey.values()).sort(function (a, b) { return a.localeCompare(b); })
       .map(function (name) { return buildTTPageExportData('faculty', name); });
 
-    if (!classItems.length && !facultyItems.length) return showToast('No classes or faculty found for the selected department.', 'warn');
+    if (!classItems.length && !facultyItems.length) return dbToast('No classes or faculty found for the selected department.', 'warn');
     var deptSlug = (deptDoc && (deptDoc.code || deptDoc.shortName || deptDoc.name)) || (deptSel === '__all__' ? 'All_Dept' : deptSel);
     title = deptSlug + '_Department_Matrix';
   } else if (bulkType === 'all-faculty') {
@@ -2221,7 +2224,7 @@ async function runTTPageBulkExport(opts) {
     allEntries.forEach(function (e) { addAllFac(e.teacher); });
     items = Array.from(allFacByKey.values()).sort(function (a, b) { return a.localeCompare(b); })
       .map(function (name) { return buildTTPageExportData('faculty', name); });
-    if (!items.length) return showToast('No faculty found for the selected department.', 'warn');
+    if (!items.length) return dbToast('No faculty found for the selected department.', 'warn');
     resolvedBulkType = 'all-faculty';
     var facDeptSlug = (facDeptDoc && (facDeptDoc.code || facDeptDoc.shortName || facDeptDoc.name)) || (facDeptSel === '__all__' ? 'All_Dept' : facDeptSel);
     title = facDeptSlug + '_All_Faculty_Matrix';
@@ -2230,7 +2233,7 @@ async function runTTPageBulkExport(opts) {
 
   var allCheck = resolvedBulkType === 'department-matrix' ? classItems.concat(facultyItems) : items;
   if (!allCheck.some(function (it) { return it && Array.isArray(it.slots) && it.slots.length > 0; })) {
-    return showToast('No timetable slots found to export.', 'warn');
+    return dbToast('No timetable slots found to export.', 'warn');
   }
 
   try {
@@ -2247,11 +2250,11 @@ async function runTTPageBulkExport(opts) {
       settings: ttState.publicSettings || {},
     });
     if (!window.MusterExport && result && result.fileName) {
-      showToast('Downloaded ' + result.fileName + ' (' + result.count + ' items · ' + result.trackId + ')', 'success');
+      dbToast('Downloaded ' + result.fileName + ' (' + result.count + ' items · ' + result.trackId + ')', 'success');
     }
     loadTTExportHistory();
   } catch (err) {
-    showToast((err && err.message) || 'Bulk export failed.', 'error');
+    dbToast((err && err.message) || 'Bulk export failed.', 'error');
   }
 }
 

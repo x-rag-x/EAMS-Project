@@ -417,11 +417,11 @@
 
       if (res && res.ok) {
         input.value = '';
-        if (typeof showToast === 'function') showToast('Comment posted and synced to Matrix.', 'success');
+        if (typeof dbToast === 'function') dbToast('Comment posted and synced to Matrix.', 'success');
         await loadComments();
       }
     } catch (err) {
-      if (typeof showToast === 'function') showToast((err && err.message) || 'Could not post comment', 'danger');
+      if (typeof dbToast === 'function') dbToast((err && err.message) || 'Could not post comment', 'danger');
     } finally {
       btn.disabled = false;
     }
@@ -439,7 +439,7 @@
         await loadComments();
       }
     } catch (err) {
-      if (typeof showToast === 'function') showToast((err && err.message) || 'Failed to update comment status', 'danger');
+      if (typeof dbToast === 'function') dbToast((err && err.message) || 'Failed to update comment status', 'danger');
     }
   }
 

@@ -12,6 +12,7 @@ const { authMiddleware, getRoleModel, requirePage, scopeFilter, assertInScope, i
 const { validate } = require('../middleware/validate');
 const S = require('../validation/users.schema');
 const { logAction } = require('../utils/logAction');
+const { decryptLog } = require('../utils/logCrypto');
 const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { isSudo, isSudoAdmin, isSuperAdmin, isSubAdmin, isPrincipalUser, isAdminUser, hasSpecial, hasPageRight, canGrant, sanitizeTeacherPrivileges, getPrecomputedAccess, normalizePageRights } = require('../utils/access');
@@ -184,6 +185,7 @@ router.get('/', authMiddleware, requirePage('control', 'view', { tab: 'usergrid'
       active: enriched.filter(u => u.status === 'active').length,
       inactive: enriched.filter(u => u.status === 'inactive').length,
       locked: enriched.filter(u => u.status === 'locked').length,
+      restricted: enriched.filter(u => u.status === 'restricted' || u.status === 'suspended').length,
     };
 
     // Sorting
@@ -216,6 +218,333 @@ router.get('/', authMiddleware, requirePage('control', 'view', { tab: 'usergrid'
       pages,
       limit,
       stats,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}));
+
+const DEDICATED_RESTRICTION_ACTIONS = [
+  'EXPORT_ACCESS_DENIED_RESTRICTED',
+  'Account Restricted',
+  'Account Unrestricted',
+  'Account Unlocked',
+  'Account Locked',
+  'Student Sign-in Restricted',
+  'Student Sign-in Allowed',
+  'Login Failed (Locked)',
+  'Location Access Denied / Timed Out (Account Locked)'
+];
+const LEGACY_STATUS_LOG_ACTIONS = [
+  'User Updated',
+  'Bulk User UNLOCK',
+  'Bulk User ACTIVATE'
+];
+const RESTRICTION_LOG_ACTIONS = [...DEDICATED_RESTRICTION_ACTIONS, ...LEGACY_STATUS_LOG_ACTIONS];
+
+function parseRestrictionPayload(logDoc) {
+  let details = logDoc.details;
+  let changes = logDoc.changes || null;
+  let meta = {};
+  if (logDoc.encryptedPayload) {
+    const payload = decryptLog(logDoc.encryptedPayload);
+    if (payload && typeof payload === 'object') {
+      if (payload.details !== undefined) details = payload.details;
+      if (payload.changes !== undefined) changes = payload.changes;
+      meta = payload;
+    }
+  }
+  let parsedDetails = null;
+  if (details && typeof details === 'object') {
+    parsedDetails = details;
+  } else if (typeof details === 'string' && details.trim().startsWith('{')) {
+    try { parsedDetails = JSON.parse(details); } catch (_) { parsedDetails = null; }
+  }
+  return { details, parsedDetails, changes, meta };
+}
+
+function classifyRestrictionEvent(logDoc, parsed) {
+  const act = String(logDoc.action || '');
+  const beforeStatus = String(parsed.changes?.before?.status || parsed.meta?.previousStatus || '').toLowerCase();
+  const afterStatus = String(parsed.changes?.after?.status || parsed.meta?.newStatus || '').toLowerCase();
+
+  if (act === 'EXPORT_ACCESS_DENIED_RESTRICTED' || act === 'Account Restricted' || act === 'Student Sign-in Restricted') {
+    return {
+      eventType: 'restricted',
+      eventLabel: act === 'EXPORT_ACCESS_DENIED_RESTRICTED' ? 'Restricted (Export Security)' : (act === 'Student Sign-in Restricted' ? 'Restricted (Student)' : 'Restricted')
+    };
+  }
+  if (act === 'Account Unrestricted' || act === 'Student Sign-in Allowed') {
+    return { eventType: 'unrestricted', eventLabel: 'Unrestricted' };
+  }
+  if (act === 'Account Unlocked') {
+    return {
+      eventType: 'unrestricted',
+      eventLabel: beforeStatus === 'restricted' ? 'Unrestricted' : 'Unlocked'
+    };
+  }
+  if (act === 'Account Locked' || act === 'Login Failed (Locked)' || act === 'Location Access Denied / Timed Out (Account Locked)') {
+    return {
+      eventType: 'restricted',
+      eventLabel: act === 'Location Access Denied / Timed Out (Account Locked)' ? 'Locked (Location)' : 'Locked (Security)'
+    };
+  }
+  if (act === 'User Updated' || act === 'Bulk User UNLOCK' || act === 'Bulk User ACTIVATE') {
+    if (['restricted', 'locked', 'suspended'].includes(afterStatus) && beforeStatus !== afterStatus) {
+      return { eventType: 'restricted', eventLabel: afterStatus === 'locked' ? 'Locked' : 'Restricted' };
+    }
+    if (['restricted', 'locked', 'suspended'].includes(beforeStatus) && afterStatus === 'active') {
+      return { eventType: 'unrestricted', eventLabel: beforeStatus === 'restricted' ? 'Unrestricted' : 'Unlocked' };
+    }
+    // Historical fallback for pre-upgrade User Updated / Bulk Unlock logs without changes metadata
+    if (act === 'Bulk User UNLOCK') {
+      return { eventType: 'unrestricted', eventLabel: 'Bulk Unlocked' };
+    }
+    return null;
+  }
+  return null;
+}
+
+function extractRestrictionReason(logDoc, parsed) {
+  if (parsed.meta?.reason) return String(parsed.meta.reason);
+  if (parsed.parsedDetails && parsed.parsedDetails.reason) {
+    const ref = parsed.parsedDetails.trackId ? ` (Ref: ${parsed.parsedDetails.trackId})` : '';
+    return `${parsed.parsedDetails.reason}${ref}`;
+  }
+  if (typeof parsed.details === 'string' && parsed.details.trim()) {
+    const d = parsed.details.trim();
+    if (d.includes('·')) {
+      const parts = d.split('·');
+      if (parts.length > 1 && parts.slice(1).join('·').trim()) {
+        return parts.slice(1).join('·').trim();
+      }
+    }
+    return d;
+  }
+  return logDoc.action || 'Status updated';
+}
+
+// GET /api/users/restriction-history - Audit history of all account restrictions & unrestrictions with reasons
+router.get('/restriction-history', authMiddleware, requirePage('control', 'view', { tab: 'usergrid' }), validate(S['GET /restriction-history']), asyncHandler(async (req, res, next) => {
+  try {
+    const typeFilter = sanitizeToString(req.query.type) || 'all';
+    const roleFilter = sanitizeToString(req.query.role) || 'all';
+    const searchQ = (sanitizeToString(req.query.search) || '').toLowerCase().trim();
+
+    const [dedicatedLogs, legacyLogs] = await Promise.all([
+      M.Log.find({ action: { $in: DEDICATED_RESTRICTION_ACTIONS } })
+        .sort({ createdAt: -1 })
+        .limit(500)
+        .lean(),
+      M.Log.find({ action: { $in: LEGACY_STATUS_LOG_ACTIONS } })
+        .sort({ createdAt: -1 })
+        .limit(200)
+        .lean()
+    ]);
+    const rawLogs = [...dedicatedLogs, ...legacyLogs].sort(
+      (a, b) => new Date(b.createdAt || b.time || 0) - new Date(a.createdAt || a.time || 0)
+    );
+
+    const candidateUsernames = new Set();
+    const candidateTrackIds = new Set();
+    const parsedRows = [];
+
+    for (const l of rawLogs) {
+      const parsed = parseRestrictionPayload(l);
+      const cls = classifyRestrictionEvent(l, parsed);
+      if (!cls) continue;
+
+      let targetUsername = String(parsed.meta?.targetUsername || '').trim().toLowerCase();
+      let targetTrackId = String(parsed.meta?.targetTrackId || '').trim();
+      let targetName = String(parsed.meta?.targetName || '').trim();
+      let targetRole = String(parsed.meta?.targetRole || '').trim().toLowerCase();
+
+      if (l.action === 'EXPORT_ACCESS_DENIED_RESTRICTED' || l.action === 'Login Failed (Locked)' || l.action === 'Location Access Denied / Timed Out (Account Locked)') {
+        if (!targetName && l.userName) targetName = l.userName;
+        const rawTid = l.trackId ? String(l.trackId) : '';
+        if (!targetTrackId && rawTid && !/^[a-f0-9]{24}$/i.test(rawTid) && !/^TR-EXP-/i.test(rawTid)) {
+          targetTrackId = rawTid;
+        }
+        if (!targetRole && l.role) targetRole = String(l.role).toLowerCase();
+        if (!targetUsername && typeof parsed.details === 'string') {
+          const m = parsed.details.match(/User\s+"([^"]+)"/i);
+          if (m) targetUsername = m[1].toLowerCase();
+        }
+      } else if (l.action === 'Account Unlocked' || l.action === 'Account Restricted' || l.action === 'Account Unrestricted') {
+        if (!targetUsername && typeof parsed.details === 'string') {
+          const m = parsed.details.match(/user:\s*([a-z0-9._@-]+)/i);
+          if (m) targetUsername = m[1].toLowerCase();
+        }
+      } else if (l.action === 'Student Sign-in Restricted' || l.action === 'Student Sign-in Allowed') {
+        targetRole = targetRole || 'student';
+        if (!targetTrackId && typeof parsed.details === 'string') {
+          const idPart = parsed.details.split('·')[0].trim();
+          if (idPart) targetTrackId = idPart;
+        }
+      }
+
+      if (targetUsername) candidateUsernames.add(targetUsername);
+      if (targetTrackId) candidateTrackIds.add(targetTrackId);
+      if (l.trackId && /^[a-f0-9]{24}$/i.test(String(l.trackId))) candidateTrackIds.add(String(l.trackId));
+
+      parsedRows.push({
+        raw: l,
+        parsed,
+        cls,
+        targetUsername,
+        targetTrackId,
+        targetName,
+        targetRole
+      });
+    }
+
+    const candidateNames = new Set(parsedRows.filter(r => !r.targetUsername && !r.targetTrackId && r.targetName).map(r => r.targetName));
+    const userLookupQuery = [];
+    if (candidateUsernames.size) userLookupQuery.push({ username: { $in: Array.from(candidateUsernames) } });
+    if (candidateTrackIds.size) {
+      const tids = Array.from(candidateTrackIds);
+      userLookupQuery.push({ trackId: { $in: tids } });
+      const oids = tids.filter(id => mongoose.Types.ObjectId.isValid(id));
+      if (oids.length) userLookupQuery.push({ _id: { $in: oids } });
+    }
+    const profileLookupQuery = [...userLookupQuery];
+    if (candidateNames.size) profileLookupQuery.push({ fullName: { $in: Array.from(candidateNames) } });
+
+    const [shadowUsersInit, teacherDocs, studentDocs] = profileLookupQuery.length
+      ? await Promise.all([
+          userLookupQuery.length ? M.User.find({ $or: userLookupQuery }).select('username role trackId status').lean() : [],
+          M.Teacher.find({ $or: profileLookupQuery }).select('username trackId fullName department deptId').lean(),
+          M.Student.find({ $or: profileLookupQuery }).select('username trackId registerNo fullName department deptId').lean()
+        ])
+      : [[], [], []];
+
+    const extraTrackIds = [...teacherDocs, ...studentDocs].map(p => p.trackId).filter(Boolean);
+    const missingShadowTids = extraTrackIds.filter(tid => !shadowUsersInit.some(u => u.trackId === tid));
+    const extraShadows = missingShadowTids.length
+      ? await M.User.find({ trackId: { $in: missingShadowTids } }).select('username role trackId status').lean()
+      : [];
+    const shadowUsers = [...shadowUsersInit, ...extraShadows];
+
+    const shadowByKey = new Map();
+    const profileByKey = new Map();
+    shadowUsers.forEach(u => {
+      if (u.username) shadowByKey.set(`u:${u.username.toLowerCase()}`, u);
+      if (u.trackId) shadowByKey.set(`t:${u.trackId}`, u);
+      shadowByKey.set(`id:${String(u._id)}`, u);
+    });
+    [...teacherDocs, ...studentDocs].forEach(p => {
+      if (p.username) profileByKey.set(`u:${p.username.toLowerCase()}`, p);
+      if (p.trackId) profileByKey.set(`t:${p.trackId}`, p);
+      if (p.registerNo) profileByKey.set(`t:${p.registerNo}`, p);
+      if (p.fullName) profileByKey.set(`n:${p.fullName.toLowerCase()}`, p);
+      profileByKey.set(`id:${String(p._id)}`, p);
+    });
+
+    const sFilter = scopeFilter(req, 'deptId', 'control');
+
+    let items = parsedRows.map(row => {
+      const l = row.raw;
+      const prof = profileByKey.get(`u:${row.targetUsername}`) ||
+        profileByKey.get(`t:${row.targetTrackId}`) ||
+        profileByKey.get(`n:${String(row.targetName || '').toLowerCase()}`) ||
+        profileByKey.get(`id:${String(l.trackId || '')}`) || null;
+      const sh = shadowByKey.get(`u:${row.targetUsername}`) ||
+        shadowByKey.get(`t:${row.targetTrackId}`) ||
+        (prof?.trackId ? shadowByKey.get(`t:${prof.trackId}`) : null) ||
+        (prof?.username ? shadowByKey.get(`u:${prof.username.toLowerCase()}`) : null) ||
+        shadowByKey.get(`id:${String(l.trackId || '')}`) || null;
+
+      const resolvedUsername = row.targetUsername || sh?.username || prof?.username || '';
+      const resolvedTrackId = row.targetTrackId || sh?.trackId || prof?.trackId || (l.trackId && !/^[a-f0-9]{24}$/i.test(String(l.trackId)) ? String(l.trackId) : '');
+      const resolvedName = row.targetName || prof?.fullName || resolvedUsername || l.userName || 'User';
+      const resolvedRole = row.targetRole || sh?.role || l.role || 'teacher';
+      const actorName = l.action === 'EXPORT_ACCESS_DENIED_RESTRICTED'
+        ? 'System (Export Guard)'
+        : (l.action === 'Login Failed (Locked)' || l.action === 'Location Access Denied / Timed Out (Account Locked)' ? 'System (Login Guard)' : (l.userName || 'Administrator'));
+
+      return {
+        id: String(l._id),
+        logTrackId: l.logTrackId || '',
+        timestamp: l.createdAt || l.time,
+        eventType: row.cls.eventType,
+        eventLabel: row.cls.eventLabel,
+        action: l.action,
+        targetUserId: sh ? String(sh._id) : null,
+        targetName: resolvedName,
+        targetUsername: resolvedUsername,
+        targetTrackId: resolvedTrackId,
+        targetRole: resolvedRole,
+        department: prof?.department || '',
+        deptId: prof?.deptId ? String(prof.deptId) : null,
+        currentStatus: sh?.status || 'active',
+        reason: extractRestrictionReason(l, row.parsed),
+        referenceTrackId: row.parsed.parsedDetails?.trackId || row.parsed.meta?.trackId || '',
+        actorName,
+        actorRole: l.action === 'EXPORT_ACCESS_DENIED_RESTRICTED' ? 'system' : (l.role || ''),
+        ip: l.ip || ''
+      };
+    });
+
+    if (sFilter.deptId) {
+      items = items.filter(it => it.deptId && String(it.deptId) === String(sFilter.deptId));
+    }
+
+    let restrictedUsersCount = 0;
+    if (sFilter.deptId) {
+      const [deptTeachers, deptStudents] = await Promise.all([
+        M.Teacher.find({ deptId: sFilter.deptId }).select('trackId').lean(),
+        M.Student.find({ deptId: sFilter.deptId }).select('trackId').lean()
+      ]);
+      const deptTrackIds = [...deptTeachers, ...deptStudents].map(d => d.trackId).filter(Boolean);
+      restrictedUsersCount = deptTrackIds.length
+        ? await M.User.countDocuments({ status: { $in: ['restricted', 'locked', 'suspended'] }, trackId: { $in: deptTrackIds } }).catch(() => 0)
+        : 0;
+    } else {
+      restrictedUsersCount = await M.User.countDocuments({ status: { $in: ['restricted', 'locked', 'suspended'] } }).catch(() => 0);
+    }
+
+    const stats = {
+      total: items.length,
+      restricted: items.filter(i => i.eventType === 'restricted').length,
+      unrestricted: items.filter(i => i.eventType === 'unrestricted').length,
+      currentlyRestricted: restrictedUsersCount
+    };
+
+    if (typeFilter !== 'all') {
+      items = items.filter(i => i.eventType === typeFilter);
+    }
+    if (roleFilter !== 'all') {
+      items = items.filter(i => i.targetRole === roleFilter);
+    }
+    if (searchQ) {
+      items = items.filter(i =>
+        (i.targetName && i.targetName.toLowerCase().includes(searchQ)) ||
+        (i.targetUsername && i.targetUsername.toLowerCase().includes(searchQ)) ||
+        (i.targetTrackId && i.targetTrackId.toLowerCase().includes(searchQ)) ||
+        (i.reason && i.reason.toLowerCase().includes(searchQ)) ||
+        (i.eventLabel && i.eventLabel.toLowerCase().includes(searchQ)) ||
+        (i.actorName && i.actorName.toLowerCase().includes(searchQ)) ||
+        (i.referenceTrackId && i.referenceTrackId.toLowerCase().includes(searchQ)) ||
+        (i.logTrackId && i.logTrackId.toLowerCase().includes(searchQ))
+      );
+    }
+
+    const page = Math.max(1, parseInt(req.query.page || '1', 10) || 1);
+    const limitParam = req.query.limit;
+    const parsedLimit = (limitParam === '0' || limitParam === 'all') ? 200 : parseInt(limitParam || '50', 10);
+    const limit = Math.min(200, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : 50));
+    const total = items.length;
+    const pages = Math.max(1, Math.ceil(total / limit));
+    const paginated = items.slice((page - 1) * limit, page * limit);
+
+    res.json({
+      ok: true,
+      logs: paginated,
+      total,
+      page,
+      pages,
+      limit,
+      stats
     });
   } catch (err) {
     return next(err);
@@ -430,6 +759,7 @@ router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (
       }
 
       await user.save();
+      invalidateUserStatusCache(user.trackId);
 
       // Sync active teachers count if status changed
       if (user.role === 'teacher' && previousStatus !== targetStatus) {
@@ -455,6 +785,7 @@ router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (
       if (deptId !== undefined) roleDoc.deptId = deptId || null;
       if (deptCode !== undefined) roleDoc.deptCode = deptCode.trim().toUpperCase();
       if (mustChangePassword !== undefined) roleDoc.mustChangePassword = !!mustChangePassword;
+      if (status !== undefined || active !== undefined) roleDoc.active = (targetStatus !== 'inactive');
 
       // Update role-specific fields
       if (user.role === 'teacher') {
@@ -561,17 +892,48 @@ router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (
       invalidateUserStatusCache(user.trackId);
     }
 
+    const customReason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const isStatusTransition = !isSelf && previousStatus !== targetStatus;
+    let auditAction = isSelf ? 'Profile Updated' : 'User Updated';
+    let auditDetails = isSelf ? `User self-updated profile: ${user.username}` : `Updated user: ${user.username} (${user.role})`;
+    let auditCategory = 'data';
+    let auditSeverity = 'info';
+
+    if (isStatusTransition) {
+      if (targetStatus === 'restricted' || targetStatus === 'suspended') {
+        auditAction = 'Account Restricted';
+        auditDetails = `Restricted account for user: ${user.username}${customReason ? ' · ' + customReason : ''}`;
+        auditCategory = 'security';
+        auditSeverity = 'warning';
+      } else if (['restricted', 'locked', 'suspended'].includes(previousStatus) && targetStatus === 'active') {
+        auditAction = previousStatus === 'restricted' ? 'Account Unrestricted' : 'Account Unlocked';
+        auditDetails = `${previousStatus === 'restricted' ? 'Unrestricted' : 'Unlocked'} account for user: ${user.username}${customReason ? ' · ' + customReason : ''}`;
+        auditCategory = 'security';
+        auditSeverity = 'info';
+      }
+    }
+
     await logAction(
       req.user.trackId || req.user._id,
       req.user.name,
       req.user.role,
-      isSelf ? 'Profile Updated' : 'User Updated',
-      isSelf ? `User self-updated profile: ${user.username}` : `Updated user: ${user.username} (${user.role})`,
-      'data',
-      'info',
+      auditAction,
+      auditDetails,
+      auditCategory,
+      auditSeverity,
       req.ip,
       req.user.sessionId,
-      { module: isSelf ? 'profile' : 'admin', subType: isSelf ? 'self-update' : 'entry-update', trackId: req.user.trackId }
+      {
+        module: isSelf ? 'profile' : 'admin',
+        subType: isStatusTransition ? 'status-change' : (isSelf ? 'self-update' : 'entry-update'),
+        trackId: req.user.trackId,
+        targetTrackId: user.trackId || '',
+        targetUsername: user.username,
+        targetName: roleDoc?.fullName || user.username,
+        targetRole: user.role,
+        reason: customReason || (isStatusTransition ? `${previousStatus} → ${targetStatus}` : ''),
+        changes: isStatusTransition ? { before: { status: previousStatus }, after: { status: targetStatus } } : undefined
+      }
     );
 
     res.json({ success: true, message: isSelf ? 'Profile updated successfully' : 'User updated successfully' });
@@ -633,16 +995,19 @@ router.post('/:id/reset-password', authMiddleware, requirePage('control', 'edit'
       migratedFrom: user.role
     });
 
-    // Reset lockout state
+    // Reset lockout state (lift temporary brute-force/location lock; preserve admin restrictions/suspensions/inactive)
     const previousStatus = user.status;
-    user.status = 'active';
+    const unlockedFromLock = previousStatus === 'locked';
+    if (unlockedFromLock) {
+      user.status = 'active';
+    }
     user.failedLogins = 0;
     user.lockedUntil = null;
     await user.save();
-    if (user.role === 'teacher' && previousStatus !== 'active') {
+    invalidateUserStatusCache(user.trackId);
+    if (unlockedFromLock && user.role === 'teacher') {
       await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
     }
-    invalidateUserStatusCache(user.trackId);
     await M.LoginHistory.updateOne(
       { trackId: user.trackId },
       { $set: { failedLogins: 0, lockedUntil: null } }
@@ -663,6 +1028,31 @@ router.post('/:id/reset-password', authMiddleware, requirePage('control', 'edit'
       req.user.sessionId,
       { module: 'admin', subType: 'security', trackId: req.user.trackId }
     );
+
+    if (unlockedFromLock) {
+      await logAction(
+        req.user.trackId || req.user._id,
+        req.user.name,
+        req.user.role,
+        'Account Unlocked',
+        `Unlocked account for user: ${user.username} · Unlocked via admin password reset`,
+        'security',
+        'info',
+        req.ip,
+        req.user.sessionId,
+        {
+          module: 'admin',
+          subType: 'security',
+          trackId: req.user.trackId,
+          targetTrackId: user.trackId || '',
+          targetUsername: user.username,
+          targetName: roleDoc?.fullName || user.username,
+          targetRole: user.role,
+          reason: 'Unlocked via admin password reset',
+          changes: { before: { status: 'locked' }, after: { status: 'active' } }
+        }
+      );
+    }
 
     res.json({ success: true, message: `Password reset successfully for ${user.username}.` });
   } catch (err) {
@@ -699,6 +1089,7 @@ router.post('/:id/unlock', authMiddleware, requirePage('control', 'edit', { tab:
     user.failedLogins = 0;
     user.lockedUntil = null;
     await user.save();
+    invalidateUserStatusCache(user.trackId);
     if (user.role === 'teacher' && previousStatus !== 'active') {
       await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', 1)).catch(() => {});
     }
@@ -711,17 +1102,32 @@ router.post('/:id/unlock', authMiddleware, requirePage('control', 'edit', { tab:
       );
     }
 
+    const unlockReason = (typeof req.body?.reason === 'string' && req.body.reason.trim())
+      ? req.body.reason.trim()
+      : (previousStatus === 'restricted' ? 'Restriction lifted by administrator in Control Panel' : 'Unlocked by administrator in Control Panel');
+    const unlockAction = previousStatus === 'restricted' ? 'Account Unrestricted' : 'Account Unlocked';
+
     await logAction(
       req.user.trackId || req.user._id,
       req.user.name,
       req.user.role,
-      'Account Unlocked',
-      `Unlocked account for user: ${user.username}`,
+      unlockAction,
+      `${previousStatus === 'restricted' ? 'Unrestricted' : 'Unlocked'} account for user: ${user.username} · ${unlockReason}`,
       'security',
       'info',
       req.ip,
       req.user.sessionId,
-      { module: 'admin', subType: 'action', trackId: req.user.trackId }
+      {
+        module: 'admin',
+        subType: 'action',
+        trackId: req.user.trackId,
+        targetTrackId: user.trackId || '',
+        targetUsername: user.username,
+        targetName: roleDoc?.fullName || user.username,
+        targetRole: user.role,
+        reason: unlockReason,
+        changes: { before: { status: previousStatus }, after: { status: 'active' } }
+      }
     );
 
     res.json({ success: true, message: `Account for ${user.username} unlocked successfully.` });
@@ -738,7 +1144,7 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
       return res.status(400).json({ error: 'No user IDs provided' });
     }
 
-    const validActions = ['activate', 'deactivate', 'unlock', 'delete'];
+    const validActions = ['activate', 'deactivate', 'restrict', 'unlock', 'delete'];
     if (!validActions.includes(action)) {
       return res.status(400).json({ error: `Invalid action. Must be one of: ${validActions.join(', ')}` });
     }
@@ -789,7 +1195,7 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
       }
     }
 
-    if (action === 'deactivate' || action === 'delete') {
+    if (action === 'deactivate' || action === 'delete' || action === 'restrict') {
       const targetIds = [
         ...trackIds,
         ...users.map(u => u.username).filter(Boolean),
@@ -806,6 +1212,10 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
     if (action === 'activate') {
       const teacherCount = users.filter(u => u.role === 'teacher' && u.status !== 'active').length;
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'active', failedLogins: 0, lockedUntil: null } });
+      await Promise.all([
+        teacherTIds.length ? M.Teacher.updateMany({ trackId: { $in: teacherTIds } }, { $set: { active: true } }).catch(() => {}) : null,
+        studentTIds.length ? M.Student.updateMany({ trackId: { $in: studentTIds } }, { $set: { active: true } }).catch(() => {}) : null
+      ]);
       trackIds.forEach(invalidateUserStatusCache);
       if (trackIds.length) {
         await M.LoginHistory.updateMany({ trackId: { $in: trackIds } }, { $set: { failedLogins: 0, lockedUntil: null } });
@@ -817,6 +1227,10 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
     } else if (action === 'deactivate') {
       const teacherCount = users.filter(u => u.role === 'teacher' && u.status === 'active').length;
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'inactive', online: false } });
+      await Promise.all([
+        teacherTIds.length ? M.Teacher.updateMany({ trackId: { $in: teacherTIds } }, { $set: { active: false } }).catch(() => {}) : null,
+        studentTIds.length ? M.Student.updateMany({ trackId: { $in: studentTIds } }, { $set: { active: false } }).catch(() => {}) : null
+      ]);
       trackIds.forEach(invalidateUserStatusCache);
       if (trackIds.length) {
         await Promise.all([
@@ -843,9 +1257,50 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
         await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -teacherCount)).catch(() => {});
       }
       affectedCount = users.length;
+    } else if (action === 'restrict') {
+      const teacherCount = users.filter(u => u.role === 'teacher' && u.status === 'active').length;
+      await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'restricted', online: false } });
+      trackIds.forEach(invalidateUserStatusCache);
+      const now = new Date();
+      if (trackIds.length) {
+        await Promise.all([
+          M.LoginSession.updateMany(
+            { trackId: { $in: trackIds }, active: true },
+            { $set: { active: false, logoutAt: now, logoutMethod: 'forced' } }
+          ).catch(() => {}),
+          M.LoginHistory.updateMany(
+            { trackId: { $in: trackIds } },
+            {
+              $set: {
+                'history.$[elem].active': false,
+                'history.$[elem].current': 'Logged Out',
+                'history.$[elem].logoutTime': now,
+                'history.$[elem].logoutMethod': 'forced'
+              }
+            },
+            { arrayFilters: [{ 'elem.active': true }] }
+          ).catch(() => {})
+        ]);
+      }
+      await M.ActiveSession.deleteMany({ userId: { $in: userIds } }).catch(() => {});
+      if (M.DeviceSession) {
+        await M.DeviceSession.updateMany(
+          { userId: { $in: userIds }, active: true },
+          { $set: { active: false, revokedAt: now } }
+        ).catch(() => {});
+      }
+      if (teacherCount > 0) {
+        await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -teacherCount)).catch(() => {});
+      }
+      affectedCount = users.length;
     } else if (action === 'unlock') {
       const teacherCount = users.filter(u => u.role === 'teacher' && u.status !== 'active').length;
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'active', failedLogins: 0, lockedUntil: null } });
+      await Promise.all([
+        teacherTIds.length ? M.Teacher.updateMany({ trackId: { $in: teacherTIds } }, { $set: { active: true } }).catch(() => {}) : null,
+        studentTIds.length ? M.Student.updateMany({ trackId: { $in: studentTIds } }, { $set: { active: true } }).catch(() => {}) : null
+      ]);
+      trackIds.forEach(invalidateUserStatusCache);
       if (trackIds.length) {
         await M.LoginHistory.updateMany({ trackId: { $in: trackIds } }, { $set: { failedLogins: 0, lockedUntil: null } });
       }
@@ -873,6 +1328,10 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
       }
 
       await M.User.updateMany({ _id: { $in: userIds } }, { $set: { status: 'inactive', online: false } });
+      await Promise.all([
+        teacherTIds.length ? M.Teacher.updateMany({ trackId: { $in: teacherTIds } }, { $set: { active: false } }).catch(() => {}) : null,
+        studentTIds.length ? M.Student.updateMany({ trackId: { $in: studentTIds } }, { $set: { active: false } }).catch(() => {}) : null
+      ]);
       trackIds.forEach(invalidateUserStatusCache);
       if (trackIds.length) {
         await Promise.all([
@@ -900,6 +1359,67 @@ router.post('/bulk-action', authMiddleware, requirePage('control', 'edit', { tab
         await Promise.resolve(countService.modifyCount && countService.modifyCount('activeTeachers', -activeTeacherCount)).catch(() => {});
       }
       affectedCount = users.length;
+    }
+
+    const bulkReason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (action === 'restrict') {
+      for (const u of users) {
+        const prevSt = String(u.status || 'active').toLowerCase();
+        if (prevSt === 'restricted') continue;
+        const rDoc = u.role === 'teacher' ? bulkTMap.get(u.trackId) : (u.role === 'student' ? bulkSMap.get(u.trackId) : null);
+        const reasonText = bulkReason || 'Bulk restricted by administrator';
+        await logAction(
+          req.user.trackId || req.user._id,
+          req.user.name,
+          req.user.role,
+          'Account Restricted',
+          `Restricted account for user: ${u.username} · ${reasonText}`,
+          'security',
+          'warning',
+          req.ip,
+          req.user.sessionId,
+          {
+            module: 'admin',
+            subType: 'bulk-action',
+            trackId: req.user.trackId,
+            targetTrackId: u.trackId || '',
+            targetUsername: u.username,
+            targetName: rDoc?.fullName || u.username,
+            targetRole: u.role,
+            reason: reasonText,
+            changes: { before: { status: prevSt }, after: { status: 'restricted' } }
+          }
+        );
+      }
+    } else if (action === 'activate' || action === 'unlock') {
+      const liftedUsers = users.filter(u => ['restricted', 'locked', 'suspended'].includes(String(u.status || '').toLowerCase()));
+      for (const u of liftedUsers) {
+        const prevSt = String(u.status || '').toLowerCase();
+        const rDoc = u.role === 'teacher' ? bulkTMap.get(u.trackId) : (u.role === 'student' ? bulkSMap.get(u.trackId) : null);
+        const reasonText = bulkReason || (prevSt === 'restricted' ? 'Bulk restriction lifted by administrator' : 'Bulk unlocked by administrator');
+        await logAction(
+          req.user.trackId || req.user._id,
+          req.user.name,
+          req.user.role,
+          prevSt === 'restricted' ? 'Account Unrestricted' : 'Account Unlocked',
+          `${prevSt === 'restricted' ? 'Unrestricted' : 'Unlocked'} account for user: ${u.username} · ${reasonText}`,
+          'security',
+          'info',
+          req.ip,
+          req.user.sessionId,
+          {
+            module: 'admin',
+            subType: 'bulk-action',
+            trackId: req.user.trackId,
+            targetTrackId: u.trackId || '',
+            targetUsername: u.username,
+            targetName: rDoc?.fullName || u.username,
+            targetRole: u.role,
+            reason: reasonText,
+            changes: { before: { status: prevSt }, after: { status: 'active' } }
+          }
+        );
+      }
     }
 
     await logAction(
@@ -977,6 +1497,9 @@ router.delete('/:id', authMiddleware, requirePage('control', 'delete', { tab: 'u
       user.status = 'inactive';
       user.online = false;
       await user.save();
+      if (model && user.trackId) {
+        await model.updateOne({ trackId: user.trackId }, { $set: { active: false } }).catch(() => {});
+      }
     }
 
     if (user.role === 'teacher') {

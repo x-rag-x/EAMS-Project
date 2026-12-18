@@ -43,11 +43,11 @@ async function endSessions(trackId) {
   await terminateUserSessions(trackId, 'forced');
 }
 
-function audit(req, action, details, severity, changes) {
+function audit(req, action, details, severity, changes, extra = {}) {
   return logAction(
     req.user.trackId || req.user._id, req.user.name, req.user.role, action, details,
     'security', severity, req.ip, req.user.sessionId,
-    { module: 'admin', subType: 'field-edit', trackId: req.user.trackId, actingWithAdminRights: req.user.actingWithAdminRights, changes }
+    { module: 'admin', subType: 'field-edit', trackId: req.user.trackId, actingWithAdminRights: req.user.actingWithAdminRights, changes, ...extra }
   );
 }
 
@@ -56,11 +56,37 @@ async function setSignInStatus(req, stu, status, reason = '') {
   const shadow = await signInOf(stu);
   if (!shadow) return false;
   const before = shadow.status;
+  const targetTrackId = shadow.trackId || stu.trackId;
   shadow.status = status;
+  if (status === 'active') {
+    shadow.failedLogins = 0;
+    shadow.lockedUntil = null;
+  }
   await shadow.save();
-  if (status !== 'active') await endSessions(shadow.trackId || stu.trackId);
+  if (status !== 'active') {
+    await endSessions(targetTrackId);
+  } else if (targetTrackId) {
+    invalidateUserStatusCache(targetTrackId);
+    await M.LoginHistory.updateOne(
+      { trackId: targetTrackId },
+      { $set: { failedLogins: 0, lockedUntil: null } }
+    ).catch(() => {});
+  }
   const action = status === 'active' ? 'Student Sign-in Allowed' : 'Student Sign-in Restricted';
-  await audit(req, action, `${stu.registerNo || stu.trackId}${reason ? ' · ' + reason : ''}`, 'warn', { before: { status: before }, after: { status } });
+  await audit(
+    req,
+    action,
+    `${stu.registerNo || stu.trackId}${reason ? ' · ' + reason : ''}`,
+    'warn',
+    { before: { status: before }, after: { status } },
+    {
+      targetTrackId: shadow.trackId || stu.trackId || '',
+      targetUsername: stu.username || shadow.username || '',
+      targetName: stu.fullName || stu.username || '',
+      targetRole: 'student',
+      reason: reason || (status === 'active' ? 'Sign-in access restored by administrator' : 'Restricted by administrator')
+    }
+  );
   return true;
 }
 

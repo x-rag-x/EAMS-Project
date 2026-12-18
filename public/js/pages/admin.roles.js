@@ -814,7 +814,7 @@
     var teacherIdEl = document.getElementById('pam-teacher-id');
     var teacherId = teacherIdEl ? teacherIdEl.value.trim() : '';
     if (!teacherId) {
-      if (typeof showToast === 'function') showToast('Please select a faculty member from the list', 'warn');
+      if (typeof dbToast === 'function') dbToast('Please select a faculty member from the list', 'warn');
       return;
     }
     var perms = [];
@@ -822,7 +822,7 @@
       if (cb.checked) perms.push(cb.value);
     });
     if (!perms.length) {
-      if (typeof showToast === 'function') showToast('Please select at least one Manage portal module', 'warn');
+      if (typeof dbToast === 'function') dbToast('Please select at least one Manage portal module', 'warn');
       return;
     }
 
@@ -841,8 +841,8 @@
           closePortalAdminModal();
           loadExecutivePortalAdmins();
         });
-    }).catch(function () {
-      if (typeof window.dbToast === 'function') window.dbToast('Saving portal access didn’t work. Please try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t save portal access', 'error', _dbErr);
     });
   }
 
@@ -865,8 +865,8 @@
           closePortalAdminModal();
           loadExecutivePortalAdmins();
         });
-    }).catch(function () {
-      if (typeof window.dbToast === 'function') window.dbToast('Revoking portal access didn’t work. Please try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t revoke portal access', 'error', _dbErr);
     });
   }
 
@@ -942,8 +942,8 @@
 
     if ((!isSudo || isHostelHidden || isHostelDisabled) && tab === 'wardens') {
       tab = 'departments';
-      if (isHostelDisabled && typeof showToast === 'function') {
-        showToast('Hostel & Warden portal is currently disabled in Pages & Portal Access Control.', 'warn');
+      if (isHostelDisabled && typeof dbToast === 'function') {
+        dbToast('Hostel & Warden portal is currently disabled in Pages & Portal Access Control.', 'warn');
       }
     }
     if (!isSudo && tab === 'requests') {
@@ -1033,7 +1033,7 @@
       })
       .catch(function (err) {
         console.error('[openManagePrivilegesDrawer error]:', err);
-        if (typeof window.dbToast === 'function') window.dbToast('The department roles weren’t loaded. Give it another try.', 'error');
+        if (typeof window.dbToast === 'function') window.dbToast('Couldn’t load the department roles', 'error', err);
       });
   }
 
@@ -2361,7 +2361,7 @@
       });
     }).catch(function (err) {
       console.error('[remove role error]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while removing the role. Try again, or reload the page if it keeps happening.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while removing the role', 'error', err);
     });
   }
 
@@ -2386,7 +2386,7 @@
       });
     }).catch(function (err) {
       console.error('[remove advisor error]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t remove the class advisor. Check your connection and try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t remove the class advisor', 'error', err);
     });
   }
 
@@ -2411,7 +2411,7 @@
       });
     }).catch(function (err) {
       console.error('[remove secondary advisor error]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Removing the secondary class advisor didn’t work. Please try again in a moment.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t remove the secondary class advisor', 'error', err);
     });
   }
 
@@ -2431,7 +2431,7 @@
       });
     }).catch(function (err) {
       console.error('[revoke grant error]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Revoking the access didn’t work. Give it another try.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t revoke the access', 'error', err);
     });
   }
 
@@ -2448,7 +2448,7 @@
     })
     .catch(function (err) {
       console.error('[toggleSuperAdminBulk error]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while changing bulk access for the Super Admin. Give it another try.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while changing bulk access for the Super Admin', 'error', err);
     });
   }
 
@@ -2464,9 +2464,9 @@
     .then(function () {
       if (_rolesState.activeDeptId) openManagePrivilegesDrawer(_rolesState.activeDeptId);
     })
-    .catch(function () {
+    .catch(function (_dbErr) {
       chk.checked = !want;
-      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t update advisor bulk access. Please try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t update advisor bulk access', 'error', _dbErr);
     })
     .finally(function () { chk.disabled = false; });
   }
@@ -2620,7 +2620,7 @@
       .catch(function (err) {
         if (seq !== _rolesState.pickerRequestSeq) return;
         console.error('[principal picker error]:', err);
-        if (typeof window.dbToast === 'function') window.dbToast('We couldn’t load the staff list just now. Please try again.', 'error');
+        if (typeof window.dbToast === 'function') window.dbToast('We couldn’t load the staff list just now', 'error', err);
       });
   }
 
@@ -2644,7 +2644,7 @@
       });
     }).catch(function (err) {
       console.error('[remove warden error]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('The warden wasn’t removed. Try again, or reload the page if it keeps happening.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t remove the warden', 'error', err);
     });
   }
 
@@ -2950,7 +2950,7 @@
         });
     }).catch(function (err) {
       console.error('[hodApproveAccessRequest err]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t approve the access request. Try again, or reload the page if it keeps happening.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t approve the access request', 'error', err);
     });
   }
 
@@ -2970,7 +2970,7 @@
       });
     }).catch(function (err) {
       console.error('[hodDenyAccessRequest err]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('We couldn’t reject the access request just now. Check your connection and try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('We couldn’t reject the access request just now', 'error', err);
     });
   }
 
@@ -2990,7 +2990,7 @@
         });
     }).catch(function (err) {
       console.error('[approve request err]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('The access request wasn’t approved. Please try again in a moment.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('The access request wasn’t approved', 'error', err);
     });
   }
 
@@ -3036,11 +3036,11 @@
     var toInput = document.getElementById('mac-valid-to');
     var noteInput = document.getElementById('mac-decision-note');
     if (!toInput || !toInput.value) {
-      showToast('Please select an adjusted valid date', 'warning');
+      dbToast('Please select an adjusted valid date', 'warning');
       return;
     }
     if (!noteInput || !noteInput.value.trim()) {
-      showToast('Please enter a decision note explaining adjustments', 'warning');
+      dbToast('Please enter a decision note explaining adjustments', 'warning');
       return;
     }
 
@@ -3099,7 +3099,7 @@
       });
     }).catch(function (err) {
       console.error('[approve with changes err]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Approving the access request didn’t work. Please try again in a moment.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t approve the access request', 'error', err);
     });
   }
 
@@ -3120,7 +3120,7 @@
       });
     }).catch(function (err) {
       console.error('[deny request err]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while denying the access request. Give it another try.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while denying the access request', 'error', err);
     });
   }
 
@@ -3138,7 +3138,7 @@
         });
     }).catch(function (err) {
       console.error('[withdraw request err]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Withdrawing the request didn’t work. Please try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Withdrawing the request didn’t work', 'error', err);
     });
   }
 
@@ -3292,7 +3292,7 @@
     }
 
     if (!teacherId || selectedPages.length === 0 || !validTo || !reason) {
-      showToast('Please fill all required fields and select at least one page.', 'warning');
+      dbToast('Please fill all required fields and select at least one page.', 'warning');
       return;
     }
 
@@ -3333,7 +3333,7 @@
       });
     }).catch(function (err) {
       console.error('[submitGrantOrRequest err]:', err);
-      if (typeof window.dbToast === 'function') window.dbToast('Sending your access request didn’t work. Please try again in a moment.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t send your access request', 'error', err);
     });
   }
 

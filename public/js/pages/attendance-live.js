@@ -392,13 +392,13 @@ var currentMode = 'quick-pass';
         if (typeof withBtn === 'function') {
           withBtn(btn, { busy: 'Verifying…', done: 'Marked' }, function() { return reqPromise; })
             .catch(function(err) {
-              if (typeof dbToast === 'function') dbToast('Couldn’t mark your attendance. Check the code and try again.', 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t mark your attendance', 'error', err);
               showErrorView((err && err.message) || 'Connection error marking attendance. Please retry.');
             });
         } else {
           reqPromise.catch(function(err) {
             if (btn) btn.disabled = false;
-            if (typeof dbToast === 'function') dbToast('Couldn’t mark your attendance. Check the code and try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t mark your attendance', 'error', err);
             showErrorView((err && err.message) || 'Connection error marking attendance. Please retry.');
           });
         }
@@ -681,7 +681,7 @@ var currentMode = 'quick-pass';
         if (typeof withBtn === 'function') {
           withBtn(verifyBtn, { busy: 'Verifying…', done: 'Marked' }, function() { return qrReq; })
             .catch(function(err) {
-              if (typeof dbToast === 'function') dbToast('We couldn’t mark your attendance just now. Please try again.', 'error');
+              if (typeof dbToast === 'function') dbToast('We couldn’t mark your attendance just now', 'error', err);
               if (err && err.message) {
                 showErrorView(err.message);
               } else {
@@ -690,7 +690,7 @@ var currentMode = 'quick-pass';
             });
         } else {
           qrReq.catch(function(err) {
-            if (typeof dbToast === 'function') dbToast('We couldn’t mark your attendance just now. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('We couldn’t mark your attendance just now', 'error', err);
             if (err && err.message) showErrorView(err.message);
             else showPendingView('Connection timed out or weak signal. Stored as pending for teacher review.');
           });

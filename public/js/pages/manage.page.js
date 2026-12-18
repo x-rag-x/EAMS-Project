@@ -286,8 +286,7 @@ function goBack() {
 
       // Already expired
       if (remainingTime <= 0) {
-      showToast('Session expired. Logging out...', 'error');
-      return setTimeout(() => { doLogout('timeout', 'error'); }, 1000);
+      return doLogout('timeout');
       }
 
       sessionStorage.setItem('eams_expire_time', session.expireTime);
@@ -911,7 +910,7 @@ function confirmDeleteCalendarMonth(){
       return r;
     });
   }).catch(function(err){
-    dbToast('Something went wrong while deleting the month. Check your connection and try again.', 'error');
+    dbToast('Something went wrong while deleting the month', 'error', err);
   });
 }
 
@@ -981,7 +980,7 @@ function saveCalendarMonth(finalize){
         return r;
       });
   }).catch(function(err){
-    dbToast('The calendar month wasn’t saved. Please try again.', 'error');
+    dbToast('Couldn’t save the calendar month', 'error', err);
   });
 }
 
@@ -1744,7 +1743,7 @@ function saveDayModal() {
     var wStart = _dmWorkCustom ? ((document.getElementById('dm-work-start') || {}).value || '08:30') : '08:30';
     var wEnd = _dmWorkCustom ? ((document.getElementById('dm-work-end') || {}).value || '16:30') : '16:30';
     if (dmTimeToMin(wEnd) <= dmTimeToMin(wStart)) {
-      showToast('End time must be after start time.', 'error');
+      dbToast('End time must be after start time.', 'error');
       return;
     }
     yrs.forEach(function(yr) {
@@ -1758,7 +1757,7 @@ function saveDayModal() {
     var exStart = (document.getElementById('dm-start') || {}).value || '09:30';
     var exEnd = (document.getElementById('dm-end') || {}).value || '12:30';
     if (dmTimeToMin(exEnd) <= dmTimeToMin(exStart)) {
-      showToast('Exam end time must be after start time.', 'error');
+      dbToast('Exam end time must be after start time.', 'error');
       return;
     }
     yrs.forEach(function(yr) {
@@ -1861,7 +1860,7 @@ function loadDepts(){
   apiCall('GET','/depts').then(function(d){ 
     deptsData=Array.isArray(d)?d:[]; 
     populateDeptSelectsAll(); 
-  }).catch(function(){ dbToast('Loading the departments didn’t work. Give it another try.', 'error');});
+  }).catch(function(_dbErr){ dbToast('Couldn’t load the departments', 'error', _dbErr);});
 }
 function populateDeptSelectsAll(){
   var sel=document.getElementById('em-dept'); if(!sel) return;
@@ -2057,13 +2056,13 @@ function saveExam(finalize){
   var batch=document.getElementById('em-batch').value.trim();
   var start=document.getElementById('em-start').value, end=document.getElementById('em-end').value;
 
-  if(!title){showToast('Title is required','warn');return;}
-  if(!type){showToast('Exam type required','warn');return;}
-  if(!acYear){showToast('Academic Year is required','warn');return;}
-  if(!batch){showToast('Batch is required','warn');return;}
-  if(!semester){showToast('Semester is required','warn');return;}
-  if(!start||!end){showToast('Start and end dates required','warn');return;}
-  if(start>end){showToast('Start must be before end','warn');return;}
+  if(!title){dbToast('Title is required','warn');return;}
+  if(!type){dbToast('Exam type required','warn');return;}
+  if(!acYear){dbToast('Academic Year is required','warn');return;}
+  if(!batch){dbToast('Batch is required','warn');return;}
+  if(!semester){dbToast('Semester is required','warn');return;}
+  if(!start||!end){dbToast('Start and end dates required','warn');return;}
+  if(start>end){dbToast('Start must be before end','warn');return;}
 
   var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveExam"]');
   withBtn(btn, {
@@ -2103,7 +2102,7 @@ function saveExam(finalize){
       return r;
     });
   }).catch(function(err){
-    dbToast('The exam wasn’t deleted. Wait a few seconds and try again.', 'error');
+    dbToast('Couldn’t delete the exam', 'error', err);
   });
 }
 
@@ -2124,7 +2123,7 @@ async function deleteExam(){
       return r;
     });
   }).catch(function(err){
-    dbToast('Something went wrong while saving the exam. Try again, or reload the page if it keeps happening.', 'error');
+    dbToast('Something went wrong while saving the exam', 'error', err);
   });
 }
 
@@ -2183,7 +2182,7 @@ function renderSrchDd(students){
   dd.classList.add('open');
 }
 document.addEventListener('click',function(e){ if(!e.target.closest('#ea-search-dd')&&!e.target.matches('#ea-regno-inp')) document.getElementById('ea-search-dd').classList.remove('open'); });
-function addStudent(s){ if(eaStudentList.some(function(r){return r.regNo===s.regNo;})){showToast('Already added','warn');return;} eaStudentList.push({_id:s._id||null,trackId:s.trackId||'',regNo:s.regNo,name:s.name||'',deptName:s.deptName||'',year:s.year||'',status:'present'}); renderStudentList(); }
+function addStudent(s){ if(eaStudentList.some(function(r){return r.regNo===s.regNo;})){dbToast('Already added','warn');return;} eaStudentList.push({_id:s._id||null,trackId:s.trackId||'',regNo:s.regNo,name:s.name||'',deptName:s.deptName||'',year:s.year||'',status:'present'}); renderStudentList(); }
 function renderStudentList(){
   var cont=document.getElementById('ea-student-list'), pill=document.getElementById('ea-count-pill'), sub=document.getElementById('ea-submit-btn');
   if(!eaStudentList.length){ cont.innerHTML='<div style="text-align:center;color:var(--tdi);font-size:11.5px;padding:30px 0;">No students added yet.</div>'; pill.textContent='0 students'; document.getElementById('ea-present-count').textContent='0'; document.getElementById('ea-absent-count').textContent='0'; sub.disabled=true; sub.style.opacity='.5'; sub.style.cursor='not-allowed'; return; }
@@ -2198,7 +2197,7 @@ function removeEaStudent(i){ eaStudentList.splice(i,1); renderStudentList(); }
 function clearExamList(){ eaStudentList=[]; renderStudentList(); }
 function submitExamAttendance(){
   var examId=document.getElementById('ea-exam-sel').value, date=document.getElementById('ea-date-sel').value, hallNo=document.getElementById('ea-hall-inp').value.trim();
-  if(!examId){showToast('Select an exam','warn');return;} if(!date){showToast('Select a date','warn');return;} if(!hallNo){showToast('Enter your hall number','warn');return;} if(!eaStudentList.length){showToast('Add at least one student','warn');return;}
+  if(!examId){dbToast('Select an exam','warn');return;} if(!date){dbToast('Select a date','warn');return;} if(!hallNo){dbToast('Enter your hall number','warn');return;} if(!eaStudentList.length){dbToast('Add at least one student','warn');return;}
 
   var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitExamAttendance"]');
   withBtn(btn, {
@@ -2213,7 +2212,7 @@ function submitExamAttendance(){
         return r;
       });
   }).catch(function(err){
-    dbToast('Something went wrong while submitting the exam attendance. Please try again in a moment.', 'error');
+    dbToast('Something went wrong while submitting the exam attendance', 'error', err);
   });
 }
 function loadHallSummary(){
@@ -2231,7 +2230,7 @@ function renderHallSummary(halls){
   tbody.innerHTML=html;
 }
 function viewHallAtt(id){
-  apiCall('GET','/exam-attendance/'+id).then(function(r){ if(!r){showToast('Failed','warn');return;} document.getElementById('vam-title').textContent='Hall '+r.hallNo; document.getElementById('vam-sub').textContent=r.examTitle+' — '+fmtDate(r.date); document.getElementById('vam-meta').innerHTML='<span><re-icon icon="teacher"></re-icon> <strong>'+escapeHtml(r.teacherName)+'</strong></span><span><re-icon icon="building2"></re-icon> '+escapeHtml(r.hallNo)+'</span><span><re-icon icon="calendar"></re-icon> '+escapeHtml(fmtDate(r.date))+'</span>'; var tb=document.getElementById('vam-tbody'); tb.innerHTML=(r.records||[]).map(function(rec,i){ return '<tr><td class="b">'+(i+1)+'</td><td class="b">'+escapeHtml(rec.regNo)+'</td><td>'+escapeHtml(rec.name)+'</td><td>'+escapeHtml(rec.deptName)+'</td><td>'+escapeHtml(rec.year)+'</td><td>'+(rec.status==='present'?'<span class="bge bgg">Present</span>':'<span class="bge bgr">Absent</span>')+'</td></tr>'; }).join(''); document.getElementById('vam-present-total').innerHTML = '<re-icon icon="check"></re-icon> Present: '+escapeHtml(r.totalPresent); document.getElementById('vam-absent-total').innerHTML = '<re-icon icon="x"></re-icon> Absent: '+escapeHtml(r.totalAbsent); openModal('view-att-bg'); }).catch(function(){showToast('Server error','warn');});
+  apiCall('GET','/exam-attendance/'+id).then(function(r){ if(!r){dbToast('Failed','warn');return;} document.getElementById('vam-title').textContent='Hall '+r.hallNo; document.getElementById('vam-sub').textContent=r.examTitle+' — '+fmtDate(r.date); document.getElementById('vam-meta').innerHTML='<span><re-icon icon="teacher"></re-icon> <strong>'+escapeHtml(r.teacherName)+'</strong></span><span><re-icon icon="building2"></re-icon> '+escapeHtml(r.hallNo)+'</span><span><re-icon icon="calendar"></re-icon> '+escapeHtml(fmtDate(r.date))+'</span>'; var tb=document.getElementById('vam-tbody'); tb.innerHTML=(r.records||[]).map(function(rec,i){ return '<tr><td class="b">'+(i+1)+'</td><td class="b">'+escapeHtml(rec.regNo)+'</td><td>'+escapeHtml(rec.name)+'</td><td>'+escapeHtml(rec.deptName)+'</td><td>'+escapeHtml(rec.year)+'</td><td>'+(rec.status==='present'?'<span class="bge bgg">Present</span>':'<span class="bge bgr">Absent</span>')+'</td></tr>'; }).join(''); document.getElementById('vam-present-total').innerHTML = '<re-icon icon="check"></re-icon> Present: '+escapeHtml(r.totalPresent); document.getElementById('vam-absent-total').innerHTML = '<re-icon icon="x"></re-icon> Absent: '+escapeHtml(r.totalAbsent); openModal('view-att-bg'); }).catch(function(){dbToast('Server error','warn');});
 }
 function quickViewAtt(examId,title){ examSubTab('attendance'); setTimeout(function(){ document.getElementById('ea-exam-sel').value=examId; onExamSelChange(); },100); }
 
@@ -2388,7 +2387,7 @@ function makeDefaultRegulation(code) {
       return r;
     });
   }).catch(function(err) {
-    dbToast('Updating the regulation didn’t work. Please try again.', 'error');
+    dbToast('Couldn’t update the regulation', 'error', err);
   });
 }
 
@@ -2399,7 +2398,7 @@ function saveRegulation() {
   if (isNaN(minAtt)) minAtt = 75;
   var isDefault = document.getElementById('reg-default-chk').checked;
 
-  if (!code) { showToast('Regulation code / year is required', 'warn'); return; }
+  if (!code) { dbToast('Regulation code / year is required', 'warn'); return; }
   if (!name) name = 'Regulation ' + code;
 
   var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveRegulation"]');
@@ -2414,7 +2413,7 @@ function saveRegulation() {
         return res;
       });
   }).catch(function(err) {
-    dbToast('Unable to save the regulation right now. Please try again.', 'error');
+    dbToast('Unable to save the regulation right now', 'error', err);
   });
 }
 
@@ -2433,7 +2432,7 @@ async function deleteRegulation(code) {
         return {};
       });
   }).catch(function(err) {
-    dbToast('We couldn’t delete the regulation just now. Please try again in a moment.', 'error');
+    dbToast('We couldn’t delete the regulation just now', 'error', err);
   });
 }
 
@@ -2696,11 +2695,11 @@ function collectSemesterDates() {
 
 function autoFillFromCurrentYear() {
   var currentYearRecord = yearsData.find(function(y) { return y.isCurrent; });
-  if (!currentYearRecord) { showToast('No current academic year to copy from', 'warn'); return; }
+  if (!currentYearRecord) { dbToast('No current academic year to copy from', 'warn'); return; }
 
   var acadYear = document.getElementById('ym-acad-year').value.trim();
   if (!/^\d{4}-\d{4}$/.test(acadYear)) {
-    showToast('Enter a valid Academic Year first (YYYY-YYYY)', 'warn');
+    dbToast('Enter a valid Academic Year first (YYYY-YYYY)', 'warn');
     return;
   }
 
@@ -2728,19 +2727,19 @@ function autoFillFromCurrentYear() {
   validateYearForm();
   var msg = 'Auto-filled ' + carried + ' batch' + (carried === 1 ? '' : 'es') + ', advanced one semester, plus a new Year I intake.';
   if (graduated) msg += ' ' + graduated + ' batch' + (graduated === 1 ? '' : 'es') + ' graduated out.';
-  showToast(msg, 'success');
+  dbToast(msg, 'success');
 }
 
 function quickAddBatch(level) {
   var acadYear = document.getElementById('ym-acad-year').value.trim();
   if (!/^\d{4}-\d{4}$/.test(acadYear)) {
-    showToast('Enter a valid Academic Year first (YYYY-YYYY)', 'warn');
+    dbToast('Enter a valid Academic Year first (YYYY-YYYY)', 'warn');
     return;
   }
   var info = computeBatchForLevel(acadYear, level);
   if (!info) return;
   addBatchRow(info.trackId, info.batch, info.year, info.sem);
-  showToast('Added Year ' + level + ' batch (' + info.batch + ')', 'success');
+  dbToast('Added Year ' + level + ' batch (' + info.batch + ')', 'success');
 }
 
 function addBatchRow(trackId, batch, year, sem, regulation) {
@@ -2913,14 +2912,14 @@ function saveYear() {
   var id = document.getElementById('ym-id').value;
   var acadYear = document.getElementById('ym-acad-year').value.trim();
   
-  if (!acadYear) { showToast('Academic year required', 'warn'); return; }
+  if (!acadYear) { dbToast('Academic year required', 'warn'); return; }
   
   // Collect batches from dynamic rows
   var batches = [];
   var batchRows = document.querySelectorAll('.batch-row');
   
   if (batchRows.length === 0) {
-    showToast('At least one batch required', 'warn');
+    dbToast('At least one batch required', 'warn');
     return;
   }
   
@@ -2933,12 +2932,12 @@ function saveYear() {
     var sem = row.querySelector('.batch-sem').value;
     
     if (!trackId || !batch || !year || !sem) {
-      showToast('Please fill all fields for batch ' + (index + 1), 'warn');
+      dbToast('Please fill all fields for batch ' + (index + 1), 'warn');
       hasError = true;
       return;
     }
     if (seenTrackIds.indexOf(trackId.toLowerCase()) !== -1) {
-      showToast('Duplicate Track ID: ' + trackId, 'warn');
+      dbToast('Duplicate Track ID: ' + trackId, 'warn');
       hasError = true;
       return;
     }
@@ -2979,7 +2978,7 @@ function saveYear() {
         return r;
       });
   }).catch(function(err) {
-    dbToast('We couldn’t delete the academic year just now. Give it another try.', 'error');
+    dbToast('We couldn’t delete the academic year just now', 'error', err);
   });
 }
 
@@ -3000,7 +2999,7 @@ async function deleteYear() {
         return r;
       });
   }).catch(function(err) {
-    dbToast('Saving the academic year didn’t work. Wait a few seconds and try again.', 'error');
+    dbToast('Couldn’t save the academic year', 'error', err);
   });
 }
 
@@ -3014,7 +3013,7 @@ async function deleteYearById(yearId) {
         loadYears();
         return r;
       });
-  }).catch(function() { dbToast('We couldn’t delete the academic year just now. Give it another try.', 'error'); });
+  }).catch(function(_dbErr) { dbToast('We couldn’t delete the academic year just now', 'error', _dbErr); });
 }
 
 async function setYearAsCurrent(yearId) {
@@ -3027,7 +3026,7 @@ async function setYearAsCurrent(yearId) {
         loadYears();
         return r;
       });
-  }).catch(function() { dbToast('Updating the academic year didn’t work. Give it another try.', 'error'); });
+  }).catch(function(_dbErr) { dbToast('Couldn’t update the academic year', 'error', _dbErr); });
 }
 
 // Edit Batch modal
@@ -3069,7 +3068,7 @@ function updateBmPreview() {
 function advanceBatchModalSem() {
   var sem = document.getElementById('bm-current-sem').value;
   var next = nextSemester(sem);
-  if (!next) { showToast('Already at the final semester', 'warn'); return; }
+  if (!next) { dbToast('Already at the final semester', 'warn'); return; }
   var nextYearLevel = SEM_TO_YEAR[next];
   document.getElementById('bm-current-year').value = nextYearLevel;
   populateSemOptions(document.getElementById('bm-current-sem'), nextYearLevel, next);
@@ -3082,7 +3081,7 @@ function saveBatch() {
   var currentYear = document.getElementById('bm-current-year').value;
   var currentSem = document.getElementById('bm-current-sem').value;
   var year = yearsData.find(function(y) { return y._id === yearId; });
-  if (!year) { showToast('Year not found', 'warn'); return; }
+  if (!year) { dbToast('Year not found', 'warn'); return; }
   var updatedBatches = year.batches.map(function(b) {
     if (b.batchTrackId === batchTrackId) {
       return { batchTrackId: b.batchTrackId, batch: b.batch, currentYear: currentYear, currentSem: currentSem, regulation: b.regulation || '' };
@@ -3102,7 +3101,7 @@ function saveBatch() {
         return r;
       });
   }).catch(function(err) {
-    dbToast('The academic year wasn’t updated. Try again, or reload the page if it keeps happening.', 'error');
+    dbToast('Couldn’t update the academic year', 'error', err);
   });
 }
 
@@ -3133,7 +3132,7 @@ async function loadSubjectsManager() {
   } catch (err) {
     console.error('Error loading subjects manager:', err);
     clearManageBusy('sm-active-set-container');
-    dbToast('The subjects weren’t loaded. Please try again in a moment.', 'error');
+    dbToast('Couldn’t load the subjects', 'error', err);
   }
 }
 
@@ -3758,7 +3757,7 @@ async function submitCreateNewSet() {
   var semester = document.getElementById('sm-new-semester')?.value;
 
   if (!regulation || !deptId || !batch || !year || !semester) {
-    showToast('Please fill all required fields', 'warn');
+    dbToast('Please fill all required fields', 'warn');
     return;
   }
 
@@ -3800,7 +3799,7 @@ async function submitCreateNewSet() {
       return data;
     });
   } catch (err) {
-    dbToast('Couldn’t create the subject set. Give it another try.', 'error');
+    dbToast('Couldn’t create the subject set', 'error', err);
   }
 }
 
@@ -4166,7 +4165,7 @@ function openEditSubjectModal(subjId) {
   var entry = (_smData.currentSet.subjects || []).find(function(s) {
     return String(s.subjectId?._id || s.subjectId || '') === targetId;
   });
-  if (!entry) return showToast('Subject not found in current set', 'warn');
+  if (!entry) return dbToast('Subject not found in current set', 'warn');
 
   var subDoc = (typeof entry.subjectId === 'object' && entry.subjectId) ? entry.subjectId : {};
   _smEditingSubjectId = targetId;
@@ -4254,7 +4253,7 @@ async function submitAddSubjectToSet() {
   if (!_smData.currentSet) return;
   var isEdit = Boolean(_smEditingSubjectId);
   var subjId = isEdit ? _smEditingSubjectId : (document.getElementById('sm-add-subj-select')?.value || '');
-  if (!subjId) return showToast('Please select a subject', 'warn');
+  if (!subjId) return dbToast('Please select a subject', 'warn');
 
   var teachingDeptId = document.getElementById('sm-add-teaching-dept')?.value || null;
   var deptObj = _smData.departments.find(function(d) { return String(d._id) === String(teachingDeptId); });
@@ -4267,11 +4266,11 @@ async function submitAddSubjectToSet() {
   var slotsTarget = rawTarget !== '' && rawTarget != null ? Number(rawTarget) : 5;
   var slotsMax = rawMax !== '' && rawMax != null ? Number(rawMax) : 7;
   if (slotsMin > slotsTarget || slotsTarget > slotsMax) {
-    return showToast('Slots min cannot exceed target, and target cannot exceed max', 'warn');
+    return dbToast('Slots min cannot exceed target, and target cannot exceed max', 'warn');
   }
 
   if (_smCombinedSelectedIds.size === 1) {
-    return showToast('Select at least 2 classes to combine, or clear selection for Single', 'warn');
+    return dbToast('Select at least 2 classes to combine, or clear selection for Single', 'warn');
   }
 
   var blockLength = Number(document.getElementById('sm-add-block-len')?.value) || 1;
@@ -4351,7 +4350,7 @@ async function submitAddSubjectToSet() {
 
 async function submitAddBulkSubjectsToSet() {
   if (!_smData.currentSet || _smBulkSelectedIds.size === 0) {
-    return showToast('Please select at least one subject to add', 'warn');
+    return dbToast('Please select at least one subject to add', 'warn');
   }
 
   var existing = normalizeSmSubjectsPayload(_smData.currentSet.subjects || []);
@@ -4478,7 +4477,7 @@ function openEditSetModal() {
 async function submitEditSetMeta() {
   if (!_smData.currentSet) return;
   var regulation = document.getElementById('sm-edit-reg')?.value;
-  if (!regulation) return showToast('Please select a regulation', 'warn');
+  if (!regulation) return dbToast('Please select a regulation', 'warn');
 
   var btn = document.getElementById('sm-edit-set-save-btn');
   try {
@@ -4523,7 +4522,7 @@ async function submitSetForApproval(id) {
       return data;
     });
   } catch (err) {
-    dbToast('Something went wrong while approving the subject set. Wait a few seconds and try again.', 'error');
+    dbToast('Something went wrong while approving the subject set', 'error', err);
   }
 }
 
@@ -4546,7 +4545,7 @@ async function approveSet(id) {
       return data;
     });
   } catch (err) {
-    dbToast('Unable to lock the subject set right now. Try again, or reload the page if it keeps happening.', 'error');
+    dbToast('Unable to lock the subject set right now', 'error', err);
   }
 }
 
@@ -4578,7 +4577,7 @@ async function lockSet(id) {
       return data;
     });
   } catch (err) {
-    dbToast('Unlocking the set for changes didn’t work. Try again, or reload the page if it keeps happening.', 'error');
+    dbToast('Couldn’t unlock the set for changes', 'error', err);
   }
 }
 
@@ -4596,7 +4595,7 @@ function openAmendSetModal() {
 async function submitAmendSet() {
   if (!_smData.currentSet) return;
   var reason = document.getElementById('sm-amend-reason')?.value.trim();
-  if (!reason) return showToast('Amendment reason is required', 'warn');
+  if (!reason) return dbToast('Amendment reason is required', 'warn');
 
   var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitAmendSet"]');
 
@@ -4619,7 +4618,7 @@ async function submitAmendSet() {
       return data;
     });
   } catch (err) {
-    dbToast('The subject set wasn’t copied. Check your connection and try again.', 'error');
+    dbToast('The subject set wasn’t copied', 'error', err);
   }
 }
 
@@ -4699,7 +4698,7 @@ async function submitCloneSet() {
   var srcSel = document.getElementById('sm-clone-source-set');
   var sourceId = srcSel?.value || (_smData.currentSet ? _smData.currentSet._id : null);
   if (!sourceId) {
-    return showToast('Please select a valid source set to clone from', 'warn');
+    return dbToast('Please select a valid source set to clone from', 'warn');
   }
 
   var targetBatch = document.getElementById('sm-clone-batch')?.value;
@@ -4707,7 +4706,7 @@ async function submitCloneSet() {
   var targetSemester = document.getElementById('sm-clone-sem')?.value;
 
   if (!targetBatch || !targetYear || !targetSemester) {
-    return showToast('Target batch, year, and semester are required', 'warn');
+    return dbToast('Target batch, year, and semester are required', 'warn');
   }
 
   var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitCloneSet"]');
@@ -4743,7 +4742,7 @@ async function submitCloneSet() {
     return data;
     });
   } catch (err) {
-    dbToast('The subject set wasn’t deleted. Give it another try.', 'error');
+    dbToast('Couldn’t delete the subject set', 'error', err);
   }
 }
 
@@ -4775,7 +4774,7 @@ async function deleteSemesterSet(id) {
       return data;
     });
   } catch (err) {
-    dbToast('The subject set wasn’t deleted. Give it another try.', 'error');
+    dbToast('Couldn’t delete the subject set', 'error', err);
   }
 }
 

@@ -423,8 +423,8 @@
           });
           return null;
         } else {
-          if (typeof showToast === 'function') {
-            showToast(`Tab limit reached (12 open tabs). Please close an unused tab.`, 'warn');
+          if (typeof dbToast === 'function') {
+            dbToast(`Tab limit reached (12 open tabs). Please close an unused tab.`, 'warn');
           } else if (typeof (window.showPopup || showPopup) === 'function') {
             (window.showPopup || showPopup)('Tab limit reached (12 open tabs). Please close an unused tab.', 'Tab Limit Reached', 'warn');
           }
@@ -434,8 +434,8 @@
 
       // Tab Soft Warning (Limit = 8)
       if (this.tabs.size === this.tabCapSoft) {
-        if (typeof showToast === 'function') {
-          showToast(`8 tabs open in workspace. Consider closing unused tabs for optimal performance.`, 'info');
+        if (typeof dbToast === 'function') {
+          dbToast(`8 tabs open in workspace. Consider closing unused tabs for optimal performance.`, 'info');
         }
       }
 
@@ -819,7 +819,7 @@
       const tab = this.tabs.get(tabId);
       if (!tab) return false;
       if (tab.isPinned) {
-        if (typeof showToast === 'function') showToast('Pinned tabs cannot be closed.', 'info');
+        if (typeof dbToast === 'function') dbToast('Pinned tabs cannot be closed.', 'info');
         return false;
       }
 
@@ -1012,7 +1012,7 @@
       }
 
       if (!targetSecondaryId || !this.tabs.has(targetSecondaryId)) {
-        if (typeof showToast === 'function') showToast('Please open at least two views to split screen.', 'info');
+        if (typeof dbToast === 'function') dbToast('Please open at least two views to split screen.', 'info');
         return;
       }
 
@@ -1031,8 +1031,8 @@
       // Setup cross-pane hover linking
       this._initCrossPaneHoverLinking();
 
-      if (typeof showToast === 'function') {
-        showToast('Dual-pane split view active. Drag divider to resize.', 'success');
+      if (typeof dbToast === 'function') {
+        dbToast('Dual-pane split view active. Drag divider to resize.', 'success');
       }
     }
 
@@ -1078,8 +1078,8 @@
         }
       }
 
-      if (typeof showToast === 'function') {
-        showToast('Split view closed.', 'info');
+      if (typeof dbToast === 'function') {
+        dbToast('Split view closed.', 'info');
       }
     }
 

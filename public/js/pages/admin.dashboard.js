@@ -152,28 +152,9 @@
   }
 
   function toast(msg, undo) {
-    var box = document.getElementById('mu-toasts');
-    if (!box) {
-      box = document.createElement('div');
-      box.id = 'mu-toasts';
-      box.className = 'mu-toasts';
-      box.setAttribute('role', 'status');
-      box.setAttribute('aria-live', 'polite');
-      document.body.appendChild(box);
+    if (typeof window.dbToast === 'function') {
+      window.dbToast(msg, 'info', '', undo ? { action: { label: 'Undo', onClick: undo }, duration: 4500 } : null);
     }
-    var t = document.createElement('div');
-    t.className = 'toast';
-    t.innerHTML = '<span>' + esc(msg) + '</span>';
-    if (undo) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = 'Undo';
-      b.onclick = function () { undo(); t.remove(); };
-      t.appendChild(b);
-    }
-    box.appendChild(t);
-    while (box.children.length > 3) box.firstChild.remove();
-    setTimeout(function () { if (t.isConnected) t.remove(); }, 4200);
   }
 
   function copyText(text, okMsg) {
@@ -282,8 +263,11 @@
     var headers = Object.assign({ 'Content-Type': 'application/json' }, tok ? { Authorization: 'Bearer ' + tok } : {}, (opts && opts.headers) || {});
     return fetch(url, Object.assign({}, opts || {}, { headers: headers })).then(function (r) {
       if (r.status === 401 && typeof window.doLogout === 'function') {
-        window.doLogout('timeout');
-        throw new Error('Unauthorized');
+        return r.clone().json().catch(function () { return null; }).then(function (d401) {
+          var reason = typeof window.resolveAuthLogoutReason === 'function' ? window.resolveAuthLogoutReason(d401) : 'timeout';
+          window.doLogout(reason);
+          throw new Error((d401 && d401.error) || 'Unauthorized');
+        });
       }
       return r.json().then(function (d) {
         if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));

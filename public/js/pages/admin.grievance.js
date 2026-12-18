@@ -29,8 +29,8 @@
   /* ── helpers ── */
   var esc = function (s) { return window.escapeHtml(s === null || s === undefined ? '' : String(s)); };
   var icon = function (name, size) { return '<re-icon icon="' + name + '" size="' + (size || 14) + '"></re-icon>'; };
-  var toast = function (text, kind) { if (window.showToast) window.showToast(text, kind); };
-  var errToast = function (text) { if (window.dbToast) window.dbToast(text, 'error'); };
+  var toast = function (text, kind) { if (window.showToast) window.dbToast(text, kind); };
+  var errToast = function (text, err) { if (window.dbToast) window.dbToast(text, 'error', err); };
 
   function request(path, options) {
     return window.api(API + path, options || {}).then(function (r) {
@@ -130,10 +130,10 @@
       state.canEdit = Boolean(b.meta && b.meta.canEdit);
       state.menu = '';
       render();
-    }).catch(function () {
+    }).catch(function (_dbErr) {
       state.current = null;
       render();
-      errToast('Couldn’t open that grievance. Please try again.');
+      errToast('Couldn’t open that grievance', _dbErr);
     });
   }
 
@@ -147,10 +147,10 @@
         return new Date(t.resolvedAt || (t.decline && t.decline.at) || t.updatedAt) >= weekAgo;
       }));
       render();
-    }).catch(function () {
+    }).catch(function (_dbErr) {
       state.error = 'Could not load the grievance board. Please try again.';
       render();
-      errToast('Couldn’t load the grievances. Please try again.');
+      errToast('Couldn’t load the grievances', _dbErr);
     });
   }
 
@@ -578,8 +578,8 @@
   function after(promise) {
     return promise.then(function () {
       return reload(true);
-    }).catch(function () {
-      errToast('Couldn’t save that change. Please try again.');
+    }).catch(function (_dbErr) {
+      errToast('Couldn’t save that change', _dbErr);
       return reload(true);
     });
   }
@@ -604,7 +604,7 @@
       if (textBox) textBox.value = '';
       root.setAttribute('data-ticket', ''); // show the new message
       return reload(true);
-    }).catch(function () { errToast('Couldn’t send your message. Please try again.'); });
+    }).catch(function (_dbErr) { errToast('Couldn’t send your message', _dbErr); });
   }
 
   function confirmModal() {
@@ -618,9 +618,9 @@
     request_.then(function () {
       state.modal = null;
       return reload(true);
-    }).catch(function () {
+    }).catch(function (_dbErr) {
       m.busy = false;
-      errToast('Couldn’t save your decision. Please try again.');
+      errToast('Couldn’t save your decision', _dbErr);
       render();
     });
   }
@@ -643,7 +643,7 @@
       a.download = name;
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
-    }).catch(function () { errToast('Couldn’t download the file. Please try again.'); });
+    }).catch(function (_dbErr) { errToast('Couldn’t download the file', _dbErr); });
   }
 
   function bulk(op, value) {
@@ -652,7 +652,7 @@
     send('POST', '/bulk', value ? { ids: ids, op: op, value: value } : { ids: ids, op: op }).then(function () {
       state.selected = {};
       return reload(true);
-    }).catch(function () { errToast('Couldn’t update the selected grievances. Please try again.'); });
+    }).catch(function (_dbErr) { errToast('Couldn’t update the selected grievances', _dbErr); });
   }
 
   function showInbox(change) {
@@ -675,7 +675,7 @@
       state.menu = state.menu === name ? '' : name;
       if (state.menu === 'assign') {
         state.assignees = null;
-        request(path() + '/assignees').then(function (b) { state.assignees = b.data; render(); }).catch(function () { errToast('Couldn’t load the staff list. Please try again.'); });
+        request(path() + '/assignees').then(function (b) { state.assignees = b.data; render(); }).catch(function (_dbErr) { errToast('Couldn’t load the staff list', _dbErr); });
       }
       render();
     },
@@ -786,7 +786,7 @@
     if (to === ticket.status) return;
     if (allowedStatuses(ticket).indexOf(to) === -1) return toast('That move is not allowed', 'warn');
     send('PATCH', '/' + encodeURIComponent(id), { status: to }).then(function () { return reload(true); })
-      .catch(function () { errToast('Couldn’t update the grievance status. Please try again.'); });
+      .catch(function (_dbErr) { errToast('Couldn’t update the grievance status', _dbErr); });
   }
 
   function init() {

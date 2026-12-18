@@ -9,7 +9,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=Libre+Baskerville:wght@700&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/base.css?v=20261217">
   <link rel="stylesheet" href="/css/login.css">
 </head>
 
@@ -27,7 +27,7 @@
             here.<br>That counts.</span><span id="lp-caret" class="lp-caret blink" aria-hidden="true"></span></h1>
         <p class="lp-lede" id="lp-lede">Sign in to take the roll or check your attendance.</p>
       </div>
-      <div class="lp-version">Muster 3.7</div>
+      <div class="lp-version">Muster 3.8</div>
     </aside>
 
     <section class="lp-form">
@@ -96,12 +96,7 @@
       </div>
     </section>
   </main>
-
-  <div id="msg-toast">
-    <div id="msg-toast-bar"></div>
-    <div id="msg-toast-text"></div>
-    <button id="msg-toast-close" onclick="hideMsgToast()"><re-icon icon="x"></re-icon></button>
-  </div>
+  <div id="db-toast"></div>
 
 
   <div class="modal-bg" id="m-bootstrap-wizard"
@@ -301,7 +296,7 @@
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/escape.js"></script>
-  <script src="/js/core/toast.js"></script>
+  <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/icons.js"></script>
   <script src="/js/core/deviceKey.js"></script>

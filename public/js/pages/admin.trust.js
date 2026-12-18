@@ -153,8 +153,8 @@
       if (_trustState.currentSubTab === 'history') return loadTrustHistory({ rethrow: true });
       return Promise.resolve();
     };
-    return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, run).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Loading the registration windows didn’t work. Wait a few seconds and try again.', 'error');
+    return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, run).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t load the registration windows', 'error', _dbErr);
     });
   }
 
@@ -915,8 +915,8 @@
           loadTrustStats();
           return res;
         });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Something went wrong while adjusting the trust score. Please try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Something went wrong while adjusting the trust score', 'error', _dbErr);
     });
   }
 
@@ -1010,8 +1010,8 @@
           loadTrustStats();
           return res;
         });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Couldn’t revoke the device. Check your connection and try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t revoke the device', 'error', _dbErr);
     });
   }
 
@@ -1147,8 +1147,8 @@
           loadTrustStats();
           return res;
         });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Creating the registration window didn’t work. Check your connection and try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t create the registration window', 'error', _dbErr);
     });
   }
 
@@ -1171,8 +1171,8 @@
           loadTrustStats();
           return res;
         });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('The registration window wasn’t closed. Wait a few seconds and try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('The registration window wasn’t closed', 'error', _dbErr);
     });
   }
 
@@ -1265,8 +1265,8 @@
           loadTrustStats();
           return res;
         });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Unable to issue the registration ticket right now. Check your connection and try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Unable to issue the registration ticket right now', 'error', _dbErr);
     });
   }
 
@@ -1283,8 +1283,8 @@
           loadTrustQueues();
           return res;
         });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Couldn’t reject the replacement request. Please try again in a moment.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t reject the replacement request', 'error', _dbErr);
     });
   }
 
@@ -1741,8 +1741,8 @@
             loadTrustStats();
             return res;
           });
-      }).catch(function () {
-        if (typeof dbToast === 'function') dbToast('Something went wrong while updating the case. Please try again in a moment.', 'error');
+      }).catch(function (_dbErr) {
+        if (typeof dbToast === 'function') dbToast('Something went wrong while updating the case', 'error', _dbErr);
       });
       return;
     }
@@ -1792,8 +1792,8 @@
             loadTrustStats();
             return res;
           });
-      }).catch(function () {
-        if (typeof dbToast === 'function') dbToast('Unable to update the case right now. Give it another try.', 'error');
+      }).catch(function (_dbErr) {
+        if (typeof dbToast === 'function') dbToast('Unable to update the case right now', 'error', _dbErr);
       });
     }
   }

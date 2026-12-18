@@ -263,7 +263,7 @@
           await run();
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('The step wasn’t retried. Please try again in a moment.', 'error');
+        if (typeof dbToast === 'function') dbToast('The step wasn’t retried', 'error', err);
       }
     }
 

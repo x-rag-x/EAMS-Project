@@ -233,24 +233,44 @@ function freezeUIOnLogout(reason) {
   } catch (err) {}
 }
 
+function resolveAuthLogoutReason(data) {
+  var code = data && data.code ? String(data.code).toUpperCase() : '';
+  var err = data && data.error ? String(data.error).toLowerCase() : '';
+  if (code === 'ACCOUNT_DEACTIVATED' || err.indexOf('deactivated') !== -1) return 'deactivated';
+  if (code === 'ACCOUNT_RESTRICTED' || err.indexOf('restricted') !== -1) return 'restricted';
+  if (code === 'ACCOUNT_SUSPENDED' || err.indexOf('suspended') !== -1) return 'suspended';
+  if (code === 'ACCOUNT_LOCKED' || err.indexOf('locked') !== -1) return 'locked';
+  if (code === 'ACCOUNT_INACTIVE' || err.indexOf('inactive') !== -1) return 'inactive';
+  if (code === 'DEVICE_REVOKED' || err.indexOf('device has been revoked') !== -1) return 'device_revoked';
+  return 'timeout';
+}
+if (typeof window !== 'undefined') {
+  window.resolveAuthLogoutReason = resolveAuthLogoutReason;
+}
+
 async function doLogout(reasonType) {
   if (typeof window !== 'undefined' && window.__musterPwChangeRedirecting) {
     return;
   }
   var isAutoTimeout = reasonType === 'timeout' || reasonType === 'auto';
+  var isAccountBlock = ['restricted', 'deactivated', 'inactive', 'locked', 'suspended', 'device_revoked'].indexOf(reasonType) !== -1;
   if (isAutoTimeout) {
     if (typeof dbToast === 'function') {
       dbToast('Your session timed out. Please sign in again.', 'error');
-    } else if (typeof showToast === 'function') {
-      showToast('Your session timed out. Please sign in again.', 'error');
     }
   }
-  var msg = isAutoTimeout ? 'Session Expired — Logging Out…' : 'Signing Out…';
+  var msg = isAutoTimeout
+    ? 'Session Expired — Logging Out…'
+    : (reasonType === 'deactivated'
+      ? 'Account Deactivated — Signing Out…'
+      : (reasonType === 'device_revoked'
+        ? 'Device Revoked — Signing Out…'
+        : (isAccountBlock ? 'Account Restricted — Signing Out…' : 'Signing Out…')));
   freezeUIOnLogout(msg);
 
   try {
     var token = getToken();
-    if (token) {
+    if (token && !isAccountBlock) {
       fetch('/api/auth/logout', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -273,7 +293,9 @@ async function doLogout(reasonType) {
       }).catch(function () {});
     }
   } catch (err) {}
-  var targetUrl = isAutoTimeout ? '/index.html?logout=timeout' : '/index.html?logout=manual';
+  var targetUrl = isAutoTimeout
+    ? '/index.html?logout=timeout'
+    : (isAccountBlock ? ('/index.html?logout=' + encodeURIComponent(reasonType)) : '/index.html?logout=manual');
   try { if (typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', targetUrl); } catch (e) {}
   try { if (typeof window !== 'undefined' && window.location && window.location.replace) window.location.replace(targetUrl); } catch (e) {}
 }
@@ -467,6 +489,7 @@ async function doLogout(reasonType) {
   setInterval(checkSessionExpiry, IDLE_CHECK_INTERVAL);
   window.MusterSession = {
     syncTimeoutSettings: syncTimeoutSettings,
-    checkSessionExpiry: checkSessionExpiry
+    checkSessionExpiry: checkSessionExpiry,
+    resolveAuthLogoutReason: resolveAuthLogoutReason
   };
 })();

@@ -1462,7 +1462,7 @@
         return data;
       });
     } catch (err) {
-      if (typeof dbToast === 'function') dbToast('Couldn’t connect the display. Give it another try.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t connect the display', 'error', err);
       if (errBox) { errBox.textContent = err.message; errBox.style.display = 'block'; }
     }
   };

@@ -36,7 +36,10 @@
       return res.json().catch(function () {
         return { error: 'The server sent an unreadable response (HTTP ' + res.status + ').' };
       }).then(function (data) {
-        if (res.status === 401 && typeof root.doLogout === 'function') root.doLogout('session');
+        if (res.status === 401 && typeof root.doLogout === 'function') {
+          var reason = typeof root.resolveAuthLogoutReason === 'function' ? root.resolveAuthLogoutReason(data) : 'timeout';
+          root.doLogout(reason);
+        }
         if (!res.ok) {
           var err = new Error(data.error || data.message || ('HTTP ' + res.status));
           err.status = res.status;

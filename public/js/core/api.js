@@ -249,7 +249,7 @@ function api(arg1, arg2, arg3, arg4) {
     var timeoutId = setTimeout(function () {
       timedOut = true;
       try {
-        controller.abort(new Error('Request timeout (' + timeoutMs + 'ms)'));
+        controller.abort(new Error('The server took too long to respond. Please try again in a moment.'));
       } catch (e) {
         controller.abort();
       }
@@ -298,22 +298,27 @@ function api(arg1, arg2, arg3, arg4) {
         if (typeof window !== 'undefined' && window.__musterPwChangeRedirecting) {
           return new Promise(function () {});
         }
-        var neverSignedIn = false;
-        try { neverSignedIn = !sessionStorage.getItem('eams_token'); } catch (e) {}
-        if (neverSignedIn && window.MusterRoute && window.MusterRoute.portalOf(window.location.pathname)) {
-          // URL plan: a typed or shared link opened in a tab with no sign-in: sign in, then come back here
-          var back = window.MusterRoute.safeReturn(window.location.pathname + window.location.search);
-          window.location.replace('/index.html' + (back ? '?next=' + encodeURIComponent(back) : ''));
-        } else if (typeof doLogout === 'function') {
-          doLogout('timeout');
-        } else {
-          try { sessionStorage.clear(); } catch (e) {}
-          window.location.replace('/index.html');
-        }
-        var err401 = new Error('Authentication failed / Session expired');
-        err401.status = 401;
-        err401.isHttpError = true;
-        throw err401;
+        return r.clone().json().catch(function () { return null; }).then(function (d401) {
+          var reason = (typeof window !== 'undefined' && typeof window.resolveAuthLogoutReason === 'function')
+            ? window.resolveAuthLogoutReason(d401)
+            : 'timeout';
+          var neverSignedIn = false;
+          try { neverSignedIn = !sessionStorage.getItem('eams_token'); } catch (e) {}
+          if (neverSignedIn && window.MusterRoute && window.MusterRoute.portalOf(window.location.pathname)) {
+            // URL plan: a typed or shared link opened in a tab with no sign-in: sign in, then come back here
+            var back = window.MusterRoute.safeReturn(window.location.pathname + window.location.search);
+            window.location.replace('/index.html' + (back ? '?next=' + encodeURIComponent(back) : ''));
+          } else if (typeof doLogout === 'function') {
+            doLogout(reason);
+          } else {
+            try { sessionStorage.clear(); } catch (e) {}
+            window.location.replace('/index.html');
+          }
+          var err401 = new Error((d401 && d401.error) || 'Authentication failed / Session expired');
+          err401.status = 401;
+          err401.isHttpError = true;
+          throw err401;
+        });
       }
 
       var ct = r.headers.get('content-type') || '';
@@ -336,13 +341,13 @@ function api(arg1, arg2, arg3, arg4) {
           try {
             data = JSON.parse(rawText);
           } catch (e) {
-            var parseErr = new Error('Malformed JSON response from ' + cleanPath);
+            var parseErr = new Error('The server sent an unreadable reply. Please try again in a moment.');
             parseErr.status = r.status;
             parseErr.isParseError = true;
             throw parseErr;
           }
         } else {
-          var nonJsonErr = new Error(!r.ok ? ('HTTP ' + r.status + ' from ' + cleanPath) : ('Non-JSON response (' + r.status + ') from ' + cleanPath));
+          var nonJsonErr = new Error(!r.ok ? 'The server could not complete your request.' : 'The server sent an unreadable reply. Please try again in a moment.');
           nonJsonErr.status = r.status;
           nonJsonErr.isHttpError = !r.ok;
           nonJsonErr.isParseError = r.ok;
@@ -407,25 +412,27 @@ function api(arg1, arg2, arg3, arg4) {
             }
             try { sessionStorage.setItem('eams_mustChangePw', '1'); } catch (e) {}
             triggerForcePwModal(data);
-            if (typeof showToast === 'function') showToast(data.error || 'Password change required before proceeding.', 'warn');
-            var pwErr = new Error(data.error || 'Password change required');
+            if (typeof dbToast === 'function') dbToast(data.error || 'You need to update your password before continuing.', 'warn', '', { key: 'pw-change-required' });
+            var pwErr = new Error(data.error || 'You need to update your password before continuing.');
             pwErr.status = 403;
             pwErr.isHttpError = true;
+            pwErr._toastShown = true;
             throw pwErr;
           }
-          if (data.portalDisabled && typeof showToast === 'function') {
-            showToast(data.error || 'Portal disabled by administrator', 'warn');
+          if (data.portalDisabled && typeof dbToast === 'function') {
+            dbToast(data.error || 'This portal is currently turned off by an administrator.', 'warn', '', { key: 'portal-disabled' });
           }
         }
 
         // Too Many Requests (Rate Limited)
         if (r.status === 429) {
           var retryAfter = r.headers.get('Retry-After') || r.headers.get('retry-after');
-          var retryMsg = (data && data.error) || ('Rate limit reached. Please retry in ' + (retryAfter ? retryAfter + 's' : 'a moment.'));
-          if (typeof showToast === 'function') showToast(retryMsg, 'warning');
+          var retryMsg = (data && data.error) || ('You are sending requests too quickly. Please wait ' + (retryAfter ? retryAfter + ' seconds' : 'a moment') + ' and try again.');
+          if (typeof dbToast === 'function') dbToast(retryMsg, 'warn', '', { key: 'rate-limit' });
           var err429 = new Error(retryMsg);
           err429.status = 429;
           err429.isHttpError = true;
+          err429._toastShown = true;
           err429.retryAfter = retryAfter;
           throw err429;
         }
@@ -435,13 +442,14 @@ function api(arg1, arg2, arg3, arg4) {
           if (data && (data.freeze || data.code === 'MAINT_FREEZE')) {
             if (typeof window !== 'undefined' && window.Guard && typeof window.Guard.showMaintenancePausedModal === 'function') {
               window.Guard.showMaintenancePausedModal(data);
-            } else if (typeof showToast === 'function') {
-              showToast(data.error || 'Actions are paused before maintenance.', 'warning');
+            } else if (typeof dbToast === 'function') {
+              dbToast(data.error || 'Changes are paused because maintenance is about to begin.', 'warn', '', { key: 'maint-freeze' });
             }
-            var freezeErr = new Error(data.error || 'Actions are paused before maintenance.');
+            var freezeErr = new Error(data.error || 'Changes are paused because maintenance is about to begin.');
             freezeErr.status = 503;
             freezeErr.code = 'MAINT_FREEZE';
             freezeErr.isHttpError = true;
+            freezeErr._toastShown = true;
             throw freezeErr;
           }
           if (data && data.maintenance) {
@@ -452,12 +460,13 @@ function api(arg1, arg2, arg3, arg4) {
             maintErr.isHttpError = true;
             throw maintErr;
           }
-          var msg503 = (data && data.error) || 'Service temporarily unavailable. Please retry.';
+          var msg503 = (data && data.error) || 'The service is temporarily unavailable. Please wait a moment and try again.';
           show503Banner(msg503);
-          if (typeof showToast === 'function') showToast(msg503, 'danger');
+          if (typeof dbToast === 'function') dbToast(msg503, 'error', '', { key: 'service-503' });
           var err503 = new Error(msg503);
           err503.status = 503;
           err503.isHttpError = true;
+          err503._toastShown = true;
           throw err503;
         }
 
@@ -624,8 +633,13 @@ function apiDownload(path, defaultFilename) {
       if (typeof window !== 'undefined' && window.__musterPwChangeRedirecting) {
         return new Promise(function () {});
       }
-      if (typeof doLogout === 'function') doLogout('timeout');
-      throw new Error('Authentication failed');
+      return r.clone().json().catch(function () { return null; }).then(function (d401) {
+        var reason = (typeof window !== 'undefined' && typeof window.resolveAuthLogoutReason === 'function')
+          ? window.resolveAuthLogoutReason(d401)
+          : 'timeout';
+        if (typeof doLogout === 'function') doLogout(reason);
+        throw new Error((d401 && d401.error) || 'Authentication failed');
+      });
     }
     if (!r.ok) {
       return r.json().catch(function () { return { error: 'Export failed (' + r.status + ')' }; }).then(function (err) {

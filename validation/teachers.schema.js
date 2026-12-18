@@ -81,7 +81,8 @@ module.exports = {
       username: z.string().trim().min(2).max(64).regex(/^[A-Za-z0-9._@-]+$/).optional(),
       specials: z.array(specialSchema).max(30).optional(),
       active: z.boolean().optional(),
-      status: z.enum(['active', 'inactive', 'locked']).optional(),
+      status: z.enum(['active', 'inactive', 'locked', 'restricted', 'suspended']).optional(),
+      reason: optText(300, 'reason').optional(),
       firstName: optText(60, 'firstName').optional(),
       lastName: optText(60, 'lastName').nullable().optional(),
       pageRights: pageRightsObjectSchema.optional()

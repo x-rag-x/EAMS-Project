@@ -14,6 +14,7 @@ const {
 } = require('../utils/access');
 const { assertInScope } = require('../middleware/pageAccess');
 const { invalidateUserStatusCache } = require('../middleware/auth');
+const { terminateUserSessions } = require('../utils/passwordService');
 const { logAction, getNextLogTrackId } = require('../utils/logAction');
 const { sendGenericMail } = require('../utils/mailer');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
@@ -209,29 +210,22 @@ async function restrictAndSignOutUser(req, reason, meta = {}) {
         invalidateUserStatusCache(trackId);
       }
     }
-    if (user._id) {
-      await M.Teacher.updateOne({ _id: user._id }, { $set: { status: 'restricted' } }).catch(() => {});
+    if (trackId) {
+      await terminateUserSessions(trackId, 'forced', { userId: user._id }).catch(() => {});
+    } else if (user.username) {
       await M.LoginSession.updateMany(
-        { userId: user._id, active: true },
+        { username: String(user.username).trim().toLowerCase(), active: true },
         { $set: { active: false, logoutAt: now, logoutMethod: 'forced' } }
       ).catch(() => {});
-      await M.LoginSession.updateMany(
-        { userId: user._id, 'history.active': true },
-        {
-          $set: {
-            'history.$[].active': false,
-            'history.$[].current': 'Logged Out',
-            'history.$[].logoutAt': now,
-            'history.$[].logoutMethod': 'forced'
-          }
-        }
-      ).catch(() => {});
-      if (M.DeviceSession) {
-        await M.DeviceSession.updateMany(
-          { userId: user._id, active: true },
-          { $set: { active: false, revokedAt: now } }
-        ).catch(() => {});
+      if (user._id && M.ActiveSession) {
+        await M.ActiveSession.deleteMany({ userId: user._id }).catch(() => {});
       }
+    }
+    if (user._id && M.DeviceSession) {
+      await M.DeviceSession.updateMany(
+        { userId: user._id, active: true },
+        { $set: { active: false, revokedAt: now } }
+      ).catch(() => {});
     }
   } catch (err) {
     console.error('[ExportAuth] Failed to restrict/signout user:', err);
@@ -249,7 +243,19 @@ async function restrictAndSignOutUser(req, reason, meta = {}) {
       'critical',
       req.ip,
       user.sessionId || null,
-      { module: 'export', subType: 'security_restrict', logTrackId, ...meta }
+      {
+        module: 'export',
+        subType: 'security_restrict',
+        logTrackId,
+        targetTrackId: trackId,
+        targetUsername: user.username || '',
+        targetName: user.fullName || user.name || user.username || 'User',
+        targetRole: user.role || 'teacher',
+        previousStatus: 'active',
+        newStatus: 'restricted',
+        reason,
+        ...meta
+      }
     );
   } catch (_) {}
 }

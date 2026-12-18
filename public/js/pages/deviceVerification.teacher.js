@@ -158,8 +158,8 @@
       var data = await res.json();
       if (!res.ok || !data.ok) {
         if (res.status === 403 && (data.code === 'WINDOW_CLOSED' || (data.error && data.error.includes('window')))) {
-          if (typeof showToast === 'function') {
-            showToast('Device registration window is closed. Access removed.', 'warning');
+          if (typeof dbToast === 'function') {
+            dbToast('Device registration window is closed. Access removed.', 'warning');
           }
           removeTabIfActive();
           return;
@@ -262,8 +262,8 @@
 
     // Outside window check - access restricted
     if (!windowOpen) {
-      if (typeof showToast === 'function') {
-        showToast('Device registration window is closed. Access denied.', 'warn');
+      if (typeof dbToast === 'function') {
+        dbToast('Device registration window is closed. Access denied.', 'warn');
       }
       removeTabIfActive();
       return;
@@ -288,8 +288,8 @@
         var data = await res.json();
         if (!res.ok || !data.ok) {
           if (data.code === 'WINDOW_CLOSED' || data.outsideWindow || (data.error && data.error.includes('window'))) {
-            if (typeof showToast === 'function') {
-              showToast('Device registration window is closed. Access denied.', 'warn');
+            if (typeof dbToast === 'function') {
+              dbToast('Device registration window is closed. Access denied.', 'warn');
             }
             removeTabIfActive();
             return null;
@@ -351,7 +351,7 @@
           return data;
         });
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Something went wrong while sending the request. Give it another try.', 'error');
+        if (typeof dbToast === 'function') dbToast('Something went wrong while sending the request', 'error', err);
       }
     };
   }
@@ -379,7 +379,7 @@
           <div style="font-size:11px;font-weight:600;color:var(--tmu);letter-spacing:1px;text-transform:uppercase;margin-bottom:6px;">12-Character Registration Code</div>
           <div style="display:flex;align-items:center;justify-content:center;gap:8px;">
             <span style="font-family:monospace;font-size:24px;font-weight:800;color:var(--gD,#15803d);letter-spacing:3px;">${escapeHtml(data.credential)}</span>
-            <button type="button" class="btn-out" style="padding:4px 8px;font-size:11px;" title="Copy Code" onclick="var b=this;navigator.clipboard.writeText('${escapeHtml(data.rawCredential)}').then(function(){var old=b.textContent;b.textContent='Copied';setTimeout(function(){b.textContent=old;},1200);}).catch(function(){if(typeof dbToast==='function')dbToast('Unable to copy the code right now. Please try again.','error');});">Copy</button>
+            <button type="button" class="btn-out" style="padding:4px 8px;font-size:11px;" title="Copy Code" onclick="var b=this;navigator.clipboard.writeText('${escapeHtml(data.rawCredential)}').then(function(){var old=b.textContent;b.textContent='Copied';setTimeout(function(){b.textContent=old;},1200);}).catch(function(_dbErr){if(typeof dbToast==='function')dbToast('Unable to copy the code right now', 'error', _dbErr);});">Copy</button>
           </div>
           <div style="font-size:11px;color:var(--tdi);margin-top:6px;">
             Expires in: <b id="dv-tkt-timer" style="color:#b45309;">10:00</b> (5 attempts max)
@@ -411,7 +411,7 @@
       if (secondsLeft <= 0) {
         clearInterval(currentTicketTimer);
         if (timerEl) timerEl.textContent = 'Expired';
-        if (typeof showToast === 'function') showToast('Ticket expired. Please generate a new ticket.', 'warning');
+        if (typeof dbToast === 'function') dbToast('Ticket expired. Please generate a new ticket.', 'warning');
         return;
       }
       var mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
@@ -427,7 +427,7 @@
     var codeInput = document.getElementById('dv-verify-code-input');
     var code = codeInput ? codeInput.value.trim() : '';
     if (!code || code.length !== 6) {
-      if (typeof showToast === 'function') showToast('Please enter the 6-digit verification code', 'warning');
+      if (typeof dbToast === 'function') dbToast('Please enter the 6-digit verification code', 'warning');
       return;
     }
 
@@ -449,8 +449,8 @@
         if (!res.ok || !data.ok) {
           if (res.status === 403 && (data.code === 'WINDOW_CLOSED' || (data.error && data.error.includes('window')))) {
             closeModal();
-            if (typeof showToast === 'function') {
-              showToast('Device registration window is closed. Access denied.', 'warning');
+            if (typeof dbToast === 'function') {
+              dbToast('Device registration window is closed. Access denied.', 'warning');
             }
             removeTabIfActive();
             return null;
@@ -463,7 +463,7 @@
         return data;
       });
     } catch (e) {
-      if (typeof dbToast === 'function') dbToast('Couldn’t verify the phone. Please try again in a moment.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t verify the phone', 'error', e);
     }
   }
 
@@ -491,7 +491,7 @@
         return data;
       });
     } catch (e) {
-      if (typeof dbToast === 'function') dbToast('The ticket wasn’t cancelled. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('The ticket wasn’t cancelled', 'error', e);
     }
   }
 
@@ -591,7 +591,7 @@
     var eventId = document.getElementById('dv-raise-event')?.value;
     var reason = document.getElementById('dv-raise-reason')?.value?.trim() || '';
     if (!eventId || reason.length < 10) {
-      if (typeof showToast === 'function') showToast('Write at least 10 characters', 'error');
+      if (typeof dbToast === 'function') dbToast('Write at least 10 characters', 'error');
       return;
     }
     var button = document.getElementById('dv-raise-submit');
@@ -610,7 +610,7 @@
         return data;
       });
     } catch (e) {
-      if (typeof dbToast === 'function') dbToast('Raising the dispute didn’t work. Check your connection and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Raising the dispute didn’t work', 'error', e);
     }
   }
 
@@ -746,7 +746,7 @@
   async function submitTeacherStatement(disputeId) {
     var statement = document.getElementById('dv-teacher-statement-input')?.value?.trim();
     if (!statement) {
-      if (typeof showToast === 'function') showToast('Please enter a statement before submitting', 'error');
+      if (typeof dbToast === 'function') dbToast('Please enter a statement before submitting', 'error');
       return;
     }
 
@@ -779,7 +779,7 @@
   async function submitAdvisorReview(disputeId, action) {
     var note = document.getElementById('dv-advisor-note-input')?.value?.trim();
     if (!note) {
-      if (typeof showToast === 'function') showToast('Please enter an advisor review note', 'error');
+      if (typeof dbToast === 'function') dbToast('Please enter an advisor review note', 'error');
       return;
     }
 

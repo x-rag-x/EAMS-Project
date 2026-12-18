@@ -59,7 +59,7 @@ async function initHostelPage() {
       await loadPendingLeavesCount();
     }
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Unable to load the roll call right now. Wait a few seconds and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to load the roll call right now', 'error', err);
   } finally {
     if (loader) loader.style.display = 'none';
   }
@@ -109,7 +109,7 @@ async function loadRosterSheet() {
       renderRoster();
     }
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Couldn’t load the resident roster. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t load the resident roster', 'error', err);
   }
 }
 
@@ -235,7 +235,7 @@ document.getElementById('open-rollcall-btn')?.addEventListener('click', async ()
       return res;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Unable to open the roll call right now. Please try again in a moment.', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to open the roll call right now', 'error', err);
   }
 });
 
@@ -261,7 +261,7 @@ document.getElementById('close-rollcall-btn')?.addEventListener('click', async (
       return res;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Something went wrong while closing the roll call. Try again, or reload the page if it keeps happening.', 'error');
+    if (typeof dbToast === 'function') dbToast('Something went wrong while closing the roll call', 'error', err);
   }
 });
 
@@ -287,7 +287,7 @@ document.getElementById('verify-rollcall-btn')?.addEventListener('click', async 
       return res;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('We couldn’t finalize the roll call just now. Wait a few seconds and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('We couldn’t finalize the roll call just now', 'error', err);
   }
 });
 
@@ -382,7 +382,7 @@ document.getElementById('save-parent-call-btn')?.addEventListener('click', async
       return res;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Saving the call log didn’t work. Please try again in a moment.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t save the call log', 'error', err);
   }
 });
 
@@ -554,7 +554,7 @@ async function approveAllocation(id) {
       return res;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Approving the allocation didn’t work. Give it another try.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t approve the allocation', 'error', err);
   }
 }
 
@@ -569,7 +569,7 @@ async function rejectAllocation(id) {
       return res;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('The allocation wasn’t rejected. Wait a few seconds and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('The allocation wasn’t rejected', 'error', err);
   }
 }
 

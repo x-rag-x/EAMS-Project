@@ -55,7 +55,7 @@
       addEventListener: (type, fn) => w.addEventListener(type, fn),
       confirm: (msg) => w.confirm(msg),
       notice: (msg) => {
-        if (typeof w.showToast === 'function') w.showToast(msg, 'warn');
+        if (typeof w.showToast === 'function') w.dbToast(msg, 'warn');
         else if (typeof w.dbToast === 'function') w.dbToast(msg, 'warn');
       },
       resolveCode: (code) => w.apiCall('GET', '/links/' + encodeURIComponent(code)).then(res => res && res.data),

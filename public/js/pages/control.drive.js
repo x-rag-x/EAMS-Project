@@ -23,8 +23,8 @@
   }
 
   function say(msg, type) {
-    if (typeof showToast === 'function') {
-      showToast(msg, type || 'info');
+    if (typeof dbToast === 'function') {
+      dbToast(msg, type || 'info');
     }
   }
 
@@ -158,8 +158,8 @@
         onDone: function () { overlay.style.display = 'none'; }
       }, function () {
         return Promise.resolve(opts.onConfirm(val));
-      }).catch(function () {
-        if (typeof dbToast === 'function') dbToast('We couldn’t complete that Drive action just now. Please try again.', 'error');
+      }).catch(function (_dbErr) {
+        if (typeof dbToast === 'function') dbToast('We couldn’t complete that Drive action just now', 'error', _dbErr);
       });
     });
 
@@ -218,7 +218,7 @@
       }
     } catch (_) {
       if (pill) pill.textContent = 'Drive Error';
-      if (typeof dbToast === 'function') dbToast('Unable to load Google Drive storage info right now. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to load Google Drive storage info right now', 'error', _);
     }
   }
 
@@ -356,8 +356,8 @@
         clearBtn.addEventListener('click', function () {
           withBtn(clearBtn, { busy: 'Reverting…', done: 'Reverted' }, function () {
             return saveAssignment(a.role, '');
-          }).catch(function () {
-            if (typeof dbToast === 'function') dbToast('Couldn’t update the folder assignment. Please try again.', 'error');
+          }).catch(function (_dbErr) {
+            if (typeof dbToast === 'function') dbToast('Couldn’t update the folder assignment', 'error', _dbErr);
           });
         });
         actions.appendChild(clearBtn);
@@ -479,8 +479,8 @@
             refreshExplorerAndStorage();
             return res;
           });
-        }).catch(function () {
-          if (typeof dbToast === 'function') dbToast('Restoring the Drive item didn’t work. Please try again.', 'error');
+        }).catch(function (_dbErr) {
+          if (typeof dbToast === 'function') dbToast('Couldn’t restore the Drive item', 'error', _dbErr);
         });
       });
       addBtn('Delete Forever', 'trash2', function () {
@@ -615,7 +615,7 @@
     } catch (_) {
       var errList = el('drv-files-list');
       if (errList) errList.textContent = 'Unable to load this Google Drive folder. Please try again.';
-      if (typeof dbToast === 'function') dbToast('Unable to load this Google Drive folder. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to load this Google Drive folder', 'error', _);
     }
   }
 
@@ -634,8 +634,8 @@
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Downloading the file didn’t work. Please try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t download the file', 'error', _dbErr);
     });
   }
 
@@ -654,7 +654,7 @@
       if (!res.ok) throw new Error(payload.error || 'Upload failed');
       refreshExplorerAndStorage();
     } catch (_) {
-      if (typeof dbToast === 'function') dbToast('Uploading the file didn’t work. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t upload the file', 'error', _);
     }
   }
 

@@ -9,11 +9,11 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@400;600&display=swap"
     rel="stylesheet">
-  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/route.shared.js?v=3.2.1-rh1"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/base.css?v=20261217">
   <link rel="stylesheet" href="/css/control.css?v=3.2.0-ov1">
   <link rel="stylesheet" href="/css/control.archive.css">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
@@ -316,7 +316,7 @@
             <div class="ug-stat-icon red" id="ugs-icon-locked"><re-icon icon="lock"></re-icon></div>
             <div class="ug-stat-content">
               <div class="ug-stat-num" id="ugs-locked">0</div>
-              <div class="ug-stat-lbl" id="ugs-lbl-locked">Locked (Brute-Force)</div>
+              <div class="ug-stat-lbl" id="ugs-lbl-locked">Locked / Restricted</div>
             </div>
           </div>
         </div>
@@ -339,6 +339,9 @@
               </button>
               <button type="button" role="tab" class="tab exec-tab-btn ug-tab" id="ugt-attendance" onclick="ugSetRole('attendance',this)">
                 <re-icon icon="calendar" size="18"></re-icon> <span>Attendance</span>
+              </button>
+              <button type="button" role="tab" class="tab exec-tab-btn ug-tab" id="ugt-restriction-history" onclick="ugSetRole('restriction-history',this)">
+                <re-icon icon="shield-alert" size="18"></re-icon> <span>Restriction History</span>
               </button>
             </div>
 
@@ -375,7 +378,26 @@
                 <option value="">All Statuses</option>
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
+                <option value="restricted">Restricted</option>
                 <option value="locked">Locked</option>
+                <option value="suspended">Suspended</option>
+              </select>
+            </div>
+
+            <div class="ug-filter-field" id="ug-restrict-type-wrap" style="display:none;">
+              <select id="ug-restrict-type-filter" class="ug-filter-select" onchange="ugOnFilterChange()">
+                <option value="all">All Events</option>
+                <option value="restricted">Restricted / Locked Only</option>
+                <option value="unrestricted">Unrestricted / Unlocked Only</option>
+              </select>
+            </div>
+
+            <div class="ug-filter-field" id="ug-restrict-role-wrap" style="display:none;">
+              <select id="ug-restrict-role-filter" class="ug-filter-select" onchange="ugOnFilterChange()">
+                <option value="all">All Roles</option>
+                <option value="teacher">Faculty</option>
+                <option value="student">Students</option>
+                <option value="admin">Admins</option>
               </select>
             </div>
 
@@ -405,6 +427,7 @@
               <span class="ug-bulk-count" id="ug-bulk-count">0 selected</span>
               <button class="btn btn-sm btn-out" onclick="ugBulkAction('activate')"><span class="status-dot green"></span> Activate</button>
               <button class="btn btn-sm btn-out" onclick="ugBulkAction('deactivate')"><re-icon icon="pause" size="13"></re-icon> Deactivate</button>
+              <button class="btn btn-sm btn-out" onclick="ugBulkAction('restrict')" style="color:#b45309;border-color:#fcd34d;"><re-icon icon="shield-alert" size="13"></re-icon> Restrict</button>
               <button class="btn btn-sm btn-out" onclick="ugBulkAction('unlock')"><re-icon icon="lock-open" size="13"></re-icon> Unlock</button>
               <button class="btn btn-sm btn-out" onclick="ugBulkAction('delete')" style="color:#dc2626;border-color:#fca5a5;"><re-icon icon="trash2" size="13"></re-icon> Delete Selected</button>
             </div>
@@ -443,6 +466,32 @@
         </div>
 
         
+        <div class="modal-overlay" id="ug-reason-modal">
+          <div class="modal-box" style="width:460px;max-width:94vw;padding:0;overflow:hidden;border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,0.22);text-align:left;">
+            <div style="padding:16px 22px;border-bottom:1px solid var(--brl);display:flex;align-items:center;justify-content:space-between;background:var(--gLt);">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <div id="ug-reason-modal-ic" style="width:34px;height:34px;border-radius:9px;background:#fff;border:1px solid var(--gLr);display:flex;align-items:center;justify-content:center;color:var(--gD);"><re-icon icon="shield-alert" size="17"></re-icon></div>
+                <div>
+                  <div id="ug-reason-modal-title" style="font-size:15px;font-weight:800;color:var(--td);letter-spacing:-0.2px;">Confirm Account Action</div>
+                  <div id="ug-reason-modal-sub" style="font-size:11.5px;color:var(--tmu);margin-top:1px;">Recorded in Restriction History</div>
+                </div>
+              </div>
+              <button type="button" onclick="ugCloseReasonModal(false)" class="modal-close-btn" style="width:28px;height:28px;border-radius:50%;border:none;background:#fff;cursor:pointer;color:var(--tmu);display:flex;align-items:center;justify-content:center;" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+            </div>
+            <div style="padding:18px 22px;">
+              <p id="ug-reason-modal-msg" style="margin:0 0 12px;font-size:13px;color:var(--td);line-height:1.45;"></p>
+              <div class="fg" style="margin-bottom:0;">
+                <label class="fl" for="ug-reason-modal-input">Reason <span style="color:var(--tmu);font-weight:500;">(optional)</span></label>
+                <textarea id="ug-reason-modal-input" class="fc2" rows="3" maxlength="300" placeholder="Enter a reason for the audit log…" style="resize:vertical;min-height:72px;"></textarea>
+              </div>
+            </div>
+            <div style="padding:12px 22px;border-top:1px solid var(--brl);display:flex;justify-content:flex-end;gap:8px;background:var(--gLt);">
+              <button type="button" class="btn btn-sm btn-out" onclick="ugCloseReasonModal(false)">Cancel</button>
+              <button type="button" id="ug-reason-modal-confirm" class="btn btn-sm btn-pri" onclick="ugCloseReasonModal(true)">Confirm</button>
+            </div>
+          </div>
+        </div>
+
         <div class="modal-overlay" id="ug-edit-modal">
           <div class="modal-box"
             style="width:720px;max-width:96vw;max-height:92vh;display:flex;flex-direction:column;padding:0;overflow:hidden;border-radius:20px;box-shadow:0 28px 70px rgba(0,0,0,0.22);text-align:left;">
@@ -482,12 +531,19 @@
                   </div>
                   <div class="fg">
                     <label class="fl">Account Status<span style="color:#dc2626;">*</span></label>
-                    <select class="fc2" id="ug-e-status">
+                    <select class="fc2" id="ug-e-status" onchange="ugOnEditStatusChange()">
                       <option value="active">Active</option>
                       <option value="inactive">Inactive</option>
+                      <option value="restricted">Restricted (Security)</option>
+                      <option value="suspended">Suspended</option>
                       <option value="locked">Locked (Brute-Force)</option>
                     </select>
                   </div>
+                </div>
+
+                <div class="fg" id="ug-e-reason-wrap" style="display:none;margin-bottom:12px;">
+                  <label class="fl">Restriction / Status Change Reason</label>
+                  <input type="text" class="fc2" id="ug-e-reason" maxlength="300" placeholder="Optional reason logged in Restriction History">
                 </div>
 
                 
@@ -2888,15 +2944,7 @@
   </div>
 
   
-  <div class="toast" id="toast"><span id="toast-msg"></span></div>
-
-  
-  <div id="db-sync-toast"
-    style="position:fixed;bottom:80px;right:28px;background:#1a2e1a;color:#fff;padding:14px 20px;border-radius:14px;font-size:13px;font-weight:600;z-index:10000;display:flex;align-items:center;gap:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);transform:translateY(100px);opacity:0;transition:all .4s cubic-bezier(.34,1.56,.64,1);">
-    <span style="font-size:16px;"><re-icon icon="check-circle"></re-icon></span>
-    <div>
-      <div style="font-weight:700;font-size:13px;">Synced from MongoDB</div>
-      <div style="font-size:11px;opacity:.8;margin-top:2px;"><span id="db-sync-settings">—</span> &nbsp;·&nbsp; <span
+<div style="font-size:11px;opacity:.8;margin-top:2px;"><span id="db-sync-settings">—</span> &nbsp;·&nbsp; <span
           id="db-sync-docs">—</span></div>
     </div>
   </div>
@@ -3059,11 +3107,11 @@
       </div>
     </div>
   </div>
-  <script src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/session.js?v=3.0.1-rh1"></script>
   <script src="/js/shared/fieldRules.js"></script>
-  <script src="/js/core/api.js"></script>
+  <script src="/js/core/api.js?v=3.0.1-rh1"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=1.0.0"></script>
-  <script src="/js/core/toast.js"></script>
+  <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/modal.js"></script>
   <script src="/js/core/popup.js"></script>
@@ -3132,6 +3180,6 @@
 
   <script src="/js/pages/control.maintenance.js"></script>
   <script src="/js/pages/control.dataSafety.js"></script>
-  <script src="/js/pages/control.page.js?v=3.2.0-ov1"></script>
+  <script src="/js/pages/control.page.js?v=3.2.1-rh1"></script>
   <script src="/js/pages/control.archive.js"></script>
   <script src="/js/pages/control.drive.js"></script>

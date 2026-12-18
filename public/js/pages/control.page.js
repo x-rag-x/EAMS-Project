@@ -179,7 +179,14 @@ function nav(page, subTab) {
     loadHealth();
   }
   if (page === "usergrid") {
-    ugInit();
+    var targetUgSub = subTab;
+    if (!targetUgSub && window.MusterRouter && typeof window.MusterRouter.current === 'function') {
+      var curUgRoute = window.MusterRouter.current();
+      if (curUgRoute && curUgRoute.legacyTab === 'usergrid' && curUgRoute.legacySub) {
+        targetUgSub = curUgRoute.legacySub;
+      }
+    }
+    ugInit(targetUgSub);
   }
   if (page === "broadcasts") {
     loadBroadcastAudience();
@@ -279,8 +286,8 @@ function loadControlPages() {
       if (bulkChatChk) bulkChatChk.checked = pages.bulkChatUi !== false;
       syncControlPublishedPagesState(CONTROL_PAGES_STATE);
     })
-    .catch(function () {
-      if (typeof dbToast === "function") dbToast("Couldn’t load the portal settings. Please try again.", "error");
+    .catch(function (_dbErr) {
+      if (typeof dbToast === "function") dbToast('Couldn’t load the portal settings', 'error', _dbErr);
     });
 }
 
@@ -303,9 +310,9 @@ function setTriState(key, mode, btn) {
         syncControlPublishedPagesState(payload);
         return res;
       });
-  }).catch(function () {
+  }).catch(function (_dbErr) {
     applyTriStateUI(key, prevMode);
-    if (typeof dbToast === "function") dbToast("Couldn’t save the portal visibility setting. Please try again.", "error");
+    if (typeof dbToast === "function") dbToast('Couldn’t save the portal visibility setting', 'error', _dbErr);
   });
 }
 window.setTriState = setTriState;
@@ -323,10 +330,10 @@ function toggleBulkChatUi(enabled) {
         notifyControlSettingsChanged("pages");
         return res;
       });
-  }).catch(function () {
+  }).catch(function (_dbErr) {
     var chk = document.getElementById("chk-bulk-chat-ui");
     if (chk) chk.checked = !enabled;
-    if (typeof dbToast === "function") dbToast("Couldn’t save the chat setting. Please try again.", "error");
+    if (typeof dbToast === "function") dbToast('Couldn’t save the chat setting', 'error', _dbErr);
   });
 }
 window.toggleBulkChatUi = toggleBulkChatUi;
@@ -403,8 +410,8 @@ function loadOverview() {
         heroPill.classList.toggle("is-active", isOn);
       }
     })
-    .catch(function () {
-      if (typeof dbToast === "function") dbToast("We couldn’t load the maintenance settings just now. Wait a few seconds and try again.", "error");
+    .catch(function (_dbErr) {
+      if (typeof dbToast === "function") dbToast('We couldn’t load the maintenance settings just now', 'error', _dbErr);
     });
   var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
   var h = { Authorization: "Bearer " + tok };
@@ -609,7 +616,7 @@ function loadAllSettings() {
     })
     .catch(function (e) {
       logLine("Settings load failed: " + (e.message || "network error"), "danger");
-      if (typeof dbToast === "function") dbToast("Could not reach the server to load settings. Please try again.", "error");
+      if (typeof dbToast === "function") dbToast('Could not reach the server to load settings', 'error', e);
     })
     .finally(function () {
       showLoadingOverlay(false);
@@ -704,7 +711,7 @@ function executeAction() {
     var inputEl = document.getElementById("m-input");
     var input = (inputEl ? inputEl.value : "").trim().toUpperCase();
     if (input !== "CONFIRM") {
-      showToast("Type CONFIRM to proceed", "warn");
+      dbToast("Type CONFIRM to proceed", "warn");
       return;
     }
   }
@@ -747,9 +754,9 @@ function executeAction() {
             return r;
           });
       });
-    }).catch(function () {
+    }).catch(function (_dbErr) {
       closeConfirm();
-      if (typeof dbToast === "function") dbToast("We couldn’t complete that action just now. Try again, or reload the page if it keeps happening.", "error");
+      if (typeof dbToast === "function") dbToast('We couldn’t complete that action just now', 'error', _dbErr);
     });
     return;
   }
@@ -762,9 +769,9 @@ function executeAction() {
     onDone: function () { closeConfirm(); }
   }, function () {
     return runSteps(steps, 0);
-  }).catch(function () {
+  }).catch(function (_dbErr) {
     closeConfirm();
-    if (typeof dbToast === "function") dbToast("We couldn’t complete that action just now. Try again, or reload the page if it keeps happening.", "error");
+    if (typeof dbToast === "function") dbToast('We couldn’t complete that action just now', 'error', _dbErr);
   });
 }
 function getDeleteSteps(action) {
@@ -1142,9 +1149,9 @@ function deleteSingleErrorLog(id, btn) {
       loadHealth();
       return r;
     });
-  }).catch(function () {
+  }).catch(function (_dbErr) {
     if (row) row.style.opacity = "1";
-    if (typeof dbToast === "function") dbToast("Couldn’t delete the log entry. Try again, or reload the page if it keeps happening.", "error");
+    if (typeof dbToast === "function") dbToast('Couldn’t delete the log entry', 'error', _dbErr);
   });
 }
 // — — Clear all error/warning logs (from overview card)
@@ -1185,7 +1192,7 @@ function clearErrorLogs() {
         })
         .catch(function (e) {
           closeConfirm();
-          if (typeof dbToast === "function") dbToast("Couldn’t clear the error logs. Please try again.", "error");
+          if (typeof dbToast === "function") dbToast('Couldn’t clear the error logs', 'error', e);
           if (e) e._handledToast = true;
           throw e;
         });
@@ -1282,11 +1289,16 @@ if (document.fonts && document.fonts.ready) {
   });
 }
 
-function ugInit() {
+function ugInit(initialRole) {
   if (!_ugState.isInitialized) {
     _ugState.isInitialized = true;
     initUGSearchableDropdowns();
     ugLoadFilterOptions();
+  }
+  var validUgRoles = ["student", "teacher", "admin", "attendance", "restriction-history"];
+  if (initialRole && validUgRoles.indexOf(initialRole) !== -1 && _ugState.role !== initialRole) {
+    ugSetRole(initialRole);
+    return;
   }
   updateUgRoleIndicator(false);
   setTimeout(function () {
@@ -1681,11 +1693,15 @@ function ugSetRole(role, btn) {
   var dateWrap = document.getElementById("ug-date-wrap") || document.getElementById("ug-date-filter");
   var deptWrap = document.getElementById("ug-dept-wrap") || document.getElementById("ug-dept-filter");
   var statusWrap = document.getElementById("ug-status-wrap") || document.getElementById("ug-status-filter");
+  var rTypeWrap = document.getElementById("ug-restrict-type-wrap");
+  var rRoleWrap = document.getElementById("ug-restrict-role-wrap");
 
   if (clsWrap) clsWrap.style.display = (role === "student" || role === "attendance") ? "" : "none";
   if (dateWrap) dateWrap.style.display = (role === "attendance") ? "" : "none";
-  if (deptWrap) deptWrap.style.display = (role !== "admin") ? "" : "none";
-  if (statusWrap) statusWrap.style.display = (role !== "attendance") ? "" : "none";
+  if (deptWrap) deptWrap.style.display = (role !== "admin" && role !== "restriction-history") ? "" : "none";
+  if (statusWrap) statusWrap.style.display = (role !== "attendance" && role !== "restriction-history") ? "" : "none";
+  if (rTypeWrap) rTypeWrap.style.display = (role === "restriction-history") ? "" : "none";
+  if (rRoleWrap) rRoleWrap.style.display = (role === "restriction-history") ? "" : "none";
 
   if (typeof SearchableDropdown !== "undefined") {
     SearchableDropdown.closeAll();
@@ -1700,6 +1716,8 @@ function ugOnFilterChange() {
   _ugState.class = document.getElementById("ug-class-filter") ? document.getElementById("ug-class-filter").value : "";
   _ugState.status = document.getElementById("ug-status-filter") ? document.getElementById("ug-status-filter").value : "";
   _ugState.date = document.getElementById("ug-date-filter") ? document.getElementById("ug-date-filter").value : "";
+  _ugState.restrictType = document.getElementById("ug-restrict-type-filter") ? document.getElementById("ug-restrict-type-filter").value : "all";
+  _ugState.restrictRole = document.getElementById("ug-restrict-role-filter") ? document.getElementById("ug-restrict-role-filter").value : "all";
   ugLoadData();
 }
 
@@ -1776,6 +1794,49 @@ function ugRefresh() {
   }).catch(function () {});
 }
 
+function ugFetchJson(url, options, timeoutMs) {
+  var opts = options ? Object.assign({}, options) : {};
+  var limit = typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : 15000;
+  var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  var timer = null;
+  if (ctrl && !opts.signal) {
+    opts.signal = ctrl.signal;
+    timer = setTimeout(function () {
+      try { ctrl.abort(); } catch (_) {}
+    }, limit);
+  }
+  return fetch(url, opts)
+    .then(function (r) {
+      if (timer) clearTimeout(timer);
+      return r.text().then(function (txt) {
+        var data = null;
+        if (txt && txt.trim()) {
+          try { data = JSON.parse(txt); } catch (_) { data = null; }
+        }
+        if (!r.ok || (data && data.error)) {
+          var errMsg = (data && (data.error || data.message)) || ("Request failed with status " + r.status);
+          if (data && Array.isArray(data.details) && data.details.length) {
+            var firstDetail = typeof data.details[0] === "string" ? data.details[0] : (data.details[0].message || "");
+            if (firstDetail) errMsg = firstDetail;
+          }
+          var err = new Error(errMsg);
+          err.status = r.status;
+          err.data = data;
+          throw err;
+        }
+        return data || {};
+      });
+    }, function (netErr) {
+      if (timer) clearTimeout(timer);
+      if (netErr && netErr.name === "AbortError") {
+        var tErr = new Error("Request timed out (" + limit + "ms)");
+        tErr.status = 408;
+        throw tErr;
+      }
+      throw netErr;
+    });
+}
+
 function ugLoadData() {
   var tok = getToken();
   var seq = (_ugState.loadSeq = (_ugState.loadSeq || 0) + 1);
@@ -1805,6 +1866,14 @@ function ugLoadData() {
     params.push("page=" + _ugState.page);
     params.push("limit=" + _ugState.limit);
     url = "/api/attendance" + (params.length ? "?" + params.join("&") : "");
+  } else if (role === "restriction-history") {
+    var rhParams = [];
+    rhParams.push("type=" + encodeURIComponent(_ugState.restrictType || "all"));
+    rhParams.push("role=" + encodeURIComponent(_ugState.restrictRole || "all"));
+    if (_ugState.search) rhParams.push("search=" + encodeURIComponent(_ugState.search));
+    rhParams.push("page=" + _ugState.page);
+    rhParams.push("limit=" + _ugState.limit);
+    url = "/api/users/restriction-history?" + rhParams.join("&");
   } else {
     var uParams = [];
     uParams.push("role=" + encodeURIComponent(role));
@@ -1819,11 +1888,7 @@ function ugLoadData() {
     url = "/api/users?" + uParams.join("&");
   }
 
-  return fetch(url, { headers: { Authorization: "Bearer " + tok } })
-    .then(function (r) {
-      if (!r.ok) throw new Error("HTTP error " + r.status);
-      return r.json();
-    })
+  return ugFetchJson(url, { headers: { Authorization: "Bearer " + tok } }, 15000)
     .then(function (res) {
       if (seq !== _ugState.loadSeq) return;
       if (loadingEl) loadingEl.style.display = "none";
@@ -1839,6 +1904,18 @@ function ugLoadData() {
           inactive: records.filter(function (r) { return r.status === "absent"; }).length,
           locked: records.filter(function (r) { return r.status === "od" || r.status === "leave"; }).length,
         };
+      } else if (role === "restriction-history") {
+        var logs = res.logs || [];
+        var st = res.stats || {};
+        _ugState.data = logs;
+        _ugState.total = res.total || logs.length;
+        _ugState.pages = res.pages || 1;
+        _ugState.stats = {
+          total: st.total || 0,
+          active: st.unrestricted || 0,
+          inactive: st.restricted || 0,
+          locked: st.currentlyRestricted || 0
+        };
       } else {
         _ugState.data = res.users || [];
         _ugState.total = res.total || 0;
@@ -1851,13 +1928,13 @@ function ugLoadData() {
       ugUpdatePagination();
       return res;
     })
-    .catch(function () {
+    .catch(function (err) {
       if (seq !== _ugState.loadSeq) return;
       if (loadingEl) loadingEl.style.display = "none";
       _ugState.data = [];
       ugUpdateStats(true);
       renderUGTable();
-      if (typeof dbToast === "function") dbToast("Couldn’t load the user grid data. Please try again.", "error");
+      if (typeof dbToast === "function") dbToast("Couldn’t load the user grid data", "error", err);
     });
 }
 
@@ -1869,10 +1946,13 @@ function ugUpdateStats(isLoading) {
   var iEl = document.getElementById("ugs-inactive");
   var lEl = document.getElementById("ugs-locked");
 
+  var lockedDisplay = (role === "attendance" || role === "restriction-history")
+    ? (s.locked || 0)
+    : ((Number(s.locked) || 0) + (Number(s.restricted) || 0));
   if (tEl) tEl.textContent = isLoading ? "—" : s.total;
   if (aEl) aEl.textContent = isLoading ? "—" : s.active;
   if (iEl) iEl.textContent = isLoading ? "—" : s.inactive;
-  if (lEl) lEl.textContent = isLoading ? "—" : s.locked;
+  if (lEl) lEl.textContent = isLoading ? "—" : lockedDisplay;
 
   var tCardLbl = document.getElementById("ugs-lbl-total");
   var aCardLbl = document.getElementById("ugs-lbl-active") || document.querySelector(".ug-stat-card.active-card .ug-stat-lbl");
@@ -1884,7 +1964,16 @@ function ugUpdateStats(isLoading) {
   var iIcon = document.getElementById("ugs-icon-inactive");
   var lIcon = document.getElementById("ugs-icon-locked");
 
-  if (role === "attendance") {
+  if (role === "restriction-history") {
+    if (tCardLbl) tCardLbl.textContent = "Total Events";
+    if (aCardLbl) aCardLbl.textContent = "Unrestricted";
+    if (iCardLbl) iCardLbl.textContent = "Restricted";
+    if (lCardLbl) lCardLbl.textContent = "Still Restricted";
+    if (tIcon) tIcon.innerHTML = '<re-icon icon="history"></re-icon>';
+    if (aIcon) aIcon.innerHTML = '<re-icon icon="check-circle"></re-icon>';
+    if (iIcon) iIcon.innerHTML = '<re-icon icon="shield-alert"></re-icon>';
+    if (lIcon) lIcon.innerHTML = '<re-icon icon="lock"></re-icon>';
+  } else if (role === "attendance") {
     if (tCardLbl) tCardLbl.textContent = "Total Records";
     if (aCardLbl) aCardLbl.textContent = "Present Records";
     if (iCardLbl) iCardLbl.textContent = "Absent Records";
@@ -1897,7 +1986,7 @@ function ugUpdateStats(isLoading) {
     if (tCardLbl) tCardLbl.textContent = "Total Students";
     if (aCardLbl) aCardLbl.textContent = "Active Accounts";
     if (iCardLbl) iCardLbl.textContent = "Inactive";
-    if (lCardLbl) lCardLbl.textContent = "Locked (Brute-Force)";
+    if (lCardLbl) lCardLbl.textContent = "Locked / Restricted";
     if (tIcon) tIcon.innerHTML = '<re-icon icon="graduation-cap"></re-icon>';
     if (aIcon) aIcon.innerHTML = '<re-icon icon="check-circle"></re-icon>';
     if (iIcon) iIcon.innerHTML = '<re-icon icon="pause"></re-icon>';
@@ -1906,7 +1995,7 @@ function ugUpdateStats(isLoading) {
     if (tCardLbl) tCardLbl.textContent = "Total Faculty";
     if (aCardLbl) aCardLbl.textContent = "Active Faculty";
     if (iCardLbl) iCardLbl.textContent = "Inactive";
-    if (lCardLbl) lCardLbl.textContent = "Locked (Brute-Force)";
+    if (lCardLbl) lCardLbl.textContent = "Locked / Restricted";
     if (tIcon) tIcon.innerHTML = '<re-icon icon="teacher"></re-icon>';
     if (aIcon) aIcon.innerHTML = '<re-icon icon="check-circle"></re-icon>';
     if (iIcon) iIcon.innerHTML = '<re-icon icon="pause"></re-icon>';
@@ -1915,7 +2004,7 @@ function ugUpdateStats(isLoading) {
     if (tCardLbl) tCardLbl.textContent = "Total Admins";
     if (aCardLbl) aCardLbl.textContent = "Active Admins";
     if (iCardLbl) iCardLbl.textContent = "Inactive";
-    if (lCardLbl) lCardLbl.textContent = "Locked (Brute-Force)";
+    if (lCardLbl) lCardLbl.textContent = "Locked / Restricted";
     if (tIcon) tIcon.innerHTML = '<re-icon icon="key"></re-icon>';
     if (aIcon) aIcon.innerHTML = '<re-icon icon="check-circle"></re-icon>';
     if (iIcon) iIcon.innerHTML = '<re-icon icon="pause"></re-icon>';
@@ -2003,12 +2092,14 @@ function ugToggleActionMenu(triggerEl, evt) {
   } else {
     items.push({ icon: "edit-3", label: "Edit Profile", run: function () { openUGEdit(id); } });
     items.push({ icon: "key", label: "Reset Password", run: function () { openUGPasswordReset(id); } });
-    if (record.status === "locked") {
-      items.push({ icon: "lock-open", label: "Unlock Account", run: function () { ugUnlockAccount(id, triggerEl); } });
+    if (record.status === "locked" || record.status === "restricted" || record.status === "suspended") {
+      items.push({ icon: "lock-open", label: record.status === "restricted" ? "Unrestrict Account" : "Unlock Account", run: function () { ugUnlockAccount(id, triggerEl); } });
     } else if (record.status === "active") {
+      items.push({ icon: "shield-alert", label: "Restrict Account", cls: "danger", run: function () { ugRestrictAccount(id, triggerEl); } });
       items.push({ icon: "pause", label: "Deactivate", run: function () { ugToggleStatus(id, record.status, triggerEl); } });
     } else {
       items.push({ icon: "check-circle", label: "Activate", run: function () { ugToggleStatus(id, record.status, triggerEl); } });
+      items.push({ icon: "shield-alert", label: "Restrict Account", cls: "danger", run: function () { ugRestrictAccount(id, triggerEl); } });
     }
     items.push({ icon: "trash2", label: "Delete User", cls: "danger", run: function () { openUGDeleteModal(id); } });
   }
@@ -2078,7 +2169,62 @@ function renderUGTable() {
   var allSelected = data.length > 0 && data.every(function (r) { return _ugState.selectedIds.has(r._id); });
   var selectAllTh = '<th style="width:36px;text-align:center;"><input type="checkbox" onchange="ugToggleSelectAll(this)" ' + (allSelected ? 'checked' : '') + '></th>';
 
-  if (role === "attendance") {
+  if (role === "restriction-history") {
+    thead.innerHTML = '<tr>' +
+      '<th>Date &amp; Time</th>' +
+      '<th>User</th>' +
+      '<th>Event</th>' +
+      '<th>Reason &amp; Details</th>' +
+      '<th>Actioned By</th>' +
+      '<th style="width:120px;text-align:center;">Action</th>' +
+      '</tr>';
+
+    tbody.innerHTML = data.map(function (ev) {
+      var dtStr = '—';
+      if (ev.timestamp) {
+        var dObj = new Date(ev.timestamp);
+        if (!isNaN(dObj.getTime())) {
+          dtStr = dObj.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) +
+            '<div style="font-size:11px;color:var(--tmu);">' +
+            dObj.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + '</div>';
+        }
+      }
+      var isRestr = ev.eventType === 'restricted';
+      var evBadgeCls = isRestr ? 'badge-locked' : 'badge-active';
+      var evDot = isRestr ? '<span class="status-dot red"></span>' : '<span class="status-dot green"></span>';
+      var curSt = String(ev.currentStatus || 'active').toLowerCase();
+      var canLift = (curSt === 'restricted' || curSt === 'locked' || curSt === 'suspended') && ev.targetUserId;
+      var curStatusNote = (curSt === 'restricted' || curSt === 'locked' || curSt === 'suspended')
+        ? ' <span class="ug-rh-cur-flag">(' + escapeHtml(curSt) + ')</span>'
+        : '';
+
+      return '<tr>' +
+        '<td style="white-space:nowrap;">' + dtStr + '</td>' +
+        '<td>' +
+          '<div style="font-weight:700;color:var(--td);">' + escapeHtml(ev.targetName || ev.targetUsername || 'User') + curStatusNote + '</div>' +
+          '<div style="font-size:11px;color:var(--tmu);">' +
+            (ev.targetUsername ? '<code>@' + escapeHtml(ev.targetUsername) + '</code> · ' : '') +
+            escapeHtml((ev.targetRole || 'user').toUpperCase()) +
+            (ev.targetTrackId ? ' · ' + escapeHtml(ev.targetTrackId) : '') +
+          '</div>' +
+        '</td>' +
+        '<td><span class="badge ' + evBadgeCls + '">' + evDot + ' ' + escapeHtml(ev.eventLabel || (isRestr ? 'Restricted' : 'Unrestricted')) + '</span></td>' +
+        '<td class="ug-rh-reason-cell">' +
+          '<div class="ug-rh-reason-text">' + escapeHtml(ev.reason || '—') + '</div>' +
+          (ev.logTrackId ? '<div class="ug-rh-ref">Log: ' + escapeHtml(ev.logTrackId) + (ev.referenceTrackId ? ' · Ref: ' + escapeHtml(ev.referenceTrackId) : '') + '</div>' : '') +
+        '</td>' +
+        '<td>' +
+          '<div style="font-weight:600;color:var(--td);">' + escapeHtml(ev.actorName || 'System') + '</div>' +
+          (ev.ip ? '<div style="font-size:11px;color:var(--tmu);font-family:\'JetBrains Mono\',monospace;">' + escapeHtml(ev.ip) + '</div>' : '') +
+        '</td>' +
+        '<td style="text-align:center;">' +
+          (canLift
+            ? '<button type="button" class="btn btn-sm btn-out ug-rh-lift-btn" onclick="ugUnlockAccount(\'' + escapeHtml(ev.targetUserId) + '\', this)"><re-icon icon="lock-open" size="13"></re-icon> Unrestrict</button>'
+            : '<span class="ug-rh-settled">Active</span>') +
+        '</td>' +
+        '</tr>';
+    }).join("");
+  } else if (role === "attendance") {
     thead.innerHTML = '<tr>' +
       selectAllTh +
       '<th class="sortable" onclick="ugSortBy(\'studentName\')">Student Name' + ugSortIndicator('studentName') + '</th>' +
@@ -2127,8 +2273,8 @@ function renderUGTable() {
 
     tbody.innerHTML = data.map(function (u) {
       var isChecked = _ugState.selectedIds.has(u._id);
-      var badgeCls = (u.status === "active") ? "badge-active" : ((u.status === "locked") ? "badge-locked" : "badge-inactive");
-      var badgeLbl = (u.status === "active") ? '<span class="status-dot green"></span> Active' : ((u.status === "locked") ? '<span class="status-dot red"></span> Locked' : '<span class="status-dot gray"></span> Inactive');
+      var badgeCls = (u.status === "active") ? "badge-active" : ((u.status === "locked" || u.status === "restricted" || u.status === "suspended") ? "badge-locked" : "badge-inactive");
+      var badgeLbl = (u.status === "active") ? '<span class="status-dot green"></span> Active' : ((u.status === "locked") ? '<span class="status-dot red"></span> Locked' : ((u.status === "restricted") ? '<span class="status-dot red"></span> Restricted' : ((u.status === "suspended") ? '<span class="status-dot red"></span> Suspended' : '<span class="status-dot gray"></span> Inactive')));
 
       var idDisplay = "";
       var subInfo = "";
@@ -2154,7 +2300,7 @@ function renderUGTable() {
         '<td>' + idDisplay + '</td>' +
         '<td><code style="font-size:12px;background:var(--gLt);padding:2px 6px;border-radius:4px;color:var(--gD);">@' + escapeHtml(u.username) + '</code></td>' +
         '<td>' + subInfo + '</td>' +
-        '<td><span class="badge ' + badgeCls + '">' + badgeLbl + '</span>' + (u.failedLogins > 0 ? ' <span style="font-size:10px;color:#dc2626;">(' + u.failedLogins + ' fails)</span>' : '') + '</td>' +
+        '<td data-ug-status-for="' + escapeHtml(u._id) + '"><span class="badge ' + badgeCls + '">' + badgeLbl + '</span>' + (u.failedLogins > 0 ? ' <span style="font-size:10px;color:#dc2626;">(' + u.failedLogins + ' fails)</span>' : '') + '</td>' +
         '<td style="text-align:center;width:72px;">' +
         '<div class="ug-acts">' +
         '<button type="button" class="ug-ib" data-ug-id="' + escapeHtml(u._id) + '" onclick="ugToggleActionMenu(this,event)" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><re-icon icon="dots-horizontal" size="15"></re-icon></button>' +
@@ -2262,10 +2408,11 @@ function ugUpdateBulkBar() {
 async function ugBulkAction(action) {
   var selected = Array.from(_ugState.selectedIds);
   if (selected.length === 0) {
-    showToast("No items selected", "warning");
+    dbToast("No items selected", "warning");
     return;
   }
 
+  var actionReason = "";
   if (action === "delete") {
     const ok = await showConfirm(
       "Are you sure you want to delete/deactivate " + selected.length + " selected user(s)?",
@@ -2275,38 +2422,51 @@ async function ugBulkAction(action) {
       { danger: true, confirmText: "Delete Users" }
     );
     if (!ok) return;
+  } else if (action === "restrict" || action === "unlock") {
+    const promptRes = await ugPromptReason({
+      title: action === "restrict" ? "Restrict Selected Accounts" : "Unlock / Unrestrict Selected Accounts",
+      message: action === "restrict"
+        ? ("Restrict " + selected.length + " selected account(s) and sign them out immediately?")
+        : ("Restore access for " + selected.length + " selected account(s)?"),
+      confirmText: action === "restrict" ? "Restrict Selected" : "Unlock Selected",
+      danger: action === "restrict",
+      placeholder: action === "restrict" ? "Reason for restricting these accounts…" : "Reason for unlocking / unrestricting…"
+    });
+    if (!promptRes || !promptRes.confirmed) return;
+    actionReason = promptRes.reason || "";
   }
 
   var tok = getToken();
   var btn = document.querySelector('[onclick*="ugBulkAction(\'' + action + '\')"]');
-  var busyMap = { delete: 'Deleting Selected…', activate: 'Activating…', deactivate: 'Deactivating…', unlock: 'Unlocking…' };
-  var doneMap = { delete: 'Deleted Selected', activate: 'Activated', deactivate: 'Deactivated', unlock: 'Unlocked' };
+  var busyMap = { delete: 'Deleting Selected…', activate: 'Activating…', deactivate: 'Deactivating…', restrict: 'Restricting…', unlock: 'Unlocking…' };
+  var doneMap = { delete: 'Deleted Selected', activate: 'Activated', deactivate: 'Deactivated', restrict: 'Restricted', unlock: 'Unlocked' };
+
+  var bodyObj = { userIds: selected, action: action };
+  if (actionReason) bodyObj.reason = actionReason;
 
   withBtn(btn, {
     busy: busyMap[action] || 'Working…',
     done: doneMap[action] || 'Done'
   }, function () {
-    return fetch("/api/users/bulk-action", {
+    return ugFetchJson("/api/users/bulk-action", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
-      body: JSON.stringify({ userIds: selected, action: action })
-    })
-      .then(function (r) { return r.json(); })
+      body: JSON.stringify(bodyObj)
+    }, 20000)
       .then(function (res) {
-        if (res.error) throw new Error(res.error);
         _ugState.selectedIds.clear();
         ugUpdateBulkBar();
-        ugLoadData();
-        return res;
+        return ugLoadData().then(function () { return res; });
       });
-  }).catch(function () {
+  }).catch(function (err) {
     var errMap = {
-      delete: "Unable to delete the selected accounts right now. Please try again in a moment.",
-      activate: "Activating the selected accounts didn’t work. Try again, or reload the page if it keeps happening.",
-      deactivate: "The selected accounts weren’t deactivated. Check your connection and try again.",
-      unlock: "Something went wrong while unlocking the selected accounts. Please try again."
+      delete: "Unable to delete the selected accounts right now",
+      activate: "Couldn’t activate the selected accounts",
+      deactivate: "Couldn’t deactivate the selected accounts",
+      restrict: "Couldn’t restrict the selected accounts",
+      unlock: "Couldn’t unlock the selected accounts"
     };
-    if (typeof dbToast === "function") dbToast(errMap[action] || "Something went wrong while updating the selected accounts. Please try again.", "error");
+    if (typeof dbToast === "function") dbToast(errMap[action] || "Couldn’t update the selected accounts", "error", err);
   });
 }
 
@@ -2336,7 +2496,14 @@ function openUGEdit(id) {
   document.getElementById("ug-e-lastname").value = user.lastName || "";
   document.getElementById("ug-e-username").value = user.username || "";
   document.getElementById("ug-e-email").value = user.email || "";
-  document.getElementById("ug-e-status").value = user.status || "active";
+  var statusEl = document.getElementById("ug-e-status");
+  if (statusEl) {
+    statusEl.value = user.status || "active";
+    statusEl.dataset.origStatus = user.status || "active";
+  }
+  var reasonEl = document.getElementById("ug-e-reason");
+  if (reasonEl) reasonEl.value = "";
+  ugOnEditStatusChange();
   document.getElementById("ug-e-must-change-pw").checked = !!user.mustChangePassword;
 
   // Auto-split fallback if first/last are empty
@@ -2409,6 +2576,16 @@ function openUGEdit(id) {
   openModal("ug-edit-modal");
 }
 
+function ugOnEditStatusChange() {
+  var statusEl = document.getElementById("ug-e-status");
+  var wrap = document.getElementById("ug-e-reason-wrap");
+  if (!statusEl || !wrap) return;
+  var cur = statusEl.value || "active";
+  var orig = statusEl.dataset.origStatus || "active";
+  var show = cur !== orig || cur === "restricted" || cur === "suspended" || cur === "locked";
+  wrap.style.display = show ? "" : "none";
+}
+
 function ugCloseEditModal() {
   closeModal("ug-edit-modal");
 }
@@ -2427,9 +2604,12 @@ function ugSubmitEdit() {
   var mustChangePw = document.getElementById("ug-e-must-change-pw").checked;
 
   if (!fullName || !username) {
-    showToast("Full Name and Username are required", "warning");
+    dbToast("Full Name and Username are required", "warning");
     return;
   }
+
+  var reasonInputEl = document.getElementById("ug-e-reason");
+  var editReason = reasonInputEl ? reasonInputEl.value.trim() : "";
 
   var payload = {
     fullName: fullName,
@@ -2441,6 +2621,7 @@ function ugSubmitEdit() {
     status: status,
     mustChangePassword: mustChangePw
   };
+  if (editReason) payload.reason = editReason;
 
   if (role === "student") {
     payload.registerNo = document.getElementById("ug-e-stu-regno").value.trim();
@@ -2508,15 +2689,15 @@ function ugSubmitEdit() {
         ugLoadData();
         return res;
       });
-  }).catch(function () {
-    if (typeof dbToast === "function") dbToast("Couldn’t save the account changes. Wait a few seconds and try again.", "error");
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === "function") dbToast('Couldn’t save the account changes', 'error', _dbErr);
   });
 }
 
 function ugExportCSV() {
   var data = _ugState.data || [];
   if (data.length === 0) {
-    showToast("No data available to export", "warning");
+    dbToast("No data available to export", "warning");
     return;
   }
 
@@ -2604,6 +2785,27 @@ function ugExportCSV() {
         u.createdAt ? new Date(u.createdAt).toISOString() : ""
       ]);
     });
+  } else if (role === "restriction-history") {
+    csvRows.push([
+      "Timestamp", "Event", "Target Name", "Username", "Track ID", "Role",
+      "Current Status", "Reason", "Reference Track ID", "Log Track ID", "Actioned By", "IP"
+    ]);
+    data.forEach(function (ev) {
+      csvRows.push([
+        ev.timestamp ? new Date(ev.timestamp).toISOString() : "",
+        ev.eventLabel || ev.eventType || "",
+        ev.targetName || "",
+        ev.targetUsername || "",
+        ev.targetTrackId || "",
+        ev.targetRole || "",
+        ev.currentStatus || "",
+        ev.reason || "",
+        ev.referenceTrackId || "",
+        ev.logTrackId || "",
+        ev.actorName || "",
+        ev.ip || ""
+      ]);
+    });
   } else if (role === "attendance") {
     csvRows.push([
       "Date", "Period", "Student Name", "Register Number",
@@ -2640,7 +2842,7 @@ function ugExportCSV() {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  showToast('<re-icon icon="download"></re-icon> Exported ' + data.length + " " + role + " records with all fields to CSV");
+  dbToast('<re-icon icon="download"></re-icon> Exported ' + data.length + " " + role + " records with all fields to CSV");
 }
 
 function openUGPasswordReset(id) {
@@ -2671,15 +2873,15 @@ function ugSubmitPasswordReset() {
   var forceChange = document.getElementById("ug-pw-force-change").checked;
 
   if (!nw || !conf) {
-    showToast("Please enter and confirm the new password", "warning");
+    dbToast("Please enter and confirm the new password", "warning");
     return;
   }
   if (nw.length < 8) {
-    showToast("Password must be at least 8 characters long", "warning");
+    dbToast("Password must be at least 8 characters long", "warning");
     return;
   }
   if (nw !== conf) {
-    showToast("Passwords do not match", "warning");
+    dbToast("Passwords do not match", "warning");
     return;
   }
 
@@ -2702,27 +2904,135 @@ function ugSubmitPasswordReset() {
         ugLoadData();
         return res;
       });
-  }).catch(function () {
-    if (typeof dbToast === "function") dbToast("We couldn’t reset the password just now. Try again, or reload the page if it keeps happening.", "error");
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === "function") dbToast('We couldn’t reset the password just now', 'error', _dbErr);
   });
 }
 
-function ugUnlockAccount(id, triggerBtn) {
+function ugSetRowPendingStatus(id, label) {
+  var cell = document.querySelector('[data-ug-status-for="' + id + '"]');
+  if (!cell) return null;
+  var prevHtml = cell.innerHTML;
+  cell.innerHTML = '<span class="badge ug-badge-pending"><span class="db-spin ug-inline-spin"></span> ' + escapeHtml(label) + '</span>';
+  return function restore() {
+    if (cell.isConnected !== false) cell.innerHTML = prevHtml;
+  };
+}
+
+var _ugReasonResolver = null;
+
+function ugPromptReason(opts) {
+  opts = opts || {};
+  return new Promise(function (resolve) {
+    var modal = document.getElementById("ug-reason-modal");
+    if (!modal) {
+      resolve({ confirmed: true, reason: "" });
+      return;
+    }
+    _ugReasonResolver = resolve;
+    var titleEl = document.getElementById("ug-reason-modal-title");
+    var msgEl = document.getElementById("ug-reason-modal-msg");
+    var inputEl = document.getElementById("ug-reason-modal-input");
+    var confirmBtn = document.getElementById("ug-reason-modal-confirm");
+    if (titleEl) titleEl.textContent = opts.title || "Confirm Account Action";
+    if (msgEl) msgEl.textContent = opts.message || "";
+    if (inputEl) {
+      inputEl.value = "";
+      inputEl.placeholder = opts.placeholder || "Enter an optional reason for Restriction History…";
+    }
+    if (confirmBtn) {
+      confirmBtn.textContent = opts.confirmText || "Confirm";
+      if (opts.danger) {
+        confirmBtn.style.background = "#dc2626";
+        confirmBtn.style.borderColor = "#dc2626";
+        confirmBtn.style.color = "#fff";
+      } else {
+        confirmBtn.style.background = "";
+        confirmBtn.style.borderColor = "";
+        confirmBtn.style.color = "";
+      }
+    }
+    openModal("ug-reason-modal");
+    if (inputEl) setTimeout(function () { inputEl.focus(); }, 60);
+  });
+}
+
+function ugCloseReasonModal(confirmed) {
+  var inputEl = document.getElementById("ug-reason-modal-input");
+  var reason = inputEl ? inputEl.value.trim() : "";
+  closeModal("ug-reason-modal");
+  var resolver = _ugReasonResolver;
+  _ugReasonResolver = null;
+  if (typeof resolver === "function") {
+    resolver({ confirmed: !!confirmed, reason: confirmed ? reason : "" });
+  }
+}
+
+async function ugRestrictAccount(id, triggerBtn) {
+  var promptRes = await ugPromptReason({
+    title: "Restrict Account",
+    message: "This will immediately block sign-in and end all active sessions for this user.",
+    confirmText: "Restrict Account",
+    danger: true,
+    placeholder: "Reason for restricting this account…"
+  });
+  if (!promptRes || !promptRes.confirmed) return;
+
+  var tok = getToken();
+  var btn = triggerBtn || document.querySelector('.ug-ib[data-ug-id="' + id + '"]');
+  var restoreStatus = ugSetRowPendingStatus(id, 'Restricting…');
+  var payload = { status: "restricted" };
+  if (promptRes.reason) payload.reason = promptRes.reason;
+
+  withBtn(btn, { busy: 'Restricting…', done: 'Restricted', iconOnly: true, doneMs: 400 }, function () {
+    return ugFetchJson("/api/users/" + id, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
+      body: JSON.stringify(payload)
+    }, 15000)
+      .then(function (res) {
+        return ugLoadData().then(function () {
+          if (typeof dbToast === "function") dbToast('Account restricted.', 'success');
+          return res;
+        });
+      });
+  }).catch(function (err) {
+    if (restoreStatus) restoreStatus();
+    if (typeof dbToast === "function") dbToast('Couldn’t restrict the account', 'error', err);
+  });
+}
+
+async function ugUnlockAccount(id, triggerBtn) {
+  var promptRes = await ugPromptReason({
+    title: "Unlock / Unrestrict Account",
+    message: "Restore sign-in access for this account?",
+    confirmText: "Restore Access",
+    danger: false,
+    placeholder: "Reason for unlocking or lifting restriction…"
+  });
+  if (!promptRes || !promptRes.confirmed) return;
+
   var tok = getToken();
   var btn = triggerBtn || document.querySelector('[onclick*="ugUnlockAccount(\'' + id + '\')"]') || document.querySelector('.ug-ib[data-ug-id="' + id + '"]');
-  withBtn(btn, { busy: 'Unlocking…', done: 'Unlocked' }, function () {
-    return fetch("/api/users/" + id + "/unlock", {
+  var restoreStatus = ugSetRowPendingStatus(id, 'Unlocking…');
+  var bodyObj = {};
+  if (promptRes.reason) bodyObj.reason = promptRes.reason;
+
+  withBtn(btn, { busy: 'Unlocking…', done: 'Unlocked', iconOnly: true, doneMs: 400 }, function () {
+    return ugFetchJson("/api/users/" + id + "/unlock", {
       method: "POST",
-      headers: { Authorization: "Bearer " + tok }
-    })
-      .then(function (r) { return r.json(); })
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
+      body: JSON.stringify(bodyObj)
+    }, 15000)
       .then(function (res) {
-        if (res.error) throw new Error(res.error);
-        ugLoadData();
-        return res;
+        return ugLoadData().then(function () {
+          if (typeof dbToast === "function") dbToast('Account unlocked successfully.', 'success');
+          return res;
+        });
       });
-  }).catch(function () {
-    if (typeof dbToast === "function") dbToast("Something went wrong while unlocking the account. Give it another try.", "error");
+  }).catch(function (_dbErr) {
+    if (restoreStatus) restoreStatus();
+    if (typeof dbToast === "function") dbToast('Couldn’t unlock the account', 'error', _dbErr);
   });
 }
 
@@ -2730,23 +3040,32 @@ function ugToggleStatus(id, currentStatus, triggerBtn) {
   var newStatus = (currentStatus === "active") ? "inactive" : "active";
   var tok = getToken();
   var btn = triggerBtn || document.querySelector('[onclick*="ugToggleStatus(\'' + id + '\'"]') || document.querySelector('.ug-ib[data-ug-id="' + id + '"]');
+  var pendingLabel = newStatus === "active" ? 'Activating…' : 'Deactivating…';
+  var restoreStatus = ugSetRowPendingStatus(id, pendingLabel);
   withBtn(btn, {
     busy: newStatus === "active" ? 'Activating Account…' : 'Deactivating…',
-    done: newStatus === "active" ? 'Activated Account' : 'Deactivated'
+    done: newStatus === "active" ? 'Activated Account' : 'Deactivated',
+    iconOnly: true,
+    doneMs: 400
   }, function () {
-    return fetch("/api/users/" + id, {
+    return ugFetchJson("/api/users/" + id, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
       body: JSON.stringify({ status: newStatus })
-    })
-      .then(function (r) { return r.json(); })
+    }, 15000)
       .then(function (res) {
-        if (res.error) throw new Error(res.error);
-        ugLoadData();
-        return res;
+        return ugLoadData().then(function () {
+          if (typeof dbToast === "function") {
+            dbToast(newStatus === "active" ? 'Account activated.' : 'Account deactivated.', 'success');
+          }
+          return res;
+        });
       });
-  }).catch(function () {
-    if (typeof dbToast === "function") dbToast(newStatus === "active" ? "Couldn’t activate the account. Check your connection and try again." : "Unable to deactivate the account right now. Wait a few seconds and try again.", "error");
+  }).catch(function (err) {
+    if (restoreStatus) restoreStatus();
+    if (typeof dbToast === "function") {
+      dbToast(newStatus === "active" ? "Couldn’t activate the account" : "Couldn’t deactivate the account", "error", err);
+    }
   });
 }
 
@@ -2808,8 +3127,8 @@ function ugConfirmDeleteRecord() {
         ugLoadData();
         return res.data;
       });
-  }).catch(function () {
-    if (typeof dbToast === "function") dbToast("Couldn’t delete the record. Please try again.", "error");
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === "function") dbToast('Couldn’t delete the record', 'error', _dbErr);
   });
 }
 
@@ -2855,8 +3174,8 @@ function ugSubmitAttEdit() {
         ugLoadData();
         return res;
       });
-  }).catch(function () {
-    if (typeof dbToast === "function") dbToast("Updating the attendance record didn’t work. Check your connection and try again.", "error");
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === "function") dbToast('Couldn’t update the attendance record', 'error', _dbErr);
   });
 }
 
@@ -2897,7 +3216,7 @@ function confirmClearStorage() {
   );
 
   if (checked.length === 0) {
-    showToast("Select at least one item");
+    dbToast("Select at least one item");
     return;
   }
 
@@ -2956,8 +3275,8 @@ async function confirmAttendanceDelete(mode) {
         }
         return r.json().then(function (d) { throw new Error(d.error || "Failed"); });
       });
-    }).catch(function () {
-      if (typeof dbToast === "function") dbToast("Unable to delete the attendance records right now. Give it another try.", "error");
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === "function") dbToast('Unable to delete the attendance records right now', 'error', _dbErr);
     });
   } else {
     var from = document.getElementById("att-del-from")?.value;
@@ -2965,7 +3284,7 @@ async function confirmAttendanceDelete(mode) {
     var to = document.getElementById("att-del-to")?.value;
 
     if (!from || !to) {
-      showToast("Select date range");
+      dbToast("Select date range");
       return;
     }
 
@@ -2998,8 +3317,8 @@ async function confirmAttendanceDelete(mode) {
         if (r.ok) return r;
         return r.json().then(function (d) { throw new Error((d && d.error) || "Failed"); });
       });
-    }).catch(function () {
-      if (typeof dbToast === "function") dbToast("Something went wrong while deleting the attendance records. Please try again in a moment.", "error");
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === "function") dbToast('Something went wrong while deleting the attendance records', 'error', _dbErr);
     });
   }
 }
@@ -3026,8 +3345,8 @@ async function deleteAttendance(id) {
       ugApplyFilters();
       return r;
     });
-  }).catch(function () {
-    if (typeof dbToast === "function") dbToast("Couldn’t delete the attendance record. Please try again.", "error");
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === "function") dbToast('Couldn’t delete the attendance record', 'error', _dbErr);
   });
 }
 
@@ -3043,7 +3362,7 @@ function verifySpecialPw() {
   var onSuccess = document.getElementById("sppw-on-success")?.value || "";
 
   if (!pw) {
-    showToast("Enter your password");
+    dbToast("Enter your password");
     return;
   }
 
@@ -3160,7 +3479,7 @@ async function confirmDeleteAdder() {
   });
 
   if (selected.length === 0) {
-    showToast("Select at least one collection");
+    dbToast("Select at least one collection");
     return;
   }
 
@@ -3199,8 +3518,8 @@ async function confirmDeleteAdder() {
         }
         throw new Error(d.error || "Delete failed");
       });
-  }).catch(function () {
-    if (typeof dbToast === "function") dbToast("The selected data wasn’t deleted. Please try again.", "error");
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === "function") dbToast('Couldn’t delete the selected data', 'error', _dbErr);
   });
 }
 
@@ -3323,7 +3642,7 @@ function loadBroadcastAudience() {
 
 function selectBroadcastKind(kind) {
   if (kind === 'emergency' && _bcState.counts.loaded && !_bcState.canSendEmergency) {
-    showToast('Emergency broadcasts require Principal or Sudo Admin privileges.', 'warn');
+    dbToast('Emergency broadcasts require Principal or Sudo Admin privileges.', 'warn');
     return;
   }
   var catInput = document.getElementById('bc-category');
@@ -3669,7 +3988,7 @@ function loadActiveBroadcastStatus() {
 function sendBroadcast() {
   var msg = document.getElementById('bc-msg').value.trim();
   if (!msg) {
-    showToast('Please write a message first', 'warn');
+    dbToast('Please write a message first', 'warn');
     document.getElementById('bc-msg')?.focus();
     return;
   }
@@ -3687,7 +4006,7 @@ function sendBroadcast() {
   }
 
   if (targetRoles.length === 0) {
-    showToast('Please select at least one audience group', 'warn');
+    dbToast('Please select at least one audience group', 'warn');
     return;
   }
 
@@ -3740,9 +4059,9 @@ function sendBroadcast() {
         notifyControlSettingsChanged('broadcast');
         return res;
       });
-  }).catch(function () {
+  }).catch(function (_dbErr) {
     updateBroadcastComposerUI();
-    if (typeof dbToast === 'function') dbToast('We couldn’t send the announcement just now. Wait a few seconds and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('We couldn’t send the announcement just now', 'error', _dbErr);
   });
 }
 
@@ -3767,8 +4086,8 @@ function retractControlBroadcast(id) {
         }
         throw new Error((res && res.error) || 'Retraction failed');
       });
-  }).catch(function () {
-    if (typeof dbToast === 'function') dbToast('Turning off the announcement didn’t work. Wait a few seconds and try again.', 'error');
+  }).catch(function (_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Turning off the announcement didn’t work', 'error', _dbErr);
   });
 }
 

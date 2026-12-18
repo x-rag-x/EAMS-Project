@@ -233,6 +233,7 @@ async function lockForLocation(shadowUser, settingsMap, req, res, reason) {
   const lockoutMins = 60;
   const lockedUntil = new Date(Date.now() + lockoutMins * 60 * 1000);
 
+  if (shadowUser.trackId) invalidateUserStatusCache(shadowUser.trackId);
   await Promise.all([
     M.User.updateOne({ _id: shadowUser._id }, { $set: { status: 'locked', lockedUntil, failedLogins: 1 } }),
     M.LoginHistory.updateOne(
@@ -578,8 +579,8 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     const [blockResult, shadowUser, teacherDoc, studentDoc, passwordDoc, settingsMap, maintSnapshot] = await Promise.all([
       isDev ? Promise.resolve({ blocked: false }) : checkBlock(identifier, deviceId, clientDetails.ip),
       M.User.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('username role trackId status failedLogins lockedUntil bootstrapPending').lean().maxTimeMS(4000),
-      M.Teacher.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword isDefaultPassword firstBootAt email +passwordChangedAt preferences').lean().maxTimeMS(4000),
-      M.Student.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password fullName name department deptName registerNo rollNo trackId mustChangePassword email').lean().maxTimeMS(4000),
+      M.Teacher.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password active username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword isDefaultPassword firstBootAt email +passwordChangedAt preferences').lean().maxTimeMS(4000),
+      M.Student.findOne({ username: identifier }, null, { sanitizeFilter: true }).select('+password active fullName name department deptName registerNo rollNo trackId mustChangePassword email').lean().maxTimeMS(4000),
       M.Password ? M.Password.findOne({ username: identifier }, null, { sanitizeFilter: true }).lean().maxTimeMS(4000) : Promise.resolve(null),
       getSettings(['security', 'pages', 'advanced', 'maintenance', 'device']),
       getAuthMaintenanceSnapshot(),
@@ -647,10 +648,34 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
 
     // Dev auto-unlock
     if (isDev && (shadowUser.status === 'locked' || (lockedUntil && new Date(lockedUntil) > new Date()))) {
+      const prevLockStatus = shadowUser.status || 'locked';
       shadowUser.status = 'active';
+      if (shadowUser.trackId) invalidateUserStatusCache(shadowUser.trackId);
       Promise.all([
         M.User.updateOne({ _id: shadowUser._id }, { $set: { status: 'active', failedLogins: 0, lockedUntil: null } }),
-        M.LoginHistory.updateOne({ trackId: shadowUser.trackId }, { $set: { failedLogins: 0, lockedUntil: null } })
+        M.LoginHistory.updateOne({ trackId: shadowUser.trackId }, { $set: { failedLogins: 0, lockedUntil: null } }),
+        logAction(
+          shadowUser.trackId || shadowUser._id,
+          'System (Dev Login)',
+          'system',
+          'Account Unlocked',
+          `Auto-unlocked account for user: ${shadowUser.username} · Auto-unlocked on dev login`,
+          'security',
+          'info',
+          clientDetails.ip,
+          '',
+          {
+            module: 'system',
+            subType: 'auto-unlock',
+            trackId: shadowUser.trackId,
+            targetTrackId: shadowUser.trackId || '',
+            targetUsername: shadowUser.username,
+            targetName: userDoc?.fullName || shadowUser.username,
+            targetRole: role,
+            reason: 'Auto-unlocked on dev login',
+            changes: { before: { status: prevLockStatus }, after: { status: 'active' } }
+          }
+        )
       ]).catch(() => {});
     }
 
@@ -661,15 +686,40 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
         await bcrypt.compare(password, DUMMY_HASH);
         return res.status(401).json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' });
       } else if (lockedUntil && new Date(lockedUntil) <= new Date()) {
+        const prevLockStatus = shadowUser.status || 'locked';
+        if (shadowUser.trackId) invalidateUserStatusCache(shadowUser.trackId);
         Promise.all([
           M.User.updateOne({ _id: shadowUser._id }, { $set: { status: 'active', failedLogins: 0, lockedUntil: null } }),
-          M.LoginHistory.updateOne({ trackId: shadowUser.trackId }, { $set: { failedLogins: 0, lockedUntil: null } })
+          M.LoginHistory.updateOne({ trackId: shadowUser.trackId }, { $set: { failedLogins: 0, lockedUntil: null } }),
+          logAction(
+            shadowUser.trackId || shadowUser._id,
+            'System (Login Guard)',
+            'system',
+            'Account Unlocked',
+            `Auto-unlocked account for user: ${shadowUser.username} · Lockout window expired`,
+            'security',
+            'info',
+            clientDetails.ip,
+            '',
+            {
+              module: 'system',
+              subType: 'auto-unlock',
+              trackId: shadowUser.trackId,
+              targetTrackId: shadowUser.trackId || '',
+              targetUsername: shadowUser.username,
+              targetName: userDoc?.fullName || shadowUser.username,
+              targetRole: role,
+              reason: 'Lockout window expired (auto-unlocked)',
+              changes: { before: { status: prevLockStatus }, after: { status: 'active' } }
+            }
+          )
         ]).catch(() => {});
         shadowUser.status = 'active';
       }
     }
 
-    if (String(shadowUser.status || '').toLowerCase() !== 'active') {
+    const loginShadowStatus = String(shadowUser.status || '').toLowerCase();
+    if ((loginShadowStatus !== 'active' && loginShadowStatus !== 'restricted') || userDoc.active === false) {
       await bcrypt.compare(password, DUMMY_HASH);
       setImmediate(() => {
         logAction(
@@ -677,7 +727,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
           shadowUser.username,
           role,
           'Login Failed',
-          `Login failed: User "${shadowUser.username}" is ${shadowUser.status} [Device: ${deviceName} (${deviceId || 'N/A'})]`,
+          `Login failed: User "${shadowUser.username}" is ${userDoc.active === false ? 'deactivated' : shadowUser.status} [Device: ${deviceName} (${deviceId || 'N/A'})]`,
           'security',
           'warning',
           clientDetails.ip,
@@ -926,6 +976,35 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       return res.status(401).json({
         error: 'Invalid credentials',
         code: 'INVALID_CREDENTIALS'
+      });
+    }
+
+    if (loginShadowStatus === 'restricted') {
+      setImmediate(() => {
+        logAction(
+          shadowUser.trackId || shadowUser._id,
+          shadowUser.username,
+          role,
+          'Login Blocked (Restricted)',
+          `Login blocked: User "${shadowUser.username}" is restricted [Device: ${deviceName} (${deviceId || 'N/A'})]`,
+          'security',
+          'warning',
+          clientDetails.ip,
+          '',
+          {
+            module: 'system',
+            subType: 'auth-block',
+            trackId: shadowUser.trackId,
+            deviceId,
+            deviceInstallId,
+            deviceName,
+            deviceInfo: clientDevice
+          }
+        ).catch(() => {});
+      });
+      return res.status(403).json({
+        error: 'Your account is restricted. Please contact an administrator.',
+        code: 'ACCOUNT_RESTRICTED'
       });
     }
 
@@ -1717,8 +1796,8 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
 
     const [shadowUserFound, teacherDoc, studentDoc, settingsMap, maintSnapshot] = await Promise.all([
       M.User.findOne({ username: identifier }).select('username role trackId status failedLogins lockedUntil bootstrapPending').lean(),
-      M.Teacher.findOne({ username: identifier }).select('username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword preferences').lean(),
-      M.Student.findOne({ username: identifier }).select('username fullName name department deptName registerNo rollNo trackId').lean(),
+      M.Teacher.findOne({ username: identifier }).select('active username firstName lastName fullName name department deptName employeeNo designation specials pageRights accessVersion trackId bootstrapPending mustChangePassword preferences').lean(),
+      M.Student.findOne({ username: identifier }).select('active username fullName name department deptName registerNo rollNo trackId').lean(),
       getSettings(['pages', 'security', 'advanced']),
       getAuthMaintenanceSnapshot(),
     ]);
@@ -1783,6 +1862,71 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
         ).catch(() => {});
       });
       return res.status(404).json({ error: `User '${identifier}' not found in database.` });
+    }
+
+    const devShadowStatus = String(shadowUser.status || 'active').toLowerCase();
+    let devAutoUnlocked = false;
+    if (userDoc.active === false) {
+      return res.status(403).json({
+        error: 'This account is deactivated. Please reactivate it before signing in.',
+        code: 'ACCOUNT_DEACTIVATED'
+      });
+    }
+    if (devShadowStatus === 'locked' || (shadowUser.lockedUntil && new Date(shadowUser.lockedUntil) > new Date())) {
+      shadowUser.status = 'active';
+      devAutoUnlocked = true;
+      invalidateUserStatusCache(userDoc.trackId || shadowUser.trackId);
+      setImmediate(() => {
+        logAction(
+          shadowUser.trackId || shadowUser._id,
+          'System (Dev Login)',
+          'system',
+          'Account Unlocked',
+          `Auto-unlocked account for user: ${shadowUser.username} · Auto-unlocked on dev login`,
+          'security',
+          'info',
+          clientDetails.ip,
+          '',
+          {
+            module: 'system',
+            subType: 'auto-unlock',
+            trackId: shadowUser.trackId,
+            targetTrackId: shadowUser.trackId || '',
+            targetUsername: shadowUser.username,
+            targetName: userDoc?.fullName || shadowUser.username,
+            targetRole: role,
+            reason: 'Auto-unlocked on dev login',
+            changes: { before: { status: devShadowStatus }, after: { status: 'active' } }
+          }
+        ).catch(() => {});
+      });
+    } else if (devShadowStatus !== 'active') {
+      setImmediate(() => {
+        logAction(
+          shadowUser.trackId || shadowUser._id,
+          shadowUser.username,
+          role,
+          'Login Blocked (Dev)',
+          `Dev login blocked: User "${shadowUser.username}" has status "${devShadowStatus}" [Device: ${deviceName} (${deviceId || 'N/A'})]`,
+          'security',
+          'warning',
+          clientDetails.ip,
+          '',
+          {
+            module: 'system',
+            subType: 'auth-block',
+            trackId: shadowUser.trackId,
+            deviceId,
+            deviceInstallId,
+            deviceName,
+            deviceInfo: clientDevice
+          }
+        ).catch(() => {});
+      });
+      return res.status(403).json({
+        error: `Account is ${devShadowStatus}. Please unlock or activate this account in Control Panel before signing in.`,
+        code: `ACCOUNT_${devShadowStatus.toUpperCase()}`
+      });
     }
 
     const access = resolveAccess(role, userDoc, { env: cfg.NODE_ENV, now: new Date() });
@@ -2000,7 +2144,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
 
       M.User.updateOne(
         { _id: shadowUser._id },
-        { $set: { online: true, failedLogins: 0, lockedUntil: null } }
+        { $set: devAutoUnlocked ? { status: 'active', online: true, failedLogins: 0, lockedUntil: null } : { online: true, failedLogins: 0, lockedUntil: null } }
       ).catch(() => {})
     ]);
 
@@ -2127,7 +2271,8 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
 router.post('/logout', authMiddleware, validate(S['POST /logout']), async (req, res) => {
   try {
     const { trackId, sessionId } = req.user;
-    const method = req.body && req.body.method === 'auto' ? 'auto' : 'manual';
+    const rawMethod = req.body && typeof req.body.method === 'string' ? req.body.method : 'manual';
+    const method = ['auto', 'manual', 'forced', 'account_deactivated'].includes(rawMethod) ? rawMethod : 'manual';
     const now = new Date();
 
     // S7.2: Deactivate session in LoginSession and LoginHistory

@@ -205,7 +205,7 @@
     }).catch(function () { say('Could not save that. Try again.'); loadPrefs(); });
   }
   function say(text) {
-    if (typeof global.showToast === 'function') global.showToast(text);
+    if (typeof global.dbToast === 'function') global.dbToast(text);
   }
 
   function applySummaryUnreadDelta(delta) {

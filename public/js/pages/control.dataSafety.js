@@ -61,7 +61,7 @@
 
   function el(id) { return document.getElementById(id); }
   function esc(v) { return typeof window.escapeHtml === 'function' ? window.escapeHtml(v === null || v === undefined ? '' : String(v)) : String(v || ''); }
-  function say(msg, type) { if (typeof window.showToast === 'function') window.showToast(msg, type || 'info'); }
+  function say(msg, type) { if (typeof window.dbToast === 'function') window.dbToast(msg, type || 'info'); }
   function tok() { return sessionStorage.getItem('eams_token') || window.TOKEN || ''; }
   function isSudo() { return typeof window.isSudoAdmin === 'function' && window.isSudoAdmin(window.currentUser || (typeof window.getUser === 'function' ? window.getUser() : null)); }
 
@@ -491,8 +491,8 @@
         if (S.activeTab === 'overview') loadOverviewTab();
         return res;
       });
-    }).catch(function () {
-      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t save the backup schedule. Please try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t save the backup schedule', 'error', _dbErr);
     });
   }
 
@@ -640,9 +640,9 @@
         S.backupPollTimer = setInterval(pollBackupJob, 700);
         return res;
       });
-    }).catch(function () {
+    }).catch(function (_dbErr) {
       if (runCard) runCard.style.display = 'none';
-      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while creating the backup. Give it another try.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while creating the backup', 'error', _dbErr);
     });
   }
 
@@ -1023,7 +1023,7 @@
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          if (typeof window.dbToast === 'function') window.dbToast('Restoring the record didn’t work. Please try again.', 'error');
+          if (typeof window.dbToast === 'function') window.dbToast('Couldn’t restore the record', 'error', err);
           if (err) err._handledToast = true;
           throw err;
         });
@@ -1050,7 +1050,7 @@
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          if (typeof window.dbToast === 'function') window.dbToast('The record wasn’t deleted. Please try again in a moment.', 'error');
+          if (typeof window.dbToast === 'function') window.dbToast('Couldn’t delete the record', 'error', err);
           if (err) err._handledToast = true;
           throw err;
         });
@@ -1078,7 +1078,7 @@
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          if (typeof window.dbToast === 'function') window.dbToast('Unable to restore the records right now. Check your connection and try again.', 'error');
+          if (typeof window.dbToast === 'function') window.dbToast('Unable to restore the records right now', 'error', err);
           if (err) err._handledToast = true;
           throw err;
         });
@@ -1106,7 +1106,7 @@
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          if (typeof window.dbToast === 'function') window.dbToast('Couldn’t delete the records. Please try again in a moment.', 'error');
+          if (typeof window.dbToast === 'function') window.dbToast('Couldn’t delete the records', 'error', err);
           if (err) err._handledToast = true;
           throw err;
         });
@@ -1135,7 +1135,7 @@
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          if (typeof window.dbToast === 'function') window.dbToast('The records weren’t restored. Wait a few seconds and try again.', 'error');
+          if (typeof window.dbToast === 'function') window.dbToast('The records weren’t restored', 'error', err);
           if (err) err._handledToast = true;
           throw err;
         });
@@ -1163,7 +1163,7 @@
           }, 300);
         }).catch(function (err) {
           if (typeof window.closeConfirm === 'function') window.closeConfirm();
-          if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while emptying the recycle bin. Try again, or reload the page if it keeps happening.', 'error');
+          if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while emptying the recycle bin', 'error', err);
           if (err) err._handledToast = true;
           throw err;
         });
@@ -1431,10 +1431,10 @@
         renderRestoreWizard();
         return res;
       });
-    }).catch(function () {
+    }).catch(function (_dbErr) {
       r.err = 'Could not open that backup. Check the backup key and try again.';
       renderRestoreWizard();
-      if (typeof window.dbToast === 'function') window.dbToast('Could not open that backup. Check the backup key and try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Could not open that backup. Check the backup key and', 'error', _dbErr);
     });
   }
 
@@ -1453,10 +1453,10 @@
         renderRestoreWizard();
         return res;
       });
-    }).catch(function () {
+    }).catch(function (_dbErr) {
       r.err = 'Unable to check the restore plan right now. Please try again.';
       renderRestoreWizard();
-      if (typeof window.dbToast === 'function') window.dbToast('Unable to check the restore plan right now. Please try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Unable to check the restore plan right now', 'error', _dbErr);
     });
   }
 
@@ -1485,10 +1485,10 @@
         }, 1200);
         return res;
       });
-    }).catch(function () {
+    }).catch(function (_dbErr) {
       r.err = 'Unable to start the restore right now. Please try again.';
       renderRestoreWizard();
-      if (typeof window.dbToast === 'function') window.dbToast('Unable to start the restore right now. Please try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Unable to start the restore right now', 'error', _dbErr);
     });
   }
 
@@ -1511,8 +1511,8 @@
       fillSelect(el('ds-exp-att-class'), 'All classes', (f.classes || []).map(function (x) { return [x.id, x.name]; }));
 
       renderExportHistory(d.recentExports || []);
-    }).catch(function () {
-      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t count the students. Check your connection and try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t count the students', 'error', _dbErr);
     });
   }
 
@@ -1866,8 +1866,8 @@
                   refreshCleanupImpact();
                   return res;
                 });
-              }).catch(function () {
-                if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while creating the safety backup. Please try again.', 'error');
+              }).catch(function (_dbErr) {
+                if (typeof window.dbToast === 'function') window.dbToast('Something went wrong while creating the safety backup', 'error', _dbErr);
               });
             });
           }
@@ -1977,8 +1977,8 @@
             if (el('ds-bk-running-card')) el('ds-bk-running-card').style.display = 'none';
             return res;
           });
-        }).catch(function () {
-          if (typeof window.dbToast === 'function') window.dbToast('Couldn’t cancel the backup. Please try again.', 'error');
+        }).catch(function (_dbErr) {
+          if (typeof window.dbToast === 'function') window.dbToast('Couldn’t cancel the backup', 'error', _dbErr);
         });
       });
     }

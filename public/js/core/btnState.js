@@ -26,9 +26,16 @@ async function withBtn(btn, options, task) {
   var fail = opts.fail || 'Failed — Retry';
   var hasOnDone = typeof opts.onDone === 'function';
   var doneMs = typeof opts.doneMs === 'number' ? opts.doneMs : (hasOnDone ? 700 : 1500);
+  var iconOnly = typeof opts.iconOnly === 'boolean'
+    ? opts.iconOnly
+    : (btn.classList && (btn.classList.contains('ug-ib') || btn.classList.contains('btn-icon')));
 
   // Clear previous error state if retrying
   btn.classList.remove('is-error');
+  if (btn._btnRevertTimer) {
+    clearTimeout(btn._btnRevertTimer);
+    btn._btnRevertTimer = null;
+  }
   if (btn.parentNode) {
     var prevErr = btn.parentNode.querySelector('.btn-error-msg');
     if (prevErr) prevErr.remove();
@@ -36,7 +43,21 @@ async function withBtn(btn, options, task) {
 
   // Store original state
   var idle = btn.innerHTML;
+  var idleTitle = btn.getAttribute('title');
+  var idleAriaLabel = btn.getAttribute('aria-label');
   var wasDisabled = btn.disabled;
+
+  function restoreIdle() {
+    if (btn.isConnected === false) return;
+    btn.innerHTML = idle;
+    btn.disabled = wasDisabled;
+    btn.classList.remove('is-busy', 'is-done', 'is-error');
+    btn.removeAttribute('aria-busy');
+    if (idleTitle === null) btn.removeAttribute('title');
+    else btn.setAttribute('title', idleTitle);
+    if (idleAriaLabel === null) btn.removeAttribute('aria-label');
+    else btn.setAttribute('aria-label', idleAriaLabel);
+  }
 
   // Set busy state
   btn.disabled = true;
@@ -46,23 +67,39 @@ async function withBtn(btn, options, task) {
   // Safely set content with dbToast spinner
   var spinner = document.createElement('div');
   spinner.className = 'db-spin';
-  btn.textContent = ' ' + busy;
-  btn.insertBefore(spinner, btn.firstChild);
+  if (iconOnly) {
+    btn.innerHTML = '';
+    btn.appendChild(spinner);
+    btn.setAttribute('title', busy);
+    btn.setAttribute('aria-label', busy);
+  } else {
+    btn.textContent = ' ' + busy;
+    btn.insertBefore(spinner, btn.firstChild);
+  }
 
   try {
     var result = await task();
 
+    if (btn.isConnected === false) {
+      if (hasOnDone) opts.onDone(result);
+      return result;
+    }
+
     // Set done state
-    btn.innerHTML = done;
+    if (iconOnly) {
+      btn.innerHTML = '<re-icon icon="check" size="14"></re-icon>';
+      btn.setAttribute('title', done);
+      btn.setAttribute('aria-label', done);
+    } else {
+      btn.innerHTML = done;
+    }
     btn.classList.remove('is-busy');
     btn.classList.add('is-done');
 
     // Revert to idle after delay (and close popup/callback if provided)
-    setTimeout(function() {
-      btn.innerHTML = idle;
-      btn.disabled = wasDisabled;
-      btn.classList.remove('is-done');
-      btn.removeAttribute('aria-busy');
+    btn._btnRevertTimer = setTimeout(function() {
+      btn._btnRevertTimer = null;
+      restoreIdle();
       if (hasOnDone) {
         opts.onDone(result);
       }
@@ -70,12 +107,27 @@ async function withBtn(btn, options, task) {
 
     return result;
   } catch (err) {
+    if (btn.isConnected === false) throw err;
+
     // Set error state
-    btn.innerHTML = fail;
+    if (iconOnly) {
+      btn.innerHTML = '<re-icon icon="alert-circle" size="14"></re-icon>';
+      btn.setAttribute('title', fail);
+      btn.setAttribute('aria-label', fail);
+    } else {
+      btn.innerHTML = fail;
+    }
     btn.classList.remove('is-busy');
     btn.classList.add('is-error');
     btn.disabled = false;
     btn.removeAttribute('aria-busy');
+
+    if (iconOnly && opts.stickyError !== true) {
+      btn._btnRevertTimer = setTimeout(function() {
+        btn._btnRevertTimer = null;
+        restoreIdle();
+      }, 1800);
+    }
 
     // Show inline error message only when explicitly opted in
     if (opts.inlineError && err && err.message) {

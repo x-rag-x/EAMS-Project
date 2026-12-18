@@ -75,7 +75,7 @@ router.get('/stats', authMiddleware, validate(S['GET /stats']), checkLogsPortalG
       M.Log.countDocuments({ createdAt: { $gte: todayStart } }),
       M.Log.countDocuments({ severity: 'critical' }),
       M.LoginSession.countDocuments({ active: true }),
-      M.User.countDocuments({ status: 'locked' })
+      M.User.countDocuments({ status: { $in: ['locked', 'restricted', 'suspended'] } })
     ]);
 
     const activeSessions = typeof activeSessionsList === 'number'

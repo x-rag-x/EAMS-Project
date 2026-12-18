@@ -516,7 +516,7 @@ var _memStore = {};
 
   function goToTimetable() {
     if (isTeacherPortalFeatureHidden('pageTimeTable')) {
-      if (typeof showToast === 'function') showToast('Timetable Hub is currently hidden.', 'warn');
+      if (typeof dbToast === 'function') dbToast('Timetable Hub is currently hidden.', 'warn');
       return;
     }
     // eams_user + eams_token already in sessionStorage — timetable.html reads them
@@ -774,8 +774,8 @@ var _memStore = {};
               var d0 = subDuties[0];
               var orig = d0.originalTeacher || 'Faculty';
               var msg = "You're substituting for " + orig + " in P" + d0.periodNumber + " · " + (d0.className || 'Class') + " today";
-              if (typeof showToast === 'function') {
-                showToast(msg, 'info');
+              if (typeof dbToast === 'function') {
+                dbToast(msg, 'info');
               }
             }
           }
@@ -1335,7 +1335,7 @@ var _memStore = {};
       } else if (this.activeTab === 'od' && typeof openFacultyGroupODModal === 'function') {
         openFacultyGroupODModal();
       } else {
-        showToast('Please select a specific category to file an action.', 'info');
+        dbToast('Please select a specific category to file an action.', 'info');
       }
     },
 
@@ -1380,8 +1380,8 @@ var _memStore = {};
         (err instanceof TypeError || err.name === 'AbortError' || /network|timeout|failed to fetch/i.test(err.message || ''))
       );
       if (isNetworkFailure && this.data[tabName] && this.data[tabName].length) {
-        if (typeof showToast === 'function') {
-          showToast('Slow network connection: Showing cached ' + label + ' queue.', 'warn');
+        if (typeof dbToast === 'function') {
+          dbToast('Slow network connection: Showing cached ' + label + ' queue.', 'warn');
         }
         this.renderCurrentQueue();
         return;
@@ -3478,8 +3478,8 @@ var _memStore = {};
         }
         return res;
       });
-    }).catch(function() {
-      if (typeof dbToast === 'function') dbToast('Saving your leave decision didn’t work. Please try again in a moment.', 'error');
+    }).catch(function(_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t save your leave decision', 'error', _dbErr);
     });
   }
   window.submitLeaveAction = submitLeaveAction;
@@ -3695,12 +3695,12 @@ var _memStore = {};
     var reason = (reasonInput ? reasonInput.value : '').trim();
 
     if (!regNo || !fromDate || !toDate || !reason) {
-      if (typeof showToast === 'function') showToast('Please fill all required fields', 'warn');
+      if (typeof dbToast === 'function') dbToast('Please fill all required fields', 'warn');
       return;
     }
 
     if (fromDate > toDate) {
-      if (typeof showToast === 'function') showToast('From date cannot be after to date', 'warn');
+      if (typeof dbToast === 'function') dbToast('From date cannot be after to date', 'warn');
       return;
     }
 
@@ -3737,8 +3737,8 @@ var _memStore = {};
         }
         return d;
       });
-    }).catch(function() {
-      if (typeof dbToast === 'function') dbToast('We couldn’t file the leave just now. Check your connection and try again.', 'error');
+    }).catch(function(_dbErr) {
+      if (typeof dbToast === 'function') dbToast('We couldn’t file the leave just now', 'error', _dbErr);
     });
   }
   window.submitAdvisorFileLeave = submitAdvisorFileLeave;
@@ -4748,7 +4748,7 @@ var _memStore = {};
   window.showTeacherSlotPopover = showTeacherSlotPopover;
 
   function cancelTeacherSlotToday(slotKey) {
-    showToast('Cancelling a period needs your Timetable Coordinator or HOD — they can mark it cancelled from the Timetable workspace.', 'info');
+    dbToast('Cancelling a period needs your Timetable Coordinator or HOD — they can mark it cancelled from the Timetable workspace.', 'info');
   }
   window.cancelTeacherSlotToday = cancelTeacherSlotToday;
 
@@ -4916,14 +4916,14 @@ var _memStore = {};
     const hallNo    = (document.getElementById('schedhall').value || '').trim();
 
     if (!classId || !subjectId || !day || !startTime || !endTime) {
-      showToast('Please fill all fields', 'warn'); return;
+      dbToast('Please fill all fields', 'warn'); return;
     }
     if (startTime >= endTime) {
-      showToast('End time must be after start time', 'warn'); return;
+      dbToast('End time must be after start time', 'warn'); return;
     }
 
     const assignment = getMyAssignments().find(function(a) { return a.classId === classId && a.subjectId === subjectId; });
-    if (!assignment) { showToast('Assignment not found', 'warn'); return; }
+    if (!assignment) { dbToast('Assignment not found', 'warn'); return; }
 
     var pNum = pVal !== 'custom' ? parseInt(pVal, 10) : null;
     var isCombined = type === 'Combined';
@@ -5873,11 +5873,11 @@ var _memStore = {};
     var dateEl = document.getElementById('attdate');
     if (dateEl && dateEl.value) {
       if (dateEl.max && dateEl.value > dateEl.max) {
-        showToast('Cannot mark attendance for future dates.', 'warn');
+        dbToast('Cannot mark attendance for future dates.', 'warn');
         dateEl.value = dateEl.max;
       } else if (dateEl.min && dateEl.value < dateEl.min) {
         var maxBack = (window._portalPolicy && window._portalPolicy.backdateDays !== undefined) ? Number(window._portalPolicy.backdateDays) : 3;
-        showToast('Date exceeds maximum backdate allowance (' + maxBack + ' days).', 'error');
+        dbToast('Date exceeds maximum backdate allowance (' + maxBack + ' days).', 'error');
         dateEl.value = dateEl.min;
       }
     }
@@ -6215,7 +6215,7 @@ var _memStore = {};
     markUnsavedAttendanceState();
     var undoBtn = document.getElementById('btn-att-undo');
     if (undoBtn) undoBtn.disabled = (!window._attUndoStack || !window._attUndoStack.length);
-    showToast('Undid last change', 'info');
+    dbToast('Undid last change', 'info');
   }
   window.undoAttendanceChange = undoAttendanceChange;
 
@@ -6227,14 +6227,14 @@ var _memStore = {};
     var period    = inputs.period;
 
     if (!classId || !subjectId || !date) {
-      showToast('Select class, subject and date first', 'warn');
+      dbToast('Select class, subject and date first', 'warn');
       return Promise.resolve(false);
     }
 
     var pol = window._portalPolicy || {};
     if (pol.canMark === false) {
       var errMark = 'Cannot load attendance: Attendance marking is currently locked by administrator policy.';
-      showToast(errMark, 'error');
+      dbToast(errMark, 'error');
       return Promise.resolve(false);
     }
 
@@ -6244,7 +6244,7 @@ var _memStore = {};
       minD.setDate(minD.getDate() - maxBack);
       if (date < formatDateISO(minD)) {
         var errBack = 'Cannot load attendance: Date exceeds maximum backdate allowance of ' + maxBack + ' day(s).';
-        showToast(errBack, 'error');
+        dbToast(errBack, 'error');
         return Promise.resolve(false);
       }
     }
@@ -6262,7 +6262,7 @@ var _memStore = {};
       });
       if (!match) {
         var blockMsg = 'Timetable Match Policy (Block): You are not assigned to teach this class and period in today\'s schedule.';
-        showToast(blockMsg, 'error');
+        dbToast(blockMsg, 'error');
         return Promise.resolve(false);
       }
     }
@@ -6278,7 +6278,7 @@ var _memStore = {};
       });
       if (!match) {
         var strictMsg = 'Strict Mode: Attendance can only be loaded for scheduled timetable slots or approved substitutions.';
-        showToast(strictMsg, 'error');
+        dbToast(strictMsg, 'error');
         return Promise.resolve(false);
       }
     }
@@ -6299,7 +6299,7 @@ var _memStore = {};
 
     var tok = getToken();
     if (!tok) {
-      showToast('Not authenticated', 'warn');
+      dbToast('Not authenticated', 'warn');
       return Promise.resolve(false);
     }
 
@@ -6365,8 +6365,8 @@ var _memStore = {};
       var resolvedSchedule = results[3] ? (results[3].data || results[3]) : null;
 
       if (resolvedSchedule && resolvedSchedule.isHoliday) {
-        if (typeof showToast === 'function') {
-          showToast('Institutional Holiday: ' + (resolvedSchedule.holidayReason || 'Holiday'), 'warn');
+        if (typeof dbToast === 'function') {
+          dbToast('Institutional Holiday: ' + (resolvedSchedule.holidayReason || 'Holiday'), 'warn');
         }
       }
 
@@ -6379,8 +6379,8 @@ var _memStore = {};
           return Number(period) >= Number(sp) && Number(period) < Number(sp) + span;
         });
         if (activeSlot && activeSlot.isCancelled) {
-          if (typeof showToast === 'function') {
-            showToast('Period ' + period + ' is marked Cancelled: ' + (activeSlot.cancelReason || activeSlot.note || 'Cancelled'), 'warn');
+          if (typeof dbToast === 'function') {
+            dbToast('Period ' + period + ' is marked Cancelled: ' + (activeSlot.cancelReason || activeSlot.note || 'Cancelled'), 'warn');
           }
         }
       }
@@ -6638,12 +6638,12 @@ var _memStore = {};
 
   function setAttendanceStatus(index, status) {
     if (window._attendanceSheetReadOnly) {
-      showToast('Attendance is locked and cannot be edited for this session.', 'warn');
+      dbToast('Attendance is locked and cannot be edited for this session.', 'warn');
       return;
     }
     var student = attendanceStudents[index];
     if (student && student.onLeave && status === 'present') {
-      showToast('Note: ' + (student.name || student.fullName || 'Student') + ' has approved leave (' + (student.leaveText || 'On Leave') + ')', 'warn');
+      dbToast('Note: ' + (student.name || student.fullName || 'Student') + ' has approved leave (' + (student.leaveText || 'On Leave') + ')', 'warn');
     }
 
     // Push to undo stack
@@ -6672,7 +6672,7 @@ var _memStore = {};
 
   function markAllStudents(status) {
     if (window._attendanceSheetReadOnly) {
-      showToast('Attendance is locked and cannot be edited for this session.', 'warn');
+      dbToast('Attendance is locked and cannot be edited for this session.', 'warn');
       return;
     }
 
@@ -6698,7 +6698,7 @@ var _memStore = {};
     renderAttendanceSheet();
     markUnsavedAttendanceState();
     if (status === 'present' && leaveCount > 0) {
-      showToast(leaveCount + (leaveCount === 1 ? ' student on approved leave kept absent' : ' students on approved leave kept absent'), 'info');
+      dbToast(leaveCount + (leaveCount === 1 ? ' student on approved leave kept absent' : ' students on approved leave kept absent'), 'info');
     }
   }
   var markAll = markAllStudents;
@@ -6832,7 +6832,7 @@ var _memStore = {};
   function triggerAttendanceMethod(mode) {
     var pol = window._portalPolicy || {};
     if (pol.canMark === false) {
-      showToast('Attendance marking is currently locked by administrator policy.', 'warn');
+      dbToast('Attendance marking is currently locked by administrator policy.', 'warn');
       return;
     }
 
@@ -6842,8 +6842,7 @@ var _memStore = {};
     var date = inputs.date || (document.getElementById('attdate') ? document.getElementById('attdate').value : '');
     var period = inputs.period || (document.getElementById('attperiod') ? document.getElementById('attperiod').value : '1');
     if (!classId || !subjectId || !date) {
-      if (typeof showToast === 'function') showToast('Select class, subject and date first', 'warn');
-      else showToast('Select class, subject and date first', 'warn');
+      if (typeof dbToast === 'function') dbToast('Please select a class, subject, and date first.', 'warn');
       return;
     }
 
@@ -6860,8 +6859,8 @@ var _memStore = {};
         var blockMsg = (pol.timetableMatch === 'block')
           ? 'Timetable Match Policy (Block): Attendance can only be marked for scheduled timetable slots.'
           : 'Strict Mode: Attendance can only be marked for scheduled timetable slots or approved substitutions.';
-        if (typeof showToast === 'function') showToast(blockMsg, 'error');
-        else showToast(blockMsg, 'error');
+        if (typeof dbToast === 'function') dbToast(blockMsg, 'error');
+        else dbToast(blockMsg, 'error');
         return;
       }
     }
@@ -6869,21 +6868,21 @@ var _memStore = {};
     if (mode === 'code') {
       var qpBtn = document.getElementById('card-quick-pass');
       if (qpBtn && qpBtn.disabled) {
-        showToast('Quick Pass is currently switched off by administrator policy.', 'warn');
+        dbToast('Quick Pass is currently switched off by administrator policy.', 'warn');
         return;
       }
       startLiveSession('code');
     } else if (mode === 'qr') {
       var slBtn = document.getElementById('card-scan-live');
       if (slBtn && slBtn.disabled) {
-        showToast('Live Scan is currently switched off by administrator policy.', 'warn');
+        dbToast('Live Scan is currently switched off by administrator policy.', 'warn');
         return;
       }
       startLiveSession('qr');
     } else if (mode === 'rep') {
       var repBtn = document.getElementById('card-rep-share');
       if (repBtn && repBtn.disabled) {
-        showToast('Rep Share is currently switched off by administrator policy.', 'warn');
+        dbToast('Rep Share is currently switched off by administrator policy.', 'warn');
         return;
       }
       forwardToRepModal();
@@ -6924,8 +6923,8 @@ var _memStore = {};
     var period = inputs.period || (document.getElementById('attperiod') ? document.getElementById('attperiod').value : '1');
 
     if (!classId || !subjectId || !date) {
-      if (typeof showToast === 'function') showToast('Select class, subject and date first', 'warn');
-      else showToast('Select class, subject and date', 'warn');
+      if (typeof dbToast === 'function') dbToast('Select class, subject and date first', 'warn');
+      else dbToast('Select class, subject and date', 'warn');
       return;
     }
 
@@ -6958,7 +6957,7 @@ var _memStore = {};
       });
     }).catch(function(err) {
       console.error(err);
-      if (typeof dbToast === 'function') dbToast('Starting Quick Pass didn’t work. Wait a few seconds and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t start Quick Pass', 'error', err);
     });
   }
   window.startQuickPassSession = startQuickPassSession;
@@ -7264,10 +7263,10 @@ var _memStore = {};
       .then(function(d) {
         if (d.error) throw new Error(d.error);
         updateQrBoardButtonUI(true);
-        if (typeof showToast === 'function') showToast('Live QR pushed to classroom Smart Board!', 'success');
+        if (typeof dbToast === 'function') dbToast('Live QR pushed to classroom Smart Board!', 'success');
       })
       .catch(function(err) {
-        if (typeof showToast === 'function') showToast(err.message || 'Could not push QR to board', 'error');
+        if (typeof dbToast === 'function') dbToast(err.message || 'Could not push QR to board', 'error');
       });
   }
 
@@ -7287,7 +7286,7 @@ var _memStore = {};
     const msg = (document.getElementById('fac-board-msg')?.value || '').trim();
     const durationMin = Number(document.getElementById('fac-board-dur')?.value || 10);
     if (!msg) {
-      if (typeof showToast === 'function') showToast('Enter a notice message first', 'warn');
+      if (typeof dbToast === 'function') dbToast('Enter a notice message first', 'warn');
       return;
     }
     api('/api/timetable/boards/faculty-prompt', {
@@ -7299,10 +7298,10 @@ var _memStore = {};
       .then(function(d) {
         if (d.error) throw new Error(d.error);
         closeFacultyBoardPromptModal();
-        if (typeof showToast === 'function') showToast('Notice pushed to classroom Smart Board!', 'success');
+        if (typeof dbToast === 'function') dbToast('Notice pushed to classroom Smart Board!', 'success');
       })
       .catch(function(err) {
-        if (typeof showToast === 'function') showToast(err.message || 'Failed to push notice', 'error');
+        if (typeof dbToast === 'function') dbToast(err.message || 'Failed to push notice', 'error');
       });
   }
 
@@ -7329,8 +7328,8 @@ var _memStore = {};
     const period    = inputs.period || (document.getElementById('attperiod') ? document.getElementById('attperiod').value : '1');
 
     if (!classId || !subjectId || !date) {
-      if (typeof showToast === 'function') showToast('Select class, subject and date', 'warn');
-      else showToast('Select class, subject and date', 'warn');
+      if (typeof dbToast === 'function') dbToast('Select class, subject and date', 'warn');
+      else dbToast('Select class, subject and date', 'warn');
       return;
     }
 
@@ -7385,10 +7384,10 @@ var _memStore = {};
             '<button class="btn-pri" onclick="openFacultyBoardPromptModal()" style="background:#059669;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="tv"></re-icon> Board Notice</button>' +
             '<button class="btn-pri" onclick="endLiveSession()" style="background:#dc2626;box-shadow:none;font-size:12px;padding:6px 12px;"><re-icon icon="pause"></re-icon> End</button>';
         updateQrBoardButtonUI(Boolean(data.showOnBoard));
-        if (opts.showOnBoard && data.showOnBoard && typeof showToast === 'function') {
-          showToast('Live QR pushed to classroom Smart Board & timer started!', 'success');
-        } else if (opts.showOnBoard && !data.showOnBoard && typeof showToast === 'function') {
-          showToast('Timer started on phone (no Smart Board room mapped for this slot).', 'warn');
+        if (opts.showOnBoard && data.showOnBoard && typeof dbToast === 'function') {
+          dbToast('Live QR pushed to classroom Smart Board & timer started!', 'success');
+        } else if (opts.showOnBoard && !data.showOnBoard && typeof dbToast === 'function') {
+          dbToast('Timer started on phone (no Smart Board room mapped for this slot).', 'warn');
         }
         }
 
@@ -7404,7 +7403,7 @@ var _memStore = {};
       });
     }).catch(function(e){
       console.error('[startLiveSession error]:', e);
-      if (typeof dbToast === 'function') dbToast('Unable to start the live QR session right now. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to start the live QR session right now', 'error', e);
     });
   }
   window.startLiveSession = startLiveSession;
@@ -7601,7 +7600,7 @@ var _memStore = {};
   function openQrReviewModal() {
     var targetTrackId = activeLiveSessionTrackId;
     if (!targetTrackId) {
-      showToast('No active live QR session to review', 'warn');
+      dbToast('No active live QR session to review', 'warn');
       return;
     }
     var modal = document.getElementById('modal-qr-review');
@@ -7824,7 +7823,7 @@ var _memStore = {};
 
   function saveQrLiveDraft() {
     if (!activeLiveSessionId) {
-      showToast('No active QR session to save as draft', 'warn');
+      dbToast('No active QR session to save as draft', 'warn');
       return;
     }
     var btn = _clickedBtn('[onclick*="saveQrLiveDraft"]');
@@ -7963,15 +7962,15 @@ var _memStore = {};
       return Promise.reject(e);
     };
     if (window._attendanceSheetReadOnly) {
-      showToast('Attendance editing is locked for this session by institutional policy.', 'error');
+      dbToast('Attendance editing is locked for this session by institutional policy.', 'error');
       return opts && opts.rethrow ? valReject() : Promise.resolve(false);
     }
     var pol = window._portalPolicy || {};
     if (pol.canMark === false) {
-      showToast('Attendance marking is locked by administrator', 'error');
+      dbToast('Attendance marking is locked by administrator', 'error');
       return opts && opts.rethrow ? valReject() : Promise.resolve(false);
     }
-    if (!attendanceStudents.length) { showToast('No students loaded', 'warn'); return opts && opts.rethrow ? valReject() : Promise.resolve(false); }
+    if (!attendanceStudents.length) { dbToast('No students loaded', 'warn'); return opts && opts.rethrow ? valReject() : Promise.resolve(false); }
 
     var inputs = (typeof getSelectedAttendanceInputs === 'function') ? getSelectedAttendanceInputs() : {};
     var classId     = inputs.classId || (document.getElementById('attcls') ? document.getElementById('attcls').value : '');
@@ -7981,16 +7980,16 @@ var _memStore = {};
     var assignment  = getMyAssignments().find(function(a) { return String(a.classId) === String(classId) && String(a.subjectId) === String(subjectId); });
     var tok         = getToken();
 
-    if (!tok) { showToast('Not authenticated', 'warn'); return opts && opts.rethrow ? valReject() : Promise.resolve(false); }
+    if (!tok) { dbToast('Not authenticated', 'warn'); return opts && opts.rethrow ? valReject() : Promise.resolve(false); }
     if (!classId || !subjectId || !date) {
-      if (typeof showToast === 'function') showToast('Select class, subject and date first', 'warn');
-      else showToast('Select class, subject and date first', 'warn');
+      if (typeof dbToast === 'function') dbToast('Select class, subject and date first', 'warn');
+      else dbToast('Select class, subject and date first', 'warn');
       return opts && opts.rethrow ? valReject() : Promise.resolve(false);
     }
 
     var unmarked = attendanceStudents.filter(function(st) { return st.status === 'unmarked'; }).length;
     if (unmarked) {
-      showToast(unmarked + ' student(s) are still unmarked — mark Present or Absent before saving.', 'warn');
+      dbToast(unmarked + ' student(s) are still unmarked — mark Present or Absent before saving.', 'warn');
       return opts && opts.rethrow ? valReject() : Promise.resolve(false);
     }
 
@@ -7998,8 +7997,8 @@ var _memStore = {};
     var notesVal = (document.getElementById('att-notes') ? document.getElementById('att-notes').value : '').trim();
     var requireRemark = !!(window._pubSettings && window._pubSettings.attendance && window._pubSettings.attendance.requirePeriodRemark);
     if (requireRemark && !topicVal) {
-      if (typeof showToast === 'function') showToast('Topic Covered is required by institutional policy', 'warn');
-      else showToast('Topic Covered is required by policy', 'warn');
+      if (typeof dbToast === 'function') dbToast('Topic Covered is required by institutional policy', 'warn');
+      else dbToast('Topic Covered is required by policy', 'warn');
       return opts && opts.rethrow ? valReject() : Promise.resolve(false);
     }
 
@@ -8054,7 +8053,7 @@ var _memStore = {};
       });
     }).catch(function(err) {
       if (opts && opts.rethrow) throw err;
-      if (typeof dbToast === 'function') dbToast('The attendance wasn’t saved. Check your connection and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t save the attendance', 'error', err);
     });
   }
   var submitAtt = submitAttendance;
@@ -8689,7 +8688,7 @@ var _memStore = {};
   window.loadTeacherODData = loadTeacherODData;
 
   function switchTeacherODTab(tabName) {
-    const tabs = ['pending', 'verify', 'history'];
+    const tabs = ['pending', 'verify', 'history', 'leave-history'];
     tabs.forEach(function(t) {
       const btn  = document.getElementById('tab-od-' + t);
       const cont = document.getElementById('cont-od-' + t);
@@ -8701,7 +8700,62 @@ var _memStore = {};
         cont.style.display = (t === tabName) ? 'block' : 'none';
       }
     });
+    if (tabName === 'leave-history') {
+      loadTeacherApprovalLeaveHistory();
+    }
   }
+
+  function loadTeacherApprovalLeaveHistory() {
+    var tbody = document.getElementById('od-leave-history-tbody');
+    if (!tbody) return;
+    tbody.innerHTML = UIStates.skeletonTableRows(4, 8);
+    var tok = getToken();
+    if (!tok) return;
+
+    api('/api/student-leave/history?limit=150', { headers: { 'Authorization': 'Bearer ' + tok } })
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        var list = Array.isArray(d.requests) ? d.requests : (Array.isArray(d.leaves) ? d.leaves : []);
+        if (!list.length) {
+          return api('/api/leave/advisor-requests', { headers: { 'Authorization': 'Bearer ' + tok } })
+            .then(function(r2) { return r2.ok ? r2.json() : { requests: [] }; })
+            .then(function(d2) { return Array.isArray(d2.requests) ? d2.requests : []; })
+            .catch(function() { return []; });
+        }
+        return list;
+      })
+      .then(function(list) {
+        if (!list || !list.length) {
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:36px;color:var(--tdi);">No student leave approval history recorded yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = list.map(function(r) {
+          var st = String(r.status || 'Pending');
+          var stLow = st.toLowerCase();
+          var stBg = stLow === 'approved' ? '#dcfce7' : (stLow === 'rejected' ? '#fee2e2' : (stLow === 'returned' ? '#ffedd5' : '#fef3c7'));
+          var stCol = stLow === 'approved' ? '#166534' : (stLow === 'rejected' ? '#991b1b' : (stLow === 'returned' ? '#9a3412' : '#92400e'));
+          var covLabel = window.MusterODView ? MusterODView.formatCoverage(r.coverage || r.slot, r.periods) : (r.coverage || r.slot || 'Full Day');
+          var dRange = (r.fromDate ? formatDDMMYYYY(r.fromDate) : '—') + (r.toDate && r.toDate !== r.fromDate ? (' → ' + formatDDMMYYYY(r.toDate)) : '');
+          var remarks = r.reviewRemarks || r.advisorRemarks || r.hodRemarks || '';
+          var byText = r.reviewedBy ? ('By ' + escapeHtml(r.reviewedBy)) : '';
+          return '<tr>'
+            + '<td style="font-size:11.5px;white-space:nowrap;">' + (r.createdAt ? formatDDMMYYYY(r.createdAt) : '—') + '</td>'
+            + '<td style="font-size:11.5px;font-weight:600;white-space:nowrap;">' + escapeHtml(r.studentRegNo || r.registerNo || '—') + '</td>'
+            + '<td><div style="font-weight:700;color:var(--td);">' + escapeHtml(r.studentName || 'Student') + '</div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(r.className || '') + '</div></td>'
+            + '<td><span class="mod-tax-chip is-cat" style="font-size:11px;padding:2px 8px;">' + escapeHtml(r.leaveType || r.category || 'Leave') + '</span></td>'
+            + '<td><div style="font-size:12px;font-weight:600;">' + escapeHtml(dRange) + '</div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(covLabel) + '</div></td>'
+            + '<td><strong>' + escapeHtml(r.daysCount || (r.category === 'Permission' ? 0.5 : 1)) + '</strong></td>'
+            + '<td><span style="background:' + stBg + ';color:' + stCol + ';font-size:11px;font-weight:800;padding:3px 9px;border-radius:8px;">' + escapeHtml(st) + '</span></td>'
+            + '<td style="font-size:11.5px;color:var(--tmu);">' + (remarks ? ('“' + escapeHtml(remarks) + '”') : (byText || '—')) + '</td>'
+            + '</tr>';
+        }).join('');
+      })
+      .catch(function(err) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:32px;color:#b91c1c;">Could not load leave approval history.</td></tr>';
+        if (typeof dbToast === 'function') dbToast('Couldn’t load student leave approval history.', 'error', err);
+      });
+  }
+  window.loadTeacherApprovalLeaveHistory = loadTeacherApprovalLeaveHistory;
   window.switchTeacherODTab = switchTeacherODTab;
 
   var _leaveSortAsc = false;
@@ -8738,36 +8792,37 @@ var _memStore = {};
       return _odSortAsc ? da - db : db - da;
     });
 
-    var isHod = !!(currentUser && (currentUser.isHOD || currentUser.isHod));
+    // Teacher page strictly displays Mentor & Class Advisor stage ODs (HoD ODs are handled exclusively on Controller page)
+    list = list.filter(function(r) { return r && r.currentStage !== 'hod' && r.currentStage !== 'principal'; });
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:36px;color:var(--tdi);"><re-icon icon="check-circle" size="24" style="display:block;margin:0 auto 8px;color:var(--gD);"></re-icon>All caught up! No Mentor or Advisor OD requests currently awaiting your review.</td></tr>';
+      return;
+    }
 
     tbody.innerHTML = list.map(function(r) {
-      var reqId = r._id || r.requestId;
-      var eventTitle = (r.eventDetails && r.eventDetails.name) || r.eventName || 'Academic Event';
-      var daysCount = Array.isArray(r.dates) ? r.dates.length : 1;
-      var stageBg = '#fef3c7'; var stageColor = '#b45309';
-      var stageLabel = r.currentStage ? (r.currentStage.charAt(0).toUpperCase() + r.currentStage.slice(1)) : 'Pending';
-      var statusBadge = '<span style="background:' + stageBg + ';color:' + stageColor + ';font-size:11px;font-weight:800;padding:3px 9px;border-radius:8px;">' + escapeHtml(stageLabel) + '</span>';
+      var reqId = String(r._id || r.requestId || '').replace(/'/g, "\'");
+      var ev = r.eventDetails || {};
+      var eventTitle = ev.name || r.eventName || 'Academic Event';
+      var taxLine = [ev.type, ev.subType, ev.level].filter(Boolean).join(' · ');
+      var dates = Array.isArray(r.dates) ? r.dates.slice().sort() : [];
+      var fromD = ev.startDate || dates[0] || '';
+      var toD = ev.endDate || dates[dates.length - 1] || fromD;
+      var dateLabel = fromD ? (toD && toD !== fromD ? (formatDDMMYYYY(fromD) + ' → ' + formatDDMMYYYY(toD)) : formatDDMMYYYY(fromD)) : '—';
+      var daysCount = Number(r.daysCount) || dates.length || 1;
+      var covLabel = r.coverageLabel || (window.MusterODView ? MusterODView.formatCoverage(r.coverage, r.periods) : (r.coverage === 'full_day' ? 'Full Day' : (r.coverage || 'Full Day')));
+      var flowHtml = window.MusterODView
+        ? MusterODView.renderMiniWorkflowPills(r)
+        : ('<span style="background:#fef3c7;color:#92400e;font-size:11px;font-weight:800;padding:3px 9px;border-radius:8px;">' + escapeHtml(r.currentStage || 'Pending') + '</span>');
 
-      var trackerHtml = '';
-      if (r.tracker && window.EamsTracker) trackerHtml = '<div style="margin-top:4px;">' + EamsTracker.pill(r.tracker) + '</div>';
-
-      var actionHtml;
-      if (isHod && r.currentStage === 'hod') {
-        actionHtml = '<div style="display:flex;gap:6px;flex-wrap:nowrap;">'
-          + '<button class="btn-form-pri bsm" onclick="hodQuickApproveOD(\'' + reqId + '\')" style="padding:4px 10px;font-size:11px;background:#16a34a;"><re-icon icon="check" size="12"></re-icon> Approve</button>'
-          + '<button class="btn-out bsm" onclick="hodQuickRejectOD(\'' + reqId + '\')" style="padding:4px 10px;font-size:11px;color:#dc2626;border-color:#fca5a5;"><re-icon icon="x" size="12"></re-icon> Reject</button>'
-          + '</div>';
-      } else {
-        actionHtml = '<button class="btn-pri bxs" onclick="openODStageReviewModal(\'' + reqId + '\')" style="background:#0284c7;color:#fff;display:inline-flex;align-items:center;gap:4px;"><re-icon icon="clipboard-check" size="13"></re-icon> Review</button>';
-      }
+      var actionHtml = '<button class="btn-pri bxs" onclick="openODStageReviewModal(\'' + escapeHtml(String(r._id || r.requestId || '')) + '\')" style="background:var(--gD,#1b4d3e);color:#fff;display:inline-flex;align-items:center;gap:4px;"><re-icon icon="clipboard-check" size="13"></re-icon> Review</button>';
 
       return '<tr>'
-        + '<td><span style="font-weight:600;color:var(--td);">' + (r.createdAt ? formatDDMMYYYY(r.createdAt) : '—') + '</span></td>'
+        + '<td><span style="font-weight:600;color:var(--td);white-space:nowrap;">' + (r.createdAt ? formatDDMMYYYY(r.createdAt) : '—') + '</span></td>'
         + '<td style="font-size:11.5px;font-weight:600;color:var(--td);white-space:nowrap;">' + escapeHtml(r.studentRegNo || '—') + '</td>'
-        + '<td><strong>' + escapeHtml(r.studentName || 'Student') + '</strong></td>'
-        + '<td><span style="background:#e0f2fe;color:#0369a1;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;"><re-icon icon="briefcase" size="11"></re-icon> ' + escapeHtml(eventTitle) + '</span></td>'
-        + '<td><span style="font-weight:700;">' + daysCount + '</span></td>'
-        + '<td>' + statusBadge + trackerHtml + '</td>'
+        + '<td><div style="font-weight:700;color:var(--td);">' + escapeHtml(r.studentName || 'Student') + '</div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(r.className || '') + '</div></td>'
+        + '<td><div style="font-weight:700;color:var(--gD,#1b4d3e);font-size:12.5px;">' + escapeHtml(eventTitle) + '</div><div style="font-size:11px;color:var(--tmu);margin-top:2px;">' + escapeHtml(taxLine) + '</div></td>'
+        + '<td><div style="font-size:12px;font-weight:600;color:var(--td);white-space:nowrap;">' + escapeHtml(dateLabel) + '</div><div style="font-size:11px;color:var(--tmu);margin-top:2px;">' + escapeHtml(covLabel) + ' · ' + daysCount + 'd</div></td>'
+        + '<td>' + flowHtml + '</td>'
         + '<td>' + actionHtml + '</td>'
         + '</tr>';
     }).join('');
@@ -8813,27 +8868,37 @@ var _memStore = {};
     }
 
     tbody.innerHTML = list.map(function(r) {
-      const datesStr = Array.isArray(r.dates) && r.dates.length ? (formatDDMMYYYY(r.dates[0]) + (r.dates.length > 1 ? ' (' + r.dates.length + 'd)' : '')) : '—';
-      const eventTitle = (r.eventDetails && r.eventDetails.name) || r.eventName || 'Event';
-      const statusPill = r.status === 'completed'
-        ? '<span class="badge" style="background:#ecfdf5;color:#065f46;font-weight:700;">Completed &amp; Verified</span>'
-        : (r.status === 'approved' ? '<span class="badge" style="background:#eff6ff;color:#1e40af;font-weight:700;">Approved</span>'
-        : '<span class="badge" style="background:#fef2f2;color:#991b1b;font-weight:700;">Rejected</span>');
+      var ev = r.eventDetails || {};
+      var dates = Array.isArray(r.dates) ? r.dates.slice().sort() : [];
+      var fromD = ev.startDate || dates[0] || '';
+      var toD = ev.endDate || dates[dates.length - 1] || fromD;
+      var datesStr = fromD ? (toD && toD !== fromD ? (formatDDMMYYYY(fromD) + ' → ' + formatDDMMYYYY(toD)) : formatDDMMYYYY(fromD)) : '—';
+      var daysCount = Number(r.daysCount) || dates.length || 1;
+      var covLabel = r.coverageLabel || (window.MusterODView ? MusterODView.formatCoverage(r.coverage, r.periods) : (r.coverage || 'Full Day'));
+      var eventTitle = ev.name || r.eventName || 'Event';
+      var taxLine = [ev.type, ev.subType, ev.level].filter(Boolean).join(' · ');
+      var statusPill = r.status === 'completed'
+        ? '<span class="badge" style="background:#dcfce7;color:#166534;font-weight:700;">Completed</span>'
+        : (r.status === 'approved' || r.status === 'awaiting_outcome' ? '<span class="badge" style="background:var(--gLt);color:var(--gD);font-weight:700;">Approved</span>'
+        : (r.status === 'pending' ? '<span class="badge" style="background:#fef3c7;color:#92400e;font-weight:700;">In Progress</span>'
+        : (r.status === 'returned' ? '<span class="badge" style="background:#ffedd5;color:#9a3412;font-weight:700;">Returned</span>'
+        : '<span class="badge" style="background:#fee2e2;color:#991b1b;font-weight:700;">Rejected</span>')));
+      var miniFlow = window.MusterODView ? ('<div style="margin-top:4px;">' + MusterODView.renderMiniWorkflowPills(r) + '</div>') : '';
 
-      const outcomeStatus = (r.verification && r.verification.status === 'verified')
-        ? '<span style="color:#16a34a;font-weight:600;"><re-icon icon="check-circle" size="12"></re-icon> Verified</span>'
-        : ((r.outcome && r.outcome.primaryOutcome) ? '<span style="color:#f59e0b;font-weight:600;">Pending Review</span>' : '<span style="color:var(--tdi);">Awaiting Submission</span>');
+      var outcomeStatus = (r.verification && r.verification.status === 'verified')
+        ? '<span style="color:#166534;font-weight:600;"><re-icon icon="check-circle" size="12"></re-icon> Verified</span>'
+        : ((r.outcome && r.outcome.primaryOutcome) ? '<span style="color:#b45309;font-weight:600;">Pending Review</span>' : '<span style="color:var(--tdi);">—</span>');
 
       return '<tr>'
         + '<td><code>' + escapeHtml(r.requestId || '—') + '</code></td>'
-        + '<td>' + (r.createdAt ? formatDDMMYYYY(r.createdAt) : '—') + '</td>'
+        + '<td style="white-space:nowrap;">' + (r.createdAt ? formatDDMMYYYY(r.createdAt) : '—') + '</td>'
         + '<td><div style="font-weight:700;">' + escapeHtml(r.studentName) + '</div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(r.studentRegNo || '') + '</div></td>'
-        + '<td>' + escapeHtml(eventTitle) + '</td>'
-        + '<td>' + escapeHtml(datesStr) + '</td>'
+        + '<td><div style="font-weight:700;color:var(--gD,#1b4d3e);">' + escapeHtml(eventTitle) + '</div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(taxLine) + '</div></td>'
+        + '<td><div style="font-weight:600;white-space:nowrap;">' + escapeHtml(datesStr) + '</div><div style="font-size:11px;color:var(--tmu);">' + escapeHtml(covLabel) + ' · ' + daysCount + 'd</div></td>'
         + '<td>' + escapeHtml(r.mentorName || '—') + '</td>'
-        + '<td>' + statusPill + '</td>'
+        + '<td>' + statusPill + miniFlow + '</td>'
         + '<td>' + outcomeStatus + '</td>'
-        + '<td><button type="button" class="btn-out bxs" onclick="openODStageReviewModal(\'' + String(r._id || r.requestId || r.trackId || '').replace(/'/g, "\\'") + '\')" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><re-icon icon="eye" size="13"></re-icon> View</button></td>'
+        + '<td><button type="button" class="btn-out bxs" onclick="openODStageReviewModal(\'' + escapeHtml(String(r._id || r.requestId || r.trackId || '')) + '\')" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><re-icon icon="eye" size="13"></re-icon> View</button></td>'
         + '</tr>';
     }).join('');
   }
@@ -8886,46 +8951,14 @@ var _memStore = {};
         subEl.textContent = (r.studentName || 'Student') + ' · ' + (r.studentRegNo || '') + (r.className ? ' (' + r.className + ')' : '');
       }
 
-      var nameEl = document.getElementById('odr-student-name');
-      if (nameEl) nameEl.textContent = r.studentName || '—';
-
-      var regEl = document.getElementById('odr-student-reg');
-      if (regEl) regEl.textContent = (r.studentRegNo || '') + (r.className ? ' (' + r.className + ')' : '');
-
-      var evTitleEl = document.getElementById('odr-event-title');
-      if (evTitleEl) evTitleEl.textContent = (r.eventDetails && r.eventDetails.name) || r.eventName || '—';
-
-      var lvl = (r.eventDetails && r.eventDetails.level) || 'Inter-Collegiate';
-      lvl = lvl.charAt(0).toUpperCase() + lvl.slice(1);
-      var typ = (r.eventDetails && r.eventDetails.type) || 'Academic';
-      typ = typ.charAt(0).toUpperCase() + typ.slice(1);
-      var lvlEl = document.getElementById('odr-event-level');
-      if (lvlEl) lvlEl.textContent = lvl + ' · ' + typ;
-
-      var daysCount = Array.isArray(r.dates) ? r.dates.length : (r.daysCount || 1);
-      var datesStr = formatODDateRange(r.dates) + ' (' + daysCount + ' ' + (daysCount === 1 ? 'Day' : 'Days') + ')';
-      var datesEl = document.getElementById('odr-dates');
-      if (datesEl) {
-        datesEl.textContent = datesStr;
-        if (Array.isArray(r.dates) && r.dates.length > 1) datesEl.title = r.dates.map(formatDDMMYYYY).join(', ');
+      var richDetailsEl = document.getElementById('odr-rich-details');
+      if (richDetailsEl && window.MusterODView) {
+        richDetailsEl.innerHTML = MusterODView.renderFullDetails(r, { showStudentHeader: true });
       }
-      var daysCountEl = document.getElementById('odr-days-count');
-      if (daysCountEl) daysCountEl.textContent = daysCount + ' ' + (daysCount === 1 ? 'Day' : 'Days');
-
-      var covEl = document.getElementById('odr-coverage');
-      if (covEl) covEl.textContent = r.coverage === 'full_day' ? 'Full Day' : (r.coverage || 'OD');
-
-      var evEl = document.getElementById('odr-evidence-link');
-      if (evEl) {
-        if (Array.isArray(r.evidenceAtRequest) && r.evidenceAtRequest.length && isSafeHttpsUrl(r.evidenceAtRequest[0].webViewLink)) {
-          evEl.innerHTML = '<a href="' + escapeHtml(r.evidenceAtRequest[0].webViewLink) + '" target="_blank" rel="noopener noreferrer" style="color:#0284c7;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><re-icon icon="external-link" size="13"></re-icon> Open Attached Document</a>';
-        } else {
-          evEl.textContent = 'No document attached';
-        }
+      var trackerPanelEl = document.getElementById('odr-tracker-panel');
+      if (trackerPanelEl && window.MusterODView) {
+        trackerPanelEl.innerHTML = MusterODView.renderWorkflowStepper(r);
       }
-
-      var reasonEl = document.getElementById('odr-reason');
-      if (reasonEl) reasonEl.textContent = (r.eventDetails && r.eventDetails.description) || r.reason || '—';
 
       var remarksInp = document.getElementById('odr-remarks');
       if (remarksInp) remarksInp.value = '';
@@ -8974,7 +9007,7 @@ var _memStore = {};
         if (remarksSection) remarksSection.style.display = '';
         if (btnReject) btnReject.style.display = 'inline-flex';
         if (btnReturn) btnReturn.style.display = 'inline-flex';
-        if (btnPrin) btnPrin.style.display = (r.currentStage === 'hod') ? 'inline-flex' : 'none';
+        if (btnPrin) btnPrin.style.display = 'none';
         if (btnApprove) btnApprove.style.display = 'inline-flex';
         if (btnCancel) btnCancel.style.display = 'inline-flex';
         if (btnClose) btnClose.style.display = 'none';
@@ -8998,7 +9031,10 @@ var _memStore = {};
             odEl.textContent = extra.summary.odTaken !== undefined ? extra.summary.odTaken : (extra.summary.totals ? extra.summary.totals.odDays : '—');
           }
         }
-        if (extra.tracker && typeof EamsTracker !== 'undefined') {
+        if (window.MusterODView) {
+          var tp = document.getElementById('odr-tracker-panel');
+          if (tp) tp.innerHTML = MusterODView.renderWorkflowStepper(r);
+        } else if (extra.tracker && typeof EamsTracker !== 'undefined') {
           EamsTracker.render(extra.tracker, 'odr-tracker-panel');
         }
         if (extra.summary && extra.summary.history) {
@@ -9342,7 +9378,7 @@ var _memStore = {};
 
   function submitGroupODInvite() {
     if (!_godSelectedHead) {
-      showToast('Please select a Team Head student first', 'warn');
+      dbToast('Please select a Team Head student first', 'warn');
       return;
     }
     var title = (document.getElementById('god-invite-title') ? document.getElementById('god-invite-title').value : '').trim();
@@ -9416,12 +9452,12 @@ var _memStore = {};
     var trackId = sel ? sel.value : '';
     if (!trackId) return;
     if (_godSelectedHead && _godSelectedHead.trackId === trackId) {
-      showToast('Team Head is already included automatically', 'info');
+      dbToast('Team Head is already included automatically', 'info');
       sel.value = '';
       return;
     }
     if (_godMembers.some(function(m) { return m.trackId === trackId; })) {
-      showToast('Student is already added to team members', 'info');
+      dbToast('Student is already added to team members', 'info');
       sel.value = '';
       return;
     }
@@ -9457,7 +9493,7 @@ var _memStore = {};
 
   function submitFacultyGroupODDirect() {
     if (!_godSelectedHead) {
-      showToast('Please select a Team Head student', 'warn');
+      dbToast('Please select a Team Head student', 'warn');
       return;
     }
     var eventTitle = (document.getElementById('god-direct-title') ? document.getElementById('god-direct-title').value : '').trim();
@@ -9469,7 +9505,7 @@ var _memStore = {};
     var desc       = (document.getElementById('god-direct-desc') ? document.getElementById('god-direct-desc').value : '').trim();
 
     if (!eventTitle || !fromDate || !toDate || !desc) {
-      showToast('Please fill all required fields (Title, Dates, Description)', 'warn');
+      dbToast('Please fill all required fields (Title, Dates, Description)', 'warn');
       return;
     }
 
@@ -9721,7 +9757,7 @@ var repSharePollTimer = null;
 
 function forwardToRepModal() {
   if (window._pubSettings && window._pubSettings.attendance && window._pubSettings.attendance.forwardToRep === false) {
-    showToast('Delegation to Class Representative is disabled in settings.', 'warn');
+    dbToast('Delegation to Class Representative is disabled in settings.', 'warn');
     return;
   }
   var inputs = (typeof getSelectedAttendanceInputs === 'function') ? getSelectedAttendanceInputs() : {};
@@ -9729,8 +9765,8 @@ function forwardToRepModal() {
   var subjectId = inputs.subjectId || (document.getElementById('attsub') ? document.getElementById('attsub').value : '');
   var date = inputs.date || (document.getElementById('attdate') ? document.getElementById('attdate').value : '');
   if (!classId || !subjectId || !date) {
-    if (typeof showToast === 'function') showToast('Select class, subject and date first', 'warn');
-    else showToast('Select class, subject and date first', 'warn');
+    if (typeof dbToast === 'function') dbToast('Select class, subject and date first', 'warn');
+    else dbToast('Select class, subject and date first', 'warn');
     return;
   }
 
@@ -9847,8 +9883,8 @@ function delegateAttendanceToRep(repId, repName) {
       startRepDraftPolling(activeRepShareSessionId, repName);
       return data;
     });
-  }).catch(function() {
-    if (typeof dbToast === 'function') dbToast('Sharing attendance with the class rep didn’t work. Try again, or reload the page if it keeps happening.', 'error');
+  }).catch(function(_dbErr) {
+    if (typeof dbToast === 'function') dbToast('Sharing attendance with the class rep didn’t work', 'error', _dbErr);
   });
 }
 window.delegateAttendanceToRep = delegateAttendanceToRep;
@@ -11080,16 +11116,16 @@ async function submitTeacherLeaveApplication(isDraft) {
   var isEmergency = document.getElementById('tl-emergency')?.checked || false;
 
   if (!fromDate) {
-    showToast('Please select a valid start date', 'warning');
+    dbToast('Please select a valid start date', 'warning');
     return;
   }
   if (toDate < fromDate) {
-    showToast('End date (To Date) cannot be earlier than start date (From Date)', 'warning');
+    dbToast('End date (To Date) cannot be earlier than start date (From Date)', 'warning');
     return;
   }
 
   if (!isDraft && !reason.trim()) {
-    showToast('Please enter a reason for the leave', 'warning');
+    dbToast('Please enter a reason for the leave', 'warning');
     return;
   }
 
@@ -12326,9 +12362,9 @@ async function downloadPersonalTimetableIcs() {
     a.click();
     a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    if (typeof showToast === 'function') showToast('Personal timetable (.ics) downloaded.', 'success');
+    if (typeof dbToast === 'function') dbToast('Personal timetable (.ics) downloaded.', 'success');
   } catch (err) {
-    if (typeof showToast === 'function') showToast((err && err.message) || 'Calendar export unavailable.', 'error');
+    if (typeof dbToast === 'function') dbToast((err && err.message) || 'Calendar export unavailable.', 'error');
   }
 }
 window.downloadPersonalTimetableIcs = downloadPersonalTimetableIcs;

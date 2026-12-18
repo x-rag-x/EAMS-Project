@@ -15,6 +15,18 @@ module.exports = {
       _t: optCacheBuster
     }).strict()
   },
+  'POST /verify-matrices': {
+    body: z.object({
+      workspaceId: f.ref,
+      scope: f.enumOf(M.AutoGenRun, 'scope').optional(),
+      targetClassId: f.ref.nullable().optional(),
+      targetClassIds: z.array(f.ref).max(100).optional(),
+      accountedClassIds: z.array(f.ref).max(200).nullable().optional(),
+      skippedClassIds: z.array(f.ref).max(200).nullable().optional(),
+      saturdayMode: f.enumOf(M.AutoGenRun, 'saturdayMode').optional(),
+      conditions: z.array(f.enumOf(M.AutoGenRun, 'conditions.$')).max(64).optional()
+    }).strict()
+  },
   'POST /test': {
     body: z.object({
       workspaceId: f.ref,
@@ -39,6 +51,7 @@ module.exports = {
       targetClassId: f.ref.nullable().optional(),
       targetClassIds: z.array(f.ref).max(100).optional(),
       referenceClassIds: z.array(f.ref).max(200).optional(),
+      verifyMatrices: z.boolean().optional(),
       strategy: f.enumOf(M.AutoGenRun, 'strategy'),
       staffingMode: f.enumOf(M.AutoGenRun, 'staffingMode')
         .refine(v => v === 'keep' || v === 'restaff', 'staffingMode must be keep or restaff')

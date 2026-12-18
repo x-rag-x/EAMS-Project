@@ -23,6 +23,8 @@ const { getSettings, invalidateSettingsCache } = require('../utils/settingsCache
 const { resolveBroadcastCategory, getBroadcastCategoryLabel, resolveBroadcastMeta } = require('../utils/broadcastCategory');
 const { broadcastBoardBroadcast } = require('../services/board.socket');
 const { overview: buildStudentOverview } = require('../services/students/overview');
+const { buildOdFullDetails } = require('../utils/odWorkflow');
+const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
 
 async function getControllerAttendancePolicy() {
   const s = await getSettings(['controller', 'academic']);
@@ -3804,34 +3806,6 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
       .limit(30)
       .lean();
 
-    studentLeaves.forEach(sl => {
-      const age = now - new Date(sl.createdAt).getTime();
-      items.push({
-        id: sl._id,
-        type: 'student_leave',
-        title: `Student Leave: ${sl.studentName || 'Student'} (${sl.registerNo || sl.className || ''})`,
-        subtitle: `${sl.category || 'Leave'} · ${sl.dates?.length || 1} day(s) · ${sl.fromDate} to ${sl.toDate}`,
-        badge: sl.isEmergency ? 'Urgent' : 'Student Leave',
-        badgeClass: sl.isEmergency ? 'danger' : 'warning',
-        createdAt: sl.createdAt,
-        requester: sl.studentName,
-        department: sl.department || '',
-        isUrgent: !!sl.isEmergency,
-        isOverdue: false,
-        isEscalated: isPrincipal && (age > FORTY_EIGHT_HOURS),
-        context: {
-          category: sl.category,
-          reason: sl.reason,
-          dates: sl.dates,
-          fromDate: sl.fromDate,
-          toDate: sl.toDate,
-          daysCount: sl.daysCount || sl.dates?.length || 1,
-          studentTrackId: sl.studentTrackId
-        },
-        actions: ['approve', 'reject']
-      });
-    });
-
     // Student OD Requests awaiting HOD / Principal stage
     const odStage = isPrincipal ? 'principal' : 'hod';
     const odQuery = {
@@ -3845,13 +3819,70 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
       .limit(30)
       .lean();
 
+    // Batch-fetch student summaries (attendance % + recent Leave & OD history) for pending student leaves & ODs
+    const uniqueStudentTrackIds = Array.from(new Set(
+      [...studentLeaves, ...odRequests].map(x => x.studentTrackId).filter(Boolean)
+    ));
+    const studentSummaryMap = {};
+    if (uniqueStudentTrackIds.length) {
+      await Promise.all(uniqueStudentTrackIds.map(async (tid) => {
+        try {
+          studentSummaryMap[tid] = await getStudentRequestSummary(tid);
+        } catch (sumErr) {
+          console.warn('[Controller Inbox StudentSummary warn]:', sumErr.message);
+        }
+      }));
+    }
+
+    studentLeaves.forEach(sl => {
+      const age = now - new Date(sl.createdAt).getTime();
+      const sSummary = sl.studentTrackId ? (studentSummaryMap[sl.studentTrackId] || null) : null;
+      items.push({
+        id: sl._id,
+        type: 'student_leave',
+        title: `Student Leave: ${sl.studentName || 'Student'} (${sl.studentRegNo || sl.registerNo || sl.className || ''})`,
+        subtitle: `${sl.leaveType || sl.category || 'Leave'} · ${sl.daysCount || sl.dates?.length || 1} day(s) · ${sl.fromDate} to ${sl.toDate}`,
+        badge: sl.isEmergency ? 'Urgent' : 'Student Leave',
+        badgeClass: sl.isEmergency ? 'danger' : 'warning',
+        createdAt: sl.createdAt,
+        requester: sl.studentName,
+        department: sl.department || sl.deptCode || '',
+        isUrgent: !!sl.isEmergency,
+        isOverdue: false,
+        isEscalated: isPrincipal && (age > FORTY_EIGHT_HOURS),
+        context: {
+          requestId: sl.requestId || '',
+          studentName: sl.studentName || 'Student',
+          rollNumber: sl.studentRegNo || sl.registerNo || '',
+          className: sl.className || '',
+          category: sl.category,
+          leaveType: sl.leaveType || sl.category || 'Leave',
+          coverage: sl.coverage || sl.slot || 'Full Day',
+          periods: sl.periods || [],
+          reason: sl.reason,
+          dates: sl.dates,
+          fromDate: sl.fromDate,
+          toDate: sl.toDate,
+          daysCount: sl.daysCount || sl.dates?.length || 1,
+          advisorStatus: sl.advisorStatus || '',
+          hodStatus: sl.hodStatus || '',
+          parentConsent: !!sl.parentConsent,
+          studentTrackId: sl.studentTrackId,
+          studentSummary: sSummary
+        },
+        actions: ['approve', 'reject']
+      });
+    });
+
     odRequests.forEach(od => {
       const age = now - new Date(od.createdAt).getTime();
+      const sSummary = od.studentTrackId ? (studentSummaryMap[od.studentTrackId] || null) : null;
+      const fullOd = buildOdFullDetails(od, sSummary);
       items.push({
         id: od._id,
         type: 'student_od',
-        title: `Student OD: ${od.studentName} (${od.studentRegNo || od.className})`,
-        subtitle: `${od.eventDetails?.name || 'Academic Event'} · ${od.dates?.join(', ')}`,
+        title: `Student OD: ${od.studentName} (${od.studentRegNo || od.className || ''})`,
+        subtitle: `${fullOd.eventTitle} · ${fullOd.category} / ${fullOd.subType} · ${fullOd.fromDate}${fullOd.toDate && fullOd.toDate !== fullOd.fromDate ? ' → ' + fullOd.toDate : ''}`,
         badge: 'OD Approval',
         badgeClass: 'primary',
         createdAt: od.createdAt,
@@ -3860,13 +3891,7 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
         isUrgent: false,
         isOverdue: false,
         isEscalated: isPrincipal && (age > FORTY_EIGHT_HOURS),
-        context: {
-          eventName: od.eventDetails?.name,
-          organizer: od.eventDetails?.organizer,
-          daysCount: od.daysCount,
-          score: od.odVerificationScore || null,
-          evidenceCount: od.evidenceAtRequest?.length || 0
-        },
+        context: fullOd,
         actions: ['approve', 'reject']
       });
     });
@@ -4097,6 +4122,233 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
     });
   } catch (err) {
     console.error('[Controller Inbox Error]:', err);
+    return next(err);
+  }
+}));
+
+// GET /api/controller/inbox/history — History of all inbox approvals/decisions for HoD / Principal
+router.get('/inbox/history', validate(S['GET /inbox/history']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+  try {
+    const ctx = req.controllerContext;
+    const isPrincipal = ctx.role === 'principal';
+    const deptCodes = req.scope.deptCodes || [];
+    const deptFilter = isPrincipal || !deptCodes.length ? {} : { deptCode: { $in: deptCodes } };
+    const deptIdFilter = isPrincipal || !ctx.deptId ? {} : { deptId: ctx.deptId };
+    const typeFilter = sanitizeToString(req.query.type) || 'all';
+    const decisionFilter = sanitizeToString(req.query.decision) || 'all';
+    const limit = Math.min(Number(req.query.limit) || 120, 300);
+
+    const historyItems = [];
+    const perQueryLimit = 50;
+
+    // 1. Student OD Approvals / Decisions
+    if (typeFilter === 'all' || typeFilter === 'student_od') {
+      const odHistQuery = {
+        ...deptFilter,
+        $or: [
+          { status: { $in: ['approved', 'completed', 'awaiting_outcome', 'evidence_overdue', 'rejected', 'returned'] } },
+          { 'approvalChain.stage': isPrincipal ? 'principal' : 'hod' }
+        ]
+      };
+      const decidedODs = await M.ODRequest.find(odHistQuery).sort({ updatedAt: -1 }).limit(perQueryLimit).lean();
+      decidedODs.forEach(od => {
+        const chain = Array.isArray(od.approvalChain) ? od.approvalChain : [];
+        const stageEntry = [...chain].reverse().find(c => c && c.stage === (isPrincipal ? 'principal' : 'hod')) || chain[chain.length - 1] || null;
+        const st = String(od.status || '').toLowerCase();
+        const decision = ['approved', 'completed', 'awaiting_outcome', 'evidence_overdue'].includes(st) || (stageEntry && stageEntry.status === 'approved')
+          ? 'approved'
+          : (st === 'returned' || (stageEntry && stageEntry.status === 'returned') ? 'returned' : 'rejected');
+        const fullOd = buildOdFullDetails(od, null);
+        historyItems.push({
+          id: od._id,
+          type: 'student_od',
+          badge: 'Student OD',
+          title: `Student OD: ${od.studentName || 'Student'} (${od.studentRegNo || od.className || ''})`,
+          subtitle: `${fullOd.eventTitle} · ${fullOd.category} / ${fullOd.subType} · ${fullOd.fromDate}${fullOd.toDate && fullOd.toDate !== fullOd.fromDate ? ' → ' + fullOd.toDate : ''}`,
+          requester: od.studentName || 'Student',
+          department: od.deptCode || '',
+          decision,
+          statusLabel: st === 'completed' ? 'Completed' : (decision === 'approved' ? 'Approved' : (decision === 'returned' ? 'Returned' : 'Rejected')),
+          decidedBy: (stageEntry && stageEntry.approverName) || (isPrincipal ? 'Principal' : 'HoD'),
+          decidedAt: (stageEntry && stageEntry.decidedAt) || od.updatedAt || od.createdAt,
+          createdAt: od.createdAt,
+          remarks: (stageEntry && stageEntry.remarks) || '',
+          context: fullOd
+        });
+      });
+    }
+
+    // 2. Student Leave Approvals / Decisions
+    if (typeFilter === 'all' || typeFilter === 'student_leave') {
+      const slHistQuery = {
+        ...deptIdFilter,
+        $or: [
+          { status: { $in: ['Approved', 'Rejected', 'Returned'] } },
+          { hodStatus: { $in: ['Approved', 'Permitted', 'Rejected', 'Returned'] } }
+        ]
+      };
+      const decidedSLs = await M.LeaveRequest.find(slHistQuery).sort({ updatedAt: -1 }).limit(perQueryLimit).lean();
+      decidedSLs.forEach(sl => {
+        const st = String(sl.status || '').toLowerCase();
+        const hs = String(sl.hodStatus || '').toLowerCase();
+        const decision = (st === 'approved' || hs === 'approved' || hs === 'permitted') ? 'approved'
+          : (st === 'returned' || hs === 'returned' ? 'returned' : 'rejected');
+        historyItems.push({
+          id: sl._id,
+          type: 'student_leave',
+          badge: 'Student Leave',
+          title: `Student Leave: ${sl.studentName || 'Student'} (${sl.studentRegNo || sl.registerNo || sl.className || ''})`,
+          subtitle: `${sl.leaveType || sl.category || 'Leave'} · ${sl.daysCount || sl.dates?.length || 1} day(s) · ${sl.fromDate || ''} to ${sl.toDate || ''}`,
+          requester: sl.studentName || 'Student',
+          department: sl.department || sl.deptCode || '',
+          decision,
+          statusLabel: decision === 'approved' ? 'Approved' : (decision === 'returned' ? 'Returned' : 'Rejected'),
+          decidedBy: sl.hodReviewedBy || sl.reviewedBy || (isPrincipal ? 'Principal' : 'HoD'),
+          decidedAt: sl.hodReviewedAt || sl.reviewedAt || sl.updatedAt || sl.createdAt,
+          createdAt: sl.createdAt,
+          remarks: sl.hodRemarks || sl.reviewRemarks || '',
+          context: {
+            requestId: sl.requestId || '',
+            studentName: sl.studentName || 'Student',
+            rollNumber: sl.studentRegNo || sl.registerNo || '',
+            className: sl.className || '',
+            leaveType: sl.leaveType || sl.category || 'Leave',
+            category: sl.category || 'Leave',
+            coverage: sl.coverage || sl.slot || 'Full Day',
+            fromDate: sl.fromDate || '',
+            toDate: sl.toDate || '',
+            daysCount: sl.daysCount || sl.dates?.length || 1,
+            reason: sl.reason || '',
+            advisorStatus: sl.advisorStatus || '',
+            hodStatus: sl.hodStatus || ''
+          }
+        });
+      });
+    }
+
+    // 3. Faculty Leave Approvals / Decisions
+    if (typeFilter === 'all' || typeFilter === 'faculty_leave') {
+      const flHistQuery = isPrincipal
+        ? { $or: [{ status: { $in: ['Approved', 'Rejected', 'Returned'] } }, { principalStatus: { $in: ['Approved', 'Rejected', 'Returned'] } }] }
+        : { ...deptIdFilter, $or: [{ status: { $in: ['Approved', 'Rejected', 'Returned', 'pending_principal'] } }, { hodStatus: { $in: ['Permitted', 'Approved', 'Rejected', 'Returned'] } }] };
+      const decidedFLs = await M.TeacherLeaveRequest.find(flHistQuery).sort({ updatedAt: -1 }).limit(perQueryLimit).lean();
+      decidedFLs.forEach(fl => {
+        const st = String(fl.status || '').toLowerCase();
+        const hs = String(isPrincipal ? fl.principalStatus : fl.hodStatus || '').toLowerCase();
+        const decision = (st === 'approved' || st === 'pending_principal' || hs === 'permitted' || hs === 'approved') ? 'approved'
+          : (st === 'returned' || hs === 'returned' ? 'returned' : 'rejected');
+        historyItems.push({
+          id: fl._id,
+          type: 'faculty_leave',
+          badge: 'Faculty Leave',
+          title: `Faculty Leave: ${fl.teacherName || 'Faculty'}`,
+          subtitle: `${fl.leaveType || 'Leave'} · ${fl.daysCount || fl.dates?.length || 1} day(s) · ${fl.fromDate || ''} to ${fl.toDate || ''}`,
+          requester: fl.teacherName || 'Faculty',
+          department: fl.deptCode || fl.deptName || '',
+          decision,
+          statusLabel: st === 'pending_principal' ? 'Permitted (HoD)' : (decision === 'approved' ? 'Approved' : (decision === 'returned' ? 'Returned' : 'Rejected')),
+          decidedBy: (isPrincipal ? fl.principalReviewedBy : fl.hodReviewedBy) || fl.reviewedBy || (isPrincipal ? 'Principal' : 'HoD'),
+          decidedAt: (isPrincipal ? fl.principalReviewedAt : fl.hodReviewedAt) || fl.updatedAt || fl.createdAt,
+          createdAt: fl.createdAt,
+          remarks: (isPrincipal ? fl.principalRemarks : fl.hodRemarks) || fl.reviewRemarks || '',
+          context: {
+            leaveType: fl.leaveType || 'Leave',
+            fromDate: fl.fromDate || '',
+            toDate: fl.toDate || '',
+            daysCount: fl.daysCount || fl.dates?.length || 1,
+            reason: fl.reason || '',
+            substitutions: fl.substitutions || []
+          }
+        });
+      });
+    }
+
+    // 4. Attendance Unlock Decisions
+    if (typeFilter === 'all' || typeFilter === 'attendance_unlock') {
+      const unlockHistQuery = {
+        type: { $in: ['unlock_request', 'attendance_unlock', 'attendance_correction'] },
+        status: { $in: ['resolved', 'closed', 'approved', 'rejected', 'dismissed'] }
+      };
+      if (!isPrincipal && deptCodes.length) unlockHistQuery.deptCode = { $in: deptCodes };
+      const decidedUnlocks = await M.Alert.find(unlockHistQuery).sort({ updatedAt: -1 }).limit(perQueryLimit).lean();
+      decidedUnlocks.forEach(a => {
+        const st = String(a.status || '').toLowerCase();
+        const decision = ['rejected', 'dismissed'].includes(st) ? 'rejected' : 'approved';
+        historyItems.push({
+          id: a._id,
+          type: 'attendance_unlock',
+          badge: 'Unlock',
+          title: `Unlock Request: ${a.message || 'Attendance Modification'}`,
+          subtitle: `Class: ${a.className || a.context?.className || 'Class'} · Period ${a.context?.periodNumber || '—'} · Date ${a.context?.date || ''}`,
+          requester: a.teacherName || a.context?.teacherName || 'Faculty',
+          department: a.deptCode || '',
+          decision,
+          statusLabel: decision === 'approved' ? 'Unlocked' : 'Rejected',
+          decidedBy: a.resolvedBy || a.context?.resolvedBy || (isPrincipal ? 'Principal' : 'HoD'),
+          decidedAt: a.resolvedAt || a.updatedAt || a.createdAt,
+          createdAt: a.createdAt,
+          remarks: a.resolutionNote || a.context?.resolutionNote || '',
+          context: a.context || {}
+        });
+      });
+    }
+
+    // 5. Sub-Admin Role Access Decisions
+    if (typeFilter === 'all' || typeFilter === 'role_access') {
+      const arHistQuery = {
+        ...deptIdFilter,
+        status: { $in: ['approved', 'denied', 'rejected', 'pending_principal'] }
+      };
+      const decidedARs = await M.AccessRequest.find(arHistQuery).sort({ updatedAt: -1 }).limit(perQueryLimit).lean();
+      decidedARs.forEach(ar => {
+        const st = String(ar.status || '').toLowerCase();
+        const decision = (st === 'approved' || st === 'pending_principal') ? 'approved' : 'rejected';
+        historyItems.push({
+          id: ar.requestId || ar._id,
+          type: 'role_access',
+          badge: 'Sub-Admin',
+          title: `Role Delegation: ${ar.forTeacherName || 'Faculty Member'}`,
+          subtitle: `Requested by ${ar.requestedBy?.name || 'Administrator'} · Dept: ${ar.deptName || ''}`,
+          requester: ar.forTeacherName || 'Faculty',
+          department: ar.deptName || '',
+          decision,
+          statusLabel: st === 'pending_principal' ? 'Endorsed (HoD)' : (decision === 'approved' ? 'Approved' : 'Denied'),
+          decidedBy: ar.hodApprovedBy?.name || ar.reviewedBy?.name || (isPrincipal ? 'Principal' : 'HoD'),
+          decidedAt: ar.hodApprovedAt || ar.updatedAt || ar.createdAt,
+          createdAt: ar.createdAt,
+          remarks: ar.hodRemarks || ar.denialReason || '',
+          context: {
+            modules: (ar.grants || []).map(g => `${g.page} (${(g.actions || []).join(', ')})`).join(', '),
+            reason: ar.reason || ''
+          }
+        });
+      });
+    }
+
+    // Filter by decision if requested
+    const finalItems = historyItems.filter(it => decisionFilter === 'all' || !decisionFilter || it.decision === decisionFilter);
+    finalItems.sort((a, b) => new Date(b.decidedAt || b.createdAt || 0).getTime() - new Date(a.decidedAt || a.createdAt || 0).getTime());
+
+    const counts = {
+      all: finalItems.length,
+      approved: finalItems.filter(i => i.decision === 'approved').length,
+      rejected: finalItems.filter(i => i.decision === 'rejected').length,
+      returned: finalItems.filter(i => i.decision === 'returned').length,
+      student_od: finalItems.filter(i => i.type === 'student_od').length,
+      student_leave: finalItems.filter(i => i.type === 'student_leave').length,
+      faculty_leave: finalItems.filter(i => i.type === 'faculty_leave').length,
+      attendance_unlock: finalItems.filter(i => i.type === 'attendance_unlock').length,
+      role_access: finalItems.filter(i => i.type === 'role_access').length
+    };
+
+    return res.json({
+      ok: true,
+      totalCount: finalItems.length,
+      counts,
+      items: finalItems.slice(0, limit)
+    });
+  } catch (err) {
+    console.error('[Controller Inbox History Error]:', err);
     return next(err);
   }
 }));

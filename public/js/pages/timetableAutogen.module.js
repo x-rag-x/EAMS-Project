@@ -137,13 +137,16 @@
     refVerifyModal: {
       open: false,
       loading: false,
+      verifying: false,
       error: '',
       action: 'run',
       triggerBtn: null,
-      classes: [],
-      modes: {},
-      search: '',
-      deptFilter: 'same'
+      targetClassIds: [],
+      accountedClassIds: null,
+      skippedClassIds: [],
+      expandedDepts: {},
+      workloadTab: 'faculty',
+      data: null
     }
   };
 
@@ -162,7 +165,7 @@
 
   function showMsg(msg, type) {
     if (typeof root.showToast === 'function') {
-      root.showToast(msg, type || 'info');
+      root.dbToast(msg, type || 'info');
     }
   }
 
@@ -997,85 +1000,154 @@
     }
   }
 
-  async function openReferenceVerifyModal(action, btn) {
+  var _verifySeq = 0;
+
+  async function runMatrixVerification() {
     var m = _st.refVerifyModal;
-    m.open = true;
-    m.loading = true;
+    var seq = ++_verifySeq;
     m.error = '';
-    m.action = action || 'run';
-    m.triggerBtn = btn || null;
-    m.search = '';
+    if (!m.data) m.loading = true;
+    else m.verifying = true;
     renderAndBind();
 
     try {
-      var wsId = await ensureWorkspaceProvisioned();
+      var wsId = _st.workspaceId || await ensureWorkspaceProvisioned();
       if (!wsId) {
         m.loading = false;
+        m.verifying = false;
         m.error = _st.createError || 'Please select at least one class in the workspace first.';
         renderAndBind();
         return;
       }
-      var res = await apiReq('GET', '/autogen/reference-classes?workspaceId=' + encodeURIComponent(wsId));
-      var data = (res && res.data) ? res.data : {};
-      var list = Array.isArray(data.classes) ? data.classes : [];
-      m.classes = list;
+      var targets = Array.isArray(m.targetClassIds) && m.targetClassIds.length
+        ? m.targetClassIds.slice()
+        : selectedScopeClasses().map(function (c) { return String(c._id || c.id); });
+      m.targetClassIds = targets;
 
-      var pickedSet = new Set(
-        (Array.isArray(_st.verifiedTargetClassIds) && _st.verifiedTargetClassIds.length
-          ? _st.verifiedTargetClassIds
-          : selectedScopeClasses().map(function (c) { return String(c._id || c.id); }))
-      );
-      var prevRefSet = Array.isArray(_st.verifiedReferenceClassIds)
-        ? new Set(_st.verifiedReferenceClassIds.map(String))
-        : null;
+      var body = {
+        workspaceId: wsId,
+        scope: targets.length === 1 ? 'single_class' : 'batch',
+        targetClassIds: targets,
+        accountedClassIds: m.accountedClassIds,
+        skippedClassIds: Array.isArray(m.skippedClassIds) ? m.skippedClassIds : [],
+        saturdayMode: _st.saturdayMode || 'Mode 1',
+        conditions: _st.selectedConditions.slice()
+      };
+      if (targets.length === 1) body.targetClassId = targets[0];
 
-      var modes = {};
-      list.forEach(function (c) {
-        var cid = String(c.classId);
-        if (c.inWorkspace && pickedSet.has(cid)) {
-          modes[cid] = 'generate';
-        } else if (prevRefSet) {
-          modes[cid] = prevRefSet.has(cid) ? 'reference' : 'ignore';
-        } else if (c.slotCount > 0) {
-          modes[cid] = 'reference';
-        } else {
-          modes[cid] = 'ignore';
-        }
-      });
-      m.modes = modes;
+      var res = await apiReq('POST', '/autogen/verify-matrices', body, { timeout: 60000 });
+      if (seq !== _verifySeq) return;
+      var data = (res && res.data) ? res.data : null;
+      m.data = data;
+      if (data && Array.isArray(data.accountedClassIds)) {
+        m.accountedClassIds = data.accountedClassIds.slice();
+      }
       m.loading = false;
+      m.verifying = false;
       renderAndBind();
     } catch (err) {
+      if (seq !== _verifySeq) return;
       m.loading = false;
-      m.error = (err && err.message) || 'Could not load class matrices for verification.';
+      m.verifying = false;
+      m.error = (err && err.message) || 'Could not verify class matrices.';
       renderAndBind();
     }
   }
 
+  async function openReferenceVerifyModal(action, btn) {
+    var m = _st.refVerifyModal;
+    var picked = selectedScopeClasses().map(function (c) { return String(c._id || c.id); });
+    m.open = true;
+    m.loading = true;
+    m.verifying = false;
+    m.error = '';
+    m.action = action || 'run';
+    m.triggerBtn = btn || null;
+    m.targetClassIds = picked;
+    m.accountedClassIds = null;
+    m.skippedClassIds = [];
+    m.expandedDepts = {}; // Req: collapsed by default
+    m.workloadTab = 'faculty';
+    m.data = null;
+    renderAndBind();
+    await runMatrixVerification();
+  }
+
   function closeReferenceVerifyModal() {
+    _verifySeq++;
     _st.refVerifyModal.open = false;
     _st.refVerifyModal.loading = false;
+    _st.refVerifyModal.verifying = false;
     _st.refVerifyModal.error = '';
     renderAndBind();
   }
 
+  function toggleVerifyClassMode(cid, mode) {
+    var m = _st.refVerifyModal;
+    if (!cid || (mode !== 'account' && mode !== 'skip')) return;
+    var acct = new Set(Array.isArray(m.accountedClassIds) ? m.accountedClassIds.map(String) : []);
+    var skip = new Set(Array.isArray(m.skippedClassIds) ? m.skippedClassIds.map(String) : []);
+    if (mode === 'account') {
+      acct.add(String(cid));
+      skip.delete(String(cid));
+    } else {
+      acct.delete(String(cid));
+      skip.add(String(cid));
+    }
+    m.accountedClassIds = Array.from(acct);
+    m.skippedClassIds = Array.from(skip);
+    runMatrixVerification();
+  }
+
+  function toggleVerifyDeptBulk(deptId, mode) {
+    var m = _st.refVerifyModal;
+    if (!m.data || !Array.isArray(m.data.departments)) return;
+    var dept = m.data.departments.find(function (d) { return String(d.deptId) === String(deptId); });
+    if (!dept) return;
+    var acct = new Set(Array.isArray(m.accountedClassIds) ? m.accountedClassIds.map(String) : []);
+    var skip = new Set(Array.isArray(m.skippedClassIds) ? m.skippedClassIds.map(String) : []);
+    (dept.classes || []).forEach(function (c) {
+      var cid = String(c.classId);
+      if (mode === 'account') {
+        if (c.hasMatrix) {
+          acct.add(cid);
+          skip.delete(cid);
+        }
+      } else {
+        acct.delete(cid);
+        skip.add(cid);
+      }
+    });
+    m.accountedClassIds = Array.from(acct);
+    m.skippedClassIds = Array.from(skip);
+    runMatrixVerification();
+  }
+
   function confirmReferenceVerifyModal() {
     var m = _st.refVerifyModal;
-    var targets = [];
-    var refs = [];
-    (m.classes || []).forEach(function (c) {
-      var cid = String(c.classId);
-      var mode = m.modes[cid] || 'ignore';
-      if (mode === 'generate' && c.inWorkspace) targets.push(cid);
-      else if (mode === 'reference') refs.push(cid);
-    });
+    var data = m.data;
+    if (!data || m.loading || m.verifying) return;
+    var targets = Array.isArray(m.targetClassIds) ? m.targetClassIds.slice() : [];
     if (!targets.length) {
-      m.error = 'Select at least one workspace class to Generate.';
+      m.error = 'Select at least one class to generate.';
+      renderAndBind();
+      return;
+    }
+    var vErr = (data.verification && Number(data.verification.errorCount || 0)) || 0;
+    var feas = data.feasibility || {};
+    if (vErr > 0) {
+      m.error = vErr + ' verification error(s) must be resolved before AutoGen can run.';
+      renderAndBind();
+      return;
+    }
+    if (!feas.ran || !feas.ok) {
+      var blk = (feas.blockers && feas.blockers[0] && feas.blockers[0].message) || 'Feasibility check blocked AutoGen.';
+      m.error = blk;
       renderAndBind();
       return;
     }
     _st.verifiedTargetClassIds = targets;
-    _st.verifiedReferenceClassIds = refs;
+    _st.verifiedReferenceClassIds = Array.isArray(data.accountedClassIds) ? data.accountedClassIds.slice() : [];
     _st.testResult = null;
     var action = m.action;
     var triggerBtn = m.triggerBtn;
@@ -1178,6 +1250,7 @@
       var payload = normalizedPayload();
       payload.timeBudget = _st.timeBudget || 'auto';
       payload.subjectSetConfirmed = Boolean(_st.subjectSetConfirmed);
+      payload.verifyMatrices = true;
       var res = await apiReq('POST', '/autogen/runs', payload);
       var d = (res && res.data) ? res.data : {};
       _st.runId = String(d.runId || '');
@@ -1238,7 +1311,7 @@
       schedulePoll(_st.runId);
     } catch (err) {
       _st.stopPending = false;
-      if (typeof dbToast === 'function') dbToast('Couldn’t stop the AutoGen run. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t stop the AutoGen run', 'error', err);
       renderAndBind();
     }
   }
@@ -1287,7 +1360,7 @@
         schedulePoll(_st.runId);
       }
     } catch (err) {
-      if (typeof dbToast === 'function') dbToast('Couldn’t load the AutoGen run. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t load the AutoGen run', 'error', err);
     }
   }
 
@@ -1361,7 +1434,7 @@
         await task();
       }
     } catch (err) {
-      if (typeof dbToast === 'function') dbToast('Unable to archive the draft right now. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to archive the draft right now', 'error', err);
     }
   }
 
@@ -3713,7 +3786,8 @@
   }
 
   // ── Root Render ────────────────────────────────────────────────────────────────
-  function render() {
+  function render(renderOpts) {
+    var skipPortalModal = Boolean(renderOpts && renderOpts.skipPortalModal);
     if (!canAccessAutogen()) {
       syncTopbarViewsSlot(false);
       return '<div class="ags-root" id="ags-studio-root">' +
@@ -3765,98 +3839,289 @@
       headerHtml +
       renderSubbar() +
       body +
-      renderReferenceVerifyModal() +
+      (skipPortalModal ? '' : renderReferenceVerifyModal()) +
     '</div>';
+  }
+
+  function renderVerifyStatusBadge(status) {
+    if (status === 'verified') return '<span class="ags-ref-st is-ok">&#10003; Verified</span>';
+    if (status === 'room_clash') return '<span class="ags-ref-st is-err">&#10005; Room clash</span>';
+    if (status === 'faculty_clash') return '<span class="ags-ref-st is-err">&#10005; Faculty clash</span>';
+    if (status === 'missing') return '<span class="ags-ref-st is-err">&#10005; Missing info</span>';
+    if (status === 'overplaced') return '<span class="ags-ref-st is-err">&#10005; Over-placed</span>';
+    if (status === 'skipped_shared') return '<span class="ags-ref-st is-warn">&#9888; Skipped</span>';
+    if (status === 'skipped') return '<span class="ags-ref-st is-muted">Skipped</span>';
+    return '<span class="ags-ref-st is-muted">Empty</span>';
+  }
+
+  function renderVerifyDeptStatusBadge(dept) {
+    if (dept.errorCount > 0) {
+      return '<span class="ags-ref-st is-err">&#10005; ' + esc(dept.errorCount) + ' clash' + (dept.errorCount === 1 ? '' : 'es') + '</span>';
+    }
+    if (dept.warningCount > 0) {
+      return '<span class="ags-ref-st is-warn">&#9888; ' + esc(dept.warningCount) + ' skipped</span>';
+    }
+    if (dept.accountedCount > 0) {
+      return '<span class="ags-ref-st is-ok">&#10003; Verified</span>';
+    }
+    return '<span class="ags-ref-st is-muted">' + (dept.skippedCount > 0 ? 'Skipped' : 'Empty') + '</span>';
   }
 
   function renderReferenceVerifyModal() {
     var m = _st.refVerifyModal;
     if (!m || !m.open) return '';
 
-    var all = Array.isArray(m.classes) ? m.classes : [];
-    var q = String(m.search || '').trim().toLowerCase();
-    var visible = all.filter(function (c) {
-      if (m.deptFilter === 'same' && !c.sameDept && !c.inWorkspace) return false;
-      if (q) {
-        var hay = (String(c.className || '') + ' ' + String(c.deptName || '') + ' ' + String(c.batch || '')).toLowerCase();
-        if (hay.indexOf(q) === -1) return false;
-      }
-      return true;
+    var data = m.data || null;
+    var sum = (data && data.summary) ? data.summary : { accountedCount: 0, totalClasses: 0, frozenFacultyCount: 0, frozenRoomCount: 0, pinnedTargetSlotCount: 0 };
+    var selList = (data && Array.isArray(data.selectedClasses)) ? data.selectedClasses : selectedScopeClasses().map(function (c) {
+      return { classId: String(c._id || c.id), className: c.name || 'Class' };
     });
+    var selNames = selList.map(function (c) { return c.className || 'Class'; });
+    var selText = selNames.length <= 4 ? selNames.join(', ') : (selNames.slice(0, 3).join(', ') + ' +' + (selNames.length - 3) + ' more');
+    var selSub = selNames.length + ' ' + (selNames.length === 1 ? 'class' : 'classes') + ' \u00B7 ' +
+      (selNames.length === 1 ? 'its matrix is' : 'their matrices are') + ' open for generation' +
+      (sum.pinnedTargetSlotCount > 0 ? (' \u00B7 ' + sum.pinnedTargetSlotCount + ' pinned slot(s) locked') : '');
 
-    var genCount = 0, refCount = 0, lockedSlots = 0;
-    all.forEach(function (c) {
-      var mode = m.modes[String(c.classId)] || 'ignore';
-      if (mode === 'generate' && c.inWorkspace) genCount++;
-      else if (mode === 'reference') {
-        refCount++;
-        lockedSlots += Number(c.slotCount || 0);
-      }
-    });
+    var ver = (data && data.verification) ? data.verification : {
+      errorCount: 0, warningCount: 0, facultyClashes: [], roomClashes: [],
+      missingAssignments: [], overPlacedSubjects: [], skippedSharedWarnings: []
+    };
+    var feas = (data && data.feasibility) ? data.feasibility : { ran: false, ok: false, blockers: [], warnings: [] };
+    var rem = (data && data.remainingWorkload) ? data.remainingWorkload : { byFaculty: [], bySubject: [], byClass: [] };
+    var depts = (data && Array.isArray(data.departments)) ? data.departments : [];
 
-    var rowsHtml = '';
+    var step2Done = Boolean(data && !m.loading && ver.errorCount === 0);
+    var step3Done = Boolean(step2Done && feas.ran && feas.ok);
+
+    var deptsHtml = '';
     if (m.loading) {
-      rowsHtml = '<div class="ags-ref-empty"><div class="ags-ref-spinner"></div><div>Loading live class matrices, room occupancy &amp; faculty workloads…</div></div>';
-    } else if (!visible.length) {
-      rowsHtml = '<div class="ags-ref-empty">No matching classes found. Try switching to All Departments or clearing your search.</div>';
+      deptsHtml = '<div class="ags-ref-empty"><div class="ags-ref-spinner"></div><div>Checking Production matrices, occupancy index &amp; remaining hours\u2026</div></div>';
+    } else if (!depts.length) {
+      deptsHtml = '<div class="ags-ref-empty">No other classes found outside the selected AutoGen targets.</div>';
     } else {
-      rowsHtml = visible.map(function (c) {
-        var cid = String(c.classId);
-        var mode = m.modes[cid] || 'ignore';
-        var srcCls = c.source === 'Draft' ? 'is-draft' : (c.source === 'Production' ? 'is-prod' : 'is-empty');
-        var metaText = c.slotCount > 0
-          ? (c.slotCount + ' hrs · ' + c.facultyCount + ' faculty · ' + c.roomCount + ' rooms')
-          : 'No scheduled slots yet';
-        return '<div class="ags-ref-row is-mode-' + esc(mode) + '">' +
-          '<div class="ags-ref-row-info">' +
-            '<div class="ags-ref-row-top">' +
-              '<span class="ags-ref-cls-name">' + esc(c.className) + '</span>' +
-              (c.deptName ? '<span class="ags-ref-dept-chip">' + esc(c.deptName) + '</span>' : '') +
-              '<span class="ags-ref-src-chip ' + srcCls + '">' + esc(c.source) + '</span>' +
-              (!c.inWorkspace ? '<span class="ags-ref-ext-chip">External</span>' : '') +
+      deptsHtml = depts.map(function (d) {
+        var did = String(d.deptId);
+        var isExpanded = Boolean(m.expandedDepts && m.expandedDepts[did]);
+        var statsParts = [d.totalClasses + ' class' + (d.totalClasses === 1 ? '' : 'es'), d.accountedCount + ' accounted'];
+        if (d.skippedCount > 0) statsParts.push(d.skippedCount + ' skipped');
+
+        var tableHtml = '';
+        if (isExpanded) {
+          var rows = (d.classes || []).map(function (c) {
+            var cid = String(c.classId);
+            var isAcct = c.mode === 'account';
+            var isSkip = c.mode === 'skip';
+            return '<tr>' +
+              '<td class="ags-ref-td-cls">' + esc(c.className) + '</td>' +
+              '<td class="ags-ref-td-num">' + esc(c.filled) + ' / ' + esc(c.capacity) + '</td>' +
+              '<td>' + renderVerifyStatusBadge(c.status) + '</td>' +
+              '<td class="ags-ref-td-act">' +
+                '<div class="ags-ref-mseg" role="group" aria-label="Matrix account mode for ' + esc(c.className) + '">' +
+                  '<button type="button" class="ags-ref-mseg-btn' + (isAcct ? ' is-acct' : '') + '" data-ags-ref-toggle-cid="' + esc(cid) + '" data-ags-ref-toggle-mode="account">Account</button>' +
+                  '<button type="button" class="ags-ref-mseg-btn' + (isSkip ? ' is-skip' : '') + '" data-ags-ref-toggle-cid="' + esc(cid) + '" data-ags-ref-toggle-mode="skip">Skip</button>' +
+                '</div>' +
+              '</td>' +
+            '</tr>';
+          }).join('');
+          tableHtml = '<div class="ags-ref-dept-body">' +
+            '<table class="ags-ref-tbl">' +
+              '<thead><tr><th>CLASS</th><th>FILLED</th><th>STATUS</th><th>MATRIX</th></tr></thead>' +
+              '<tbody>' + rows + '</tbody>' +
+            '</table>' +
+          '</div>';
+        }
+
+        return '<div class="ags-ref-dept-card' + (isExpanded ? ' is-open' : '') + (d.errorCount > 0 ? ' has-err' : '') + '">' +
+          '<div class="ags-ref-dept-hd">' +
+            '<button type="button" class="ags-ref-dept-toggle" data-ags-ref-dept-toggle="' + esc(did) + '" aria-expanded="' + (isExpanded ? 'true' : 'false') + '">' +
+              '<span class="ags-ref-chev">' + (isExpanded ? '&#9662;' : '&#9656;') + '</span>' +
+              '<span class="ags-ref-dept-title">' + esc(d.deptCode || d.deptName) + '</span>' +
+              '<span class="ags-ref-dept-meta">' + esc(statsParts.join(' \u00B7 ')) + '</span>' +
+            '</button>' +
+            '<div class="ags-ref-dept-right">' +
+              (isExpanded ? '' : renderVerifyDeptStatusBadge(d)) +
+              '<button type="button" class="ags-ref-bulk-link" data-ags-ref-dept-bulk="skip" data-ags-ref-dept-id="' + esc(did) + '">Skip all</button>' +
+              '<button type="button" class="ags-ref-bulk-link" data-ags-ref-dept-bulk="account" data-ags-ref-dept-id="' + esc(did) + '">Account all</button>' +
             '</div>' +
-            '<div class="ags-ref-row-meta">' + esc(metaText) + '</div>' +
           '</div>' +
-          '<div class="ags-ref-seg" role="group" aria-label="Matrix role for ' + esc(c.className) + '">' +
-            (c.inWorkspace
-              ? '<button type="button" class="ags-ref-seg-btn' + (mode === 'generate' ? ' is-act is-gen' : '') + '" data-ags-ref-mode="generate" data-ags-ref-cid="' + esc(cid) + '">Generate</button>'
-              : '') +
-            '<button type="button" class="ags-ref-seg-btn' + (mode === 'reference' ? ' is-act is-ref' : '') + '" data-ags-ref-mode="reference" data-ags-ref-cid="' + esc(cid) + '">Fixed / Reference</button>' +
-            '<button type="button" class="ags-ref-seg-btn' + (mode === 'ignore' ? ' is-act is-ign' : '') + '" data-ags-ref-mode="ignore" data-ags-ref-cid="' + esc(cid) + '">Ignore</button>' +
-          '</div>' +
+          tableHtml +
         '</div>';
       }).join('');
     }
 
-    var ctaLabel = m.action === 'test' ? 'Confirm &amp; Run Pre-Flight' : 'Confirm &amp; Start AutoGen';
+    var renderCheckItem = function (label, items, isWarn, kind) {
+      var list = Array.isArray(items) ? items : [];
+      var cnt = list.length;
+      var iconHtml = cnt === 0
+        ? '<span class="ags-ref-chk-ico is-ok">&#10003;</span>'
+        : (isWarn ? '<span class="ags-ref-chk-ico is-warn">&#9888;</span>' : '<span class="ags-ref-chk-ico is-err">&#10005;</span>');
+      var detailHtml = '';
+      if (cnt > 0) {
+        detailHtml = '<div class="ags-ref-chk-details">' + list.slice(0, 4).map(function (it) {
+          var quickBtns = '';
+          if ((kind === 'faculty_clash' || kind === 'room_clash') && it.classAId && it.classBId) {
+            quickBtns = '<div class="ags-ref-chk-actions">' +
+              '<button type="button" class="ags-ref-skip-chip" data-ags-ref-toggle-cid="' + esc(it.classAId) + '" data-ags-ref-toggle-mode="skip">Skip ' + esc(it.classAName) + '</button>' +
+              '<button type="button" class="ags-ref-skip-chip" data-ags-ref-toggle-cid="' + esc(it.classBId) + '" data-ags-ref-toggle-mode="skip">Skip ' + esc(it.classBName) + '</button>' +
+            '</div>';
+          } else if (kind === 'missing_or_over' && it.classId) {
+            quickBtns = '<div class="ags-ref-chk-actions">' +
+              '<button type="button" class="ags-ref-skip-chip" data-ags-ref-toggle-cid="' + esc(it.classId) + '" data-ags-ref-toggle-mode="skip">Skip ' + esc(it.className) + '</button>' +
+            '</div>';
+          } else if (kind === 'skipped_warn' && it.classId) {
+            quickBtns = '<div class="ags-ref-chk-actions">' +
+              '<button type="button" class="ags-ref-skip-chip is-acct" data-ags-ref-toggle-cid="' + esc(it.classId) + '" data-ags-ref-toggle-mode="account">Account ' + esc(it.className) + '</button>' +
+            '</div>';
+          }
+          return '<div class="ags-ref-chk-item"><p>' + esc(it.message) + '</p>' + quickBtns + '</div>';
+        }).join('') + (cnt > 4 ? '<div class="ags-ref-chk-more">+' + (cnt - 4) + ' more item(s)</div>' : '') + '</div>';
+      }
+      return '<div class="ags-ref-chk-row' + (cnt > 0 ? (isWarn ? ' has-warn' : ' has-err') : '') + '">' +
+        '<div class="ags-ref-chk-top">' +
+          '<div class="ags-ref-chk-lbl">' + iconHtml + '<span>' + esc(label) + '</span></div>' +
+          '<span class="ags-ref-chk-cnt">' + esc(cnt) + '</span>' +
+        '</div>' +
+        detailHtml +
+      '</div>';
+    };
+
+    var verBadge = ver.errorCount > 0 || ver.warningCount > 0
+      ? '<span class="ags-ref-ver-sum is-err">' + esc(ver.errorCount) + ' error' + (ver.errorCount === 1 ? '' : 's') + ' \u00B7 ' + esc(ver.warningCount) + ' warning' + (ver.warningCount === 1 ? '' : 's') + '</span>'
+      : '<span class="ags-ref-ver-sum is-ok">All clear</span>';
+
+    var wTab = m.workloadTab || 'faculty';
+    var wRows = wTab === 'subjects' ? (rem.bySubject || []) : (wTab === 'classes' ? (rem.byClass || []) : (rem.byFaculty || []));
+    var wColHdr = wTab === 'subjects' ? 'SUBJECT' : (wTab === 'classes' ? 'CLASS' : 'FACULTY');
+    var wTableHtml = wRows.length
+      ? '<div class="ags-ref-work-scroll"><table class="ags-ref-wtbl">' +
+          '<thead><tr><th>' + wColHdr + '</th><th>NEED</th><th>FIXED</th><th>TO PLACE</th></tr></thead>' +
+          '<tbody>' + wRows.map(function (r) {
+            var label = wTab === 'subjects' ? (r.shortName || r.name) : (wTab === 'classes' ? r.className : r.name);
+            return '<tr>' +
+              '<td class="ags-ref-wname">' + esc(label) + '</td>' +
+              '<td class="ags-ref-wnum">' + esc(r.need) + '</td>' +
+              '<td class="ags-ref-wnum">' + esc(r.fixed) + '</td>' +
+              '<td class="ags-ref-wnum is-bold">' + esc(r.toPlace) + '</td>' +
+            '</tr>';
+          }).join('') + '</tbody>' +
+        '</table></div>'
+      : '<div class="ags-ref-work-empty">No remaining curriculum workload rows to display.</div>';
+
+    var feasHtml = '';
+    if (!data || m.loading) {
+      feasHtml = '<div class="ags-ref-feas is-idle"><div class="ags-ref-card-title">Feasibility check</div><p>Waiting for verification results\u2026</p></div>';
+    } else if (!feas.ran) {
+      feasHtml = '<div class="ags-ref-feas is-idle"><div class="ags-ref-card-title">Feasibility check</div><p>Runs once verification passes. It compares free slots with the remaining hours, including lab blocks that need consecutive periods.</p></div>';
+    } else if (!feas.ok) {
+      feasHtml = '<div class="ags-ref-feas is-err">' +
+        '<div class="ags-ref-feas-hd"><span>&#10005; Feasibility blocked</span><span>' + esc((feas.blockers || []).length) + '</span></div>' +
+        '<ul class="ags-ref-feas-list">' + (feas.blockers || []).slice(0, 5).map(function (b) {
+          return '<li>' + esc(b.message) + '</li>';
+        }).join('') + '</ul>' +
+      '</div>';
+    } else {
+      feasHtml = '<div class="ags-ref-feas is-ok">' +
+        '<div class="ags-ref-feas-hd"><span>&#10003; Feasible \u00B7 ready to generate</span><span>OK</span></div>' +
+        '<p>Remaining hours fit inside open non-clashing windows, including 3-period consecutive lab blocks.</p>' +
+        ((feas.warnings && feas.warnings.length)
+          ? '<ul class="ags-ref-feas-warn">' + feas.warnings.slice(0, 3).map(function (w) { return '<li>' + esc(w.message) + '</li>'; }).join('') + '</ul>'
+          : '') +
+      '</div>';
+    }
+
+    var canRun = Boolean(data && !m.loading && !m.verifying && ver.errorCount === 0 && feas.ran && feas.ok);
+    var footNote = '';
+    if (m.loading || m.verifying) {
+      footNote = '<span class="ags-ref-foot-note is-muted">Re-verifying occupancy and remaining hours\u2026</span>';
+    } else if (ver.errorCount > 0) {
+      footNote = '<span class="ags-ref-foot-note is-err">&#9888; ' + esc(ver.errorCount) + ' error' + (ver.errorCount === 1 ? '' : 's') + ' block AutoGen. Resolve the clash or skip conflicting classes.</span>';
+    } else if (feas.ran && !feas.ok) {
+      footNote = '<span class="ags-ref-foot-note is-err">&#10005; Feasibility check failed. Resolve the blocker above before running.</span>';
+    } else if (canRun) {
+      footNote = '<span class="ags-ref-foot-note is-ok">&#10003; All accounted matrices verified &amp; feasible \u00B7 writes to Dev draft.</span>';
+    }
+
+    var ctaLabel = m.action === 'test' ? 'Run Pre-Flight Check' : 'Run AutoGen';
+
     return '<div class="ags-ref-backdrop" id="ags-ref-verify-modal" role="dialog" aria-modal="true" aria-labelledby="ags-ref-modal-title">' +
       '<div class="ags-ref-modal">' +
         '<div class="ags-ref-modal-hd">' +
-          '<div>' +
-            '<h3 id="ags-ref-modal-title" class="ags-ref-modal-title">Verify Class Matrices Before AutoGen</h3>' +
-            '<p class="ags-ref-modal-sub">Classes marked <strong>Fixed / Reference</strong> stay untouched — their rooms, faculty load, and occupied/free slots are honored as hard constraints while only <strong>Generate</strong> classes are built.</p>' +
+          '<div class="ags-ref-hd-left">' +
+            '<div class="ags-ref-eyebrow">AUTOGEN \u00B7 PRE-RUN CHECK</div>' +
+            '<h3 id="ags-ref-modal-title" class="ags-ref-modal-title">Verify class matrices</h3>' +
+            '<p class="ags-ref-modal-sub">Accounted classes keep their slots. Their faculty and room schedules freeze, and AutoGen fills only what is left.</p>' +
           '</div>' +
-          '<button type="button" class="ags-ref-close" id="ags-ref-close-btn" aria-label="Close">✕</button>' +
+          '<div class="ags-ref-hd-right">' +
+            '<span class="ags-ref-badge is-coral">Frozen from Production</span>' +
+            '<span class="ags-ref-badge is-lav">Writes to Dev draft</span>' +
+            '<button type="button" class="ags-ref-close" id="ags-ref-close-btn" aria-label="Close">\u00D7</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="ags-ref-steps">' +
+          '<div class="ags-ref-step is-done"><span class="ags-ref-step-num">&#10003;</span><span>Select classes</span></div>' +
+          '<span class="ags-ref-step-line"></span>' +
+          '<div class="ags-ref-step ' + (step2Done ? 'is-done' : 'is-act') + '"><span class="ags-ref-step-num">' + (step2Done ? '&#10003;' : '2') + '</span><span>Verify and lock</span></div>' +
+          '<span class="ags-ref-step-line"></span>' +
+          '<div class="ags-ref-step ' + (step3Done ? 'is-done' : (step2Done ? 'is-act' : '')) + '"><span class="ags-ref-step-num">' + (step3Done ? '&#10003;' : '3') + '</span><span>Feasibility</span></div>' +
+          '<span class="ags-ref-step-line"></span>' +
+          '<div class="ags-ref-step ' + (canRun ? 'is-act' : '') + '"><span class="ags-ref-step-num">4</span><span>Generate</span></div>' +
+        '</div>' +
+        '<div class="ags-ref-strip">' +
+          '<div class="ags-ref-strip-left">' +
+            '<div class="ags-ref-eyebrow">SELECTED FOR AUTOGEN</div>' +
+            '<div class="ags-ref-sel-names">' + esc(selText || 'Selected workspace classes') + '</div>' +
+            '<div class="ags-ref-sel-sub">' + esc(selSub) + '</div>' +
+          '</div>' +
+          '<div class="ags-ref-kpis">' +
+            '<div class="ags-ref-kpi"><div class="ags-ref-kpi-v">' + esc(sum.accountedCount) + ' / ' + esc(sum.totalClasses) + '</div><div class="ags-ref-kpi-l">classes accounted</div></div>' +
+            '<div class="ags-ref-kpi"><div class="ags-ref-kpi-v">' + esc(sum.frozenFacultyCount) + '</div><div class="ags-ref-kpi-l">faculty schedules frozen</div></div>' +
+            '<div class="ags-ref-kpi"><div class="ags-ref-kpi-v">' + esc(sum.frozenRoomCount) + '</div><div class="ags-ref-kpi-l">room schedules frozen</div></div>' +
+          '</div>' +
         '</div>' +
         (m.error ? '<div class="ags-ref-err">' + esc(m.error) + '</div>' : '') +
-        '<div class="ags-ref-toolbar">' +
-          '<input type="search" id="ags-ref-search" class="ags-ref-search" placeholder="Search class or department…" value="' + esc(m.search || '') + '">' +
-          '<div class="ags-ref-filter-pills">' +
-            '<button type="button" class="ags-ref-fpill' + (m.deptFilter === 'same' ? ' is-act' : '') + '" data-ags-ref-dept="same">Same Dept</button>' +
-            '<button type="button" class="ags-ref-fpill' + (m.deptFilter === 'all' ? ' is-act' : '') + '" data-ags-ref-dept="all">All Depts</button>' +
+        '<div class="ags-ref-grid">' +
+          '<div class="ags-ref-left-col">' +
+            '<div class="ags-ref-col-hd">' +
+              '<h4>Production classes by department</h4>' +
+              '<span>Selected classes are not listed here</span>' +
+            '</div>' +
+            '<div class="ags-ref-depts" id="ags-ref-list">' + deptsHtml + '</div>' +
+            '<p class="ags-ref-legend"><strong>Account</strong> freezes the class and its faculty and room slots. <strong>Skip</strong> ignores it, so check shared faculty and rooms before skipping.</p>' +
           '</div>' +
-          '<button type="button" class="ags-ref-quick-btn" id="ags-ref-mark-fixed-btn">Lock Non-Targets</button>' +
+          '<div class="ags-ref-side-col">' +
+            '<div class="ags-ref-card">' +
+              '<div class="ags-ref-card-hd"><span class="ags-ref-card-title">Verification</span>' + verBadge + '</div>' +
+              '<div class="ags-ref-chk-list">' +
+                renderCheckItem('Faculty double-booked', ver.facultyClashes, false, 'faculty_clash') +
+                renderCheckItem('Room double-booked', ver.roomClashes, false, 'room_clash') +
+                renderCheckItem('Missing faculty or room', ver.missingAssignments, false, 'missing_or_over') +
+                renderCheckItem('Subjects over-placed', ver.overPlacedSubjects, false, 'missing_or_over') +
+                renderCheckItem('Skipped but shares resources', ver.skippedSharedWarnings, true, 'skipped_warn') +
+              '</div>' +
+            '</div>' +
+            '<div class="ags-ref-card">' +
+              '<div class="ags-ref-card-hd">' +
+                '<span class="ags-ref-card-title">Remaining workload</span>' +
+                '<div class="ags-ref-whead-r">' +
+                  '<div class="ags-ref-wtabs">' +
+                    '<button type="button" class="ags-ref-wtab' + (wTab === 'faculty' ? ' is-act' : '') + '" data-ags-ref-wtab="faculty">Faculty</button>' +
+                    '<button type="button" class="ags-ref-wtab' + (wTab === 'subjects' ? ' is-act' : '') + '" data-ags-ref-wtab="subjects">Subjects</button>' +
+                    '<button type="button" class="ags-ref-wtab' + (wTab === 'classes' ? ' is-act' : '') + '" data-ags-ref-wtab="classes">Classes</button>' +
+                  '</div>' +
+                  '<span class="ags-ref-card-sub">Periods per week</span>' +
+                '</div>' +
+              '</div>' +
+              wTableHtml +
+            '</div>' +
+            feasHtml +
+          '</div>' +
         '</div>' +
-        '<div class="ags-ref-list" id="ags-ref-list">' + rowsHtml + '</div>' +
         '<div class="ags-ref-footer">' +
-          '<div class="ags-ref-summary">' +
-            '<span class="ags-ref-sum-chip is-gen"><strong>' + genCount + '</strong> To Generate</span>' +
-            '<span class="ags-ref-sum-chip is-ref"><strong>' + refCount + '</strong> Fixed Reference</span>' +
-            '<span class="ags-ref-sum-chip"><strong>' + lockedSlots + '</strong> Locked Hrs Accounted</span>' +
-          '</div>' +
+          '<div class="ags-ref-foot-status">' + footNote + '</div>' +
           '<div class="ags-ref-actions">' +
-            '<button type="button" class="ags-pill ags-pill-ghost ags-pill-sm" id="ags-ref-cancel-btn">Cancel</button>' +
-            '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-ref-confirm-btn"' + (m.loading || genCount === 0 ? ' disabled' : '') + '>' + ctaLabel + '</button>' +
+            '<button type="button" class="ags-ref-btn ags-ref-btn-cancel" id="ags-ref-cancel-btn">Cancel</button>' +
+            '<button type="button" class="ags-ref-btn ags-ref-btn-reverify" id="ags-ref-reverify-btn"' + (m.loading || m.verifying ? ' disabled' : '') + '>' + (m.verifying ? 'Verifying\u2026' : 'Re-verify') + '</button>' +
+            '<button type="button" class="ags-ref-btn ags-ref-btn-run' + (canRun ? ' is-ready' : '') + '" id="ags-ref-confirm-btn"' + (!canRun ? ' disabled' : '') + '>' + ctaLabel + '</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -3872,34 +4137,40 @@
       closeReferenceVerifyModal();
       return;
     }
+    if (target.closest('#ags-ref-reverify-btn')) {
+      runMatrixVerification();
+      return;
+    }
     if (target.closest('#ags-ref-confirm-btn')) {
       confirmReferenceVerifyModal();
       return;
     }
-    var refModeBtn = target.closest('[data-ags-ref-mode]');
-    if (refModeBtn) {
-      var rCid = refModeBtn.getAttribute('data-ags-ref-cid');
-      var rMode = refModeBtn.getAttribute('data-ags-ref-mode');
-      if (rCid && rMode) {
-        _st.refVerifyModal.modes[rCid] = rMode;
-        _st.refVerifyModal.error = '';
+    var bulkBtn = target.closest('[data-ags-ref-dept-bulk]');
+    if (bulkBtn) {
+      e.stopPropagation();
+      toggleVerifyDeptBulk(bulkBtn.getAttribute('data-ags-ref-dept-id'), bulkBtn.getAttribute('data-ags-ref-dept-bulk'));
+      return;
+    }
+    var deptToggleBtn = target.closest('[data-ags-ref-dept-toggle]');
+    if (deptToggleBtn) {
+      var dId = deptToggleBtn.getAttribute('data-ags-ref-dept-toggle');
+      if (dId) {
+        _st.refVerifyModal.expandedDepts[dId] = !_st.refVerifyModal.expandedDepts[dId];
         renderAndBind();
       }
       return;
     }
-    var refDeptBtn = target.closest('[data-ags-ref-dept]');
-    if (refDeptBtn) {
-      _st.refVerifyModal.deptFilter = refDeptBtn.getAttribute('data-ags-ref-dept') || 'same';
-      renderAndBind();
+    var toggleModeBtn = target.closest('[data-ags-ref-toggle-cid]');
+    if (toggleModeBtn) {
+      toggleVerifyClassMode(
+        toggleModeBtn.getAttribute('data-ags-ref-toggle-cid'),
+        toggleModeBtn.getAttribute('data-ags-ref-toggle-mode')
+      );
       return;
     }
-    if (target.closest('#ags-ref-mark-fixed-btn')) {
-      (_st.refVerifyModal.classes || []).forEach(function (c) {
-        var cid = String(c.classId);
-        if (_st.refVerifyModal.modes[cid] !== 'generate' && c.slotCount > 0) {
-          _st.refVerifyModal.modes[cid] = 'reference';
-        }
-      });
+    var wTabBtn = target.closest('[data-ags-ref-wtab]');
+    if (wTabBtn) {
+      _st.refVerifyModal.workloadTab = wTabBtn.getAttribute('data-ags-ref-wtab') || 'faculty';
       renderAndBind();
       return;
     }
@@ -4428,8 +4699,9 @@
     }
     if (target.id === 'ags-ref-search') {
       _st.refVerifyModal.search = target.value || '';
-      renderAndBind();
-      var rInp = _mountEl && _mountEl.querySelector('#ags-ref-search');
+      syncRefVerifyModalPortal();
+      var rInp = (typeof document !== 'undefined' && document.getElementById('ags-ref-search'))
+        || (_mountEl && _mountEl.querySelector('#ags-ref-search'));
       if (rInp) { rInp.focus(); rInp.setSelectionRange(rInp.value.length, rInp.value.length); }
       return;
     }
@@ -4469,11 +4741,50 @@
     glider.style.opacity = '1';
   }
 
+  var _portalEl = null;
+
+  function syncRefVerifyModalPortal() {
+    if (typeof document === 'undefined' || !document.body) return false;
+    var modalHtml = renderReferenceVerifyModal();
+    if (!modalHtml) {
+      if (_portalEl) {
+        _portalEl.removeEventListener('click', onRootClick);
+        _portalEl.removeEventListener('input', onRootInput);
+        _portalEl.remove();
+        _portalEl = null;
+      }
+      return true;
+    }
+    var prevList = _portalEl ? _portalEl.querySelector('#ags-ref-list') : null;
+    var savedListScroll = prevList ? prevList.scrollTop : 0;
+    if (!_portalEl || !_portalEl.parentNode) {
+      _portalEl = document.getElementById('ags-ref-modal-host');
+      if (!_portalEl) {
+        _portalEl = document.createElement('div');
+        _portalEl.id = 'ags-ref-modal-host';
+        _portalEl.className = 'ags-portal-host';
+        document.body.appendChild(_portalEl);
+      }
+      _portalEl.removeEventListener('click', onRootClick);
+      _portalEl.removeEventListener('input', onRootInput);
+      _portalEl.addEventListener('click', onRootClick);
+      _portalEl.addEventListener('input', onRootInput);
+    }
+    _portalEl.innerHTML = modalHtml;
+    if (savedListScroll > 0) {
+      var nextList = _portalEl.querySelector('#ags-ref-list');
+      if (nextList) nextList.scrollTop = savedListScroll;
+    }
+    return true;
+  }
+
   function renderAndBind() {
     if (!_mountEl) return;
     var prevRbList = _mountEl.querySelector('#ags-rb-list');
     var savedRbScroll = prevRbList ? prevRbList.scrollTop : 0;
-    _mountEl.innerHTML = render();
+    var canPortal = typeof document !== 'undefined' && Boolean(document.body);
+    _mountEl.innerHTML = render({ skipPortalModal: canPortal });
+    if (canPortal) syncRefVerifyModalPortal();
     attachListeners(_mountEl);
     syncTopbarViewsSlot(false);
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
@@ -4525,6 +4836,13 @@
       _boundEl.removeEventListener('input', onRootInput);
       _boundEl = null;
     }
+    if (_portalEl) {
+      _portalEl.removeEventListener('click', onRootClick);
+      _portalEl.removeEventListener('input', onRootInput);
+      _portalEl.remove();
+      _portalEl = null;
+    }
+    _st.refVerifyModal.open = false;
     _mountEl = null;
   }
 
@@ -4537,8 +4855,16 @@
     }
   }
 
+  function onRootKeydown(e) {
+    if (e && e.key === 'Escape' && _st.refVerifyModal && _st.refVerifyModal.open) {
+      e.preventDefault();
+      closeReferenceVerifyModal();
+    }
+  }
+
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('keydown', onRootKeydown);
   }
   if (typeof root.addEventListener === 'function') {
     root.addEventListener('pagehide', stopPolling);

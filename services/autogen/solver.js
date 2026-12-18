@@ -210,7 +210,7 @@ function selectCandidateRoomsForClass(snapshot, policy, classIds, isLab, rng, op
 /**
  * Resolves teachers for each (classId, subjectId, part) according to GEN-12, STF-1, STF-2, STF-3, STF-5, STF-11, STF-16.
  */
-function buildTaskQueueForState(snapshot, strategy, staffingMode, policy, rng) {
+function buildTaskQueueForState(snapshot, strategy, staffingMode, policy, rng, useConstrainedOrder = false) {
   const teacherById = new Map((snapshot.teachers || []).map(t => [String(t.id || t._id), t]));
   const classById = new Map((snapshot.classes || []).map(c => [String(c.id || c._id), c]));
 
@@ -694,9 +694,93 @@ function buildTaskQueueForState(snapshot, strategy, staffingMode, policy, rng) {
     }
   }
 
-  // Sort hardest / longest blocks first, randomized within tier by seed
+  // Req #5: Constrained-first ordering across all selected classes (labs, shared faculty, tight rooms first)
+  const teacherTaskCount = new Map();
+  const roomTaskCount = new Map();
+  for (const t of tasks) {
+    if (t.teacherId) teacherTaskCount.set(t.teacherId, (teacherTaskCount.get(t.teacherId) || 0) + 1);
+    for (const r of t.candidateRooms || []) {
+      const rid = String(r.id || r._id || '');
+      if (rid) roomTaskCount.set(rid, (roomTaskCount.get(rid) || 0) + 1);
+    }
+  }
+  const prodTeacherCount = new Map();
+  for (const ps of snapshot.productionSlots || []) {
+    if (ps && ps.teacherId) {
+      const tid = String(ps.teacherId);
+      prodTeacherCount.set(tid, (prodTeacherCount.get(tid) || 0) + Math.max(1, Number(ps.span || 1) || 1));
+    }
+  }
+  if (useConstrainedOrder) {
+    for (const t of tasks) {
+      const tFreq = t.teacherId ? (teacherTaskCount.get(t.teacherId) || 0) : 0;
+      const tProd = t.teacherId ? (prodTeacherCount.get(t.teacherId) || 0) : 0;
+      const roomChoices = Array.isArray(t.candidateRooms) ? t.candidateRooms.length : 0;
+      const sharedRoomPeak = roomChoices > 0
+        ? Math.max(...t.candidateRooms.map(r => roomTaskCount.get(String(r.id || r._id || '')) || 0))
+        : 0;
+      const roomScarcityBonus = roomChoices <= 1 ? 6 : Math.max(0, 4 - roomChoices) * 1.5;
+      // Within-tier constrained-first ordering (labs, shared faculty, scarce rooms) without crossing tier boundary
+      const tierOffset = Math.min(25,
+        Math.min(12, Math.max(0, tFreq - 1) * 1.5 + tProd * 0.4)
+        + roomScarcityBonus
+        + Math.min(7, sharedRoomPeak * 0.35)
+      );
+      t.difficulty = (Number(t.difficulty) || 0) + tierOffset;
+    }
+  }
+
+  // Sort hardest / longest / most-constrained blocks first, randomized within tier by seed
   tasks.sort((a, b) => b.difficulty - a.difficulty);
   return { tasks, fixedPreservedByClass, immediateUnplaced, fillCandidatesByClass };
+}
+
+/**
+ * Req #8: Pre-indexes frozen Production/accounted slots by teacher x day and room x day once per attempt.
+ */
+function createProdOccupancyIndex(productionSlots, classTimingById, defaultTs = 'SET_1') {
+  const teacherByDay = new Map();
+  const roomByDay = new Map();
+  const add = (map, id, day, entry) => {
+    if (!id || !day) return;
+    if (!map.has(id)) map.set(id, new Map());
+    const dMap = map.get(id);
+    if (!dMap.has(day)) dMap.set(day, []);
+    dMap.get(day).push(entry);
+  };
+  for (const s of productionSlots || []) {
+    if (!s || !s.day || !s.period) continue;
+    const cid = String(s.classId || '');
+    const ts = classTimingById[cid] || s.timingSetCode || defaultTs;
+    const span = Math.max(1, Number(s.span || 1) || 1);
+    const interval = slotInterval(ts, s.day, s.period, span);
+    const entry = {
+      classId: cid,
+      day: s.day,
+      period: Number(s.period),
+      endP: Number(s.period) + span - 1,
+      interval
+    };
+    if (s.teacherId) add(teacherByDay, String(s.teacherId), s.day, entry);
+    const rid = String(s.hallId || s.roomId || '');
+    if (rid) add(roomByDay, rid, s.day, entry);
+  }
+  return { teacherByDay, roomByDay };
+}
+
+function findIndexedOverlap(indexMap, id, day, candInt, period, endP, targetCidSet, useTim2) {
+  const dMap = indexMap.get(String(id));
+  if (!dMap) return false;
+  const list = dMap.get(day);
+  if (!list || !list.length) return false;
+  for (const e of list) {
+    if (targetCidSet.has(e.classId)) continue;
+    const doesOverlap = useTim2
+      ? intervalsOverlap(candInt, e.interval)
+      : (period <= e.endP && e.period <= endP);
+    if (doesOverlap) return true;
+  }
+  return false;
 }
 
 /**
@@ -781,8 +865,20 @@ function canPlaceBlock(task, day, period, hall, state, snapshot, policy, rejectC
   };
 
   if (useStf4 || useHall2) {
-    const prodClash = checkOverlapList(snapshot.productionSlots || [], tsCode);
-    if (prodClash) return fail(prodClash);
+    const checkSat = day !== 'Saturday' || useSat5;
+    if (state.prodOccIndex) {
+      if (checkSat && useStf4 && task.teacherId
+        && findIndexedOverlap(state.prodOccIndex.teacherByDay, task.teacherId, day, candInt, period, endP, targetCidSet, useTim2)) {
+        return fail('teacherBusy');
+      }
+      if (checkSat && useHall2 && hall
+        && findIndexedOverlap(state.prodOccIndex.roomByDay, hall.id, day, candInt, period, endP, targetCidSet, useTim2)) {
+        return fail('hallBusy');
+      }
+    } else {
+      const prodClash = checkOverlapList(snapshot.productionSlots || [], tsCode);
+      if (prodClash) return fail(prodClash);
+    }
     for (const cid of Object.keys(gridsByClass)) {
       if (targetCidSet.has(cid)) continue;
       const gridClash = checkOverlapList(gridsByClass[cid] || [], tsCode);
@@ -1193,12 +1289,15 @@ function runSingleAttempt(snapshot, options, policy, seedInt) {
   }
   const teacherById = new Map((snapshot.teachers || []).map(t => [String(t.id || t._id), t]));
 
+  const hasProdLocks = Array.isArray(snapshot.productionSlots) && snapshot.productionSlots.length > 0;
+  const useConstrainedOrder = Number(options.iter || 0) % 2 === 0 || hasProdLocks;
   const { tasks, fixedPreservedByClass, immediateUnplaced, fillCandidatesByClass } = buildTaskQueueForState(
     snapshot,
     options.strategy || 'overwrite',
     options.staffingMode || 'keep',
     policy,
-    rng
+    rng,
+    useConstrainedOrder
   );
 
   const gridsByClass = {};
@@ -1208,7 +1307,8 @@ function runSingleAttempt(snapshot, options, policy, seedInt) {
     unplacedByClass[cid] = [...(immediateUnplaced[cid] || [])];
   }
 
-  const state = { gridsByClass, classTimingById, teacherById, rng };
+  const prodOccIndex = createProdOccupancyIndex(snapshot.productionSlots || [], classTimingById);
+  const state = { gridsByClass, classTimingById, teacherById, rng, prodOccIndex };
 
   const per13WarningsByClass = {};
   const deferredTasks = [];
@@ -1459,7 +1559,7 @@ function solve(input = {}) {
 
     attempts++;
     const iterSeed = hashSeed(`${seed}:${iter}`);
-    const cand = runSingleAttempt(snapshot, { strategy, staffingMode }, policy, iterSeed);
+    const cand = runSingleAttempt(snapshot, { strategy, staffingMode, iter }, policy, iterSeed);
     candidates.push(cand);
     const { placedTotal, targetTotal } = countCandidatePeriods(cand);
     const candUnplacedPeriods = Math.max(0, targetTotal - placedTotal);

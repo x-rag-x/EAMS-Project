@@ -918,6 +918,27 @@ textarea.fc2 { resize: vertical; min-height: 80px; }
 }
 .db-toast-close:hover { opacity: 1; background: rgba(255,255,255,.14); }
 .db-toast-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; opacity: 1; }
+.db-toast-item.db-toast-bump { animation: dbToastBump .28s cubic-bezier(.34,1.56,.64,1); }
+@keyframes dbToastBump {
+  0% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-2px) scale(1.028); }
+  100% { transform: translateY(0) scale(1); }
+}
+.db-toast-action {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 3px 10px;
+  border: 1px solid rgba(255,255,255,.35);
+  border-radius: 999px;
+  background: rgba(255,255,255,.14);
+  color: #fff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.db-toast-action:hover { background: rgba(255,255,255,.26); }
 .db-toast-bar {
   position: absolute; top: 4px; left: 12px; right: 12px;
   height: 3px; border-radius: 999px;
@@ -956,6 +977,49 @@ button.is-error, .btn.is-error, .btn-pri.is-error, .btn-out.is-error {
   background: #dc2626 !important;
   border-color: #b91c1c !important;
   color: #fff !important;
+}
+button.ug-ib.is-busy,
+button.ug-ib.is-done,
+button.ug-ib.is-error,
+button.btn-icon.is-busy,
+button.btn-icon.is-done,
+button.btn-icon.is-error {
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border-radius: 9px;
+}
+button.ug-ib.is-busy,
+button.btn-icon.is-busy {
+  background: var(--gLt, #e8f5e9);
+  color: var(--gD, #1b5e20);
+}
+button.ug-ib.is-busy .db-spin,
+button.btn-icon.is-busy .db-spin {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  margin: 0;
+  border-width: 2px;
+  border-color: rgba(27, 94, 32, 0.18);
+  border-top-color: var(--gD, #1b5e20);
+  opacity: 1;
+}
+button.ug-ib.is-done,
+button.btn-icon.is-done {
+  background: #dcfce7 !important;
+  border: 1px solid #bbf7d0 !important;
+  color: #15803d !important;
+}
+button.ug-ib.is-error,
+button.btn-icon.is-error {
+  background: #fee2e2 !important;
+  border: 1px solid #fecaca !important;
+  color: #b91c1c !important;
 }
 .btn-error-msg {
   color: #dc2626;

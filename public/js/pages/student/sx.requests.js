@@ -358,7 +358,7 @@
       });
     }).catch(function (e) {
       showErr('sx-l-err', (e && e.message) || 'Could not submit the request.');
-      if (typeof dbToast === 'function') dbToast('Your leave request wasn’t submitted. Please try again in a moment.', 'error');
+      if (typeof dbToast === 'function') dbToast('Your leave request wasn’t submitted', 'error', e);
     }).then(function () { L.saving = false; });
   }
 
@@ -400,8 +400,10 @@
     var wd = O.withdrawn[r._id];
     var pillCls = { waiting_mentor: 'wait', waiting_advisor: 'wait', waiting_hod: 'wait', approved: 'ver', certificate_due: 'due', under_verification: 'ver', completed: 'ver', returned: 'wait', rejected: 'wd', withdrawn: 'wd' }[tl.phase] || 'wait';
     var phase = wd ? 'Withdrawn' : tl.phaseLabel;
-    var meta = [ev.type, ev.subType, (ev.level || '').replace('Inter-Collegiate', 'Inter-college'), SX.shortDate((r.dates || [])[0]), coverText(r)].filter(Boolean).join(' · ');
-    var out = '<article class="req' + (O.flash === r.requestId ? ' sx-flash' : '') + '" aria-label="' + esc(r.requestId) + '" data-req="' + esc(r.requestId) + '"><div class="rqh"><div><code>' + esc(r.requestId) + '</code><b>' + esc(ev.name) + '</b><small>' + esc(meta) + '</small></div><span class="stp ' + (wd ? 'wd' : pillCls) + '">' + esc(phase) + '</span></div>';
+    var selLabel = r.eventId ? 'Registered event' : 'Custom event';
+    var meta = [ev.type, ev.subType, (ev.level || '').replace('Inter-Collegiate', 'Inter-college'), ev.mode, selLabel, dayRange(r), coverText(r)].filter(Boolean).join(' · ');
+    var orgLoc = [ev.organizer, ev.hostCollege, ev.venue, ev.city].filter(Boolean).join(' · ');
+    var out = '<article class="req' + (O.flash === r.requestId ? ' sx-flash' : '') + '" aria-label="' + esc(r.requestId) + '" data-req="' + esc(r.requestId) + '"><div class="rqh"><div><code>' + esc(r.requestId) + '</code><b>' + esc(ev.name) + '</b><small>' + esc(meta) + '</small>' + (orgLoc ? '<small style="display:block;margin-top:2px;color:var(--tmu)">' + esc(orgLoc) + '</small>' : '') + '</div><span class="stp ' + (wd ? 'wd' : pillCls) + '">' + esc(phase) + '</span></div>';
     if (wd || tl.phase === 'withdrawn') {
       out += '<p class="wdn">You withdrew this request' + (tl.withdrawn && tl.withdrawn.at ? ' on ' + esc(SX.stamp(tl.withdrawn.at, tz)) : '') + '. Your mentor was notified.</p></article>';
       return out;
@@ -463,7 +465,7 @@
       list.map(function (r) {
         var ev = r.eventDetails || {};
         return '<div class="tr' + (O.flash === r.requestId ? ' sx-flash' : '') + '" role="row" data-req="' + esc(r.requestId) + '" ' + cols + '><div><code>' + esc(r.requestId) + '</code></div><div>' + esc(SX.dmy(SX.ymdOf ? SX.ymdOf(r.createdAt) : String(r.createdAt || '').slice(0, 10))) + '<small>' + esc(SX.timeOnly(r.createdAt)) + '</small></div>' +
-          '<div><b>' + esc(ev.name) + '</b><small>' + esc([ev.type, ev.subType].filter(Boolean).join(' · ')) + '</small></div><div>' + esc(dayRange(r)) + '<br><span class="pl">' + esc(coverText(r)) + '</span></div><div>' + esc(r.mentorName || '—') + '</div>' +
+          '<div><b>' + esc(ev.name) + '</b><small>' + esc([ev.type, ev.subType, (ev.level || '').replace('Inter-Collegiate', 'Inter-college'), r.eventId ? 'Registered' : 'Custom'].filter(Boolean).join(' · ')) + '</small></div><div>' + esc(dayRange(r)) + '<br><span class="pl">' + esc(coverText(r)) + '</span></div><div>' + esc(r.mentorName || '—') + '</div>' +
           '<div>' + odPill(r) + mini(r.timeline.doneCount, r.timeline.totalSteps, 'm5') + '</div><div style="color:var(--tmu)">—</div></div>';
       }).join('');
   }
@@ -526,7 +528,7 @@
       });
     }).catch(function (e) {
       showErr('sx-o-err', (e && e.message) || 'Could not save the request.');
-      if (typeof dbToast === 'function') dbToast('Something went wrong while submitting your OD request. Give it another try.', 'error');
+      if (typeof dbToast === 'function') dbToast('Something went wrong while submitting your OD request', 'error', e);
       if (e && e.status === 409) loadOd();
     }).then(function () { O.saving = false; });
   }
@@ -578,7 +580,7 @@
       return SX.upload('/api/od/' + encodeURIComponent(r.requestId) + '/outcome', fd);
     }).catch(function (e) {
       O.upErr[id] = (e && e.message) || 'Upload failed. Please try again.';
-      if (typeof dbToast === 'function') dbToast('Something went wrong while uploading the certificate. Check it and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Something went wrong while uploading the certificate. Check it and', 'error', e);
     }).then(function () { delete O.upBusy[id]; });
   }
   function withdraw(id, btn) {
@@ -596,7 +598,7 @@
       });
     }).catch(function (e) {
       O.wdErr = (e && e.message) || 'Could not withdraw the request.';
-      if (typeof dbToast === 'function') dbToast('Unable to withdraw your OD request right now. Wait a few seconds and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to withdraw your OD request right now', 'error', e);
     }).then(function () { O.busyWd = false; });
   }
 
@@ -622,8 +624,8 @@
         onDone: function () { loadLeave(); }
       }, function () {
         return SX.request('POST', '/api/student-leave/' + encodeURIComponent(id) + '/cancel', { reason: 'Cancelled by student' });
-      }).catch(function () {
-        if (typeof dbToast === 'function') dbToast('Unable to cancel your leave request right now. Please try again.', 'error');
+      }).catch(function (_dbErr) {
+        if (typeof dbToast === 'function') dbToast('Unable to cancel your leave request right now', 'error', _dbErr);
       });
     }
   };

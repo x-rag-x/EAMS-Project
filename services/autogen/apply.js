@@ -124,6 +124,8 @@ async function validateSelection({ runId, selections = [], runDoc = null, snapsh
     workspaceId: String(run.workspaceId),
     scope: run.scope || 'batch',
     targetClassId: run.targetClassId ? String(run.targetClassId) : null,
+    targetClassIds: Array.isArray(run.targetClassIds) && run.targetClassIds.length ? run.targetClassIds.map(String) : null,
+    referenceClassIds: Array.isArray(run.referenceClassIds) ? run.referenceClassIds.map(String) : null,
     saturdayMode: run.saturdayMode || 'Mode 1'
   });
 

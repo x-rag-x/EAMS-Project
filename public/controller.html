@@ -15,9 +15,10 @@
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/base.css?v=20261217">
   <link rel="stylesheet" href="/css/admin.students.css">
   <link rel="stylesheet" href="/css/controller.css?v=4.1.0">
+  <link rel="stylesheet" href="/css/od-detail-view.css?v=20261217b">
   <link rel="stylesheet" href="/css/controller.theme.css?v=4.1.0">
   <link rel="stylesheet" href="/css/workload.shared.css">
   <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
@@ -45,8 +46,7 @@
   </div>
 
   
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <div id="db-toast"></div>
+<div id="db-toast"></div>
 
   
   <div id="app-shell" class="ctrl-shell">
@@ -550,15 +550,44 @@
         <div class="page-hd">
           <div>
             <h1 class="page-title"><re-icon icon="download"></re-icon> Approvals &amp; Action Inbox</h1>
-            <p class="page-sub">Unified chronological queue of pending faculty leaves, student leaves, ODs, overdue evidence, and attendance unlocks.</p>
+            <p class="page-sub">Unified queue of pending faculty leaves, student leaves, ODs, unlocks, and your complete history of approvals.</p>
           </div>
-          <div class="page-actions">
-            <button type="button" class="btn btn-sec" onclick="loadInboxData()"><re-icon icon="refresh" size="14"></re-icon> Refresh Queue</button>
+          <div class="page-actions" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="ctrl-inbox-mode-bar" role="tablist" aria-label="Inbox view mode">
+              <button type="button" class="ctrl-inbox-mode-btn act" id="btn-inbox-mode-pending" role="tab" aria-selected="true" onclick="switchInboxMode('pending')">
+                <re-icon icon="inbox" size="13"></re-icon> Pending Queue <span class="mode-pill" id="inbox-mode-pending-count">0</span>
+              </button>
+              <button type="button" class="ctrl-inbox-mode-btn" id="btn-inbox-mode-history" role="tab" aria-selected="false" onclick="switchInboxMode('history')">
+                <re-icon icon="history" size="13"></re-icon> History of Approvals <span class="mode-pill" id="inbox-mode-history-count">—</span>
+              </button>
+            </div>
+            <button type="button" class="btn btn-sec" onclick="refreshActiveInboxView()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
           </div>
         </div>
 
-        
-        <div class="card" style="margin-bottom:14px;padding:12px 16px;">
+        <div class="card" id="inbox-history-filter-bar" style="display:none;margin-bottom:14px;padding:12px 16px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;" id="inbox-history-chips">
+              <button type="button" class="filter-chip act" onclick="filterInboxHistory('all', this)">All Decisions (<span id="hist-count-all">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInboxHistory('student_od', this)">Student OD (<span id="hist-count-student_od">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInboxHistory('student_leave', this)">Student Leaves (<span id="hist-count-student_leave">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInboxHistory('faculty_leave', this)">Faculty Leaves (<span id="hist-count-faculty_leave">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInboxHistory('attendance_unlock', this)">Unlocks (<span id="hist-count-attendance_unlock">0</span>)</button>
+              <button type="button" class="filter-chip" onclick="filterInboxHistory('role_access', this)">Sub-Admin (<span id="hist-count-role_access">0</span>)</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <select id="inbox-history-decision-filter" class="form-input form-select-sm" onchange="renderInboxHistoryItems()" style="min-width:130px;">
+                <option value="all">All Outcomes</option>
+                <option value="approved">Approved Only</option>
+                <option value="rejected">Rejected Only</option>
+                <option value="returned">Returned Only</option>
+              </select>
+              <input type="search" id="inbox-history-search" class="form-input form-select-sm" placeholder="Search requester, event, ID…" oninput="renderInboxHistoryItems()" style="min-width:190px;">
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="inbox-pending-filter-bar" style="margin-bottom:14px;padding:12px 16px;">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
             <div style="display:flex;gap:6px;flex-wrap:wrap;" id="inbox-filter-chips">
               <button type="button" class="filter-chip act" onclick="filterInbox('all', this)">All Items (<span id="inbox-count-all">0</span>)</button>
@@ -2694,11 +2723,11 @@
   </div>
 
   
-  <script src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/session.js?v=3.0.1-rh1"></script>
   <script src="/js/shared/fieldRules.js"></script>
-  <script src="/js/core/api.js"></script>
+  <script src="/js/core/api.js?v=3.0.1-rh1"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=1.0.0"></script>
-  <script src="/js/core/toast.js"></script>
+  <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/modal.js"></script>
   <script src="/js/core/popup.js"></script>
@@ -2711,8 +2740,9 @@
   <script src="/js/shared/broadcast.shared.js"></script>
   <script src="/js/core/notifications.page.js"></script>
   <script src="/js/pages/controller.access.js"></script>
-  <script src="/js/pages/controller.page.js?v=4.1.0"></script>
-  <script src="/js/pages/controller.enhancements.js?v=4.1.0"></script>
+    <script src="/js/od-detail-renderer.js?v=20261217b"></script>
+  <script src="/js/pages/controller.page.js?v=20261217b"></script>
+  <script src="/js/pages/controller.enhancements.js?v=4.1.1-rh1"></script>
   <script src="/js/pages/controller.routes.js"></script>
 
   

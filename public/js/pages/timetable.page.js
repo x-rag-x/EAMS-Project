@@ -190,7 +190,7 @@ const notify = (message, type = 'info') => {
   // Any faculty double-booked notification must be rendered via black showToast
   if (type === 'black' || (typeof message === 'string' && /Faculty double-booked/i.test(message))) {
     const formatted = typeof message === 'string' && message.startsWith('<re-icon icon="x-circle"></re-icon>') ? message : `<re-icon icon="x-circle"></re-icon> ${message}`;
-    if (typeof showToast === 'function') return showToast(formatted, 'black');
+    if (typeof dbToast === 'function') return dbToast(formatted, 'black');
   }
   // User Requirement 1: Live updating sync text near [Draft — unpublished] instead of spammy dbToast
   if (type === 'saving') {
@@ -200,18 +200,18 @@ const notify = (message, type = 'info') => {
   if (type === 'success') {
 updateLiveSyncFromCurrentState();
     const isSilentSave = typeof message === 'string' && (/saved/i.test(message) || /relocated/i.test(message) || /slot/i.test(message) || /draft/i.test(message) || /auto-fixed/i.test(message) || /copied/i.test(message));
-    if (!isSilentSave && typeof showToast === 'function') {
-      showToast(message, 'success');
+    if (!isSilentSave && typeof dbToast === 'function') {
+      dbToast(message, 'success');
     }
     return;
   }
   if (type === 'error') {
     setLiveSyncStatus('error', 'Error');
     if (typeof dbToast === 'function') return dbToast(message, 'error');
-    if (typeof showToast === 'function') return showToast(message, 'error');
+    if (typeof dbToast === 'function') return dbToast(message, 'error');
     return;
   }
-  if (typeof showToast === 'function') return showToast(message, type);
+  if (typeof dbToast === 'function') return dbToast(message, type);
   if (typeof showPopup === 'function') return showPopup(message, 'Timetable System', type || 'info');
 };
 window.notify = notify;
@@ -967,7 +967,7 @@ async function switchEnv(targetEnv) {
                 tabEntry.prodLoaded = true;
               }
             } catch (err) {
-              if (typeof dbToast === 'function') dbToast('Loading the timetable didn’t work. Wait a few seconds and try again.', 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t load the timetable', 'error', err);
             }
           } else {
             try {
@@ -980,7 +980,7 @@ async function switchEnv(targetEnv) {
               tabEntry.production = prodEntries;
               tabEntry.prodLoaded = true;
             } catch (err) {
-              if (typeof dbToast === 'function') dbToast('Loading the timetable didn’t work. Wait a few seconds and try again.', 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t load the timetable', 'error', err);
             }
           }
         }
@@ -2373,12 +2373,12 @@ async function checkActiveForceEditConsole() {
           finishResolve();
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('The edit window wasn’t checked. Check your connection and try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('The edit window wasn’t checked', 'error', err);
       }
     });
   } catch (err) {
     console.warn('[checkActiveForceEditConsole] Error:', err.message);
-    if (typeof dbToast === 'function') dbToast('The edit window wasn’t checked. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('The edit window wasn’t checked', 'error', err);
   }
 }
 window.checkActiveForceEditConsole = checkActiveForceEditConsole;
@@ -3164,7 +3164,7 @@ updateLiveSyncFromCurrentState();
       }) : Promise.resolve()
     ]).catch(err => console.warn('Background sync warning:', err.message));
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Couldn’t load the timetable. Please try again in a moment.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t load the timetable', 'error', err);
     state.entries = [];
     state.production = [];
     state.loading = false;
@@ -3582,7 +3582,7 @@ async function forceSaveTimetable() {
     console.error('[forceSaveTimetable error]:', err);
     state.saving = false;
     setLiveSyncStatus('error', 'Force Push Failed');
-    if (typeof dbToast === 'function') dbToast('Force save failed. Please try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Force save failed', 'error', err);
   } finally {
     state.saving = false;
     if (window.TimetableNet?.resumeHeartbeat) {
@@ -6591,8 +6591,8 @@ function toggleFreezePanes() {
       : 'Click to freeze Day & Timing headers on scroll';
   });
 
-  if (typeof showToast === 'function') {
-    showToast(state.freezePanes ? 'Day & Timing headers frozen on scroll' : 'Day & Timing headers unfrozen');
+  if (typeof dbToast === 'function') {
+    dbToast(state.freezePanes ? 'Day & Timing headers frozen on scroll' : 'Day & Timing headers unfrozen');
   }
 }
 window.toggleFreezePanes = toggleFreezePanes;
@@ -7582,9 +7582,8 @@ function dashboardView() {
       departments: (_masterData && _masterData.departments) || [],
       workloadPolicies: (_masterData && _masterData.workloadPolicies) || [],
       userDeptId: (activeUser.deptId && (activeUser.deptId._id || activeUser.deptId)) || '',
-      saveWorkloadPolicy: async (deptId, designationRules) => {
-        if (typeof dbToast === 'function') dbToast('Saving workload policy…', 'saving');
-        try {
+      saveWorkloadPolicy: async (deptId, designationRules, triggerBtn) => {
+        const runSave = async () => {
           const res = await apiCall('PUT', `/workload-policy/${encodeURIComponent(deptId)}`, { designationRules });
           const saved = (res && res.data) || res;
           if (saved && saved.deptId) {
@@ -7612,11 +7611,18 @@ function dashboardView() {
             });
             _masterData.workloadPolicyByDept[dId] = map;
           }
-          if (typeof dbToast === 'function') dbToast('Workload policy saved.', 'success');
           render();
           return saved;
+        };
+        try {
+          if (triggerBtn && typeof withBtn === 'function') {
+            return await withBtn(triggerBtn, { busy: 'Saving…', done: 'Saved' }, runSave);
+          }
+          const saved = await runSave();
+          if (typeof dbToast === 'function') dbToast('Workload policy saved.', 'success');
+          return saved;
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast((err && err.message) || 'Failed to save workload policy.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t save the workload policy', 'error', err);
           throw err;
         }
       }
@@ -9245,7 +9251,7 @@ async function loadSubjectsData() {
   } catch (err) {
     console.error('Failed to load subjects:', err);
     state.subjectsList = [];
-    if (typeof dbToast === 'function') dbToast('Unable to load the timetable right now. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Unable to load the timetable right now', 'error', err);
   } finally {
     state.loadingSubjects = false;
     state.loading = false;
@@ -10414,7 +10420,7 @@ async function deleteTtSubject(id) {
       bindSubjectsView();
     }
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Couldn’t delete the subject. Please try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t delete the subject', 'error', err);
   }
 }
 
@@ -10483,7 +10489,7 @@ async function loadDashboardCockpit(force = false) {
     }
   } catch (err) {
     console.error('[loadDashboardCockpit error]:', err);
-    if (typeof dbToast === 'function') dbToast('Loading the timetable didn’t work. Wait a few seconds and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t load the timetable', 'error', err);
   } finally {
     state.loadingDashboard = false;
   }
@@ -12584,7 +12590,7 @@ function openCockpitPanelModal(panelKey, d) {
           await assignTask();
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Unable to assign the substitute right now. Please try again in a moment.', 'error');
+        if (typeof dbToast === 'function') dbToast('Unable to assign the substitute right now', 'error', err);
       }
     });
   });
@@ -12620,7 +12626,7 @@ function openCockpitPanelModal(panelKey, d) {
           btn.classList.add('nudged');
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t send the attendance reminder. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t send the attendance reminder', 'error', err);
       }
     });
   });
@@ -13116,7 +13122,7 @@ function bindDashboardCockpit() {
           btn.classList.add('nudged');
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t send the attendance reminder. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t send the attendance reminder', 'error', err);
       }
     });
   });
@@ -13150,7 +13156,7 @@ function bindDashboardCockpit() {
           await assignTask();
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Unable to assign the substitute right now. Please try again in a moment.', 'error');
+        if (typeof dbToast === 'function') dbToast('Unable to assign the substitute right now', 'error', err);
       }
     });
   });
@@ -13203,7 +13209,7 @@ function bindDashboardCockpit() {
           btn.textContent = 'Dispatched';
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t send the restart command to the board. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t send the restart command to the board', 'error', err);
       }
     });
   });
@@ -13359,7 +13365,7 @@ function openEmergencyRoomReassignModal(targetHallNo) {
         await afterReassign();
       }
     } catch (err) {
-      if (typeof dbToast === 'function') dbToast('Couldn’t reassign the room. Wait a few seconds and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t reassign the room', 'error', err);
     }
   });
 }
@@ -14696,7 +14702,7 @@ async function contextAction(action, menu, triggerEvent) {
         await runSub();
       }
     } catch (_) {
-      if (typeof dbToast === 'function') dbToast('Finding a substitute didn’t work. Give it another try.', 'error');
+      if (typeof dbToast === 'function') dbToast('Finding a substitute didn’t work', 'error', _);
     }
     hideContextMenu();
     return;
@@ -14715,7 +14721,7 @@ async function contextAction(action, menu, triggerEvent) {
         await runCopy();
       }
     } catch (_) {
-      if (typeof dbToast === 'function') dbToast('Unable to copy the slot right now. Try again, or reload the page if it keeps happening.', 'error');
+      if (typeof dbToast === 'function') dbToast('Unable to copy the slot right now', 'error', _);
     }
     hideContextMenu();
     return;
@@ -14766,7 +14772,7 @@ async function contextAction(action, menu, triggerEvent) {
         await runStash();
       }
     } catch (_) {
-      if (typeof dbToast === 'function') dbToast('We couldn’t save the slot to your stash just now. Please try again in a moment.', 'error');
+      if (typeof dbToast === 'function') dbToast('We couldn’t save the slot to your stash just now', 'error', _);
     }
     hideContextMenu();
     return;
@@ -15004,7 +15010,7 @@ function openSubstituteFinderModal(entry, target = {}) {
         cleanup();
       }
     } catch (_) {
-      if (typeof dbToast === 'function') dbToast('Couldn’t revert the substitution. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t revert the substitution', 'error', _);
     }
   });
 
@@ -15105,7 +15111,7 @@ function openSubstituteFinderModal(entry, target = {}) {
               cleanup();
             }
           } catch (_) {
-            if (typeof dbToast === 'function') dbToast('Unable to assign the substitute right now. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Unable to assign the substitute right now', 'error', _);
           }
         });
       });
@@ -16794,8 +16800,8 @@ function fcmApplyAction() {
       bannerCode.textContent = `${_fcmSelectedPeriod} · ${dayVal}`;
     }
     closeFacultyConflictModal();
-    if (typeof showToast === 'function') {
-      showToast(`Updated Start Period to ${_fcmSelectedPeriod}. You can now save the entry.`, 'success');
+    if (typeof dbToast === 'function') {
+      dbToast(`Updated Start Period to ${_fcmSelectedPeriod}. You can now save the entry.`, 'success');
     }
     return;
   }
@@ -16806,8 +16812,8 @@ function fcmApplyAction() {
     if (teacherInput) teacherInput.value = _fcmSelectedTeacher;
     if (teacherSearch) teacherSearch.value = _fcmSelectedTeacher;
     closeFacultyConflictModal();
-    if (typeof showToast === 'function') {
-      showToast(`Assigned ${_fcmSelectedTeacher} as teaching faculty. You can now save the entry.`, 'success');
+    if (typeof dbToast === 'function') {
+      dbToast(`Assigned ${_fcmSelectedTeacher} as teaching faculty. You can now save the entry.`, 'success');
     }
     return;
   }
@@ -16824,8 +16830,8 @@ function fcmSwitchToClass(className) {
     state.filterSection = className;
     render();
   }
-  if (typeof showToast === 'function') {
-    showToast(`Switched workspace to ${className} timetable.`, 'info');
+  if (typeof dbToast === 'function') {
+    dbToast(`Switched workspace to ${className} timetable.`, 'info');
   }
 }
 
@@ -17099,7 +17105,7 @@ async function savePreset() {
       render();
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('We couldn’t save the layout preset just now. Try again, or reload the page if it keeps happening.', 'error');
+    if (typeof dbToast === 'function') dbToast('We couldn’t save the layout preset just now', 'error', err);
   }
 }
 
@@ -17120,7 +17126,7 @@ async function deletePreset(id) {
     render();
     notify('Preset deleted.', 'success');
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Couldn’t delete the layout preset. Please try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t delete the layout preset', 'error', err);
   }
 }
 
@@ -17299,7 +17305,7 @@ function openSavePublishModal() {
         closeModal();
       }
     } catch (_) {
-      if (typeof dbToast === 'function') dbToast('Saving the version didn’t work. Check your connection and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Couldn’t save the version', 'error', _);
     }
   });
 
@@ -17368,7 +17374,7 @@ function openSavePublishModal() {
         closeModal();
       }
     } catch (_) {
-      if (typeof dbToast === 'function') dbToast('Something went wrong while submitting the class. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Something went wrong while submitting the class', 'error', _);
     }
   });
 }
@@ -18902,7 +18908,7 @@ function openPublishWorkflowModal(preview) {
           closeModal();
         }
       } catch (_) {
-        if (typeof dbToast === 'function') dbToast('Something went wrong while submitting the class. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Something went wrong while submitting the class', 'error', _);
       }
     });
   }
@@ -19039,7 +19045,7 @@ async function openVersionCompare(aId, bId) {
     backdrop.querySelector('.close-compare-modal')?.addEventListener('click', () => backdrop.remove());
     backdrop.addEventListener('click', e => { if (e.target === backdrop) backdrop.remove(); });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Couldn’t compare the versions. Please try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t compare the versions', 'error', err);
   }
 }
 
@@ -19081,7 +19087,7 @@ async function restoreVersion(vId, btn = null) {
         await restoreDevTask();
       }
     } catch (err) {
-      if (typeof dbToast === 'function') dbToast('The version wasn’t restored. Please try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('The version wasn’t restored', 'error', err);
     }
     return;
   }
@@ -19118,7 +19124,7 @@ async function restoreVersion(vId, btn = null) {
       await restoreProdTask();
     }
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('The version wasn’t restored. Please try again.', 'error');
+    if (typeof dbToast === 'function') dbToast('The version wasn’t restored', 'error', err);
   }
 }
 
@@ -19354,7 +19360,7 @@ async function inspectDevVersionActions(vId) {
     backdrop.querySelectorAll('.close-dev-inspect').forEach(b => b.addEventListener('click', () => backdrop.remove()));
     backdrop.addEventListener('click', e => { if (e.target === backdrop) backdrop.remove(); });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Couldn’t load version action log.', 'error');
+    if (typeof dbToast === 'function') dbToast('Couldn’t load version action log', 'error', err);
   }
 }
 
@@ -20085,7 +20091,7 @@ function bindDragDrop() {
 
       if (entry && entry.pinned) {
         event.preventDefault();
-        if (typeof showToast === 'function') showToast('Pinned slot is locked and cannot be moved (Rule PER-12).', 'warn');
+        if (typeof dbToast === 'function') dbToast('Pinned slot is locked and cannot be moved (Rule PER-12).', 'warn');
         else notify('Pinned slot is locked and cannot be moved (Rule PER-12).', 'warn');
         return;
       }
@@ -20321,8 +20327,8 @@ async function onSectionChange(newSection) {
             state.entries = flat;
             state.devDraftTrackId = (sec && sec.draftTrackId) || state.devDraftTrackId;
           }
-        }).catch(() => {
-          if (typeof dbToast === 'function') dbToast('Unable to load the timetable right now. Check your connection and try again.', 'error');
+        }).catch((_dbErr) => {
+          if (typeof dbToast === 'function') dbToast('Unable to load the timetable right now', 'error', _dbErr);
         });
       }
       return;
@@ -22069,7 +22075,7 @@ function syncUserStateToDb(partialState = {}, btn = null) {
       }
     } catch (err) {
       console.warn('[syncUserStateToDb] Warning:', err);
-      if (typeof dbToast === 'function') dbToast('Something went wrong while saving your view settings. Please try again in a moment.', 'error');
+      if (typeof dbToast === 'function') dbToast('Something went wrong while saving your view settings', 'error', err);
     }
   }, 1000);
 }

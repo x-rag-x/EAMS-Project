@@ -980,7 +980,7 @@
           });
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t open the classes in the Matrix. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t open the classes in the Matrix', 'error', err);
       }
       return null;
     }
@@ -1014,7 +1014,7 @@
           const res = await get(`/timetable/workspaces/${encodeURIComponent(wsId)}`);
           return this._openAllInMatrix(res.workspace || ws, Boolean(res.workspace && res.workspace.isDefault), res.drafts || []);
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t load the classes of this workspace. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t load the classes of this workspace', 'error', err);
           return null;
         }
       }
@@ -1055,7 +1055,7 @@
             if (this.page && this.page.workspace && String(this.page.workspace._id) === String(wsId)) await this.reloadPage();
             else await this.refresh();
           } catch (err) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t rename the workspace. Please try again.', 'error');
+            if (typeof dbToast === 'function') dbToast('Couldn’t rename the workspace', 'error', err);
             fail(err.message || 'The workspace could not be renamed.');
             okBtn.disabled = false;
           }
@@ -1084,7 +1084,7 @@
             await runDelete();
           }
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t complete that action. Give it another try.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t complete that action', 'error', err);
         }
         return this.refresh();
       }
@@ -1209,7 +1209,7 @@
         if (seq !== this._detailReqSeq) return null;
         this.pageLoading = false;
         if (this._alive() && !this.page) this.render();
-        if (typeof dbToast === 'function') dbToast('Couldn’t open the workspace. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t open the workspace', 'error', err);
       }
       return null;
     }
@@ -1250,7 +1250,7 @@
         if (seq !== this._detailReqSeq) return;
         this.pageLoading = false;
         if (this._alive() && !this.page) this.render();
-        if (typeof dbToast === 'function') dbToast('Couldn’t open the main drafts. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t open the main drafts', 'error', err);
       }
     }
 
@@ -1365,7 +1365,7 @@
             return res;
           });
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Unable to create the workspace right now. Please try again in a moment.', 'error');
+          if (typeof dbToast === 'function') dbToast('Unable to create the workspace right now', 'error', err);
           fail(err.message || 'The workspace could not be created.');
         }
         return null;
@@ -1401,7 +1401,7 @@
             dlg.close();
           }
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t add the classes. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t add the classes', 'error', err);
           dlg.$('.tt-hub-form-error').textContent = err.message || 'The classes could not be added.';
           ok.disabled = false;
         }
@@ -1422,7 +1422,7 @@
           await runRemove();
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t remove the class from the workspace. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t remove the class from the workspace', 'error', err);
       }
       await this.reloadPage();
     }
@@ -1435,7 +1435,7 @@
       try {
         plan = await get(`/timetable/workspaces/${encodeURIComponent(ws._id)}/publish-plan`);
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Couldn’t check the workspace drafts for publishing. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Couldn’t check the workspace drafts for publishing', 'error', err);
         return null;
       }
       const rows = plan.classes || [];
@@ -1533,7 +1533,7 @@
             afterCopy(res);
           }
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t copy the drafts into the main drafts. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t copy the drafts into the main drafts', 'error', err);
           const rawMsg = String((err && err.message) || '');
           const cleanMsg = /failed to fetch|networkerror|load failed/i.test(rawMsg)
             ? 'Connection to the server was interrupted while copying drafts. Please try again.'
@@ -1717,7 +1717,7 @@
           this.reloadPage().catch(() => {});
         } catch (err) {
           submitting = false;
-          if (typeof dbToast === 'function') dbToast('Could not submit the drafts for approval. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Could not submit the drafts for approval', 'error', err);
           setError(err.message || 'Submission failed. Please try again.');
           ok.disabled = false;
           okLabel.textContent = `Submit ${selectedIds.length} draft${selectedIds.length === 1 ? '' : 's'} to HoD`;
@@ -1760,7 +1760,7 @@
             dlg.close();
           }
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t switch the main draft. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t switch the main draft', 'error', err);
           dlg.$('.tt-hub-form-error').textContent = err.message || 'The draft could not be switched.';
           btn.disabled = false;
         }

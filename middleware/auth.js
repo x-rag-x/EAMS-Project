@@ -185,11 +185,14 @@ async function authMiddleware(req, res, next) {
     const user = await model.findOne(userQuery).select('+mustChangePassword +passwordChangedAt');
     if (!user) { return res.status(401).json({ error: 'User not found' }); }
     if (user.active === false) {
-      return res.status(401).json({ error: 'Account is deactivated. Please contact administrator.' });
+      return res.status(401).json({ error: 'Account is deactivated. Please contact administrator.', code: 'ACCOUNT_DEACTIVATED' });
     }
     const shadowInfo = await getCachedShadowStatus(user.trackId || decoded.trackId);
     if (isShadowStatusAdminBlocked(shadowInfo)) {
-      return res.status(401).json({ error: 'Account is inactive, suspended, or locked. Please contact administrator.' });
+      const statusCode = shadowInfo && shadowInfo.status
+        ? `ACCOUNT_${String(shadowInfo.status).trim().toUpperCase()}`
+        : 'ACCOUNT_INACTIVE';
+      return res.status(401).json({ error: 'Account is inactive, suspended, or locked. Please contact administrator.', code: statusCode });
     }
 
     if (!decoded.sessionId) {

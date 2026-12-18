@@ -1,3 +1,29 @@
+## 🔹 `v3.8` — 18 December 2026 *(DB Toast & Minor Improvments)*
+
+This release unifies notifications across every portal with plain-English error explanations and button spinners, upgrades On-Duty details and approval tracking across Teacher, Controller, and Student portals, adds an account Restriction History log with clear restricted sign-in messages, and introduces a pre-run matrix verification gate for Timetable AutoGen following `v3.7`.
+
+### **Notifications & Button Loading States**
+- **Unified `dbToast` & Plain-English Errors**: Standardized all portal notifications onto one toast system with clean vertical stacking, duplicate suppression, and hover timers that reset to full duration on leave, while translating technical errors and missing fields into clear everyday messages.
+- **Inline Button Spinners**: Replaced transient saving and loading toast messages across portals with inline button spinners that show live progress directly on the clicked button.
+
+### **OD Details, HoD Isolation & Approval History**
+- **Complete OD Details & Workflow Tracker**: Added a shared OD detail view across Teacher, Controller, and Student portals displaying full event details, coverage periods, recent Leave and OD history, and a visual Mentor → Class Advisor → HoD approval progress tracker.
+- **Teacher HoD Isolation & Leave History**: Removed HoD-stage ODs and HoD escalation buttons from the Teacher portal so they appear only on the Controller page, and added a Leave Approval History tab so every teacher can review both OD and Leave decisions in one place.
+- **Controller Approval History**: Added a Pending Queue and History of Approvals switcher in the Controller Inbox with category, outcome, and search filters covering Student OD, Student Leave, Faculty Leave, Attendance Unlocks, and Sub-Admin Access decisions.
+
+### **Account Restrictions, Sign-In Clarity & Control User Grid**
+- **Restriction History Log**: Added a dedicated Restriction History tab in Control Panel User Grid tracking account restrictions, unrestrictions, and lockouts with reasons, filters, and one-click Unrestrict actions, while adding Restricted and Suspended controls across User Grid and Teachers management.
+- **Clear Restricted Sign-In Messages**: Updated sign-in and session checks so restricted, suspended, locked, or deactivated accounts clearly display that the account is restricted or deactivated instead of showing a misleading "Session expired" message.
+- **Session & Password Security Sync**: Ensured forced export-security restrictions cleanly end active sessions, prevented tab refreshes on export authorization links from replaying used codes, and preserved admin restrictions during Control Panel password resets.
+
+### **Timetable AutoGen Pre-Run Verification**
+- **Freeze-Then-Fill Verify Class Matrices**: Added a pre-run verification gate before AutoGen starts that defaults existing Production classes to Account, warns when skipping a class with shared faculty or rooms, blocks faculty clashes, room clashes, missing assignments, and over-placed subjects, shows remaining Faculty, Subject, and Class workloads, and verifies consecutive lab and slot feasibility.
+- **Weft Verify Modal & Stale-Data Protection**: Redesigned the Verify Class Matrices dialog in the Weft palette with collapsible department groups, live frozen resource counters, and stale-Production checks that write generated drafts strictly to Development.
+
+### `Total 118 Files changed and updated in v3.8`
+
+---
+
 ## 🔹 `v3.7` — 16 December 2026 *(Bugs & Fixes)*
 
 This release adds AutoGen pre-run class verification locks and per-staff workload overrides, upgrades exports with portrait PDFs and *All Faculty Matrix*, introduces one-click Auto-Substitution syncing, TTC Auto-Suggest, Campus Pulse, Defaulter Warnings, and Retroactive OD/Medical credit (`TR-RETRO-xxxxxx`), redesigns Teacher Approvals and Subject Coverage modals, and wires Exam Hall Shifts, `.ics` exports, and real Google Drive log archival following `v3.6`.

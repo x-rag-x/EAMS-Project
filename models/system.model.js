@@ -26,7 +26,7 @@ const LoginHistorySchema = new mongoose.Schema({
     userAgent:    { type: String, maxlength: 2048, trim: true },
     loginTime:    { type: Date },
     logoutTime:   { type: Date },
-    logoutMethod: { type: String, enum: ['manual', 'auto', 'forced', 'admin_reset', 'unknown_report', 'password_change', null], default: null, maxlength: 64, trim: true },
+    logoutMethod: { type: String, enum: ['manual', 'auto', 'forced', 'admin_reset', 'account_deactivated', 'unknown_report', 'password_change', null], default: null, maxlength: 64, trim: true },
     deviceType:   { type: String, enum: ['Desktop', 'Mobile', 'Tablet', 'Unknown'], maxlength: 64, trim: true },
     browser:      { type: String, enum: ['Chrome','Firefox','Edge','Safari','Opera','Brave','Other'], maxlength: 64, trim: true },
     os:           { type: String, enum: ['Windows','Linux','MacOS','Android','iOS','Other'], maxlength: 64, trim: true },

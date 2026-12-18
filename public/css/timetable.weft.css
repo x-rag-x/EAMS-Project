@@ -691,7 +691,8 @@ html:not(.msb-collapsed) .msb .msb-brand {
 }
 
 /* ── AutoGen Studio (.ags-root) ──────────────────────────────────────────────────────── */
-.ags-root {
+.ags-root,
+.ags-portal-host {
   --ag-ink: #1d1b3a;
   --ag-ink-2: #3d3a63;
   --ag-ink-3: #5c5a80;

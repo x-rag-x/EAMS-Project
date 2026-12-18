@@ -333,7 +333,7 @@
     state.cascadedIds.clear();
     setSyncStatus('saved', 'Saved');
     if (typeof root.showToast === 'function') {
-      root.showToast('Rule changes undone', 'info');
+      root.dbToast('Rule changes undone', 'info');
     }
     refreshView();
   }
@@ -514,7 +514,7 @@
     state.pendingWorkloadChange = false;
     setSyncStatus('saved', 'Saved');
     if (typeof root.showToast === 'function') {
-      root.showToast('Workload policy changes undone', 'info');
+      root.dbToast('Workload policy changes undone', 'info');
     }
     refreshView();
   }
@@ -680,7 +680,7 @@
     state.timingSetsError = '';
     setSyncStatus('saved', 'Saved');
     if (typeof root.showToast === 'function') {
-      root.showToast('Bell Timing Set changes undone', 'info');
+      root.dbToast('Bell Timing Set changes undone', 'info');
     }
     refreshView();
   }

@@ -35,10 +35,7 @@
   }
 
   function toast(msg, kind = 'info') {
-    if (typeof showToast === 'function') return showToast(msg, kind);
-    if (window.toast && typeof window.toast[kind] === 'function') return window.toast[kind](msg);
-    if (window.toast && typeof window.toast.info === 'function') return window.toast.info(msg);
-    if (typeof notify === 'function') return notify(msg, kind);
+    if (typeof window.dbToast === 'function') return window.dbToast(msg, kind || 'info');
   }
 
   async function apiReq(method, url, body = null) {
@@ -172,7 +169,7 @@
       else if (Array.isArray(deptRes?.departments)) depts = deptRes.departments;
       else if (Array.isArray(deptRes?.data)) depts = deptRes.data;
     } catch (err) {
-      if (typeof dbToast === 'function') dbToast('Something went wrong while updating sharing. Please try again in a moment.', 'error');
+      if (typeof dbToast === 'function') dbToast('Something went wrong while updating sharing', 'error', err);
       return;
     }
 
@@ -560,7 +557,7 @@
         });
       } catch (err) {
         showErr(err.message);
-        if (typeof dbToast === 'function') dbToast('Something went wrong while updating sharing. Check your connection and try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Something went wrong while updating sharing', 'error', err);
       }
     });
 
@@ -583,7 +580,7 @@
           bg.querySelector('#tt-link-url').value = `${window.location.origin}/timetable?shareCode=${data.code}`;
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Something went wrong while updating the share link. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Something went wrong while updating the share link', 'error', err);
       }
     };
     bg.querySelector('#tt-link-enabled').addEventListener('change', syncLinkUI);
@@ -602,7 +599,7 @@
           await runCopy();
         }
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Unable to copy the share link. Please try again.', 'error');
+        if (typeof dbToast === 'function') dbToast('Unable to copy the share link', 'error', err);
       }
     });
     bg.querySelector('#tt-link-reset-btn').addEventListener('click', async () => {
@@ -618,7 +615,7 @@
           return data;
         });
       } catch (err) {
-        if (typeof dbToast === 'function') dbToast('Unable to reset the share link right now. Give it another try.', 'error');
+        if (typeof dbToast === 'function') dbToast('Unable to reset the share link right now', 'error', err);
       }
     });
 
@@ -704,7 +701,7 @@
               });
               await refreshSharesAndLinks();
             } catch (err) {
-              if (typeof dbToast === 'function') dbToast('Unable to update the share level right now. Please try again.', 'error');
+              if (typeof dbToast === 'function') dbToast('Unable to update the share level right now', 'error', err);
             }
           });
         });
@@ -724,7 +721,7 @@
                 await runRevoke();
               }
             } catch (err) {
-              if (typeof dbToast === 'function') dbToast('Couldn’t revoke share access. Please try again.', 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t revoke share access', 'error', err);
             }
           });
         });
@@ -784,7 +781,7 @@
                 await runApprove();
               }
             } catch (err) {
-              if (typeof dbToast === 'function') dbToast('Couldn’t approve the access request. Please try again.', 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t approve the access request', 'error', err);
             }
           });
         });
@@ -802,7 +799,7 @@
                 await runDecline();
               }
             } catch (err) {
-              if (typeof dbToast === 'function') dbToast('Couldn’t decline the access request. Please try again.', 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t decline the access request', 'error', err);
             }
           });
         });
@@ -1130,7 +1127,7 @@
                 await runReply();
               }
             } catch (_) {
-              if (typeof dbToast === 'function') dbToast('Couldn’t post reply right now. Please try again.', 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t post reply right now', 'error', _);
             }
           });
         });
@@ -1148,7 +1145,7 @@
                 await runResolve();
               }
             } catch (err) {
-              if (typeof dbToast === 'function') dbToast('Couldn’t resolve the comment thread. Please try again.', 'error');
+              if (typeof dbToast === 'function') dbToast('Couldn’t resolve the comment thread', 'error', err);
             }
           });
         });
@@ -1190,7 +1187,7 @@
             }
           }
         } catch (err) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t post the comment. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t post the comment', 'error', err);
         }
       });
     }

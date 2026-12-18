@@ -171,8 +171,15 @@
     var p = fetch(url, fetchOpts).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (res.status === 401) {
-          if (typeof global.dbToast === 'function') global.dbToast('Session expired. Please sign in again.', 'error');
-          throw new Error(data.error || 'Unauthorized');
+          var reason = (typeof global.resolveAuthLogoutReason === 'function')
+            ? global.resolveAuthLogoutReason(data)
+            : 'timeout';
+          if (typeof global.doLogout === 'function') {
+            global.doLogout(reason);
+          } else if (typeof global.dbToast === 'function') {
+            global.dbToast((data && data.error) || 'Your session has expired. Please sign in again.', 'error');
+          }
+          throw new Error((data && data.error) || 'Unauthorized');
         }
         if (res.status === 403) {
           if (typeof global.dbToast === 'function') global.dbToast(data.error || 'Access denied for your role.', 'warning');

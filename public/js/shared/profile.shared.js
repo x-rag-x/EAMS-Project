@@ -188,7 +188,6 @@
 
   function toast(message, type) {
     if (typeof window.dbToast === 'function') window.dbToast(message, type || 'info');
-    else if (typeof window.showToast === 'function') window.showToast(message, type);
   }
 
   function runBtn(btn, opts, fn) {
@@ -218,7 +217,13 @@
       options.body = JSON.stringify(body);
     }
     return fetch(url, options).then(function (res) {
-      if (res.status === 401 && typeof window.doLogout === 'function') { window.doLogout('timeout'); throw new Error('Session expired'); }
+      if (res.status === 401 && typeof window.doLogout === 'function') {
+        return res.clone().json().catch(function () { return null; }).then(function (d401) {
+          var reason = typeof window.resolveAuthLogoutReason === 'function' ? window.resolveAuthLogoutReason(d401) : 'timeout';
+          window.doLogout(reason);
+          throw new Error((d401 && d401.error) || 'Session expired');
+        });
+      }
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (!res.ok || (data && data.error)) throw new Error((data && data.error) || 'Request failed (' + res.status + ')');
         return data;

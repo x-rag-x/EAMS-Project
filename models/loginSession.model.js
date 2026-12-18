@@ -28,7 +28,7 @@ const LoginSessionSchema = new mongoose.Schema({
   expiresAt:    { type: Date, required: true },
   active:       { type: Boolean, default: true, index: true },
   logoutAt:     { type: Date, default: null },
-  logoutMethod: { type: String, enum: ['manual', 'auto', 'forced', 'admin_reset', 'unknown_report', 'password_change', null], default: null, maxlength: 64, trim: true },
+  logoutMethod: { type: String, enum: ['manual', 'auto', 'forced', 'admin_reset', 'account_deactivated', 'unknown_report', 'password_change', null], default: null, maxlength: 64, trim: true },
   refreshHash:  { type: String, default: null, maxlength: 256 },
   authToken:    { type: String, default: null, maxlength: 2048, trim: true },
 }, { timestamps: true });

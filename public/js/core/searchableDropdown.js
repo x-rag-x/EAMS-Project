@@ -1259,20 +1259,21 @@
       this.menuEl.style.width = menuW + 'px';
       this.menuEl.style.minWidth = menuW + 'px';
       this.menuEl.style.maxWidth = 'min(92vw, 440px)';
-      if (shouldDropUp) {
-        this.menuEl.style.top = 'auto';
-        this.menuEl.style.bottom = (window.innerHeight - rect.top + 5) + 'px';
-      } else {
-        this.menuEl.style.top = (rect.bottom + 5) + 'px';
-        this.menuEl.style.bottom = 'auto';
-      }
-      if (shouldDropRight) {
-        this.menuEl.style.left = 'auto';
-        this.menuEl.style.right = Math.max(12, window.innerWidth - rect.right) + 'px';
-      } else {
-        this.menuEl.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - menuW - 12)) + 'px';
-        this.menuEl.style.right = 'auto';
-      }
+      this.menuEl.style.bottom = 'auto';
+      this.menuEl.style.right = 'auto';
+      this.menuEl.style.top = '0px';
+      this.menuEl.style.left = '0px';
+      // Measure fixed containing-block offset (handles transformed/animated .modal ancestors)
+      var cbRect = this.menuEl.getBoundingClientRect();
+      var menuH = this.menuEl.offsetHeight || 260;
+      var targetTop = shouldDropUp
+        ? Math.max(12, rect.top - menuH - 5)
+        : Math.min(window.innerHeight - menuH - 12, rect.bottom + 5);
+      var targetLeft = shouldDropRight
+        ? Math.max(12, rect.right - menuW)
+        : Math.max(12, Math.min(rect.left, window.innerWidth - menuW - 12));
+      this.menuEl.style.top = Math.round(targetTop - cbRect.top) + 'px';
+      this.menuEl.style.left = Math.round(targetLeft - cbRect.left) + 'px';
     }
 
     // Reset search query and focus search box, or scroll to selected item

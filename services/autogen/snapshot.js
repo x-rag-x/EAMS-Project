@@ -701,6 +701,20 @@ async function buildWorkspaceSnapshot(params = {}) {
     });
   }
 
+  // Req #7: Snapshot Production headTrackIds for accounted external classes too so stale checks detect live changes
+  const allClassById = new Map(allClassesDocs.map(c => [String(c._id), c]));
+  for (const refCid of accountedRefClassIds) {
+    if (targetClassIdSet.has(refCid)) continue;
+    const refProd = prodByClassId.get(refCid);
+    const refCls = allClassById.get(refCid);
+    baseVersions.push({
+      classId: refCid,
+      className: refCls?.name || refCid,
+      draftRevision: 0,
+      prodHeadTrackId: String(refProd?.headTrackId || '')
+    });
+  }
+
   // Combined groups relevant to target classes
   const combinedGroups = [];
   for (const s of semSetsDocs || []) {

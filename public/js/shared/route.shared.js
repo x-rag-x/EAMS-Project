@@ -146,7 +146,8 @@
       tabs: 'overview:overview users:usergrid pages:pages maintenance:maintenance ' +
         'data-safety:data-safety backup:backup drive:drive archive:archive recycle-bin:recycle-bin data:data broadcasts:broadcasts',
       subs: {
-        'data-safety': 'overview:overview backups:backups recover:recover export:export cleanup:cleanup'
+        'data-safety': 'overview:overview backups:backups recover:recover export:export cleanup:cleanup',
+        users: 'students:student teachers:teacher admins:admin attendance:attendance restriction-history:restriction-history'
       },
       pops: '9wpptv:ug-edit-modal:user hpw6kp:ug-att-modal:user mwfq22:recycle-inspect-modal:record ' +
         '2jt7dh:m-attendance-date'

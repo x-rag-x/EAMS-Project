@@ -1,0 +1,591 @@
+/* ==========================================================================
+   Muster OD Full Detail, Workflow Stepper & Student History UI
+   Botanical Green & Register-Paper Design System
+   ========================================================================== */
+
+.mod-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Student Summary Strip */
+.mod-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.mod-kpi-card {
+  background: var(--gP, #f4f7f5);
+  border: 1px solid var(--br, rgba(27, 77, 62, 0.14));
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: center;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.mod-kpi-card:hover {
+  border-color: var(--gM, #2e6b53);
+}
+
+.mod-kpi-val {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--gD, #1b4d3e);
+  line-height: 1.2;
+}
+
+.mod-kpi-val.is-warn {
+  color: #b45309;
+}
+
+.mod-kpi-val.is-danger {
+  color: #b91c1c;
+}
+
+.mod-kpi-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--tmu, #5b6b63);
+  margin-top: 3px;
+}
+
+/* Main OD Details Card */
+.mod-detail-card {
+  background: linear-gradient(160deg, var(--gP, #f6f9f7) 0%, #ffffff 100%);
+  border: 1.5px solid var(--br, rgba(27, 77, 62, 0.18));
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+
+.mod-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--br, rgba(27, 77, 62, 0.12));
+  flex-wrap: wrap;
+}
+
+.mod-event-title {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--gD, #1b4d3e);
+  line-height: 1.3;
+  margin: 0;
+}
+
+.mod-req-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+
+.mod-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gD, #1b4d3e);
+  background: var(--gLt, #e8f3ee);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.mod-sel-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--gM, #2e6b53);
+  border: 1px solid var(--br, rgba(27, 77, 62, 0.22));
+}
+
+.mod-cov-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--gD, #1b4d3e);
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.mod-days-sub {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tmu, #5b6b63);
+  text-align: right;
+  margin-top: 4px;
+}
+
+/* Taxonomy Chips Row (Category, Subtype, Level, Mode) */
+.mod-tax-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 14px;
+}
+
+.mod-tax-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #ffffff;
+  border: 1px solid var(--br, rgba(27, 77, 62, 0.16));
+  color: var(--td, #182721);
+}
+
+.mod-tax-chip span {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--tmu, #5b6b63);
+}
+
+.mod-tax-chip.is-cat {
+  background: var(--gLt, #e8f3ee);
+  border-color: rgba(27, 77, 62, 0.25);
+  color: var(--gD, #1b4d3e);
+}
+
+/* Structured Details Grid */
+.mod-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin-bottom: 12px;
+}
+
+.mod-field {
+  background: #ffffff;
+  border: 1px solid var(--br, rgba(27, 77, 62, 0.1));
+  border-radius: 10px;
+  padding: 9px 11px;
+}
+
+.mod-field.span-2 {
+  grid-column: span 2;
+}
+
+.mod-field-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--tmu, #5b6b63);
+  margin-bottom: 3px;
+}
+
+.mod-field-val {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--td, #182721);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.mod-period-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.mod-period-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--gLt, #e8f3ee);
+  color: var(--gD, #1b4d3e);
+}
+
+.mod-purpose-box {
+  background: #ffffff;
+  border: 1px solid var(--br, rgba(27, 77, 62, 0.12));
+  border-left: 3px solid var(--gM, #2e6b53);
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  color: var(--td, #182721);
+  line-height: 1.5;
+}
+
+.mod-docs-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.mod-doc-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--gLt, #e8f3ee);
+  color: var(--gD, #1b4d3e);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-decoration: none;
+  border: 1px solid rgba(27, 77, 62, 0.2);
+  transition: background 0.15s ease;
+}
+
+.mod-doc-link:hover {
+  background: var(--gD, #1b4d3e);
+  color: #ffffff;
+}
+
+/* Section Card (Workflow & Recent History) */
+.mod-section-card {
+  background: #ffffff;
+  border: 1px solid var(--br, rgba(27, 77, 62, 0.14));
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+
+.mod-section-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.mod-section-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--gD, #1b4d3e);
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Horizontal Workflow Stepper */
+.mod-stepper {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+  position: relative;
+}
+
+.mod-step {
+  position: relative;
+  background: var(--gP, #f6f9f7);
+  border: 1.5px solid var(--br, rgba(27, 77, 62, 0.14));
+  border-radius: 12px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mod-step.is-approved,
+.mod-step.is-skipped_merged {
+  background: #f0f9f4;
+  border-color: rgba(27, 77, 62, 0.35);
+}
+
+.mod-step.is-pending {
+  background: #fffbf0;
+  border-color: #d97706;
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.12);
+}
+
+.mod-step.is-rejected {
+  background: #fef2f2;
+  border-color: #dc2626;
+}
+
+.mod-step.is-returned {
+  background: #fff7ed;
+  border-color: #ea580c;
+}
+
+.mod-step-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mod-step-node {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  flex-shrink: 0;
+  background: #e5ece8;
+  color: var(--tmu, #5b6b63);
+}
+
+.mod-step.is-approved .mod-step-node,
+.mod-step.is-skipped_merged .mod-step-node {
+  background: var(--gD, #1b4d3e);
+  color: #ffffff;
+}
+
+.mod-step.is-pending .mod-step-node {
+  background: #d97706;
+  color: #ffffff;
+}
+
+.mod-step.is-rejected .mod-step-node {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.mod-step.is-returned .mod-step-node {
+  background: #ea580c;
+  color: #ffffff;
+}
+
+.mod-step-role {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--td, #182721);
+}
+
+.mod-step-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.mod-step.is-approved .mod-step-pill,
+.mod-step.is-skipped_merged .mod-step-pill {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.mod-step.is-pending .mod-step-pill {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.mod-step.is-rejected .mod-step-pill {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.mod-step.is-returned .mod-step-pill {
+  background: #ffedd5;
+  color: #9a3412;
+}
+
+.mod-step.is-upcoming .mod-step-pill,
+.mod-step.is-cancelled .mod-step-pill {
+  background: #edf2ef;
+  color: #5b6b63;
+}
+
+.mod-step-actor {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--td, #182721);
+  margin-top: 2px;
+}
+
+.mod-step-time {
+  font-size: 10.5px;
+  color: var(--tmu, #5b6b63);
+}
+
+.mod-step-remark {
+  margin-top: 4px;
+  font-size: 11px;
+  font-style: italic;
+  color: var(--td, #182721);
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 6px;
+  padding: 4px 7px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+/* Mini Inline Workflow Pills (for table rows & inbox cards) */
+.mod-mini-flow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.mod-mini-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.mod-mini-pill.is-approved,
+.mod-mini-pill.is-skipped_merged {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #bbf7d0;
+}
+
+.mod-mini-pill.is-pending {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fde68a;
+}
+
+.mod-mini-pill.is-rejected {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #fecaca;
+}
+
+.mod-mini-pill.is-returned {
+  background: #ffedd5;
+  color: #9a3412;
+  border-color: #fed7aa;
+}
+
+.mod-mini-pill.is-upcoming,
+.mod-mini-pill.is-cancelled {
+  background: var(--gP, #f4f7f5);
+  color: var(--tmu, #5b6b63);
+  border-color: var(--br, rgba(27, 77, 62, 0.14));
+}
+
+/* Recent Leave & OD History List */
+.mod-hist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.mod-hist-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--gP, #f6f9f7);
+  border: 1px solid var(--br, rgba(27, 77, 62, 0.1));
+  font-size: 12px;
+}
+
+.mod-hist-kind {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.mod-hist-kind.is-od {
+  background: var(--gLt, #e8f3ee);
+  color: var(--gD, #1b4d3e);
+}
+
+.mod-hist-kind.is-leave {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.mod-hist-status {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.mod-hist-status.is-approved { background: #dcfce7; color: #166534; }
+.mod-hist-status.is-rejected { background: #fee2e2; color: #991b1b; }
+.mod-hist-status.is-returned { background: #ffedd5; color: #9a3412; }
+.mod-hist-status.is-pending  { background: #fef3c7; color: #92400e; }
+.mod-hist-status.is-cancelled { background: #edf2ef; color: #5b6b63; }
+
+/* Controller Inbox Mode Switcher (Pending Queue vs History of Approvals) */
+.ctrl-inbox-mode-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--gP, #f4f7f5);
+  border: 1px solid var(--br, rgba(27, 77, 62, 0.18));
+  border-radius: 12px;
+  padding: 4px;
+}
+
+.ctrl-inbox-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--tmu, #5b6b63);
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 7px 14px;
+  border-radius: 9px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.16s ease;
+}
+
+.ctrl-inbox-mode-btn.act {
+  background: var(--gD, #1b4d3e);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(27, 77, 62, 0.18);
+}
+
+.ctrl-inbox-mode-btn .mode-pill {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.ctrl-inbox-mode-btn.act .mode-pill {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+@media (max-width: 640px) {
+  .mod-grid {
+    grid-template-columns: 1fr;
+  }
+  .mod-field.span-2 {
+    grid-column: span 1;
+  }
+  .mod-kpi-strip {
+    grid-template-columns: 1fr;
+  }
+}

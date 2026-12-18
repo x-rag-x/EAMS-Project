@@ -47,7 +47,7 @@
   }
 
   function say(msg, type) {
-    if (typeof showToast === 'function') showToast(msg, type || 'info');
+    if (typeof dbToast === 'function') dbToast(msg, type || 'info');
   }
 
   function esc(v) {
@@ -521,10 +521,10 @@
             fetchDiagnostics();
             return d;
           });
-        }).catch(function () {
+        }).catch(function (_dbErr) {
           stopBtn.removeAttribute('data-armed');
           stopBtn.textContent = 'Stop timetable maintenance';
-          if (typeof dbToast === 'function') dbToast('Couldn’t stop the timetable maintenance window. Please try again.', 'error');
+          if (typeof dbToast === 'function') dbToast('Couldn’t stop the timetable maintenance window', 'error', _dbErr);
         });
       });
     }
@@ -869,8 +869,8 @@
         loadActivityLog();
         return d;
       });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Couldn’t notify the teachers. Please try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t notify the teachers', 'error', _dbErr);
     });
   }
 
@@ -882,8 +882,8 @@
         fetchDiagnostics();
         return d;
       });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Retrying the failed emails didn’t work. Please try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t retry the failed emails', 'error', _dbErr);
     });
   }
 
@@ -1176,8 +1176,8 @@
         fetchDiagnostics();
         return d;
       });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Couldn’t schedule the maintenance window. Please try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t schedule the maintenance window', 'error', _dbErr);
     });
   }
 
@@ -1747,8 +1747,8 @@
         loadActivityLog();
         return d;
       });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('We couldn’t save the maintenance settings just now. Please try again in a moment.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('We couldn’t save the maintenance settings just now', 'error', _dbErr);
     });
   }
 
@@ -1801,8 +1801,8 @@
         loadActivityLog();
         return d;
       });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('Couldn’t save the maintenance settings. Please try again.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t save the maintenance settings', 'error', _dbErr);
     });
   }
 
@@ -1888,8 +1888,8 @@
         loadActivityLog();
         return upd;
       });
-    }).catch(function () {
-      if (typeof dbToast === 'function') dbToast('The maintenance settings weren’t saved. Please try again in a moment.', 'error');
+    }).catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast('Couldn’t save the maintenance settings', 'error', _dbErr);
     });
   }
 
@@ -2040,8 +2040,8 @@
               loadActivityLog();
               return d;
             });
-          }).catch(function () {
-            if (typeof dbToast === 'function') dbToast('Couldn’t remove the special access user. Please try again.', 'error');
+          }).catch(function (_dbErr) {
+            if (typeof dbToast === 'function') dbToast('Couldn’t remove the special access user', 'error', _dbErr);
             renderSpecialUsersCard();
           });
         });
@@ -2107,8 +2107,8 @@
               else if (el('mt-spec-results')) el('mt-spec-results').style.display = 'none';
               return resp;
             });
-          }).catch(function () {
-            if (typeof dbToast === 'function') dbToast('Couldn’t add the special access user. Please try again.', 'error');
+          }).catch(function (_dbErr) {
+            if (typeof dbToast === 'function') dbToast('Couldn’t add the special access user', 'error', _dbErr);
             runSpecialStaffSearch(el('mt-spec-search') ? el('mt-spec-search').value : '');
           });
         });

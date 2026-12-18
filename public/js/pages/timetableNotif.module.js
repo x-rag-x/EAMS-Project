@@ -355,7 +355,7 @@
       renderBell();
       return true;
     } catch (_) {
-      if (typeof dbToast === 'function') dbToast('Something went wrong while marking the notification as read. Check your connection and try again.', 'error');
+      if (typeof dbToast === 'function') dbToast('Something went wrong while marking the notification as read', 'error', _);
       return false;
     }
   }
