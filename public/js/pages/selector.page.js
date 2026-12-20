@@ -761,29 +761,6 @@ function getPortalDefinitions(accessData, user) {
       isLocked: roomsState === 'disabled'
     },
 
-    // Maintenance Controls (maintenance-admin.html)
-    {
-      id: 'maintenance',
-      title: 'Maintenance Controls',
-      desc: 'System maintenance modes, scheduled downtime notices, and administrative lockouts.',
-      icon: '<re-icon icon="settings"></re-icon>',
-      tag: 'System Maintenance',
-      link: 'maintenance-admin.html',
-      accent: '#b45309',
-      iconBg: '#fffbeb',
-      tagBg: '#fffbeb',
-      tagCol: '#92400e',
-      highlights: ['Downtime Configuration', 'Public Notices', 'Emergency Gates'],
-      scope: 'institution',
-      scopeDept: '',
-      actions: (pages.maintenance && pages.maintenance.actions) || ['view', 'create', 'publish'],
-      validTo: (findGrant('maintenance') || {}).validTo,
-      btnText: 'Maintenance Controls',
-      state: 'enabled',
-      allowed: Boolean(isSudo || pages.maintenance || pages['maintenance-admin']),
-      isLocked: false
-    },
-
     // Hostel Management Portal (hostel.html)
     {
       id: 'hostel',
@@ -893,7 +870,7 @@ function showDisabledNotice(event, portalTitle) {
     event.preventDefault();
     event.stopPropagation();
   }
-  dbToast('<re-icon icon="lock"></re-icon> ' + portalTitle + ' is currently disabled by administrator for maintenance.');
+  dbToast(portalTitle + ' is currently disabled by administrator for maintenance.', 'warn');
 }
 
 // ── REQUEST ACCESS MODAL HANDLERS ──
@@ -951,7 +928,7 @@ function submitAccessRequest(event) {
   var reason = (document.getElementById('req-reason') || {}).value || '';
 
   if (!reason.trim()) {
-    dbToast('<re-icon icon="alert-triangle"></re-icon> Please enter a reason for requesting access.');
+    dbToast('Please enter a reason for requesting access.', 'warn');
     return;
   }
 

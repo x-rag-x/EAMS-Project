@@ -16,15 +16,10 @@ const TRACK_ID_RE = /^TR-EPTT-\d+$/i;
 
 function canViewAll(user) {
   if (!user) return false;
-  if (
-    user.isAdmin || user.isSudoAdmin || user.isSuperAdmin || user.isSubAdmin ||
-    user.isPrincipal || user.isHod || user.isSecondaryHod ||
-    user.isTimeTableCoordinator || user.isSecondaryTimeTableCoordinator
-  ) {
-    return true;
-  }
-  const roleStr = `${user.role || ''} ${user.accessRole || ''}`;
-  return /admin|principal|hod|coordinator/i.test(roleStr);
+  return Boolean(
+    user.isAdmin || user.isSudoAdmin || user.isSuperAdmin || user.isPrincipal ||
+    ['admin', 'sudo', 'principal'].includes(String(user.role || '').toLowerCase())
+  );
 }
 
 function resolveUserId(user) {

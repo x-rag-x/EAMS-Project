@@ -26,8 +26,21 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
     if (req.user && req.user.role === 'student') {
       return res.status(403).json({ error: 'Forbidden: Students cannot access workload policies' });
     }
+    const u = req.user || {};
+    const isInstWide = Boolean(u.isAdmin || u.isSudoAdmin || u.isSuperAdmin || u.isPrincipal || ['admin', 'sudo', 'principal'].includes(u.role));
     const filter = {};
-    if (req.query.deptId) filter.deptId = req.query.deptId;
+    if (isInstWide) {
+      if (req.query.deptId) filter.deptId = req.query.deptId;
+    } else {
+      const callerDeptId = u.deptId ? String(u.deptId) : '';
+      if (!callerDeptId) {
+        return res.json({ ok: true, message: 'Workload policies retrieved', data: [] });
+      }
+      if (req.query.deptId && String(req.query.deptId) !== callerDeptId) {
+        return res.status(403).json({ error: 'Forbidden: You can only view workload policies for your own department.' });
+      }
+      filter.deptId = callerDeptId;
+    }
     const policies = await M.WorkloadPolicy.find(filter).populate('deptId', 'name code').lean();
     res.json({ ok: true, message: 'Workload policies retrieved', data: policies });
   } catch (err) {
@@ -42,6 +55,11 @@ router.get('/:deptId', authMiddleware, validate(S['GET /:deptId']), asyncHandler
       return res.status(403).json({ error: 'Forbidden: Students cannot access workload policies' });
     }
     const { deptId } = req.params;
+    const u = req.user || {};
+    const isInstWide = Boolean(u.isAdmin || u.isSudoAdmin || u.isSuperAdmin || u.isPrincipal || ['admin', 'sudo', 'principal'].includes(u.role));
+    if (!isInstWide && (!u.deptId || String(u.deptId) !== String(deptId))) {
+      return res.status(403).json({ error: 'Forbidden: You can only view workload policies for your own department.' });
+    }
     let policy = await M.WorkloadPolicy.findOne({ deptId }).populate('deptId', 'name code').lean();
     if (!policy) {
       const dept = await M.Department.findById(deptId).lean();

@@ -167,12 +167,19 @@
     return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
   }
 
+  let sharedAudioCtx = null;
   function playPeriodChime() {
     if (!smartBoardPolicy.chimeEnabled) return;
     try {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
-      const ctx = new Ctx();
+      if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+        sharedAudioCtx = new Ctx();
+      }
+      const ctx = sharedAudioCtx;
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().catch(() => {});
+      }
       const notes = [523.25, 659.25, 783.99];
       notes.forEach((freq, i) => {
         const osc = ctx.createOscillator();
@@ -669,7 +676,7 @@
       case 'board_live_banner': {
         try {
           const barEl = document.getElementById('boardBroadcastBar');
-          const textEl = document.getElementById('boardBroadcastText');
+          const textEl = document.getElementById('boardBroadcastMsg');
           const metaEl = document.getElementById('boardBroadcastMeta');
           if (barEl && textEl) {
             const prefix = msg.kind === 'hall_shift' ? '[HALL SHIFT] ' : '[SUBSTITUTION] ';
@@ -1177,7 +1184,7 @@
       if (el.sessionCodeGrid) {
         const clean = String(sess.currentCode || '').trim();
         const groups = clean.match(/.{1,4}/g) || [clean];
-        const esc = (t) => typeof window.escapeHtml === 'function' ? window.escapeHtml(t) : t;
+        const esc = (t) => typeof window.escapeHtml === 'function' ? window.escapeHtml(t) : String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         el.sessionCodeGrid.innerHTML = groups.map(g => `<span>${esc(g)}</span>`).join('');
       }
     } else if (sess.type === 'scanlive') {
@@ -1219,7 +1226,7 @@
       return;
     }
     el.sessionMarksList.style.display = 'block';
-    const esc = (t) => typeof window.escapeHtml === 'function' ? window.escapeHtml(t) : t;
+    const esc = (t) => typeof window.escapeHtml === 'function' ? window.escapeHtml(t) : String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     if (!activeSessionMarks.length) {
       el.sessionMarksList.innerHTML = '<li><span class="sm-name" style="color:var(--text-on-dark-muted);font-weight:500;">Waiting for students to mark attendance…</span></li>';
       return;

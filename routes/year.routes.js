@@ -1,4 +1,5 @@
 const express = require('express');
+const { getSetting } = require('../utils/settingsCache');
 const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
 const { registerParamChecks } = require('../middleware/paramChecks');
@@ -28,9 +29,9 @@ router.get('/current', authMiddleware, validate(S['GET /current']), asyncHandler
     if (currentYear && currentYear.academicYear) {
       return res.json(normalizeYearRange(currentYear.academicYear));
     }
-    const acadSetting = await M.Settings.findOne({ key: 'academic' }).lean();
-    if (acadSetting && acadSetting.value && acadSetting.value.academicYear) {
-      return res.json(normalizeYearRange(acadSetting.value.academicYear));
+    const acadCfg = (await getSetting('academic')) || {};
+    if (acadCfg.academicYear) {
+      return res.json(normalizeYearRange(acadCfg.academicYear));
     }
     const curYear = new Date().getFullYear();
     res.json(`${curYear}-${curYear + 1}`);
@@ -71,9 +72,9 @@ router.get('/batches', authMiddleware, validate(S['GET /batches']), asyncHandler
     if (batchSet.size === 0) {
       let acadYear = currentYear ? currentYear.academicYear : null;
       if (!acadYear) {
-        const acadSetting = await M.Settings.findOne({ key: 'academic' }).lean();
-        if (acadSetting && acadSetting.value && acadSetting.value.academicYear) {
-          acadYear = acadSetting.value.academicYear;
+        const acadCfg = (await getSetting('academic')) || {};
+        if (acadCfg.academicYear) {
+          acadYear = acadCfg.academicYear;
         }
       }
       const baseYear = acadYear ? parseInt(acadYear.split('-')[0], 10) : new Date().getFullYear();
@@ -133,9 +134,9 @@ router.get('/batch/:batchTrackId', authMiddleware, validate(S['GET /batch/:batch
 // GET /api/year/regulations - Get list of curriculum regulations
 router.get('/regulations', authMiddleware, validate(S['GET /regulations']), asyncHandler(async (req, res, next) => {
   try {
-    const acadSetting = await M.Settings.findOne({ key: 'academic' }).lean();
-    const globalMinAtt = Number(acadSetting?.value?.minAttendance) || 75;
-    const regMinMap = acadSetting?.value?.regulationMinAttendance || {};
+    const acadCfg = (await getSetting('academic')) || {};
+    const globalMinAtt = Number(acadCfg.minAttendance) || 75;
+    const regMinMap = acadCfg.regulationMinAttendance || {};
 
     const defaultRegs = [
       { code: '2021', name: 'Regulation 2021', year: '2021', isDefault: false, minAttendance: regMinMap['2021'] !== undefined ? Number(regMinMap['2021']) : 75 },

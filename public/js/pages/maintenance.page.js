@@ -265,12 +265,15 @@
     return true;
   }
 
-  function fetchStatus() {
+  function fetchStatus(isManual) {
     var btn = el('ms-check-btn');
     if (btn) btn.disabled = true;
 
     fetch('/api/system/maintenance/public-status?_t=' + Date.now(), { cache: 'no-store' })
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
       .then(function (resp) {
         if (btn) btn.disabled = false;
         var d = (resp && resp.data) || resp;
@@ -294,12 +297,16 @@
       })
       .catch(function () {
         if (btn) btn.disabled = false;
+        if (isManual === true) {
+          var sub = el('ms-subtitle');
+          if (sub) sub.textContent = 'Still checking — unable to reach the server right now. Please try again in a moment.';
+        }
       });
   }
 
   document.addEventListener('DOMContentLoaded', function () {
     if (el('ms-check-btn')) {
-      el('ms-check-btn').addEventListener('click', fetchStatus);
+      el('ms-check-btn').addEventListener('click', function () { fetchStatus(true); });
     }
     fetchStatus();
     state.countdownTimer = setInterval(tickCountdown, 1000);

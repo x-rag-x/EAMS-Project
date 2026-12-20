@@ -1,3 +1,27 @@
+## 🔹 `v3.10` — 20 December 2026 *(Audit Fixes & Rulebook Hardening)*
+
+This release applies the combined full-app settings and Timetable Rulebook audits following `v3.9`, locking submit and go-live integrity rules, consolidating the rulebook from 149 to 138 rules, fixing settings caching and hostel policy enforcement, and resolving security, XSS, DOM, and timer issues across portals.
+
+### **Settings Engine, Hostel Policy & API Security**
+- **Recursive Settings Merge & Array Preservation**: Replaced shallow settings spreads with recursive merging (including prototype-pollution guards) so partial nested saves keep default subkeys while array-valued settings like `college_ips` remain intact without blocking Quick Pass or Live Attendance.
+- **Hostel & Orphaned Setting Enforcement**: Enforced `hostel.selfCheckIn`, `hostel.outing` (including `notDuringClassHours` against live timetable slots), `hostel.homeLeave` (`daysPerMonth` and `blackoutDates`), `broadcast.allowTeacherBroadcasts`, and `trust.startScore`, and synced missing schema defaults into `config/defaultSettings.js`.
+- **Cache Migrations & Settings API Fixes**: Removed ghost `features`/`timetable` attendance fallbacks, migrated read-only settings lookups across core routes and services to `getSetting()`, derived `CARD_KEYS` dynamically, passed through `403` error messages, and stopped exposing `sudoSessionTimeoutMins` on unauthenticated `/api/settings/public`.
+- **Access Control & Legacy Removals**: Scoped `workload-policy` reads strictly by department (closing the missing-`deptId` bypass), restricted institution-wide timetable export history to admin/sudo/principal roles, made AutoGen maintenance checks fail closed with `503`, redirected the legacy `/workpace/:wkspid` typo route with `308`, and removed `advanced.autoSeedDemoData`, `maintenance-admin.html`, and leftover Smart Board login mode code from `index.html`.
+
+### **Timetable Rulebook & AutoGen Safety**
+- **Locked Integrity & Go-Live Gates (`PUB-3`, `PUB-10`)**: Locked `STF-4`, `HALL-2`, `ROLE-4`, `HALL-1`, `PER-6`, `PUB-9`, `PUB-2`, `PUB-8`, `PUB-3`, and `PUB-10` on permanently so submit and go-live integrity checks can never be turned off or downgraded to warnings.
+- **Catalog Consolidation (149 → 138 Rules)**: Merged 9 duplicate rules, retired `SHR-8` and `SHR-9`, locked 40 no-op switches on (64 locked, 74 toggleable across 15 chapters), folded `TIM-10` into opt-in `TIM-9`, aligned `ENV-10` to Warning and rule descriptions to code, deleted the retired `POST /hotfix` lane, and added exact rule-ID parity checks against `docs/timetable-rulebook.updated.md` (with 24 agreed `FEAT-*` page features).
+- **Single Lock List, Load Order & Rule Tags**: Derived AutoGen lock and core lists from the rulebook catalog, fixed script load order in `timetable.html` so browsers read the single source of truth, fixed the undefined `Shared` reference in the Rule Book Reset modal, tagged verified runtime call sites (`ATT-1`, `ATT-3`, `ATT-4`, `GEN-3`, `ENV-9`, `SAT-3`, `HIS-5`), and cleaned up stale `SHR-8`, `TIM-8`, and `TIM-10` references.
+
+### **Portals, XSS, DOM & Reliability Fixes**
+- **Smart Board, Selector & Maintenance**: Fixed the Smart Board broadcast banner ID (`boardBroadcastMsg`), reused a single shared `AudioContext` for chimes, hardened `esc` fallback escaping, stripped raw `<re-icon>` markup from Selector toasts with `warn` severity, and fixed Maintenance manual-check error handling (`#ms-subtitle`).
+- **Settings, Logs, Attendance, Hostel & Bulk**: Wired the Settings global search bar and fixed the floating save bar (`saveCurrentTab()` plus pending auto-save `beforeunload` warning), switched Logs subfilter chips to delegated clicks without escaping `<re-icon>` tags and loaded `featureLock.shared.js`, fixed Live Attendance submit button targeting and timer cleanup with Student Portal return links, fixed Hostel QR interval cleanup and empty free-room states, and stopped Bulk restore progress polling after 3 consecutive failures.
+- **Admin, Teacher, Student, Rooms & Timetable UI**: Escaped remaining dynamic HTML interpolations (`admin.page.js`, `teacher.page.js` with null checks, `student.page.js`, and `timetable.page.js` double-escape fix), added missing `#btn-save-floor` in Rooms and leave-policy hints in Student, wired `timetable.gate.js` to check `pages.pageTimeTable`, updated `selector.css` tokens, and forwarded caught errors across `dbToast` sites in Manage, Controller, and Rooms.
+
+### `Total 74 Files changed and updated in v3.10`
+
+---
+
 ## 🔹 `v3.9` — 20 December 2026 *(Improved Export Portal & Testing dir)*
 
 This release overhauls the Export Portal with streamlined report cards, searchable configuration dropdowns, and polished PDF and Excel layouts, introduces the new 10-Ring `tests/` v2 architecture and `muster-test` tool, locks Mail and Google Drive actions strictly to Settings, and applies a comprehensive security and UI hardening pass following `v3.8`.

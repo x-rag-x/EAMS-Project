@@ -956,9 +956,9 @@ async function hasActiveLockExtension(classId, dateStr, periodNumber) {
  * Shared authorization, lock, policy, mutation, and counter-sync helper
  * for updating a single attendance record (used by both POST /update and PUT /:id).
  */
+// Rule ATT-4: allows per-student, per-period attendance overrides inside a marked multi-period block
 async function authorizeAndApplyRecordEdit(req, attDoc, period, rec, { status, remarks, pIdx = 0, dateFallback = '', statusNormalizer = normalizeStatus }) {
-  const settingsDoc = await M.Settings.findOne({ key: 'attendance' }).lean();
-  const attConfig = settingsDoc?.value || {};
+  const attConfig = (await getSetting('attendance')) || {};
   const dStr = attDoc.date ? (typeof attDoc.date === 'string' ? attDoc.date.split('T')[0] : todayIST(attDoc.date)) : (dateFallback || '');
   const pNum = period.periodNumber || (pIdx + 1);
 
@@ -1248,15 +1248,7 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
 
     // Check timetable.attendanceLink feature flag (models.timetable)
     const modelsSettings = await getSetting('models');
-    const featSettings = await getSetting('features');
-    const ttSettings = await getSetting('timetable');
-    const attendanceLinkEnabled = Boolean(
-      (modelsSettings?.timetable?.attendanceLink !== undefined)
-        ? modelsSettings.timetable.attendanceLink
-        : ((featSettings?.timetable?.attendanceLink !== undefined)
-            ? featSettings.timetable.attendanceLink
-            : ttSettings?.attendanceLink)
-    );
+    const attendanceLinkEnabled = modelsSettings?.timetable?.attendanceLink !== false;
 
     if (attendanceLinkEnabled && !sessionDoc) {
       // Look up matching ClassSession for this slot
@@ -1352,6 +1344,7 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
     const isNewClassAttDoc = !classAttDoc;
 
     // Extract multi-period numbers if present, otherwise default to [periodNumInput]
+    // Rule ATT-3: unified single-action attendance marking across multi-period double/lab blocks
     const targetPeriodNumbers = Array.isArray(req.body.periodNumbers) && req.body.periodNumbers.length
       ? req.body.periodNumbers.map(Number).filter(n => !isNaN(n) && n > 0)
       : [periodNumInput];

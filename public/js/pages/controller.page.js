@@ -2903,7 +2903,7 @@ async function _triggerControllerCsvExport(apiPath, reportType, fileName) {
       options: deptCode ? { deptCode: deptCode } : {}
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast(err && err.message ? err.message : 'Export failed', 'error');
+    if (typeof dbToast === 'function') dbToast(err && err.message ? err.message : 'Export failed', 'error', err);
   }
 }
 
@@ -4997,7 +4997,7 @@ function submitAutoSubRequests(btnArg) {
 
   (typeof withBtn === 'function' ? withBtn(btnArg, { busy: 'Sending…', done: 'Sent' }, runReq) : runReq())
     .catch(function (err) {
-      if (typeof dbToast === 'function') dbToast(err && err.message ? err.message : 'Failed to send substitution requests.', 'error');
+      if (typeof dbToast === 'function') dbToast(err && err.message ? err.message : 'Failed to send substitution requests.', 'error', err);
     });
 }
 
@@ -6823,7 +6823,7 @@ async function sendDefaulterWarningBatch(btnArg) {
   };
   (typeof withBtn === 'function' ? withBtn(btnArg, { busy: 'Sending…', done: 'Sent' }, runReq) : runReq())
     .catch(function (err) {
-      if (typeof dbToast === 'function') dbToast(err && err.message ? err.message : 'Failed to send warning batch.', 'error');
+      if (typeof dbToast === 'function') dbToast(err && err.message ? err.message : 'Failed to send warning batch.', 'error', err);
     });
 }
 
@@ -6984,7 +6984,7 @@ function approveRetroClaim(claimId, btn) {
   };
   (typeof withBtn === 'function' ? withBtn(btn, { busy: 'Crediting…', done: 'Approved' }, runReq) : runReq())
     .catch(function (err) {
-      if (typeof dbToast === 'function') dbToast((err && err.message) || 'Approval failed', 'error');
+      if (typeof dbToast === 'function') dbToast((err && err.message) || 'Approval failed', 'error', err);
     });
 }
 
@@ -7005,7 +7005,7 @@ function rejectRetroClaim(claimId, btn) {
   };
   (typeof withBtn === 'function' ? withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, runReq) : runReq())
     .catch(function (err) {
-      if (typeof dbToast === 'function') dbToast((err && err.message) || 'Reject failed', 'error');
+      if (typeof dbToast === 'function') dbToast((err && err.message) || 'Reject failed', 'error', err);
     });
 }
 
@@ -7062,7 +7062,7 @@ function submitRetroClaimFromController(btn) {
   };
   (typeof withBtn === 'function' ? withBtn(btn, { busy: 'Submitting…', done: 'Submitted' }, runReq) : runReq())
     .catch(function (err) {
-      if (typeof dbToast === 'function') dbToast((err && err.message) || 'Submission failed', 'error');
+      if (typeof dbToast === 'function') dbToast((err && err.message) || 'Submission failed', 'error', err);
     });
 }
 

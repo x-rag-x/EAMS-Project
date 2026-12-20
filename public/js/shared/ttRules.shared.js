@@ -39,9 +39,19 @@
   const LOCKED_RULE_SET = new Set(
     (RulebookShared && Array.isArray(RulebookShared.LOCKED_RULE_IDS))
       ? RulebookShared.LOCKED_RULE_IDS
-      : ['ROLE-1', 'ROLE-2', 'ROLE-3', 'ROLE-5', 'VIEW-1', 'VIEW-2', 'VIEW-3', 'VIEW-4', 'VIEW-5', 'ENV-1', 'ENV-2', 'ENV-11', 'SCR-8', 'HIS-2', 'HIS-3']
+      : [
+          'ROLE-1', 'ROLE-2', 'ROLE-3', 'ROLE-5',
+          'VIEW-1', 'VIEW-2', 'VIEW-3', 'VIEW-4', 'VIEW-5',
+          'ENV-1', 'ENV-2', 'ENV-11', 'SCR-8', 'HIS-3',
+          'STF-4', 'HALL-2', 'ROLE-4', 'HALL-1', 'PER-6', 'PUB-9', 'PUB-2', 'PUB-8', 'PUB-3', 'PUB-10',
+          'ENV-7', 'ENV-8', 'ENV-9', 'SHR-1', 'SHR-3', 'SHR-5', 'SHR-6', 'SHR-10', 'VIEW-6',
+          'TIM-1', 'TIM-6', 'GEN-1', 'GEN-3', 'GEN-7', 'GEN-8', 'TCH-1', 'TCH-2', 'TCH-3',
+          'PUB-5', 'PUB-6', 'PUB-11', 'PUB-12', 'PUB-14', 'PUB-16', 'PUB-21', 'PUB-24', 'PUB-25',
+          'ATT-1', 'ATT-3', 'ATT-4', 'HIS-4', 'HIS-5', 'HIS-6', 'HIS-7',
+          'SAT-2', 'SAT-3', 'SAT-7', 'SCR-1', 'SCR-5', 'SCR-7'
+        ]
   );
-  const DEFAULT_RULE_FLAGS = (RulebookShared && RulebookShared.DEFAULT_RULES_MAP) || { 'TIM-9': false, 'TIM-10': false };
+  const DEFAULT_RULE_FLAGS = (RulebookShared && RulebookShared.DEFAULT_RULES_MAP) || { 'TIM-9': false };
 
   function isRuleActive(ruleId, enabledRules = null, extraOpts = null) {
     const id = String(ruleId || '').trim().toUpperCase();
@@ -77,9 +87,7 @@
     'TIM-4': { id: 'TIM-4', level: 'Hard', when: 'edit', section: 'periods', name: 'No Filler Sessions' },
     'TIM-5': { id: 'TIM-5', level: 'Warning', when: 'submit', section: 'periods', name: 'Subject Below Target Warning' },
     'TIM-7': { id: 'TIM-7', level: 'Hard', when: 'edit', section: 'periods', name: 'Fixed Activities Count in Class Total' },
-    'TIM-8': { id: 'TIM-8', level: 'Hard', when: 'edit', section: 'periods', name: 'Weekday Grid Quota Only' },
     'TIM-9': { id: 'TIM-9', level: 'Hard', when: 'both', section: 'periods', name: 'No Empty Weekday Slots (AutoGen)' },
-    'TIM-10': { id: 'TIM-10', level: 'Warning', when: 'both', section: 'periods', name: 'Fill Remaining Slots Up to Subject Max (AutoGen)' },
     'PER-1': { id: 'PER-1', level: 'Hard', when: 'edit', section: 'periods', name: 'Double Is Two Back-to-Back Periods' },
     'PER-2': { id: 'PER-2', level: 'Hard', when: 'both', section: 'periods', name: 'Theory Exactly One Double a Week' },
     'PER-3': { id: 'PER-3', level: 'Hard', when: 'edit', section: 'periods', name: 'Lab Block Is Continuous 3 Periods' },
@@ -566,9 +574,8 @@
           }
         }
 
-        // Accumulate quota counts (TIM-8, SAT-4: weekdays only unless both disabled in Mode 2)
+        // Accumulate quota counts (SAT-4: weekdays only unless both disabled in Mode 2)
         const countSatInQuota = (day === 'Saturday') &&
-          !isRuleActive('TIM-8', ctx.enabledRules) &&
           !isRuleActive('SAT-4', ctx.enabledRules);
         if (!isActivity && subjectId && (isWeekday(day) || countSatInQuota)) {
           if (!subjectPlacements.has(subjectId)) {
@@ -1303,7 +1310,7 @@
    */
   // ── 4. Rules that read across the whole class or across classes (TIM-7, PER-6, PER-10, PER-16,
   //        STF-6, STF-11, STF-12, STF-15, HALL-7) ──
-  const WEEK_CAPACITY = 45; // 5 weekdays x 9 periods (TIM-7, TIM-8)
+  const WEEK_CAPACITY = 45; // 5 weekdays x 9 periods (TIM-7, SAT-4)
 
   function isContinuation(s) {
     return s.isSpanContinuation === true || (typeof s.spanIndex === 'number' && s.spanIndex > 0);

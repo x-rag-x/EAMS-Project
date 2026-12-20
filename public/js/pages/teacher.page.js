@@ -3407,26 +3407,36 @@ var _memStore = {};
       var stats = d.studentStats || {};
       var totals = d.studentTotals || {};
 
-      document.getElementById('lr-student-info').textContent = req.studentName + ' (' + req.studentRegNo + ') — ' + req.className;
+      var infoEl = document.getElementById('lr-student-info');
+      if (infoEl) infoEl.textContent = req.studentName + ' (' + req.studentRegNo + ') — ' + req.className;
 
       var pct = stats.overallPercentage !== undefined ? stats.overallPercentage : 100;
       var pctEl = document.getElementById('lr-stat-pct');
-      pctEl.textContent = pct + '%';
-      pctEl.style.color = pct >= 75 ? 'var(--gD)' : '#dc2626';
+      if (pctEl) {
+        pctEl.textContent = pct + '%';
+        pctEl.style.color = pct >= 75 ? 'var(--gD)' : '#dc2626';
+      }
 
-      document.getElementById('lr-stat-classes').textContent = (stats.attendedClasses || 0) + ' / ' + (stats.totalClasses || 0);
+      var classesEl = document.getElementById('lr-stat-classes');
+      if (classesEl) classesEl.textContent = (stats.attendedClasses || 0) + ' / ' + (stats.totalClasses || 0);
 
       var leavesTaken = totals.leavesTaken !== undefined ? totals.leavesTaken : ((stats.pastLeaveDays || 0) + (stats.pastPermissionDays || 0));
-      document.getElementById('lr-stat-past-leaves').textContent = leavesTaken;
+      var pastEl = document.getElementById('lr-stat-past-leaves');
+      if (pastEl) pastEl.textContent = leavesTaken;
 
       if (odStatEl) odStatEl.textContent = totals.odTaken !== undefined ? totals.odTaken : '—';
 
-      document.getElementById('lr-category-badge').innerHTML = req.category === 'Permission' ? ('<re-icon icon="timer"></re-icon> Permission (' + (req.slot || 'Half Day') + ')') : ('<re-icon icon="tree"></re-icon> ' + req.leaveType);
-      document.getElementById('lr-days-badge').textContent = (req.daysCount || (req.category === 'Permission' ? 0.5 : 1)) + ' Day' + (req.daysCount > 1 ? 's' : '');
+      var _escLr = typeof escapeHtml === 'function' ? escapeHtml : function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); };
+      var badgeEl = document.getElementById('lr-category-badge');
+      if (badgeEl) badgeEl.innerHTML = req.category === 'Permission' ? ('<re-icon icon="timer"></re-icon> Permission (' + _escLr(req.slot || 'Half Day') + ')') : ('<re-icon icon="tree"></re-icon> ' + _escLr(req.leaveType || 'Leave'));
+      var daysEl = document.getElementById('lr-days-badge');
+      if (daysEl) daysEl.textContent = (req.daysCount || (req.category === 'Permission' ? 0.5 : 1)) + ' Day' + (req.daysCount > 1 ? 's' : '');
 
       var dateDisplay = req.fromDate === req.toDate ? formatDateLong(req.fromDate) : (formatDateShort(req.fromDate) + ' – ' + formatDateLong(req.toDate));
-      document.getElementById('lr-dates-display').innerHTML = '<re-icon icon="calendar"></re-icon> Date: ' + dateDisplay;
-      document.getElementById('lr-reason-display').textContent = '"' + req.reason + '"';
+      var datesEl = document.getElementById('lr-dates-display');
+      if (datesEl) datesEl.innerHTML = '<re-icon icon="calendar"></re-icon> Date: ' + _escLr(dateDisplay);
+      var reasonEl = document.getElementById('lr-reason-display');
+      if (reasonEl) reasonEl.textContent = '"' + req.reason + '"';
 
       if (d.tracker && typeof EamsTracker !== 'undefined') {
         EamsTracker.render(d.tracker, 'lr-tracker-panel');

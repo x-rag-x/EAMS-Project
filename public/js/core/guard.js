@@ -37,10 +37,7 @@
     };
   }
 
-  var PAGE_ALIASES = {
-    'maintenance-admin': 'maintenance',
-    'maintenance': 'maintenance'
-  };
+  var PAGE_ALIASES = {};
 
   var PORTAL_SETTING_BY_PAGE = {
     student: 'pageStudents',
@@ -112,8 +109,6 @@
     'bulk',
     'export',
     'logs',
-    'maintenance',
-    'maintenance-admin',
     'rooms',
     'settings',
     'timetable',

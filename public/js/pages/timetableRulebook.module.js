@@ -987,7 +987,7 @@
 
   function renderMainTabsBar() {
     const shared = getSharedCatalog();
-    const totalRules = shared ? shared.RULES.length : 149;
+    const totalRules = shared ? shared.RULES.length : 138;
     const wlDepts = resolveWorkloadDepts();
     const tabs = [
       { id: 'rulebook', icon: 'book-open', label: 'Rule Book Toggles', badge: String(totalRules) },
@@ -1725,12 +1725,14 @@
 
   function renderResetModal() {
     if (!state.resetModalOpen) return '';
+    const shared = getSharedCatalog();
+    const totalRules = shared && Array.isArray(shared.RULES) ? shared.RULES.length : 138;
     return `
       <div class="rb-modal-bg" id="rb-reset-modal-bg" role="dialog" aria-modal="true" aria-labelledby="rb-reset-title">
         <div class="rb-modal">
           <h3 id="rb-reset-title" style="margin:0 0 8px;font-size:17px;font-weight:700;color:var(--td,#0d2612)">Reset Rule Book to Defaults?</h3>
           <p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:var(--tmu,#5a7a5a)">
-            Restores all 149 rules back to Muster institutional defaults (canonical Hard, Preference &amp; Warning rules active; opt-in AutoGen fill rules TIM-9/TIM-10 OFF). All changes are logged cleanly to Change History.
+            Restores all ${totalRules} rules back to Muster institutional defaults (canonical Hard, Preference &amp; Warning rules active; opt-in AutoGen fill rule TIM-9 OFF). All changes are logged cleanly to Change History.
           </p>
           <div style="display:flex;justify-content:flex-end;gap:10px">
             <button type="button" class="rb-btn" id="rb-reset-cancel-btn">Cancel</button>

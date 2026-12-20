@@ -30,7 +30,7 @@ if (!fs.existsSync(uploadDir)) {
 const { uploadFor, inspectUploadedFile } = require('../utils/uploadPolicy');
 const diskUpload = uploadFor('backup', { dest: uploadDir, maxMB: 100 });
 
-const { isSudoAdmin } = require('../utils/access');
+const { isSudoAdmin, isSuperAdmin, isSubAdmin } = require('../utils/access');
 const {
   createFullBackup,
   startBackupJob,
@@ -1164,6 +1164,23 @@ router.post('/broadcast/send', authMiddleware, validate(S['POST /broadcast/send'
     }
 
     const existingBroadcast = await getSetting('broadcast');
+    const callerIsElevated = Boolean(
+      isSudoAdmin(req.user) ||
+      isSuperAdmin(req.user) ||
+      isSubAdmin(req.user) ||
+      req.user?.isAdmin === true ||
+      req.user?.isPrincipal === true ||
+      req.access?.flags?.isPrincipal === true ||
+      req.user?.isHod === true ||
+      req.access?.flags?.isHod === true ||
+      ['admin', 'sudo', 'principal', 'hod'].includes(String(req.user?.role || '').toLowerCase())
+    );
+    if (!callerIsElevated && existingBroadcast?.allowTeacherBroadcasts !== true) {
+      return res.status(403).json({
+        error: 'Teacher broadcasts are currently disabled by administrator.',
+        code: 'TEACHER_BROADCASTS_DISABLED'
+      });
+    }
     const rawDuration = popupDurationSec !== undefined ? popupDurationSec : (existingBroadcast?.defaultPopupDurationSec ?? 10);
     const duration = Math.min(120, Math.max(3, parseInt(rawDuration, 10) || 10));
     const validLevel = ['info', 'warning', 'urgent', 'success', 'message'].includes(level) ? level : 'info';

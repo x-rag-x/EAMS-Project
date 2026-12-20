@@ -777,13 +777,6 @@
       "trueEffect": "Allows multiple administrative users to log in simultaneously from different devices.",
       "falseEffect": "Logging in as administrator terminates any other active administrative sessions immediately."
     },
-    "autoSeedDemoData": {
-      "type": "boolean",
-      "name": "Auto-seed Demo Data",
-      "desc": "Enables automatic population of sample students, teachers, and attendance history on clean databases.",
-      "trueEffect": "Injects mock demo records and sample attendance fixtures when database collections are empty.",
-      "falseEffect": "Leaves empty collections untouched; ensures production database remains pristine."
-    },
     "errorsCount": {
       "type": "number",
       "name": "Recent Error Logs Limit",

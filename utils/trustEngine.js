@@ -83,13 +83,16 @@ async function applyTrustEvent(params) {
     return { ok: false, error: 'Student record not found', code: 'STUDENT_NOT_FOUND' };
   }
 
+  // Resolve band & configured startScore from settings
+  const settingsMap = await getSettings(['trust']);
+  const configuredStart = Number(settingsMap?.trust?.startScore);
+  const defaultStartScore = Number.isFinite(configuredStart) ? Math.max(0, Math.min(100, configuredStart)) : 100;
+
   // Score Calculation & Clamping (0–100)
-  const before = typeof student.trust?.score === 'number' ? student.trust.score : 100;
+  const before = typeof student.trust?.score === 'number' ? student.trust.score : defaultStartScore;
   let after = before + (Number(delta) || 0);
   after = Math.max(0, Math.min(100, Math.round(after)));
 
-  // Resolve band from settings
-  const settingsMap = await getSettings(['trust']);
   const band = computeTrustBand(after, settingsMap?.trust?.bands);
 
   // Lock Evaluation

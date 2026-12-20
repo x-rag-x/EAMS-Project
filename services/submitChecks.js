@@ -35,7 +35,7 @@ const SUBMIT_CHECK_DEFS = [
   {
     id: 'periodCount',
     label: 'Period count',
-    ruleIds: ['TIM-3', 'TIM-4', 'TIM-5', 'TIM-7', 'TIM-8', 'SAT-4']
+    ruleIds: ['TIM-3', 'TIM-4', 'TIM-5', 'TIM-7', 'SAT-4']
   },
   {
     id: 'teacherClash',
@@ -104,11 +104,12 @@ function groupFindingsIntoNineChecks(findings = [], effResult = null, enabledRul
     const mappedFindings = matching.map(f => {
       const ruleId = String(f.id || '').toUpperCase();
       const rawLevel = f.level || 'Hard';
-      // D1 Option B: Only enabled integrity rules hard-block Submit/Go-Live; disabled PUB-3 turns blockers advisory.
-      let effectiveLevel = (rawLevel === 'Hard' && !SUBMIT_INTEGRITY_HARD_RULE_IDS.has(ruleId))
+      // D1 Option B + Stage 1 safety: Submit integrity rules always hard-block and are never downgraded even if a stale saved map has PUB-3: false.
+      const isIntegrityBlock = SUBMIT_INTEGRITY_HARD_RULE_IDS.has(ruleId);
+      let effectiveLevel = (rawLevel === 'Hard' && !isIntegrityBlock)
         ? 'Warning'
         : rawLevel;
-      if (!pub3Active && effectiveLevel === 'Hard') {
+      if (!pub3Active && effectiveLevel === 'Hard' && !isIntegrityBlock) {
         effectiveLevel = 'Warning';
       }
       return {

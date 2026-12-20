@@ -47,7 +47,7 @@ require('../services/autogen/notifier');
 async function checkAutoGenMaintenance(req, res, next) {
   try {
     const activeWindow = typeof maintenanceWindowService.getCachedActiveMaintenanceWindow === 'function'
-      ? await maintenanceWindowService.getCachedActiveMaintenanceWindow().catch(() => null)
+      ? await maintenanceWindowService.getCachedActiveMaintenanceWindow()
       : null;
     if (!activeWindow) return next();
 
@@ -63,8 +63,11 @@ async function checkAutoGenMaintenance(req, res, next) {
       });
     }
     return next();
-  } catch {
-    return next();
+  } catch (err) {
+    return res.status(503).json({
+      error: 'Unable to verify timetable maintenance status right now. Please try again shortly.',
+      code: 'PUB-23-ERR'
+    });
   }
 }
 

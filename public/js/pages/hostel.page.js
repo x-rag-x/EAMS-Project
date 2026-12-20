@@ -209,7 +209,7 @@ async function quickMark(studentTrackId, status) {
     });
   } catch (err) {
     var msg = status === 'Present' ? 'Something went wrong while marking the student. Try again, or reload the page if it keeps happening.' : (status === 'Late' ? 'Unable to mark the student right now. Check your connection and try again.' : 'Couldn’t mark the student. Please try again in a moment.');
-    if (typeof dbToast === 'function') dbToast(msg, 'error');
+    if (typeof dbToast === 'function') dbToast(msg, 'error', err);
   }
 }
 
@@ -308,6 +308,7 @@ function openQRModal() {
     }).catch(() => {});
   }
 
+  if (qrInterval) { clearInterval(qrInterval); qrInterval = null; }
   refreshQRToken();
   qrInterval = setInterval(refreshQRToken, 1000);
 }
@@ -315,7 +316,7 @@ function openQRModal() {
 function closeQRModal() {
   const modal = document.getElementById('qr-modal');
   if (modal) modal.style.display = 'none';
-  if (qrInterval) clearInterval(qrInterval);
+  if (qrInterval) { clearInterval(qrInterval); qrInterval = null; }
   if (wakeLock) {
     wakeLock.release().catch(() => {});
     wakeLock = null;
@@ -484,7 +485,7 @@ async function decideLeave(leaveId, action) {
       return res;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast(action === 'approve' ? 'Couldn’t update the leave pass. Please try again.' : 'We couldn’t update the leave pass just now. Please try again in a moment.', 'error');
+    if (typeof dbToast === 'function') dbToast(action === 'approve' ? 'Couldn’t update the leave pass. Please try again.' : 'We couldn’t update the leave pass just now. Please try again in a moment.', 'error', err);
   }
 }
 
@@ -524,6 +525,10 @@ async function loadRoomsOccupancy() {
     const roomRes = await apiCall('GET', `/hostel/rooms/free${blockId ? `?blockId=${blockId}` : ''}`);
     if (roomRes && roomRes.data) {
       const rooms = roomRes.data;
+      if (!rooms.length) {
+        container.innerHTML = '<div style="padding:20px;text-align:center;color:var(--gM);font-size:13px;">No vacant rooms available in this block.</div>';
+        return;
+      }
       container.innerHTML = rooms.map(r => `
         <div style="background:var(--hostel-card-bg);border:1.5px solid var(--hostel-border);padding:12px 14px;border-radius:12px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -540,8 +545,14 @@ async function loadRoomsOccupancy() {
         </div>
       `).join('');
     }
-  } catch (err) {}
+  } catch (err) {
+    if (typeof dbToast === 'function') dbToast('Couldn’t load available hostel rooms', 'error', err);
+  }
 }
+
+window.addEventListener('beforeunload', () => {
+  if (qrInterval) { clearInterval(qrInterval); qrInterval = null; }
+});
 
 async function approveAllocation(id) {
   const safeSelId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(id || '')) : String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');

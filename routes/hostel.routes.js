@@ -1223,33 +1223,37 @@ router.post('/checkin', validate(S['POST /checkin']), asyncHandler(async (req, r
       return res.status(400).json({ error: tokenCheck.error || 'Token expired or invalid' });
     }
 
-    // Device Binding Check (required when any binding or trusted device exists)
-    const existingBindingCount = await M.DeviceBinding.countDocuments({ studentTrackId });
-    const trustedStudentDev = await M.StudentDevice.findOne({ studentTrackId, status: 'TRUSTED' }).select('deviceTrackId').lean();
-    if (existingBindingCount > 0 || trustedStudentDev) {
-      if (!deviceId || typeof deviceId !== 'string' || !deviceId.trim()) {
-        return res.status(403).json({ error: 'Bound deviceId is required to check in.' });
-      }
-      const binding = await M.DeviceBinding.findOne({ studentTrackId, deviceId, active: true }, null, { sanitizeFilter: true });
-      if (!binding && (!trustedStudentDev || trustedStudentDev.deviceTrackId !== deviceId)) {
-        return res.status(403).json({
-          error: 'Unrecognised device. You can only check in from your approved bound phone. Request a device change from your warden.'
+    // Device Binding Check (gated by hostel.selfCheckIn.requireBoundDevice)
+    const requireBoundDevice = hstCfg.selfCheckIn?.requireBoundDevice !== false;
+    if (requireBoundDevice) {
+      const existingBindingCount = await M.DeviceBinding.countDocuments({ studentTrackId });
+      const trustedStudentDev = await M.StudentDevice.findOne({ studentTrackId, status: 'TRUSTED' }).select('deviceTrackId').lean();
+      if (existingBindingCount > 0 || trustedStudentDev) {
+        if (!deviceId || typeof deviceId !== 'string' || !deviceId.trim()) {
+          return res.status(403).json({ error: 'Bound deviceId is required to check in.' });
+        }
+        const binding = await M.DeviceBinding.findOne({ studentTrackId, deviceId, active: true }, null, { sanitizeFilter: true });
+        if (!binding && (!trustedStudentDev || trustedStudentDev.deviceTrackId !== deviceId)) {
+          return res.status(403).json({
+            error: 'Unrecognised device. You can only check in from your approved bound phone. Request a device change from your warden.'
+          });
+        }
+      } else if (deviceId) {
+        await M.DeviceBinding.create({
+          studentTrackId,
+          deviceId,
+          label: 'Primary Phone',
+          active: true,
+          boundAt: new Date()
         });
       }
-    } else if (deviceId) {
-      await M.DeviceBinding.create({
-        studentTrackId,
-        deviceId,
-        label: 'Primary Phone',
-        active: true,
-        boundAt: new Date()
-      });
     }
 
-    // Geofence verification (required whenever hostel geofence is configured)
+    // Geofence verification (gated by hostel.selfCheckIn.requireGeofence)
     const blockDoc = await M.Block.findById(student.blockId).populate('hostelId').lean();
+    const requireGeofence = hstCfg.selfCheckIn?.requireGeofence !== false;
     const fence = blockDoc && blockDoc.hostelId && blockDoc.hostelId.geofence;
-    if (fence && fence.lat !== undefined && fence.lat !== null && fence.lng !== undefined && fence.lng !== null) {
+    if (requireGeofence && fence && fence.lat !== undefined && fence.lat !== null && fence.lng !== undefined && fence.lng !== null) {
       const hasLat = lat !== undefined && lat !== null && lat !== '' && Number.isFinite(Number(lat));
       const hasLng = lng !== undefined && lng !== null && lng !== '' && Number.isFinite(Number(lng));
       if (!hasLat || !hasLng) {
@@ -1575,15 +1579,42 @@ router.post('/leaves', validate(S['POST /leaves']), asyncHandler(async (req, res
     let autoApproved = false;
     let initialStatus = 'pending_warden';
 
-    // Smart checks for Local Outing
+    // Smart checks for Local Outing (governed by hostel.outing settings)
     if (type === 'outing') {
-      // Same day check
+      const outingCfg = (hstCfg.outing && typeof hstCfg.outing === 'object') ? hstCfg.outing : {};
+      const autoApproveEnabled = outingCfg.autoApprove !== false;
+      const sameDayOnly = outingCfg.sameDayOnly !== false;
+      const notDuringClassHours = outingCfg.notDuringClassHours !== false;
+      const maxPerWeek = Number.isFinite(Number(outingCfg.maxPerWeek)) ? Number(outingCfg.maxPerWeek) : 3;
+
       const isSameDay = fromDate.toDateString() === toDate.toDateString();
-      // Before curfew check (21:00)
+      if (sameDayOnly && !isSameDay) {
+        return res.status(400).json({ error: 'Outing passes must start and end on the same day.' });
+      }
+
+      if (notDuringClassHours && isSameDay) {
+        const fromParts = await nowParts(fromDate);
+        const toParts = await nowParts(toDate);
+        if (fromParts.dateStr && fromParts.hhmm && toParts.hhmm) {
+          const { loadTodayPlan } = require('../services/studentPortal/todayPlan');
+          const plan = await loadTodayPlan({ trackId: studentTrackId }, fromParts);
+          if (plan && !plan.error && !plan.noClass && !plan.isHoliday && Array.isArray(plan.todaySchedule)) {
+            const conflictingSlot = plan.todaySchedule.find(s => {
+              if (!s || s.isCancelled || !s.start || !s.end || s.start === '—' || s.end === '—') return false;
+              return fromParts.hhmm < s.end && toParts.hhmm > s.start;
+            });
+            if (conflictingSlot) {
+              return res.status(400).json({
+                error: `Outing passes cannot overlap scheduled class hours (${conflictingSlot.label || ('Period ' + conflictingSlot.period)}: ${conflictingSlot.start}–${conflictingSlot.end}).`
+              });
+            }
+          }
+        }
+      }
+
       const toHour = toDate.getHours();
       const beforeCurfew = toHour < 21 || (toHour === 21 && toDate.getMinutes() === 0);
 
-      // Weekly quota check
       const oneWeekAgo = new Date(Date.now() - 7 * 86400000);
       const pastOutingsCount = await M.HostelLeave.countDocuments({
         studentTrackId,
@@ -1592,9 +1623,39 @@ router.post('/leaves', validate(S['POST /leaves']), asyncHandler(async (req, res
         status: { $in: ['approved', 'out', 'returned'] }
       });
 
-      if (isSameDay && beforeCurfew && pastOutingsCount < 3) {
+      if (autoApproveEnabled && (!sameDayOnly || isSameDay) && beforeCurfew && pastOutingsCount < maxPerWeek) {
         autoApproved = true;
         initialStatus = 'approved';
+      }
+    }
+
+    // Home leave policy checks (governed by hostel.homeLeave settings)
+    if (type === 'home') {
+      const hlCfg = (hstCfg.homeLeave && typeof hstCfg.homeLeave === 'object') ? hstCfg.homeLeave : {};
+      const blackoutDates = Array.isArray(hlCfg.blackoutDates) ? hlCfg.blackoutDates : [];
+      if (blackoutDates.length > 0) {
+        const fromStr = todayIST(fromDate);
+        const toStr = todayIST(toDate);
+        const hitBlackout = blackoutDates.find(d => typeof d === 'string' && d >= fromStr && d <= toStr);
+        if (hitBlackout) {
+          return res.status(400).json({ error: `Home leave cannot include blackout date (${hitBlackout}).` });
+        }
+      }
+      const daysPerMonth = Number(hlCfg.daysPerMonth);
+      if (Number.isFinite(daysPerMonth) && daysPerMonth > 0) {
+        const requestedDays = Math.max(1, Math.ceil((toDate - fromDate) / 86400000));
+        const monthStart = new Date(fromDate.getFullYear(), fromDate.getMonth(), 1);
+        const monthEnd = new Date(fromDate.getFullYear(), fromDate.getMonth() + 1, 0, 23, 59, 59, 999);
+        const existingLeaves = await M.HostelLeave.find({
+          studentTrackId,
+          type: 'home',
+          from: { $gte: monthStart, $lte: monthEnd },
+          status: { $in: ['pending_warden', 'approved', 'out', 'returned'] }
+        }).select('from to').lean();
+        const usedDays = existingLeaves.reduce((acc, l) => acc + Math.max(1, Math.ceil((new Date(l.to) - new Date(l.from)) / 86400000)), 0);
+        if (usedDays + requestedDays > daysPerMonth) {
+          return res.status(400).json({ error: `Monthly home leave limit (${daysPerMonth} days) exceeded.` });
+        }
       }
     }
 

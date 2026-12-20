@@ -135,6 +135,8 @@ const DEFAULT_SETTINGS_MAP = {
       fnPeriods: 4,
       regulationMinAttendance: {},
       saturdayMode: 'Mode 1',
+      saturdaySubMode: 'rotation',
+      saturdayPlanner: {},
     }
   },
 
@@ -173,6 +175,17 @@ const DEFAULT_SETTINGS_MAP = {
       defaultPopupDurationSec: 10,
       autoExpireHours: 24,
       allowTeacherBroadcasts: false,
+      systemBannerActive: false,
+      systemBannerMessage: '',
+      systemBannerCategory: '',
+      systemBannerLevel: 'info',
+      systemBannerEmergency: false,
+      systemBannerStatus: 'normal',
+      systemBannerEndsAt: null,
+      systemBannerExpiresAt: null,
+      targetRoles: ['all'],
+      isForcedAll: false,
+      updatedAt: null,
     }
   },
 
@@ -182,7 +195,6 @@ const DEFAULT_SETTINGS_MAP = {
     value: {
       debugMode: false,
       multiAdminSession: true,
-      autoSeedDemoData: false,
       errorsCount: 20,
     }
   },
@@ -340,10 +352,13 @@ const DEFAULT_SETTINGS_MAP = {
     value: {
       enabled: true,
       autoBackupSync: true,
+      backupSchedule: 'daily',
       backupFolderId: '10b4EV1DJ-ASRugnLjdIhjjuxeoZkPaUJ',
       bulkFolderId: '',
       archiveFolderId: '',
       evidenceFolderId: '1A05LHiBo_Nj0iglj0kY9iNEcq_FR3UOL',
+      syncAttendanceReports: false,
+      syncSystemBackups: false,
       syncFrequencyHours: 24,
       retainCloudDays: 30,
     }
@@ -357,6 +372,11 @@ const DEFAULT_SETTINGS_MAP = {
       provider: 'gmail_api',
       senderName: 'Muster Notifications',
       senderEmail: 'no-reply@institution.edu',
+      smtpHost: '',
+      smtpPort: 587,
+      smtpSecure: false,
+      smtpUser: '',
+      smtpPass: '',
       notifyWelcomeCredentials: true,
       notifyDefaulterAlerts: true,
       notifyLeaveStatus: true,

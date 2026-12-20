@@ -565,7 +565,6 @@ router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (
         sessionTimeout: sec.sessionTimeout !== false,
         sessionTimeoutMins: sec.sessionTimeoutMins !== undefined ? Number(sec.sessionTimeoutMins) : 10,
         teacherInactivityMins: sec.teacherInactivityMins !== undefined ? Number(sec.teacherInactivityMins) : (sec.sessionTimeoutMins !== undefined ? Number(sec.sessionTimeoutMins) : 10),
-        sudoSessionTimeoutMins: sec.sudoSessionTimeoutMins !== undefined ? Number(sec.sudoSessionTimeoutMins) : 15,
         loginLocationRequired: isDev ? false : (sec.loginLocationRequired !== false),
         loginLocationAccuracyCheck: isDev ? false : (sec.loginLocationAccuracyCheck !== false),
         loginLocationMaxAccuracyM: sec.loginLocationMaxAccuracyM !== undefined ? Number(sec.loginLocationMaxAccuracyM) : 2000,
@@ -859,12 +858,10 @@ router.get('/', authMiddleware, validate(S['GET /']), requirePage('settings', 'v
   try {
     const rows = await M.Settings.find({ key: { $ne: 'special_delete_password' } }).lean();
     const grouped = {};
-    const CARD_KEYS = [
-      'institution', 'pages', 'attendance', 'teachers', 'models', 'academic',
-      'security', 'device', 'trust', 'broadcast', 'advanced', 'maintenance', 'settings',
-      'controller', 'studentLeave', 'od', 'approvals', 'substitution', 'facultyLeave',
-      'evidence', 'hostel', 'grievances', 'college_ips', 'driveSync', 'mailer'
-    ];
+    const CARD_KEYS = Array.from(new Set([
+      ...Object.keys(DEFAULT_SETTINGS_MAP),
+      'settings', 'college_ips'
+    ]));
 
     // Seed standard defaults first
     for (const key of CARD_KEYS) {
@@ -1117,6 +1114,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
     if (!isSudoAdmin(user)) {
       const err = new Error('Only Sudo Admin can modify global security settings.');
       err.status = 403;
+      err.expose = true;
       throw err;
     }
   }
@@ -1133,6 +1131,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
       if (rolesChanged || specialsChanged) {
         const err = new Error('Only Sudo Admin can change blocked roles or special access.');
         err.status = 403;
+        err.expose = true;
         throw err;
       }
     }
@@ -1363,7 +1362,7 @@ router.put('/', authMiddleware, validate(S['PUT /']), requirePage('settings', 'e
     return res.json({ ok: true, message: `${rawKeys.length} settings domain(s) updated`, data: results });
   } catch (err) {
     if (err.status === 403) {
-      return res.status(403).json({ error: 'Only Sudo Admin can change blocked roles or special access.' });
+      return res.status(403).json({ error: err.expose === true ? err.message : 'Only Sudo Admin can change blocked roles or special access.' });
     }
     if (err.status === 400) {
       return res.status(400).json({ error: 'Invalid settings payload', details: err.details });
@@ -1387,7 +1386,7 @@ router.put('/:key', authMiddleware, validate(S['PUT /:key']), requireSettingsOrM
     res.json(updated);
   } catch (err) {
     if (err.status === 403) {
-      return res.status(403).json({ error: 'Only Sudo Admin can change blocked roles or special access.' });
+      return res.status(403).json({ error: err.expose === true ? err.message : 'Only Sudo Admin can change blocked roles or special access.' });
     }
     if (err.status === 400) {
       return res.status(400).json({ error: 'Invalid settings payload', details: err.details });

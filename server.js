@@ -1,6 +1,6 @@
 const pkg = require('./package.json');
 console.log('\n  ┌─────────────────────────────────────────────────────────────┐');
-console.log(`  │   Muster — Attendance Management System              v${pkg.version}   │`);
+console.log(`  │   Muster — Attendance Management System             v${pkg.version}   │`);
 console.log('  └─────────────────────────────────────────────────────────────┘\n');
 
 require('dotenv').config();

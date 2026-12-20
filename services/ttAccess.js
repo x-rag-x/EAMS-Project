@@ -704,7 +704,7 @@ async function checkWorkspacePermission({
         }
         return deny(403, 'SHR-6', 'HODs cannot view an unsubmitted draft unless it has been shared with them (Rule SHR-6)');
       }
-      return deny(403, 'SHR-8', 'Access denied: You do not have permission to view this workspace');
+      return deny(403, 'SHR-2', 'Access denied: You do not have permission to view this workspace');
     }
 
     case 'comment': {
@@ -840,7 +840,7 @@ async function checkWorkspacePermission({
     }
 
     default:
-      return deny(403, 'SHR-8', `Action "${action}" is not permitted`);
+      return deny(403, 'ROLE-2', `Action "${action}" is not permitted`);
   }
 }
 

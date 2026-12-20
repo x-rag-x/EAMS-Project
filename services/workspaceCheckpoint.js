@@ -1,6 +1,6 @@
 /**
  * services/workspaceCheckpoint.js
- * Shared service for creating sequential WorkspaceCheckpoint snapshots.
+ * Shared service for creating sequential WorkspaceCheckpoint snapshots (Rule HIS-5).
  * Used by both manual checkpoint creation and AutoGen Apply before overwriting drafts.
  */
 'use strict';

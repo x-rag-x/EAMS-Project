@@ -336,7 +336,6 @@ function getCardValues(cardKey) {
     return {
       debugMode: document.getElementById('adv-debug') ? document.getElementById('adv-debug').checked : false,
       multiAdminSession: document.getElementById('adv-multisess') ? document.getElementById('adv-multisess').checked : true,
-      autoSeedDemoData: document.getElementById('adv-seed') ? document.getElementById('adv-seed').checked : false,
       errorsCount: parseIntSafe('adv-errors-count', 20),
     };
   } else if (cardKey === 'driveSync') {
@@ -696,7 +695,6 @@ function loadAllSettings() {
       var adv = data.advanced || {};
       setChk('adv-debug', !!adv.debugMode);
       setChk('adv-multisess', adv.multiAdminSession !== false);
-      setChk('adv-seed', !!adv.autoSeedDemoData);
       setVal('adv-errors-count', adv.errorsCount !== undefined ? adv.errorsCount : 20);
 
       // Google Drive Sync
@@ -1016,7 +1014,6 @@ function restoreCardValues(cardKey, snapshot) {
   } else if (cardKey === 'advanced') {
     setChk('adv-debug', !!d.debugMode);
     setChk('adv-multisess', d.multiAdminSession !== false);
-    setChk('adv-seed', !!d.autoSeedDemoData);
     setVal('adv-errors-count', d.errorsCount !== undefined ? d.errorsCount : 20);
   } else if (cardKey === 'driveSync') {
     setChk('drive-enabled', !!d.enabled);
@@ -1390,11 +1387,15 @@ function trackDirtyInputs() {
 
 // Flush uncommitted saves if user navigates away
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('beforeunload', function () {
+  window.addEventListener('beforeunload', function (e) {
     if (pendingAutoSaveCards && pendingAutoSaveCards.size > 0) {
       if (typeof window._activeActionToastDismiss === 'function') {
         window._activeActionToastDismiss(true);
       }
+    }
+    if (dirtyState || (pendingAutoSaveCards && pendingAutoSaveCards.size > 0)) {
+      e.preventDefault();
+      e.returnValue = '';
     }
   });
 }
@@ -1588,25 +1589,25 @@ function histChangePage(delta) {
 }
 
 // Admin Password Reset
-function changeAdminPassword() {
+function changeAdminPassword(btnEl) {
   var cur = document.getElementById('pw-cur').value.trim();
   var nw = document.getElementById('pw-new').value.trim();
   var conf = document.getElementById('pw-conf').value.trim();
 
   if (!cur || !nw || !conf) {
-    dbToast('Please fill all password fields');
+    dbToast('Please fill all password fields', 'warn');
     return;
   }
   if (nw.length < 8) {
-    dbToast('New password must be at least 8 characters');
+    dbToast('New password must be at least 8 characters', 'warn');
     return;
   }
   if (nw !== conf) {
-    dbToast('New passwords do not match');
+    dbToast('New passwords do not match', 'warn');
     return;
   }
 
-  var btn = event && event.target ? event.target : document.querySelector('[onclick*="submitPasswordChange"]');
+  var btn = btnEl || document.querySelector('[onclick*="changeAdminPassword"]');
   withBtn(btn, {
     busy: 'Updating Password…',
     done: 'Password Updated'
@@ -1622,7 +1623,7 @@ function changeAdminPassword() {
         return res;
       });
   }).catch(function (_dbErr) {
-    if (typeof dbToast === 'function') dbToast('Changing the password didn’t work. Check your current password and', 'error', _dbErr);
+    if (typeof dbToast === 'function') dbToast('Changing the password didn’t work. Check your current password and try again.', 'error', _dbErr);
   });
 }
 
@@ -1700,7 +1701,7 @@ function renderRegulationMinAttInputs(regsList, regMinAttMap) {
       html += '  </div>';
       html += '  <div class="form-group" style="margin-top:6px;">';
       html += '    <label class="form-label" style="font-size:11.5px;">Min. Attendance Requirement (%) <span class="key-label">reg.' + escapeHtml(code) + '</span></label>';
-      html += '    <input type="number" class="form-input reg-minatt-input" data-reg-code="' + escapeHtml(code) + '" min="0" max="100" value="' + currentVal + '" placeholder="75" oninput="checkDirtyState()">';
+      html += '    <input type="number" class="form-input reg-minatt-input" data-reg-code="' + escapeHtml(code) + '" min="0" max="100" value="' + escapeHtml(String(currentVal)) + '" placeholder="75" oninput="checkDirtyState()">';
       html += '    <span class="field-hint">Required for students and batches enrolled under ' + escapeHtml(name) + '.</span>';
       html += '  </div>';
       html += '</div>';
@@ -1802,3 +1803,29 @@ function clearCollegeHeaderLogo() {
 window._syncCollegeHeaderLogoUI = _syncCollegeHeaderLogoUI;
 window.onCollegeHeaderLogoSelected = onCollegeHeaderLogoSelected;
 window.clearCollegeHeaderLogo = clearCollegeHeaderLogo;
+
+
+// Global settings search filter & discard helper
+function filterSettingsGlobalSearch(rawQuery) {
+  var q = String(rawQuery || '').trim().toLowerCase();
+  var cards = document.querySelectorAll('.pg.act .card');
+  cards.forEach(function (card) {
+    if (!q) {
+      card.style.display = '';
+      card.querySelectorAll('.toggle-row, .form-group').forEach(function (r) { r.style.display = ''; });
+      return;
+    }
+    var cardText = (card.textContent || '').toLowerCase();
+    var matchedCard = cardText.indexOf(q) !== -1;
+    card.style.display = matchedCard ? '' : 'none';
+  });
+}
+
+function discardSettingsChanges() {
+  if (typeof loadAllSettings === 'function') {
+    loadAllSettings();
+  } else {
+    window.location.reload();
+  }
+  if (typeof markDirty === 'function') markDirty(false);
+}

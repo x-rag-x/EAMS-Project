@@ -82,8 +82,7 @@ router.post('/start', authMiddleware, checkQuickPassGuard, validate(S['POST /sta
     }, { active: false, endedAt: new Date() });
 
     // Read attendance settings
-    const settingsDoc = await M.Settings.findOne({ key: 'attendance' }).lean();
-    const attConfig = settingsDoc?.value || {};
+    const attConfig = (await getSetting('attendance')) || {};
     const rotationCount = Math.max(1, Number(attConfig.rotationCount) || 2);
     const rotationTimeSec = Math.max(10, Number(attConfig.rotationTimeSec) || 60);
 
@@ -356,8 +355,7 @@ router.post('/mark', authMiddleware, checkQuickPassGuard, validate(S['POST /mark
     if (!student) return res.status(404).json({ error: 'Student profile not found' });
 
     // College Wi-Fi / IP check
-    const ipSettings = await M.Settings.findOne({ key: 'college_ips' }).lean();
-    const allowedIps = ipSettings ? ipSettings.value : [];
+    const allowedIps = (await getSetting('college_ips')) || [];
     if (!isCampusIpAllowed(req.ip, allowedIps)) {
       return res.status(403).json({ error: 'Must connect via College Wi-Fi network' });
     }

@@ -3031,7 +3031,7 @@ async function sendBoardCommand(boardId, command, btn) {
       return data;
     });
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast(cmdErrors[command] || 'Couldn’t send the command to the board. Check your connection and try again.', 'error');
+    if (typeof dbToast === 'function') dbToast(cmdErrors[command] || 'Couldn’t send the command to the board. Check your connection and try again.', 'error', err);
   }
 }
 
@@ -3194,7 +3194,7 @@ async function dispatchBulkBoardCommand(command) {
       dbToast(`Bulk "${command}" dispatched to ${res.sentCount || 0} online board(s).`, 'success');
     }
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Bulk command failed: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Bulk command failed: ' + err.message, 'error', err);
   }
 }
 
@@ -3213,7 +3213,7 @@ async function issueTempBoardLoginCode(boardId, label) {
     else if (window.MusterPopup && typeof window.MusterPopup.alert === 'function') window.MusterPopup.alert(msg, 'Temporary 10-Min Board Code');
     else if (typeof dbToast === 'function') dbToast(msg, 'info');
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Failed to generate temp code: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Failed to generate temp code: ' + err.message, 'error', err);
   }
 }
 
@@ -3278,7 +3278,7 @@ async function submitBoardBroadcast(active) {
       dbToast(active ? `Broadcast pushed to ${res.sentCount || 0} online board(s).` : 'Active broadcast cleared.', 'success');
     }
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Broadcast failed: ' + err.message, 'error');
+    if (typeof dbToast === 'function') dbToast('Broadcast failed: ' + err.message, 'error', err);
   }
 }
 
@@ -3378,7 +3378,7 @@ async function acceptHallShiftRow(shiftId) {
     if (typeof dbToast === 'function') dbToast('Hall shift accepted.', 'success');
     await loadHallShifts();
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Accept failed: ' + (err && err.message ? err.message : 'Error'), 'error');
+    if (typeof dbToast === 'function') dbToast('Accept failed: ' + (err && err.message ? err.message : 'Error'), 'error', err);
   }
 }
 
@@ -3392,7 +3392,7 @@ async function releaseHallShiftRow(shiftId) {
     if (typeof dbToast === 'function') dbToast('Hall shift released.', 'info');
     await loadHallShifts();
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Release failed: ' + (err && err.message ? err.message : 'Error'), 'error');
+    if (typeof dbToast === 'function') dbToast('Release failed: ' + (err && err.message ? err.message : 'Error'), 'error', err);
   }
 }
 

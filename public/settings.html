@@ -148,6 +148,7 @@
         </div>
       </div>
       <div class="topbar-right">
+        <input type="search" id="settings-global-search" class="form-input" placeholder="Search settings…" aria-label="Search settings" style="width:190px;height:32px;padding:4px 10px;font-size:12px;" oninput="filterSettingsGlobalSearch(this.value)">
         <span class="setting-sync-badge status-loading" id="setting-status" aria-live="polite" title="Settings Sync State">
           <span class="setting-sync-dot"></span>
           <span class="setting-sync-text" id="setting-status-text">Loading</span>
@@ -990,7 +991,7 @@
           </div>
         </div>
         <div style="margin-top:18px;">
-          <button class="btn btn-warn" onclick="changeAdminPassword()"><re-icon icon="key" size="14"></re-icon> Update Admin Password</button>
+          <button type="button" class="btn btn-warn" onclick="changeAdminPassword(this)"><re-icon icon="key" size="14"></re-icon> Update Admin Password</button>
         </div>
       </div>
     </div>
@@ -1469,16 +1470,6 @@
           </div>
         </div>
 
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-label">Auto-seed Demo Data <span class="key-label">autoSeedDemoData</span></div>
-            <div class="toggle-hint">Automatically initialize demo records if collections are empty on startup.</div>
-          </div>
-          <div class="toggle-wrap">
-            <label class="toggle"><input type="checkbox" id="adv-seed"><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
-          </div>
-        </div>
-
         <div class="settings-grid" style="margin-top:20px;border-top:1px solid var(--brl);padding-top:20px;">
           <div class="form-group">
             <label class="form-label">Recent Error Logs Limit <span class="key-label">errorsCount</span></label>
@@ -1847,6 +1838,14 @@
   </div>
 
   
+<div id="save-bar" class="floating-save-bar" role="region" aria-label="Unsaved settings bar">
+  <span class="save-bar-msg">You have unsaved settings changes</span>
+  <div style="display:flex;gap:8px;align-items:center;">
+    <button type="button" class="btn btn-out" onclick="discardSettingsChanges()">Discard</button>
+    <button type="button" class="btn btn-pri" id="btn-save-settings" onclick="saveCurrentTab()">Save Changes</button>
+  </div>
+</div>
+
 <div id="db-toast"></div>
 
   <script src="/js/core/session.js?v=3.0.0-sb1"></script>

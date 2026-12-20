@@ -148,28 +148,10 @@
    */
   const LINKED_RULE_GROUPS = [
     {
-      id: 'supporting-dept-ownership',
-      label: 'Supporting Department Auto-Share & Slot Ownership',
-      rules: ['ROLE-4', 'SHR-7'],
-      reason: 'Supporting-department coordinators can only place/staff their subjects when automatic cross-department sharing is active.'
-    },
-    {
-      id: 'weekday-quota-vs-saturday',
-      label: 'Mon-Fri Quota Boundary & Mode 2 Bonus',
-      rules: ['TIM-8', 'SAT-4'],
-      reason: 'Keeping weekly quotas strictly Mon-Fri requires Mode 2 Saturday periods to act as bonus slots rather than weekday replacements.'
-    },
-    {
       id: 'pinned-fixed-activities',
       label: 'Pinned Fixed Activities Protection',
       rules: ['PER-12', 'GEN-9'],
       reason: 'Pinning fixed activities on the grid works only when AutoGen preserves pinned slots untouched.'
-    },
-    {
-      id: 'env-parity',
-      label: 'Isolated Dev/Prod Compute & Toggle Parity',
-      rules: ['ENV-8', 'ENV-9'],
-      reason: 'Counting workload/rooms per environment pairs with synchronized toggling across Matrix, Workload, and Hall views.'
     },
     {
       id: 'autogen-certification',
@@ -178,52 +160,10 @@
       reason: 'Requiring AutoGen drafts to follow enabled Hard rules pairs with pre-offer core solver certification.'
     },
     {
-      id: 'push-and-golive-checks',
-      label: 'Push Check Gate & Go-Live Re-Verification',
-      rules: ['PUB-3', 'PUB-10'],
-      reason: 'Pre-HOD submit checks and Go-Live re-verification share the same deployment validation pipeline.'
-    },
-    {
-      id: 'hod-approval-and-rollback',
-      label: 'Multi-HOD Approval & Rejection Rollback',
-      rules: ['PUB-4', 'PUB-5'],
-      reason: 'Multi-HOD push approval requires returning rejected pushes intact to Development without altering Production.'
-    },
-    {
       id: 'preview-view-run',
       label: '7-Day View Run & Upcoming Timetable Banner',
       rules: ['PUB-15', 'PUB-19'],
       reason: 'Showing committed timetables 7 days ahead of effective date pairs with displaying the upcoming notice banner.'
-    },
-    {
-      id: 'maintenance-window-lifecycle',
-      label: 'Maintenance Window Lock & Urgent Post-Run Check',
-      rules: ['PUB-23', 'PUB-24'],
-      reason: 'Exclusive maintenance windows rely on notifying coordinators and admins urgently once Go-Live execution finishes.'
-    },
-    {
-      id: 'attendance-version-link',
-      label: 'Production Version IDs & Attendance Stamping',
-      rules: ['ATT-1', 'ATT-2'],
-      reason: 'Generating per-class Production version IDs pairs with stamping that immutable version ID on every attendance record.'
-    },
-    {
-      id: 'sat-mode1-order',
-      label: 'Saturday Mode 1 Day Order Behavior',
-      rules: ['SAT-1', 'SAT-2'],
-      reason: 'Mode 1 Saturday weekday reuse requires the rotation / fixed / make-up / admin day-order selector.'
-    },
-    {
-      id: 'sat-mode2-grid-load',
-      label: 'Saturday Mode 2 Dedicated Grid & Teacher Load',
-      rules: ['SAT-3', 'SAT-8'],
-      reason: 'Generating a dedicated Saturday Mode 2 grid requires counting its placed periods inside weekly teacher workload limits.'
-    },
-    {
-      id: 'live-production-sync',
-      label: 'Production Attendance Link & Go-Live Assignments Sync',
-      rules: ['ENV-3', 'PUB-7'],
-      reason: 'Linking Production to Attendance and Assignments relies on Go-Live updating Assignments and Take Attendance together.'
     }
   ];
 
@@ -240,13 +180,39 @@
    * Locked core security / RBAC / crypto / audit invariants (always true).
    */
   const LOCKED_RULE_IDS = [
+    // Core security / RBAC / crypto / audit invariants (14 surviving; HIS-2 merged into HIS-5)
     'ROLE-1', 'ROLE-2', 'ROLE-3', 'ROLE-5',
     'VIEW-1', 'VIEW-2', 'VIEW-3', 'VIEW-4', 'VIEW-5',
     'ENV-1', 'ENV-2', 'ENV-11',
     'SCR-8',
-    'HIS-2', 'HIS-3'
+    'HIS-3',
+    // Stage 1 safety: Submit & Go-Live integrity checks + PUB-3/PUB-10 gates (10)
+    'STF-4', 'HALL-2', 'ROLE-4', 'HALL-1', 'PER-6', 'PUB-9', 'PUB-2', 'PUB-8', 'PUB-3', 'PUB-10',
+    // Stage 4 cleanup: Always-on architectural rules without runtime OFF branches (40)
+    'ENV-7', 'ENV-8', 'ENV-9',
+    'SHR-1', 'SHR-3', 'SHR-5', 'SHR-6', 'SHR-10',
+    'VIEW-6',
+    'TIM-1', 'TIM-6',
+    'GEN-1', 'GEN-3', 'GEN-7', 'GEN-8',
+    'TCH-1', 'TCH-2', 'TCH-3',
+    'PUB-5', 'PUB-6', 'PUB-11', 'PUB-12', 'PUB-14', 'PUB-16', 'PUB-21', 'PUB-24', 'PUB-25',
+    'ATT-1', 'ATT-3', 'ATT-4',
+    'HIS-4', 'HIS-5', 'HIS-6', 'HIS-7',
+    'SAT-2', 'SAT-3', 'SAT-7',
+    'SCR-1', 'SCR-5', 'SCR-7'
   ];
   const LOCKED_SET = new Set(LOCKED_RULE_IDS);
+
+  /**
+   * Canonical AutoGen solver rule tiers (single source of truth for autogen.shared.js).
+   */
+  const AUTOGEN_LOCKED_RULE_IDS = ['TIM-3', 'STF-2', 'STF-5', 'STF-8', 'HALL-2'];
+  const AUTOGEN_CORE_RULE_IDS = [
+    'STF-4', 'PER-6', 'PER-8', 'PER-10', 'PER-11', 'PER-12', 'PER-14', 'PER-15',
+    'STF-1', 'STF-7', 'STF-9', 'STF-13', 'TIM-4', 'TIM-7', 'SAT-4', 'ROLE-4'
+  ];
+  const AUTOGEN_LOCKED_SET = new Set(AUTOGEN_LOCKED_RULE_IDS);
+  const AUTOGEN_CORE_SET = new Set(AUTOGEN_CORE_RULE_IDS);
 
   const RAW_RULES = [
     // ── 1. ROLES & OWNERSHIP ─────────────────────────────────────────────────
@@ -278,10 +244,10 @@
       id: 'ROLE-4', section: 'role', level: 'Hard', tag: '(Q8, R32, R33)',
       isCore: true,
       title: 'Supporting department coordinator places and staffs own subjects',
-      ruleText: 'For a subject taught by a supporting department, that department\'s coordinator places, moves and staffs its slots, through an automatic share (SHR-7).',
+      ruleText: 'For a subject taught by a supporting department, that department\'s coordinator places, moves and staffs its slots through an automatic share (SHR-7). Every placed session must have a resolved teacher; missing or unresolved supporting-department staff blocks submit.',
       whereEnforced: ['Matrix Edit', 'Workspace', 'Submit Checks', 'AutoGen'],
       onEffect: 'Only the supporting department\'s coordinator (not the home dept coordinator) may assign or edit supporting-department slots and unresolved supporting staff blocks submit.',
-      offEffect: 'Allows home-department coordinators to place, edit, and staff supporting-department subject slots directly without an unresolved supporting-dept submit block.'
+      offEffect: 'Locked invariant — supporting-department slot ownership and resolved-teacher submit blocking cannot be disabled.'
     },
     {
       id: 'ROLE-5', section: 'role', level: 'Hard', tag: '(D17, Q28)',
@@ -318,36 +284,12 @@
       offEffect: 'Skips automatic live assignment/attendance link propagation from Production commits (legacy mappings preserved unchanged).'
     },
     {
-      id: 'ENV-4', section: 'env', level: 'Hard', tag: '(D21)',
-      title: 'Draft changes in Development never leak to live Attendance or Teachers',
-      ruleText: 'Nothing in Development affects attendance, assignments or teacher pages until it is published.',
-      whereEnforced: ['Effective Resolver', 'Attendance API', 'Teacher Portal'],
-      onEffect: 'Attendance, assignments, and teacher views read strictly from Production, never Development drafts.',
-      offEffect: 'Allows preview/diagnostic consumers to inspect active Development allocations where explicitly requested.'
-    },
-    {
-      id: 'ENV-5', section: 'env', level: 'Hard', tag: '(D11, R39)',
-      title: 'No hotfix lane directly into Production',
-      ruleText: 'There is no hotfix lane. Even a one-slot change to Production goes through Development, the checks and HOD approval. The only exception is the force edit after a failed go-live check (PUB-21).',
-      whereEnforced: ['Commit API', 'Deploy Service'],
-      onEffect: 'Direct hotfix bypass routes stay disabled; every Production edit must originate in Development and complete checks/approval.',
-      offEffect: 'Permits authorized urgent 1-slot hotfix amendments without waiting through full multi-day staging approval.'
-    },
-    {
-      id: 'ENV-6', section: 'env', level: 'Hard', tag: '(D21)',
-      title: 'All working steps happen inside Development',
-      ruleText: 'Every working step happens in Development: editing, saving, Autogen runs, checks and previews.',
-      whereEnforced: ['Workspace UI', 'AutoGen', 'Pre-check'],
-      onEffect: 'Editing, saving, AutoGen runs, and pre-flight validation are restricted exclusively to Development context.',
-      offEffect: 'Allows read-only diagnostic check/preview tools to evaluate Production snapshots alongside Development.'
-    },
-    {
       id: 'ENV-7', section: 'env', level: 'Hard', tag: '(D21)',
       title: 'Linked public and current consumers read Production exclusively',
       ruleText: 'Production is the only source for everything linked, public or current: attendance, assignments, teacher and student pages, substitutions and every public or current view. None of these ever reads Development.',
       whereEnforced: ['Effective Service', 'Teacher/Student Views', 'Substitution'],
       onEffect: 'Enforces strict isolation so Attendance, Teacher, Student, and Substitution queries never read Development collections.',
-      offEffect: 'Relaxes strict ENV-7 read-source assertions in non-production preview checks.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'ENV-8', section: 'env', level: 'Hard', tag: '(D21)',
@@ -355,7 +297,7 @@
       ruleText: 'Each environment has its own matrix, workload and room allocation. In Development, workload and free halls are counted from the draft; in Production, from the live timetable.',
       whereEnforced: ['Workload Service', 'Rooms View', 'Effective Clock'],
       onEffect: 'Development mode calculates teacher loads and hall availability from active drafts; Production counts strictly from live timetables.',
-      offEffect: 'Allows cross-environment merged calculation when inspecting free halls/workload across draft and live together.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'ENV-9', section: 'env', level: 'Hard', tag: '(D21)',
@@ -363,7 +305,7 @@
       ruleText: 'The Development and Production toggle switches the matrix, workload and room views together, so a page never mixes the two. Switching only changes what is shown; it never copies or moves anything.',
       whereEnforced: ['Timetable Shell UI', 'URL Address'],
       onEffect: 'Switching Development <-> Production synchronizes Matrix, Workload, Overview, and Rooms globally without data copy.',
-      offEffect: 'Permits independent per-tab environment viewing where needed for side-by-side comparison.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'ENV-10', section: 'env', level: 'Warning', tag: '(R34)',
@@ -389,7 +331,7 @@
       ruleText: 'The coordinator who owns a draft shares it with any muster user as view, comment or edit. Only the owner shares and changes levels.',
       whereEnforced: ['Share Routes', 'Share UI'],
       onEffect: 'Only the workspace creator/owner coordinator can create shares, modify view/comment/edit permissions, or revoke shares.',
-      offEffect: 'Allows any user with edit access (or co-coordinator/HoD of the department) to manage shares on that draft.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'SHR-2', section: 'shr', level: 'Hard', tag: '(R27, R28, R60)',
@@ -405,7 +347,7 @@
       ruleText: 'Someone shared as edit places, moves and clears slots and saves. Only the coordinator runs Autogen and pushes (ROLE-3, PUB-1).',
       whereEnforced: ['Workspace Routes', 'AutoGen', 'Submit API'],
       onEffect: 'Shared edit collaborators can place/move/clear/save slots, while AutoGen and push-to-Production stay locked to the coordinator.',
-      offEffect: 'Allows delegated shared editors inside the same department to initiate pre-checks or submit actions on shared drafts.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'SHR-4', section: 'shr', level: 'Hard', tag: '(R25, R29, R44)',
@@ -421,7 +363,7 @@
       ruleText: 'An email goes out when someone is shared. Level changes and removals send none.',
       whereEnforced: ['Share Notification Service'],
       onEffect: 'Dispatches email notifications when creating a share; keeps level upgrades/downgrades and revocations email-silent.',
-      offEffect: 'Skips email dispatch upon share creation (in-app notifications/badges only).'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'SHR-6', section: 'shr', level: 'Hard', tag: '(R16, R26)',
@@ -429,7 +371,7 @@
       ruleText: 'When the coordinator submits a draft, each HOD who must approve it gets view and comment access, to approve or reject. HODs never edit a draft, and see nothing before submit unless it is shared with them.',
       whereEnforced: ['TTAccess Service', 'Submit Flow'],
       onEffect: 'HoDs gain view/comment access automatically upon submission and cannot view or edit pre-submit drafts unless explicitly shared.',
-      offEffect: 'Permits department HoDs to preview their department\'s unsubmitted Development drafts proactively without explicit share.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'SHR-7', section: 'shr', level: 'Hard', tag: '(R17, R32, R33)',
@@ -440,28 +382,12 @@
       offEffect: 'Disables automatic cross-department share provisioning; supporting-department subjects are managed like standard subjects.'
     },
     {
-      id: 'SHR-8', section: 'shr', level: 'Hard', tag: '(R16)',
-      title: 'Access-driven UI and encrypted action logging with restore',
-      ruleText: 'The timetable page works on access: each person sees only what their role or a share gives them. Every change anyone makes is logged (HIS-6), and any version can be restored.',
-      whereEnforced: ['TTAccess', 'Action Log', 'Draft History'],
-      onEffect: 'Combines strict role/share filtering across UI responses with mandatory audit logging and version restoration.',
-      offEffect: 'Permits lighter non-critical UI filtering while preserving core VIEW/ROLE RBAC security checks.'
-    },
-    {
-      id: 'SHR-9', section: 'shr', level: 'Hard', tag: '(R22)',
-      title: 'URL address follows active view and opened class',
-      ruleText: 'The page address follows what is open: opening a class changes the address and closing it changes it back, so each view has its own link.',
-      whereEnforced: ['Timetable URL Router', 'History State'],
-      onEffect: 'Synchronizes browser URL query/path cleanly with open tab, environment, workspace, and class selection for shareable deep links.',
-      offEffect: 'Keeps browser address static on root tab URL during rapid drawer/class switching.'
-    },
-    {
       id: 'SHR-10', section: 'shr', level: 'Hard', tag: '(R16, R25, R43)',
       title: 'Instant share activation logged for Executive Roles & Access',
       ruleText: 'A share to someone without timetable page access works at once, with no approval. It is shown on admin.html, Executive Roles & Access, to the sudo admin and to the department\'s super admin.',
       whereEnforced: ['Share Routes', 'Admin Portal Notices'],
       onEffect: 'Grants immediate draft access without secondary approval and records Executive Share Notices visible to Sudo & Dept Super Admins.',
-      offEffect: 'Allows instant sharing without generating Executive Roles & Access share-notice audit entries.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
 
     // ── 4. WHO SEES PRODUCTION ───────────────────────────────────────────────
@@ -511,7 +437,7 @@
       ruleText: 'The coordinator or HOD of a class\'s department can share its Production timetable, read only, with staff who would not otherwise see it, with an end date as for draft shares (SHR-4).',
       whereEnforced: ['Share Routes', 'TTAccess Service'],
       onEffect: 'Permits department Coordinators and HoDs to issue time-bounded (max 90d) read-only Production shares to staff.',
-      offEffect: 'Disables creation of read-only Production staff shares; Production stays strictly within built-in role visibility.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
 
     // ── 5. TIMINGS & PERIODS ─────────────────────────────────────────────────
@@ -521,7 +447,7 @@
       ruleText: 'Every class follows exactly one timing set (Set 1 for Years I & IV, Set 2 for Years II & III).',
       whereEnforced: ['TTTime', 'TTRules', 'AutoGen'],
       onEffect: 'Every class maps deterministically to SET_1 or SET_2 (9 periods, 08:30–16:30, distinct break/lunch positions).',
-      offEffect: 'Allows classes without explicit timing set binding to use unified fallback period timing when resolving grids.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'TIM-2', section: 'tim', level: 'Hard',
@@ -543,7 +469,7 @@
     {
       id: 'TIM-4', section: 'tim', level: 'Hard',
       title: 'No invented filler sessions; empty slots stay empty unless filled',
-      ruleText: 'A class gets only the periods its subjects and fixed activities call for. Leftover slots stay empty; nothing is added to fill the week.',
+      ruleText: 'Only real curriculum subjects and pinned fixed activities fill slots; no dummy subjects are invented, and spare slots stay empty unless TIM-9 is enabled.',
       whereEnforced: ['TTRules', 'AutoGen Solver', 'Conditions'],
       onEffect: 'Permits only valid curriculum subjects and fixed activities; never invents fake placeholder subjects.',
       offEffect: 'Allows custom non-curriculum / ad-hoc activity labels inside matrix slots without blocking as unknown fillers.'
@@ -562,7 +488,7 @@
       ruleText: 'On a half-day in the calendar, a class runs its periods up to its lunch: P1 to P5 in Set 1, P1 to P6 in Set 2.',
       whereEnforced: ['Effective Resolver', 'Attendance', 'Calendar Overlay'],
       onEffect: 'Truncates scheduled sessions on academic half-days at P5 (Set 1) or P6 (Set 2).',
-      offEffect: 'Respects custom per-event calendar cutoff times rather than fixed pre-lunch P5/P6 cutoffs.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'TIM-7', section: 'tim', level: 'Hard', tag: '(Q6)',
@@ -573,28 +499,12 @@
       offEffect: 'Treats fixed activities outside standard curriculum slot capacity accounting.'
     },
     {
-      id: 'TIM-8', section: 'tim', level: 'Hard', tag: '(SAT-1, SAT-4)',
-      title: 'Count subject weekly quotas on Mon-Fri grid only',
-      ruleText: 'A subject\'s weekly periods are counted on the Mon to Fri grid. Saturday never adds to them (SAT-1, SAT-4).',
-      whereEnforced: ['TTRules', 'AutoGen Solver', 'Submit Checks'],
-      onEffect: 'Subject min/target/max quotas must be met strictly within Monday–Friday slots.',
-      offEffect: 'Allows Saturday periods (when scheduled in Mode 2) to count toward subject weekly period requirements.'
-    },
-    {
       id: 'TIM-9', section: 'tim', level: 'Hard', defaultEnabled: false,
-      title: 'No empty weekday slots in AutoGen (fill all Mon-Fri periods)',
-      ruleText: 'When enabled, AutoGen guarantees every Monday-Friday period is filled using real curriculum subjects without violating faculty/hall limits.',
+      title: 'Fill empty Monday–Friday slots in AutoGen (optional stop-at-max cap)',
+      ruleText: 'When enabled (default OFF), AutoGen fills remaining empty Monday–Friday periods using real curriculum subjects without violating faculty/hall limits, with an option to stop at each subject\'s configured weekly maximum.',
       whereEnforced: ['AutoGen Solver', 'AutoGen Certify', 'TTRules'],
-      onEffect: 'AutoGen fills every remaining empty weekday cell using real curriculum subjects (expanding up to Max then balancing cleanly).',
+      onEffect: 'AutoGen fills remaining empty weekday cells using real curriculum subjects (expanding up to each subject\'s Max weekly quota, then balancing cleanly if full saturation is requested).',
       offEffect: 'Matches TIM-4 default: AutoGen leaves unallocated weekday periods blank instead of expanding classes to 45/45 periods.'
-    },
-    {
-      id: 'TIM-10', section: 'tim', level: 'Warning', defaultEnabled: false,
-      title: 'Expand curriculum subjects strictly up to slotsMax in AutoGen',
-      ruleText: 'When enabled (with TIM-9 off), AutoGen fills remaining empty weekday slots up to each subject\'s configured maximum periods per week without exceeding slotsMax.',
-      whereEnforced: ['AutoGen Solver', 'Conditions'],
-      onEffect: 'After placing target periods, AutoGen opportunistically fills open weekday slots up to each subject\'s configured Max quota.',
-      offEffect: 'AutoGen stops at each subject\'s target periods unless TIM-9 requires full 45-slot weekday saturation.'
     },
 
     // ── 6. PERIOD TYPES & BLOCKS ─────────────────────────────────────────────
@@ -645,7 +555,7 @@
       ruleText: 'A combined class is one session. It sits on the same day and periods, with the same subject, teacher and hall, in every member section\'s matrix.',
       whereEnforced: ['TTRules', 'Submit Checks', 'Matrix Sync', 'AutoGen'],
       onEffect: 'Hard-blocks any drift across combined section matrices and synchronizes combined edits across members.',
-      offEffect: 'Treats section copies as independent matrix slots instead of requiring synchronized day/period/teacher/hall parity.'
+      offEffect: 'Locked integrity invariant — always enforced at submit and go-live and cannot be disabled.'
     },
     {
       id: 'PER-7', section: 'per', level: 'Hard', tag: '(D2)',
@@ -761,13 +671,13 @@
       ruleText: 'A teacher is in one session at a time, judged by clock time. A combined class counts as one session.',
       whereEnforced: ['TTRules', 'Submit Checks', 'ClashDetector', 'AutoGen'],
       onEffect: 'Hard-blocks any teacher scheduled across two concurrent sessions by clock time (except combined sections).',
-      offEffect: 'Disables STF-4 double-booking checks during solver/validation (use only in custom multi-instructor scenarios).'
+      offEffect: 'Locked integrity invariant — always enforced at submit and go-live and cannot be disabled.'
     },
     {
       id: 'STF-5', section: 'stf', level: 'Hard', tag: '(Q11)',
       isCore: true,
       title: 'Weekly teacher total load stays within department designation min/max',
-      ruleText: 'Each teacher\'s total load (STF-16) stays within the department\'s weekly limits, and their periods stay within its daily and in-a-row limits. Those settings are the only source for all three.',
+      ruleText: 'Each teacher\'s weekly total load (workload + prep load, STF-16) stays within the department\'s weekly designation limits. Daily and in-a-row caps are owned by STF-8.',
       whereEnforced: ['TTRules', 'Workload Service', 'AutoGen'],
       onEffect: 'Enforces department Workload Policy weekly max (after STF-9 relief) against computed workload + prep load.',
       offEffect: 'Skips enforcing weekly designation max load limits during AutoGen allocation and workload checks.'
@@ -870,7 +780,7 @@
       ruleText: 'Every placed session has a hall.',
       whereEnforced: ['TTRules', 'Submit Checks', 'AutoGen'],
       onEffect: 'Blocks push/submit whenever a scheduled subject or activity lacks a valid assigned hall.',
-      offEffect: 'Permits unallocated/TBD room slots during draft submission without triggering HALL-1 completeness failure.'
+      offEffect: 'Locked integrity invariant — always enforced at submit and go-live and cannot be disabled.'
     },
     {
       id: 'HALL-2', section: 'hall', level: 'Hard',
@@ -879,7 +789,7 @@
       ruleText: 'A hall holds one session at a time, judged by clock time.',
       whereEnforced: ['TTRules', 'Submit Checks', 'ClashDetector', 'AutoGen'],
       onEffect: 'Hard-blocks any hall double-booked at overlapping clock times across different sessions.',
-      offEffect: 'Allows shared multi-class auditorium/hall co-occupancy without raising HALL-2 overlap blocks.'
+      offEffect: 'Locked integrity invariant — always enforced at submit and go-live and cannot be disabled.'
     },
     {
       id: 'HALL-3', section: 'hall', level: 'Hard',
@@ -929,7 +839,7 @@
       ruleText: 'Autogen writes only to Development. It never changes Production.',
       whereEnforced: ['AutoGen Apply', 'AutoGen Worker'],
       onEffect: 'AutoGen outputs stay strictly inside Workspace Class Drafts until reviewed and pushed via workflow.',
-      offEffect: 'Maintains Draft-only target while relaxing secondary non-production guard warnings.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'GEN-2', section: 'gen', level: 'Hard',
@@ -945,7 +855,7 @@
       ruleText: 'Among valid drafts, those that meet more Preference rules rank higher.',
       whereEnforced: ['AutoGen Solver', 'Candidate Selection'],
       onEffect: 'Selects top options by zero Hard breaches first and highest STF-6 / STF-11 / STF-15 / HALL-7 score second.',
-      offEffect: 'Selects first feasible zero-conflict timetable layouts without preference optimization scoring.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'GEN-4', section: 'gen', level: 'Hard',
@@ -958,7 +868,7 @@
     {
       id: 'GEN-5', section: 'gen', level: 'Hard',
       title: 'Pre-offer certification of locked core solver checks',
-      ruleText: 'Before a draft is offered, Autogen enforces locked core checks: load within limits (STF-5, STF-8), no hall clash (HALL-2), period count per subject (TIM-3), and no teacher with more than 2 subjects in a class (STF-2).',
+      ruleText: 'Before a draft is offered, AutoGen enforces the catalog-derived locked core checks (TIM-3, STF-2, STF-5, STF-8, HALL-2), alongside core structural invariants and optional Step-3 coordinator picks.',
       whereEnforced: ['AutoGen Conditions', 'AutoGen Certify', 'Solver'],
       onEffect: 'Pre-validates and locks core solver checks (`TIM-3`, `STF-2`, `STF-5`, `STF-8`, `HALL-2`) according to active Rule Book flags.',
       offEffect: 'Unlocks solver certification gating so coordinators can generate partial/experimental layouts even under tight constraint deficits.'
@@ -977,7 +887,7 @@
       ruleText: 'Autogen never invents a placeholder teacher or hall, and never overloads a teacher. What it cannot place or staff is listed with the reason and the shortfall.',
       whereEnforced: ['AutoGen Solver', 'Staff Allocator'],
       onEffect: 'Leaves unplaceable periods out rather than inventing dummy staff/rooms or exceeding teacher capacity, reporting exact deficit reasons.',
-      offEffect: 'Allows solver shortfall diagnostics without hard-failing unplaced candidate storage.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'GEN-8', section: 'gen', level: 'Hard', tag: '(D7)',
@@ -985,7 +895,7 @@
       ruleText: 'Autogen\'s staff choices stay in the Development draft (draftAllocations). The live subject-teacher link changes only when the push goes live on its effective date.',
       whereEnforced: ['AutoGen Apply', 'Deploy Service'],
       onEffect: 'Writes AutoGen re-staffing solely to `workspace.draftAllocations`, keeping live `Assignment` records untouched until publish.',
-      offEffect: 'Logs draft staffing metadata only cleanly inside generated slot payloads without syncing `draftAllocations` diff cards.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'GEN-9', section: 'gen', level: 'Hard', tag: '(D16)',
@@ -1027,7 +937,7 @@
       ruleText: 'The week timetable shows every session of the teacher across all classes: day, period, subject, class and hall, with doubles, labs and combined classes marked.',
       whereEnforced: ['Teacher Schedule UI', 'Timetable Routes'],
       onEffect: 'Renders full cross-class sessions with explicit Double, Lab, and Combined badges across day/period.',
-      offEffect: 'Displays simplified plain subject/class cell labels without extended block-type badge indicators.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'TCH-2', section: 'tch', level: 'Hard',
@@ -1035,7 +945,7 @@
       ruleText: 'The load panel shows the teacher\'s workload, prep load and total load for the week against the department\'s limits (STF-16).',
       whereEnforced: ['Workload UI', 'Teacher Portal'],
       onEffect: 'Displays itemized Contact Periods, Prep Load (+1 per extra subject), Total Load, and Min/Max progress meter.',
-      offEffect: 'Displays summarized raw period count without itemized prep-load breakdown.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'TCH-3', section: 'tch', level: 'Hard',
@@ -1043,7 +953,7 @@
       ruleText: 'The teacher sees Production. The coordinator can open the same view with a Development draft applied, to see the load before publishing.',
       whereEnforced: ['Workload UI', 'Workload Routes'],
       onEffect: 'Locks personal Teacher views to live Production while allowing Coordinators to inspect simulated Development load impacts.',
-      offEffect: 'Restricts coordinator Workload tab strictly to published Production load snapshots.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
 
     // ── 11. APPROVAL & PUBLISHING ────────────────────────────────────────────
@@ -1061,15 +971,15 @@
       ruleText: 'The push asks for an effective date: the date the new timetable starts.',
       whereEnforced: ['Submit Checks', 'Workspace Routes'],
       onEffect: 'Blocks push submission unless a valid target `effectiveDate` is provided.',
-      offEffect: 'Allows pushes without an advance effective date (defaults to immediate active date for testing/flexibility).'
+      offEffect: 'Locked integrity invariant — always enforced at submit and go-live and cannot be disabled.'
     },
     {
       id: 'PUB-3', section: 'pub', level: 'Hard', tag: '(D9)',
       title: 'Run mandatory check suite before forwarding push to HoDs',
-      ruleText: 'Once the date is chosen, the system runs every check below. Only when all are clear does the push go to the HODs.',
+      ruleText: 'Once the effective date is chosen, all checks run before the push reaches HoDs. The 8 integrity checks (STF-4, HALL-2, ROLE-4, HALL-1, PER-6, PUB-9, PUB-2, PUB-8) always hard-block; other scheduling rules surface as advisory warnings.',
       whereEnforced: ['Submit Checks', 'Workspace Submit'],
       onEffect: 'Executes integrity + rulebook checks on push; any enabled hard-block prevents sending the push to approving HoDs.',
-      offEffect: 'Allows coordinator push requests to reach HoD review immediately with findings flagged as advisory notices only.'
+      offEffect: 'Locked invariant — pre-submit integrity checks cannot be downgraded to warnings.'
     },
     {
       id: 'PUB-4', section: 'pub', level: 'Hard', tag: '(D10)',
@@ -1085,7 +995,7 @@
       ruleText: 'If any HOD rejects, the whole push returns to Development and Production stays as it was.',
       whereEnforced: ['CommitApproval', 'Workspace Routes'],
       onEffect: 'A single HoD rejection atomically rolls the multi-class push back to Development editing with zero partial Production writes.',
-      offEffect: 'Keeps non-rejected portions staged rather than automatically returning the entire batch on a single rejection.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'PUB-6', section: 'pub', level: 'Hard', tag: '(R21, R46)',
@@ -1093,15 +1003,7 @@
       ruleText: 'Production switches to the new timetable in a go-live run inside a maintenance window (PUB-23). The run applies, all together, the new workloads, the subject-class-teacher links, boards, and Take Attendance with the new slots.',
       whereEnforced: ['Deploy Service', 'Go-Live Scheduler'],
       onEffect: 'Applies timetables, teacher assignments, workloads, and Attendance links atomically when the Maintenance Window executes.',
-      offEffect: 'Allows committed pushes to transition without waiting for a deferred full-app Maintenance Window cycle.'
-    },
-    {
-      id: 'PUB-7', section: 'pub', level: 'Hard',
-      title: 'Auto-update Assignments & Take Attendance once Production is live',
-      ruleText: 'Once Production is live, the system updates assignments (the class, subject and staff links) and Take Attendance on the teacher page.',
-      whereEnforced: ['Deploy Service', 'Assignment Sync'],
-      onEffect: 'Synchronizes `M.Assignment` records and active Take Attendance schedules upon Go-Live.',
-      offEffect: 'Publishes Production timetable snapshots while leaving existing manual `M.Assignment` records untouched.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'PUB-8', section: 'pub', level: 'Hard', tag: '(R7, R15, N8)',
@@ -1109,7 +1011,7 @@
       ruleText: 'The effective date is at least 7 days after the push is sent, and is a working day that is not an exam or assessment day. Example: sent on Monday the 1st, the earliest effective date is Monday the 8th.',
       whereEnforced: ['Submit Checks', 'Push Date Picker UI'],
       onEffect: 'Enforces minimum 7-day lead time and blocks holidays, off-days, or exam/assessment dates as Go-Live dates.',
-      offEffect: 'Allows coordinators to pick nearer effective dates (< 7 days away, including tomorrow/today) for immediate rollouts.'
+      offEffect: 'Locked integrity invariant — always enforced at submit and go-live and cannot be disabled.'
     },
     {
       id: 'PUB-9', section: 'pub', level: 'Hard',
@@ -1118,7 +1020,7 @@
       ruleText: 'All sections of a combined class are published together.',
       whereEnforced: ['Submit Checks', 'Workspace Co-Submit'],
       onEffect: 'Hard-blocks publishing only a subset of sections belonging to a combined session.',
-      offEffect: 'Allows individual class sections inside a workspace to submit without bundling sibling combined classes.'
+      offEffect: 'Locked integrity invariant — always enforced at submit and go-live and cannot be disabled.'
     },
     {
       id: 'PUB-10', section: 'pub', level: 'Hard',
@@ -1126,7 +1028,7 @@
       ruleText: 'The checks run again at go-live, because other classes may have changed in between.',
       whereEnforced: ['Deploy Service', 'Go-Live Gate'],
       onEffect: 'Re-evaluates teacher/hall clashes and enabled rules against latest live Production immediately before applying.',
-      offEffect: 'Commits using pre-approved submit state without re-running Go-Live collision re-verification.'
+      offEffect: 'Locked integrity invariant — go-live re-verification cannot be disabled.'
     },
     {
       id: 'PUB-11', section: 'pub', level: 'Hard', tag: '(Q17)',
@@ -1134,7 +1036,7 @@
       ruleText: 'An HOD who has not responded gets reminders, and the push waits.',
       whereEnforced: ['Approval Reminders Job', 'Notifications'],
       onEffect: 'Sends automated follow-up reminders to silent HoDs until all required approvals are recorded.',
-      offEffect: 'Disables automated periodic HoD approval reminder pings.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'PUB-12', section: 'pub', level: 'Hard', tag: '(Q18)',
@@ -1142,7 +1044,7 @@
       ruleText: 'If approval comes after the effective date has passed, the coordinator picks a new date and the checks run again.',
       whereEnforced: ['Deploy Service', 'Commit API'],
       onEffect: 'Blocks stale past-date approvals from committing until updated to a future valid effective date and re-checked.',
-      offEffect: 'Permits committing late-approved pushes by advancing effective date automatically without extra manual pick.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'PUB-13', section: 'pub', level: 'Hard', tag: '(Q21)',
@@ -1158,7 +1060,7 @@
       ruleText: 'When a combined class includes a section of another department, that department\'s HOD is notified but does not approve. PUB-4 still applies if the teacher is from that department.',
       whereEnforced: ['CommitApproval', 'Notification Service'],
       onEffect: 'Notifies combined-section external HoDs read-only while requiring approval only from teaching/owning HoDs.',
-      offEffect: 'Skips FYI external-section HoD combined notices unless they directly supply faculty.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'PUB-15', section: 'pub', level: 'Hard', tag: '(R7, R21, R38, R46, R47)',
@@ -1174,7 +1076,7 @@
       ruleText: 'Production comes first. Substitutions never hold up a push. At the view run, when the new timetable changes a slot that already has a substitution, the substitution is cancelled, and the teacher who asked and the substitute who accepted are told.',
       whereEnforced: ['Deploy Service', 'Substitution Sync'],
       onEffect: 'Never blocks a timetable push for substitutions; cancels affected future substitutions and alerts requester & substitute.',
-      offEffect: 'Retains pre-existing future substitutions unchanged across timetable commits for manual reconciliation.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'PUB-17', section: 'pub', level: 'Hard', tag: '(R18)',
@@ -1214,7 +1116,7 @@
       ruleText: 'If the go-live checks (PUB-10) find errors, maintenance continues and everyone the errors affect is told. A force edit opens until end-of-day (reopening non-push pages at 08:15) and every force edit logs to Production history until resolved or auto-rolled back.',
       whereEnforced: ['Deploy Force Edit', 'Maintenance Guard'],
       onEffect: 'Opens audited Force Edit rescue flow if Go-Live fails checks, reopening other departments at 08:15 and rolling back at EOD if unresolved.',
-      offEffect: 'Immediately aborts failed Go-Live commits back to Development rather than opening direct Production Force Edit.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'PUB-22', section: 'pub', level: 'Hard', tag: '(R45)',
@@ -1238,7 +1140,7 @@
       ruleText: 'When the go-live run finishes, the coordinator and admins are told urgently and verify errors before maintenance lifts.',
       whereEnforced: ['Maintenance Verification', 'Notifications'],
       onEffect: 'Unlocks post-run inspection for coordinator and admins first while keeping general users queued until cleared.',
-      offEffect: 'Lifts maintenance lock automatically once database deploy succeeds without manual post-run sign-off.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'PUB-25', section: 'pub', level: 'Hard', tag: '(R56)',
@@ -1246,7 +1148,7 @@
       ruleText: 'Each push has its own maintenance window, and windows never overlap.',
       whereEnforced: ['Maintenance Booking Validation'],
       onEffect: 'Prevents two pushes from booking overlapping time intervals; queues parallel Go-Live deploys into sequential slots.',
-      offEffect: 'Allows concurrent departments to schedule simultaneous Go-Live cutover windows.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
 
     // ── 12. ATTENDANCE LINK ──────────────────────────────────────────────────
@@ -1256,7 +1158,7 @@
       ruleText: 'Each class\'s Production timetable has its own version id. Every published change to that class creates a new id.',
       whereEnforced: ['Deploy Service', 'SectionTimetable Model'],
       onEffect: 'Increments and assigns a new immutable `prodVersionId` per affected class whenever published changes land.',
-      offEffect: 'Shares coarse push-level tracking without regenerating distinct per-class `prodVersionId` stamps.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'ATT-2', section: 'att', level: 'Hard',
@@ -1272,7 +1174,7 @@
       ruleText: 'A double or a lab is marked once for the whole block.',
       whereEnforced: ['Take Attendance API', 'Attendance UI'],
       onEffect: 'Displays and saves 2p doubles and 3p labs as a unified Attendance block in one marking action.',
-      offEffect: 'Requires marking attendance separately for each period inside a double or lab block.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'ATT-4', section: 'att', level: 'Hard', tag: '(Q22)',
@@ -1280,26 +1182,10 @@
       ruleText: 'Within a block, the teacher may still change one student for one period, for example a late arrival.',
       whereEnforced: ['Attendance Exception API', 'Take Attendance UI'],
       onEffect: 'Allows individual student status adjustments on single periods inside a multi-period block after block marking.',
-      offEffect: 'Locks unified block attendance so individual periods inside a block share identical present/absent status.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
 
     // ── 13. HISTORY & VERSIONS ───────────────────────────────────────────────
-    {
-      id: 'HIS-1', section: 'his', level: 'Hard',
-      title: 'Both Development and Production maintain versioned save histories',
-      ruleText: 'Development and Production each keep a history of saved changes.',
-      whereEnforced: ['Draft History', 'Timetable Commit History'],
-      onEffect: 'Maintains distinct queryable version timelines across both Development workspaces and Production commits.',
-      offEffect: 'Retains latest state only on Dev draft checkpoints while leaving core Production log intact.'
-    },
-    {
-      id: 'HIS-2', section: 'his', level: 'Hard',
-      title: 'Development maintains separate version history covering every edit',
-      ruleText: 'Development has a separate version history, and every change is mentioned in it.',
-      whereEnforced: ['Draft History', 'Action Log'],
-      onEffect: 'Records every Development save, checkpoint, and change entry without overwriting live Production audit logs.',
-      offEffect: 'Locked invariant — audit history integrity cannot be turned off.'
-    },
     {
       id: 'HIS-3', section: 'his', level: 'Hard',
       title: 'Every version entry records diff summary, actor, and timestamp',
@@ -1314,7 +1200,7 @@
       ruleText: 'Each Production entry records who pushed it, every HOD who approved it, the effective date, the Development version it came from and the class\'s new Production version id (ATT-1).',
       whereEnforced: ['Deploy Service', 'TimetableCommit'],
       onEffect: 'Stores complete lineage metadata connecting push initiator, HoD approvals, source Dev checkpoint, and new class `prodVersionId`.',
-      offEffect: 'Records lightweight Production commit metadata without enforcing source Dev checkpoint back-link.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'HIS-5', section: 'his', level: 'Hard', tag: '(D21, R19, R36)',
@@ -1322,7 +1208,7 @@
       ruleText: 'Both environments keep version-wise history. Each version is a full saved state of a class\'s matrix, and any two versions can be compared. In Development the actions in each 15-minute stretch make one unnamed version, and Save makes one at once.',
       whereEnforced: ['Draft History Service', 'History Diff UI'],
       onEffect: 'Auto-batches edits into 15-minute unnamed checkpoints plus instant manual Save versions supporting side-by-side matrix diff/restore.',
-      offEffect: 'Creates checkpoints only on manual Save / AutoGen apply rather than background 15-minute rolling windows.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'HIS-6', section: 'his', level: 'Hard', tag: '(D21)',
@@ -1330,7 +1216,7 @@
       ruleText: 'Development also logs every action as it happens: each cell placed, moved, edited or cleared, each pin, each Autogen move accepted or rejected, and each restore. Each entry holds the before and after, who did it and when.',
       whereEnforced: ['ActionLogService', 'Matrix/Scratchpad/AutoGen Routes'],
       onEffect: 'Logs granular AES-256-GCM encrypted before/after action records for every slot mutation.',
-      offEffect: 'Logs coarse save/submit audit events only instead of per-cell micro-action snapshots.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'HIS-7', section: 'his', level: 'Hard', tag: '(R20, R37, R51)',
@@ -1338,7 +1224,7 @@
       ruleText: 'The action log is kept for the whole academic year. Then it moves out of Muster to Google Drive as a zip, kept for reference, which only Muster can open. Versions and Production history stay in Muster.',
       whereEnforced: ['ActionLogArchive Job'],
       onEffect: 'Archives year-end micro-action logs cleanly while preserving named Versions & Production commits inside MongoDB.',
-      offEffect: 'Retains academic-year action logs locally in MongoDB without triggering Drive archival offload.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
 
     // ── 14. WORKING SATURDAYS ────────────────────────────────────────────────
@@ -1356,7 +1242,7 @@
       ruleText: 'Mode 1 picks the weekday in one of four ways: rotating Mon to Fri across working Saturdays, which is the default; a fixed day for the semester; make-up, following the weekday that was lost; or chosen per date by the admin.',
       whereEnforced: ['Saturday Day-Order Service', 'Calendar API'],
       onEffect: 'Resolves active weekday using Rotation / Fixed / Make-Up / Admin per-date strategies seamlessly.',
-      offEffect: 'Uses fixed static day fallback when Saturday weekday rotation strategies are disabled.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'SAT-3', section: 'sat', level: 'Hard',
@@ -1364,7 +1250,7 @@
       ruleText: 'In Mode 2 Saturday has its own grid, generated as an extra day.',
       whereEnforced: ['Matrix Grid', 'AutoGen Solver', 'Effective Resolver'],
       onEffect: 'Enables and schedules dedicated Saturday grid columns independently of Mon–Fri day order.',
-      offEffect: 'Treats Saturdays purely as Mode 1 weekday mirror or non-generated day even if Mode 2 is toggled.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'SAT-4', section: 'sat', level: 'Hard',
@@ -1377,18 +1263,10 @@
     {
       id: 'SAT-5', section: 'sat', level: 'Hard',
       title: 'Mode 2 Saturday still enforces STF-4 teacher & HALL-2 hall clock clashes',
-      ruleText: 'Mode 2 sessions still obey the clash rules for teachers and halls (STF-4, HALL-2).',
+      ruleText: 'Applies teacher and hall clock-time clash rules (STF-4, HALL-2) on Mode 2 Saturday sessions.',
       whereEnforced: ['TTRules', 'ClashDetector', 'AutoGen Solver'],
       onEffect: 'Checks Saturday cells strictly against teacher and hall overlaps on the Saturday grid.',
       offEffect: 'Relaxes Saturday clash checks for informal workshop/seminar multi-room Saturday use.'
-    },
-    {
-      id: 'SAT-6', section: 'sat', level: 'Hard', tag: '(D17, Q28)',
-      title: 'Uniform college-wide Saturday mode governed from Manage page',
-      ruleText: 'One Saturday mode applies to the whole college, set by the admin on the Manage page.',
-      whereEnforced: ['Manage Saturday API', 'AutoGen Conditions'],
-      onEffect: 'Enforces a single college-wide Saturday Mode (1 or 2) across all departments and AutoGen runs.',
-      offEffect: 'Permits department-level / AutoGen-run overrides of Saturday mode per scheduling run.'
     },
     {
       id: 'SAT-7', section: 'sat', level: 'Hard', tag: '(Q29)',
@@ -1396,7 +1274,7 @@
       ruleText: 'When a working Saturday is added or cancelled mid-term, the rotation shifts: the next working Saturday takes the next weekday.',
       whereEnforced: ['Saturday Day-Order Service', 'AcademicCalendar Sync'],
       onEffect: 'Recalculates subsequent working Saturday weekday rotations cleanly whenever calendar dates are added or cancelled.',
-      offEffect: 'Keeps fixed pre-assigned Saturday weekday mappings regardless of mid-term calendar cancellations.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'SAT-8', section: 'sat', level: 'Hard', tag: '(D19, Q30)',
@@ -1414,7 +1292,7 @@
       ruleText: 'Each user who can open the timetable page has their own Workspace Scratchpad (Notepad, Saved Slots, Clipboard), usable across all classes; opens via button or Alt+V / Ctrl+Shift+V. Students have none (VIEW-2).',
       whereEnforced: ['Scratchpad Module', 'Timetable UI'],
       onEffect: 'Provides the dockable 3-tab Workspace Scratchpad drawer and Alt+V / Ctrl+Shift+V shortcuts across timetable views.',
-      offEffect: 'Hides the floating Workspace Scratchpad drawer and disables keyboard scratchpad shortcuts.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'SCR-2', section: 'scr', level: 'Hard', tag: '(D23, R64)',
@@ -1446,7 +1324,7 @@
       ruleText: 'A saved or copied slot is pasted by Use / Paste into the last cell clicked, by dragging its card onto a cell, or by making it the active clipboard. Doubles/labs preserve length.',
       whereEnforced: ['Scratchpad Module', 'Matrix Paste'],
       onEffect: 'Preserves full 2-period double and 3-period lab spans on click/drag paste.',
-      offEffect: 'Pastes slots as single 1-period entries without auto-expanding multi-period blocks.'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'SCR-6', section: 'scr', level: 'Hard', tag: '(D23, R61)',
@@ -1462,7 +1340,7 @@
       ruleText: 'A paste is checked for structural grid bounds, valid hall registry, PER-12 pin immutability, and PER-14 combined-class ownership, and is logged in the action log (HIS-6).',
       whereEnforced: ['Matrix Ops Validator', 'Scratchpad Module'],
       onEffect: 'Validates structural bounds, valid hall IDs, active pins, combined ownership, and writes encrypted HIS-6 action logs on paste.',
-      offEffect: 'Skips non-essential structural pre-checks like hall registry verification on scratchpad pastes (respects active pin rules).'
+      offEffect: 'Always on — enforced by architecture; no runtime OFF toggle.'
     },
     {
       id: 'SCR-8', section: 'scr', level: 'Hard', tag: '(D23, R60, R63)',
@@ -1503,6 +1381,8 @@
       ...r,
       toggleable: !locked,
       locked,
+      autogenLocked: AUTOGEN_LOCKED_SET.has(r.id),
+      autogenCore: AUTOGEN_CORE_SET.has(r.id),
       defaultEnabled,
       safetyLevel,
       linkedGroupId,
@@ -1682,6 +1562,8 @@
     RULE_MAP,
     ALL_RULE_IDS,
     LOCKED_RULE_IDS,
+    AUTOGEN_LOCKED_RULE_IDS,
+    AUTOGEN_CORE_RULE_IDS,
     TOGGLEABLE_RULE_IDS,
     DEFAULT_RULES_MAP,
     LINKED_RULE_GROUPS,

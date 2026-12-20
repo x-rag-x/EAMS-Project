@@ -1474,8 +1474,8 @@ function runSingleAttempt(snapshot, options, policy, seedInt) {
     cert = certifyAll(snapshot, gridsByClass, policy);
   }
 
-  // TIM-9 / TIM-10: Fill leftover empty weekday periods using real curriculum subjects cleanly
-  if (policy.isEnabled('TIM-9') || policy.isEnabled('TIM-10')) {
+  // TIM-9: Fill leftover empty weekday periods using real curriculum subjects cleanly (with optional stop-at-max cap)
+  if (policy.isEnabled('TIM-9')) {
     fillEmptyWeekdaySlotsForTim9(snapshot, state, policy, fillCandidatesByClass);
   }
 
@@ -1490,6 +1490,7 @@ function runSingleAttempt(snapshot, options, policy, seedInt) {
   }
 
   const unplacedCount = Object.values(unplacedByClass).reduce((acc, arr) => acc + arr.length, 0);
+  // Rule GEN-3: rank valid drafts higher when more Preference rules are satisfied
   const prefScore = Math.max(0, 100 - (cert.totalWarnings * 3) - (cert.totalPreferences * 2));
 
   return {

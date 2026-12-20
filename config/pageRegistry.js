@@ -12,7 +12,6 @@ const PAGE_KEYS = [
   'bulk',
   'export',
   'logs',
-  'maintenance',
   'rooms',
   'settings',
   'timetable'
@@ -77,19 +76,6 @@ const PAGE_REGISTRY = {
     name: 'Activity Logs',
     tabs: ['overview', 'security', 'system', 'auth', 'user', 'attendance', 'export', 'error'],
     actions: ['view', 'edit', 'export']
-  },
-  maintenance: {
-    file: 'maintenance-admin.html',
-    name: 'Maintenance Controls',
-    tabs: [],
-    actions: ['view', 'create', 'publish']
-  },
-  'maintenance-admin': {
-    file: 'maintenance-admin.html',
-    name: 'Maintenance Admin',
-    tabs: [],
-    actions: ['view', 'create', 'publish'],
-    aliasOf: 'maintenance'
   },
   rooms: {
     file: 'rooms.html',
@@ -255,6 +241,7 @@ function buildPagesDictionary(userDoc, access) {
   if (flags.isSudo || access.isSudoAdmin || access.tier === 'sudoAdmin') {
     for (const key of PAGE_KEYS) {
       const reg = PAGE_REGISTRY[key];
+      if (!reg) continue;
       pages[key] = {
         module: '*',
         actions: [...reg.actions],
@@ -289,8 +276,6 @@ function buildPagesDictionary(userDoc, access) {
       deptId: null,
       allowedTabs: ['*']
     };
-    // Include alias
-    pages['maintenance-admin'] = { ...pages.maintenance };
     return pages;
   }
 
@@ -515,11 +500,6 @@ function buildPagesDictionary(userDoc, access) {
       deptId: null,
       allowedTabs: ['*']
     };
-  }
-
-  // Maintenance admin alias mirroring maintenance if present
-  if (pages.maintenance) {
-    pages['maintenance-admin'] = { ...pages.maintenance };
   }
 
   return pages;

@@ -325,9 +325,22 @@
       }
     }
     function cleanup() { stopped = true; try { ctrl.abort(); } catch (_) {} if (poll) clearInterval(poll); }
+    var pollFailCount = 0;
     function startPolling() {
       if (stopped || poll) return;
-      poll = setInterval(function () { api.progress(sessionId).then(onProgress).catch(function () {}); }, 1500);
+      poll = setInterval(function () {
+        api.progress(sessionId)
+          .then(function (data) { pollFailCount = 0; onProgress(data); })
+          .catch(function (err) {
+            pollFailCount += 1;
+            if (pollFailCount >= 3) {
+              if (typeof dbToast === 'function') {
+                dbToast('Lost connection while checking restore progress.', 'warn', err);
+              }
+              cleanup();
+            }
+          });
+      }, 1500);
     }
     var token = sessionStorage.getItem('eams_token') || '';
     fetch('/api/system/restore/' + encodeURIComponent(sessionId) + '/events', { headers: { Authorization: 'Bearer ' + token }, signal: ctrl.signal }).then(function (res) {

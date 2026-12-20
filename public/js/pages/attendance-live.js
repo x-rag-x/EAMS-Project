@@ -615,7 +615,7 @@ var currentMode = 'quick-pass';
 
 
 
-        var verifyBtn = document.getElementById('btn-verify-confirm') || document.getElementById('btn-submit-qr') || null;
+        var verifyBtn = document.getElementById('btn-submit-qp') || document.getElementById('btn-login') || null;
         var qrReq = proofPromise.then(function(deviceProof) {
 
           if (deviceProof) payload.deviceProof = deviceProof;
@@ -833,6 +833,10 @@ var currentMode = 'quick-pass';
     }
 
 
+
+    window.addEventListener('beforeunload', function () {
+      if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+    });
 
     function startAutoCloseTimer(seconds, counterElId, fallbackElId) {
 

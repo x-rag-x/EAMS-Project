@@ -5,6 +5,7 @@
  */
 
 const crypto = require('crypto');
+const { getSetting } = require('./settingsCache');
 const bcrypt = require('@node-rs/bcrypt');
 const cfg = require('../config');
 const M = require('../models');
@@ -70,8 +71,9 @@ async function verifyDeleteOrAdminPassword(user, password, { requireSettingForAd
 
   let allowAdminPass = !requireSettingForAdminPass;
   if (requireSettingForAdminPass) {
-    const useAdminPass = (await M.Settings.findOne({ key: 'models' }).lean())?.value?.moduleDelUseAdminPass
-      ?? (await M.Settings.findOne({ key: 'settings' }).lean())?.value?.moduleDelUseAdminPass;
+    const modelsCfg = (await getSetting('models')) || {};
+    const legacySettingsCfg = (await getSetting('settings')) || {};
+    const useAdminPass = modelsCfg.moduleDelUseAdminPass ?? legacySettingsCfg.moduleDelUseAdminPass;
     allowAdminPass = Boolean(useAdminPass);
   }
 

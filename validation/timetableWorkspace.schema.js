@@ -214,7 +214,6 @@ module.exports = {
     params: z.object({ trackId: f.ref }).strict(),
     body: z.object({ goLiveAt: isoOrTs.refine(Boolean, { message: 'goLiveAt is required' }) }).strict()
   },
-  'POST /hotfix': {},
   'GET /user-state': { query: z.object({ _t: optCacheBuster }).strict() },
   'PUT /user-state': {
     body: z.object({

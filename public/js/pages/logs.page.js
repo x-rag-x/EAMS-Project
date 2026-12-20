@@ -231,8 +231,8 @@ function switchSection(sectionKey) {
   };
   var runFetch = function () { return fetchLogs(true, { silentError: true }); };
   (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, runFetch) : runFetch())
-    .catch(function () {
-      if (typeof dbToast === 'function') dbToast(errMap[sectionKey] || errMap.overview, 'error');
+    .catch(function (_dbErr) {
+      if (typeof dbToast === 'function') dbToast(errMap[sectionKey] || errMap.overview, 'error', _dbErr);
     });
 }
 
@@ -241,14 +241,27 @@ function renderSubfilterChips() {
   if (!container) return;
 
   var chips = SECTION_CHIPS[currentSection] || SECTION_CHIPS.overview;
+  var _escChip = typeof escapeHtml === 'function' ? escapeHtml : function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); };
+  function _renderChipLabel(raw) {
+    var m = String(raw || '').match(/^\s*<re-icon icon="([a-z0-9-]+)"><\/re-icon>\s*([\s\S]*)$/i);
+    if (m) return '<re-icon icon="' + _escChip(m[1]) + '"></re-icon> ' + _escChip(m[2]);
+    return _escChip(raw);
+  }
   container.innerHTML = chips.map(function (chip) {
     var isAct = chip.id === currentSubType ? 'act' : '';
-    return '<button class="chip-btn ' + isAct + '" onclick="setSubType(\'' + chip.id + '\')">' + chip.label + '</button>';
+    return '<button type="button" class="chip-btn ' + isAct + '" data-subtype="' + _escChip(chip.id) + '">' + _renderChipLabel(chip.label) + '</button>';
   }).join('');
+  if (!container.dataset.chipDelegated) {
+    container.dataset.chipDelegated = '1';
+    container.addEventListener('click', function (ev) {
+      var chipBtn = ev.target && ev.target.closest ? ev.target.closest('button[data-subtype]') : null;
+      if (chipBtn) setSubType(chipBtn.dataset.subtype, chipBtn);
+    });
+  }
 }
 
-function setSubType(subType) {
-  var btn = (typeof event !== 'undefined' && event && event.target && typeof event.target.closest === 'function') ? event.target.closest('button') : null;
+function setSubType(subType, triggerBtn) {
+  var btn = triggerBtn || ((typeof event !== 'undefined' && event && event.target && typeof event.target.closest === 'function') ? event.target.closest('button') : null);
   currentSubType = subType;
   renderSubfilterChips();
   var runFetch = function () { return fetchLogs(true, { silentError: true }); };

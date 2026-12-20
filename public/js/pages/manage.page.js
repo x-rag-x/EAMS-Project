@@ -4344,7 +4344,7 @@ async function submitAddSubjectToSet() {
       return data;
     });
   } catch (err) {
-    dbToast(err && err.message ? err.message : 'We couldn’t update the subject set just now. Wait a few seconds and try again.', 'error');
+    dbToast(err && err.message ? err.message : 'We couldn’t update the subject set just now. Wait a few seconds and try again.', 'error', err);
   }
 }
 
@@ -4398,7 +4398,7 @@ async function submitAddBulkSubjectsToSet() {
       return data;
     });
   } catch (err) {
-    dbToast(err && err.message ? err.message : 'We couldn’t update the subject set just now. Please try again.', 'error');
+    dbToast(err && err.message ? err.message : 'We couldn’t update the subject set just now. Please try again.', 'error', err);
   }
 }
 
@@ -4440,7 +4440,7 @@ async function removeSubjectFromSet(subjId) {
       return data;
     });
   } catch (err) {
-    dbToast(err && err.message ? err.message : 'Couldn’t remove the subject right now. Please try again.', 'error');
+    dbToast(err && err.message ? err.message : 'Couldn’t remove the subject right now. Please try again.', 'error', err);
   }
 }
 
@@ -4499,7 +4499,7 @@ async function submitEditSetMeta() {
       return data;
     });
   } catch (err) {
-    dbToast(err && err.message ? err.message : 'Couldn’t update the semester set. Please try again.', 'error');
+    dbToast(err && err.message ? err.message : 'Couldn’t update the semester set. Please try again.', 'error', err);
   }
 }
 

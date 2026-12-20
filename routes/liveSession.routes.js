@@ -1,4 +1,5 @@
 const express = require('express');
+const { getSetting } = require('../utils/settingsCache');
 const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
 const { registerParamChecks } = require('../middleware/paramChecks');
@@ -89,8 +90,7 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /s
     const qrSecret = crypto.randomBytes(24).toString('hex');
 
     // Fetch dynamic rotation settings from system settings
-    const settingsDoc = await M.Settings.findOne({ key: 'attendance' }).lean();
-    const attConfig = settingsDoc?.value || {};
+    const attConfig = (await getSetting('attendance')) || {};
     const rotCount = Math.max(1, Number(attConfig.rotationCount) || 2);
     const rotTimeSec = Math.max(10, Number(attConfig.rotationTimeSec || attConfig.qrIntervalSec) || 60);
     const resolvedRoom = await resolveSessionRoom({

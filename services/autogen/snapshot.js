@@ -657,6 +657,7 @@ async function buildWorkspaceSnapshot(params = {}) {
   for (const cls of targetClassDocs) {
     const cid = String(cls._id);
     const { timingSetCode: tsCode } = resolveCanonicalTimingSetCode(cls, { batchYearMap, semSetsDocs });
+    // Rule SAT-3: Mode 2 generates a dedicated 6-day grid including Saturday
     const workingDays = (saturdayMode === 'separate' || saturdayMode === 'Mode 2') ? WEEKDAYS_6 : WEEKDAYS_5;
     const maxPeriod = maxPeriodForTimingSet(tsCode);
     const draftDoc = draftByClassId.get(cid);

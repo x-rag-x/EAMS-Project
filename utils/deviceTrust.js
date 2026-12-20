@@ -53,8 +53,10 @@ async function evaluateDeviceTrust(params) {
   const requireRegistered = deviceSettings.requireRegisteredDevice !== false;
 
   // Check Student Trust Score & Lock Gate
+  const configuredStart = Number(trustSettings.startScore);
+  const defaultStartScore = Number.isFinite(configuredStart) ? Math.max(0, Math.min(100, configuredStart)) : 100;
   const trustObj = student?.trust || {};
-  const trustScore = typeof trustObj.score === 'number' ? trustObj.score : 100;
+  const trustScore = typeof trustObj.score === 'number' ? trustObj.score : defaultStartScore;
   const verifyFloor = Number(trustSettings.bands?.verify ?? 40);
   const isLocked = trustEnabled && !!(trustObj.lockedUntil && new Date(trustObj.lockedUntil) > new Date());
   const trustOk = !trustEnabled || (!isLocked && trustScore >= verifyFloor);

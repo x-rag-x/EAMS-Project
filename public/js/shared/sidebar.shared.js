@@ -28,8 +28,7 @@
     logs: '/logs',
     rooms: '/rooms',
     settings: '/settings',
-    hostel: '/hostel',
-    maintenance: '/maintenance-admin.html'
+    hostel: '/hostel'
   };
   var SHORTCUT_SETTING_KEYS = {
     selector: 'pageSelector',

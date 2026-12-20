@@ -83,7 +83,7 @@
   }
 
   function renderIdentityBar() {
-    var pill = document.getElementById('ctrl-scope-pill') || document.getElementById('scope-pill');
+    var pill = document.getElementById('ctrl-scope-pill');
     if (pill) {
       var chip = document.getElementById('ctrl-role-chip');
       if (!chip) {

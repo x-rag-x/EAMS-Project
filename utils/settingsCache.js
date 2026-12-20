@@ -1,6 +1,44 @@
 const M = require('../models');
 const { DEFAULT_SETTINGS_MAP } = require('../config/defaultSettings');
 
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
+}
+
+function deepMergePlain(base, override) {
+  if (!isPlainObject(base)) return override !== undefined ? override : base;
+  const out = {};
+  for (const k of Object.keys(base)) {
+    const bv = base[k];
+    out[k] = isPlainObject(bv) ? deepMergePlain(bv, {}) : (Array.isArray(bv) ? [...bv] : bv);
+  }
+  if (!isPlainObject(override)) return out;
+  for (const k of Object.keys(override)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const ov = override[k];
+    if (ov === undefined) continue;
+    if (isPlainObject(ov) && isPlainObject(out[k])) {
+      out[k] = deepMergePlain(out[k], ov);
+    } else if (Array.isArray(ov)) {
+      out[k] = [...ov];
+    } else {
+      out[k] = ov;
+    }
+  }
+  return out;
+}
+
+function mergeSettingValue(defaultValue, rawValue) {
+  if (Array.isArray(defaultValue)) {
+    return Array.isArray(rawValue) ? [...rawValue] : [...defaultValue];
+  }
+  // Handle array-valued settings not listed in DEFAULT_SETTINGS_MAP (e.g. college_ips)
+  if (Array.isArray(rawValue)) {
+    return [...rawValue];
+  }
+  return deepMergePlain(defaultValue, rawValue || {});
+}
+
 const cache = new Map();
 const CACHE_TTL_MS = 60 * 1000; // 60-second TTL
 let settingsVersion = Date.now();
@@ -31,7 +69,7 @@ async function getSetting(key) {
 
   try {
     const doc = await M.Settings.findOne({ key }).lean();
-    const mergedValue = { ...defaultValue, ...(doc?.value || {}) };
+    const mergedValue = mergeSettingValue(defaultValue, doc?.value);
     cache.set(key, { value: mergedValue, expiresAt: now + CACHE_TTL_MS });
     return mergedValue;
   } catch (err) {
@@ -79,7 +117,7 @@ async function getSettings(keys) {
       for (const key of missingKeys) {
         const val = docMap.get(key);
         const defaultValue = DEFAULT_SETTINGS_MAP[key]?.value || {};
-        const mergedValue = { ...defaultValue, ...(val || {}) };
+        const mergedValue = mergeSettingValue(defaultValue, val);
         cache.set(key, { value: mergedValue, expiresAt: now + CACHE_TTL_MS });
         result[key] = mergedValue;
       }

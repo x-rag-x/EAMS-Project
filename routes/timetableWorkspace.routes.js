@@ -128,7 +128,7 @@ async function requireWorkspacePermission(req, res, ws, action, extra = {}) {
     });
     res.status(perm.status || 403).json({
       error: perm.reason || 'Access denied',
-      code: perm.code || 'SHR-8'
+      code: perm.code || 'SHR-2'
     });
     return null;
   }
@@ -1916,13 +1916,6 @@ router.post('/commits/:trackId/schedule', authMiddleware, validate(S['POST /comm
     return next(err);
   }
 }));
-
-// ── Hotfix Lane Endpoint (HoD only, runs full pipeline, D15) ──
-
-router.post('/hotfix', authMiddleware, validate(S['POST /hotfix']), async (req, res) => {
-  // Retired in plan task 1.6 (ENV-1, ENV-5, ENV-11).
-  res.status(410).json({ error: "The hotfix lane is retired. Production changes only through a submitted push or a force edit (rulebook ENV-2, ENV-5)." });
-});
 
 // ── TimetableUserState Endpoints ──
 

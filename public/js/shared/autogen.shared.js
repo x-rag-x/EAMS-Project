@@ -4,20 +4,30 @@
  */
 (function (root, factory) {
   'use strict';
-  const api = factory();
+  let RulebookShared = null;
+  if (typeof module === 'object' && module.exports) {
+    try { RulebookShared = require('./timetableRulebook.shared'); } catch (_) { RulebookShared = null; }
+  } else if (root && root.MusterTimetableRulebook) {
+    RulebookShared = root.MusterTimetableRulebook;
+  }
+  const api = factory(RulebookShared);
   if (typeof module === 'object' && module.exports) {
     module.exports = api;
   }
   if (root) {
     root.AutoGenShared = api;
   }
-}(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+}(typeof globalThis !== 'undefined' ? globalThis : this, function (RulebookShared) {
   'use strict';
 
   const AUTOGEN_STEPS = Object.freeze(['scope', 'strategy', 'test', 'autogen', 'pick']);
 
   // D3 / GEN-5 mandatory rules (shown checked + locked in UI, always enforced server-side)
-  const LOCKED_CONDITION_IDS = Object.freeze(['TIM-3', 'STF-2', 'STF-5', 'STF-8', 'HALL-2']);
+  const LOCKED_CONDITION_IDS = Object.freeze(
+    (RulebookShared && Array.isArray(RulebookShared.AUTOGEN_LOCKED_RULE_IDS))
+      ? [...RulebookShared.AUTOGEN_LOCKED_RULE_IDS]
+      : ['TIM-3', 'STF-2', 'STF-5', 'STF-8', 'HALL-2']
+  );
 
   // User-selectable conditions in Step 3 (periods, staffing preferences/limits, halls, cross-workspace)
   const SELECTABLE_CONDITION_IDS = Object.freeze([
@@ -32,7 +42,6 @@
     'PER-16',
     'TIM-5',
     'TIM-9',
-    'TIM-10',
     'STF-3',
     'STF-6',
     'STF-10',
@@ -51,25 +60,14 @@
   ]);
 
   // Core solver structural invariants always enforced (clock overlap, pin immutability, combined sync)
-  const CORE_INVARIANT_CONDITION_IDS = Object.freeze([
-    'STF-4',
-    'PER-6',
-    'PER-8',
-    'PER-10',
-    'PER-11',
-    'PER-12',
-    'PER-14',
-    'PER-15',
-    'STF-1',
-    'STF-7',
-    'STF-9',
-    'STF-13',
-    'TIM-4',
-    'TIM-7',
-    'TIM-8',
-    'SAT-4',
-    'ROLE-4'
-  ]);
+  const CORE_INVARIANT_CONDITION_IDS = Object.freeze(
+    (RulebookShared && Array.isArray(RulebookShared.AUTOGEN_CORE_RULE_IDS))
+      ? [...RulebookShared.AUTOGEN_CORE_RULE_IDS]
+      : [
+          'STF-4', 'PER-6', 'PER-8', 'PER-10', 'PER-11', 'PER-12', 'PER-14', 'PER-15',
+          'STF-1', 'STF-7', 'STF-9', 'STF-13', 'TIM-4', 'TIM-7', 'SAT-4', 'ROLE-4'
+        ]
+  );
 
   const ALL_RUN_CONDITION_IDS = Object.freeze([
     ...LOCKED_CONDITION_IDS,

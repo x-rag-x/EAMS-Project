@@ -208,7 +208,7 @@ async function verifySocketAction(jwtUser, action, { workspaceIdHint, draftId, c
   return {
     allowed: false,
     status: 403,
-    code: 'SHR-8',
+    code: 'SHR-2',
     reason: 'Workspace not found, or access cannot be verified right now'
   };
 }
@@ -457,7 +457,7 @@ function handleConnection(ws, req) {
           if (!perm.allowed) {
             safeSend(ws, {
               type: 'ACCESS_DENIED',
-              code: perm.code || 'SHR-8',
+              code: perm.code || 'SHR-2',
               error: perm.reason || 'Access denied',
               draftId: primaryRoom
             });

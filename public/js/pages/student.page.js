@@ -4842,7 +4842,7 @@ function pollQuickPassActive() {
 
       var desc = document.getElementById('st-banner-desc');
 
-      if (title) title.innerHTML = '<re-icon icon="bolt"></re-icon> Quick Pass Attendance Active: ' + (d.session.subjectName || 'Current Lecture');
+      if (title) title.innerHTML = '<re-icon icon="bolt"></re-icon> Quick Pass Attendance Active: ' + escapeHtml(d.session.subjectName || 'Current Lecture');
 
       if (desc) desc.textContent = 'Rotation ' + (d.session.currentRotation || 1) + ' of ' + (d.session.totalRotations || 2) + ' is running. Click to mark your presence.';
 

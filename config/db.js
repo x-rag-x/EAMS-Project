@@ -49,8 +49,6 @@ mongoose.connect(cfg.MONGO_URI, {
     ]);
     await Promise.all([
       seedAcademicYear(settingsByKey),
-      seedStudent(settingsByKey),
-      seedTeacher(settingsByKey),
       initAggregatedCounts()
     ]);
     startSessionMonitor();
@@ -240,70 +238,6 @@ async function seedSettings() {
         await M.User.updateOne({ username: 'admin' }, { $set: { role: 'teacher', bootstrapPending: true } });
       }
       console.log('   • Created initial admin user (bootstrapPending: true)');
-    }
-  }
-
-  async function seedStudent(settingsByKey){
-    const autoSeedData = settingsByKey ? settingsByKey.get('autoSeedData') : await M.Settings.findOne({ key: 'autoSeedData'}).lean();
-    
-    if(autoSeedData && autoSeedData.value && autoSeedData.value.autoSeedData) {
-      const stdExists = await M.User.findOne({ role: 'student' });
-      if (!stdExists) {
-        const studentPass = cfg.STUDENT_PASSWORD || process.env.studentPassword;
-        if (!studentPass) {
-          console.warn('   [WARNING] STUDENT_PASSWORD not set. Skipping test student seed.');
-          return;
-        }
-        const hash = await bcrypt.hash(studentPass, cfg.BCRYPT_ROUNDS);
-        let dept = await M.Department.findOne();
-        if (!dept) {
-          dept = await M.Department.create({ name: 'Computer Science and Engineering', code: 'CSE', trackId: 'DP-CSE001' });
-        }
-        await M.Student.create({
-          fullName: 'Test Student',
-          password: hash,
-          username: 'student',
-          trackId: 'TR-STD001',
-          registerNo: '2022A7PS0203P',
-          deptId: dept._id
-        });
-        await M.User.create({ username: 'student', role: 'student', trackId: 'TR-STD001', status: 'active' });
-        await logAction(
-          null, 'SYSTEM', 'system',
-          'Student Created',
-          'Test Student created successfully.',
-          'system', 'info', '127.0.0.1', '',
-          { module: 'system', subType: 'entry-create', trackId: 'TR-STD001' }
-        );
-        console.log(`Test Student Created successfully`);
-      }
-    }
-  }
-
-  async function seedTeacher(settingsByKey){
-    const autoSeedData = settingsByKey ? settingsByKey.get('autoSeedData') : await M.Settings.findOne({ key: 'autoSeedData'}).lean();
-    
-    if(autoSeedData && autoSeedData.value && autoSeedData.value.autoSeedData) {
-      const tecExists = await M.User.findOne({ role: 'teacher' });
-      if (!tecExists) {
-        const teacherPass = cfg.TEACHER_PASSWORD || process.env.teacherPassword;
-        if (!teacherPass) {
-          console.warn('   [WARNING] TEACHER_PASSWORD not set. Skipping test teacher seed.');
-          return;
-        }
-        const hash = await bcrypt.hash(teacherPass, cfg.BCRYPT_ROUNDS);
-        const dept = await M.Department.findOne();
-        await M.Teacher.create({fullName: 'Test Teacher', password: hash, username: 'teacher', trackId: 'TR-TEC001', empId: 'EMP001', deptId: dept ? dept._id : undefined});
-        await M.User.create({ username: 'teacher', role: 'teacher', trackId: 'TR-TEC001', status: 'active' });
-        await logAction(
-          null, 'SYSTEM', 'system',
-          'Teacher Created',
-          'Test Teacher created successfully.',
-          'system', 'info', '127.0.0.1', '',
-          { module: 'system', subType: 'entry-create', trackId: 'TR-TEC001' }
-        );
-        console.log(`Test Teacher Created successfully`);
-      }
     }
   }
 

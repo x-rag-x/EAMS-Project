@@ -122,6 +122,7 @@ async function onAttendanceSaved({ classId, date, periodNumber, savedBy, counts,
         const tt = await getTimetable(session.classId, session.date);
         const ver = session.timetableVersion || tt?.headVersion || 1;
         session.timetableVersion = ver;
+        // Rule ATT-1: derive per-class Production version ID from published timetable headTrackId + headVersion
         session.productionVersionId = tt?.headTrackId ? `${tt.headTrackId}_v${ver}` : '';
       } catch (_) {}
     }

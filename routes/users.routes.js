@@ -1,4 +1,5 @@
 const express = require('express');
+const { getSetting } = require('../utils/settingsCache');
 const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
 const { registerParamChecks } = require('../middleware/paramChecks');
@@ -655,8 +656,8 @@ router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (
         const match = currentHash ? await bcrypt.compare(currentPassword, currentHash) : false;
         if (!match) return res.status(401).json({ error: 'Current password incorrect' });
 
-        const secSettings = await M.Settings.findOne({ key: 'security' });
-        const requireStrong = secSettings?.value?.requireStrongPassword !== false;
+        const secCfg = (await getSetting('security')) || {};
+        const requireStrong = secCfg.requireStrongPassword !== false;
         const validation = validatePassword(password, requireStrong, roleDoc.username || user.username);
         if (!validation.isValid) {
           return res.status(400).json({ error: validation.error });
@@ -853,8 +854,8 @@ router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (
 
       // Admin password reset
       if (password && password.trim()) {
-        const secSettings = await M.Settings.findOne({ key: 'security' });
-        const requireStrong = secSettings?.value?.requireStrongPassword !== false;
+        const secCfg = (await getSetting('security')) || {};
+        const requireStrong = secCfg.requireStrongPassword !== false;
         const validation = validatePassword(password, requireStrong);
         if (!validation.isValid) {
           return res.status(400).json({ error: validation.error });
@@ -951,8 +952,8 @@ router.post('/:id/reset-password', authMiddleware, requirePage('control', 'edit'
       return res.status(400).json({ error: 'Password must be at least 8 characters long.' });
     }
 
-    const secSettings = await M.Settings.findOne({ key: 'security' });
-    const requireStrong = secSettings?.value?.requireStrongPassword !== false;
+    const secCfg = (await getSetting('security')) || {};
+    const requireStrong = secCfg.requireStrongPassword !== false;
     const validation = validatePassword(newPassword, requireStrong);
     if (!validation.isValid) {
       return res.status(400).json({ error: validation.error });

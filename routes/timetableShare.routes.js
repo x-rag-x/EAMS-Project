@@ -315,7 +315,7 @@ async function handleShareWorkspaceGet(req, res) {
   });
   if (!perm.allowed) {
     await ttAccess.logPermissionRefusal(req, 'share:view_workspace', perm, { workspaceId: ws._id, classId: requestedClassId });
-    return res.status(perm.status || 403).json({ error: perm.reason || 'Access denied', code: perm.code || 'SHR-8' });
+    return res.status(perm.status || 403).json({ error: perm.reason || 'Access denied', code: perm.code || 'SHR-2' });
   }
 
   const payload = await buildSharePayload({
@@ -329,7 +329,12 @@ async function handleShareWorkspaceGet(req, res) {
 }
 
 router.get('/workspace/:wkspid', authMiddleware, validate(S['GET /workspace/:wkspid']), asyncHandler(handleShareWorkspaceGet));
-router.get('/workpace/:wkspid', authMiddleware, validate(S['GET /workspace/:wkspid']), asyncHandler(handleShareWorkspaceGet));
+// Legacy typo route redirected permanently to canonical /workspace/:wkspid
+router.get('/workpace/:wkspid', validate(S['GET /workspace/:wkspid']), (req, res) => {
+  const qsIdx = req.originalUrl.indexOf('?');
+  const qs = qsIdx >= 0 ? req.originalUrl.slice(qsIdx) : '';
+  return res.redirect(308, `/api/timetable/share/workspace/${encodeURIComponent(req.params.wkspid)}${qs}`);
+});
 
 // ── GET /api/timetable/share/class/:clsid ──
 router.get('/class/:clsid', authMiddleware, validate(S['GET /class/:clsid']), asyncHandler(async (req, res) => {
@@ -391,7 +396,7 @@ router.get('/class/:clsid', authMiddleware, validate(S['GET /class/:clsid']), as
   }
 
   if (!ws || ws.status === 'archived') {
-    return res.status(403).json({ error: 'You do not have an active share for this class.', code: 'SHR-8' });
+    return res.status(403).json({ error: 'You do not have an active share for this class.', code: 'SHR-2' });
   }
 
   const perm = await ttAccess.checkWorkspacePermission({
@@ -403,7 +408,7 @@ router.get('/class/:clsid', authMiddleware, validate(S['GET /class/:clsid']), as
   });
   if (!perm.allowed) {
     await ttAccess.logPermissionRefusal(req, 'share:view_class', perm, { workspaceId: ws._id, classId: cls._id });
-    return res.status(perm.status || 403).json({ error: perm.reason || 'Access denied', code: perm.code || 'SHR-8' });
+    return res.status(perm.status || 403).json({ error: perm.reason || 'Access denied', code: perm.code || 'SHR-2' });
   }
 
   const payload = await buildSharePayload({
@@ -444,7 +449,7 @@ router.get('/code/:shareCode', authMiddleware, validate(S['GET /code/:shareCode'
     action: 'view'
   });
   if (!perm.allowed) {
-    return res.status(perm.status || 403).json({ error: perm.reason || 'Access denied', code: perm.code || 'SHR-8' });
+    return res.status(perm.status || 403).json({ error: perm.reason || 'Access denied', code: perm.code || 'SHR-2' });
   }
   const allowedIds = ttAccess.getAllowedShareClassIds(share);
   const targetClassId = requestedClassId || (allowedIds.length === 1 ? allowedIds[0] : null);
@@ -488,7 +493,7 @@ router.get('/comments', authMiddleware, validate(S['GET /comments']), asyncHandl
     action: 'view'
   });
   if (!perm.allowed) {
-    return res.status(perm.status || 403).json({ error: perm.reason || 'Access denied', code: perm.code || 'SHR-8' });
+    return res.status(perm.status || 403).json({ error: perm.reason || 'Access denied', code: perm.code || 'SHR-2' });
   }
 
   const allowedClassIds = perm?.capabilities?.allowedClassIds || [];

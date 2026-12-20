@@ -542,7 +542,7 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
     if (injectedFailure && injectedFailure.stage === 2) {
       throw new Error(injectedFailure.error || 'Simulated failure at Stage 2 (Assignments)');
     }
-    if (!ttRulebook.isEnabledInMap(enabledRules, 'PUB-7') || !ttRulebook.isEnabledInMap(enabledRules, 'ENV-3')) {
+    if (!ttRulebook.isEnabledInMap(enabledRules, 'PUB-6') || !ttRulebook.isEnabledInMap(enabledRules, 'ENV-3')) {
       stage.status = 'success';
       stage.finishedAt = new Date();
       return;

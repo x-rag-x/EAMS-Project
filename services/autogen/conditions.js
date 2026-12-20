@@ -41,22 +41,10 @@ const RULE_DETAILS = {
     example: 'Eliminates empty “–” cells on Mon–Fri P1–P9 across Option 1 and Option 2.',
     categoryLabel: 'Quotas & Timing'
   },
-  'TIM-10': {
-    summary: 'Fill remaining empty slots with curriculum subjects up to each subject’s Max slot cap.',
-    details: 'After all subject target slots (slotsTarget) are placed, if empty weekday slots still remain, AutoGen assigns curriculum subjects to those open slots strictly until each subject reaches its configured slotsMax without ever exceeding TIM-3 bounds.',
-    example: 'Subject has target 4 and max 6 -> if empty slots remain, adds up to 2 more periods (capped at 6).',
-    categoryLabel: 'Quotas & Timing'
-  },
   'TIM-7': {
     summary: 'Fixed non-subject activities count inside total class occupied periods.',
     details: 'Activities such as Library, Mentoring, or Placement Training occupy real weekly grid periods and reduce remaining slots available for academic subjects.',
     example: '2 periods of Library + 41 curriculum periods = 43 occupied weekly periods.',
-    categoryLabel: 'Quotas & Timing'
-  },
-  'TIM-8': {
-    summary: 'Weekly subject minimum/target quotas are satisfied on Monday–Friday only.',
-    details: 'Even when Saturday Mode 2 is active, Saturday slots never compensate for missing weekday subject periods.',
-    example: 'Monday–Friday must hold all required weekday periods before Saturday bonus slots.',
     categoryLabel: 'Quotas & Timing'
   },
   'SAT-4': {
@@ -335,7 +323,7 @@ function enrichRuleEntry(baseDef, locked, rulebookRules = null) {
   const meta = RULE_DETAILS[id] || {};
   const rbActive = (rulebookRules && Object.prototype.hasOwnProperty.call(rulebookRules, id))
     ? Boolean(rulebookRules[id])
-    : (id !== 'TIM-9' && id !== 'TIM-10');
+    : (id !== 'TIM-9');
   const effectiveLocked = Boolean(locked) && rbActive && (!rulebookRules || rulebookRules['GEN-5'] !== false);
   return {
     id,
@@ -382,7 +370,7 @@ function buildConditionPolicy(selectedConditions = [], rulebookRules = null) {
   const rb = rulebookRules && typeof rulebookRules === 'object' ? rulebookRules : null;
   const gen5Disabled = Boolean(rb && rb['GEN-5'] === false);
   const gen2Disabled = Boolean(rb && rb['GEN-2'] === false);
-  const isOptInRule = (id) => id === 'TIM-9' || id === 'TIM-10';
+  const isOptInRule = (id) => id === 'TIM-9';
 
   const rawSelected = Array.isArray(selectedConditions) ? selectedConditions.map(x => String(x || '').trim().toUpperCase()) : [];
   const rawSet = new Set(rawSelected);
@@ -392,8 +380,8 @@ function buildConditionPolicy(selectedConditions = [], rulebookRules = null) {
     normalizedConditions = normalizedConditions.filter(id => !LOCKED_SET.has(id) || rawSet.has(id));
   }
   if (rb) {
-    // Enable TIM-9 / TIM-10 automatically if turned ON in the Rule Book
-    for (const optId of ['TIM-9', 'TIM-10']) {
+    // Enable TIM-9 automatically if turned ON in the Rule Book
+    for (const optId of ['TIM-9']) {
       if (rb[optId] === true && !normalizedConditions.includes(optId)) {
         normalizedConditions.push(optId);
       }

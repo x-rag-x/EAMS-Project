@@ -22,7 +22,7 @@ const { getClientIp } = require('../utils/clientIp');
 const { normalizeYearRange } = require('../utils/yearFormat');
 const jwt = require('jsonwebtoken');
 const cfg = require('../config');
-const { getSettings } = require('../utils/settingsCache');
+const { getSetting, getSettings } = require('../utils/settingsCache');
 const { todayInInstitutionTz, todayIST, nowParts } = require('../utils/institutionTime');
 const {
   generateBoardApiKey,
@@ -375,8 +375,8 @@ async function authorizeDirectProductionWrite(req, classId) {
   const caller = await ttAccess.resolveCallerContext(req);
   const isHod = ttAccess.isHodUserRole(req.user, caller);
   if (!isHod) {
-    const modelsSetting = await M.Settings.findOne({ key: 'models' }).lean();
-    const requireApproval = modelsSetting?.value?.requireHodApproval !== false;
+    const modelsCfg = (await getSetting('models')) || {};
+    const requireApproval = modelsCfg.requireHodApproval !== false;
     if (requireApproval) {
       return {
         allowed: false,
@@ -673,7 +673,7 @@ async function getSlotSource(env = 'production', classIdFilter = null, deptIdFil
 
 // Legacy greedyGenerate removed in AutoGen v2 redesign.
 
-// ── Transactional publish helper (Retired in Phase 11 Task 11.5 per ENV-2, ENV-5) ──
+// ── Transactional publish helper (Retired in Phase 11 Task 11.5 per ENV-2) ──
 // Direct writes to SectionTimetable and TimetableVersion are retired; all changes must go through the deploy pipeline or force-edit.
 
 
@@ -2293,16 +2293,16 @@ router.get('/section/:classId/substitution-overlay', authMiddleware, validate(S[
 }));
 
 router.put('/section/:classId/slot', validate(S['PUT /section/:classId/slot']), requireManager, asyncHandler(async (req, res) => {
-  // Retired in Phase 11 Task 11.5 per Rules ENV-2, ENV-5
+  // Retired in Phase 11 Task 11.5 per Rules ENV-2
   return res.status(410).json({
-    error: 'Direct production slot writes via /section/:classId/slot are retired; all changes must go through Development and the Deploy pipeline or force-edit (Rules ENV-2, ENV-5)'
+    error: 'Direct production slot writes via /section/:classId/slot are retired; all changes must go through Development and the Deploy pipeline or force-edit (Rules ENV-2)'
   });
 }));
 
 router.put('/section/:classId', validate(S['PUT /section/:classId']), requireManager, asyncHandler(async (req, res) => {
-  // Retired in Phase 11 Task 11.5 per Rules ENV-2, ENV-5
+  // Retired in Phase 11 Task 11.5 per Rules ENV-2
   return res.status(410).json({
-    error: 'Direct production writes via /section/:classId are retired; all changes must go through Development and the Deploy pipeline or force-edit (Rules ENV-2, ENV-5)'
+    error: 'Direct production writes via /section/:classId are retired; all changes must go through Development and the Deploy pipeline or force-edit (Rules ENV-2)'
   });
 }));
 
@@ -5278,7 +5278,7 @@ router.post('/layout-presets', validate(S['POST /layout-presets']), requireManag
 }));
 
 router.post('/layout-presets/:id/apply', validate(S['POST /layout-presets/:id/apply']), requireManager, requireTimetableContentWrite, async (req, res) => {
-  // Retired in plan task 1.6 (ENV-1, ENV-5, ENV-11).
+  // Retired in plan task 1.6 (ENV-1, ENV-2, ENV-11).
   res.status(410).json({ error: "Applying a layout preset to a draft is not available yet: drafts live in workspaces. It returns with the workspace editor." });
 });
 
@@ -5330,7 +5330,7 @@ router.get('/semester-templates', validate(S['GET /semester-templates']), asyncH
 }));
 
 router.post('/semester-templates', validate(S['POST /semester-templates']), requireManager, requireTimetableContentWrite, async (req, res) => {
-  // Retired in plan task 1.6 (ENV-1, ENV-5, ENV-11).
+  // Retired in plan task 1.6 (ENV-1, ENV-2, ENV-11).
   res.status(410).json({ error: "Drafts are saved in the workspace now, not as semester templates. Use the Development matrix." });
 });
 
@@ -5348,7 +5348,7 @@ router.get('/semester-templates/:id', validate(S['GET /semester-templates/:id'])
 }));
 
 router.put('/semester-templates/:id', validate(S['PUT /semester-templates/:id']), requireManager, requireTimetableContentWrite, async (req, res) => {
-  // Retired in plan task 1.6 (ENV-1, ENV-5, ENV-11).
+  // Retired in plan task 1.6 (ENV-1, ENV-2, ENV-11).
   res.status(410).json({ error: "Drafts are saved in the workspace now, not as semester templates. Use the Development matrix." });
 });
 
@@ -5941,7 +5941,7 @@ async function syncCombinedSlotsAcrossClasses(sourceClassId, sourceClassName, no
       const incoming = TTBlocks.combinedBlocksFor(sourceBlocks, sourceName, sourceClassId, targetCls.name);
 
       if (env === 'production') {
-        // Direct production combined writes are retired (ENV-2, ENV-5).
+        // Direct production combined writes are retired (ENV-2).
         // Combined synchronization for Production is handled exclusively by Stage 3 of the Deploy Pipeline.
         continue;
       } else {
@@ -5966,14 +5966,14 @@ async function syncCombinedSlotsAcrossClasses(sourceClassId, sourceClassName, no
 }
 
 router.post('/save-development', validate(S['POST /save-development']), requireManager, async (req, res) => {
-  // Retired in plan task 1.6 (ENV-1, ENV-5, ENV-11).
+  // Retired in plan task 1.6 (ENV-1, ENV-2, ENV-11).
   res.status(410).json({ error: "Drafts are saved in the workspace now, not as semester templates. Use the Development matrix." });
 });
 
 router.post('/save-production', validate(S['POST /save-production']), requireManager, asyncHandler(async (req, res) => {
-  // Retired in Phase 11 Task 11.5 per Rules ENV-2, ENV-5
+  // Retired in Phase 11 Task 11.5 per Rules ENV-2
   return res.status(410).json({
-    error: 'Direct production saves via /save-production are retired; changes must go through Development and the Deploy pipeline or force-edit (Rules ENV-2, ENV-5)'
+    error: 'Direct production saves via /save-production are retired; changes must go through Development and the Deploy pipeline or force-edit (Rules ENV-2)'
   });
 }));
 

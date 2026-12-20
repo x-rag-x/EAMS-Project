@@ -264,6 +264,7 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
         slotHash: `${dayName}_${pNum}_${slot.subjectId || slot.subject || ''}_${teacherTrackId}_${room}`,
         timetableTrackId: (options && options.commitTrackId) || st.timetableTrackId || st.headTrackId || '',
         timetableVersion: Number(st.headVersion || 1),
+        // Rule ATT-1: stamp per-class immutable Production version ID on generated ClassSession
         productionVersionId: st.headTrackId ? `${st.headTrackId}_v${st.headVersion || 1}` : `v${st.headVersion || 1}`,
         roomId: slot.roomId || null,
         timetableDrift: false

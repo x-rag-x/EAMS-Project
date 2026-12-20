@@ -16,6 +16,18 @@
         : '/timetable';
       var ret = encodeURIComponent(here);
       window.location.replace('/signin?returnUrl=' + ret + '&verify=true');
+      return;
+    }
+    if (typeof fetch === 'function') {
+      fetch('/api/settings/public', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (pub) {
+          var isPrivileged = user && (user.isSudoAdmin || user.isSuperAdmin || user.isAdmin || String(user.role || '').toLowerCase() === 'admin');
+          if (pub && pub.pages && pub.pages.pageTimeTable === false && !isPrivileged) {
+            window.location.replace('/selector');
+          }
+        })
+        .catch(function () {});
     }
   } catch (e) {}
 })();

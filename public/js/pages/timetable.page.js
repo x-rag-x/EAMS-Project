@@ -902,6 +902,7 @@ async function switchEnv(targetEnv) {
   // If in Manage × Matrix view
   if (state.view === 'mxm') {
     if (window.TTMxm && typeof window.TTMxm.setEnv === 'function') {
+      // Rule ENV-9: synchronized Dev/Prod view toggle across Matrix, Workload, and Rooms without copying data
       window.TTMxm.setEnv(nextEnv);
     }
     updateLiveSyncFromCurrentState();
@@ -5982,6 +5983,7 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
 
     if (issues.length) {
       feedbackEl.style.display = 'block';
+      // Values interpolated into each issue are already escaped via esc() above
       feedbackEl.innerHTML = `<div class="nt warn">${issues.join('<br>')}</div>`;
     } else {
       feedbackEl.style.display = 'none';
@@ -20477,7 +20479,7 @@ async function onSectionChange(newSection) {
 
 // ── Event Bindings ──
 
-// ── HOD Hotfix Fast-Lane & Scheduled Go-Live UI ──
+// ── Scheduled Go-Live UI ──
 
 function openScheduleDeployModal(commitTrackId = null) {
   document.getElementById('schedule-deploy-modal')?.remove();
@@ -21640,7 +21642,7 @@ function bindGlobal() {
       if (expKind === 'faculty') {
         expTarget = document.getElementById('tt-export-faculty-select')?.value || '';
       } else if (expKind === 'room') {
-        expTarget = document.getElementById('tt-export-room-select')?.value || '';
+        expTarget = document.getElementById('tt-export-room-block-select')?.value || '';
       }
       runMusterTimetableExport({ kind: expKind, target: expTarget, copy: expCopy, format: expFmt });
       return;
@@ -22316,8 +22318,9 @@ window.addEventListener('pagehide', () => {
   }, true);
 
   const observer = new MutationObserver(() => scheduleScan());
-  if (document.body) {
-    observer.observe(document.body, { childList: true, subtree: true });
+  const _obsRoot = document.getElementById('tt-workspace') || document.querySelector('main') || document.body;
+  if (_obsRoot) {
+    observer.observe(_obsRoot, { childList: true, subtree: true });
     scheduleScan();
   } else {
     document.addEventListener('DOMContentLoaded', () => {

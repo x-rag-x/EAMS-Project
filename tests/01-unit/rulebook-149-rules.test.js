@@ -6,27 +6,27 @@ const assert = require('node:assert/strict');
 const Shared = require('../../public/js/shared/timetableRulebook.shared');
 const ttRulebook = require('../../services/ttRulebook');
 
-describe('Ring 1 · Timetable Rulebook (All 15 Chapters, 149 Rules, Locks & Coupled Groups)', () => {
+describe('Ring 1 · Timetable Rulebook (All 15 Chapters, 138 Rules, Locks & Coupled Groups)', () => {
   afterEach(() => {
     ttRulebook.clearTestRulebookOverrides();
   });
 
-  it('catalog contains exactly 15 chapters, 149 unique rules, locked invariants, and symmetric linked groups', () => {
+  it('catalog contains exactly 15 chapters, 138 unique rules, locked invariants, and symmetric linked groups', () => {
     assert.equal(Shared.SECTIONS.length, 15, `Expected 15 chapters, got ${Shared.SECTIONS.length}`);
-    assert.equal(Shared.RULES.length, 149, `Expected 149 rules, got ${Shared.RULES.length}`);
-    assert.equal(new Set(Shared.ALL_RULE_IDS).size, 149, 'All 149 rule IDs must be unique');
-    assert.equal(Shared.LOCKED_RULE_IDS.length, 15, `Expected 15 locked rules, got ${Shared.LOCKED_RULE_IDS.length}`);
+    assert.equal(Shared.RULES.length, 138, `Expected 138 rules, got ${Shared.RULES.length}`);
+    assert.equal(new Set(Shared.ALL_RULE_IDS).size, 138, 'All 138 rule IDs must be unique');
+    assert.equal(Shared.LOCKED_RULE_IDS.length, 64, `Expected 64 locked rules, got ${Shared.LOCKED_RULE_IDS.length}`);
     assert.equal(
       Shared.TOGGLEABLE_RULE_IDS.length,
-      134,
-      `Expected 134 toggleable rules, got ${Shared.TOGGLEABLE_RULE_IDS.length}`
+      74,
+      `Expected 74 toggleable rules, got ${Shared.TOGGLEABLE_RULE_IDS.length}`
     );
     assert.equal(
       Shared.LOCKED_RULE_IDS.length + Shared.TOGGLEABLE_RULE_IDS.length,
-      149,
-      'Locked + toggleable rules must sum to 149'
+      138,
+      'Locked + toggleable rules must sum to 138'
     );
-    assert.ok(Shared.LINKED_RULE_GROUPS.length >= 13, `Expected >=13 linked groups, got ${Shared.LINKED_RULE_GROUPS.length}`);
+    assert.equal(Shared.LINKED_RULE_GROUPS.length, 3, `Expected 3 toggleable linked groups, got ${Shared.LINKED_RULE_GROUPS.length}`);
 
     for (const r of Shared.RULES) {
       assert.ok(r.id && r.title && r.section, `Rule missing required metadata: ${JSON.stringify(r)}`);
@@ -39,7 +39,7 @@ describe('Ring 1 · Timetable Rulebook (All 15 Chapters, 149 Rules, Locks & Coup
     for (const id of Shared.ALL_RULE_IDS) attemptAllOff[id] = false;
 
     const normalized = Shared.normalizeRulesMap(attemptAllOff);
-    assert.equal(normalized.forcedLocked.length, 15, 'All 15 locked rules must be forced back ON');
+    assert.equal(normalized.forcedLocked.length, 64, 'All 64 locked rules must be forced back ON');
     for (const lockedId of Shared.LOCKED_RULE_IDS) {
       assert.equal(normalized.rules[lockedId], true, `Locked rule ${lockedId} must remain true`);
       assert.equal(ttRulebook.isEnabledInMap(attemptAllOff, lockedId), true, `isEnabledInMap(${lockedId}) must ignore false`);
@@ -84,9 +84,49 @@ describe('Ring 1 · Timetable Rulebook (All 15 Chapters, 149 Rules, Locks & Coup
     ttRulebook.setTestRulebookOverrides({ [targetId]: false });
     const loaded = await ttRulebook.getRulebookSettings();
     assert.equal(loaded.rules[targetId], false);
-    assert.equal(loaded.lockedIds.length, 15);
+    assert.equal(loaded.lockedIds.length, 64);
     ttRulebook.clearTestRulebookOverrides();
     const restored = await ttRulebook.getRulebookSettings();
     assert.equal(restored.rules[targetId], Boolean(Shared.DEFAULT_RULES_MAP[targetId]));
+  });
+
+  it('Stage 1 safety: normalizeRulesMap forces all 8 integrity rules + PUB-3/PUB-10 true and STF-4 still hard-blocks even when saved map has PUB-3: false', () => {
+    const integrityAndPub3 = ['STF-4', 'HALL-2', 'ROLE-4', 'HALL-1', 'PER-6', 'PUB-9', 'PUB-2', 'PUB-8', 'PUB-3', 'PUB-10'];
+    const allOff = Object.fromEntries(integrityAndPub3.map((id) => [id, false]));
+    const norm = Shared.normalizeRulesMap(allOff);
+    for (const id of integrityAndPub3) {
+      assert.equal(norm.rules[id], true, `Integrity/PUB-3/PUB-10 rule ${id} must be forced true`);
+      assert.ok(norm.forcedLocked.includes(id), `Integrity/PUB-3/PUB-10 rule ${id} must appear in forcedLocked`);
+      assert.equal(ttRulebook.isEnabledInMap(allOff, id), true, `isEnabledInMap(${id}) must remain true even when saved false`);
+    }
+
+    const { groupFindingsIntoNineChecks } = require('../../services/submitChecks');
+    const checks = groupFindingsIntoNineChecks(
+      [{ id: 'STF-4', level: 'Hard', when: 'submit', message: 'Teacher clash on Mon P3' }],
+      { ok: true },
+      { 'PUB-3': false, 'STF-4': false }
+    );
+    const teacherClashCheck = checks.find((c) => c.id === 'teacherClash');
+    assert.ok(teacherClashCheck, 'teacherClash check must exist');
+    assert.equal(teacherClashCheck.ok, false, 'Teacher clash must still fail submit even if PUB-3 is false in saved map');
+    assert.equal(teacherClashCheck.findings[0].level, 'Hard', 'STF-4 must remain Hard and never downgrade to Warning');
+  });
+
+  it('Stage 4 parity: timetable-rulebook.updated.md and timetableRulebook.shared.js contain the exact same rule IDs', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const bookPath = path.resolve(__dirname, '../../docs/timetable-rulebook.updated.md');
+    const mdText = fs.readFileSync(bookPath, 'utf8');
+    const bookIds = new Set();
+    const rowRe = /^\|\s*([A-Z]+-\d+)\s*\|/gm;
+    let m;
+    while ((m = rowRe.exec(mdText)) !== null) {
+      if (!m[1].startsWith('FEAT-')) bookIds.add(m[1]);
+    }
+    const catalogIds = new Set(Shared.ALL_RULE_IDS);
+    const inBookOnly = [...bookIds].filter((id) => !catalogIds.has(id));
+    const inCatalogOnly = [...catalogIds].filter((id) => !bookIds.has(id));
+    assert.deepEqual(inBookOnly, [], `Rules in rulebook markdown but missing from catalog: ${inBookOnly.join(', ')}`);
+    assert.deepEqual(inCatalogOnly, [], `Rules in catalog but missing from rulebook markdown: ${inCatalogOnly.join(', ')}`);
   });
 });

@@ -34,15 +34,7 @@ async function verifyTeacherAssignment(user, classIdInput, subjectIdInput, conte
 
   try {
     const modelsSettings = await getSetting('models');
-    const featSettings = await getSetting('features');
-    const ttSettings = await getSetting('timetable');
-    const attendanceLinkEnabled = Boolean(
-      (modelsSettings?.timetable?.attendanceLink !== undefined)
-        ? modelsSettings.timetable.attendanceLink
-        : ((featSettings?.timetable?.attendanceLink !== undefined)
-            ? featSettings.timetable.attendanceLink
-            : ttSettings?.attendanceLink)
-    );
+    const attendanceLinkEnabled = modelsSettings?.timetable?.attendanceLink !== false;
 
     const totalAssignments = await M.Assignment.countDocuments();
     // Graceful onboarding bypass if assignments collection is empty ONLY when attendanceLink is disabled

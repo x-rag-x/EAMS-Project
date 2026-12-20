@@ -7143,11 +7143,14 @@ function _populateRegulationDropdown(selectId, selectedVal) {
 
   el.innerHTML = regs.map(function (r) {
     var isSel = String(r.code) === String(selectedVal) || String(r.name) === String(selectedVal);
-    return '<option value="' + r.code + '"' + (isSel ? ' selected' : '') + '>' + r.name + '</option>';
+    var _esc = typeof escapeHtml === 'function' ? escapeHtml : function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); };
+    return '<option value="' + _esc(r.code) + '"' + (isSel ? ' selected' : '') + '>' + _esc(r.name) + '</option>';
   }).join('');
 
   if (selectedVal && !regs.some(function (r) { return r.code === selectedVal || r.name === selectedVal; })) {
-    el.innerHTML += '<option value="' + selectedVal + '" selected>' + (selectedVal.toLowerCase().startsWith('regulation') ? selectedVal : 'Regulation ' + selectedVal) + '</option>';
+    var _escSel = typeof escapeHtml === 'function' ? escapeHtml : function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); };
+    var _selLabel = String(selectedVal).toLowerCase().startsWith('regulation') ? selectedVal : 'Regulation ' + selectedVal;
+    el.innerHTML += '<option value="' + _escSel(selectedVal) + '" selected>' + _escSel(_selLabel) + '</option>';
   }
 }
 

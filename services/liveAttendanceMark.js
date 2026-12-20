@@ -1,6 +1,7 @@
 'use strict';
 
 const mongoose = require('mongoose');
+const { getSetting } = require('../utils/settingsCache');
 const M = require('../models');
 const { isCampusIpAllowed } = require('../utils/ipCheck');
 const { evaluateDeviceTrust } = require('../utils/deviceTrust');
@@ -98,8 +99,7 @@ async function markLiveAttendanceByPasscode(req, res, next) {
     }
 
     // Campus Wi-Fi / IP check
-    const settings = await M.Settings.findOne({ key: 'college_ips' }).lean();
-    const allowedIps = settings ? settings.value : [];
+    const allowedIps = (await getSetting('college_ips')) || [];
     if (!isCampusIpAllowed(req.ip, allowedIps)) {
       return res.status(403).json({ error: 'Must connect via College Wi-Fi network' });
     }
@@ -113,8 +113,7 @@ async function markLiveAttendanceByPasscode(req, res, next) {
     if (alreadyMarked) return res.json({ success: true, message: 'Already marked', alreadyMarked: true });
 
     // Server-side geofence validation
-    const attSettingsDoc = await M.Settings.findOne({ key: 'attendance' }).lean();
-    const attSettings = attSettingsDoc?.value || {};
+    const attSettings = (await getSetting('attendance')) || {};
     const enforceGeofence = attSettings.enforceAttendanceGeofence !== false;
     const maxRadiusM = Number(session.maxRadiusMeters) || Number(attSettings.classroomRadiusM) || 200;
     const maxAccuracyM = Number(attSettings.attendanceMaxAccuracyM) || 150;

@@ -21,8 +21,7 @@ const STAFF_PAGE_META = [
   { key: 'logs', file: 'logs.html', route: '/logs', label: 'Activity Logs', settingKey: 'pageLogs', icon: 'shield-lock' },
   { key: 'rooms', file: 'rooms.html', route: '/rooms', label: 'Room & Board Manager', settingKey: 'pageRooms', icon: 'building2' },
   { key: 'settings', file: 'settings.html', route: '/settings', label: 'System Settings', settingKey: null, icon: 'settings' },
-  { key: 'hostel', file: 'hostel.html', route: '/hostel', label: 'Hostel Portal', settingKey: 'pageHostel', icon: 'building' },
-  { key: 'maintenance', file: 'maintenance-admin.html', route: '/maintenance-admin.html', label: 'Maintenance Controls', settingKey: null, icon: 'settings' }
+  { key: 'hostel', file: 'hostel.html', route: '/hostel', label: 'Hostel Portal', settingKey: 'pageHostel', icon: 'building' }
 ];
 
 const PAGE_META_BY_KEY = new Map(STAFF_PAGE_META.map(p => [p.key, p]));

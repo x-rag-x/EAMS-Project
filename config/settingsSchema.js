@@ -206,7 +206,6 @@ const SETTINGS_SCHEMAS = {
   advanced: z.object({
     debugMode: z.boolean(),
     multiAdminSession: z.boolean(),
-    autoSeedDemoData: z.boolean(),
     errorsCount: z.number().int().min(0).max(10000)
   }).strict().partial(),
 

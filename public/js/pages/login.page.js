@@ -250,50 +250,7 @@ function prefetchLocation(force, fromAllowClick) {
   return locPromise;
 }
 
-// ── Smart Board Kiosk Toggle ──
-var isBoardMode = false;
-function toggleBoardMode(forcedState) {
-  if (typeof forcedState === 'boolean') {
-    isBoardMode = forcedState;
-  } else {
-    isBoardMode = !isBoardMode;
-  }
-  var heading = document.getElementById('login-heading');
-  var lblU = document.getElementById('lbl-u');
-  var inpU = document.getElementById('lu');
-  var lblP = document.getElementById('lbl-p');
-  var inpP = document.getElementById('lp');
-  var lbnTxt = document.getElementById('lbn-txt');
-  var sbToggleTxt = document.getElementById('sb-toggle-text');
-  var chipWrap = document.querySelector('.loc-chip-wrap');
-
-  if (isBoardMode) {
-    if (heading) heading.textContent = 'Smart Board Kiosk Sign In';
-    if (lblU) lblU.textContent = 'Device ID';
-    if (inpU) {
-      inpU.placeholder = 'e.g. TR-RMB-LH38';
-      if (!inpU.value.toUpperCase().startsWith('TR-') && !inpU.value.toUpperCase().startsWith('SB-')) inpU.value = 'TR-';
-    }
-    if (lblP) lblP.textContent = '6-Digit Login Code';
-    if (inpP) { inpP.placeholder = 'Enter 6-digit login code'; inpP.inputMode = 'numeric'; inpP.maxLength = 6; }
-    if (lbnTxt) lbnTxt.textContent = 'Connect Board';
-    if (sbToggleTxt) sbToggleTxt.textContent = 'Standard User Sign In';
-    if (chipWrap) chipWrap.style.display = 'none';
-  } else {
-    if (heading) heading.textContent = 'Sign In';
-    if (lblU) lblU.textContent = 'Username';
-    if (inpU) {
-      inpU.placeholder = 'Roll number or staff ID';
-      if (inpU.value.toUpperCase().startsWith('SB-') || inpU.value.toUpperCase().startsWith('TR-')) inpU.value = '';
-    }
-    if (lblP) lblP.textContent = 'Password';
-    if (inpP) { inpP.placeholder = 'Your password'; inpP.inputMode = 'text'; inpP.removeAttribute('maxlength'); }
-    if (lbnTxt) lbnTxt.textContent = 'Sign In';
-    if (sbToggleTxt) sbToggleTxt.textContent = 'Smart Board Kiosk Sign In';
-    if (chipWrap) chipWrap.style.display = '';
-  }
-  if (inpU) inpU.focus();
-}
+// User-only sign-in (Smart Board login is handled exclusively in board.html)
 
 // ── Page Initialization ──
 document.addEventListener('DOMContentLoaded', function () {
@@ -812,13 +769,11 @@ async function doSignIn() {
   if (errorBox) errorBox.style.display = 'none';
 
   if (!usernameInput || !passwordInput) {
-    if (window._eamsIsDev && usernameInput && !passwordInput && !isBoardMode) {
+    if (window._eamsIsDev && usernameInput && !passwordInput) {
       return doDevSignIn(usernameInput);
     }
     if (errorBox) {
-      errorBox.textContent = isBoardMode
-        ? 'Please enter Device ID and 6-digit login code.'
-        : 'Please enter username and password.';
+      errorBox.textContent = 'Please enter username and password.';
       errorBox.style.display = 'block';
     }
     return;
@@ -833,7 +788,7 @@ async function doSignIn() {
   }
 
   // Auto-detect Smart Board Device ID
-  var isBoardAuth = isBoardMode || usernameInput.toUpperCase().startsWith('SB-') || usernameInput.toUpperCase().startsWith('TR-');
+  var isBoardAuth = false;
 
   if (!isBoardAuth) {
     var fastMaintData = await checkLoginMaintenanceFast(usernameInput);
@@ -1365,9 +1320,7 @@ function resetSignInUI() {
   var lbnTxt = document.getElementById('lbn-txt');
   if (signInButton) {
     signInButton.disabled = false;
-    signInButton.innerHTML = isBoardMode
-      ? '<span id="lbn-txt">Connect Board</span>'
-      : '<span id="lbn-txt">Sign In</span>';
+    signInButton.innerHTML = '<span id="lbn-txt">Sign In</span>';
   }
   var lu = document.getElementById('lu');
   if (lu) {

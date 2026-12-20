@@ -1,4 +1,5 @@
 const express = require('express');
+const { getSetting } = require('../utils/settingsCache');
 const router = express.Router();
 const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
@@ -188,9 +189,9 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
     const loginHistory = effectiveTrackId ? await M.LoginHistory.findOne({ trackId: effectiveTrackId }).lean() : null;
 
     // Minimum attendance requirement from settings (supports regulation-specific thresholds)
-    const academicSetting = await M.Settings.findOne({ key: 'academic' }).lean();
-    let minRequired = academicSetting?.value?.minAttendance || 75;
-    const regMinMap = academicSetting?.value?.regulationMinAttendance || {};
+    const academicCfg = (await getSetting('academic')) || {};
+    let minRequired = academicCfg.minAttendance || 75;
+    const regMinMap = academicCfg.regulationMinAttendance || {};
     const studentReg = student?.regulation || '';
     if (studentReg && regMinMap[studentReg] !== undefined) {
       minRequired = Number(regMinMap[studentReg]);
